@@ -529,6 +529,50 @@ describe("the decision must still be wanted", () => {
   });
 });
 
+describe("a move checks the decision again right before each change to the message", () => {
+  async function blocked(): Promise<{ h: Harness; id: number }> {
+    const h = await ready();
+    h.state.addEntry({ list: "black", kind: "domain", value: "spam.example", scope: "all", source: "manual" }, 1);
+    const msg = h.mail.put(INBOX1, { author: "x@spam.example", date: arrived(h), read: false });
+    return { h, id: msg.id };
+  }
+
+  it("moves nothing and gives the read state back when observation is switched on after the message was marked read", async () => {
+    const { h, id } = await blocked();
+    const setRead = h.mail.setRead.bind(h.mail);
+    h.mail.setRead = async (ids, read) => {
+      const done = await setRead(ids, read);
+      h.state.settings.observation = true;
+      return done;
+    };
+    await h.engine.tick();
+    expect(h.mail.ids(INBOX1)).toContain(id);
+    expect(h.mail.readChanges.map((change) => change.read)).toEqual([true, false]);
+    expect(h.log()[0]).toMatchObject({ outcome: "blocked", observed: true });
+  });
+
+  it("follows a trust made right before the move", async () => {
+    const { h, id } = await blocked();
+    const setRead = h.mail.setRead.bind(h.mail);
+    let once = true;
+    h.mail.setRead = async (ids, read) => {
+      const done = await setRead(ids, read);
+      if (once) {
+        once = false;
+        h.state.addEntry({ list: "white", kind: "domain", value: "spam.example", scope: "all", source: "manual" }, 2);
+      }
+      return done;
+    };
+    await h.engine.tick();
+    expect(h.mail.ids(INBOX1)).toContain(id);
+    expect(h.log()).toEqual([]);
+    await h.engine.tick();
+    expect(h.log()[0]).toMatchObject({ outcome: "trusted" });
+    expect(h.mail.ids(INBOX1)).toContain(id);
+    expect(h.mail.readChanges.map((change) => change.read)).toEqual([true, false]);
+  });
+});
+
 describe("strict answers", () => {
   it("counts only a number from the AI layer: an answer it rejects, or one that is no number, is a failure and the next service answers", async () => {
     const h = await ready();

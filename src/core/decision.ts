@@ -8,8 +8,8 @@ import type { ChainResult } from "./chain";
 import { accountProtected } from "./folders";
 import { resolveEffectiveSender } from "./forward";
 import type { EffectiveSender } from "./forward";
-import { matchSender } from "./lists";
-import { moveMessages } from "./move";
+import { keyOf, matchSender } from "./lists";
+import { MoveCancelled, moveMessages } from "./move";
 import { buildPayload, MAX_BODY_MESSAGE_SIZE, SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort, MimePart } from "./ports";
 import { sameFolder } from "./ports";
@@ -458,6 +458,11 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
 
   /** The decision is about a sender on neither list: one that is listed by the time of the move is decided by the list. */
   let unlisted = false;
+  /** The folder a decision moves the message to, as the settings say now. */
+  const targetOf = async (action: Action): Promise<FolderRef | null> =>
+    action === "junk"
+      ? await deps.junkFolder(message.accountId)
+      : (state.settings.screeningFolders.find((folder) => folder.accountId === message.accountId) ?? null);
   const finish = async (outcome: Outcome, action: Action, reason: string, detail: string): Promise<LogEntry> => {
     entry.outcome = outcome;
     entry.reason = reason;
@@ -470,10 +475,9 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
     if (action === "none" || entry.observed) {
       return entry;
     }
-    const target =
-      action === "junk"
-        ? await deps.junkFolder(message.accountId)
-        : (state.settings.screeningFolders.find((folder) => folder.accountId === message.accountId) ?? null);
+    // The entry that decides the sender as the decision is made: none for a sender on neither list.
+    const decidedBy = unlisted ? null : listed();
+    const target = await targetOf(action);
     if (target === null) {
       entry.action = "none";
       entry.reason = action === "junk" ? REASONS.noJunkFolder : REASONS.noScreeningFolder;
@@ -491,13 +495,35 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
       unlisted = false;
       return byList(listedMeanwhile);
     }
+    /**
+     * Asked right before each change to the message (the read state, the move): observation mode still off,
+     * protection still on, the same entry (or none) deciding the sender, the same folder to move to.
+     */
+    const proceed = async (): Promise<boolean> => {
+      const now = listed();
+      const same = now === null || decidedBy === null ? now === decidedBy : keyOf(now) === keyOf(decidedBy) && now.list === decidedBy.list;
+      return !observing() && active() && same && sameFolder(await targetOf(action), target);
+    };
     try {
       // Mail moved to Junk is marked read, when the user wants that.
-      const marked = await moveMessages(mail, [message], target, action === "junk" && state.settings.markJunkRead ? true : null);
+      const marked = await moveMessages(mail, [message], target, action === "junk" && state.settings.markJunkRead ? true : null, proceed);
       if (marked.size > 0) {
         entry.markedRead = true;
       }
     } catch (error) {
+      if (error instanceof MoveCancelled) {
+        // Something changed right before the move: the decision as it stands then.
+        if (active() && observing()) {
+          entry.observed = true;
+          return entry;
+        }
+        const now = unlisted ? listed() : null;
+        if (active() && now !== null) {
+          unlisted = false;
+          return byList(now);
+        }
+        return defer();
+      }
       entry.action = "none";
       entry.reason = REASONS.moveFailed;
       entry.detail = joinDetail(detail, errorText(error));
