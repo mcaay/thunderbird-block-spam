@@ -11,6 +11,7 @@ import {
   asOneOf,
   asRecord,
   asString,
+  LANGUAGE_CHOICES,
   normalizeAddressList,
   normalizeDomainList,
   validateCutoff,
@@ -18,7 +19,7 @@ import {
   ValidationError,
 } from "./settings";
 import { SCOPE_ALL } from "./types";
-import type { EntryKind, FolderRef, NewEntryScope, NoVerdictAction, Settings } from "./types";
+import type { EntryKind, FolderRef, LanguageChoice, NewEntryScope, NoVerdictAction, Settings } from "./types";
 
 export const FORWARD_LABEL_LIMIT = 40;
 
@@ -30,6 +31,7 @@ export interface SettingsPatch {
   smart?: boolean;
   periodicCheck?: boolean;
   markJunkRead?: boolean;
+  language?: LanguageChoice;
   cutoff?: number;
   prompt?: string;
   publicDomainsAdded?: string[];
@@ -87,6 +89,9 @@ export function applySettingsPatch(current: Settings, patch: unknown): { setting
         break;
       case "markJunkRead":
         settings.markJunkRead = asBoolean(value, key);
+        break;
+      case "language":
+        settings.language = asOneOf<LanguageChoice>(value, LANGUAGE_CHOICES, key);
         break;
       case "newEntryScope":
         settings.newEntryScope = asOneOf<NewEntryScope>(value, ["shared", "account"], key);

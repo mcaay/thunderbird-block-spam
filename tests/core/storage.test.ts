@@ -322,8 +322,8 @@ describe("settings and state", () => {
   });
 
   it("gives the pages settings of an older version with the defaults of what was added since", () => {
-    const { accountSwitches, periodicCheck, markJunkRead, ...older } = defaultSettings(NOW);
-    expect(storedSettings(older)).toEqual({ ...older, accountSwitches, periodicCheck, markJunkRead });
+    const { accountSwitches, periodicCheck, markJunkRead, language, ...older } = defaultSettings(NOW);
+    expect(storedSettings(older)).toEqual({ ...older, accountSwitches, periodicCheck, markJunkRead, language });
     expect(storedSettings({ ...older, cutoff: 7 })).toBeNull();
     expect(storedSettings(undefined)).toBeNull();
   });
@@ -334,6 +334,14 @@ describe("settings and state", () => {
     expect(validateSettings(older).periodicCheck).toBe(true);
     expect(invalidSettings(older)).toEqual([]);
     expect(invalidSettings({ ...older, periodicCheck: "no" })).toEqual(["periodicCheck"]);
+  });
+
+  it("reads settings that were stored before the language could be chosen: Thunderbird's", () => {
+    const { language, ...older } = defaultSettings(NOW);
+    expect(language).toBe("auto");
+    expect(validateSettings(older).language).toBe("auto");
+    expect(invalidSettings(older)).toEqual([]);
+    expect(invalidSettings({ ...older, language: "de" })).toEqual(["language"]);
   });
 
   it("reads settings that were stored before mail moved to Junk was marked read: it is", () => {

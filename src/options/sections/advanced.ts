@@ -1,12 +1,12 @@
-// Advanced: whether the entries the add-on makes by itself are shared between accounts,
-// the public mail providers, and the forwarding mailboxes with the labels their forwarded
-// header blocks use.
+// Advanced: the language of the add-on, whether the entries the add-on makes by itself are
+// shared between accounts, the public mail providers, and the forwarding mailboxes with the
+// labels their forwarded header blocks use.
 
 import { normalizeAddress, normalizeDomain } from "../../core/address";
 import type { SettingsPatch } from "../../core/edit";
 import type { Settings } from "../../core/types";
 import { BUNDLED_PUBLIC_DOMAINS } from "../../data/publicDomains";
-import { stringsLocale, t, tCode } from "../../tb/i18n";
+import { stringsLocale, t, tCode, thunderbirdStringsLocale } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
 import { address, addressed, button, byId, description, fieldError, guard, h, inlineStatus, learnMore, named, option, paneLink, reconcile, removeButton, removedRows, replace, tNodes } from "../dom";
 import { icon } from "../icons";
@@ -83,6 +83,23 @@ export function advancedSection(): Section {
   // or trusting) are shared by all accounts. A setting made once, so it lives here and not among the entries. It means
   // something only with two or more mail accounts, and is not shown with fewer.
   const lead = h("p", { class: "lead", text: t("advancedLead") });
+  // The language: Thunderbird's, named with the language it gives, or one of the add-on's own, each named in itself.
+  const language = h(
+    "select",
+    {
+      id: "language",
+      attrs: { "aria-labelledby": "language-title", "aria-describedby": "language-hint" },
+      onchange: () =>
+        void guard(async () => {
+          await update({ language: language.value as Settings["language"] });
+          // Every text of the page is written when it is built: it is built again in the new language, on this pane.
+          window.location.reload();
+        }),
+    },
+    option("auto", t("languageAuto", t(`languageName_${thunderbirdStringsLocale()}`))),
+    option("en", t("languageName_en")),
+    option("pl", t("languageName_pl")),
+  );
   const newScope = h(
     "select",
     {
@@ -272,6 +289,9 @@ export function advancedSection(): Section {
     root,
     h("h1", { text: t("catAdvanced"), tabIndex: -1 }),
     lead,
+    h("h2", { text: t("languageTitle"), id: "language-title" }),
+    h("div", { class: "row" }, language),
+    h("div", { class: "description", id: "language-hint", text: t("languageHint") }),
     sharing,
     h("h2", { text: t("publicTitle") }),
     description(t("publicHint"), learnMore(t("publicTitle"), t("publicMore", BUNDLED.size.toLocaleString(stringsLocale())))),
@@ -323,6 +343,7 @@ export function advancedSection(): Section {
         lead.textContent = leadText;
       }
       newScope.value = settings.newEntryScope;
+      language.value = settings.language;
       // A removed item stays in its place as a quiet row with Undo. Both apply to the list as it is then, not as it
       // was when the row was drawn, and Undo puts the item back in the place it had.
       const remover = (name: "publicDomainsAdded" | "publicDomainsRemoved" | "forwardingMailboxes") => (item: string) => {

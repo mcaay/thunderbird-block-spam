@@ -18,6 +18,52 @@ function tieLastWord(message: string): string {
 }
 
 /**
+ * The messages of a language the user chose over Thunderbird's, read from the add-on's own locale files. Null while
+ * the strings follow Thunderbird: then Thunderbird's own lookup is used.
+ */
+let catalog: ReadonlyMap<string, string> | null = null;
+
+/**
+ * Shows the strings in the chosen language: Thunderbird's ("auto") or one of the add-on's ("en", "pl"). Pages call
+ * it before they draw anything, the background page when it starts and when the setting changes. A language whose
+ * file cannot be read leaves Thunderbird's in place.
+ */
+export async function useLanguage(choice: "auto" | "en" | "pl"): Promise<void> {
+  let next: Map<string, string> | null = null;
+  if (choice !== "auto") {
+    try {
+      const response = await fetch(browser.runtime.getURL(`_locales/${choice}/messages.json`));
+      const data = (await response.json()) as Record<string, { message?: unknown }>;
+      next = new Map();
+      for (const [key, value] of Object.entries(data)) {
+        if (typeof value.message === "string") {
+          next.set(key, value.message);
+        }
+      }
+    } catch {
+      next = null;
+    }
+  }
+  catalog = next;
+  stringsLocaleCode = null;
+  pluralRules = null;
+}
+
+/** The message as the locale file has it, with $1, $2... replaced, the way Thunderbird's own lookup does it. */
+function lookup(key: string, substitutions: string[] = []): string {
+  if (catalog === null) {
+    return browser.i18n.getMessage(key, substitutions);
+  }
+  return (catalog.get(key) ?? "").replace(/\$(\d)/g, (_match, index: string) => substitutions[Number(index) - 1] ?? "");
+}
+
+/** The language Block Spam shows when it follows Thunderbird: the one of Thunderbird, or English when there is no translation for it. */
+export function thunderbirdStringsLocale(): string {
+  const code = browser.i18n.getMessage("localeCode");
+  return /^[a-z]{2,3}(-[A-Za-z0-9]+)*$/.test(code) ? code : "en";
+}
+
+/**
  * Returns the localized message, with $1, $2... replaced by the substitutions.
  * Numbers are written the way the language of the strings writes them: 12,000 in
  * English, 12 000 in Polish.
@@ -25,10 +71,10 @@ function tieLastWord(message: string): string {
 export function t(key: string, ...substitutions: (string | number)[]): string {
   if (key === "localeCode") {
     // The language of the strings itself: read as it is, everything below depends on it.
-    return browser.i18n.getMessage(key);
+    return lookup(key);
   }
   const locale = stringsLocale();
-  const message = browser.i18n.getMessage(
+  const message = lookup(
     key,
     substitutions.map((value) => (typeof value === "number" ? value.toLocaleString(locale) : value)),
   );

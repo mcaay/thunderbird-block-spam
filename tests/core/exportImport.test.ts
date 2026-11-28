@@ -310,14 +310,14 @@ describe("edits from the settings page", () => {
   const base = defaultSettings(NOW);
 
   it("applies valid changes to a copy", () => {
-    const { settings, invalid } = applySettingsPatch(base, { cutoff: 0.555, smart: false, observation: true, noVerdictAction: "junk", newEntryScope: "account", prompt: "New prompt" });
+    const { settings, invalid } = applySettingsPatch(base, { cutoff: 0.555, smart: false, observation: true, noVerdictAction: "junk", newEntryScope: "account", prompt: "New prompt", language: "pl" });
     expect(invalid).toEqual([]);
-    expect(settings).toMatchObject({ cutoff: 0.56, smart: false, observation: true, noVerdictAction: "junk", newEntryScope: "account", prompt: "New prompt" });
+    expect(settings).toMatchObject({ cutoff: 0.56, smart: false, observation: true, noVerdictAction: "junk", newEntryScope: "account", prompt: "New prompt", language: "pl" });
     expect(base.cutoff).toBe(0.85);
   });
 
   it("refuses an empty prompt, a cutoff outside 0 to 1, wrong types and unknown settings", () => {
-    for (const patch of [{ prompt: "  " }, { cutoff: 1.01 }, { cutoff: -0.1 }, { cutoff: "0.5" }, { smart: "yes" }, { noVerdictAction: "delete" }, { protection: true }, { installedAt: 0 }, { schemaVersion: 9 }, "text", null]) {
+    for (const patch of [{ prompt: "  " }, { cutoff: 1.01 }, { cutoff: -0.1 }, { cutoff: "0.5" }, { smart: "yes" }, { noVerdictAction: "delete" }, { language: "de" }, { protection: true }, { installedAt: 0 }, { schemaVersion: 9 }, "text", null]) {
       expect(() => applySettingsPatch(base, patch), JSON.stringify(patch)).toThrowError(ValidationError);
     }
   });

@@ -40,7 +40,7 @@ import { asArray, asBoolean, asNumber, asOneOf, asRecord, asString, invalidSetti
 import { AppState } from "./core/state";
 import type { AccessPoint, ChatGptAuth, FolderRef, MessageInfo } from "./core/types";
 import { BUNDLED_PUBLIC_DOMAINS } from "./data/publicDomains";
-import { t, tCode, tn } from "./tb/i18n";
+import { t, tCode, tn, useLanguage } from "./tb/i18n";
 import { hold, withKeepAlive } from "./tb/keepAlive";
 import { collect, messagePages, messagesOfTab, ThunderbirdMail } from "./tb/mail";
 import { commandLines, undoneLines } from "./tb/commandText";
@@ -124,6 +124,8 @@ async function start(): Promise<void> {
   try {
     raw = await store.all();
     const state = await AppState.load(raw, store, BUNDLED_PUBLIC_DOMAINS, Date.now());
+    // Everything the background writes from here on (the menu, the button, notifications) is in the chosen language.
+    await useLanguage(state.settings.language);
     const ai = createAi({
       fetch: httpFetch,
       now: Date.now,
@@ -178,6 +180,7 @@ async function start(): Promise<void> {
     repair = raw === null ? null : await repairableSettings(raw);
     console.error("Block Spam: stored data is not valid. Protection is off.", error);
   }
+  await setupMenus().catch((error: unknown) => console.error("Block Spam: the context menu could not be created", error));
   requestAttention("badge");
 }
 
@@ -772,7 +775,7 @@ const COMMAND_LABELS: Record<CommandName, string> = {
 
 /**
  * Builds the menu each time the background page starts, so that it exists after an
- * installation, an update and a restart alike, in the language Thunderbird runs in.
+ * installation, an update and a restart alike, and again when the language is changed.
  */
 async function setupMenus(): Promise<void> {
   // Reading lastError marks a failed call as handled. An item that failed is simply missing.
@@ -789,8 +792,6 @@ async function setupMenus(): Promise<void> {
     );
   }
 }
-
-void setupMenus().catch((error) => console.error("Block Spam: the context menu could not be created", error));
 
 browser.menus.onClicked.addListener((info) => {
   const command = info.menuItemId;
@@ -1157,8 +1158,15 @@ const handlers: Handlers = {
       }
     }
     const periodicChanged = settings.periodicCheck !== state.settings.periodicCheck;
+    const languageChanged = settings.language !== state.settings.language;
     state.settings = settings;
     await state.saveSettings();
+    if (languageChanged) {
+      // The menu and the button speak the new language at once. Open pages draw themselves anew.
+      await useLanguage(settings.language);
+      await setupMenus().catch((error: unknown) => console.error("Block Spam: the context menu could not be created", error));
+      requestAttention("badge");
+    }
     if (periodicChanged) {
       await syncAlarm();
       if (settings.periodicCheck) {

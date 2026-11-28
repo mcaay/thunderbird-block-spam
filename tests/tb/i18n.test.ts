@@ -115,3 +115,50 @@ describe("the last word of a sentence", () => {
     expect(t("ends", "anna@biuro-rachunek.test")).toBe("Mail without an AI verdict goes to a screening folder, but these accounts have none: anna@biuro-rachunek.test");
   });
 });
+
+/** Loads the i18n helpers in an English Thunderbird whose add-on files are the given locale files. */
+async function withFiles(files: Record<string, Record<string, { message: string }>>) {
+  vi.resetModules();
+  const english: Record<string, string> = { localeCode: "en", greeting: "Hello $1" };
+  vi.stubGlobal("browser", {
+    i18n: {
+      getMessage: (name: string, substitutions: string[] = []) =>
+        (english[name] ?? "").replace(/\$(\d)/g, (_match, index: string) => substitutions[Number(index) - 1] ?? ""),
+    },
+    runtime: { getURL: (path: string) => `moz-extension://test/${path}` },
+  });
+  vi.stubGlobal("fetch", async (url: string) => {
+    const file = files[url];
+    if (file === undefined) {
+      throw new Error(`no file ${url}`);
+    }
+    return { json: async () => file };
+  });
+  return import("../../src/tb/i18n");
+}
+
+describe("a language chosen in the settings", () => {
+  const polish = { localeCode: { message: "pl" }, greeting: { message: "Cześć $1" } };
+
+  it("shows the add-on's own strings of that language, counts in it, and follows Thunderbird again on auto", async () => {
+    const i18n = await withFiles({ "moz-extension://test/_locales/pl/messages.json": polish });
+    expect(i18n.t("greeting", "Ania")).toBe("Hello Ania");
+    await i18n.useLanguage("pl");
+    expect(i18n.t("greeting", "Ania")).toBe("Cześć Ania");
+    expect(i18n.stringsLocale()).toBe("pl");
+    expect(i18n.pluralForm(2)).toBe("few");
+    // What "Same as Thunderbird" would show is still known.
+    expect(i18n.thunderbirdStringsLocale()).toBe("en");
+    await i18n.useLanguage("auto");
+    expect(i18n.t("greeting", "Ania")).toBe("Hello Ania");
+    expect(i18n.stringsLocale()).toBe("en");
+    expect(i18n.pluralForm(2)).toBe("many");
+  });
+
+  it("keeps Thunderbird's language when the file of the chosen one cannot be read", async () => {
+    const i18n = await withFiles({});
+    await i18n.useLanguage("pl");
+    expect(i18n.t("greeting", "Ania")).toBe("Hello Ania");
+    expect(i18n.stringsLocale()).toBe("en");
+  });
+});

@@ -363,8 +363,10 @@ describe("layering", () => {
 
   it("makes network requests only from the access point adapters", () => {
     const callers = sourceFiles.filter((file) => /(?<![.\w])fetch\(|XMLHttpRequest|WebSocket|sendBeacon/.test(read(file)));
-    expect(callers).toEqual(["src/background.ts"]);
+    expect([...callers].sort()).toEqual(["src/background.ts", "src/tb/i18n.ts"]);
     expect(read("src/background.ts").match(/(?<![.\w])fetch\(/g)).toHaveLength(1);
+    // The one other call reads a locale file of the add-on itself, for a language chosen in the settings: never the network.
+    expect(read("src/tb/i18n.ts").match(/(?<![.\w])fetch\(.*$/gm)).toEqual(["fetch(browser.runtime.getURL(`_locales/${choice}/messages.json`));"]);
   });
 
   it("has one runtime dependency", () => {

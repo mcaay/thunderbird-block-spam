@@ -179,11 +179,26 @@
   "catAdvanced": {
     "message": "Advanced"
   },
+  "languageTitle": {
+    "message": "Language"
+  },
+  "languageAuto": {
+    "message": "Same as Thunderbird ($1)"
+  },
+  "languageName_en": {
+    "message": "English"
+  },
+  "languageName_pl": {
+    "message": "Polski"
+  },
+  "languageHint": {
+    "message": "The name of the add-on and its keyboard shortcuts in Thunderbird’s own windows stay in Thunderbird’s language."
+  },
   "advancedLead": {
-    "message": "Settings that rarely need a change: which domains count as public mail providers, and which mailboxes forward mail in their own name."
+    "message": "Settings that rarely need a change: the language, which domains count as public mail providers, and which mailboxes forward mail in their own name."
   },
   "advancedLeadSharing": {
-    "message": "Settings that rarely need a change: whether new entries are shared by all accounts, which domains count as public mail providers, and which mailboxes forward mail in their own name."
+    "message": "Settings that rarely need a change: the language, whether new entries are shared by all accounts, which domains count as public mail providers, and which mailboxes forward mail in their own name."
   },
   "catBackup": {
     "message": "Export and import"

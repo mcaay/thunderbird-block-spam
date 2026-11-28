@@ -10,7 +10,7 @@ import { DEFAULT_CUTOFF } from "../../core/score";
 import type { SettingName } from "../../core/settings";
 import { aiHealth, summarizeDay } from "../../core/stats";
 import type { DaySummary } from "../../core/stats";
-import { stringsLocale, t, tCode, tn } from "../../tb/i18n";
+import { stringsLocale, t, tCode, thunderbirdStringsLocale, tn } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
 import { beforeScanText, noVerdictOutcomeText, scanFirstReason, scanWaitReason, servicesOutcomeText, wishOutcomeText } from "../../tb/stateText";
 import { refreshGrants } from "../aiState";
@@ -41,6 +41,7 @@ const SETTING_LABELS: Partial<Record<SettingName, () => string>> = {
   smart: () => t("smartTitle"),
   periodicCheck: () => t("periodicLabel"),
   markJunkRead: () => t("junkReadLabel"),
+  language: () => t("languageTitle"),
   cutoff: () => t("cutoffTitle"),
   prompt: () => t("promptTitle"),
   publicDomainsAdded: () => t("publicAddedTitle"),
@@ -74,6 +75,8 @@ function settingDefault(name: string): string {
       return t("settingOn");
     case "newEntryScope":
       return t("scopeShared");
+    case "language":
+      return t("languageAuto", t(`languageName_${thunderbirdStringsLocale()}`));
     case "noVerdictAction":
       return t("noVerdictLeave");
     case "forwardLabels":

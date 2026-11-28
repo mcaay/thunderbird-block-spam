@@ -179,11 +179,26 @@
   "catAdvanced": {
     "message": "Zaawansowane"
   },
+  "languageTitle": {
+    "message": "Język"
+  },
+  "languageAuto": {
+    "message": "Taki jak w programie Thunderbird ($1)"
+  },
+  "languageName_en": {
+    "message": "English"
+  },
+  "languageName_pl": {
+    "message": "Polski"
+  },
+  "languageHint": {
+    "message": "Nazwa dodatku i jego skróty klawiszowe w oknach samego programu Thunderbird pozostają w języku programu Thunderbird."
+  },
   "advancedLead": {
-    "message": "Ustawienia, które rzadko wymagają zmiany: które domeny są publicznymi dostawcami poczty i które skrzynki przekazują pocztę we własnym imieniu."
+    "message": "Ustawienia, które rzadko wymagają zmiany: język, które domeny są publicznymi dostawcami poczty i które skrzynki przekazują pocztę we własnym imieniu."
   },
   "advancedLeadSharing": {
-    "message": "Ustawienia, które rzadko wymagają zmiany: czy nowe wpisy są wspólne dla wszystkich kont, które domeny są publicznymi dostawcami poczty i które skrzynki przekazują pocztę we własnym imieniu."
+    "message": "Ustawienia, które rzadko wymagają zmiany: język, czy nowe wpisy są wspólne dla wszystkich kont, które domeny są publicznymi dostawcami poczty i które skrzynki przekazują pocztę we własnym imieniu."
   },
   "catBackup": {
     "message": "Eksport i import"

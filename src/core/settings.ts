@@ -3,17 +3,7 @@
 import { normalizeAddress, normalizeDomain } from "./address";
 import { DEFAULT_FORWARD_LABELS } from "./forward";
 import { DEFAULT_CUTOFF } from "./score";
-import type {
-  AccessPoint,
-  AccessPointType,
-  AccountSwitch,
-  ChatGptAuth,
-  Entry,
-  FolderRef,
-  NewEntryScope,
-  NoVerdictAction,
-  Settings,
-} from "./types";
+import type { AccessPoint, AccessPointType, AccountSwitch, ChatGptAuth, Entry, FolderRef, LanguageChoice, NewEntryScope, NoVerdictAction, Settings } from "./types";
 
 export const SCHEMA_VERSION = 1;
 
@@ -40,6 +30,9 @@ export const ACCESS_POINT_TYPES: readonly AccessPointType[] = [
   "chatgpt",
 ];
 
+/** The languages Block Spam can be shown in, and "auto" for Thunderbird's. */
+export const LANGUAGE_CHOICES: readonly LanguageChoice[] = ["auto", "en", "pl"];
+
 export function defaultSettings(now: number): Settings {
   return {
     schemaVersion: SCHEMA_VERSION,
@@ -52,6 +45,7 @@ export function defaultSettings(now: number): Settings {
     smart: true,
     periodicCheck: true,
     markJunkRead: true,
+    language: "auto",
     cutoff: DEFAULT_CUTOFF,
     prompt: DEFAULT_PROMPT,
     publicDomainsAdded: [],
@@ -189,6 +183,8 @@ const SETTINGS_FIELDS: { [Name in keyof Settings]: (value: unknown, path: string
   periodicCheck: (value, path) => (value === undefined ? true : asBoolean(value, path)),
   // The same for marking mail moved to Junk as read: settings stored before it existed get the default.
   markJunkRead: (value, path) => (value === undefined ? true : asBoolean(value, path)),
+  // Settings stored before the language could be chosen follow Thunderbird's language, as they always did.
+  language: (value, path) => (value === undefined ? "auto" : asOneOf<LanguageChoice>(value, LANGUAGE_CHOICES, path)),
   cutoff: validateCutoff,
   prompt: validatePrompt,
   publicDomainsAdded: (value, path) => asArray(value, path, asString),

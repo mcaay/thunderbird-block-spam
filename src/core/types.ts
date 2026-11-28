@@ -41,6 +41,8 @@ export interface FolderRef {
 
 export type NewEntryScope = "shared" | "account";
 export type NoVerdictAction = "leave" | "junk" | "screening";
+/** The language of the add-on: Thunderbird's ("auto"), or one the user chose. */
+export type LanguageChoice = "auto" | "en" | "pl";
 
 export interface Settings {
   schemaVersion: number;
@@ -60,6 +62,7 @@ export interface Settings {
   periodicCheck: boolean;
   /** Mail that Block Spam moves to Junk is marked read, so that Junk does not count it as unread. */
   markJunkRead: boolean;
+  language: LanguageChoice;
   cutoff: number;
   prompt: string;
   publicDomainsAdded: string[];
