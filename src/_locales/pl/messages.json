@@ -1755,7 +1755,7 @@
     "message": "Modele czatu firmy OpenAI, z kluczem API."
   },
   "presetHint_gemini": {
-    "message": "Gemini, z kluczem API z Google AI Studio. Przy darmowym kluczu Google może używać poczty do ulepszania swoich produktów, a ludzie mogą ją czytać: użyj klucza projektu z włączonymi płatnościami."
+    "message": "Gemini, z kluczem API z Google AI Studio. Przy darmowym kluczu Google może wykorzystywać pocztę do ulepszania swoich produktów i mogą ją czytać ludzie: użyj klucza projektu z włączonymi płatnościami."
   },
   "presetHint_openrouter": {
     "message": "Dowolny model czatu dostępny przez konto OpenRouter. To, który dostawca dostaje pocztę i czy ją przechowuje, zależy od Twoich ustawień prywatności w OpenRouter: dopuść tylko dostawców, którzy nie zapisują promptów i nie trenują na nich modeli."
