@@ -22,6 +22,7 @@ import { isLoopbackHost, privateInit, validateEndpoint } from "./ai/http";
 import {
   checkImportedDefinition,
   destinationOf,
+  formerDestinationOf,
   KEY_REQUIRED_TYPES,
   keyFor,
   newAccessPoint,
@@ -208,7 +209,8 @@ async function start(): Promise<void> {
     app = { state, engine, ai };
     fatal = null;
     repair = null;
-    await loadApprovals(raw[KEY_APPROVED_DESTINATIONS], state.accessPoints);
+    // The marker below is written at the first start of the version that also reads destinations as routes.
+    await loadApprovals(raw[KEY_APPROVED_DESTINATIONS], state.accessPoints, raw[KEY_CONSENT_BEFORE_PROMPT] === undefined);
     await loadConsentBeforePrompt(raw[KEY_CONSENT_BEFORE_PROMPT], state);
     unscannedProtected = [];
     autoScanned.clear();
@@ -1374,15 +1376,29 @@ function isServiceHost(origin: string): boolean {
 
 /**
  * Reads the approved destinations. Before this was stored (the first start after an update), the destinations of the
- * services there are count as approved.
+ * services there are count as approved. At the first start of the version that reads destinations as routes
+ * (`routesNew`), a service whose address differs from an agreed destination only by a trailing slash keeps it, because
+ * the destination was stored without one; an address with a query or a fragment does not, because no agreement ever
+ * named its query.
  */
-async function loadApprovals(value: unknown, points: readonly AccessPoint[]): Promise<void> {
+async function loadApprovals(value: unknown, points: readonly AccessPoint[], routesNew: boolean): Promise<void> {
   if (value === undefined) {
     approved = new Set(points.map((point) => destinationOf(point)).filter((destination): destination is string => destination !== null));
     await store.set({ [KEY_APPROVED_DESTINATIONS]: [...approved] });
     return;
   }
   approved = new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
+  if (!routesNew) {
+    return;
+  }
+  const carried = points
+    .filter((point) => formerDestinationOf(point) !== null && approved.has(formerDestinationOf(point) ?? ""))
+    .map((point) => destinationOf(point))
+    .filter((destination): destination is string => destination !== null && !approved.has(destination));
+  if (carried.length > 0) {
+    approved = new Set([...approved, ...carried]);
+    await store.set({ [KEY_APPROVED_DESTINATIONS]: [...approved] });
+  }
 }
 
 /** Records the destination the user agreed to with Save, and forgets those no service has any more. */

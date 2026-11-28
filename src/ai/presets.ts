@@ -204,6 +204,18 @@ export function destinationOf(point: Pick<AccessPoint, "type" | "endpoint">): st
 }
 
 /**
+ * The destination as versions before routes stored it (scheme, host, port and path without trailing slashes), for an
+ * address without a query or a fragment, the only one whose agreement carries over to its route. Null otherwise.
+ */
+export function formerDestinationOf(point: Pick<AccessPoint, "type" | "endpoint">): string | null {
+  const checked = validateEndpoint(point.endpoint);
+  if (FIXED_ENDPOINTS[point.type] !== undefined || !checked.ok || checked.url.search !== "" || checked.url.hash !== "" || /[?#]/.test(point.endpoint)) {
+    return null;
+  }
+  return `${checked.url.protocol}//${checked.url.host}${checked.url.pathname.replace(/\/+$/, "")}`;
+}
+
+/**
  * What the consent dialog names as the place the mail goes to: the scheme, host, port, path and query of the address
  * it agrees to, as the editor holds it (the fixed address of a provider-bound type).
  */

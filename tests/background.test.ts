@@ -2359,6 +2359,20 @@ describe("the destinations agreed to", () => {
     expect(fake.storage.approvedDestinations).toEqual(["http://localhost:11434/v1"]);
   });
 
+  it("carry over once to the route of a stored service that only adds a trailing slash, never to one with a query", async () => {
+    const slash = accessPoint({ id: "slash", type: "systemone", endpoint: "http://localhost:8000/v1/systemone/", model: "", apiKey: "" });
+    const query = accessPoint({ id: "query", type: "systemone", endpoint: "http://localhost:8000/v1/systemone?upstream=b", model: "", apiKey: "" });
+    // As the version before routes stored them: without the trailing slash and without the query.
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [slash, query], approvedDestinations: ["http://localhost:8000/v1/systemone"] });
+    fake.granted.add("http://localhost/*");
+    const http = fakeFetch(() => jsonResponse({ answers: { spam: { type: "noul", noul: 0.9 } } }));
+    const background = await loadBackground(fake, http.fetch);
+    await settle();
+    expect(await background.send("testAccessPoint", { id: "slash" })).toMatchObject({ ok: true, result: { ok: true } });
+    expect(await background.send("testAccessPoint", { id: "query" })).toMatchObject({ ok: true, result: { ok: false } });
+    expect(http.requests.map((request) => request.url)).toEqual(["http://localhost:8000/v1/systemone/"]);
+  });
+
   it("go with the services that Replace replaces, and an imported route with a query arrives switched off", async () => {
     const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [ollama], approvedDestinations: ["http://localhost:11434/v1"] });
     fake.granted.add("http://localhost/*");
