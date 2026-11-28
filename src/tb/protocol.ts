@@ -86,12 +86,15 @@ export interface Requests {
   startScan: { request: { from: number | null; to: number | null }; result: null };
   cancelScan: { request: Record<string, never>; result: null };
   createScreeningFolder: { request: { accountId: string }; result: { path: string } };
-  /** `approved`: sent by the editor's Save, which shows the consent dialog for a destination not agreed to yet. */
+  /**
+   * `approved`: sent by the editor's Save, which shows the consent dialog for a destination not agreed to yet.
+   * `keep`: hosts an open editor obtained and has not saved yet, which are not given back with the hosts nothing needs.
+   */
   saveAccessPoint: {
-    request: { id: string | null; definition: AccessPointDefinition; apiKey: string | null; approved?: boolean };
+    request: { id: string | null; definition: AccessPointDefinition; apiKey: string | null; approved?: boolean; keep?: string[] };
     result: { id: string };
   };
-  removeAccessPoint: { request: { id: string }; result: { revocationConfirmed: boolean } };
+  removeAccessPoint: { request: { id: string; keep?: string[] }; result: { revocationConfirmed: boolean } };
   /** Hosts an editor obtained and that were not saved with a service: they go back unless something needs them. */
   giveBackHosts: { request: { origins: string[] }; result: null };
   moveAccessPoint: { request: { id: string; direction: -1 | 1 }; result: null };

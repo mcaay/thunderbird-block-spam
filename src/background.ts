@@ -1162,9 +1162,14 @@ async function releaseHosts(origins: Iterable<string>, points: readonly AccessPo
  * editor obtained for "Load models". A pattern for all sites, which only the user can grant in the Add-ons Manager,
  * stays.
  */
-async function releaseUnneededHosts(points: readonly AccessPoint[]): Promise<void> {
+async function releaseUnneededHosts(points: readonly AccessPoint[], keep: readonly string[]): Promise<void> {
   const granted = await browser.permissions.getAll().catch(() => null);
-  await releaseHosts((granted?.origins ?? []).filter(isServiceHost), points);
+  await releaseHosts((granted?.origins ?? []).filter((origin) => isServiceHost(origin) && !keep.includes(origin)), points);
+}
+
+/** The hosts an open editor obtained and still holds, as a page sends them. */
+function asKept(value: unknown): string[] {
+  return value === undefined ? [] : asArray(value, "keep", asString);
 }
 
 /**
@@ -1633,6 +1638,7 @@ const handlers: Handlers = {
     const newKey = asKey(args.apiKey);
     // True only from the editor's Save, which shows the consent dialog for a destination not agreed to yet.
     const agreed = args.approved === undefined ? false : asBoolean(args.approved, "approved");
+    const keep = asKept(args.keep);
     const existing = id === null ? null : findPoint(state, id);
     if (existing !== null && existing.type !== definition.type) {
       throw new Error(t("errorTypeChange"));
@@ -1651,7 +1657,7 @@ const handlers: Handlers = {
       state.accessPoints.push(point);
       await state.saveAccessPoints();
       await syncApprovals(state.accessPoints, agreed ? destinationOf(point) : null);
-      await releaseUnneededHosts(state.accessPoints);
+      await releaseUnneededHosts(state.accessPoints, keep);
       return { id: point.id };
     }
     // Editing an access point clears "needs attention" and the cool-down.
@@ -1661,7 +1667,7 @@ const handlers: Handlers = {
     await syncApprovals(state.accessPoints, agreed ? destinationOf(existing) : null);
     // A service that moved to another host gives the old one back, unless another service still needs it, and so
     // does every other host nothing needs any more.
-    await releaseUnneededHosts(state.accessPoints);
+    await releaseUnneededHosts(state.accessPoints, keep);
     if (switched && (wish.services?.ids.includes(existing.id) === true || wish.servicesOutcome?.ids.includes(existing.id) === true)) {
       // Switched by hand: a service that waited for the scan is settled by this, and what its wish came to is history.
       await saveWish({ ...wish, services: withoutService(wish.services, existing.id), servicesOutcome: outcomeWithoutService(wish.servicesOutcome, existing.id) });
@@ -1672,6 +1678,7 @@ const handlers: Handlers = {
   async removeAccessPoint(args) {
     const { state } = need();
     const id = asId(args.id, "id");
+    const keep = asKept(args.keep);
     const point = findPoint(state, id);
     // Cleared before revoking, so that a token refresh still running is not installed.
     const auth = point.auth;
@@ -1685,8 +1692,8 @@ const handlers: Handlers = {
     await cancelSignInOf([id]);
     const revocationConfirmed = await revoke(auth);
     await syncApprovals(state.accessPoints, null);
-    await releaseHosts(requiredOrigins(point) ?? [], state.accessPoints);
-    await releaseUnneededHosts(state.accessPoints);
+    await releaseHosts((requiredOrigins(point) ?? []).filter((origin) => !keep.includes(origin)), state.accessPoints);
+    await releaseUnneededHosts(state.accessPoints, keep);
     await releaseMailConsent(state);
     return { revocationConfirmed };
   },

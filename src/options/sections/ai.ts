@@ -94,6 +94,8 @@ interface Editor {
   dirty(): boolean;
   /** Closed without saving: a host the editor obtained for "Load models" goes back unless something needs it. */
   release(): void;
+  /** The host the open editor obtained and has not saved yet: a change elsewhere on the pane does not give it back. */
+  held(): string[];
 }
 
 /** An editor that was closed with changes: Undo of the confirmation opens it again as it was, with everything that was typed. */
@@ -1170,7 +1172,8 @@ export function aiSection(shell: Shell): Section {
       consentedTo = null;
       void send("giveBackHosts", { origins: [origin] }).catch(() => undefined);
     };
-    editor = { id: existing?.id ?? null, serial, element, name: existing?.name ?? presetName, focus: () => name.focus(), dirty, release };
+    const held = (): string[] => (obtained === null ? [] : [obtained]);
+    editor = { id: existing?.id ?? null, serial, element, name: existing?.name ?? presetName, focus: () => name.focus(), dirty, release, held };
     drawList();
     element.scrollIntoView({ block: "nearest" });
     if (focus === "key" && type !== "chatgpt") {
@@ -1322,7 +1325,7 @@ export function aiSection(shell: Shell): Section {
             }
             enabled.checked = true;
           }
-          await send("saveAccessPoint", { id: point.id, definition: definitionOf(point, { enabled: enabled.checked }), apiKey: null });
+          await send("saveAccessPoint", { id: point.id, definition: definitionOf(point, { enabled: enabled.checked }), apiKey: null, keep: editor?.held() ?? [] });
         }),
     });
     const withFocus = <T extends HTMLElement>(element: T, focus: string): T => {
@@ -1364,7 +1367,7 @@ export function aiSection(shell: Shell): Section {
             confirmLabel: t("remove"),
             danger: true,
             onConfirm: async () => {
-              const { revocationConfirmed } = await send("removeAccessPoint", { id: point.id });
+              const { revocationConfirmed } = await send("removeAccessPoint", { id: point.id, keep: editor?.held() ?? [] });
               tests.delete(point.id);
               forgetDiscarded();
               if (!revocationConfirmed) {

@@ -2155,6 +2155,16 @@ describe("hosts that an editor or a sign-in obtained", () => {
     await background.send("saveAccessPoint", { id: "ollama", definition: { type: "openai-chat", name: "Local", enabled: true, endpoint: ollama.endpoint, model: "qwen3:8b" }, apiKey: null, approved: true });
     // Only the host permission of one service is ever given back this way.
     expect(fake.granted).toEqual(new Set(["http://localhost/*", "https://*/*", "moz-extension://block-spam/*"]));
+    // A host an open editor obtained for "Load models" stays while that editor is open.
+    fake.granted.add("https://collector.example/*");
+    await background.send("saveAccessPoint", {
+      id: "ollama",
+      definition: { type: "openai-chat", name: "Local", enabled: false, endpoint: ollama.endpoint, model: "qwen3:8b" },
+      apiKey: null,
+      keep: ["https://collector.example/*"],
+    });
+    expect(fake.granted.has("https://collector.example/*")).toBe(true);
+    expect((await background.send("removeAccessPoint", { id: "ollama", keep: "https://collector.example/*" } as never)).ok).toBe(false);
   });
 
   it("include the permission to send mail when a first ChatGPT sign-in is cancelled", async () => {
