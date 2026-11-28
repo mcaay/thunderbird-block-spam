@@ -1740,7 +1740,7 @@
     "message": "The decision model of TypeSafe. It can answer with nothing but a probability, and it is the cheapest and fastest choice."
   },
   "presetHint_openrouter_decisions": {
-    "message": "Jev and other decision models through an OpenRouter account."
+    "message": "Jev and other decision models through an OpenRouter account. Whether the mail is kept follows your OpenRouter privacy settings: allow only providers that do not log or train on prompts."
   },
   "presetHint_cloudflare_clef": {
     "message": "The decision model of Cloudflare, billed through your Cloudflare account. It needs your account id and an API token."

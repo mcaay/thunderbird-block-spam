@@ -1740,7 +1740,7 @@
     "message": "Model decyzyjny firmy TypeSafe. Może odpowiedzieć wyłącznie prawdopodobieństwem i jest najtańszym oraz najszybszym wyborem."
   },
   "presetHint_openrouter_decisions": {
-    "message": "Jev i inne modele decyzyjne dostępne przez konto OpenRouter."
+    "message": "Jev i inne modele decyzyjne dostępne przez konto OpenRouter. To, czy poczta jest przechowywana, zależy od Twoich ustawień prywatności w OpenRouter: dopuść tylko dostawców, którzy nie zapisują promptów i nie trenują na nich modeli."
   },
   "presetHint_cloudflare_clef": {
     "message": "Model decyzyjny firmy Cloudflare, rozliczany przez konto Cloudflare. Wymaga identyfikatora konta i tokenu API."
