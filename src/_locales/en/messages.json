@@ -162,7 +162,7 @@
     "message": "Log"
   },
   "catLearning": {
-    "message": "Learning"
+    "message": "Outgoing mail"
   },
   "catIncoming": {
     "message": "Incoming mail"
@@ -191,8 +191,26 @@
   "backupLead": {
     "message": "Save the lists, the settings and the AI services to a file, or load them from one."
   },
-  "overviewLead": {
-    "message": "Block Spam moves mail from blocked senders to the Spam folder, never touches mail from people you write to, and can ask an AI service about everyone else."
+  "overviewHow1": {
+    "message": "When you send an email, the recipient is added to the white list (or their entire domain, if it’s a custom domain, not a public one like gmail.com or outlook.com)."
+  },
+  "overviewHow2": {
+    "message": "You can scan your entire Sent folder to prefill the white list in one go."
+  },
+  "overviewHow3": {
+    "message": "When you get an email and:"
+  },
+  "overviewHow3a": {
+    "message": "the sender is on the white list, it stays in your inbox - Block Spam leaves it untouched."
+  },
+  "overviewHow3b": {
+    "message": "the sender is on the black list, it goes to the Spam folder and is marked as read."
+  },
+  "overviewHow3c": {
+    "message": "the sender is on neither list, it goes to the AI for assessment (only if an AI service is configured) - if the AI decides it’s spam, the sender is added to the black list and the message is moved to the Spam folder."
+  },
+  "overviewHow4": {
+    "message": "At any point in time, you can look at the $1 to see what Block Spam did with each email and easily change whatever was done."
   },
   "protectionTitle": {
     "message": "Protection"
@@ -204,7 +222,7 @@
     "message": "New mail in monitored folders is checked against the lists, and mail from blocked senders goes to the Spam folder. Mail that arrived before protection was switched on is never touched."
   },
   "protectionMore": {
-    "message": "Mail from unknown senders, those on neither list, is scored by an AI service when one is switched on. Otherwise it follows the setting under $1. Learning from sent mail, the shortcuts and the Block Spam button in the toolbar work whether protection is on or off."
+    "message": "Mail from unknown senders, those on neither list, is scored by an AI service when one is switched on. Otherwise it follows the setting under $1. Filling the white list from sent mail, the shortcuts and the Block Spam button in the toolbar work whether protection is on or off."
   },
   "protectionSwitchOn": {
     "message": "Switch protection on"
@@ -1272,7 +1290,7 @@
     "message": "Everyone you write to goes on the white list: the whole domain for a company, the single address at a public mail provider."
   },
   "learningMore": {
-    "message": "Learning reads only the recipients of your sent mail, never uses AI, and never overrides a block you set by hand. It works whether protection is on or off."
+    "message": "For the white list, Block Spam reads only the recipients of your sent mail, never uses AI, and never overrides a block you set by hand. This works whether protection is on or off."
   },
   "sentFoldersTitle": {
     "message": "Sent folders"

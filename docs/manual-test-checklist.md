@@ -186,7 +186,7 @@ Overview:
 - [ ] Setup step 1 while a long scan runs: a spinner, a progress bar that fills, Cancel, and no filled button on step 3. After Cancel the step shows its number again and "Scan again" is filled. Only after the scan has ended does the step show its check mark.
 - [ ] A scan in an account whose Sent folders are empty says that no sent mail was found and links to the Sent folders.
 - [ ] With an AI service on, switch protection on while a scan is still running: a dialog asks whether to wait for the scan. "Wait for the scan" leaves protection off for now and switches it on when the scan has finished; until then the note under the switch offers "Don’t switch on", and step 3 has no button. Cancel the scan instead: a bar says that protection was not switched on because the scan was cancelled. "Switch on anyway" switches it on at once. Quit Thunderbird while protection waits for the scan and start it again: the scan runs again and protection follows it.
-- [ ] Cancel a scan in the Learning pane with the keyboard: the focus goes on to "Scan sent mail".
+- [ ] Cancel a scan in the Outgoing mail pane with the keyboard: the focus goes on to "Scan sent mail".
 - [ ] "Block and trust by hand" names the two shortcuts as they are set and links to the pane "Block and trust".
 - [ ] With protection on and a problem (for example a rejected key): the Block Spam button in the toolbar has a badge, and its tooltip names the number of problems and the problems ("Block Spam: 1 problem (AI service not used: OpenAI)"). Without a problem the tooltip says the state ("Block Spam: protection is on"). Its label, when the toolbar shows labels, stays "Block Spam". The badge goes away when the problem is fixed or protection is switched off.
 - [ ] When an AI service first answers 401 for incoming mail, one desktop notification names the service and the remedy. More mail does not repeat it. A click on it opens the Overview.
@@ -219,7 +219,7 @@ Log:
 
 Learning and Incoming mail:
 
-- [ ] Learning: "Scan of sent mail" stands first, the Sent folders of the accounts second.
+- [ ] Outgoing mail: "Scan of sent mail" stands first, the Sent folders of the accounts second.
 - [ ] The folder lists are plain rows with a trash can. "Add folder" is unavailable until a folder is chosen.
 - [ ] The folder menus offer only folders that can be right: no Inbox, Spam, Trash, Drafts, Templates or Outbox as a Sent folder, no Sent, Spam, Trash, Drafts, Templates or Outbox as a monitored folder, neither of these as the screening folder, and no folder that is on one of the other two lists. A folder that was stored before stays listed and can be removed. An account with nothing left to offer says so in one line.
 - [ ] "Mail without an AI verdict" set to the screening folder while an account has none: a line above the folders names the account.
@@ -317,6 +317,7 @@ Block and trust:
 - [ ] AI: change a field in the editor of a service and press Escape, Cancel or "Edit" of another row. Expected (changed in round 6): the editor closes, and where it stood a bar says "Discarded the changes to ..." with "Undo", which opens the editor with everything that was typed. Closing the tab then does not ask.
 - [ ] Export and import: "Merge lists" of a file whose entries are on the other list here reports them as moved and offers Undo. Undo restores the lists exactly. "Replace everything" asks first and says that it cannot be undone.
 - [ ] One mail account: the Advanced pane shows no "Sharing between accounts" and its lead sentence does not name it, "Learn more" of Lists has no sentence about it, and the Lists pane shows no "Applies to" menu and no "Applies to" column. With an entry of a removed account the column stays.
+- [ ] Overview: under the heading stands the numbered list of what Block Spam does, with a), b), c) under step 3 and "Log" in step 4 opening the Log.
 - [ ] Overview: the last group is "Privacy", one paragraph with "Learn more", which says what an AI service receives, that nothing else leaves the computer, the provider's terms, the unencrypted keys and that no full access is asked for. The check of "Setup complete" and of done steps has the green of "On".
 - [ ] Overview: the status line stands directly under "Protection". "Check again" on the warning about a missing Spam folder answers "Checked at ...: the Spam folder is still missing." when nothing changed.
 - [ ] The warning about a missing Spam folder names Account Settings, "Spam Settings" and "Move new spam messages to:". Following it makes the warning go away after "Check again".
@@ -337,7 +338,7 @@ Block and trust:
 - [ ] AI: press "Add…" or "Edit" of another row while an editor holds changes. Expected: the same bar with "Undo" where the editor stood. "Edit" on that row opens a fresh editor and the bar is gone. An unchanged editor closes without a bar. The close button of the bar puts the focus on "Edit" of the row.
 - [ ] AI: "Test" with a cutoff of 0.85. A score above it: "Works: ... above the cutoff of 0.85." in green. A score that is not: "The service answers, but ... not above the cutoff of 0.85 ..." in the warning color. Change the cutoff: the line follows.
 - [ ] Log: trust or block from a row, then "Undo". Expected: "Taken back: ... is on the black list again." (or the white list, or neither list), and "The message is back in ..." only when the message was moved back.
-- [ ] Every bar with Undo (Lists, Learning, Incoming mail, Advanced, AI), the import report and what its Undo says end with a close button. Closing moves the focus to a control, never to nothing.
+- [ ] Every bar with Undo (Lists, Outgoing mail, Incoming mail, Advanced, AI), the import report and what its Undo says end with a close button. Closing moves the focus to a control, never to nothing.
 - [ ] Lists and Log with more than one page: Tab reaches one control of the table and the next Tab reaches "Show N more". Up, Down, Home and End move between rows, Left and Right between the action and "Show message" of a log row. After a removal or an action Tab still enters at that row.
 - [ ] Export and import: "Merge lists" of a file whose entries are on the other list here names them: "Moved to the white list: ..." and "Moved to the black list: ...", the first ten and then "and N more".
 - [ ] A screen reader on the cutoff field says the value and the range 0 to 1, also after an arrow key and after typing.
@@ -361,8 +362,8 @@ Block and trust:
 - [ ] Lists, a value that is on that list already by hand: the bar says so and offers no Undo. An invalid value: the error stands under the field as before, and the bar is gone.
 - [ ] The category list with the keyboard: Tab from the state under the name lands on the current category, the next Tab reaches the pane. Up, Down, Home and End (and Left and Right, also in a narrow window) move between the categories and the pane follows. Shift+Tab from the pane comes back to the current category. After every arrow key the focus ring is on the category whose pane is shown, and the next arrow key goes on from there.
 - [ ] Lists, add an entry, then remove a row of the table: the bar of the add stays above the table without "Undo", the removed row offers "Undo", and no row moves. Undo of the removal puts the row back.
-- [ ] Learning, protection waiting for the scan: directly under the progress of the scan, before "Sent folders", the pane reads "Protection switches on when the scan has finished. If you cancel the scan, protection stays off." Afterwards the same place says what came of it.
-- [ ] Learning with a screen reader: entering the row of the scan announces the group "Scan of sent mail" with the hint of the dates once; the parts of a date field do not repeat it.
+- [ ] Outgoing mail, protection waiting for the scan: directly under the progress of the scan, before "Sent folders", the pane reads "Protection switches on when the scan has finished. If you cancel the scan, protection stays off." Afterwards the same place says what came of it.
+- [ ] Outgoing mail with a screen reader: entering the row of the scan announces the group "Scan of sent mail" with the hint of the dates once; the parts of a date field do not repeat it.
 - [ ] Lists: the lead says what the white list and the black list do and that an address entry beats a domain entry; "Learn more" starts with how a sender is matched.
 - [ ] Incoming mail, an account without a screening folder: "... stays where it is until you choose or create a folder below." The warning on the Overview has the button "Set up the folder" (or "Set up the folders"). The bar "Mail without an AI verdict is now moved ..." has the button "Show the setting".
 - [ ] Polish log and popup: "przeniesiono do folderu do sprawdzenia"; observed decisions read "trafiłaby do Niechcianych", "trafiłaby do folderu do sprawdzenia", "trafiłaby do Odebranych".

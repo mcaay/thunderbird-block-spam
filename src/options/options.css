@@ -193,6 +193,7 @@ main {
 .pane p,
 .pane .description,
 .pane .ways li,
+.pane .how li,
 dialog.modal p,
 dialog.modal .description {
   line-height: 1.8;
@@ -432,6 +433,22 @@ h2 > .state {
 
 .ways-short {
   margin: 4px 0;
+}
+
+/* What Block Spam does, step by step: the lead of the Overview. The cases of a step are lettered a), b), c). */
+.how {
+  padding-inline-start: 18px;
+}
+
+.how ol {
+  margin: 0;
+  padding-inline-start: 22px;
+  list-style-type: lettered;
+}
+
+@counter-style lettered {
+  system: extends lower-alpha;
+  suffix: ") ";
 }
 
 /*

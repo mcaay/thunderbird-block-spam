@@ -162,7 +162,7 @@
     "message": "Dziennik"
   },
   "catLearning": {
-    "message": "Uczenie"
+    "message": "Poczta wychodząca"
   },
   "catIncoming": {
     "message": "Poczta przychodząca"
@@ -191,8 +191,26 @@
   "backupLead": {
     "message": "Zapisz listy, ustawienia i usługi AI do pliku albo wczytaj je z pliku."
   },
-  "overviewLead": {
-    "message": "Block Spam przenosi pocztę od zablokowanych nadawców do Niechcianych, nigdy nie rusza poczty od osób, do których piszesz, a o wszystkich pozostałych może zapytać usługę AI."
+  "overviewHow1": {
+    "message": "Gdy wysyłasz wiadomość, odbiorca trafia na białą listę (albo cała jego domena, jeśli to domena firmowa, a nie publiczna, jak gmail.com czy outlook.com)."
+  },
+  "overviewHow2": {
+    "message": "Możesz przeskanować cały folder wysłanych, aby za jednym razem wypełnić białą listę."
+  },
+  "overviewHow3": {
+    "message": "Gdy dostajesz wiadomość, a:"
+  },
+  "overviewHow3a": {
+    "message": "nadawca jest na białej liście, wiadomość zostaje w Odebranych - Block Spam jej nie rusza."
+  },
+  "overviewHow3b": {
+    "message": "nadawca jest na czarnej liście, wiadomość trafia do Niechcianych i zostaje oznaczona jako przeczytana."
+  },
+  "overviewHow3c": {
+    "message": "nadawca nie jest na żadnej liście, wiadomość ocenia AI (tylko jeśli dodano usługę AI) - jeśli AI uzna ją za spam, nadawca trafia na czarną listę, a wiadomość do Niechcianych."
+  },
+  "overviewHow4": {
+    "message": "W każdej chwili $1 pokazuje, co Block Spam zrobił z każdą wiadomością, i pozwala łatwo zmienić to, co zostało zrobione."
   },
   "protectionTitle": {
     "message": "Ochrona"
@@ -204,7 +222,7 @@
     "message": "Nowa poczta w monitorowanych folderach jest porównywana z listami, a poczta od zablokowanych nadawców trafia do Niechcianych. Poczta odebrana przed włączeniem ochrony nigdy nie jest ruszana."
   },
   "protectionMore": {
-    "message": "Pocztę od nieznanych nadawców, czyli tych spoza obu list, ocenia usługa AI, o ile jakaś jest włączona. W przeciwnym razie obowiązuje ustawienie z kategorii $1. Uczenie z wysłanej poczty, skróty klawiszowe i przycisk Block Spam na pasku narzędzi działają niezależnie od tego, czy ochrona jest włączona."
+    "message": "Pocztę od nieznanych nadawców, czyli tych spoza obu list, ocenia usługa AI, o ile jakaś jest włączona. W przeciwnym razie obowiązuje ustawienie z kategorii $1. Wypełnianie białej listy z wysłanej poczty, skróty klawiszowe i przycisk Block Spam na pasku narzędzi działają niezależnie od tego, czy ochrona jest włączona."
   },
   "protectionSwitchOn": {
     "message": "Włącz ochronę"
@@ -1272,7 +1290,7 @@
     "message": "Wszyscy, do których piszesz, trafiają na białą listę: w przypadku firmy cała domena, u publicznego dostawcy poczty pojedynczy adres."
   },
   "learningMore": {
-    "message": "Uczenie odczytuje tylko odbiorców wysłanej poczty, nigdy nie używa AI i nigdy nie uchyla ręcznej blokady. Działa niezależnie od tego, czy ochrona jest włączona."
+    "message": "Na potrzeby białej listy Block Spam odczytuje tylko odbiorców wysłanej poczty, nigdy nie używa AI i nigdy nie uchyla ręcznej blokady. Działa to niezależnie od tego, czy ochrona jest włączona."
   },
   "sentFoldersTitle": {
     "message": "Foldery wysłanej poczty"

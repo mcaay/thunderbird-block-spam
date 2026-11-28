@@ -182,7 +182,16 @@ export function overviewSection(shell: Shell): Section {
       ...withMore(t("overviewPrivacy"), learnMore(t("privacyTitle"), t("aiHint"), t("privacyText"), t("privacyProvider"), t("aiSecretsHint"), t("privacyAccess"))),
     ),
   );
-  replace(root, h("h1", { text: t("catOverview"), tabIndex: -1 }), h("p", { class: "lead", text: t("overviewLead") }), fatalBox, body);
+  // What Block Spam does, as the owner wrote it: step by step, the cases of incoming mail lettered under their step.
+  const how = h(
+    "ol",
+    { class: "lead how" },
+    h("li", { text: t("overviewHow1") }),
+    h("li", { text: t("overviewHow2") }),
+    h("li", {}, t("overviewHow3"), h("ol", {}, h("li", { text: t("overviewHow3a") }), h("li", { text: t("overviewHow3b") }), h("li", { text: t("overviewHow3c") }))),
+    h("li", {}, ...tNodes("overviewHow4", paneLink("log", t("catLog"), () => shell.go("log")))),
+  );
+  replace(root, h("h1", { text: t("catOverview"), tabIndex: -1 }), how, fatalBox, body);
   // The third outcome of a scan that something waited for stands directly after the second, wherever that stands.
   servicesOutcome.after(choiceOutcome);
 
