@@ -5,7 +5,6 @@ import { CHATGPT_RESPONSES_URL } from "../../src/ai/chatgpt";
 import { TOKEN_URL } from "../../src/ai/chatgptAuth";
 import {
   errorCodeFromBody,
-  errorMessageFromBody,
   isLoopbackHost,
   originPattern,
   parseRetryAfter,
@@ -14,7 +13,6 @@ import {
   readText,
   request,
   RESPONSE_LIMIT_BYTES,
-  safeMessage,
   statusError,
   validateEndpoint,
 } from "../../src/ai/http";
@@ -125,26 +123,15 @@ describe("HTTP helpers", () => {
     expect(parseRetryAfter("Infinity", NOW)).toBeNull();
   });
 
-  it("finds the error message of each provider's error shape", () => {
-    expect(errorMessageFromBody({ error: { message: "Incorrect API key", type: "invalid_request_error", code: "invalid_api_key" } })).toBe(
-      "invalid_api_key: invalid_request_error: Incorrect API key",
-    );
-    expect(errorMessageFromBody({ type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } })).toBe(
-      "authentication_error: invalid x-api-key",
-    );
-    expect(errorMessageFromBody({ detail: "max_tokens_exceeded" })).toBe("max_tokens_exceeded");
-    expect(errorMessageFromBody({ detail: [{ loc: ["body", "state"], msg: "Field required" }] })).toContain("Field required");
-    expect(errorMessageFromBody({ success: false, errors: [{ code: 10000, message: "Authentication error" }] })).toBe("Authentication error");
-    expect(errorMessageFromBody({ error: "invalid_grant", error_description: "expired" })).toBe("invalid_grant: expired");
-    expect(errorMessageFromBody("plain text")).toBe("plain text");
-    expect(errorMessageFromBody(null)).toBe("");
+  it("finds the error code of each provider's error shape", () => {
     expect(errorCodeFromBody({ error: { code: "insufficient_quota" } })).toBe("insufficient_quota");
+    expect(errorCodeFromBody({ type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } })).toBe("authentication_error");
     expect(errorCodeFromBody({ error: "invalid_grant" })).toBe("invalid_grant");
+    expect(errorCodeFromBody("plain text")).toBe("");
+    expect(errorCodeFromBody(null)).toBe("");
   });
 
-  it("removes secrets from messages and shortens them", () => {
-    expect(safeMessage("Incorrect API key provided: sk-secret-123.", ["sk-secret-123"])).toBe("Incorrect API key provided: ***.");
-    expect(safeMessage("x".repeat(1000)).length).toBeLessThanOrEqual(303);
+  it("keeps only the status and an exact known code of a failed request", () => {
     // What is kept of a failed request is the status and a known code of the provider, never its own words, which can
     // quote the mail or the key.
     expect(statusError(401, { error: { message: "bad key sk-secret-123", code: "invalid_api_key" } }, null, NOW).message).toBe("HTTP 401: invalid_api_key");
