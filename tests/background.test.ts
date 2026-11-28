@@ -29,6 +29,10 @@ function deferred<T>(): { promise: Promise<T>; resolve(value: T): void } {
 async function settle(): Promise<void> {
   for (let round = 0; round < 5; round += 1) {
     await new Promise((done) => setImmediate(done));
+    // Digests run off the thread. One asked for now finishes after those already asked for, so work that waits for
+    // a digest goes on before the test looks; under load a fixed number of rounds alone was not enough, and the
+    // rest of a test's work then ran into the next test.
+    await crypto.subtle.digest("SHA-256", new Uint8Array(1));
   }
 }
 
