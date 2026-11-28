@@ -2178,7 +2178,7 @@
     "message": "Eksport"
   },
   "exportHint": {
-    "message": "Jeden plik z listami, ustawieniami i usługami AI, bez ich kluczy i danych logowania. Wpisy i foldery konta są zapisywane z adresem e\u2011mail tego konta."
+    "message": "Jeden plik z listami, ustawieniami i usługami AI, bez ich kluczy i danych logowania. Wpisy i foldery konta są zapisywane z adresem e\u2011mail tego konta. Zawiera wszystkich, do których piszesz, więc chroń go tak jak swoją pocztę."
   },
   "exportButton": {
     "message": "Eksportuj do pliku…"

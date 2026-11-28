@@ -2178,7 +2178,7 @@
     "message": "Export"
   },
   "exportHint": {
-    "message": "One file with the lists, the settings and the AI services, without their keys and sign\u2011ins. Entries and folders of an account are saved with the account’s email address."
+    "message": "One file with the lists, the settings and the AI services, without their keys and sign\u2011ins. Entries and folders of an account are saved with the account’s email address. It lists everyone you write to: keep it as private as your mail."
   },
   "exportButton": {
     "message": "Export to a file…"
