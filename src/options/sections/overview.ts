@@ -630,7 +630,8 @@ export function overviewSection(shell: Shell): Section {
     const noAccounts = current.accounts.length === 0;
     const waiting = current.status.wish.waiting;
     // A scan with a start date did not read the mail sent before it: the step says so as long as it is the last one.
-    const from = scan === "done" ? current.status.scanFrom : null;
+    // The result of a scan of this session says it already, right under the step.
+    const from = scan === "done" && current.status.scan === null ? current.status.scanFrom : null;
     const signature = JSON.stringify([scan, hasAi, settings.protection, complete, noAccounts, waiting, from]);
     if (setup.dataset.signature === signature) {
       return;

@@ -81,14 +81,15 @@ export function folderEditors(accounts: readonly AccountView[], options: FolderE
           return h("div", { class: "account-block" }, h("h3", {}, ...addressed(account.name)), switchRow, description(accountSwitch.offNote(account), null, "indent"));
         }
         const second = accountSwitch?.second;
-        let secondRows: (HTMLElement | null)[] = [];
+        let secondRow: HTMLElement | null = null;
         if (second !== undefined) {
           const secondOn = second.on(account);
           const check = checkRow(`${options.id}-second-${account.id}`, second.label, (checked) => second.onChange(account, checked));
           check.input.checked = secondOn;
           check.input.dataset.focus = "second";
           named(check.input, account.name, second.label);
-          secondRows = [check.row, secondOn ? null : description(second.offNote, null, "indent")];
+          // An option of the protection of the account: indented under it, as dependent options are in Thunderbird's Settings.
+          secondRow = h("div", { class: "sub-option" }, check.row, secondOn ? null : description(second.offNote, null, "indent"));
         }
         const selectId = `${options.id}-add-${account.id}`;
         const select = h(
@@ -147,7 +148,7 @@ export function folderEditors(accounts: readonly AccountView[], options: FolderE
           { class: "account-block" },
           h("h3", {}, ...addressed(account.name)),
           switchRow,
-          ...secondRows,
+          secondRow,
           // Nothing listed and nothing to add is one line, not two that say the same of an account without a usable folder.
           rows.length === 0 && candidates.length === 0 ? description(t("noFolderUsable")) : null,
           // An empty list is one line of text, not an empty box.
