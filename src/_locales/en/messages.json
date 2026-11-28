@@ -830,6 +830,9 @@
   "importSkippedOwnDomain": {
     "message": "Skipped $1 on the black list: it is your own domain, and blocking it would cut off your colleagues."
   },
+  "scanFromNote": {
+    "message": "Mail sent before $1 was not read: people you last wrote to before that date count as unknown senders, and their mail goes to the AI services."
+  },
   "warnScanWaiting_one": {
     "message": "$2 is not protected yet: no scan has read its sent mail. Until one has, its new mail is not checked, sent to an AI service or moved."
   },

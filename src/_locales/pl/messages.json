@@ -830,6 +830,9 @@
   "importSkippedOwnDomain": {
     "message": "Pominięto $1 na czarnej liście: to Twoja własna domena, a jej zablokowanie odcięłoby Twoich współpracowników."
   },
+  "scanFromNote": {
+    "message": "Poczta wysłana przed $1 nie została przeczytana: kto dostał od Ciebie ostatnią wiadomość przed tą datą, jest nieznanym nadawcą, a jego poczta trafia do usług AI."
+  },
   "warnScanWaiting_one": {
     "message": "Konto $2 nie jest jeszcze chronione: żadne skanowanie nie przeczytało jego wysłanej poczty. Do tego czasu jego nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona."
   },

@@ -2007,6 +2007,18 @@ describe("the scan of the sent mail, remembered", () => {
     expect(await scanComplete(background)).toBe(true);
   });
 
+  it("tells the pages the start date of a scan, so that they say which sent mail it did not read", async () => {
+    const { background } = await setup();
+    const from = Date.UTC(2020, 0, 1);
+    await background.send("startScan", { from, to: null });
+    await settle();
+    expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { scan: { running: false, from }, scanFrom: from, scanComplete: true } });
+    // A scan without a start date read everything: nothing is left out any more.
+    await background.send("startScan", { from: null, to: null });
+    await settle();
+    expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { scan: { running: false, from: null }, scanFrom: null } });
+  });
+
   it("goes on reading up to now when something waits for a scan that has an end date", async () => {
     const { fake, background } = await setup();
     await background.send("startScan", { from: null, to: Date.UTC(2020, 0, 1) });

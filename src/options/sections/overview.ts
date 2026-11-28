@@ -17,7 +17,7 @@ import { beforeScanText, noVerdictOutcomeText, scanFirstReason, scanWaitReason, 
 import { refreshGrants } from "../aiState";
 import { announce, bar, button, byId, checkRow, closeButton, description, dialog, download, guard, h, iconButton, learnMore, named, notice, paneLink, reconcile, replace, setUnavailable, tNodes, whileBusy, withMore } from "../dom";
 import type { Child, Keyed } from "../dom";
-import { formatLogTime, formatScore, formatShortTime } from "../format";
+import { formatDate, formatLogTime, formatScore, formatShortTime } from "../format";
 import { icon } from "../icons";
 import { logReader } from "../logData";
 import { accountName, forgetAccounts } from "../model";
@@ -629,7 +629,9 @@ export function overviewSection(shell: Shell): Section {
     const next = scan === "running" ? 0 : !scanned ? 1 : !settings.protection ? 3 : 0;
     const noAccounts = current.accounts.length === 0;
     const waiting = current.status.wish.waiting;
-    const signature = JSON.stringify([scan, hasAi, settings.protection, complete, noAccounts, waiting]);
+    // A scan with a start date did not read the mail sent before it: the step says so as long as it is the last one.
+    const from = scan === "done" ? current.status.scanFrom : null;
+    const signature = JSON.stringify([scan, hasAi, settings.protection, complete, noAccounts, waiting, from]);
     if (setup.dataset.signature === signature) {
       return;
     }
@@ -654,7 +656,7 @@ export function overviewSection(shell: Shell): Section {
       step(
         scan === "done" ? "done" : scan === "running" ? "running" : "todo",
         t("step1Title"),
-        t("step1Text"),
+        from === null ? t("step1Text") : `${t("step1Text")} ${t("scanFromNote", formatDate(from))}`,
         scanStatus.element,
         scanButton,
       ),

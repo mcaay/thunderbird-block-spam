@@ -1624,7 +1624,8 @@ const handlers: Handlers = {
     return {
       fatal,
       repair,
-      scan: scan?.progress ?? null,
+      scan: scan === null ? null : { ...scan.progress, from: scan.range.from },
+      scanFrom: app?.state.scanFrom ?? null,
       scanComplete: app !== null && scanCovers(app.state),
       signIn: {
         url: signIn?.url ?? null,

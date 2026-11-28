@@ -232,8 +232,10 @@ export interface Status {
    * are all that is wrong and each can be set back to its default. Null otherwise.
    */
   repair: string[] | null;
-  /** The scan of this session, while the background page lives. */
-  scan: ScanProgress | null;
+  /** The scan of this session, while the background page lives, with its start date (null for none). */
+  scan: (ScanProgress & { from: number | null }) | null;
+  /** The start date of the last complete scan of the sent mail: mail sent before it was not read. Null for none. */
+  scanFrom: number | null;
   /**
    * A scan of the sent mail has run to its end with no end date, in any session, so that the people the user writes
    * to are on the white list. Remembered in storage. Contacts learned in other ways never set it.

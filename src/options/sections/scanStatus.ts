@@ -4,6 +4,7 @@
 import { scanIsComplete } from "../../core/problems";
 import { t } from "../../tb/i18n";
 import { diagnosticText } from "../diagnostic";
+import { formatDate } from "../format";
 import { h } from "../dom";
 import { folderView } from "../model";
 import type { Model } from "../model";
@@ -37,11 +38,13 @@ export function scanText(model: Model): ScanText {
   // A scan that stopped at an end date says so: it leaves newer sent mail unread, so setup step 1 stays open.
   const untilEndDate = scanIsComplete(scan) && scan.untilEndDate;
   const empty = scanIsComplete(scan) && !untilEndDate && scan.scanned === 0;
+  // A start date is the user's choice of how far back the contacts go: the people last written to before it are not learned.
+  const fromNote = scanIsComplete(scan) && !untilEndDate && scan.from !== null ? ` ${t("scanFromNote", formatDate(scan.from))}` : "";
   const summary = untilEndDate
     ? t("scanDoneUntil", scan.scanned, scan.added)
     : empty
       ? t("scanDoneEmpty")
-      : t(scan.cancelled ? "scanCancelled" : "scanDone", scan.scanned, scan.added);
+      : `${t(scan.cancelled ? "scanCancelled" : "scanDone", scan.scanned, scan.added)}${fromNote}`;
   // A folder that could not be read is named with what went wrong: "/Sent: ...".
   const problems = scan.errors.map((error) => {
     const separator = error.indexOf(": ");
