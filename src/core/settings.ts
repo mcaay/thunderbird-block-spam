@@ -3,7 +3,7 @@
 import { normalizeAddress, normalizeDomain } from "./address";
 import { DEFAULT_FORWARD_LABELS } from "./forward";
 import { DEFAULT_CUTOFF } from "./score";
-import type { AccessPoint, AccessPointType, AccountSwitch, ChatGptAuth, Entry, FolderRef, LanguageChoice, NewEntryScope, NoVerdictAction, Settings } from "./types";
+import type { AccessPoint, AccessPointType, AccountSwitch, ChatGptAuth, Entry, FolderRef, ForwardUnresolved, LanguageChoice, NewEntryScope, NoVerdictAction, Settings } from "./types";
 
 export const SCHEMA_VERSION = 1;
 
@@ -30,6 +30,9 @@ export const ACCESS_POINT_TYPES: readonly AccessPointType[] = [
   "chatgpt",
 ];
 
+/** What can happen to a wrapped forward whose original sender cannot be found. */
+export const FORWARD_UNRESOLVED: readonly ForwardUnresolved[] = ["score", "never"];
+
 /** The languages Block Spam can be shown in, and "auto" for Thunderbird's. */
 export const LANGUAGE_CHOICES: readonly LanguageChoice[] = ["auto", "en", "pl"];
 
@@ -52,6 +55,7 @@ export function defaultSettings(now: number): Settings {
     publicDomainsRemoved: [],
     forwardingMailboxes: [],
     forwardLabels: [...DEFAULT_FORWARD_LABELS],
+    forwardUnresolved: "score",
     sentFoldersAdded: [],
     sentFoldersRemoved: [],
     monitoredFoldersAdded: [],
@@ -195,6 +199,8 @@ const SETTINGS_FIELDS: { [Name in keyof Settings]: (value: unknown, path: string
   publicDomainsRemoved: (value, path) => asArray(value, path, asString),
   forwardingMailboxes: (value, path) => asArray(value, path, asString),
   forwardLabels: (value, path) => asArray(value, path, asString),
+  // Settings stored before this option existed score such mail, as they always did.
+  forwardUnresolved: (value, path) => (value === undefined ? "score" : asOneOf<ForwardUnresolved>(value, FORWARD_UNRESOLVED, path)),
   sentFoldersAdded: (value, path) => asArray(value, path, asFolderRef),
   sentFoldersRemoved: (value, path) => asArray(value, path, asFolderRef),
   monitoredFoldersAdded: (value, path) => asArray(value, path, asFolderRef),

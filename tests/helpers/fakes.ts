@@ -181,7 +181,7 @@ export class FakeMail implements MailPort {
     return this.find(messageId).headers ?? {};
   }
 
-  async attachedMessageFrom(messageId: number): Promise<string | null> {
+  async attachedMessageFrom(messageId: number, _subject: string): Promise<string | null> {
     return this.find(messageId).attachedFrom ?? null;
   }
 

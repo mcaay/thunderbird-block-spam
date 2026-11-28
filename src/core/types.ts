@@ -41,6 +41,9 @@ export interface FolderRef {
 
 export type NewEntryScope = "shared" | "account";
 export type NoVerdictAction = "leave" | "junk" | "screening";
+
+/** What happens to a wrapped forward whose original sender cannot be found. */
+export type ForwardUnresolved = "score" | "never";
 /** The language of the add-on: Thunderbird's ("auto"), or one the user chose. */
 export type LanguageChoice = "auto" | "en" | "pl";
 
@@ -69,6 +72,11 @@ export interface Settings {
   publicDomainsRemoved: string[];
   forwardingMailboxes: string[];
   forwardLabels: string[];
+  /**
+   * A wrapped forward whose original sender cannot be found: "score" is scored like mail from an unknown sender,
+   * "never" is never sent to an AI service and stays where it is.
+   */
+  forwardUnresolved: ForwardUnresolved;
   sentFoldersAdded: FolderRef[];
   sentFoldersRemoved: FolderRef[];
   monitoredFoldersAdded: FolderRef[];

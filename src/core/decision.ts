@@ -47,8 +47,12 @@ export const REASONS = {
   senderFailed: "sender-failed",
   /** Encrypted mail is never sent to an AI service. */
   encrypted: "encrypted",
-  /** Whether the message is encrypted could not be told three times: it is left where it is and never sent. */
+  /** Whether the message is encrypted, or who sent it, could not be told three times: it is left where it is and never sent. */
   unreadable: "unreadable",
+  /** From names several authors, one of them on a list: the message is not sent, stays where it is, and nobody is listed. */
+  severalAuthors: "several-authors",
+  /** The original sender of a wrapped forward cannot be found, and the user keeps such mail from AI services. */
+  forwardUnresolved: "forward-unresolved",
   senderUnparsed: "sender-unparsed",
   noJunkFolder: "no-junk-folder",
   noScreeningFolder: "no-screening-folder",
@@ -160,9 +164,9 @@ export class MessageReader {
 
   effectiveSender(state: AppState): Promise<EffectiveSender> {
     return resolveEffectiveSender(this.message.author, state.forwardingMailboxes, state.settings.forwardLabels, {
-      parseAddress: async (raw) => (await this.mail.parseAddresses(raw))[0] ?? null,
+      parseAddresses: (raw) => this.mail.parseAddresses(raw),
       headers: () => this.headers(),
-      attachedMessageFrom: () => this.mail.attachedMessageFrom(this.message.id),
+      attachedMessageFrom: () => this.mail.attachedMessageFrom(this.message.id, this.message.subject),
       bodyText: () => this.bodyText(),
     });
   }
@@ -200,12 +204,14 @@ export class MessageReader {
   }
 
   /**
-   * The summary of the receiving server when its own header says DMARC failed for the From domain of a direct
-   * message: the white list then does not trust the sender. Null otherwise, also when the headers cannot be read or
-   * the account's server is not known yet. A wrapped forward is never checked: its headers describe the forwarder.
+   * The summary of the receiving server when its own header says DMARC failed for the From domain of the message:
+   * the white list then does not trust the sender. For a wrapped forward the headers describe the forwarding mailbox,
+   * so its original sender is trusted only while the server does not fail the forwarding mailbox. Null otherwise,
+   * also when the headers cannot be read or the account's server is not known yet.
    */
   async failedVerification(state: AppState, effective: EffectiveSender, usualId = state.authServ.usual(this.message.accountId)): Promise<string | null> {
-    if (effective.source !== "from" || effective.sender === null) {
+    const checked = effective.forwarder !== null ? parseSender(effective.forwarder) : effective.source === "from" ? effective.sender : null;
+    if (checked === null) {
       return null;
     }
     let headers: Record<string, string[]>;
@@ -214,7 +220,7 @@ export class MessageReader {
     } catch {
       return null;
     }
-    return explicitFailure(headers["authentication-results"], effective.sender, usualId);
+    return explicitFailure(headers["authentication-results"], checked, usualId);
   }
 
   /**
@@ -294,7 +300,8 @@ export class MessageReader {
       return { text: "", withheld: "encrypted" };
     }
     const text = buildPayload({
-      from: effective.sender?.address ?? effective.forwarder ?? addressLike(this.message.author) ?? NO_READABLE_ADDRESS,
+      // The sender found for the lists, also one found in a From that could not be parsed (see resolveEffectiveSender).
+      from: effective.sender?.address ?? effective.forwarder ?? NO_READABLE_ADDRESS,
       replyTo: replyTo.length === 0 ? null : replyTo.join(", "),
       to: await this.addressesOf(this.message.recipients),
       subject: this.message.subject,
@@ -430,11 +437,6 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
     return entry;
   };
 
-  if (effective.source === "unreadable") {
-    // Thunderbird failed to parse the sender: without a list lookup nothing is decided, and nothing is sent.
-    return defer();
-  }
-
   /** The headers, or null when they cannot be read. */
   const readHeaders = async (): Promise<Record<string, string[]> | null> => {
     try {
@@ -509,15 +511,27 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
     return finish("no-verdict", action, reason, detail);
   };
 
+  if (effective.source === "unreadable") {
+    // Thunderbird failed to parse the sender, or to read a part that names it: without a list lookup nothing is
+    // decided, and nothing is sent. The third time the message is left where it is.
+    return lastUnreadableTry(state, `${message.accountId} ${message.id}`) ? finish("no-verdict", "none", REASONS.unreadable, "") : defer();
+  }
+
+  // Several authors in From, one of them on a list although the first is not: whom the message is from is not clear,
+  // so it is not sent anywhere, stays where it is, and nobody is listed.
+  if (listed() === null && (effective.authors ?? []).some((author) => matchSender(state.entries, author, message.accountId) !== null)) {
+    return finish("no-verdict", "none", REASONS.severalAuthors, "");
+  }
+
   // For a wrapped forward whose original sender is unknown, the forwarding
   // mailbox's own list status is never used: the sender is simply unknown.
   const match = listed();
   if (match !== null) {
-    if (match.list === "white" && effective.source === "from") {
+    if (match.list === "white") {
       // Only direct mail of a sender the user writes to teaches which server writes the account's headers: mail from
       // unknown senders, which anybody can send in bulk, never does.
       const headers = await readHeaders();
-      if (headers !== null) {
+      if (headers !== null && effective.source === "from") {
         const sample = authSample(headers["authentication-results"]);
         await state.authServ.record(message.accountId, sample.id, sample.count);
       }
@@ -532,6 +546,11 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
     return byList(match);
   }
   unlisted = true;
+
+  if (effective.sender === null && effective.forwarder !== null && state.settings.forwardUnresolved === "never") {
+    // The user keeps forwarded mail whose original sender cannot be found away from AI services.
+    return finish("no-verdict", "none", REASONS.forwardUnresolved, "");
+  }
 
   /**
    * Encrypted mail stays where it is and is never sent. Mail whose encryption cannot be told (its headers or its
@@ -603,7 +622,8 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
   }
 
   const sender = effective.sender;
-  if (sender === null) {
+  if (sender === null || effective.recovered === true) {
+    // No sender, or only an address found in a From that could not be parsed: nobody is listed.
     return finish("spam", "junk", REASONS.aiAbove, "");
   }
   if (effective.forwarder !== null) {

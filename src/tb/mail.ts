@@ -2,6 +2,7 @@
 // identities APIs.
 
 import { normalizeAddress } from "../core/address";
+import { isForwardWrapper } from "../core/forward";
 import type { MailPort, MimePart, SpecialUse } from "../core/ports";
 import { folderKey } from "../core/ports";
 import type { AccountInfo, FolderRef, Identity, MessageInfo } from "../core/types";
@@ -169,12 +170,13 @@ export class ThunderbirdMail implements MailPort {
     return toMimePart(full, 0);
   }
 
-  async attachedMessageFrom(messageId: number): Promise<string | null> {
+  async attachedMessageFrom(messageId: number, subject: string): Promise<string | null> {
     const attachments = await browser.messages.listAttachments(messageId);
-    const attached = attachments.find(
-      (attachment) => attachment.message !== undefined && attachment.contentType.toLowerCase().startsWith("message/rfc822"),
-    );
-    return attached?.message?.author ?? null;
+    const described = attachments.map((attachment) => ({
+      message: attachment.message !== undefined && attachment.contentType.toLowerCase().startsWith("message/rfc822"),
+      subject: attachment.message?.subject ?? "",
+    }));
+    return isForwardWrapper(subject, described) ? (attachments[0]?.message?.author ?? null) : null;
   }
 
   async bodyText(messageId: number): Promise<string> {

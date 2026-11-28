@@ -1,6 +1,6 @@
 // Effective sender resolution, including wrapped forwards.
 
-import { normalizeAddress, parseSender } from "./address";
+import { addressLike, normalizeAddress, parseSender } from "./address";
 import type { Sender } from "./types";
 
 export const DEFAULT_FORWARD_LABELS: readonly string[] = ["From:", "Od:", "Nadawca:"];
@@ -22,18 +22,51 @@ export interface EffectiveSender {
   /** Normalized address of the forwarding mailbox for a wrapped forward, otherwise null. */
   forwarder: string | null;
   source: SenderSource;
+  /** Every author From names that is an address, the sender first, when there is more than one. */
+  authors?: readonly Sender[];
+  /**
+   * True when no mailbox of From could be parsed and the sender is only an address found in its raw value: it is
+   * looked up on the lists, and an AI verdict never lists it.
+   */
+  recovered?: boolean;
 }
 
 /** Lazy access to the parts of a message that only wrapped forwards need. */
 export interface ForwardSources {
-  /** First address of a mailbox header value, or null. */
-  parseAddress(raw: string): Promise<string | null>;
+  /** The addresses of the mailboxes in a header value, in order. Rejects when Thunderbird's parser fails. */
+  parseAddresses(raw: string): Promise<string[]>;
   /** All headers, keyed by lowercase name. */
   headers(): Promise<Record<string, string[]>>;
-  /** Raw From value of the first attached message (message/rfc822), or null. */
+  /**
+   * Raw From value of the attached message of an attached-forward wrapper (see isForwardWrapper), or null when the
+   * message is none.
+   */
   attachedMessageFrom(): Promise<string | null>;
   /** Plain-text body. */
   bodyText(): Promise<string>;
+}
+
+/** The subject without the prefixes of replies and forwards ("Fwd:", "FW:", "RE:", "PD:", "TR:", "WG:", "AW:"), lowercased. */
+export function bareSubject(subject: string): string {
+  let rest = subject.trim().toLowerCase();
+  for (;;) {
+    const next = rest.replace(/^(fwd?|re|pd|odp|tr|wg|aw|sv|vs|rv|enc)\s*(\[\d+\])?\s*:\s*/u, "");
+    if (next === rest) {
+      return rest;
+    }
+    rest = next;
+  }
+}
+
+/**
+ * An attached-forward wrapper, the only message whose attachment may name the original sender: the attached
+ * message is its only attachment, and it carries the subject of that message (with or without a prefix such as
+ * "FW:"). An inline forward carries along whatever the original sender attached, so an attachment of any other
+ * message never names its sender.
+ */
+export function isForwardWrapper(subject: string, attachments: readonly { message: boolean; subject: string }[]): boolean {
+  const [only] = attachments;
+  return attachments.length === 1 && only !== undefined && only.message && bareSubject(only.subject) === bareSubject(subject);
 }
 
 /**
@@ -53,77 +86,99 @@ export async function resolveEffectiveSender(
   labels: readonly string[],
   sources: ForwardSources,
 ): Promise<EffectiveSender> {
-  let fromAddress: string | null;
+  let parsed: string[];
   try {
-    fromAddress = await sources.parseAddress(rawFrom);
+    parsed = await sources.parseAddresses(rawFrom);
   } catch {
     return { sender: null, forwarder: null, source: "unreadable" };
   }
-  const from = fromAddress === null ? null : parseSender(fromAddress);
-  if (from === null) {
-    return { sender: null, forwarder: null, source: "from" };
+  // From is resolved once, for the lists and for the text sent to an AI service: the first mailbox that is an address.
+  const authors: Sender[] = [];
+  for (const item of parsed) {
+    const author = parseSender(item);
+    if (author !== null && !authors.some((other) => other.address === author.address)) {
+      authors.push(author);
+    }
+  }
+  const from = authors[0];
+  if (from === undefined) {
+    // No mailbox is an address: an address found in the raw value is looked up, and nothing more.
+    const found = addressLike(rawFrom);
+    const recovered = found === null ? null : parseSender(found);
+    return recovered === null ? { sender: null, forwarder: null, source: "from" } : { sender: recovered, forwarder: null, source: "from", recovered: true };
   }
   if (!forwardingMailboxes.has(from.address)) {
-    return { sender: from, forwarder: null, source: "from" };
+    return authors.length > 1 ? { sender: from, forwarder: null, source: "from", authors } : { sender: from, forwarder: null, source: "from" };
   }
 
-  const accept = (raw: string | null): Sender | null => {
-    if (raw === null) {
-      return null;
+  const accept = (values: readonly string[]): Sender | null => {
+    for (const raw of values) {
+      const sender = parseSender(raw);
+      if (sender !== null && !forwardingMailboxes.has(sender.address)) {
+        return sender;
+      }
     }
-    const sender = parseSender(raw);
-    return sender !== null && !forwardingMailboxes.has(sender.address) ? sender : null;
+    return null;
   };
 
-  /** Thunderbird's parser failing is not a malformed value: the sender is not known now. */
+  /**
+   * A read that failed is not an absent source: the sender is not known now, and the decision waits. So is
+   * Thunderbird's parser failing, which is not a malformed value.
+   */
   const unreadable: EffectiveSender = { sender: null, forwarder: from.address, source: "unreadable" };
-  const headers = (await safely(() => sources.headers())) ?? {};
+  let headers: Record<string, string[]>;
+  try {
+    headers = await sources.headers();
+  } catch {
+    return unreadable;
+  }
   for (const name of ["x-original-from", "x-original-sender"] as const) {
     for (const value of headers[name] ?? []) {
-      let parsed: string | null;
+      let addresses: string[];
       try {
-        parsed = await sources.parseAddress(value);
+        addresses = await sources.parseAddresses(value);
       } catch {
         return unreadable;
       }
-      const sender = accept(parsed);
+      const sender = accept(addresses);
       if (sender !== null) {
         return { sender, forwarder: from.address, source: name };
       }
     }
   }
 
-  const body = await safely(() => sources.bodyText());
-  if (body !== null) {
-    const sender = accept(extractForwardedFrom(body, labels));
-    if (sender !== null) {
-      return { sender, forwarder: from.address, source: "body" };
-    }
+  let body: string;
+  try {
+    body = await sources.bodyText();
+  } catch {
+    return unreadable;
+  }
+  const line = extractForwardedFrom(body, labels);
+  const inBody = line === null ? null : accept([line]);
+  if (inBody !== null) {
+    return { sender: inBody, forwarder: from.address, source: "body" };
   }
 
-  const attachedFrom = await safely(() => sources.attachedMessageFrom());
+  let attachedFrom: string | null;
+  try {
+    attachedFrom = await sources.attachedMessageFrom();
+  } catch {
+    return unreadable;
+  }
   if (attachedFrom !== null) {
-    let parsed: string | null;
+    let addresses: string[];
     try {
-      parsed = await sources.parseAddress(attachedFrom);
+      addresses = await sources.parseAddresses(attachedFrom);
     } catch {
       return unreadable;
     }
-    const sender = accept(parsed);
+    const sender = accept(addresses);
     if (sender !== null) {
       return { sender, forwarder: from.address, source: "attachment" };
     }
   }
 
   return { sender: null, forwarder: from.address, source: "none" };
-}
-
-async function safely<T>(read: () => Promise<T | null>): Promise<T | null> {
-  try {
-    return await read();
-  } catch {
-    return null;
-  }
 }
 
 /** A line of a forwarded-header block: a short label, a colon and a value ("Subject: Hello", "Wysłano: wtorek"). */

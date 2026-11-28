@@ -227,6 +227,110 @@ describe("a sender on the white list whose From the account's server failed", ()
   });
 });
 
+describe("a From with more than one mailbox or none", () => {
+  const white = (h: Harness): void => {
+    h.state.addEntry({ list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent" }, 1);
+  };
+
+  it("is the first mailbox that is an address, for the lists and for the text sent", async () => {
+    const h = await ready();
+    white(h);
+    const parse = h.mail.parseAddresses.bind(h.mail);
+    h.mail.parseAddresses = async (raw) => (raw === "group" ? ["undisclosed-recipients", "anna@customer.example"] : raw === "other" ? ["nobody", "cold@outreach.example"] : parse(raw));
+    h.mail.put(INBOX1, { author: "group", date: arrived(h) });
+    h.mail.put(INBOX1, { author: "other", date: arrived(h) });
+    await h.engine.tick();
+    expect(h.log()[0]).toMatchObject({ outcome: "trusted", sender: "anna@customer.example" });
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.ai.calls[0]?.payload).toContain("From: cold@outreach.example\n");
+  });
+
+  it("is looked up by an address found in its raw value, which an AI verdict never lists", async () => {
+    const h = await ready();
+    white(h);
+    h.ai.replies["*"] = 0.97;
+    const parse = h.mail.parseAddresses.bind(h.mail);
+    h.mail.parseAddresses = async (raw) => (raw.includes("(broken") ? ["Name"] : parse(raw));
+    const trusted = h.mail.put(INBOX1, { author: "Anna <anna@customer.example> (broken", date: arrived(h) });
+    const spam = h.mail.put(INBOX1, { author: "Cold <cold@outreach.example> (broken", date: arrived(h), headers: verifiedBy("outreach.example") });
+    await h.engine.tick();
+    expect(h.log()[0]).toMatchObject({ outcome: "trusted", sender: "anna@customer.example" });
+    expect(h.mail.ids(INBOX1)).toContain(trusted.id);
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.ai.calls[0]?.payload).toContain("From: cold@outreach.example\n");
+    expect(h.mail.ids(JUNK1)).toEqual([spam.id]);
+    expect(blackEntries(h)).toEqual([]);
+  });
+
+  it("is not sent anywhere and lists nobody when another author than the first is on a list", async () => {
+    const h = await ready();
+    white(h);
+    h.ai.replies["*"] = 0.97;
+    h.state.settings.noVerdictAction = "junk";
+    const parse = h.mail.parseAddresses.bind(h.mail);
+    h.mail.parseAddresses = async (raw) => (raw === "two" ? ["cold@outreach.example", "anna@customer.example"] : parse(raw));
+    const msg = h.mail.put(INBOX1, { author: "two", date: arrived(h) });
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.mail.ids(INBOX1)).toContain(msg.id);
+    expect(blackEntries(h)).toEqual([]);
+    expect(h.log()[0]).toMatchObject({ outcome: "no-verdict", action: "none", reason: "several-authors" });
+  });
+});
+
+describe("a wrapped forward", () => {
+  const FORWARDER = "office@partner.example";
+
+  async function forwarding(): Promise<Harness> {
+    const h = await ready();
+    h.state.settings.forwardingMailboxes = [FORWARDER];
+    h.state.refreshDerived();
+    h.state.addEntry({ list: "white", kind: "domain", value: "partner.example", scope: "all", source: "sent" }, 1);
+    h.state.addEntry({ list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent" }, 1);
+    return h;
+  }
+
+  it("trusts its original sender only while the account's server does not fail the forwarding mailbox", async () => {
+    const h = await forwarding();
+    const failed = { "authentication-results": [`${SERVER}; dmarc=fail header.from=partner.example`], "x-original-from": ["anna@customer.example"] };
+    const passed = { "authentication-results": [`${SERVER}; dmarc=pass header.from=partner.example`], "x-original-from": ["anna@customer.example"] };
+    h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), headers: failed });
+    h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), headers: passed });
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.log().map((entry) => [entry.outcome, entry.reason])).toEqual([
+      ["no-verdict", "sender-failed"],
+      ["trusted", "white-domain"],
+    ]);
+  });
+
+  it("waits while a part that names the original sender cannot be read", async () => {
+    const h = await forwarding();
+    h.mail.failBody = true;
+    h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), body: "From: anna@customer.example" });
+    await h.engine.tick();
+    expect(h.log()).toEqual([]);
+    expect(h.ai.calls).toHaveLength(0);
+    h.mail.failBody = false;
+    await h.engine.tick();
+    expect(h.log()[0]).toMatchObject({ outcome: "trusted", sender: "anna@customer.example" });
+  });
+
+  it("is kept from AI services when its original sender cannot be found and the user chose so", async () => {
+    const h = await forwarding();
+    h.state.settings.noVerdictAction = "junk";
+    h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), body: "No header block here." });
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(1);
+    h.state.settings.forwardUnresolved = "never";
+    const kept = h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), body: "No header block here either." });
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.mail.ids(INBOX1)).toContain(kept.id);
+    expect(h.log().at(-1)).toMatchObject({ outcome: "no-verdict", action: "none", reason: "forward-unresolved", via: FORWARDER });
+  });
+});
+
 describe("the text sent to an AI service carries only addresses", () => {
   it("sends an address found in an unparsable From, or none, never the raw value", async () => {
     const h = await ready();
