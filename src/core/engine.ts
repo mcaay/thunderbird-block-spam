@@ -6,6 +6,7 @@ import { AccessPointError } from "./chain";
 import { applyCommand, commandEffect, COMMANDS, commandTarget, undoneEntries } from "./commands";
 import type { CommandMessage, CommandName, CommandPlan, UndoneEntry } from "./commands";
 import { decideMessage, errorText, isDeferred, MessageReader, REASONS, scorePayload } from "./decision";
+import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
 import { accountProtected, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders } from "./folders";
 import { learnRecipients, syncIdentities } from "./learning";
@@ -863,7 +864,9 @@ export class Engine {
             changed += learned.changed;
             if (learned.unreadable !== null && !unreadable) {
               unreadable = true;
-              progress.errors.push(`${folder.path}: ${errorText(learned.unreadable.error)}`);
+              // Said in the language of the page; the platform's own words go to the console.
+              this.warn(`Addresses of a message in ${folder.path} could not be read`, learned.unreadable.error);
+              progress.errors.push(`${folder.path}: ${DIAGNOSTICS.addressesUnreadable}`);
             }
             progress.scanned += 1;
           }

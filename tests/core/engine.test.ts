@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { NEWEST_COUNT, receivedTime, WINDOW_MS } from "../../src/core/engine";
+import { DIAGNOSTICS } from "../../src/core/diagnostics";
 import type { ScanProgress } from "../../src/core/engine";
 import { entryKey } from "../../src/core/lists";
 import { legacyProcessedId, processedId } from "../../src/core/processed";
@@ -808,7 +809,8 @@ describe("manual scan", () => {
     };
     const result = await h.engine.scan({ from: null, to: null }, () => undefined, () => false);
     // One line for the folder, however many of its messages failed.
-    expect(result.errors).toEqual(["/Sent: parser failed"]);
+    // Said by the add-on, so that the page can say it in its language; the platform's words go to the console.
+    expect(result.errors).toEqual([`/Sent: ${DIAGNOSTICS.addressesUnreadable}`]);
     expect(result.scanned).toBe(3);
     expect(h.state.entries.get(entryKey("domain", "two.example", "all"))?.list).toBe("white");
   });

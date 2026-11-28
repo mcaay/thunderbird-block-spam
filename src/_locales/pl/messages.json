@@ -1874,6 +1874,9 @@
   "diag_endpoint_invalid": {
     "message": "Adres usługi jest nieprawidłowy."
   },
+  "diag_addresses_unreadable": {
+    "message": "Thunderbird nie odczytał adresów jednej z wiadomości, więc skanowanie trzeba uruchomić ponownie."
+  },
   "diag_consent_withdrawn": {
     "message": "Thunderbird nie pozwala już Block Spam wysyłać poczty do usług AI. Edytuj usługę i naciśnij „Zapisz”, aby znów zezwolić na udostępnianie komunikacji osobistej i danych umożliwiających identyfikację."
   },

@@ -1874,6 +1874,9 @@
   "diag_endpoint_invalid": {
     "message": "The address of the service is not valid."
   },
+  "diag_addresses_unreadable": {
+    "message": "Thunderbird could not read the addresses of a message, so the scan has to run again."
+  },
   "diag_consent_withdrawn": {
     "message": "Thunderbird no longer allows Block Spam to send mail to AI services. Edit the service and press “Save” to allow sharing personal communications and personally identifying information again."
   },
