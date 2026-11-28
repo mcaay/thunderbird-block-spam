@@ -16,6 +16,8 @@ export const KEY_PROTECTION_WISH = "protectionWish";
 export const KEY_LAST_IMPORT = "lastImport";
 /** A ChatGPT sign-in that is being completed, with its PKCE verifier. */
 export const KEY_PENDING_SIGN_IN = "pendingSignIn";
+/** The exact destinations of AI services (scheme, host, port and path) the user agreed to in the consent dialog. */
+export const KEY_APPROVED_DESTINATIONS = "approvedDestinations";
 export const PREFIX_PROCESSED_IN = "processed:in:";
 export const PREFIX_PROCESSED_SENT = "processed:sent:";
 export const PREFIX_LOG = "log:";

@@ -7,7 +7,7 @@
 // alternative forms synchronously, and, when a form is refused later, remembers
 // that and asks the user to press the button again.
 
-import { DATA_COLLECTION, PERSONAL_COMMUNICATIONS } from "../tb/dataCollection";
+import { DATA_COLLECTION } from "../tb/dataCollection";
 import { t } from "../tb/i18n";
 
 export { DATA_COLLECTION } from "../tb/dataCollection";
@@ -20,12 +20,16 @@ const support = {
   dataCollection: false,
   /** webRequest can be requested as an optional permission. */
   webRequest: true,
-  /** The permission to send personal communications is granted, or Thunderbird has no data collection permissions. */
+  /**
+   * Both permissions to send mail (personal communications and personally identifying information) are granted, or
+   * Thunderbird has no data collection permissions.
+   */
   mailConsent: true,
 };
 
 function grantsMail(granted: tb.PermissionSet): boolean {
-  return !Array.isArray(granted.data_collection) || granted.data_collection.includes(PERSONAL_COMMUNICATIONS);
+  const collection = granted.data_collection;
+  return !Array.isArray(collection) || DATA_COLLECTION.every((name) => collection.includes(name));
 }
 
 /** Finds out which optional features this Thunderbird supports. Called when the page loads. */

@@ -107,6 +107,11 @@ export interface ChatGptAuth {
   /** Epoch milliseconds, 0 when the server gave none. */
   earliestRefreshAt: number;
   scopes: string[];
+  /**
+   * The random id this service registered with, sent as ext_agent_host_id at each of its sign-ins. Missing for a
+   * service registered before every service had its own: it used the profile's (`meta.hostId`).
+   */
+  hostId?: string;
 }
 
 export interface AccessPoint {

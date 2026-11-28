@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { CHATGPT_MODELS_URL, CHATGPT_RESPONSES_URL, listChatGptModels, readEventStream, scoreChatGpt } from "../../src/ai/chatgpt";
 import { DISCOVERY_URL, signedOut, TOKEN_URL } from "../../src/ai/chatgptAuth";
 import { AccessPointError } from "../../src/core/chain";
-import { FIXED_INSTRUCTIONS } from "../../src/core/score";
+import { fixedInstructions } from "../../src/core/score";
 import type { AccessPoint, ChatGptAuth } from "../../src/core/types";
 import { accessPoint } from "../helpers/harness";
-import { fakeFetch, jsonResponse, sseResponse } from "../helpers/http";
+import { fakeFetch, jsonResponse, sseResponse, tokenOf } from "../helpers/http";
 import type { Handler } from "../helpers/http";
 
 const NOW = Date.UTC(2026, 10, 21, 12);
@@ -75,10 +75,13 @@ describe("ChatGPT plan adapter", () => {
     expect(sent?.method).toBe("POST");
     expect(sent?.redirect).toBe("error");
     expect(sent?.headers.authorization).toBe("Bearer access-1");
+    expect(sent?.credentials).toBe("omit");
+    expect(sent?.headers["accept-language"]).toBe("en");
+    const token = tokenOf((sent?.json as { input: { content: string }[] }).input[0]?.content ?? "");
     expect(sent?.json).toEqual({
       model: "gpt-6.2-sol",
-      instructions: `${PROMPT}\n\n${FIXED_INSTRUCTIONS}`,
-      input: [{ role: "user", content: `<<<EMAIL\n${PAYLOAD}\nEMAIL>>>` }],
+      instructions: `${PROMPT}\n\n${fixedInstructions(token)}`,
+      input: [{ role: "user", content: `<<<EMAIL ${token}\n${PAYLOAD}\nEMAIL ${token}>>>` }],
       store: false,
       stream: true,
     });
@@ -293,7 +296,7 @@ describe("ChatGPT plan adapter", () => {
         await gate;
         return jsonResponse({ access_token: "access-2", refresh_token: "refresh-2", expires_in: 3600 });
       },
-      [DISCOVERY_URL]: () => jsonResponse({ revocation_endpoint: "https://auth.openai.com/oauth/revoke" }),
+      [DISCOVERY_URL]: () => jsonResponse({ issuer: "https://auth.openai.com", revocation_endpoint: "https://auth.openai.com/oauth/revoke" }),
       "https://auth.openai.com/oauth/revoke": () => new Response("", { status: 200 }),
       [CHATGPT_RESPONSES_URL]: completed("0.5"),
     });

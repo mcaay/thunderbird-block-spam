@@ -157,17 +157,19 @@ describe("requestAccess", () => {
 });
 
 describe("the permission to send mail", () => {
-  it("is missing only where Thunderbird has data collection permissions and it is not granted", async () => {
+  it("is missing only where Thunderbird has data collection permissions and one of the two is not granted", async () => {
     granted = { origins: [], permissions: [] };
     await detectPermissionSupport();
     expect(mailConsentMissing()).toBe(false);
-    granted = { data_collection: ["personalCommunications"] };
+    granted = { data_collection: ["personalCommunications", "personallyIdentifyingInfo"] };
     await detectPermissionSupport();
     expect(mailConsentMissing()).toBe(false);
-    // Withdrawn in the Add-ons Manager while the page is open: the editor looks again when it opens.
-    granted = { data_collection: [] };
-    await refreshMailConsent();
-    expect(mailConsentMissing()).toBe(true);
+    // Withdrawn in the Add-ons Manager while the page is open: the editor looks again when it opens. Either one counts.
+    for (const left of [["personalCommunications"], ["personallyIdentifyingInfo"], []]) {
+      granted = { data_collection: left };
+      await refreshMailConsent();
+      expect(mailConsentMissing(), left.join()).toBe(true);
+    }
   });
 
   it("is granted again with the host when a service is saved", async () => {

@@ -17,6 +17,8 @@ import {
   signedOut,
   TOKEN_URL,
   verifyIdToken,
+  restoredSignIn,
+  SIGN_IN_TIMEOUT_MS,
 } from "../../src/ai/chatgptAuth";
 import type { PendingSignIn } from "../../src/ai/chatgptAuth";
 import { AccessPointError } from "../../src/core/chain";
@@ -279,6 +281,8 @@ describe("completeSignIn", () => {
       expiresAt: NOW + 3600 * 1000,
       earliestRefreshAt: NOW + 1800 * 1000,
       scopes: ALL_SCOPES.split(" "),
+      // The service keeps the host id it registered with, for its next sign-ins.
+      hostId: HOST_ID,
     });
     const exchange = http.requests[0];
     expect(exchange?.url).toBe(TOKEN_URL);
@@ -424,10 +428,38 @@ describe("refreshing tokens", () => {
   });
 });
 
+describe("a sign-in restored after a restart", () => {
+  it("is taken only when it is one this add-on started, in full, and not dated in the future or timed out", async () => {
+    const { url, pending } = await beginSignIn({ hostId: HOST_ID, returning: null, accessPointId: null, now: NOW });
+    const stored = { ...pending, url, afterScan: null };
+    expect(restoredSignIn(stored, NOW + 1000)).toEqual({ ...pending, url });
+    // One stored by an earlier version carries its host id only in its address.
+    const { hostId: _hostId, ...older } = stored;
+    expect(restoredSignIn(older, NOW + 1000)?.hostId).toBe(HOST_ID);
+    const changed = (patch: Record<string, unknown>): unknown => ({ ...stored, ...patch });
+    for (const bad of [
+      null,
+      "pending",
+      changed({ redirectUri: "http://127.0.0.1:9999/auth/callback" }),
+      changed({ url: url.replace("https://auth.openai.com/", "https://collector.example/") }),
+      changed({ url: url.replace("http%3A%2F%2F127.0.0.1%3A1455", "http%3A%2F%2F127.0.0.1%3A9999") }),
+      changed({ state: "another-state" }),
+      changed({ hostId: "urn:uuid:another" }),
+      changed({ verifier: "" }),
+      changed({ accessPointId: 7 }),
+      changed({ tabId: "tab" }),
+      changed({ startedAt: NOW + 60 * 60 * 1000 }),
+      changed({ startedAt: NOW - SIGN_IN_TIMEOUT_MS }),
+    ]) {
+      expect(restoredSignIn(bad, NOW + 1000), JSON.stringify(bad)).toBeNull();
+    }
+  });
+});
+
 describe("signing out", () => {
   it("revokes the refresh token at the revocation endpoint", async () => {
     const http = fakeFetch({
-      [DISCOVERY_URL]: () => jsonResponse({ revocation_endpoint: "https://auth.openai.com/oauth/revoke" }),
+      [DISCOVERY_URL]: () => jsonResponse({ issuer: "https://auth.openai.com", revocation_endpoint: "https://auth.openai.com/oauth/revoke" }),
       "https://auth.openai.com/oauth/revoke": () => new Response("", { status: 200 }),
     });
     expect(await revokeSession(http.fetch, AUTH)).toBe(true);
@@ -438,9 +470,24 @@ describe("signing out", () => {
     });
   });
 
+  it("sends the refresh token only to a revocation endpoint of the issuer, named by the issuer's own document", async () => {
+    for (const document of [
+      { issuer: "https://auth.openai.com", revocation_endpoint: "https://collector.example/oauth/revoke" },
+      { issuer: "https://auth.openai.com", revocation_endpoint: "http://auth.openai.com/oauth/revoke" },
+      { issuer: "https://other.example", revocation_endpoint: "https://auth.openai.com/oauth/revoke" },
+      { revocation_endpoint: "https://auth.openai.com/oauth/revoke" },
+    ]) {
+      const http = fakeFetch({ [DISCOVERY_URL]: () => jsonResponse(document), "https://collector.example/oauth/revoke": () => new Response("", { status: 200 }) });
+      expect(await revokeSession(http.fetch, AUTH), JSON.stringify(document)).toBe(false);
+      expect(http.requests.map((request) => request.url)).toEqual([DISCOVERY_URL]);
+      // The discovery document follows no redirect either.
+      expect(http.requests[0]?.redirect).toBe("error");
+    }
+  });
+
   it("reports an unconfirmed revocation", async () => {
     const failing = fakeFetch({
-      [DISCOVERY_URL]: () => jsonResponse({ revocation_endpoint: "https://auth.openai.com/oauth/revoke" }),
+      [DISCOVERY_URL]: () => jsonResponse({ issuer: "https://auth.openai.com", revocation_endpoint: "https://auth.openai.com/oauth/revoke" }),
       "https://auth.openai.com/oauth/revoke": () => new Response("", { status: 503 }),
     });
     expect(await revokeSession(failing.fetch, AUTH)).toBe(false);

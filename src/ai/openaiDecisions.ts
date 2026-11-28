@@ -4,7 +4,7 @@ import { DIAGNOSTICS } from "../core/diagnostics";
 import { AccessPointError } from "../core/chain";
 import { parseProbability } from "../core/score";
 import type { AccessPoint } from "../core/types";
-import { postJson, statusError } from "./http";
+import { confirmSend, postJson, statusError } from "./http";
 import type { FetchLike } from "./http";
 
 export const OPENAI_DECISIONS_URL = "https://api.openai.com/v1/decisions";
@@ -14,8 +14,9 @@ export async function scoreOpenAiDecisions(
   point: AccessPoint,
   prompt: string,
   payload: string,
-  deps: { fetch: FetchLike; now: () => number },
+  deps: { fetch: FetchLike; now: () => number; beforeSend?: () => Promise<boolean> },
 ): Promise<number> {
+  await confirmSend(deps.beforeSend);
   const response = await postJson(
     deps.fetch,
     OPENAI_DECISIONS_URL,
@@ -27,17 +28,22 @@ export async function scoreOpenAiDecisions(
     },
   );
   if (!response.ok) {
-    throw statusError(response.status, response.body, response.retryAfter, deps.now(), [point.apiKey]);
+    throw statusError(response.status, response.body, response.retryAfter, deps.now());
   }
   const answers = (response.body as { answers?: unknown } | null)?.answers;
-  const answer = Array.isArray(answers) ? (answers[0] as Record<string, unknown> | undefined) : undefined;
+  // Only the answer to the question that was asked counts, and only as the type it was asked as.
+  const answer = Array.isArray(answers)
+    ? (answers.find((item) => typeof item === "object" && item !== null && (item as { name?: unknown }).name === QUESTION_NAME) as
+        | Record<string, unknown>
+        | undefined)
+    : undefined;
   if (typeof answer !== "object" || answer === null) {
     throw new AccessPointError("transient", DIAGNOSTICS.answerMissing);
   }
   if (answer.type === "refusal") {
     throw new AccessPointError("transient", DIAGNOSTICS.refused);
   }
-  const score = parseProbability(answer.probability);
+  const score = answer.type === "predicate" ? parseProbability(answer.probability) : null;
   if (score === null) {
     throw new AccessPointError("transient", DIAGNOSTICS.notProbability);
   }

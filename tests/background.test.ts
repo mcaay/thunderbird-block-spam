@@ -64,7 +64,7 @@ async function fakeOpenAi() {
       return jsonResponse({ access_token: "access-2", refresh_token: "refresh-2", expires_in: 3600, scope: PLAN_SCOPES });
     },
     [JWKS_URL]: () => jsonResponse(factory.jwks),
-    [DISCOVERY_URL]: () => jsonResponse({ revocation_endpoint: REVOKE_URL }),
+    [DISCOVERY_URL]: () => jsonResponse({ issuer: ISSUER, revocation_endpoint: REVOKE_URL }),
     [REVOKE_URL]: () => new Response("", { status: 200 }),
     [CHATGPT_MODELS_URL]: () => jsonResponse({ models: [{ slug: "gpt-6-luna", visibility: "list" }] }),
   };
@@ -1962,15 +1962,29 @@ describe("the permission to send mail, withdrawn in Thunderbird", () => {
     await settle();
     return { fake, background, http };
   }
-  it("sends nothing once the user withdrew it, and the service needs attention with how to allow it again", async () => {
-    const { fake, background, http } = await setup(new Set(["personalCommunications"]));
-    expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: true } });
-    expect(http.requests).toHaveLength(1);
-    // Withdrawn in the Add-ons Manager.
-    fake.dataCollection?.delete("personalCommunications");
+  it("sends nothing once the user withdrew either of the two, and the service needs attention with how to allow it again", async () => {
+    for (const withdrawn of ["personalCommunications", "personallyIdentifyingInfo"]) {
+      const { fake, background, http } = await setup(new Set(["personalCommunications", "personallyIdentifyingInfo"]));
+      expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: true } });
+      expect(http.requests).toHaveLength(1);
+      // Withdrawn in the Add-ons Manager.
+      fake.dataCollection?.delete(withdrawn);
+      const reply = await background.send("testAccessPoint", { id: "collector" });
+      expect(reply, withdrawn).toMatchObject({ ok: true, result: { ok: false, error: "the permission to send mail to AI services was withdrawn in Thunderbird" } });
+      expect(http.requests).toHaveLength(1);
+    }
+  });
+
+  it("sends nothing while Thunderbird cannot say what is granted, and keeps the service working", async () => {
+    const { fake, background, http } = await setup(new Set(["personalCommunications", "personallyIdentifyingInfo"]));
+    const getAll = fake.api.permissions.getAll;
+    fake.api.permissions.getAll = () => Promise.reject(new Error("not now"));
     const reply = await background.send("testAccessPoint", { id: "collector" });
-    expect(reply).toMatchObject({ ok: true, result: { ok: false, error: "the permission to send mail to AI services was withdrawn in Thunderbird" } });
-    expect(http.requests).toHaveLength(1);
+    expect(reply).toMatchObject({ ok: true, result: { ok: false } });
+    expect(http.requests).toHaveLength(0);
+    expect(stored(fake)[0]?.needsAttention).toBe(false);
+    fake.api.permissions.getAll = getAll;
+    expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: true } });
   });
 
   it("changes nothing where Thunderbird has no data collection permissions, or where it was never granted", async () => {

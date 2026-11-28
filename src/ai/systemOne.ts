@@ -5,7 +5,7 @@ import { DIAGNOSTICS } from "../core/diagnostics";
 import { AccessPointError } from "../core/chain";
 import { parseProbability } from "../core/score";
 import type { AccessPoint } from "../core/types";
-import { postJson, statusError } from "./http";
+import { confirmSend, postJson, statusError } from "./http";
 import type { FetchLike } from "./http";
 
 export const QUESTION_NAME = "spam";
@@ -33,7 +33,7 @@ export async function scoreSystemOne(
   point: AccessPoint,
   prompt: string,
   payload: string,
-  deps: { fetch: FetchLike; now: () => number },
+  deps: { fetch: FetchLike; now: () => number; beforeSend?: () => Promise<boolean> },
 ): Promise<number> {
   const body: Record<string, unknown> = {
     state: payload,
@@ -46,9 +46,14 @@ export async function scoreSystemOne(
   if (point.apiKey !== "") {
     headers.authorization = `Bearer ${point.apiKey}`;
   }
+  await confirmSend(deps.beforeSend);
   const response = await postJson(deps.fetch, point.endpoint, headers, body);
   if (!response.ok) {
-    throw statusError(response.status, response.body, response.retryAfter, deps.now(), [point.apiKey]);
+    throw statusError(response.status, response.body, response.retryAfter, deps.now());
+  }
+  // An envelope that says the call did not succeed (Cloudflare's "success") holds no answer that counts.
+  if (asRecord(response.body)?.success === false) {
+    throw new AccessPointError("transient", DIAGNOSTICS.answerMissing);
   }
   const answer = readSystemOneAnswer(response.body);
   if (answer === null) {
@@ -57,7 +62,8 @@ export async function scoreSystemOne(
   if (answer.type === "refusal") {
     throw new AccessPointError("transient", DIAGNOSTICS.refused);
   }
-  const score = parseProbability(answer.noul);
+  // The number counts only as the answer to the noul question that was asked.
+  const score = answer.type === "noul" ? parseProbability(answer.noul) : null;
   if (score === null) {
     throw new AccessPointError("transient", DIAGNOSTICS.notProbability);
   }

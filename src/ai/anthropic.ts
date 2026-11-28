@@ -5,9 +5,9 @@
 
 import { DIAGNOSTICS } from "../core/diagnostics";
 import { AccessPointError } from "../core/chain";
-import { llmInstructions, llmPayload, parseLlmScore } from "../core/score";
+import { llmInstructions, llmPayload, markerToken, parseLlmScore } from "../core/score";
 import type { AccessPoint } from "../core/types";
-import { postJson, statusError } from "./http";
+import { confirmSend, postJson, statusError } from "./http";
 import type { FetchLike } from "./http";
 
 export const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
@@ -38,9 +38,11 @@ export async function scoreAnthropic(
   point: AccessPoint,
   prompt: string,
   payload: string,
-  deps: { fetch: FetchLike; now: () => number },
+  deps: { fetch: FetchLike; now: () => number; beforeSend?: () => Promise<boolean> },
 ): Promise<number> {
   const withFallback = FALLBACK_MODELS.has(point.model);
+  const token = markerToken();
+  await confirmSend(deps.beforeSend);
   const response = await postJson(
     deps.fetch,
     ANTHROPIC_MESSAGES_URL,
@@ -55,15 +57,15 @@ export async function scoreAnthropic(
     {
       model: point.model,
       max_tokens: MAX_TOKENS,
-      system: llmInstructions(prompt),
-      messages: [{ role: "user", content: llmPayload(payload) }],
+      system: llmInstructions(prompt, token),
+      messages: [{ role: "user", content: llmPayload(payload, token) }],
       output_config: { effort: EFFORT },
       // "default" lets the API choose the fallback model by the kind of refusal.
       ...(withFallback ? { fallbacks: "default" } : {}),
     },
   );
   if (!response.ok) {
-    throw statusError(response.status, response.body, response.retryAfter, deps.now(), [point.apiKey]);
+    throw statusError(response.status, response.body, response.retryAfter, deps.now());
   }
   const body = response.body as { stop_reason?: unknown; content?: unknown } | null;
   // Always check the stop reason before reading the content. A refusal here means that
