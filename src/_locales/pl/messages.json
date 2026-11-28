@@ -6,7 +6,7 @@
     "message": "Block Spam"
   },
   "extensionDescription": {
-    "message": "Filtruje spam za pomocą lokalnych list, białej i czarnej, tworzonych na podstawie wysłanej poczty. Usługa AI ocenia wyłącznie pocztę od nieznanych nadawców, czyli tych spoza obu list."
+    "message": "Filtruje spam za pomocą lokalnych list, białej i czarnej: każdy, do kogo piszesz, trafia na białą listę. Usługa AI ocenia wyłącznie pocztę od nieznanych nadawców, czyli tych spoza obu list."
   },
   "optionsTitle": {
     "message": "Ustawienia Block Spam"
@@ -762,7 +762,7 @@
     "message": "Postęp skanowania"
   },
   "scanCancelled": {
-    "message": "Skanowanie anulowane. Przeczytane wiadomości: $1. Dodane wpisy: $2. Poznane dotąd wpisy zostają."
+    "message": "Skanowanie anulowane. Przeczytane wiadomości: $1. Dodane wpisy: $2. Te wpisy zostają."
   },
   "scanErrors": {
     "message": "Problemy: $1"
@@ -774,7 +774,7 @@
     "message": "Nadawca jest dopasowywany najpierw po adresie, a potem po domenie. Zablokowany adres pozostaje zablokowany w zaufanej domenie, a zaufana osoba przechodzi mimo zablokowanej domeny. Biała lista powstaje na podstawie wysłanej poczty i zawiera także nadawców, którym ręcznie zaufano. Czarna lista zawiera nadawców zablokowanych ręcznie oraz tych, których usługa AI oceniła jako spam."
   },
   "listsMoreSharing": {
-    "message": "To, czy wpisy tworzone przez uczenie, przez AI oraz przez blokowanie i ufanie są wspólne dla wszystkich kont, ustawia się w kategorii $1."
+    "message": "To, czy wpisy tworzone z wysłanej poczty, przez AI oraz przez blokowanie i ufanie są wspólne dla wszystkich kont, ustawia się w kategorii $1."
   },
   "listsWhiteCount_one": {
     "message": "Biała lista: $1 wpis."
@@ -930,7 +930,7 @@
     "message": "Współdzielenie między kontami"
   },
   "newEntriesLabel": {
-    "message": "Wpisy tworzone przez uczenie, przez AI oraz przez blokowanie i ufanie są:"
+    "message": "Wpisy tworzone z wysłanej poczty, przez AI oraz przez blokowanie i ufanie są:"
   },
   "scopeShared": {
     "message": "wspólne dla wszystkich kont"
@@ -1326,7 +1326,7 @@
     "message": "Sprawdzaj także co 5 minut"
   },
   "periodicHint": {
-    "message": "To sprawdzanie jest zabezpieczeniem. Sygnały programu Thunderbird o nowej i wysłanej poczcie bywają zawodne i nie obejmują innych urządzeń: poczta przeczytana już na telefonie nie jest zgłaszana jako nowa, a poczta wysłana z telefonu jest poznawana tylko z folderu wysłanych. Dzięki sprawdzaniu żadna nowa poczta nie zostaje pominięta, a każdy, do kogo piszesz, trafia na białą listę. Odczytywane jest tylko to, co Thunderbird już pobrał. Po wyłączeniu to wszystko czeka do następnego uruchomienia programu Thunderbird."
+    "message": "To sprawdzanie jest zabezpieczeniem. Sygnały programu Thunderbird o nowej i wysłanej poczcie bywają zawodne i nie obejmują innych urządzeń: poczta przeczytana już na telefonie nie jest zgłaszana jako nowa, a poczta wysłana z telefonu jest widoczna tylko w folderze wysłanych. Dzięki sprawdzaniu żadna nowa poczta nie zostaje pominięta, a każdy, do kogo piszesz, trafia na białą listę. Odczytywane jest tylko to, co Thunderbird już pobrał. Po wyłączeniu to wszystko czeka do następnego uruchomienia programu Thunderbird."
   },
   "junkReadLabel": {
     "message": "Oznaczaj pocztę przeniesioną do Niechcianych jako przeczytaną"

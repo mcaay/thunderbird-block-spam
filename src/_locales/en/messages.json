@@ -6,7 +6,7 @@
     "message": "Block Spam"
   },
   "extensionDescription": {
-    "message": "Filters spam with local white and black lists learned from your sent mail. An AI service is asked only about mail from unknown senders, those on neither list."
+    "message": "Filters spam with local white and black lists: everyone you write to goes on the white list. An AI service is asked only about mail from unknown senders, those on neither list."
   },
   "optionsTitle": {
     "message": "Block Spam settings"
@@ -762,7 +762,7 @@
     "message": "Progress of the scan"
   },
   "scanCancelled": {
-    "message": "Scan cancelled. Messages read: $1. Entries added: $2. The entries learned so far are kept."
+    "message": "Scan cancelled. Messages read: $1. Entries added: $2. Those entries are kept."
   },
   "scanErrors": {
     "message": "Problems: $1"
@@ -771,10 +771,10 @@
     "message": "Mail from senders on the white list is never treated as spam and never sent to an AI service. Mail from senders on the black list goes to the Spam folder. An address entry beats a domain entry."
   },
   "listsMore": {
-    "message": "A sender is matched by address first, then by domain. A blocked address stays blocked inside a trusted domain, and a trusted person passes inside a blocked domain. The white list is learned from your sent mail and also holds senders you trusted by hand. The black list holds senders you blocked and senders an AI service scored as spam."
+    "message": "A sender is matched by address first, then by domain. A blocked address stays blocked inside a trusted domain, and a trusted person passes inside a blocked domain. The white list is filled from your sent mail and also holds senders you trusted by hand. The black list holds senders you blocked and senders an AI service scored as spam."
   },
   "listsMoreSharing": {
-    "message": "Whether entries made by learning, by AI and by blocking or trusting are shared by all accounts is set under $1."
+    "message": "Whether entries made from sent mail, by AI and by blocking or trusting are shared by all accounts is set under $1."
   },
   "listsWhiteCount_one": {
     "message": "White list: $1 entry."
@@ -930,7 +930,7 @@
     "message": "Sharing between accounts"
   },
   "newEntriesLabel": {
-    "message": "Entries created by learning, by AI and by blocking or trusting are:"
+    "message": "Entries created from sent mail, by AI and by blocking or trusting are:"
   },
   "scopeShared": {
     "message": "Shared by all accounts"
@@ -1326,7 +1326,7 @@
     "message": "Also check every 5 minutes"
   },
   "periodicHint": {
-    "message": "This check is the safety net. Thunderbird’s signals for new and sent mail can miss a message, and they do not cover other devices: mail you already read on your phone is not reported as new, and mail you send from your phone is learned only from the Sent folder. The check makes sure that no new mail stays unchecked and that everyone you wrote to gets on the white list. It reads only what Thunderbird has already fetched. Switched off, all of this waits until Thunderbird starts again."
+    "message": "This check is the safety net. Thunderbird’s signals for new and sent mail can miss a message, and they do not cover other devices: mail you already read on your phone is not reported as new, and mail you send from your phone is seen only in the Sent folder. The check makes sure that no new mail stays unchecked and that everyone you wrote to gets on the white list. It reads only what Thunderbird has already fetched. Switched off, all of this waits until Thunderbird starts again."
   },
   "junkReadLabel": {
     "message": "Mark mail moved to Spam as read"
