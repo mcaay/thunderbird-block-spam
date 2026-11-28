@@ -7,10 +7,10 @@
 // alternative forms synchronously, and, when a form is refused later, remembers
 // that and asks the user to press the button again.
 
+import { DATA_COLLECTION } from "../tb/dataCollection";
 import { t } from "../tb/i18n";
 
-/** Declared as optional data collection in the manifest. Granted together with the first AI host. */
-export const DATA_COLLECTION: readonly string[] = ["personalCommunications", "personallyIdentifyingInfo"];
+export { DATA_COLLECTION } from "../tb/dataCollection";
 /** Needed with webRequest to read the ChatGPT sign-in redirect. */
 export const LOOPBACK_ORIGIN = "http://127.0.0.1/*";
 const WEB_REQUEST = "webRequest";

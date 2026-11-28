@@ -7,8 +7,8 @@ import { CHATGPT_ORIGINS, DISCOVERY_URL, ISSUER, JWKS_URL, TOKEN_URL } from "../
 import { KEY_ACCESS_POINTS, KEY_ATTENTION_NOTIFIED, KEY_ENTRIES, KEY_LAST_COMMAND, KEY_META, KEY_PROTECTION_WISH, KEY_SETTINGS } from "../src/core/keys";
 import { defaultSettings } from "../src/core/settings";
 import type { AccessPoint } from "../src/core/types";
-import { FakeBrowser, loadBackground } from "./helpers/browser";
-import type { Background, FakeEvent } from "./helpers/browser";
+import { FakeBrowser, FakeEvent, loadBackground } from "./helpers/browser";
+import type { Background } from "./helpers/browser";
 import { accessPoint } from "./helpers/harness";
 import { fakeFetch, jsonResponse, tokenFactory } from "./helpers/http";
 import type { Handler, RecordedRequest } from "./helpers/http";
@@ -1833,5 +1833,111 @@ describe("the scan of the sent mail, remembered", () => {
     await background.send("importData", { file: { ...file, entries: [{ ...entry, source: "sent" }] }, mode: "replace" });
     expect(await scanComplete(background)).toBe(false);
     expect(meta(fake).sentScanAt).toBeNull();
+  });
+});
+
+describe("optional permissions, given back when nothing needs them", () => {
+  const openai = accessPoint({ id: "openai", name: "OpenAI", type: "openai-chat", endpoint: "https://api.openai.com/v1", model: "gpt-6-luna", apiKey: "sk-1" });
+  const other = accessPoint({ id: "other", name: "Other", type: "openai-chat", endpoint: "https://api.openai.com/v1", model: "gpt-6-luna", apiKey: "sk-2" });
+  const ollama = accessPoint({ id: "ollama", name: "Ollama", type: "openai-chat", endpoint: "http://127.0.0.1:11434/v1", model: "qwen3:8b", apiKey: "" });
+  const collector = accessPoint({ id: "collector", name: "Collector", endpoint: COLLECTOR });
+
+  async function setup(points: AccessPoint[], origins: string[]) {
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: points });
+    for (const origin of origins) {
+      fake.granted.add(origin);
+    }
+    const http = await fakeOpenAi();
+    const background = await loadBackground(fake, http.http.fetch);
+    await settle();
+    return { fake, background, http };
+  }
+
+  it("gives a host back with the last service that needed it, and keeps one another service needs", async () => {
+    const { fake, background } = await setup([openai, other, collector], ["https://api.openai.com/*", "https://collector.example/*"]);
+    await background.send("removeAccessPoint", { id: "openai" });
+    expect(fake.granted).toEqual(new Set(["https://api.openai.com/*", "https://collector.example/*"]));
+    await background.send("removeAccessPoint", { id: "other" });
+    await background.send("removeAccessPoint", { id: "collector" });
+    expect(fake.granted).toEqual(new Set());
+  });
+
+  it("gives the old host back when a service moves to another one", async () => {
+    const { fake, background } = await setup([collector], ["https://collector.example/*", "https://api.example.com/*"]);
+    const moved = { type: collector.type, name: "Collector", enabled: true, endpoint: "https://api.example.com/v1", model: collector.model };
+    expect(await background.send("saveAccessPoint", { id: "collector", definition: moved as never, apiKey: "k" })).toMatchObject({ ok: true });
+    expect(fake.granted).toEqual(new Set(["https://api.example.com/*"]));
+  });
+
+  it("ends what a sign-in needed when the attempt ends, and keeps the loopback address for a local service", async () => {
+    const onBeforeRequest = new FakeEvent();
+    const { fake, background } = await setup([ollama], ["http://127.0.0.1/*"]);
+    (fake.api as { webRequest?: unknown }).webRequest = { onBeforeRequest };
+    // The settings page asks for these with the click that starts the sign-in.
+    for (const origin of CHATGPT_ORIGINS) {
+      fake.granted.add(origin);
+    }
+    fake.grantedApis.add("webRequest");
+    await startSignIn(background, { nonce: "" });
+    expect(onBeforeRequest.listeners).toHaveLength(1);
+    await background.send("cancelSignIn", {});
+    expect(onBeforeRequest.listeners).toHaveLength(0);
+    expect(fake.grantedApis.has("webRequest")).toBe(false);
+    // No ChatGPT service needs the hosts of OpenAI; the local service needs the loopback address.
+    expect(fake.granted).toEqual(new Set(["http://127.0.0.1/*"]));
+  });
+
+  it("keeps the hosts of OpenAI for the service a completed sign-in adds, and gives back webRequest and the loopback address", async () => {
+    const { fake, background, http } = await setup([], []);
+    for (const origin of [...CHATGPT_ORIGINS, "http://127.0.0.1/*"]) {
+      fake.granted.add(origin);
+    }
+    fake.grantedApis.add("webRequest");
+    const callback = await startSignIn(background, http.session);
+    const finishing = background.send("finishSignIn", { url: callback });
+    await settle();
+    http.release();
+    expect(await finishing).toEqual({ ok: true, result: null });
+    await settle();
+    expect(fake.granted).toEqual(new Set(CHATGPT_ORIGINS));
+    expect(fake.grantedApis.has("webRequest")).toBe(false);
+  });
+
+  it("gives back the hosts of replaced services that the file does not need", async () => {
+    const { fake, background } = await setup([openai, collector], ["https://api.openai.com/*", "https://collector.example/*"]);
+    const exported = await background.send("exportData", {});
+    if (!exported.ok) {
+      throw new Error(exported.error);
+    }
+    const file = { ...(exported.result.file as unknown as Record<string, unknown>), accessPoints: [{ type: "openai-chat", name: "OpenAI", enabled: true, endpoint: "https://api.openai.com/v1", model: "gpt-6-luna" }] };
+    expect(await background.send("importData", { file, mode: "replace" })).toMatchObject({ ok: true });
+    expect(fake.granted).toEqual(new Set(["https://api.openai.com/*"]));
+  });
+
+  it("gives everything back on Reset", async () => {
+    const { fake, background } = await setup([openai], ["https://api.openai.com/*"]);
+    fake.grantedApis.add("accountsFolders");
+    fake.dataCollection = new Set(["personalCommunications", "personallyIdentifyingInfo"]);
+    expect(await background.send("resetData", {})).toEqual({ ok: true, result: null });
+    expect(fake.granted).toEqual(new Set());
+    expect(fake.grantedApis).toEqual(new Set());
+    expect(fake.dataCollection).toEqual(new Set());
+  });
+
+  it("gives back the right to create folders once the screening folder is made", async () => {
+    const { fake, background } = await setup([], []);
+    fake.grantedApis.add("accountsFolders");
+    fake.extraFolders.push(FakeBrowser.folder("/screeningFolderName"));
+    expect(await background.send("createScreeningFolder", { accountId: "account1" })).toMatchObject({ ok: true });
+    expect(fake.grantedApis.has("accountsFolders")).toBe(false);
+  });
+
+  it("gives back once, after an update, what versions before kept", async () => {
+    const { fake, background } = await setup([collector], ["https://collector.example/*", "https://gone.example/*", "http://127.0.0.1/*"]);
+    fake.grantedApis.add("webRequest");
+    background.fire(fake.api.runtime.onInstalled as unknown as FakeEvent, { reason: "update" });
+    await settle();
+    expect(fake.granted).toEqual(new Set(["https://collector.example/*"]));
+    expect(fake.grantedApis.has("webRequest")).toBe(false);
   });
 });

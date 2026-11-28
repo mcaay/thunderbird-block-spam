@@ -202,7 +202,7 @@ Spam that reaches you through another mailbox's automatic forwarding or copy rul
 - The Overview says this in short under "Privacy", with the details under "Learn more".
 - Lists, settings and the log are stored locally in the Thunderbird profile. API keys and sign-in tokens are stored there unencrypted. They are never written to the log and never exported.
 - Required permissions: see your accounts and folders, read messages, move messages, mark messages read (for mail moved to Spam), the compose window (to learn recipients when you send), storage, alarms, notifications, and the context menu entry.
-- Optional permissions, asked for when a feature is first used: creating a screening folder, the host of each AI service, and reading the sign-in redirect for the ChatGPT plan.
+- Optional permissions, asked for when a feature is first used and given back when nothing needs them any more: creating a screening folder (until the folder is made), the host of each AI service (until the last service on that host is removed), and reading the sign-in redirect for the ChatGPT plan (until the sign-in has ended).
 - The add-on does not check SPF, DKIM or DMARC itself, does not look at attachments, does not set Thunderbird's junk flag and does not process mail that arrived before protection was switched on. It reads what your mail server found: when the AI scores a message as spam and the newest `Authentication-Results` header shows that the server could not verify the sender (neither DMARC passed for the sender's domain nor a DKIM signature of that domain), the message still goes to Spam, but nothing is put on the black list, so a forged message cannot block a real organization. The log says so. Without that header nothing changes.
 
 

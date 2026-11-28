@@ -7,6 +7,7 @@ import type { Ai } from "./ai";
 import { CHATGPT_RESPONSES_URL } from "./ai/chatgpt";
 import {
   beginSignIn,
+  CHATGPT_ORIGINS,
   completeSignIn,
   isCallbackUrl,
   revokeSession,
@@ -40,6 +41,7 @@ import { asArray, asBoolean, asNumber, asOneOf, asRecord, asString, invalidSetti
 import { AppState } from "./core/state";
 import type { AccessPoint, ChatGptAuth, FolderRef, MessageInfo } from "./core/types";
 import { BUNDLED_PUBLIC_DOMAINS } from "./data/publicDomains";
+import { DATA_COLLECTION } from "./tb/dataCollection";
 import { t, tCode, tn, useLanguage } from "./tb/i18n";
 import { hold, withKeepAlive } from "./tb/keepAlive";
 import { collect, messagePages, messagesOfTab, ThunderbirdMail } from "./tb/mail";
@@ -171,7 +173,9 @@ async function start(): Promise<void> {
     if (signIn !== null) {
       watchSignIn(signIn);
     } else if (pending !== undefined) {
+      // Thunderbird was closed during the sign-in, and it timed out since.
       await store.remove([KEY_PENDING_SIGN_IN]);
+      await releaseSignInAccess();
     }
   } catch (error) {
     app = null;
@@ -243,6 +247,17 @@ browser.runtime.onInstalled.addListener((details) => {
   requestTick(true);
   if (details.reason === "install") {
     void browser.runtime.openOptionsPage().catch(() => undefined);
+  }
+  if (details.reason === "update") {
+    // Versions before 2026-11-28 never gave a permission back: what nothing needs goes back once.
+    void (async () => {
+      await ready;
+      if (app !== null) {
+        const granted = await browser.permissions.getAll().catch(() => null);
+        await releaseHosts(granted?.origins ?? [], app.state.accessPoints);
+        await releaseSignInAccess();
+      }
+    })().catch((error: unknown) => console.warn("Block Spam: permissions could not be given back", error));
   }
 });
 
@@ -827,7 +842,11 @@ browser.menus.onClicked.addListener((info) => {
 // ChatGPT plan sign-in: the add-on cannot listen on a port, so it reads the address
 // of the navigation to the loopback callback. Pasting the address is the fallback.
 
-async function clearSignIn(closeTab: boolean): Promise<void> {
+/**
+ * Ends the sign-in attempt. Unless a new attempt replaces it at once, what it needed is given back: the redirect is
+ * no longer read, and webRequest and the hosts it asked for go back when nothing else needs them.
+ */
+async function clearSignIn(closeTab: boolean, release = true): Promise<void> {
   const tabId = signIn?.tabId ?? null;
   signIn = null;
   if (signInTimer !== null) {
@@ -839,6 +858,9 @@ async function clearSignIn(closeTab: boolean): Promise<void> {
   await store.remove([KEY_PENDING_SIGN_IN]);
   if (closeTab && tabId !== null) {
     await browser.tabs.remove(tabId).catch(() => undefined);
+  }
+  if (release) {
+    await releaseSignInAccess();
   }
 }
 
@@ -978,6 +1000,79 @@ function ensureRedirectListener(): void {
 ensureRedirectListener();
 browser.permissions.onAdded.addListener(() => ensureRedirectListener());
 
+// ---------------------------------------------------------------------------
+// Optional permissions are given back once nothing needs them: the host of a service that is gone or moved, what
+// the ChatGPT sign-in needed once the attempt has ended, and the right to create folders once the folder is made.
+// The host permission is the record of the user's consent, so a service added later on such a host asks again.
+
+/** Read with webRequest to capture the ChatGPT sign-in redirect; also the host of local services on 127.0.0.1. */
+const LOOPBACK_ORIGIN = "http://127.0.0.1/*";
+/** Everything a sign-in asks for besides webRequest. */
+const SIGN_IN_ORIGINS: readonly string[] = [...CHATGPT_ORIGINS, LOOPBACK_ORIGIN];
+
+/** The hosts that the services need, and while a sign-in is being completed, the hosts it needs. */
+function neededOrigins(points: readonly AccessPoint[]): Set<string> {
+  const needed = new Set<string>();
+  for (const point of points) {
+    for (const origin of requiredOrigins(point) ?? []) {
+      needed.add(origin);
+    }
+  }
+  if (signIn !== null) {
+    for (const origin of SIGN_IN_ORIGINS) {
+      needed.add(origin);
+    }
+  }
+  return needed;
+}
+
+async function giveBack(set: tb.PermissionSet): Promise<void> {
+  try {
+    await browser.permissions.remove(set);
+  } catch (error) {
+    console.warn("Block Spam: a permission could not be given back", error);
+  }
+}
+
+/** Gives back the hosts among `origins` that no remaining service needs. A loopback address stays while a local service uses it. */
+async function releaseHosts(origins: Iterable<string>, points: readonly AccessPoint[]): Promise<void> {
+  const needed = neededOrigins(points);
+  const unneeded = [...new Set(origins)].filter((origin) => !needed.has(origin));
+  if (unneeded.length > 0) {
+    await giveBack({ origins: unneeded });
+  }
+}
+
+/** No sign-in is being completed: the redirect is not read any more, and webRequest and the sign-in's hosts go back unless still needed. */
+async function releaseSignInAccess(): Promise<void> {
+  if (signIn !== null) {
+    return;
+  }
+  browser.webRequest?.onBeforeRequest.removeListener(onLoopbackRequest);
+  const granted = await browser.permissions.getAll().catch(() => null);
+  if (granted?.permissions?.includes("webRequest") === true) {
+    await giveBack({ permissions: ["webRequest"] });
+  }
+  await releaseHosts(SIGN_IN_ORIGINS, app?.state.accessPoints ?? []);
+}
+
+/** Reset: every optional permission goes back, the hosts, webRequest, creating folders and data collection. */
+async function releaseEverything(): Promise<void> {
+  const granted = await browser.permissions.getAll().catch(() => null);
+  if (granted === null) {
+    return;
+  }
+  browser.webRequest?.onBeforeRequest.removeListener(onLoopbackRequest);
+  const optional = new Set(browser.runtime.getManifest().optional_permissions ?? []);
+  const set: tb.PermissionSet = { origins: granted.origins ?? [], permissions: (granted.permissions ?? []).filter((name) => optional.has(name)) };
+  if (Array.isArray(granted.data_collection)) {
+    set.data_collection = granted.data_collection.filter((name) => DATA_COLLECTION.includes(name));
+  }
+  if ((set.origins?.length ?? 0) > 0 || (set.permissions?.length ?? 0) > 0 || (set.data_collection?.length ?? 0) > 0) {
+    await giveBack(set);
+  }
+}
+
 async function revoke(auth: ChatGptAuth | null): Promise<boolean> {
   return auth === null ? true : withKeepAlive(() => revokeSession(httpFetch, auth));
 }
@@ -1054,6 +1149,54 @@ type Handlers = {
     sender: tb.MessageSender,
   ) => Promise<Requests[Name]["result"]>;
 };
+
+/** How many screening folders are being made: the right to create folders goes back when none is. */
+let creatingFolders = 0;
+
+/** Makes the screening folder of an account, or takes the one of that name that exists already. */
+async function createScreeningFolder(accountId: string): Promise<{ path: string }> {
+  const { state } = need();
+  const folderName = t("screeningFolderName");
+  const folders = await browser.folders.query({ accountId });
+  const inboxes = await mail.specialFolders("inbox");
+  // The folder may exist already: at the top of the account, or inside the Inbox where the server allows nothing else.
+  const places = screeningFolderPaths(folderName, inboxes, accountId);
+  let folder = places.map((path) => folders.find((item) => item.path === path)).find((item) => item !== undefined);
+  if (folder !== undefined && !state.settings.screeningFolders.some((item) => item.accountId === accountId && item.path === folder?.path)) {
+    // A folder of that name that has another job already is not made the screening folder behind the user's back.
+    const chosen = chosenFolders(await mail.specialFolders("sent"), inboxes, state.settings);
+    if (!mayJoin("screening", { accountId, path: folder.path, specialUse: folder.specialUse }, chosen)) {
+      throw new ValidationError(`screening: ${folder.path} has another role`, "folder-role");
+    }
+  }
+  if (folder === undefined) {
+    const create = browser.folders.create;
+    if (typeof create !== "function") {
+      throw new Error(t("errorFolderPermission"));
+    }
+    const account = await browser.accounts.get(accountId);
+    if (account === null) {
+      throw new Error(t("errorAccountGone"));
+    }
+    try {
+      folder = await create(account.rootFolder.id, folderName);
+    } catch (error) {
+      // Some servers only allow folders below the Inbox.
+      const inbox = (await browser.folders.query({ accountId, specialUse: ["inbox"] }))[0];
+      if (inbox === undefined) {
+        throw error;
+      }
+      folder = await create(inbox.id, folderName);
+    }
+  }
+  state.settings.screeningFolders = [
+    ...state.settings.screeningFolders.filter((item) => item.accountId !== accountId),
+    { accountId, path: folder.path },
+  ];
+  await state.saveSettings();
+  mail.resetCache();
+  return { path: folder.path };
+}
 
 const handlers: Handlers = {
   async getStatus(): Promise<Status> {
@@ -1281,47 +1424,19 @@ const handlers: Handlers = {
   },
 
   async createScreeningFolder({ accountId }) {
-    const { state } = need();
-    const folderName = t("screeningFolderName");
-    const folders = await browser.folders.query({ accountId });
-    const inboxes = await mail.specialFolders("inbox");
-    // The folder may exist already: at the top of the account, or inside the Inbox where the server allows nothing else.
-    const places = screeningFolderPaths(folderName, inboxes, accountId);
-    let folder = places.map((path) => folders.find((item) => item.path === path)).find((item) => item !== undefined);
-    if (folder !== undefined && !state.settings.screeningFolders.some((item) => item.accountId === accountId && item.path === folder?.path)) {
-      // A folder of that name that has another job already is not made the screening folder behind the user's back.
-      const chosen = chosenFolders(await mail.specialFolders("sent"), inboxes, state.settings);
-      if (!mayJoin("screening", { accountId, path: folder.path, specialUse: folder.specialUse }, chosen)) {
-        throw new ValidationError(`screening: ${folder.path} has another role`, "folder-role");
-      }
-    }
-    if (folder === undefined) {
-      const create = browser.folders.create;
-      if (typeof create !== "function") {
-        throw new Error(t("errorFolderPermission"));
-      }
-      const account = await browser.accounts.get(accountId);
-      if (account === null) {
-        throw new Error(t("errorAccountGone"));
-      }
-      try {
-        folder = await create(account.rootFolder.id, folderName);
-      } catch (error) {
-        // Some servers only allow folders below the Inbox.
-        const inbox = (await browser.folders.query({ accountId, specialUse: ["inbox"] }))[0];
-        if (inbox === undefined) {
-          throw error;
+    // The page asked for the right to create folders for this click: it goes back once no folder is being made.
+    creatingFolders += 1;
+    try {
+      return await createScreeningFolder(accountId);
+    } finally {
+      creatingFolders -= 1;
+      if (creatingFolders === 0) {
+        const granted = await browser.permissions.getAll().catch(() => null);
+        if (granted?.permissions?.includes("accountsFolders") === true) {
+          await giveBack({ permissions: ["accountsFolders"] });
         }
-        folder = await create(inbox.id, folderName);
       }
     }
-    state.settings.screeningFolders = [
-      ...state.settings.screeningFolders.filter((item) => item.accountId !== accountId),
-      { accountId, path: folder.path },
-    ];
-    await state.saveSettings();
-    mail.resetCache();
-    return { path: folder.path };
   },
 
   async saveAccessPoint({ id, definition: raw, apiKey: newKey }) {
@@ -1347,8 +1462,11 @@ const handlers: Handlers = {
     }
     // Editing an access point clears "needs attention" and the cool-down.
     const switched = existing.enabled !== definition.enabled;
+    const before = requiredOrigins(existing) ?? [];
     Object.assign(existing, definition, { apiKey, needsAttention: false, cooldownUntil: 0, lastError: "" });
     await state.saveAccessPoints();
+    // A service that moved to another host gives the old one back, unless another service still needs it.
+    await releaseHosts(before, state.accessPoints);
     if (switched && (wish.services?.ids.includes(existing.id) === true || wish.servicesOutcome?.ids.includes(existing.id) === true)) {
       // Switched by hand: a service that waited for the scan is settled by this, and what its wish came to is history.
       await saveWish({ ...wish, services: withoutService(wish.services, existing.id), servicesOutcome: outcomeWithoutService(wish.servicesOutcome, existing.id) });
@@ -1368,6 +1486,7 @@ const handlers: Handlers = {
       await saveWish({ ...wish, services: withoutService(wish.services, id), servicesOutcome: outcomeWithoutService(wish.servicesOutcome, id) });
     }
     const revocationConfirmed = await revoke(auth);
+    await releaseHosts(requiredOrigins(point) ?? [], state.accessPoints);
     return { revocationConfirmed };
   },
 
@@ -1423,7 +1542,8 @@ const handlers: Handlers = {
       throw new Error(t("errorAccessPointGone"));
     }
     if (signIn !== null) {
-      await clearSignIn(true);
+      // The new attempt needs what the old one had: nothing is given back.
+      await clearSignIn(true, false);
     }
     const auth = point?.auth ?? null;
     const { url, pending } = await beginSignIn({
@@ -1572,6 +1692,8 @@ const handlers: Handlers = {
         point.auth = null;
       }
       await Promise.all(sessions.map((auth) => revoke(auth).catch(() => false)));
+      // The hosts of the replaced services go back, unless a service of the file needs them.
+      await releaseHosts(previous.flatMap((point) => requiredOrigins(point) ?? []), state.accessPoints);
     }
     mail.resetCache();
     await withKeepAlive(() => engine.sweepIfNeeded());
@@ -1625,6 +1747,7 @@ const handlers: Handlers = {
     // contains them: end those sessions first, as signing out and removing do.
     await Promise.all(storedSessions(await store.all()).map((auth) => revoke(auth).catch(() => false)));
     await store.clear();
+    await releaseEverything();
     ready = start();
     await ready;
     await syncAlarm();

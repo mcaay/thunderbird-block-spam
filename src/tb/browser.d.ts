@@ -228,6 +228,7 @@ declare namespace tb {
     permissions: {
       request(permissions: PermissionSet): Promise<boolean>;
       contains(permissions: PermissionSet): Promise<boolean>;
+      remove(permissions: PermissionSet): Promise<boolean>;
       getAll(): Promise<PermissionSet>;
       onAdded: WebExtEvent<(permissions: PermissionSet) => void>;
       onRemoved: WebExtEvent<(permissions: PermissionSet) => void>;
