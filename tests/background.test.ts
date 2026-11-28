@@ -2161,12 +2161,34 @@ describe("the permission to send mail, withdrawn in Thunderbird", () => {
     expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: true } });
   });
 
-  it("changes nothing where Thunderbird has no data collection permissions, or where it was never granted", async () => {
+  it("changes nothing where Thunderbird has no data collection permissions, or for services agreed to before Thunderbird asked", async () => {
     for (const dataCollection of [null, new Set<string>()]) {
-      const { background, http } = await setup(dataCollection);
+      // The first start after the update finds the services and marks them, once.
+      const { fake, background, http } = await setup(dataCollection);
+      expect(fake.storage.consentBeforePrompt).toBe(true);
       expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: true } });
       expect(http.requests).toHaveLength(1);
     }
+  });
+
+  it("needs both on a new installation before anything is sent", async () => {
+    // A new installation starts without services, so it is marked false; a service added since has the host alone.
+    for (const dataCollection of [new Set<string>(), new Set(["personalCommunications"])]) {
+      const { fake, background, http } = await setup(dataCollection, { consentBeforePrompt: false });
+      expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({
+        ok: true,
+        result: { ok: false, error: "the permission to send mail to AI services was withdrawn in Thunderbird" },
+      });
+      expect(http.requests).toHaveLength(0);
+      fake.dataCollection?.add("personalCommunications");
+      fake.dataCollection?.add("personallyIdentifyingInfo");
+      expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: true } });
+    }
+    const fresh = new FakeBrowser({});
+    fresh.dataCollection = new Set();
+    await loadBackground(fresh, fakeFetch(() => jsonResponse({})).fetch);
+    await settle();
+    expect(fresh.storage.consentBeforePrompt).toBe(false);
   });
 
   it("is noted when Thunderbird grants it, so that withdrawing it later is noticed before the first request", async () => {
@@ -2185,6 +2207,10 @@ describe("the permission to send mail, withdrawn in Thunderbird", () => {
     await background.send("removeAccessPoint", { id: "collector" });
     expect(fake.dataCollection).toEqual(new Set());
     expect((fake.storage[KEY_META] as { mailConsentSeen: boolean }).mailConsentSeen).toBe(false);
+    // Consent given before Thunderbird asked went with the services it was given for.
+    const old = await setup(new Set());
+    await old.background.send("removeAccessPoint", { id: "collector" });
+    expect(old.fake.storage.consentBeforePrompt).toBe(false);
   });
 });
 

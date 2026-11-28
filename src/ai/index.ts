@@ -25,9 +25,10 @@ export interface AiDeps {
   /** True when this computer granted the host permission for a match pattern such as https://api.openai.com/*. */
   hasHostPermission: (pattern: string) => Promise<boolean>;
   /**
-   * False once the user withdrew a permission to send mail (personal communications or personally identifying
-   * information), where Thunderbird has data collection permissions. Without it, or where Thunderbird has none, mail
-   * may be sent. A lookup that fails rejects: then nothing is sent now (SendCancelled), and the message is tried later.
+   * False where Thunderbird has data collection permissions and the two permissions to send mail (personal
+   * communications and personally identifying information) are not both granted, unless the services were agreed to
+   * before Thunderbird asked for them. Asked before and right before each request that carries the mail. A lookup that
+   * fails rejects: then nothing is sent now (SendCancelled), and the message is tried later.
    */
   maySendMail?: () => Promise<boolean>;
   /**
@@ -87,9 +88,20 @@ export function createAi(deps: AiDeps): Ai {
 
   return {
     async score(point, prompt, payload, beforeSend) {
+      // Asked first, so that nothing is prepared for a request that may not go, a renewed sign-in for example.
       await checkConsent();
       await checkAccess(point, true);
-      const send = beforeSend === undefined ? deps : { ...deps, beforeSend };
+      // And again right before each request that carries the mail, a resend after a renewed sign-in and a test of
+      // selected messages included: a permission withdrawn in the meantime stops it. The caller is asked last, because
+      // a request it lets go counts as sent.
+      const send = {
+        ...deps,
+        beforeSend: async (): Promise<boolean> => {
+          await checkConsent();
+          await checkAccess(point, true);
+          return beforeSend === undefined ? true : beforeSend();
+        },
+      };
       switch (point.type) {
         case "systemone":
           return scoreSystemOne(point, prompt, payload, send);

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createAi, destinationOf, requiredOrigins } from "../../src/ai";
 import { ANTHROPIC_MESSAGES_URL, scoreAnthropic } from "../../src/ai/anthropic";
 import { CHATGPT_RESPONSES_URL } from "../../src/ai/chatgpt";
+import { TOKEN_URL } from "../../src/ai/chatgptAuth";
 import {
   errorCodeFromBody,
   errorMessageFromBody,
@@ -646,6 +647,51 @@ describe("adapter registry", () => {
     expect(asked).toBe(4);
     expect(http.requests).toHaveLength(0);
     expect(await ai.score(accessPoint({ type: "openai-chat" }), PROMPT, PAYLOAD, async () => true)).toBe(0.2);
+  });
+
+  it("asks Thunderbird again right before each request that carries the mail, also before the resend after a renewed sign-in", async () => {
+    // Withdrawn while the token was renewed: the resend never goes, and the caller does not count it as sent.
+    let answers = 0;
+    let resent = 0;
+    const http = fakeFetch({
+      [CHATGPT_RESPONSES_URL]: () => {
+        resent += 1;
+        return jsonResponse({ detail: "token expired" }, 401);
+      },
+      [TOKEN_URL]: () => jsonResponse({ access_token: "access-2", refresh_token: "refresh-2", expires_in: 3600 }),
+    });
+    const ai = createAi({
+      fetch: http.fetch,
+      now: () => NOW,
+      persist: async () => undefined,
+      hasHostPermission: async () => true,
+      maySendMail: async () => {
+        answers += 1;
+        return answers <= 2;
+      },
+    });
+    const signedIn = accessPoint({
+      type: "chatgpt",
+      endpoint: CHATGPT_RESPONSES_URL,
+      model: "m",
+      auth: { clientId: "c", subject: "s", email: "e@example.com", idToken: "i", accessToken: "access-1", refreshToken: "refresh-1", expiresAt: NOW + 3_600_000, earliestRefreshAt: 0, scopes: [] },
+    });
+    let counted = 0;
+    const counts = async (): Promise<boolean> => {
+      counted += 1;
+      return true;
+    };
+    const withdrawn = await failure(ai.score(signedIn, PROMPT, PAYLOAD, counts));
+    expect(withdrawn).toMatchObject({ kind: "auth", message: "the permission to send mail to AI services was withdrawn in Thunderbird" });
+    expect(resent).toBe(1);
+    expect(counted).toBe(1);
+
+    // A test of selected messages has no caller to ask: Thunderbird is asked right before the request all the same.
+    answers = 0;
+    const chat = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.2" } }] }));
+    const once = createAi({ fetch: chat.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true, maySendMail: async () => (answers += 1) === 1 });
+    expect((await failure(once.score(accessPoint({ type: "openai-chat" }), PROMPT, PAYLOAD))).kind).toBe("auth");
+    expect(chat.requests).toHaveLength(0);
   });
 
   it("sends nothing while the permission to send mail cannot be looked up, and does not blame the service", async () => {

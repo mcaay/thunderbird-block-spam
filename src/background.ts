@@ -41,6 +41,7 @@ import { Engine, stopsBeforeNow } from "./core/engine";
 import type { CommandOutcome, CommandUndo, LogActionUndo, ScanProgress } from "./core/engine";
 import { applyImport, buildExport } from "./core/exportImport";
 import { KEY_ACCESS_POINTS, KEY_APPROVED_DESTINATIONS, KEY_ATTENTION_NOTIFIED, KEY_LAST_COMMAND, KEY_LAST_IMPORT, KEY_PROTECTION_WISH, KEY_SETTINGS } from "./core/keys";
+import { KEY_CONSENT_BEFORE_PROMPT } from "./core/keys";
 import { keyOf } from "./core/lists";
 import { validateLogEntry } from "./core/log";
 import { isLogAction } from "./core/logAction";
@@ -159,6 +160,8 @@ let releaseSignInHold: (() => void) | null = null;
 let signInTimer: ReturnType<typeof setTimeout> | null = null;
 /** The destinations the user agreed to in the consent dialog, as stored under KEY_APPROVED_DESTINATIONS. */
 let approved = new Set<string>();
+/** See KEY_CONSENT_BEFORE_PROMPT and maySendMail. */
+let consentBeforePrompt = false;
 
 let ready = start();
 
@@ -206,6 +209,7 @@ async function start(): Promise<void> {
     fatal = null;
     repair = null;
     await loadApprovals(raw[KEY_APPROVED_DESTINATIONS], state.accessPoints);
+    await loadConsentBeforePrompt(raw[KEY_CONSENT_BEFORE_PROMPT], state);
     unscannedProtected = [];
     autoScanned.clear();
     wish = readWish(raw[KEY_PROTECTION_WISH]);
@@ -1215,14 +1219,31 @@ ensureRedirectListener();
 browser.permissions.onAdded.addListener(() => ensureRedirectListener());
 
 // ---------------------------------------------------------------------------
-// Where Thunderbird has data collection permissions, the user can withdraw the permission to send personal
-// communications in the Add-ons Manager. It is asked before every request to an AI service. Where Thunderbird has
-// none, or where it was never granted (consent given before Thunderbird asked for it), nothing changes.
+// Where Thunderbird has data collection permissions, mail goes to an AI service only while both permissions to send
+// mail are granted; the user can withdraw them in the Add-ons Manager. They are asked before every request to an AI
+// service. Where Thunderbird has none, nothing changes, and neither does consent given in the add-on before Thunderbird
+// asked for them, until Thunderbird is seen to grant them.
 
 /**
- * Notes that Thunderbird grants the permissions to send mail, and says whether mail may be sent now: once they were
- * seen granted, only while both personal communications and personally identifying information are. A lookup that
- * fails rejects, so that nothing is sent until Thunderbird can say again.
+ * Reads the marker of consent given before Thunderbird asked for the permissions to send mail. It is set once, at the
+ * first start of a version that knows it: true when services were there and Thunderbird was never seen to grant the
+ * permissions, because those services were agreed to in the add-on's own consent dialog before Thunderbird could ask.
+ * A new installation has no services then, so it starts with false: there a request needs both permissions.
+ */
+async function loadConsentBeforePrompt(value: unknown, state: AppState): Promise<void> {
+  if (value !== undefined) {
+    consentBeforePrompt = value === true;
+    return;
+  }
+  consentBeforePrompt = state.accessPoints.length > 0 && !state.mailConsentSeen;
+  await store.set({ [KEY_CONSENT_BEFORE_PROMPT]: consentBeforePrompt });
+}
+
+/**
+ * Notes that Thunderbird grants the permissions to send mail, and says whether mail may be sent now: only while both
+ * personal communications and personally identifying information are granted, except for consent given before
+ * Thunderbird asked (see loadConsentBeforePrompt) while Thunderbird was never seen to grant them. A lookup that fails
+ * rejects, so that nothing is sent until Thunderbird can say again.
  */
 async function maySendMail(state: AppState): Promise<boolean> {
   const granted = await browser.permissions.getAll();
@@ -1237,7 +1258,7 @@ async function maySendMail(state: AppState): Promise<boolean> {
   if (DATA_COLLECTION.some((name) => collection.includes(name))) {
     await state.setMailConsentSeen(true);
   }
-  return DATA_COLLECTION.every((name) => collection.includes(name)) || !state.mailConsentSeen;
+  return DATA_COLLECTION.every((name) => collection.includes(name)) || (consentBeforePrompt && !state.mailConsentSeen);
 }
 
 browser.permissions.onAdded.addListener((added) => {
@@ -1257,6 +1278,11 @@ async function releaseMailConsent(state: AppState): Promise<void> {
   const granted = await browser.permissions.getAll().catch(() => null);
   const collection = (granted?.data_collection ?? []).filter((name) => DATA_COLLECTION.includes(name));
   await state.setMailConsentSeen(false);
+  // The services agreed to before Thunderbird asked are gone: a new one needs both permissions.
+  if (consentBeforePrompt) {
+    consentBeforePrompt = false;
+    await store.set({ [KEY_CONSENT_BEFORE_PROMPT]: false });
+  }
   if (collection.length > 0) {
     await giveBack({ data_collection: collection });
   }
