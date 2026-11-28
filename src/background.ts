@@ -1252,7 +1252,12 @@ async function maySendMail(state: AppState): Promise<boolean> {
   }
   const collection = granted.data_collection;
   if (!Array.isArray(collection)) {
-    // This Thunderbird has no data collection permissions.
+    // This Thunderbird has no data collection permissions: the services were agreed to in the add-on alone. Should it
+    // ask for them later, that consent was given before it asked.
+    if (!consentBeforePrompt && state.accessPoints.length > 0) {
+      consentBeforePrompt = true;
+      await store.set({ [KEY_CONSENT_BEFORE_PROMPT]: true });
+    }
     return true;
   }
   if (DATA_COLLECTION.some((name) => collection.includes(name))) {

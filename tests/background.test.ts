@@ -2208,6 +2208,16 @@ describe("the permission to send mail, withdrawn in Thunderbird", () => {
     expect(fresh.storage.consentBeforePrompt).toBe(false);
   });
 
+  it("keeps the services of a new installation working when its Thunderbird starts to ask only later", async () => {
+    // Agreed to in the add-on while Thunderbird had no data collection permissions: that consent came before it asked.
+    const { fake, background, http } = await setup(null, { consentBeforePrompt: false });
+    expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: true } });
+    expect(fake.storage.consentBeforePrompt).toBe(true);
+    fake.dataCollection = new Set();
+    expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: true } });
+    expect(http.requests).toHaveLength(2);
+  });
+
   it("is noted when Thunderbird grants it, so that withdrawing it later is noticed before the first request", async () => {
     const { fake, background, http } = await setup(new Set());
     fake.dataCollection?.add("personalCommunications");
