@@ -51,11 +51,18 @@ export async function useLanguage(choice: "auto" | "en" | "pl"): Promise<void> {
 
 /** The message as the locale file has it, with $1, $2... replaced, the way Thunderbird's own lookup does it. */
 function lookup(key: string, substitutions: string[] = []): string {
-  if (catalog === null) {
-    return browser.i18n.getMessage(key, substitutions);
-  }
-  return (catalog.get(key) ?? "").replace(/\$(\d)/g, (_match, index: string) => substitutions[Number(index) - 1] ?? "");
+  const message =
+    catalog === null
+      ? browser.i18n.getMessage(key, substitutions)
+      : (catalog.get(key) ?? "").replace(/\$(\d)/g, (_match, index: string) => substitutions[Number(index) - 1] ?? "");
+  return message.replace(THUNDERBIRD_LABEL, (_match, name: string) => browser.i18n.getMessage(name) || name);
 }
+
+/**
+ * A label of Thunderbird's own windows inside a message, such as {tbSpamSettings}. It is written in Thunderbird's
+ * language, not in the one chosen for the add-on, so that it can be found where the message says it is.
+ */
+const THUNDERBIRD_LABEL = /\{(tb[A-Za-z]+)\}/g;
 
 /** The language Block Spam shows when it follows Thunderbird: the one of Thunderbird, or English when there is no translation for it. */
 export function thunderbirdStringsLocale(): string {

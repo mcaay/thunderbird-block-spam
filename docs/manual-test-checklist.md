@@ -369,4 +369,4 @@ Block and trust:
 - [ ] Outgoing mail with a screen reader: entering the row of the scan announces the group "Scan of sent mail" with the hint of the dates once. Each calendar button is named for its field ("Pick the first day from the calendar", "Pick the last day from the calendar").
 - [ ] Lists: the lead says what the white list and the black list do and that an address entry beats a domain entry; "Learn more" starts with how a sender is matched.
 - [ ] Incoming mail, an account without a screening folder: "... stays where it is until you choose or create a folder below." The warning on the Overview has the button "Set up the folder" (or "Set up the folders"). The bar "Mail without an AI verdict is now moved ..." has the button "Show the setting".
-- [ ] Polish log and popup: "przeniesiono do folderu do sprawdzenia"; observed decisions read "trafiłaby do Niechcianych", "trafiłaby do folderu do sprawdzenia", "trafiłaby do Odebranych".
+- [ ] Polish log and popup: "przeniesiono do folderu do sprawdzenia"; observed decisions read "trafiłaby do folderu Spam", "trafiłaby do folderu do sprawdzenia", "trafiłaby do Odebranych".

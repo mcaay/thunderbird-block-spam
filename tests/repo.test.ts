@@ -148,6 +148,12 @@ describe("strings", () => {
   for (const match of read("src/manifest.json").matchAll(/__MSG_([A-Za-z0-9_]+)__/g)) {
     used.add(match[1] as string);
   }
+  // A label of Thunderbird's own windows is used inside other messages, as {tbName}, and read in Thunderbird's language.
+  for (const value of Object.values(messages)) {
+    for (const match of value.message.matchAll(/\{(tb[A-Za-z]+)\}/g)) {
+      used.add(match[1] as string);
+    }
+  }
   for (const [prefix, codes] of Object.entries(codeKeys)) {
     for (const code of codes) {
       used.add(`${prefix}_${code.replace(/[^A-Za-z0-9]/g, "_")}`);

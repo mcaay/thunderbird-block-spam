@@ -389,11 +389,23 @@
   "whereScreening": {
     "message": "to a screening folder"
   },
+  "tbAccountSettings": {
+    "message": "Account Settings"
+  },
+  "tbSpamSettings": {
+    "message": "Spam Settings"
+  },
+  "tbMoveSpam": {
+    "message": "Move new spam messages to:"
+  },
+  "tbSpamFolder": {
+    "message": "Spam"
+  },
   "warnNoJunk": {
-    "message": "$1 has no Spam folder, so spam in this account stays where it is. In Thunderbird, open Account Settings, choose “Spam Settings” for this account, tick “Move new spam messages to:” and keep the “Spam” folder of this account selected."
+    "message": "$1 has no Spam folder, so spam in this account stays where it is. In Thunderbird, open “{tbAccountSettings}”, choose “{tbSpamSettings}” for this account, tick “{tbMoveSpam}” and keep the “{tbSpamFolder}” folder of this account selected."
   },
   "warnNoJunkMany": {
-    "message": "No Spam folder: $1. Spam in these accounts stays where it is. In Thunderbird, open Account Settings, choose “Spam Settings” for each of them, tick “Move new spam messages to:” and keep the “Spam” folder of the account selected."
+    "message": "No Spam folder: $1. Spam in these accounts stays where it is. In Thunderbird, open “{tbAccountSettings}”, choose “{tbSpamSettings}” for each of them, tick “{tbMoveSpam}” and keep the “{tbSpamFolder}” folder of the account selected."
   },
   "warnNeedsAttention": {
     "message": "The AI service $1 is not used."

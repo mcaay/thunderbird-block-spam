@@ -119,7 +119,7 @@ describe("the last word of a sentence", () => {
 /** Loads the i18n helpers in an English Thunderbird whose add-on files are the given locale files. */
 async function withFiles(files: Record<string, Record<string, { message: string }>>) {
   vi.resetModules();
-  const english: Record<string, string> = { localeCode: "en", greeting: "Hello $1" };
+  const english: Record<string, string> = { localeCode: "en", greeting: "Hello $1", tbAccountSettings: "Account Settings" };
   vi.stubGlobal("browser", {
     i18n: {
       getMessage: (name: string, substitutions: string[] = []) =>
@@ -153,6 +153,14 @@ describe("a language chosen in the settings", () => {
     expect(i18n.t("greeting", "Ania")).toBe("Hello Ania");
     expect(i18n.stringsLocale()).toBe("en");
     expect(i18n.pluralForm(2)).toBe("many");
+  });
+
+  it("quotes Thunderbird's own labels in Thunderbird's language, whatever language the add-on speaks", async () => {
+    const i18n = await withFiles({
+      "moz-extension://test/_locales/pl/messages.json": { ...polish, howTo: { message: "Otwórz „{tbAccountSettings}”" } },
+    });
+    await i18n.useLanguage("pl");
+    expect(i18n.t("howTo")).toBe("Otwórz „Account Settings”");
   });
 
   it("keeps Thunderbird's language when the file of the chosen one cannot be read", async () => {
