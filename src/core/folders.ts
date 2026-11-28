@@ -75,9 +75,19 @@ export function accountProtectedSince(settings: Pick<Settings, "accountSwitches"
   return item !== undefined && item.on ? item.at : 0;
 }
 
-/** The switches with this account switched at the given time. `scan` marks a switch made because of the scan, see AccountSwitch.scan. */
-export function withAccountSwitch(switches: readonly AccountSwitch[], accountId: string, on: boolean, now: number, scan?: AccountSwitch["scan"]): AccountSwitch[] {
-  return [...switches.filter((item) => item.accountId !== accountId), scan === undefined ? { accountId, on, at: now } : { accountId, on, at: now, scan }];
+/**
+ * The switches with this account switched at the given time. `scan` marks a switch made because of the scan, see
+ * AccountSwitch.scan, and `since` the moment a waiting account takes again, see AccountSwitch.since.
+ */
+export function withAccountSwitch(switches: readonly AccountSwitch[], accountId: string, on: boolean, now: number, scan?: AccountSwitch["scan"], since?: number): AccountSwitch[] {
+  const item: AccountSwitch = { accountId, on, at: now };
+  if (scan !== undefined) {
+    item.scan = scan;
+  }
+  if (since !== undefined) {
+    item.since = since;
+  }
+  return [...switches.filter((candidate) => candidate.accountId !== accountId), item];
 }
 
 /**

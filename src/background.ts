@@ -35,7 +35,7 @@ import { COMMANDS, isCommandName } from "./core/commands";
 import type { CommandName } from "./core/commands";
 import { errorText } from "./core/decision";
 import { applySettingsPatch, manualEntry } from "./core/edit";
-import { accountProtected, accountWaitsForScan, chosenFolders, coverageOf, mayJoin, refusedFolders, resolveSentFolders, screeningFolderPaths, unscannedAccounts, withAccountSwitch } from "./core/folders";
+import { accountProtected, accountProtectedSince, accountWaitsForScan, chosenFolders, coverageOf, mayJoin, refusedFolders, resolveSentFolders, screeningFolderPaths, unscannedAccounts, withAccountSwitch } from "./core/folders";
 import type { FolderFacts } from "./core/folders";
 import { Engine, stopsBeforeNow } from "./core/engine";
 import type { CommandOutcome, CommandUndo, LogActionUndo, ScanProgress } from "./core/engine";
@@ -282,10 +282,12 @@ function requestTick(startup = false, periodic = false): void {
           return;
         }
         mail.resetCache();
+        if (!(await coverageChecked())) {
+          return;
+        }
         // Read when the tick runs, so a tick that was already waiting picks it up too.
         const sweep = sweepOnTick;
         sweepOnTick = false;
-        await coverAccounts().catch((error: unknown) => console.warn("Block Spam: the scanned accounts could not be checked", error));
         await app.engine.tick({ sweep });
         requestAttention("loud");
       }),
@@ -346,7 +348,9 @@ browser.messages.onNewMailReceived.addListener((folder, list) => {
       }
       mail.resetCache();
       // An account that came after the scan is not protected before its own scan.
-      await coverAccounts().catch((error: unknown) => console.warn("Block Spam: the scanned accounts could not be checked", error));
+      if (!(await coverageChecked())) {
+        return;
+      }
       await app.engine.handleNewMail({ accountId, path: folder.path }, messagePages(list));
       requestAttention("loud");
     }),
@@ -607,7 +611,10 @@ async function sentFacts(state: AppState): Promise<{ accountIds: string[]; sent:
 
 /**
  * Brings the protection of every account in line with what complete scans read. Runs before mail is handled.
- * - An installation from before the record counts every account and Sent folder there is now as scanned, once.
+ * - An installation from before the record took a scan as complete from the entries it wrote, which proves nothing
+ *   about the accounts and Sent folders there are now: each protected account waits for a scan that starts by itself,
+ *   without a question, and is protected again from the moment it was before, so that mail that arrived meanwhile is
+ *   handled after the scan. Until then the installation counts as scanned, so nothing asks "scan first".
  * - After a complete scan, an account, or a Sent folder of it, that no scan read is not protected yet: it waits for a
  *   scan, which starts by itself, so that none of its mail goes to an AI service before. A failed or cancelled one
  *   leaves it waiting, with the warning; the user can still protect it without the scan.
@@ -622,23 +629,26 @@ async function coverAccounts(): Promise<void> {
   if (app?.state !== state) {
     return;
   }
-  if (state.scanned === null) {
-    await state.setScanned(coverageOf(accountIds, sent), state.sentScanAt);
+  // Null: taken over from an earlier version, nothing of it proven.
+  const legacy = state.scanned === null;
+  if (legacy && accountIds.length === 0) {
+    // No account to scan again: as before, such an installation counts as not scanned.
+    await state.setScanned([], null);
   }
   const unscanned = unscannedAccounts(accountIds, sent, state.scanned ?? []);
-  if ((state.scanned ?? []).length > 0) {
+  if (legacy || (state.scanned ?? []).length > 0) {
     const now = Date.now();
     let switches = state.settings.accountSwitches;
     for (const accountId of unscanned) {
       const item = switches.find((candidate) => candidate.accountId === accountId);
       if (accountProtected(state.settings, accountId) && item?.scan !== "skipped") {
-        switches = withAccountSwitch(switches, accountId, false, now, "waiting");
+        switches = withAccountSwitch(switches, accountId, false, now, "waiting", legacy ? accountProtectedSince(state.settings, accountId) : undefined);
       }
     }
     // An account that waited and is covered now (the Sent folder that was not read is gone) is protected from now on.
     for (const item of switches) {
       if (item.scan === "waiting" && !item.on && !unscanned.includes(item.accountId)) {
-        switches = withAccountSwitch(switches, item.accountId, true, now);
+        switches = withAccountSwitch(switches, item.accountId, true, item.since ?? now);
       }
     }
     if (switches !== state.settings.accountSwitches) {
@@ -658,6 +668,21 @@ async function coverAccounts(): Promise<void> {
 }
 
 /**
+ * Runs coverAccounts before mail is handled. False when it failed: then no account can be shown to be covered (an
+ * account or a Sent folder may have come since), so the job handles no mail and leaves it for the next check, which
+ * checks again first. The failure is in the console.
+ */
+async function coverageChecked(): Promise<boolean> {
+  try {
+    await coverAccounts();
+    return true;
+  } catch (error) {
+    console.warn("Block Spam: the scanned accounts could not be checked, so mail waits for the next check", error);
+    return false;
+  }
+}
+
+/**
  * After a scan that read `read` to its end: the record takes it, and the accounts that waited for it are protected
  * from now on (mail that arrived before is never touched, as when protection goes on).
  */
@@ -668,7 +693,8 @@ async function afterCompleteScan(state: AppState, read: ReturnType<typeof covera
   for (const item of read) {
     const current = switches.find((candidate) => candidate.accountId === item.accountId);
     if (current?.scan === "waiting" && !current.on) {
-      switches = withAccountSwitch(switches, item.accountId, true, now);
+      // After an update it is protected again from the moment it was before: mail that arrived meanwhile is handled now.
+      switches = withAccountSwitch(switches, item.accountId, true, current.since ?? now);
     } else if (current?.scan === "skipped") {
       // Read now: it is protected like any other account.
       switches = withAccountSwitch(switches, item.accountId, current.on, current.at);
@@ -677,6 +703,8 @@ async function afterCompleteScan(state: AppState, read: ReturnType<typeof covera
   if (switches !== state.settings.accountSwitches) {
     state.settings = { ...state.settings, accountSwitches: switches };
     await state.saveSettings();
+    // Mail that arrived while an account waited is handled now, not only at the next check.
+    requestTick();
   }
   await coverAccounts();
 }
@@ -819,8 +847,10 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
     if (scan === current) {
       await settleWish(current).catch((error: unknown) => console.error("Block Spam: protection could not be switched on after the scan", error));
     }
-    // A scan that ran to its end ends the warning about AI before the first scan.
-    requestAttention("silent");
+    // A scan that ran to its end ends the warning about AI before the first scan. Only the badge follows: a scan that
+    // started by itself (an update, a new account) ends while nobody looks, and a service that needs attention is
+    // still announced by the next check.
+    requestAttention("badge");
   }).catch((error: unknown) => console.error("Block Spam: the scan failed", error));
 }
 
@@ -1628,7 +1658,9 @@ const handlers: Handlers = {
     // Switched on while it waits for the scan of its sent mail: the user protects it without that scan.
     const skipped = wanted && accountWaitsForScan(state.settings, id);
     // The moment is taken here: mail that arrived in an account before it was switched on again is never touched.
-    state.settings.accountSwitches = withAccountSwitch(state.settings.accountSwitches, id, wanted, Date.now(), skipped ? "skipped" : undefined);
+    // One that waits for the scan after an update is protected again from the moment it was before.
+    const since = skipped ? state.settings.accountSwitches.find((item) => item.accountId === id)?.since : undefined;
+    state.settings.accountSwitches = withAccountSwitch(state.settings.accountSwitches, id, wanted, since ?? Date.now(), skipped ? "skipped" : undefined);
     await state.saveSettings();
     await coverAccounts().catch((error: unknown) => console.warn("Block Spam: the scanned accounts could not be checked", error));
     return null;

@@ -165,6 +165,9 @@ function validateAccountSwitches(value: unknown, path: string): AccountSwitch[] 
     if (record.scan !== undefined) {
       item.scan = asOneOf(record.scan, ["waiting", "skipped"] as const, `${at}.scan`);
     }
+    if (record.since !== undefined) {
+      item.since = asNumber(record.since, `${at}.since`);
+    }
     return item;
   });
   if (new Set(switches.map((item) => item.accountId)).size !== switches.length) {
