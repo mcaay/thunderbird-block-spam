@@ -5,6 +5,7 @@
 import { accountProtected } from "../../core/folders";
 import { DEFAULT_FORWARD_LABELS } from "../../core/forward";
 import { scanStep } from "../../core/problems";
+import { rawDataWithoutSecrets } from "../../core/rawData";
 import type { Remedy } from "../../core/problems";
 import { DEFAULT_CUTOFF } from "../../core/score";
 import type { SettingName } from "../../core/settings";
@@ -287,9 +288,9 @@ export function overviewSection(shell: Shell): Section {
         { class: "row" },
         button(t("fatalDownload"), () =>
           void guard(async () => {
-            // Read-only: the page reads storage but never writes it.
+            // Read-only: the page reads storage but never writes it. The lists need no secret: keys and sign-ins stay out of the file.
             const raw = await browser.storage.local.get(null);
-            download("block-spam-raw-data.json", JSON.stringify(raw, null, 2));
+            download("block-spam-raw-data.json", JSON.stringify(rawDataWithoutSecrets(raw), null, 2));
           }),
         ),
         button(t("fatalReset"), () =>

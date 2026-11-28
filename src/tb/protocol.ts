@@ -253,4 +253,4 @@ export async function send<Name extends RequestName>(
   return reply.result;
 }
 
-export const KEY_PENDING_SIGN_IN = "pendingSignIn";
+export { KEY_PENDING_SIGN_IN } from "../core/keys";

@@ -14,6 +14,8 @@ export const KEY_ATTENTION_NOTIFIED = "attentionNotified";
 export const KEY_PROTECTION_WISH = "protectionWish";
 /** The last merge of an import, with what is needed to take it back. */
 export const KEY_LAST_IMPORT = "lastImport";
+/** A ChatGPT sign-in that is being completed, with its PKCE verifier. */
+export const KEY_PENDING_SIGN_IN = "pendingSignIn";
 export const PREFIX_PROCESSED_IN = "processed:in:";
 export const PREFIX_PROCESSED_SENT = "processed:sent:";
 export const PREFIX_LOG = "log:";

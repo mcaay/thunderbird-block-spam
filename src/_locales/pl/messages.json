@@ -726,7 +726,7 @@
     "message": "Pobierz surowe dane…"
   },
   "fatalDownloadHint": {
-    "message": "Surowe dane zawierają klucze API i dane logowania. Nie udostępniaj nikomu tego pliku."
+    "message": "Plik zawiera Twoje listy, ustawienia i log. Klucze API i dane logowania są pominięte."
   },
   "fatalReset": {
     "message": "Zresetuj wszystko…"

@@ -425,6 +425,8 @@ What changed in layout and look, and why:
 
 - **Addresses only.** `MessageReader.payload` parses the recipients and the first Reply-To value with `mail.parseAddresses` and sends their normalized addresses (`addressesOf`), as it already did for the sender. A value that cannot be parsed is left out. The test of a service sends `SAMPLE_PAYLOAD`, which `buildPayload` builds from addresses too.
 
+- **The raw data holds no secret.** `rawDataWithoutSecrets` in `core/rawData.ts` copies what `storage.local.get(null)` returns, empties `apiKey` and the `idToken`, `accessToken` and `refreshToken` of `auth` in every access point (an array or, in malformed data, an object of them) and drops `pendingSignIn`. The page still never writes storage. The export, the log and the diagnostics already carried no secret: provider messages pass `safeMessage` with the key or token of the request.
+
 ## Known limits
 
 - Moments are compared by whole seconds, the precision of mail Date and Received headers. A message from the very second protection was switched on is handled, which can include one that arrived a fraction of a second before the switch. The practical test had shown that with millisecond precision such a message was skipped by both the event and the tick.

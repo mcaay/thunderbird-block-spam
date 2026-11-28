@@ -726,7 +726,7 @@
     "message": "Download the raw data…"
   },
   "fatalDownloadHint": {
-    "message": "The raw data contains your API keys and sign\u2011ins. Keep the file private."
+    "message": "The file holds your lists, settings and log. API keys and sign\u2011ins are left out."
   },
   "fatalReset": {
     "message": "Reset everything…"
