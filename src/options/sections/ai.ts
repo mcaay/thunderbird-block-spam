@@ -48,6 +48,11 @@ import { icon } from "../icons";
 import { LOOPBACK_ORIGIN, requestAccess } from "../permissions";
 import type { Model } from "../model";
 import { effectsOf, scanNeeded } from "../problems";
+
+/** The three types whose model reads the text of the mail and answers in words: OpenAI-compatible chat, Claude and the ChatGPT plan. */
+function isChatModel(type: AccessPoint["type"]): boolean {
+  return type === "openai-chat" || type === "anthropic" || type === "chatgpt";
+}
 import type { Intent, Section, Shell } from "../section";
 import { scanStatusView } from "./scanStatus";
 
@@ -502,7 +507,7 @@ export function aiSection(shell: Shell): Section {
   function startChatGpt(accessPointId: string | null, afterScan: boolean | null = null): void {
     void dialog({
       title: t("chatgptConsentTitle"),
-      body: [t("chatgptConsentText"), t("consentWhat"), t("consentNever"), t("chatgptConsentManage")],
+      body: [t("chatgptConsentText"), t("consentWhat"), t("consentNever"), t("plainModelHint"), t("chatgptConsentManage")],
       confirmLabel: t("chatgptContinue"),
       onConfirm: async () => {
         // webRequest on the loopback address lets the add-on read the sign-in redirect.
@@ -889,7 +894,13 @@ export function aiSection(shell: Shell): Section {
       }
       void dialog({
         title: t("consentTitle"),
-        body: [h("p", {}, ...addressed(t("consentText", hostOf(definition.endpoint)))), t("consentWhat"), t("consentNever")],
+        body: [
+          h("p", {}, ...addressed(t("consentText", hostOf(definition.endpoint)))),
+          t("consentWhat"),
+          t("consentNever"),
+          // A chat model reads the text of the mail: one sentence on what to connect. Decision models answer only a probability.
+          ...(isChatModel(definition.type) ? [t("plainModelHint")] : []),
+        ],
         confirmLabel,
         onConfirm: async () => {
           if (!(await requestAccess([pattern]))) {
@@ -1078,7 +1089,7 @@ export function aiSection(shell: Shell): Section {
         canLoadModels ? h("div", { class: "row tight" }, modelInput, modelMenu, loadButton) : modelInput,
         canLoadModels ? modelStatus.element : null,
         errors.model.element,
-        h("div", { class: "description", text: tCode("modelHint", type) }),
+        h("div", { class: "description", text: isChatModel(type) ? `${tCode("modelHint", type)} ${t("plainModelHint")}` : tCode("modelHint", type) }),
       ),
       type === "chatgpt" ? null : field(t("fieldKey"), key, errors.key, [t("keyHint"), keyLocalHint, keyLink === null ? null : "\u00a0", keyLink]),
       localNote,

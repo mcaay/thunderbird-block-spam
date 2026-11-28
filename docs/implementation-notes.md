@@ -429,6 +429,8 @@ What changed in layout and look, and why:
 
 - **Permissions go back.** `releaseHosts` in `background.ts` removes the given origins that `neededOrigins` (every remaining service's `requiredOrigins`, plus the sign-in's hosts while one is being completed) does not hold; it runs after `removeAccessPoint`, a `saveAccessPoint` that changed the host, and a Replace import. `clearSignIn` ends with `releaseSignInAccess` (listener off, `webRequest` and the sign-in's unneeded hosts back), except when `startSignIn` replaces an attempt with a new one, which needs the same. The start does not give anything back for a sign-in that is not pending, because a woken background could otherwise take back what the page has just been granted; an update does it once (`runtime.onInstalled`). `createScreeningFolder` gives back `accountsFolders` when no folder is being made. `resetData` gives back everything (`releaseEverything`). Removing a permission that fails is logged and never stops the action.
 
+- **One sentence on what to connect.** `plainModelHint` follows the model hint in the editor of the three chat types (`isChatModel` in `options/sections/ai.ts`) and stands in the consent dialog of a new host for those types and in the ChatGPT consent dialog.
+
 ## Known limits
 
 - Moments are compared by whole seconds, the precision of mail Date and Received headers. A message from the very second protection was switched on is handled, which can include one that arrived a fraction of a second before the switch. The practical test had shown that with millisecond precision such a message was skipped by both the event and the tick.

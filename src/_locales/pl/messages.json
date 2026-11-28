@@ -1868,6 +1868,9 @@
   "consentNever": {
     "message": "Poczta od nadawców z białej listy nigdy nie jest nigdzie wysyłana."
   },
+  "plainModelHint": {
+    "message": "Użyj zwykłego modelu, bez narzędzi i konektorów do poczty, plików czy internetu, bo trafia do niego treść poczty od nieznanych nadawców."
+  },
   "consentAgree": {
     "message": "Zaakceptuj i zapisz"
   },

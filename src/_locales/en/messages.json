@@ -1868,6 +1868,9 @@
   "consentNever": {
     "message": "Mail from senders on your white list is never sent anywhere."
   },
+  "plainModelHint": {
+    "message": "Use a plain model, without tools or connectors to mail, files or the web, because the text of mail from unknown senders goes to it."
+  },
   "consentAgree": {
     "message": "Agree and save"
   },
