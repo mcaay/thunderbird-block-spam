@@ -23,7 +23,7 @@ import { drawState } from "../options/state";
 import { localizePage, stringsLocale, t, tCode, tn } from "../tb/i18n";
 import { commandTitle } from "../tb/commandText";
 import { problemLines } from "../tb/stateText";
-import { send } from "../tb/protocol";
+import { RequestError, send } from "../tb/protocol";
 import type { CommandRecord, SettingsTarget, Status } from "../tb/protocol";
 
 const RECENT = 6;
@@ -434,12 +434,12 @@ function showScoreMessage(message: string, isError = false, withLog = false): vo
 }
 
 /** Confirmation: the content of the selected messages, and how many they are, is sent to the configured AI. */
-function confirmScoring(tabId: number, count: number): void {
+function confirmScoring(tabId: number, count: number, token: string): void {
   const send_ = button(t("popupScoreSend"), () => {
     replace(scoreBox, h("p", { class: "description", attrs: { role: "status" } }, h("span", { class: "spinner" }), " ", t("popupScoring")));
     void (async () => {
       try {
-        const summary = await send("scoreSelected", { tabId });
+        const summary = await send("scoreSelected", { tabId, token });
         // How many got no score is said only when some did not: "Without a score: 0." would be noise.
         // When none got one there are no scores to point at: the line says that no service answered, and that the log holds the reason.
         const done =
@@ -450,6 +450,11 @@ function confirmScoring(tabId: number, count: number): void {
         drawRecent();
         await drawSelection(tabId);
       } catch (error) {
+        if (error instanceof RequestError && error.code === "selection-changed") {
+          // The selection is not the one that was confirmed any more: the question is asked again, for what is selected now.
+          await askToScore();
+          return;
+        }
         showScoreMessage(errorText(error), true);
       }
     })();
@@ -473,28 +478,29 @@ function confirmScoring(tabId: number, count: number): void {
 /** How many messages are selected, and whether a test is running already: what the test button needs to know. */
 let scoreState: { count: number; limit: number; scoring: boolean } = { count: 0, limit: Number.POSITIVE_INFINITY, scoring: false };
 
+/** Asks to confirm the test for what is selected now. The answer is good for exactly these messages. */
+async function askToScore(): Promise<void> {
+  try {
+    const tabId = await activeTabId();
+    if (tabId === null) {
+      showScoreMessage(t("popupNothingSelected"), true);
+      return;
+    }
+    const { count, limit, token } = await send("selection", { tabId, confirm: true });
+    if (count === 0) {
+      showScoreMessage(t("popupNothingSelected"), true);
+    } else if (count > limit || token === null) {
+      showScoreMessage(t("popupScoreTooMany", limit), true);
+    } else {
+      confirmScoring(tabId, count, token);
+    }
+  } catch (error) {
+    showScoreMessage(errorText(error), true);
+  }
+}
+
 function scoreButton(): HTMLButtonElement {
-  const element = button(t("popupScoreSelected"), () => {
-    void (async () => {
-      try {
-        const tabId = await activeTabId();
-        if (tabId === null) {
-          showScoreMessage(t("popupNothingSelected"), true);
-          return;
-        }
-        const { count, limit } = await send("selection", { tabId });
-        if (count === 0) {
-          showScoreMessage(t("popupNothingSelected"), true);
-        } else if (count > limit) {
-          showScoreMessage(t("popupScoreTooMany", limit), true);
-        } else {
-          confirmScoring(tabId, count);
-        }
-      } catch (error) {
-        showScoreMessage(errorText(error), true);
-      }
-    })();
-  });
+  const element = button(t("popupScoreSelected"), () => void askToScore());
   // The label is short enough for one row with the switch in every language. The tooltip is the whole sentence.
   element.title = t("popupScoreSelectedTitle");
   element.dataset.role = "score";

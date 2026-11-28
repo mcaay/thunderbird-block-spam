@@ -99,6 +99,30 @@ let scanJob: Promise<void> | null = null;
 let scoringJob: Promise<unknown> | null = null;
 /** Set while a reset runs: no new work starts, and the state that is being deleted writes nothing any more. */
 let resetting = false;
+
+/** How long the confirmation of "Test AI on selected messages" stays valid. */
+const SCORE_TOKEN_MS = 2 * 60 * 1000;
+/** The selections the popup asked the user to confirm for the test: one use each, for exactly these messages. */
+const scoreTokens = new Map<string, { tabId: number; messages: MessageInfo[]; at: number }>();
+
+/** A tab id as the pages send it: a whole number. */
+function asTabId(value: unknown): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+    throw new ValidationError("tabId: expected the id of a tab");
+  }
+  return value;
+}
+
+/** A date of the scan: a finite number of milliseconds, or null for no limit. */
+function asScanDate(value: unknown, path: string): number | null {
+  return value === null ? null : asNumber(value, path);
+}
+
+/** The same messages, in any order. */
+function sameMessages(a: readonly MessageInfo[], b: readonly MessageInfo[]): boolean {
+  const ids = new Set(a.map((message) => message.id));
+  return a.length === b.length && ids.size === new Set(b.map((message) => message.id)).size && b.every((message) => ids.has(message.id));
+}
 /** What waits for the scan, as stored: "switch protection on", AI services to be switched on, and the choice to move mail without a verdict. See core/protectionWish. */
 let wish: ProtectionWish = NO_WISH;
 let scoring = false;
@@ -1417,7 +1441,7 @@ const handlers: Handlers = {
 
   async setProtection({ on }) {
     const { state } = need();
-    await switchProtection(state, on === true);
+    await switchProtection(state, asBoolean(on, "on"));
     // Switched by hand: a wish that waited for the scan is settled by this, and what the last one came to is history.
     // AI services that wait for the scan go on waiting.
     await saveWish({ ...wish, waiting: null, outcome: null });
@@ -1533,8 +1557,13 @@ const handlers: Handlers = {
     const { settings, invalid } = next;
     const periodicChanged = settings.periodicCheck !== state.settings.periodicCheck;
     const languageChanged = settings.language !== state.settings.language;
+    const sentChanged = JSON.stringify([settings.sentFoldersAdded, settings.sentFoldersRemoved]) !== JSON.stringify([state.settings.sentFoldersAdded, state.settings.sentFoldersRemoved]);
     state.settings = settings;
     await state.saveSettings();
+    if (sentChanged) {
+      // A Sent folder that no scan read is scanned before its account is protected again.
+      await coverAccounts().catch((error: unknown) => console.warn("Block Spam: the scanned accounts could not be checked", error));
+    }
     if (languageChanged) {
       // The menu and the button speak the new language at once. Open pages draw themselves anew.
       await useLanguage(settings.language);
@@ -1569,32 +1598,36 @@ const handlers: Handlers = {
     mail.resetCache();
     await withKeepAlive(() => engine.sweepIfNeeded());
     // How the page takes the add back exactly: a new entry is removed, one that was moved or marked as made by hand is put back as it was.
-    const undo = { remove: result === "added" ? [key] : [], restore: previous !== undefined && (result === "moved" || result === "source-updated") ? [previous] : [] };
+    // `wrote` is what the add left: Undo changes the key only while it still holds that.
+    const written = state.entries.get(key);
+    const undo = {
+      remove: result === "added" ? [key] : [],
+      restore: previous !== undefined && (result === "moved" || result === "source-updated") ? [previous] : [],
+      wrote: written === undefined ? [] : [{ ...written }],
+    };
     return { value: entry.value, kind: entry.kind, list: entry.list, result, undo };
   },
 
-  async removeEntries({ keys }) {
+  async removeEntries({ keys: rawKeys, wrote: rawWrote }) {
     const { state } = need();
-    let removed = 0;
-    for (const key of keys) {
-      if (state.removeEntry(key)) {
-        removed += 1;
-      }
-    }
+    const keys = asArray(rawKeys, "keys", asString);
+    // For an Undo: what the change left under these keys. A key that holds something else now is left alone.
+    const wrote = rawWrote === undefined ? undefined : asArray(rawWrote, "wrote", validateEntry);
+    const undone = undoChanges(state, keys, [], wrote);
     await state.saveEntries();
-    return { removed };
+    return { removed: undone.removed, changedSince: undone.changedSince };
   },
 
-  async restoreEntries({ entries }) {
+  async restoreEntries({ entries, wrote: rawWrote }) {
     const { state, engine } = need();
-    const restored = asArray(entries, "entries", validateEntry);
-    for (const entry of restored) {
-      state.restoreEntry(entry);
-    }
+    const restore = asArray(entries, "entries", validateEntry);
+    // For an Undo: what the change left under these keys (none for a removal). A key that holds something else now is left alone.
+    const wrote = rawWrote === undefined ? undefined : asArray(rawWrote, "wrote", validateEntry);
+    const undone = undoChanges(state, [], restore, wrote);
     await state.saveEntries();
     mail.resetCache();
     await withKeepAlive(() => engine.sweepIfNeeded());
-    return { restored: restored.length };
+    return { restored: undone.restored, changedSince: undone.changedSince };
   },
 
   async logAction({ entry: raw, action }) {
@@ -1614,8 +1647,13 @@ const handlers: Handlers = {
     return withKeepAlive(() => engine.undoLogAction(undo));
   },
 
-  async startScan({ from, to }) {
+  async startScan({ from: rawFrom, to: rawTo }) {
     const { engine } = need();
+    const from = asScanDate(rawFrom, "from");
+    const to = asScanDate(rawTo, "to");
+    if (from !== null && to !== null && from >= to) {
+      throw new ValidationError("to: the end date must come after the start date");
+    }
     if (scan?.progress.running === true) {
       throw new Error(t("errorScanRunning"));
     }
@@ -1634,7 +1672,8 @@ const handlers: Handlers = {
     return null;
   },
 
-  async createScreeningFolder({ accountId }) {
+  async createScreeningFolder({ accountId: rawAccountId }) {
+    const accountId = asString(rawAccountId, "accountId");
     // The page asked for the right to create folders for this click: it goes back once no folder is being made.
     creatingFolders += 1;
     try {
@@ -1988,14 +2027,28 @@ const handlers: Handlers = {
     return null;
   },
 
-  async selection({ tabId }) {
+  async selection({ tabId, confirm }) {
     const { engine } = need();
-    const messages = await messagesOfTab(await browser.tabs.get(tabId), SCORE_SELECTED_LIMIT);
+    const tab = asTabId(tabId);
+    const messages = await messagesOfTab(await browser.tabs.get(tab), SCORE_SELECTED_LIMIT);
     const only = messages.length === 1 ? messages[0] : undefined;
+    // Asked before the question "send these?": the answer is good for exactly these messages, once, for a short while.
+    let token: string | null = null;
+    if (confirm === true && messages.length > 0 && messages.length <= SCORE_SELECTED_LIMIT) {
+      const now = Date.now();
+      for (const [id, item] of scoreTokens) {
+        if (now - item.at > SCORE_TOKEN_MS) {
+          scoreTokens.delete(id);
+        }
+      }
+      token = crypto.randomUUID();
+      scoreTokens.set(token, { tabId: tab, messages, at: now });
+    }
     return {
       count: Math.min(messages.length, SCORE_SELECTED_LIMIT + 1),
       limit: SCORE_SELECTED_LIMIT,
       sender: only === undefined ? null : await engine.describeSender(only),
+      token,
     };
   },
 
@@ -2004,7 +2057,7 @@ const handlers: Handlers = {
     if (!isCommandName(command)) {
       throw new ValidationError("command: expected one of the four commands");
     }
-    const record = await recordCommand(command, await messagesOfTab(await browser.tabs.get(tabId)), "popup");
+    const record = await recordCommand(command, await messagesOfTab(await browser.tabs.get(asTabId(tabId))), "popup");
     return record ?? { id: "", time: Date.now(), source: "popup", lines: [t("popupNothingSelected")], failed: true, undoable: false };
   },
 
@@ -2059,20 +2112,28 @@ const handlers: Handlers = {
     return null;
   },
 
-  async scoreSelected({ tabId }) {
+  async scoreSelected({ tabId, token }) {
     const { engine } = need();
+    const tab = asTabId(tabId);
     if (scoring) {
       throw new Error(t("errorScoringRunning"));
     }
-    const messages = await messagesOfTab(await browser.tabs.get(tabId), SCORE_SELECTED_LIMIT);
-    if (messages.length === 0) {
-      return { selected: 0, scored: 0, failed: 0 };
+    // Claimed before anything is awaited: one confirmation is one run, for the messages the user saw counted.
+    const claim = typeof token === "string" ? scoreTokens.get(token) : undefined;
+    if (typeof token === "string") {
+      scoreTokens.delete(token);
     }
-    if (messages.length > SCORE_SELECTED_LIMIT) {
-      throw new Error(t("popupScoreTooMany", SCORE_SELECTED_LIMIT));
+    if (claim === undefined || claim.tabId !== tab || Date.now() - claim.at > SCORE_TOKEN_MS) {
+      throw new ValidationError("selection: confirm the messages again", "selection-changed");
     }
     scoring = true;
     try {
+      const current = await messagesOfTab(await browser.tabs.get(tab), SCORE_SELECTED_LIMIT);
+      if (!sameMessages(current, claim.messages)) {
+        // Another selection than the one confirmed: the popup asks again.
+        throw new ValidationError("selection: the selection changed since it was confirmed", "selection-changed");
+      }
+      const messages = claim.messages;
       mail.resetCache();
       const job = withKeepAlive(() => engine.scoreSelected(messages));
       scoringJob = job;

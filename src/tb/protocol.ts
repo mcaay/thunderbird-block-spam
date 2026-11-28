@@ -75,11 +75,12 @@ export interface Requests {
    */
   addEntry: {
     request: { list: string; kind?: string; value: string; scope: string };
-    result: { value: string; kind: EntryKind; list: ListName; result: string; undo: { remove: string[]; restore: Entry[] } };
+    result: { value: string; kind: EntryKind; list: ListName; result: string; undo: { remove: string[]; restore: Entry[]; wrote: Entry[] } };
   };
-  removeEntries: { request: { keys: string[] }; result: { removed: number } };
-  /** Undo of a removal: puts entries back exactly as they were. */
-  restoreEntries: { request: { entries: Entry[] }; result: { restored: number } };
+  /** With `wrote` (an Undo): a key is removed only while it holds the entry named there. */
+  removeEntries: { request: { keys: string[]; wrote?: Entry[] }; result: { removed: number; changedSince: number } };
+  /** Undo of a removal: puts entries back exactly as they were. With `wrote`, only where the key holds what is named there, or nothing when it names nothing for that key. */
+  restoreEntries: { request: { entries: Entry[]; wrote?: Entry[] }; result: { restored: number; changedSince: number } };
   /** Undoes the decision of one log entry: trusts or blocks its sender and moves its message. */
   logAction: { request: { entry: LogEntry; action: LogAction }; result: LogActionOutcome };
   undoLogAction: { request: { undo: LogActionUndo }; result: { move: MoveResult; failure: string } };
@@ -116,7 +117,8 @@ export interface Requests {
    * The selection of a tab: how many messages, counted up to one more than the limit
    * of a scoring run, and for a single message the sender the commands would act on.
    */
-  selection: { request: { tabId: number }; result: { count: number; limit: number; sender: SenderInfo | null } };
+  /** With `confirm`, the selection is about to be confirmed for the AI test: `token` is good for exactly these messages, once. */
+  selection: { request: { tabId: number; confirm?: boolean }; result: { count: number; limit: number; sender: SenderInfo | null; token: string | null } };
   /** Runs one of the four shortcut commands on the selection of a tab. The lines say what was done. */
   runCommand: { request: { command: CommandName; tabId: number }; result: CommandRecord };
   /** The last command made by hand that can still be taken back, from the popup, a shortcut or the context menu. */
@@ -129,7 +131,8 @@ export interface Requests {
   showMessage: { request: { accountId: string; messageId: string }; result: { found: boolean } };
   /** While stored data is not valid: sets one stored setting back to its default. Only settings named in the status. */
   repairSetting: { request: { name: string }; result: null };
-  scoreSelected: { request: { tabId: number }; result: TestScoreSummary & { selected: number } };
+  /** Scores the messages the token of `selection` was given for, only while the tab still has them selected. */
+  scoreSelected: { request: { tabId: number; token: string }; result: TestScoreSummary & { selected: number } };
   /** Asks the settings page, open or about to open, to show a pane, and in the log one entry. */
   showInSettings: { request: SettingsTarget; result: null };
   /** What the settings page was asked to show, once. */

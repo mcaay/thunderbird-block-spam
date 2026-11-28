@@ -215,20 +215,45 @@ describe("scoring selected messages", () => {
     fake.granted.add("https://api.example.com/*");
     fake.selected = Array.from({ length: selected }, (_, index) => FakeBrowser.header(index + 1, `Sender <s${index}@customer.example>`));
     const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.3" } }] }));
-    return { http, background: await loadBackground(fake, http.fetch) };
+    return { http, fake, background: await loadBackground(fake, http.fetch) };
   }
 
-  it("tells the popup how many messages are selected and scores them", async () => {
+  async function confirmed(background: Background): Promise<string> {
+    const reply = await background.send("selection", { tabId: 1, confirm: true });
+    if (!reply.ok || reply.result.token === null) {
+      throw new Error("no token");
+    }
+    return reply.result.token;
+  }
+
+  it("tells the popup how many messages are selected and scores exactly those, once per confirmation", async () => {
     const { http, background } = await setup(3);
-    expect(await background.send("selection", { tabId: 1 })).toEqual({ ok: true, result: { count: 3, limit: 50, sender: null } });
-    expect(await background.send("scoreSelected", { tabId: 1 })).toEqual({ ok: true, result: { selected: 3, scored: 3, failed: 0 } });
+    expect(await background.send("selection", { tabId: 1 })).toEqual({ ok: true, result: { count: 3, limit: 50, sender: null, token: null } });
+    const token = await confirmed(background);
+    expect(await background.send("scoreSelected", { tabId: 1, token })).toEqual({ ok: true, result: { selected: 3, scored: 3, failed: 0 } });
+    expect(http.requests).toHaveLength(3);
+    // The confirmation is used up.
+    expect(await background.send("scoreSelected", { tabId: 1, token })).toMatchObject({ ok: false, code: "selection-changed" });
+    expect(await background.send("scoreSelected", { tabId: 1, token: "made-up" })).toMatchObject({ ok: false, code: "selection-changed" });
+    expect(http.requests).toHaveLength(3);
+  });
+
+  it("refuses a selection that changed since it was confirmed, and two runs of one confirmation at once", async () => {
+    const { http, fake, background } = await setup(2);
+    const token = await confirmed(background);
+    fake.selected = [...fake.selected, FakeBrowser.header(9, "Client <client@customer.example>")];
+    expect(await background.send("scoreSelected", { tabId: 1, token })).toMatchObject({ ok: false, code: "selection-changed" });
+    expect(http.requests).toHaveLength(0);
+    const again = await confirmed(background);
+    const [first, second] = await Promise.all([background.send("scoreSelected", { tabId: 1, token: again }), background.send("scoreSelected", { tabId: 1, token: again })]);
+    expect([first.ok, second.ok].filter(Boolean)).toHaveLength(1);
     expect(http.requests).toHaveLength(3);
   });
 
   it("refuses more than 50 messages before anything is sent", async () => {
     const { http, background } = await setup(5000);
-    expect(await background.send("selection", { tabId: 1 })).toEqual({ ok: true, result: { count: 51, limit: 50, sender: null } });
-    expect(await background.send("scoreSelected", { tabId: 1 })).toEqual({ ok: false, error: "popupScoreTooMany(50)" });
+    expect(await background.send("selection", { tabId: 1, confirm: true })).toEqual({ ok: true, result: { count: 51, limit: 50, sender: null, token: null } });
+    expect(await background.send("scoreSelected", { tabId: 1, token: "none" })).toMatchObject({ ok: false, code: "selection-changed" });
     expect(http.requests).toHaveLength(0);
   });
 });
@@ -325,6 +350,7 @@ describe("block and trust without shortcuts", () => {
             "trust-domain": { target: { kind: "domain", value: "outreach.example" }, change: "added", lifted: [], moves: false, kept: null },
           },
         },
+        token: null,
       },
     });
   });
@@ -1349,7 +1375,13 @@ describe("list entries from the settings page", () => {
     expect(await background.send("addEntry", { list: "black", value: "Mail.Outreach.example", scope: "all" })).toEqual({
       ok: true,
       // With what takes the add back: the key of the new entry.
-      result: { value: "outreach.example", kind: "domain", list: "black", result: "added", undo: { remove: ["domain all outreach.example"], restore: [] } },
+      result: {
+        value: "outreach.example",
+        kind: "domain",
+        list: "black",
+        result: "added",
+        undo: { remove: ["domain all outreach.example"], restore: [], wrote: [{ list: "black", kind: "domain", value: "outreach.example", scope: "all", source: "manual", addedAt: expect.any(Number) }] },
+      },
     });
     expect(await background.send("addEntry", { list: "white", value: "Anna@Customer.example", scope: "all" })).toMatchObject({
       ok: true,
@@ -1410,10 +1442,26 @@ describe("list entries from the settings page", () => {
   it("puts removed entries back exactly as they were", async () => {
     const learned = { list: "white", kind: "domain", value: "customer.example", scope: "all", source: "scan", addedAt: 123 };
     const { fake, background } = await setup([learned]);
-    expect(await background.send("removeEntries", { keys: ["domain all customer.example"] })).toEqual({ ok: true, result: { removed: 1 } });
+    expect(await background.send("removeEntries", { keys: ["domain all customer.example"] })).toEqual({ ok: true, result: { removed: 1, changedSince: 0 } });
     expect(fake.storage[KEY_ENTRIES]).toEqual([]);
-    expect(await background.send("restoreEntries", { entries: [learned as never] })).toEqual({ ok: true, result: { restored: 1 } });
+    expect(await background.send("restoreEntries", { entries: [learned as never], wrote: [] })).toEqual({ ok: true, result: { restored: 1, changedSince: 0 } });
     expect(fake.storage[KEY_ENTRIES]).toEqual([learned]);
+  });
+
+  it("takes an add or a removal back only while the key still holds what it left, and says so", async () => {
+    const { fake, background } = await setup();
+    const added = await background.send("addEntry", { list: "black", value: "outreach.example", scope: "all" });
+    if (!added.ok) {
+      throw new Error(added.error);
+    }
+    // Moved to the white list by hand since: the Undo of the add leaves that decision alone.
+    await background.send("addEntry", { list: "white", value: "outreach.example", scope: "all" });
+    expect(await background.send("removeEntries", { keys: added.result.undo.remove, wrote: added.result.undo.wrote })).toEqual({ ok: true, result: { removed: 0, changedSince: 1 } });
+    expect(fake.storage[KEY_ENTRIES]).toMatchObject([{ list: "white", value: "outreach.example" }]);
+    // A removal whose key holds a new entry since is not put back over it.
+    const old = { list: "black", kind: "domain", value: "outreach.example", scope: "all", source: "scan", addedAt: 1 };
+    expect(await background.send("restoreEntries", { entries: [old as never], wrote: [] })).toEqual({ ok: true, result: { restored: 0, changedSince: 1 } });
+    expect(fake.storage[KEY_ENTRIES]).toMatchObject([{ list: "white", value: "outreach.example" }]);
   });
 
   it("restores nothing that is not a valid entry", async () => {
