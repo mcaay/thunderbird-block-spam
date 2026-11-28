@@ -162,9 +162,13 @@ export interface SenderInfo {
   domainTarget: Target | null;
   /** The list entry that decides this sender now. Null when the sender is on neither list. */
   deciding: Entry | null;
-  /** The account and the Message-ID of the message, for finding its decision in the log. The Message-ID may be empty. */
+  /**
+   * The account, the Message-ID and the identity of the exact copy (see processedId), for finding its decision in
+   * the log: a log entry that has an identity is the decision only when it is this one. The Message-ID may be empty.
+   */
   accountId: string;
   messageId: string;
+  copy: string;
   /**
    * Commands that would change nothing: the sender is already decided that way, and
    * the message is where the command would put it.
@@ -1000,7 +1004,7 @@ export class Engine {
     const context = await this.context();
     const effective = await new MessageReader(mail, message).effectiveSender(state);
     const sender = effective.sender;
-    const where = { accountId: message.accountId, messageId: message.headerMessageId };
+    const where = { accountId: message.accountId, messageId: message.headerMessageId, copy: await processedId(message) };
     if (sender === null) {
       return { address: "", via: effective.forwarder ?? "", own: false, domainTarget: null, deciding: null, ...where, unchanged: [], effects: {} };
     }

@@ -254,7 +254,10 @@ function decisionOf(sender: SenderInfo): HTMLElement | null {
   if (sender.messageId === "") {
     return null;
   }
-  const entries = log.filter((entry) => entry.messageId === sender.messageId && entry.accountId === sender.accountId);
+  // The sender writes the Message-ID: an entry that knows its copy must be about this very copy.
+  const entries = log.filter(
+    (entry) => entry.messageId === sender.messageId && entry.accountId === sender.accountId && (entry.copy === undefined || entry.copy === sender.copy),
+  );
   // The decision itself comes before a test score of the same message.
   const entry = entries.find((item) => !item.test) ?? entries[0];
   if (entry === undefined) {

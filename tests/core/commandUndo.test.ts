@@ -169,6 +169,7 @@ describe("what the lists say about the sender of a message", () => {
       deciding: null,
       accountId: "account1",
       messageId: msg.headerMessageId,
+      copy: await processedId(msg),
       unchanged: [],
     });
 
