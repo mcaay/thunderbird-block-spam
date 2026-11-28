@@ -2,7 +2,7 @@
 // "Sign in with ChatGPT". Requests set store: false and stream: true and are read
 // until response.completed.
 
-import { DIAGNOSTICS, serviceDiagnostic, usageLimitDiagnostic } from "../core/diagnostics";
+import { DIAGNOSTICS, httpDiagnostic, serviceDiagnostic, usageLimitDiagnostic } from "../core/diagnostics";
 import { AccessPointError, REQUEST_TIMEOUT_MS } from "../core/chain";
 import { llmInstructions, llmPayload, markerToken, parseLlmScore } from "../core/score";
 import type { AccessPoint, ChatGptAuth } from "../core/types";
@@ -84,8 +84,9 @@ async function freshAccessToken(point: AccessPoint, deps: ChatGptDeps, renew = f
 }
 
 /**
- * Maps the documented plan-usage error codes to chain failures. What is kept is the code, never the message of the
- * server, which could quote the mail.
+ * Maps the documented plan-usage error codes to chain failures. What is kept is one of those exact codes, never the
+ * message of the server, which could quote the mail, nor a code the add-on does not know, which could too: another
+ * code of the plan's sign-in family still needs attention, and is kept as the HTTP status alone.
  */
 function planError(rawCode: string, status: number, retryAfter: string | null, now: number): AccessPointError {
   const code = knownErrorCode(rawCode);
@@ -99,9 +100,12 @@ function planError(rawCode: string, status: number, retryAfter: string | null, n
     code === "subscription_sharing_user_not_eligible" ||
     code === "subscription_sharing_invalid_user" ||
     code === "subscription_sharing_route_not_supported" ||
-    code.startsWith("chatpass_v2_")
+    code === "chatpass_v2_scope_not_authorized"
   ) {
     return new AccessPointError("auth", serviceDiagnostic(code));
+  }
+  if (code === "" && rawCode.startsWith("chatpass_v2_")) {
+    return new AccessPointError("auth", httpDiagnostic(status, ""));
   }
   return statusError(status, { error: { code } }, retryAfter, now);
 }

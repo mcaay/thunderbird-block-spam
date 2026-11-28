@@ -1,25 +1,11 @@
 // HTTP helpers shared by the access point adapters: timeout, error classification
-// and messages that never contain secrets.
+// and diagnostics that never hold the words of a provider.
 
 import { DIAGNOSTICS, httpDiagnostic, networkDiagnostic, timeoutDiagnostic } from "../core/diagnostics";
 import { AccessPointError, MAX_COOLDOWN_MS, REQUEST_TIMEOUT_MS } from "../core/chain";
 import { SendCancelled } from "../core/ports";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
-
-export const ERROR_MESSAGE_LIMIT = 300;
-
-/** Removes secrets from a message and shortens it. */
-export function safeMessage(message: string, secrets: readonly string[] = []): string {
-  let text = message;
-  for (const secret of secrets) {
-    if (secret !== "") {
-      text = text.split(secret).join("***");
-    }
-  }
-  text = text.replace(/\s+/g, " ").trim();
-  return text.length > ERROR_MESSAGE_LIMIT ? `${text.slice(0, ERROR_MESSAGE_LIMIT)}...` : text;
-}
 
 /**
  * Retry-After as milliseconds from now: a number of seconds or an HTTP date, at
@@ -36,43 +22,6 @@ export function parseRetryAfter(value: string | null, now: number): number | nul
   }
   // A huge number of seconds overflows to Infinity, which could not be stored.
   return Math.min(MAX_COOLDOWN_MS, Math.max(1000, Math.round(wait)));
-}
-
-/** Finds a human-readable error message in the JSON bodies the supported providers return. */
-export function errorMessageFromBody(body: unknown): string {
-  if (typeof body === "string") {
-    return body;
-  }
-  if (typeof body !== "object" || body === null) {
-    return "";
-  }
-  const record = body as Record<string, unknown>;
-  const error = record.error;
-  if (typeof error === "string") {
-    const description = record.error_description;
-    return typeof description === "string" ? `${error}: ${description}` : error;
-  }
-  if (typeof error === "object" && error !== null) {
-    const inner = error as Record<string, unknown>;
-    const parts = [inner.code, inner.type, inner.message].filter((part) => typeof part === "string" && part !== "");
-    if (parts.length > 0) {
-      return [...new Set(parts)].join(": ");
-    }
-  }
-  if (typeof record.detail === "string") {
-    return record.detail;
-  }
-  if (record.detail !== undefined) {
-    return JSON.stringify(record.detail);
-  }
-  if (Array.isArray(record.errors) && record.errors.length > 0) {
-    const first = record.errors[0] as Record<string, unknown> | string;
-    return typeof first === "string" ? first : String(first?.message ?? JSON.stringify(first));
-  }
-  if (typeof record.message === "string") {
-    return record.message;
-  }
-  return "";
 }
 
 /** The machine-readable error code of a JSON error body, or "". */
@@ -95,6 +44,18 @@ export function errorCodeFromBody(body: unknown): string {
   }
   return "";
 }
+
+/** The documented error codes of the ChatGPT plan, each of which the plan adapter maps to a failure of its own. */
+export const PLAN_ERROR_CODES = [
+  "subscription_sharing_usage_limit_exceeded",
+  "subscription_sharing_usage_unavailable",
+  "subscription_sharing_user_unavailable",
+  "subscription_sharing_user_not_eligible",
+  "subscription_sharing_invalid_user",
+  "subscription_sharing_route_not_supported",
+  "subscription_sharing_unsupported_capability",
+  "chatpass_v2_scope_not_authorized",
+] as const;
 
 /**
  * Error codes of the supported providers that may be kept with a failure. A provider's own text can quote the mail it
@@ -121,23 +82,31 @@ const KNOWN_ERROR_CODES: ReadonlySet<string> = new Set([
   "api_error",
   "overloaded_error",
   "billing_error",
-  // OAuth, for the ChatGPT sign-in.
+  // OAuth, for the ChatGPT sign-in: the token endpoint, and the authorization answer of the callback.
   "invalid_grant",
   "invalid_client",
   "invalid_request",
   "invalid_scope",
   "unauthorized_client",
   "unsupported_grant_type",
+  "unsupported_response_type",
+  "temporarily_unavailable",
+  "interaction_required",
+  "login_required",
+  "consent_required",
+  "account_selection_required",
   "invalid_refresh_token",
   "token_expired",
   "refresh_token_expired",
   "refresh_token_invalidated",
   "refresh_token_reused",
+  // The ChatGPT plan.
+  ...PLAN_ERROR_CODES,
 ]);
 
-/** The provider's error code when it is one the add-on knows, otherwise "". Never the provider's free text. */
+/** The provider's error code when it is exactly one the add-on knows, otherwise "". Never the provider's free text. */
 export function knownErrorCode(code: string): string {
-  return KNOWN_ERROR_CODES.has(code) || /^(subscription_sharing|chatpass_v2)_[a-z0-9_]{1,60}$/.test(code) ? code : "";
+  return KNOWN_ERROR_CODES.has(code) ? code : "";
 }
 
 /**

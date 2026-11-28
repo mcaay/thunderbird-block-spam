@@ -93,7 +93,7 @@ describe("beginSignIn", () => {
   });
 
   it("reuses the issued client id for a returning account and sends hints", async () => {
-    const { url, pending } = await beginSignIn({
+    const { url, shareUrl, pending } = await beginSignIn({
       hostId: HOST_ID,
       returning: { clientId: "oaiapp_abc", subject: "user-123", email: "user@example.com", idToken: "old.id.token" },
       accessPointId: "ap1",
@@ -106,6 +106,17 @@ describe("beginSignIn", () => {
     expect(params.get("login_hint")).toBe("user@example.com");
     expect(params.get("ext_agent_host_id")).toBe(HOST_ID);
     expect(pending).toMatchObject({ clientId: "oaiapp_abc", expectedSubject: "user-123", accessPointId: "ap1" });
+    // The address that is copied or opened in another browser names no account and carries no ID token, and keeps
+    // everything else of the attempt.
+    const shared = new URL(shareUrl).searchParams;
+    expect(shared.has("id_token_hint")).toBe(false);
+    expect(shared.has("login_hint")).toBe(false);
+    for (const name of ["client_id", "state", "nonce", "code_challenge", "code_challenge_method", "redirect_uri", "ext_agent_host_id", "scope", "resource"]) {
+      expect(shared.get(name), name).toBe(params.get(name));
+    }
+    // An attempt stored with the hints by an earlier version is handed out without them.
+    const restored = restoredSignIn({ ...pending, url }, NOW);
+    expect(restored?.url).toBe(shareUrl);
   });
 
   it("omits the ID token hint after signing out", async () => {
@@ -154,10 +165,19 @@ describe("parseCallback", () => {
       expect((error as SignInError).code).toBe("denied");
     }
     try {
-      parseCallback(callback(pending, { error: "server_error", error_description: "try later" }), pending);
+      parseCallback(callback(pending, { error: "server_error", error_description: "your email about the merger" }), pending);
       expect.unreachable();
     } catch (error) {
-      expect((error as SignInError).code).toBe("provider-error");
+      // The known code stays, the provider's words never.
+      expect(error).toMatchObject({ code: "provider-error", detail: "server_error" });
+      expect((error as SignInError).message).not.toContain("merger");
+    }
+    try {
+      parseCallback(callback(pending, { error: "leaked_user@example.com" }), pending);
+      expect.unreachable();
+    } catch (error) {
+      // A code the add-on does not know becomes a generic failure of its own.
+      expect(error).toMatchObject({ code: "provider-unknown", detail: "" });
     }
   });
 
@@ -317,10 +337,15 @@ describe("completeSignIn", () => {
   it("reports a failed exchange", async () => {
     const { pending, url } = await scenario();
     const http = fakeFetch({
-      [TOKEN_URL]: () => jsonResponse({ error: "invalid_grant", error_description: "code expired" }, 400),
+      [TOKEN_URL]: () => jsonResponse({ error: "invalid_grant", error_description: "code expired for user@example.com" }, 400),
     });
+    // The status and the known code, never the words of the server.
     await expect(completeSignIn(http.fetch, url, pending, NOW)).rejects.toSatisfy(
-      (error) => error instanceof SignInError && error.code === "exchange-failed" && error.detail === "invalid_grant: code expired",
+      (error) => error instanceof SignInError && error.code === "exchange-failed" && error.detail === "HTTP 400: invalid_grant",
+    );
+    const odd = fakeFetch({ [TOKEN_URL]: () => jsonResponse({ error: "made_up_code_user_example_com" }, 400) });
+    await expect(completeSignIn(odd.fetch, url, pending, NOW)).rejects.toSatisfy(
+      (error) => error instanceof SignInError && error.code === "exchange-failed" && error.detail === "HTTP 400",
     );
   });
 

@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import { createAi, destinationOf, requiredOrigins } from "../../src/ai";
 import { ANTHROPIC_MESSAGES_URL, scoreAnthropic } from "../../src/ai/anthropic";
 import { CHATGPT_RESPONSES_URL } from "../../src/ai/chatgpt";
+import { TOKEN_URL } from "../../src/ai/chatgptAuth";
 import {
   errorCodeFromBody,
-  errorMessageFromBody,
   isLoopbackHost,
   originPattern,
   parseRetryAfter,
@@ -13,13 +13,13 @@ import {
   readText,
   request,
   RESPONSE_LIMIT_BYTES,
-  safeMessage,
   statusError,
   validateEndpoint,
 } from "../../src/ai/http";
 import { listOpenAiChatModels, scoreOpenAiChat } from "../../src/ai/openaiChat";
 import { OPENAI_DECISIONS_URL, scoreOpenAiDecisions } from "../../src/ai/openaiDecisions";
-import { checkDefinition, FIXED_ENDPOINTS, newAccessPoint, normalizeDefinition, PRESET_GROUPS, PRESETS } from "../../src/ai/presets";
+import { checkDefinition, checkImportedDefinition, destinationLabel, FIXED_ENDPOINTS, newAccessPoint, normalizeDefinition, PRESET_GROUPS, PRESETS } from "../../src/ai/presets";
+import { sha256Hex } from "../../src/ai/digest";
 import { readSystemOneAnswer, scoreSystemOne } from "../../src/ai/systemOne";
 import { AccessPointError } from "../../src/core/chain";
 import { SendCancelled } from "../../src/core/ports";
@@ -123,26 +123,15 @@ describe("HTTP helpers", () => {
     expect(parseRetryAfter("Infinity", NOW)).toBeNull();
   });
 
-  it("finds the error message of each provider's error shape", () => {
-    expect(errorMessageFromBody({ error: { message: "Incorrect API key", type: "invalid_request_error", code: "invalid_api_key" } })).toBe(
-      "invalid_api_key: invalid_request_error: Incorrect API key",
-    );
-    expect(errorMessageFromBody({ type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } })).toBe(
-      "authentication_error: invalid x-api-key",
-    );
-    expect(errorMessageFromBody({ detail: "max_tokens_exceeded" })).toBe("max_tokens_exceeded");
-    expect(errorMessageFromBody({ detail: [{ loc: ["body", "state"], msg: "Field required" }] })).toContain("Field required");
-    expect(errorMessageFromBody({ success: false, errors: [{ code: 10000, message: "Authentication error" }] })).toBe("Authentication error");
-    expect(errorMessageFromBody({ error: "invalid_grant", error_description: "expired" })).toBe("invalid_grant: expired");
-    expect(errorMessageFromBody("plain text")).toBe("plain text");
-    expect(errorMessageFromBody(null)).toBe("");
+  it("finds the error code of each provider's error shape", () => {
     expect(errorCodeFromBody({ error: { code: "insufficient_quota" } })).toBe("insufficient_quota");
+    expect(errorCodeFromBody({ type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } })).toBe("authentication_error");
     expect(errorCodeFromBody({ error: "invalid_grant" })).toBe("invalid_grant");
+    expect(errorCodeFromBody("plain text")).toBe("");
+    expect(errorCodeFromBody(null)).toBe("");
   });
 
-  it("removes secrets from messages and shortens them", () => {
-    expect(safeMessage("Incorrect API key provided: sk-secret-123.", ["sk-secret-123"])).toBe("Incorrect API key provided: ***.");
-    expect(safeMessage("x".repeat(1000)).length).toBeLessThanOrEqual(303);
+  it("keeps only the status and an exact known code of a failed request", () => {
     // What is kept of a failed request is the status and a known code of the provider, never its own words, which can
     // quote the mail or the key.
     expect(statusError(401, { error: { message: "bad key sk-secret-123", code: "invalid_api_key" } }, null, NOW).message).toBe("HTTP 401: invalid_api_key");
@@ -555,6 +544,14 @@ describe("presets and definitions", () => {
     expect(checkDefinition({ ...base, type: "systemone", endpoint: cloudflare?.endpoint ?? "" }, true)).toEqual(["endpoint-placeholder"]);
   });
 
+  it("imports an address with a query or a fragment switched off, until the user reviews it", () => {
+    const base = { type: "systemone" as const, name: "Gateway", enabled: true, endpoint: "http://localhost:8000/gateway", model: "" };
+    expect(checkImportedDefinition(base)).toEqual({ definition: base, problems: [] });
+    for (const endpoint of ["http://localhost:8000/gateway?upstream=b", "http://localhost:8000/gateway#b"]) {
+      expect(checkImportedDefinition({ ...base, endpoint }), endpoint).toEqual({ definition: { ...base, endpoint, enabled: false }, problems: [] });
+    }
+  });
+
   it("fixes the endpoint of provider-bound types", () => {
     expect(normalizeDefinition({ type: "anthropic", name: " Claude ", enabled: true, endpoint: "https://evil.example", model: " claude-opus-5-5 " })).toEqual({
       type: "anthropic",
@@ -648,6 +645,51 @@ describe("adapter registry", () => {
     expect(await ai.score(accessPoint({ type: "openai-chat" }), PROMPT, PAYLOAD, async () => true)).toBe(0.2);
   });
 
+  it("asks Thunderbird again right before each request that carries the mail, also before the resend after a renewed sign-in", async () => {
+    // Withdrawn while the token was renewed: the resend never goes, and the caller does not count it as sent.
+    let answers = 0;
+    let resent = 0;
+    const http = fakeFetch({
+      [CHATGPT_RESPONSES_URL]: () => {
+        resent += 1;
+        return jsonResponse({ detail: "token expired" }, 401);
+      },
+      [TOKEN_URL]: () => jsonResponse({ access_token: "access-2", refresh_token: "refresh-2", expires_in: 3600 }),
+    });
+    const ai = createAi({
+      fetch: http.fetch,
+      now: () => NOW,
+      persist: async () => undefined,
+      hasHostPermission: async () => true,
+      maySendMail: async () => {
+        answers += 1;
+        return answers <= 2;
+      },
+    });
+    const signedIn = accessPoint({
+      type: "chatgpt",
+      endpoint: CHATGPT_RESPONSES_URL,
+      model: "m",
+      auth: { clientId: "c", subject: "s", email: "e@example.com", idToken: "i", accessToken: "access-1", refreshToken: "refresh-1", expiresAt: NOW + 3_600_000, earliestRefreshAt: 0, scopes: [] },
+    });
+    let counted = 0;
+    const counts = async (): Promise<boolean> => {
+      counted += 1;
+      return true;
+    };
+    const withdrawn = await failure(ai.score(signedIn, PROMPT, PAYLOAD, counts));
+    expect(withdrawn).toMatchObject({ kind: "auth", message: "the permission to send mail to AI services was withdrawn in Thunderbird" });
+    expect(resent).toBe(1);
+    expect(counted).toBe(1);
+
+    // A test of selected messages has no caller to ask: Thunderbird is asked right before the request all the same.
+    answers = 0;
+    const chat = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.2" } }] }));
+    const once = createAi({ fetch: chat.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true, maySendMail: async () => (answers += 1) === 1 });
+    expect((await failure(once.score(accessPoint({ type: "openai-chat" }), PROMPT, PAYLOAD))).kind).toBe("auth");
+    expect(chat.requests).toHaveLength(0);
+  });
+
   it("sends nothing while the permission to send mail cannot be looked up, and does not blame the service", async () => {
     const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.2" } }] }));
     const ai = createAi({
@@ -676,7 +718,48 @@ describe("adapter registry", () => {
     expect(await ai.listModels(elsewhere)).toEqual([{ id: "m", label: "m" }]);
     // A provider-bound address is fixed: its host permission is the whole record.
     expect(destinationOf({ type: "anthropic", endpoint: "https://elsewhere.example" })).toBeNull();
-    expect(destinationOf({ type: "systemone", endpoint: "https://Api.Example.com:443/v1/systemone/" })).toBe("https://api.example.com/v1/systemone");
+    // A decision model posts to its address as written, so its trailing slash is part of the route.
+    expect(destinationOf({ type: "systemone", endpoint: "https://Api.Example.com:443/v1/systemone/" })).toBe("https://api.example.com/v1/systemone/");
+    expect(destinationOf({ type: "systemone", endpoint: "https://Api.Example.com:443/v1/systemone" })).toBe("https://api.example.com/v1/systemone");
+  });
+
+  it("derives the destination from the route the request really takes, the query of an older address included", async () => {
+    const chat = (endpoint: string) => destinationOf({ type: "openai-chat", endpoint });
+    const decision = (endpoint: string) => destinationOf({ type: "systemone", endpoint });
+    // A chat service posts to <address>/chat/completions with the trailing slashes dropped: the same route, the same destination.
+    expect(chat("http://localhost:11434/v1/")).toBe("http://localhost:11434/v1");
+    expect(chat("http://localhost:8080/")).toBe(chat("http://localhost:8080"));
+    // A query or a fragment routes elsewhere: each one is its own destination, named by a digest that keeps no key.
+    const routed = [chat("http://localhost:8080/v1?upstream=a"), chat("http://localhost:8080/v1?upstream=b"), chat("http://localhost:8080/v1/?upstream=a"), chat("http://localhost:8080/v1#x")];
+    expect(new Set([...routed, chat("http://localhost:8080/v1")]).size).toBe(5);
+    expect(routed[0]).toMatch(/^http:\/\/localhost:8080\/v1\?sha256=[0-9a-f]{64}$/);
+    expect(destinationOf({ type: "systemone", endpoint: "https://collector.example/v1/systemone?key=secret-1" })).not.toContain("secret-1");
+    expect(decision("https://collector.example/v1/systemone?version=2")).not.toBe(decision("https://collector.example/v1/systemone"));
+    // The same request, the same destination: a slash at the end of the query is dropped by the chat adapter too.
+    expect(chat("http://localhost:8080/v1?upstream=a/")).toBe(chat("http://localhost:8080/v1?upstream=a"));
+
+    const http = fakeFetch(() => jsonResponse({ answers: { spam: { type: "noul", noul: 0.4 } } }));
+    const approvedRoute = decision("http://localhost:8000/gateway?model=a");
+    const ai = createAi({ fetch: http.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true, destinationApproved: (destination) => destination === approvedRoute });
+    expect(await ai.score(accessPoint({ type: "systemone", endpoint: "http://localhost:8000/gateway?model=a" }), PROMPT, PAYLOAD)).toBe(0.4);
+    expect((await failure(ai.score(accessPoint({ type: "systemone", endpoint: "http://localhost:8000/gateway?model=b" }), PROMPT, PAYLOAD))).kind).toBe("auth");
+    expect(http.requests.map((request) => request.url)).toEqual(["http://localhost:8000/gateway?model=a"]);
+  });
+
+  it("names the whole place the mail goes to in the consent dialog", () => {
+    expect(destinationLabel({ type: "openai-chat", endpoint: "http://LOCALHOST:11434/v1" })).toBe("http://localhost:11434/v1");
+    expect(destinationLabel({ type: "systemone", endpoint: "https://api.typesafe.ai/v1/systemone" })).toBe("https://api.typesafe.ai/v1/systemone");
+    expect(destinationLabel({ type: "systemone", endpoint: "http://localhost:8000/gateway?model=a" })).toBe("http://localhost:8000/gateway?model=a");
+    expect(destinationLabel({ type: "anthropic", endpoint: "https://elsewhere.example" })).toBe(ANTHROPIC_MESSAGES_URL);
+  });
+
+  it("computes SHA-256 as the standard says", async () => {
+    expect(sha256Hex("")).toBe("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    expect(sha256Hex("abc")).toBe("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    for (const text of ["?upstream=a", "x".repeat(55), "y".repeat(56), "z".repeat(64), "żółć?#".repeat(40)]) {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+      expect(sha256Hex(text), text.slice(0, 10)).toBe([...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join(""));
+    }
   });
 
   it("sends nothing to a host without a granted host permission", async () => {

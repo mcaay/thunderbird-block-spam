@@ -1740,7 +1740,7 @@
     "message": "The decision model of TypeSafe. It can answer with nothing but a probability, and it is the cheapest and fastest choice."
   },
   "presetHint_openrouter_decisions": {
-    "message": "Jev and other decision models through an OpenRouter account."
+    "message": "Jev and other decision models through an OpenRouter account. Whether the mail is kept follows your OpenRouter privacy settings: allow only providers that do not log or train on prompts."
   },
   "presetHint_cloudflare_clef": {
     "message": "The decision model of Cloudflare, billed through your Cloudflare account. It needs your account id and an API token."
@@ -1755,10 +1755,10 @@
     "message": "The chat models of OpenAI, with an API key."
   },
   "presetHint_gemini": {
-    "message": "Gemini, with an API key from Google AI Studio."
+    "message": "Gemini, with an API key from Google AI Studio. With a free key, Google may use the mail to improve its products and people may read it: use a key of a project with billing enabled."
   },
   "presetHint_openrouter": {
-    "message": "Any chat model through an OpenRouter account."
+    "message": "Any chat model through an OpenRouter account. Which provider gets the mail and whether it keeps it follows your OpenRouter privacy settings: allow only providers that do not log or train on prompts."
   },
   "presetHint_ollama": {
     "message": "A model that Ollama runs on this computer. No mail leaves the computer."
@@ -2032,6 +2032,9 @@
   },
   "plainModelHint": {
     "message": "Use a plain model, without tools or connectors to mail, files or the web, because the text of mail from unknown senders goes to it."
+  },
+  "signInError_provider_unknown": {
+    "message": "OpenAI reported an error that Block Spam does not know. Start the sign\u2011in again."
   },
   "keyPasteFor": {
     "message": "Paste the key for $1"

@@ -115,6 +115,7 @@ describe("strings", () => {
       "wrong-address",
       "denied",
       "provider-error",
+      "provider-unknown",
       "no-code",
       "registration-incomplete",
       "client-mismatch",

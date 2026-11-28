@@ -178,6 +178,18 @@ describe("ChatGPT plan adapter", () => {
     expect(http.requests.filter((request) => request.url === CHATGPT_RESPONSES_URL)).toHaveLength(1);
   });
 
+  it("keeps only an exact code it knows: another code becomes the status alone, and its family still decides the kind", async () => {
+    for (const [code, kind, message] of [
+      ["subscription_sharing_user_not_eligible_for_jane_doe", "transient", "HTTP 400"],
+      ["chatpass_v2_scope_not_authorized_merger_memo", "auth", "HTTP 403"],
+      ["chatpass_v2_scope_not_authorized", "auth", "the service answered: chatpass_v2_scope_not_authorized"],
+    ] as const) {
+      const status = kind === "auth" ? 403 : 400;
+      const { deps } = setup({ [CHATGPT_RESPONSES_URL]: () => jsonResponse({ error: { code, message: "quoting the mail" } }, status) });
+      expect(await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, deps)), code).toMatchObject({ kind, message });
+    }
+  });
+
   it("keeps the code of a failure, never the words of the server", async () => {
     const { deps } = setup({
       [CHATGPT_RESPONSES_URL]: () => jsonResponse({ error: { code: "subscription_sharing_usage_limit_exceeded", message: "Your email about the merger..." } }, 429),

@@ -7,7 +7,7 @@
 import { DIAGNOSTICS, httpDiagnostic, renewDiagnostic } from "../core/diagnostics";
 import { AccessPointError } from "../core/chain";
 import type { ChatGptAuth } from "../core/types";
-import { errorCodeFromBody, errorMessageFromBody, knownErrorCode, postForm, request, safeMessage } from "./http";
+import { errorCodeFromBody, knownErrorCode, postForm, request } from "./http";
 import type { FetchLike } from "./http";
 
 export const ISSUER = "https://auth.openai.com";
@@ -39,6 +39,7 @@ export type SignInErrorCode =
   | "wrong-address"
   | "denied"
   | "provider-error"
+  | "provider-unknown"
   | "no-code"
   | "registration-incomplete"
   | "client-mismatch"
@@ -134,7 +135,10 @@ export function restoredSignIn(value: unknown, now: number): (PendingSignIn & { 
   ) {
     return null;
   }
-  return { state, nonce, verifier, redirectUri, clientId, expectedSubject, accessPointId, startedAt, tabId, hostId, url };
+  // An attempt stored by an earlier version kept the hints that name the account: they are not handed out again.
+  params.delete("id_token_hint");
+  params.delete("login_hint");
+  return { state, nonce, verifier, redirectUri, clientId, expectedSubject, accessPointId, startedAt, tabId, hostId, url: address.toString() };
 }
 
 export interface ReturningAccount {
@@ -182,7 +186,7 @@ export async function beginSignIn(options: {
   returning: ReturningAccount | null;
   accessPointId: string | null;
   now: number;
-}): Promise<{ url: string; pending: PendingSignIn }> {
+}): Promise<{ url: string; shareUrl: string; pending: PendingSignIn }> {
   const pending: PendingSignIn = {
     state: randomToken(),
     nonce: randomToken(),
@@ -196,16 +200,17 @@ export async function beginSignIn(options: {
     hostId: options.hostId,
   };
   const params = new URLSearchParams();
+  const hints = new URLSearchParams();
   if (options.returning === null) {
     params.set("client_id", REGISTRATION_CLIENT_ID);
     params.set("agent_name_hint", AGENT_NAME);
   } else {
     params.set("client_id", options.returning.clientId);
     if (options.returning.idToken !== "") {
-      params.set("id_token_hint", options.returning.idToken);
+      hints.set("id_token_hint", options.returning.idToken);
     }
     if (options.returning.email !== "") {
-      params.set("login_hint", options.returning.email);
+      hints.set("login_hint", options.returning.email);
     }
   }
   params.set("ext_agent_host_id", options.hostId);
@@ -217,7 +222,11 @@ export async function beginSignIn(options: {
   params.set("nonce", pending.nonce);
   params.set("code_challenge_method", "S256");
   params.set("code_challenge", await pkceChallenge(pending.verifier));
-  return { url: `${AUTHORIZE_URL}?${params.toString()}`, pending };
+  // The hints only spare a returning account typing on the page of OpenAI. They name the account and carry its signed
+  // ID token, so only the tab of the add-on gets them; the address that is copied or opened in another browser, and the
+  // one that is stored and shown, has neither. The client id, state, nonce, PKCE and the account check stay the same.
+  const shareUrl = `${AUTHORIZE_URL}?${params.toString()}`;
+  return { url: hints.size === 0 ? shareUrl : `${shareUrl}&${hints.toString()}`, shareUrl, pending };
 }
 
 /** True when a URL is the loopback callback of this attempt, whatever its query. */
@@ -248,7 +257,9 @@ export function parseCallback(callbackUrl: string, pending: PendingSignIn): { co
     if (error === "access_denied") {
       throw new SignInError("denied");
     }
-    throw new SignInError("provider-error", safeMessage(`${error} ${params.get("error_description") ?? ""}`));
+    // Only an error code the add-on knows is kept: the provider's description, or a code it made up, could carry anything.
+    const known = knownErrorCode(error);
+    throw known === "" ? new SignInError("provider-unknown") : new SignInError("provider-error", known);
   }
   const code = params.get("code");
   if (code === null || code === "") {
@@ -434,8 +445,9 @@ export async function completeSignIn(
   });
   const tokens = response.ok ? readTokenResponse(response.body) : null;
   if (tokens === null || tokens.refreshToken === "" || tokens.idToken === "") {
-    const reason = safeMessage(errorMessageFromBody(response.body)) || `HTTP ${response.status}`;
-    throw new SignInError("exchange-failed", reason);
+    // The status and a code the add-on knows, never the words of the server.
+    const code = knownErrorCode(errorCodeFromBody(response.body));
+    throw new SignInError("exchange-failed", code === "" ? `HTTP ${response.status}` : `HTTP ${response.status}: ${code}`);
   }
   const identity = await verifyIdToken(fetchFn, tokens.idToken, { clientId, nonce: pending.nonce, now });
   if (pending.expectedSubject !== null && identity.subject !== pending.expectedSubject) {

@@ -22,6 +22,7 @@ import { isLoopbackHost, privateInit, validateEndpoint } from "./ai/http";
 import {
   checkImportedDefinition,
   destinationOf,
+  formerDestinationOf,
   KEY_REQUIRED_TYPES,
   keyFor,
   newAccessPoint,
@@ -41,6 +42,7 @@ import { Engine, stopsBeforeNow } from "./core/engine";
 import type { CommandOutcome, CommandUndo, LogActionUndo, ScanProgress } from "./core/engine";
 import { applyImport, buildExport } from "./core/exportImport";
 import { KEY_ACCESS_POINTS, KEY_APPROVED_DESTINATIONS, KEY_ATTENTION_NOTIFIED, KEY_LAST_COMMAND, KEY_LAST_IMPORT, KEY_PROTECTION_WISH, KEY_SETTINGS } from "./core/keys";
+import { KEY_CONSENT_BEFORE_PROMPT } from "./core/keys";
 import { keyOf } from "./core/lists";
 import { validateLogEntry } from "./core/log";
 import { isLogAction } from "./core/logAction";
@@ -159,6 +161,8 @@ let releaseSignInHold: (() => void) | null = null;
 let signInTimer: ReturnType<typeof setTimeout> | null = null;
 /** The destinations the user agreed to in the consent dialog, as stored under KEY_APPROVED_DESTINATIONS. */
 let approved = new Set<string>();
+/** See KEY_CONSENT_BEFORE_PROMPT and maySendMail. */
+let consentBeforePrompt = false;
 
 let ready = start();
 
@@ -205,7 +209,9 @@ async function start(): Promise<void> {
     app = { state, engine, ai };
     fatal = null;
     repair = null;
-    await loadApprovals(raw[KEY_APPROVED_DESTINATIONS], state.accessPoints);
+    // The marker below is written at the first start of the version that also reads destinations as routes.
+    await loadApprovals(raw[KEY_APPROVED_DESTINATIONS], state.accessPoints, raw[KEY_CONSENT_BEFORE_PROMPT] === undefined);
+    await loadConsentBeforePrompt(raw[KEY_CONSENT_BEFORE_PROMPT], state);
     unscannedProtected = [];
     autoScanned.clear();
     wish = readWish(raw[KEY_PROTECTION_WISH]);
@@ -1215,14 +1221,31 @@ ensureRedirectListener();
 browser.permissions.onAdded.addListener(() => ensureRedirectListener());
 
 // ---------------------------------------------------------------------------
-// Where Thunderbird has data collection permissions, the user can withdraw the permission to send personal
-// communications in the Add-ons Manager. It is asked before every request to an AI service. Where Thunderbird has
-// none, or where it was never granted (consent given before Thunderbird asked for it), nothing changes.
+// Where Thunderbird has data collection permissions, mail goes to an AI service only while both permissions to send
+// mail are granted; the user can withdraw them in the Add-ons Manager. They are asked before every request to an AI
+// service. Where Thunderbird has none, nothing changes, and neither does consent given in the add-on before Thunderbird
+// asked for them, until Thunderbird is seen to grant them.
 
 /**
- * Notes that Thunderbird grants the permissions to send mail, and says whether mail may be sent now: once they were
- * seen granted, only while both personal communications and personally identifying information are. A lookup that
- * fails rejects, so that nothing is sent until Thunderbird can say again.
+ * Reads the marker of consent given before Thunderbird asked for the permissions to send mail. It is set once, at the
+ * first start of a version that knows it: true when services were there and Thunderbird was never seen to grant the
+ * permissions, because those services were agreed to in the add-on's own consent dialog before Thunderbird could ask.
+ * A new installation has no services then, so it starts with false: there a request needs both permissions.
+ */
+async function loadConsentBeforePrompt(value: unknown, state: AppState): Promise<void> {
+  if (value !== undefined) {
+    consentBeforePrompt = value === true;
+    return;
+  }
+  consentBeforePrompt = state.accessPoints.length > 0 && !state.mailConsentSeen;
+  await store.set({ [KEY_CONSENT_BEFORE_PROMPT]: consentBeforePrompt });
+}
+
+/**
+ * Notes that Thunderbird grants the permissions to send mail, and says whether mail may be sent now: only while both
+ * personal communications and personally identifying information are granted, except for consent given before
+ * Thunderbird asked (see loadConsentBeforePrompt) while Thunderbird was never seen to grant them. A lookup that fails
+ * rejects, so that nothing is sent until Thunderbird can say again.
  */
 async function maySendMail(state: AppState): Promise<boolean> {
   const granted = await browser.permissions.getAll();
@@ -1231,13 +1254,18 @@ async function maySendMail(state: AppState): Promise<boolean> {
   }
   const collection = granted.data_collection;
   if (!Array.isArray(collection)) {
-    // This Thunderbird has no data collection permissions.
+    // This Thunderbird has no data collection permissions: the services were agreed to in the add-on alone. Should it
+    // ask for them later, that consent was given before it asked.
+    if (!consentBeforePrompt && state.accessPoints.length > 0) {
+      consentBeforePrompt = true;
+      await store.set({ [KEY_CONSENT_BEFORE_PROMPT]: true });
+    }
     return true;
   }
   if (DATA_COLLECTION.some((name) => collection.includes(name))) {
     await state.setMailConsentSeen(true);
   }
-  return DATA_COLLECTION.every((name) => collection.includes(name)) || !state.mailConsentSeen;
+  return DATA_COLLECTION.every((name) => collection.includes(name)) || (consentBeforePrompt && !state.mailConsentSeen);
 }
 
 browser.permissions.onAdded.addListener((added) => {
@@ -1257,6 +1285,11 @@ async function releaseMailConsent(state: AppState): Promise<void> {
   const granted = await browser.permissions.getAll().catch(() => null);
   const collection = (granted?.data_collection ?? []).filter((name) => DATA_COLLECTION.includes(name));
   await state.setMailConsentSeen(false);
+  // The services agreed to before Thunderbird asked are gone: a new one needs both permissions.
+  if (consentBeforePrompt) {
+    consentBeforePrompt = false;
+    await store.set({ [KEY_CONSENT_BEFORE_PROMPT]: false });
+  }
   if (collection.length > 0) {
     await giveBack({ data_collection: collection });
   }
@@ -1272,11 +1305,24 @@ const LOOPBACK_ORIGIN = "http://127.0.0.1/*";
 /** Everything a sign-in asks for besides webRequest. */
 const SIGN_IN_ORIGINS: readonly string[] = [...CHATGPT_ORIGINS, LOOPBACK_ORIGIN];
 
-/** The hosts that the services need, and while a sign-in is being completed, the hosts it needs. */
+/**
+ * The hosts each open editor agreed to in its consent dialog and has not saved yet, by a random id of the editor (see
+ * holdHosts). In memory only: a background that starts again knows none, and gives back only what a page names.
+ */
+const editorHolds = new Map<string, Set<string>>();
+/** No page has more editors open than this: the oldest hold goes first. */
+const EDITOR_HOLDS_LIMIT = 20;
+
+/** The hosts that the services and the open editors need, and while a sign-in is being completed, the hosts it needs. */
 function neededOrigins(points: readonly AccessPoint[]): Set<string> {
   const needed = new Set<string>();
   for (const point of points) {
     for (const origin of requiredOrigins(point) ?? []) {
+      needed.add(origin);
+    }
+  }
+  for (const held of editorHolds.values()) {
+    for (const origin of held) {
       needed.add(origin);
     }
   }
@@ -1330,15 +1376,29 @@ function isServiceHost(origin: string): boolean {
 
 /**
  * Reads the approved destinations. Before this was stored (the first start after an update), the destinations of the
- * services there are count as approved.
+ * services there are count as approved. At the first start of the version that reads destinations as routes
+ * (`routesNew`), a service whose address differs from an agreed destination only by a trailing slash keeps it, because
+ * the destination was stored without one; an address with a query or a fragment does not, because no agreement ever
+ * named its query.
  */
-async function loadApprovals(value: unknown, points: readonly AccessPoint[]): Promise<void> {
+async function loadApprovals(value: unknown, points: readonly AccessPoint[], routesNew: boolean): Promise<void> {
   if (value === undefined) {
     approved = new Set(points.map((point) => destinationOf(point)).filter((destination): destination is string => destination !== null));
     await store.set({ [KEY_APPROVED_DESTINATIONS]: [...approved] });
     return;
   }
   approved = new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
+  if (!routesNew) {
+    return;
+  }
+  const carried = points
+    .filter((point) => formerDestinationOf(point) !== null && approved.has(formerDestinationOf(point) ?? ""))
+    .map((point) => destinationOf(point))
+    .filter((destination): destination is string => destination !== null && !approved.has(destination));
+  if (carried.length > 0) {
+    approved = new Set([...approved, ...carried]);
+    await store.set({ [KEY_APPROVED_DESTINATIONS]: [...approved] });
+  }
 }
 
 /** Records the destination the user agreed to with Save, and forgets those no service has any more. */
@@ -1863,6 +1923,7 @@ const handlers: Handlers = {
     // True only from the editor's Save, which shows the consent dialog for a destination not agreed to yet.
     const agreed = args.approved === undefined ? false : asBoolean(args.approved, "approved");
     const keep = asKept(args.keep);
+    const editor = args.editor === undefined ? null : asString(args.editor, "editor");
     const existing = id === null ? null : findPoint(state, id);
     if (existing !== null && existing.type !== definition.type) {
       throw new Error(t("errorTypeChange"));
@@ -1875,6 +1936,10 @@ const handlers: Handlers = {
     const problems = saveProblems(definition, existing, newKey);
     if (problems.length > 0) {
       throw new Error(problems.map((problem) => tCode("problem", problem)).join(" "));
+    }
+    // Saved: what the editor held for the addresses it tried before is not held any more, and goes back below.
+    if (editor !== null) {
+      editorHolds.delete(editor);
     }
     if (existing === null) {
       const point = newAccessPoint(crypto.randomUUID(), definition, apiKey);
@@ -1924,8 +1989,32 @@ const handlers: Handlers = {
 
   async giveBackHosts(args) {
     const { state } = need();
-    // An editor closed without saving: the host it obtained for "Load models" goes back unless something needs it.
-    await releaseHosts(asArray(args.origins, "origins", asString).filter(isServiceHost), state.accessPoints);
+    const origins = asArray(args.origins, "origins", asString).filter(isServiceHost);
+    const editor = args.editor === undefined ? null : asString(args.editor, "editor");
+    if (editor !== null) {
+      editorHolds.delete(editor);
+    }
+    // An editor closed without saving: every host it agreed to goes back unless a service, another open editor or a
+    // running sign-in needs it.
+    await releaseHosts(origins, state.accessPoints);
+    if (editorHolds.size === 0) {
+      // An abandoned first setup also leaves the permission to send mail, and a sign-in that never started its
+      // webRequest: they go back when no service, editor or sign-in needs them.
+      await releaseSignInAccess();
+      await releaseMailConsent(state);
+    }
+    return null;
+  },
+
+  async holdHosts(args) {
+    need();
+    const editor = asString(args.editor, "editor");
+    const origins = asArray(args.origins, "origins", asString).filter(isServiceHost);
+    editorHolds.delete(editor);
+    editorHolds.set(editor, new Set(origins));
+    for (const oldest of [...editorHolds.keys()].slice(0, Math.max(0, editorHolds.size - EDITOR_HOLDS_LIMIT))) {
+      editorHolds.delete(oldest);
+    }
     return null;
   },
 
@@ -1995,7 +2084,7 @@ const handlers: Handlers = {
       await clearSignIn(true, false);
     }
     const auth = point?.auth ?? null;
-    const { url, pending } = await beginSignIn({
+    const { url, shareUrl, pending } = await beginSignIn({
       // Each service has its own host id, made at its first sign-in. One registered before kept the profile's.
       hostId: auth === null ? newHostId() : auth.hostId !== undefined && auth.hostId !== "" ? auth.hostId : state.hostId,
       returning: auth === null ? null : { clientId: auth.clientId, subject: auth.subject, email: auth.email, idToken: auth.idToken },
@@ -2014,7 +2103,8 @@ const handlers: Handlers = {
         console.warn("Block Spam: the sign-in tab could not be opened", error);
       }
     }
-    signIn = { ...pending, url, afterScan: afterScan === true ? true : afterScan === false ? false : null };
+    // Stored and shown for "Copy" and "Open in my browser": the address without the hints that name the account.
+    signIn = { ...pending, url: shareUrl, afterScan: afterScan === true ? true : afterScan === false ? false : null };
     if (afterScan === true && accessPointId === null && scanStillNeeded(state) && scan?.progress.running !== true) {
       // "Scan first" was the answer: the scan starts now, and the new service follows it when the sign-in is complete.
       beginScan(need().engine, null, null);
@@ -2023,7 +2113,7 @@ const handlers: Handlers = {
     await store.set({ [KEY_PENDING_SIGN_IN]: signIn });
     ensureRedirectListener();
     watchSignIn(signIn);
-    return { url };
+    return { url: shareUrl };
   },
 
   async finishSignIn(args) {
@@ -2153,6 +2243,8 @@ const handlers: Handlers = {
       await cancelSignInOf(previous.map((point) => point.id));
       // The hosts of the replaced services go back, unless a service of the committed file needs them.
       await releaseHosts(previous.flatMap((point) => requiredOrigins(point) ?? []), state.accessPoints);
+      // The agreements to the routes of the replaced services go with them: an imported service at such a route asks again.
+      await syncApprovals(state.accessPoints, null);
       await releaseMailConsent(state);
       await coverAccounts().catch((error: unknown) => console.warn("Block Spam: the scanned accounts could not be checked", error));
     }

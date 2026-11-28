@@ -3,7 +3,7 @@
 
 import { CHATGPT_ORIGINS, USAGE_URL } from "../../ai/chatgptAuth";
 import { isLoopbackHost, originPattern, validateEndpoint } from "../../ai/http";
-import { checkDefinition, destinationOf, endpointOrigin, FIXED_ENDPOINTS, normalizeDefinition, PRESET_GROUPS, PRESETS, saveProblems } from "../../ai/presets";
+import { checkDefinition, destinationLabel, destinationOf, endpointOrigin, FIXED_ENDPOINTS, normalizeDefinition, PRESET_GROUPS, PRESETS, saveProblems } from "../../ai/presets";
 import type { AccessPointDefinition, DefinitionProblem, Preset } from "../../ai/presets";
 import { DIAGNOSTICS } from "../../core/diagnostics";
 import { KEY_APPROVED_DESTINATIONS } from "../../core/keys";
@@ -63,6 +63,18 @@ function hostOf(endpoint: string): string {
   return checked.ok ? checked.url.host : endpoint;
 }
 
+/** A sentence with the place the consent dialog agrees to shown as one address, scheme, port and path included. */
+function withDestination(text: string, destination: string): Child[] {
+  const at = text.indexOf(destination);
+  if (destination === "" || at < 0) {
+    return addressed(text);
+  }
+  const end = at + destination.length;
+  // What closes the sentence right after the address goes with it, so that it never starts a line.
+  const tail = /^[.,;:!?)\u201d\u2019"]+/.exec(text.slice(end))?.[0] ?? "";
+  return [text.slice(0, at), address(destination, tail), text.slice(end + tail.length)];
+}
+
 function patternOf(endpoint: string): string | null {
   const checked = validateEndpoint(endpoint);
   return checked.ok ? originPattern(checked.url) : null;
@@ -92,9 +104,9 @@ interface Editor {
   focus(): void;
   /** True while a field differs from the value the editor opened with. */
   dirty(): boolean;
-  /** Closed without saving: a host the editor obtained for "Load models" goes back unless something needs it. */
+  /** Closed without saving: every host the editor agreed to goes back unless something needs it. */
   release(): void;
-  /** The host the open editor obtained and has not saved yet: a change elsewhere on the pane does not give it back. */
+  /** The hosts the open editor agreed to and has not saved yet: a change elsewhere on the pane does not give them back. */
   held(): string[];
 }
 
@@ -524,7 +536,13 @@ export function aiSection(shell: Shell): Section {
         if (!granted) {
           throw new Error(t("permissionDeclined"));
         }
-        await send("startSignIn", { accessPointId, openTab: true, afterScan });
+        try {
+          await send("startSignIn", { accessPointId, openTab: true, afterScan });
+        } catch (error) {
+          // The sign-in did not start: what was just granted for it goes back, unless something else needs it.
+          void send("giveBackHosts", { origins: [...CHATGPT_ORIGINS, LOOPBACK_ORIGIN] }).catch(() => undefined);
+          throw error;
+        }
         // The sign-in opens in its own row: an editor in another row closes. With changes it says so there, with Undo.
         forgetDiscarded();
         if (editor !== null && editor.id !== accessPointId) {
@@ -549,6 +567,9 @@ export function aiSection(shell: Shell): Section {
       signIn === undefined || signIn.error === "" ? null : h("p", { class: "field-error", text: t("signInFailed", signIn.error), attrs: { role: "alert" } }),
     );
     if (signIn === undefined || signIn.url === null) {
+      // The attempt ended: the address pasted for it, which holds its code, goes with it.
+      pasted.value = "";
+      pastedFor = null;
       // The panel leaves with the sign-in. When the keyboard was in it, it goes on in the row of that service, or with the menu for adding one.
       const held = signInPanel.contains(document.activeElement);
       const row = signInPanel.closest<HTMLElement>("li");
@@ -936,7 +957,7 @@ export function aiSection(shell: Shell): Section {
       void dialog({
         title: t("consentTitle"),
         body: [
-          h("p", {}, ...addressed(t("consentText", hostOf(definition.endpoint)))),
+          h("p", {}, ...withDestination(t("consentText", destinationLabel(definition)), destinationLabel(definition))),
           t("consentWhat"),
           t("consentNever"),
           // A chat model reads the text of the mail: one sentence on what to connect. Decision models answer only a probability.
@@ -947,10 +968,10 @@ export function aiSection(shell: Shell): Section {
           if (!(await requestAccess([pattern]))) {
             throw new Error(t("permissionDeclined"));
           }
-          if (granted.get(pattern) !== true) {
-            // Obtained by this editor: it goes back if the editor closes without saving.
-            obtained = pattern;
-          }
+          // Agreed to in this editor: nothing else gives it back while the editor is open, and it goes back when the
+          // editor closes without saving, unless a service, another open editor or a running sign-in needs it.
+          agreedHosts.add(pattern);
+          void send("holdHosts", { editor: editorId, origins: [...agreedHosts] }).catch(() => undefined);
           granted.set(pattern, true);
           consented = pattern;
           consentedTo = destinationOf(definition);
@@ -960,8 +981,10 @@ export function aiSection(shell: Shell): Section {
       }).then(onClosed);
     }
 
-    /** A host this editor obtained through the consent dialog, until it is saved with the service. */
-    let obtained: string | null = null;
+    /** Every host this editor agreed to in its consent dialog, until it is saved with the service. */
+    const agreedHosts = new Set<string>();
+    /** Names this editor to the background, which holds what it agreed to while it is open. */
+    const editorId = crypto.randomUUID();
 
     const save = (): void => {
       const { definition, newKey } = readDefinition();
@@ -986,8 +1009,9 @@ export function aiSection(shell: Shell): Section {
             // Unavailable while the request runs: a second click cannot save the service twice.
             () =>
               whileBusy(saveButton, async () => {
-                const { id: savedId } = await send("saveAccessPoint", { id: existing?.id ?? null, definition: saved, apiKey: newKey, approved: true });
-                obtained = null;
+                const { id: savedId } = await send("saveAccessPoint", { id: existing?.id ?? null, definition: saved, apiKey: newKey, approved: true, editor: editorId });
+                // The saved service needs its host; the others this editor agreed to went back with the save.
+                agreedHosts.clear();
                 if (waits) {
                   // Saved switched off: the background switches it on when the scan has finished.
                   await send("enableAfterScan", { id: savedId });
@@ -1161,18 +1185,20 @@ export function aiSection(shell: Shell): Section {
     drawKeyPlaceholder();
     lookUp();
     const release = (): void => {
-      if (obtained === null) {
+      if (agreedHosts.size === 0) {
         return;
       }
-      const origin = obtained;
-      obtained = null;
+      const origins = [...agreedHosts];
+      agreedHosts.clear();
       // Undo of the closed editor opens it again: it then asks again before anything is sent there.
-      granted.delete(origin);
+      for (const origin of origins) {
+        granted.delete(origin);
+      }
       consented = null;
       consentedTo = null;
-      void send("giveBackHosts", { origins: [origin] }).catch(() => undefined);
+      void send("giveBackHosts", { origins, editor: editorId }).catch(() => undefined);
     };
-    const held = (): string[] => (obtained === null ? [] : [obtained]);
+    const held = (): string[] => [...agreedHosts];
     editor = { id: existing?.id ?? null, serial, element, name: existing?.name ?? presetName, focus: () => name.focus(), dirty, release, held };
     drawList();
     element.scrollIntoView({ block: "nearest" });

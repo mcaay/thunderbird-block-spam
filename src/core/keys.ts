@@ -16,6 +16,8 @@ export const KEY_PROTECTION_WISH = "protectionWish";
 export const KEY_LAST_IMPORT = "lastImport";
 /** A ChatGPT sign-in that is being completed, with its PKCE verifier. */
 export const KEY_PENDING_SIGN_IN = "pendingSignIn";
+/** True when the services were agreed to in the add-on before Thunderbird asked for the permissions to send mail. Set once. */
+export const KEY_CONSENT_BEFORE_PROMPT = "consentBeforePrompt";
 /** The exact destinations of AI services (scheme, host, port and path) the user agreed to in the consent dialog. */
 export const KEY_APPROVED_DESTINATIONS = "approvedDestinations";
 export const PREFIX_PROCESSED_IN = "processed:in:";

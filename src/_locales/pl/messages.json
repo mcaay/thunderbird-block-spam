@@ -1740,7 +1740,7 @@
     "message": "Model decyzyjny firmy TypeSafe. Może odpowiedzieć wyłącznie prawdopodobieństwem i jest najtańszym oraz najszybszym wyborem."
   },
   "presetHint_openrouter_decisions": {
-    "message": "Jev i inne modele decyzyjne dostępne przez konto OpenRouter."
+    "message": "Jev i inne modele decyzyjne dostępne przez konto OpenRouter. To, czy poczta jest przechowywana, zależy od Twoich ustawień prywatności w OpenRouter: dopuść tylko dostawców, którzy nie zapisują promptów i nie trenują na nich modeli."
   },
   "presetHint_cloudflare_clef": {
     "message": "Model decyzyjny firmy Cloudflare, rozliczany przez konto Cloudflare. Wymaga identyfikatora konta i tokenu API."
@@ -1755,10 +1755,10 @@
     "message": "Modele czatu firmy OpenAI, z kluczem API."
   },
   "presetHint_gemini": {
-    "message": "Gemini, z kluczem API z Google AI Studio."
+    "message": "Gemini, z kluczem API z Google AI Studio. Przy darmowym kluczu Google może wykorzystywać pocztę do ulepszania swoich produktów i mogą ją czytać ludzie: użyj klucza projektu z włączonymi płatnościami."
   },
   "presetHint_openrouter": {
-    "message": "Dowolny model czatu dostępny przez konto OpenRouter."
+    "message": "Dowolny model czatu dostępny przez konto OpenRouter. To, który dostawca dostaje pocztę i czy ją przechowuje, zależy od Twoich ustawień prywatności w OpenRouter: dopuść tylko dostawców, którzy nie zapisują promptów i nie trenują na nich modeli."
   },
   "presetHint_ollama": {
     "message": "Model uruchamiany na tym komputerze przez Ollama. Poczta nie opuszcza komputera."
@@ -2032,6 +2032,9 @@
   },
   "plainModelHint": {
     "message": "Użyj zwykłego modelu, bez narzędzi i konektorów do poczty, plików czy internetu, bo trafia do niego treść poczty od nieznanych nadawców."
+  },
+  "signInError_provider_unknown": {
+    "message": "OpenAI zgłosiło błąd, którego Block Spam nie zna. Rozpocznij logowanie ponownie."
   },
   "keyPasteFor": {
     "message": "Wklej klucz dla $1"

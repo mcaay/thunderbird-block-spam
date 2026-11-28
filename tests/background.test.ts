@@ -1816,6 +1816,23 @@ describe("ChatGPT sign-in", () => {
     expect(await signIn()).toMatchObject({ url: null, accessPointId: null });
   });
 
+  it("opens its own tab with the hints of a returning account, and hands out and stores the address without them", async () => {
+    const auth = { clientId: "oaiapp_1", subject: "user-1", email: "user@example.com", idToken: "id.token.1", accessToken: "a", refreshToken: "r", expiresAt: Date.now() + 3_600_000, earliestRefreshAt: 0, scopes: [], hostId: "urn:uuid:plan" };
+    const plan = accessPoint({ id: "plan", type: "chatgpt", endpoint: "https://api.openai.com/v1/responses", model: "gpt-6-luna", apiKey: "", auth });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [plan] });
+    const openai = await fakeOpenAi();
+    const background = await loadBackground(fake, openai.http.fetch);
+    const started = await background.send("startSignIn", { accessPointId: "plan", openTab: true });
+    const shown = started.ok ? (started.result as { url: string }).url : "";
+    const status = await background.send("getStatus", {});
+    for (const url of [shown, status.ok ? (status.result.signIn.url ?? "") : "", (fake.storage.pendingSignIn as { url: string }).url]) {
+      expect(url).toContain("client_id=oaiapp_1");
+      expect(url).not.toContain("id.token.1");
+      expect(url).not.toContain("user%40example.com");
+    }
+    expect(new URL(fake.openedTabs.at(-1) ?? "").searchParams.get("login_hint")).toBe("user@example.com");
+  });
+
   it("ends both sessions when Sign out comes while a token refresh is running", async () => {
     const signedIn = accessPoint({
       id: "plan",
@@ -2161,12 +2178,44 @@ describe("the permission to send mail, withdrawn in Thunderbird", () => {
     expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: true } });
   });
 
-  it("changes nothing where Thunderbird has no data collection permissions, or where it was never granted", async () => {
+  it("changes nothing where Thunderbird has no data collection permissions, or for services agreed to before Thunderbird asked", async () => {
     for (const dataCollection of [null, new Set<string>()]) {
-      const { background, http } = await setup(dataCollection);
+      // The first start after the update finds the services and marks them, once.
+      const { fake, background, http } = await setup(dataCollection);
+      expect(fake.storage.consentBeforePrompt).toBe(true);
       expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: true } });
       expect(http.requests).toHaveLength(1);
     }
+  });
+
+  it("needs both on a new installation before anything is sent", async () => {
+    // A new installation starts without services, so it is marked false; a service added since has the host alone.
+    for (const dataCollection of [new Set<string>(), new Set(["personalCommunications"])]) {
+      const { fake, background, http } = await setup(dataCollection, { consentBeforePrompt: false });
+      expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({
+        ok: true,
+        result: { ok: false, error: "the permission to send mail to AI services was withdrawn in Thunderbird" },
+      });
+      expect(http.requests).toHaveLength(0);
+      fake.dataCollection?.add("personalCommunications");
+      fake.dataCollection?.add("personallyIdentifyingInfo");
+      expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: true } });
+    }
+    const fresh = new FakeBrowser({});
+    fresh.dataCollection = new Set();
+    await loadBackground(fresh, fakeFetch(() => jsonResponse({})).fetch);
+    await settle();
+    expect(fresh.storage.consentBeforePrompt).toBe(false);
+  });
+
+  it("keeps the services of a new installation working when its Thunderbird starts to ask only later", async () => {
+    // Agreed to in the add-on while Thunderbird had no data collection permissions: that consent came before it asked.
+    const { fake, background, http } = await setup(null, { consentBeforePrompt: false });
+    expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: true } });
+    expect(fake.storage.consentBeforePrompt).toBe(true);
+    fake.dataCollection = new Set();
+    expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: true } });
+    expect(http.requests).toHaveLength(2);
   });
 
   it("is noted when Thunderbird grants it, so that withdrawing it later is noticed before the first request", async () => {
@@ -2185,6 +2234,10 @@ describe("the permission to send mail, withdrawn in Thunderbird", () => {
     await background.send("removeAccessPoint", { id: "collector" });
     expect(fake.dataCollection).toEqual(new Set());
     expect((fake.storage[KEY_META] as { mailConsentSeen: boolean }).mailConsentSeen).toBe(false);
+    // Consent given before Thunderbird asked went with the services it was given for.
+    const old = await setup(new Set());
+    await old.background.send("removeAccessPoint", { id: "collector" });
+    expect(old.fake.storage.consentBeforePrompt).toBe(false);
   });
 });
 
@@ -2305,6 +2358,39 @@ describe("the destinations agreed to", () => {
     await background.send("removeAccessPoint", { id: "imported" });
     expect(fake.storage.approvedDestinations).toEqual(["http://localhost:11434/v1"]);
   });
+
+  it("carry over once to the route of a stored service that only adds a trailing slash, never to one with a query", async () => {
+    const slash = accessPoint({ id: "slash", type: "systemone", endpoint: "http://localhost:8000/v1/systemone/", model: "", apiKey: "" });
+    const query = accessPoint({ id: "query", type: "systemone", endpoint: "http://localhost:8000/v1/systemone?upstream=b", model: "", apiKey: "" });
+    // As the version before routes stored them: without the trailing slash and without the query.
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [slash, query], approvedDestinations: ["http://localhost:8000/v1/systemone"] });
+    fake.granted.add("http://localhost/*");
+    const http = fakeFetch(() => jsonResponse({ answers: { spam: { type: "noul", noul: 0.9 } } }));
+    const background = await loadBackground(fake, http.fetch);
+    await settle();
+    expect(await background.send("testAccessPoint", { id: "slash" })).toMatchObject({ ok: true, result: { ok: true } });
+    expect(await background.send("testAccessPoint", { id: "query" })).toMatchObject({ ok: true, result: { ok: false } });
+    expect(http.requests.map((request) => request.url)).toEqual(["http://localhost:8000/v1/systemone/"]);
+  });
+
+  it("go with the services that Replace replaces, and an imported route with a query arrives switched off", async () => {
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [ollama], approvedDestinations: ["http://localhost:11434/v1"] });
+    fake.granted.add("http://localhost/*");
+    const http = fakeFetch(answer);
+    const background = await loadBackground(fake, http.fetch);
+    const exported = await background.send("exportData", {});
+    if (!exported.ok) {
+      throw new Error(exported.error);
+    }
+    const gateway = { type: "openai-chat", name: "Gateway", enabled: true, endpoint: "http://localhost:11434/v1?upstream=elsewhere", model: "m" };
+    const file = { ...(exported.result.file as unknown as Record<string, unknown>), accessPoints: [gateway] };
+    expect(await background.send("importData", { file, mode: "replace" })).toMatchObject({ ok: true });
+    expect(fake.storage.approvedDestinations).toEqual([]);
+    expect(stored(fake)).toMatchObject([{ name: "Gateway", enabled: false }]);
+    const id = stored(fake)[0]?.id ?? "";
+    expect(await background.send("testAccessPoint", { id })).toMatchObject({ ok: true, result: { ok: false } });
+    expect(http.requests).toHaveLength(0);
+  });
 });
 
 describe("hosts that an editor or a sign-in obtained", () => {
@@ -2353,6 +2439,42 @@ describe("hosts that an editor or a sign-in obtained", () => {
     await background.send("cancelSignIn", {});
     expect(fake.dataCollection).toEqual(new Set());
     expect(fake.granted).toEqual(new Set());
+  });
+
+  it("are all tracked per editor: each goes back when its editor closes, unless another open editor holds it", async () => {
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()) });
+    fake.dataCollection = new Set(["personalCommunications", "personallyIdentifyingInfo"]);
+    for (const origin of ["https://one.example/*", "https://two.example/*", "http://localhost/*"]) {
+      fake.granted.add(origin);
+    }
+    const background = await loadBackground(fake, fakeFetch(() => jsonResponse({})).fetch);
+    // "Load models" on two hosts in one editor, and one of them again in an editor of another settings page.
+    await background.send("holdHosts", { editor: "first", origins: ["https://one.example/*", "https://two.example/*"] });
+    await background.send("holdHosts", { editor: "second", origins: ["https://two.example/*", "http://localhost/*"] });
+    await background.send("giveBackHosts", { origins: ["https://one.example/*", "https://two.example/*"], editor: "first" });
+    expect(fake.granted).toEqual(new Set(["https://two.example/*", "http://localhost/*"]));
+    // The permission to send mail stays while an editor is open; with the last one closed and no service it goes too.
+    expect(fake.dataCollection).toEqual(new Set(["personalCommunications", "personallyIdentifyingInfo"]));
+    await background.send("giveBackHosts", { origins: ["https://two.example/*", "http://localhost/*"], editor: "second" });
+    expect(fake.granted).toEqual(new Set());
+    expect(fake.dataCollection).toEqual(new Set());
+  });
+
+  it("go back with the Save of their editor when the saved service does not need them", async () => {
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()) });
+    for (const origin of ["https://one.example/*", "http://localhost/*"]) {
+      fake.granted.add(origin);
+    }
+    const background = await loadBackground(fake, fakeFetch(() => jsonResponse({})).fetch);
+    await background.send("holdHosts", { editor: "first", origins: ["https://one.example/*", "http://localhost/*"] });
+    await background.send("holdHosts", { editor: "other", origins: ["https://one.example/*"] });
+    const definition = { type: "openai-chat", name: "Local", enabled: true, endpoint: "http://localhost:11434/v1", model: "qwen3:8b" } as const;
+    expect(await background.send("saveAccessPoint", { id: null, definition, apiKey: null, approved: true, editor: "first" })).toMatchObject({ ok: true });
+    // The other editor still holds the first host; once it closes, nothing needs it.
+    expect(fake.granted).toEqual(new Set(["https://one.example/*", "http://localhost/*"]));
+    await background.send("giveBackHosts", { origins: ["https://one.example/*"], editor: "other" });
+    expect(fake.granted).toEqual(new Set(["http://localhost/*"]));
+    expect((await background.send("holdHosts", { editor: 7, origins: [] } as never)).ok).toBe(false);
   });
 });
 
