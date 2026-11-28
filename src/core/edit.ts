@@ -8,6 +8,7 @@ import { roundScore } from "./score";
 import {
   asArray,
   asBoolean,
+  asLogRetention,
   asOneOf,
   asRecord,
   asString,
@@ -19,7 +20,7 @@ import {
   ValidationError,
 } from "./settings";
 import { SCOPE_ALL } from "./types";
-import type { EntryKind, FolderRef, LanguageChoice, NewEntryScope, NoVerdictAction, Settings } from "./types";
+import type { EntryKind, FolderRef, LanguageChoice, LogRetention, NewEntryScope, NoVerdictAction, Settings } from "./types";
 
 export const FORWARD_LABEL_LIMIT = 40;
 
@@ -32,6 +33,7 @@ export interface SettingsPatch {
   periodicCheck?: boolean;
   markJunkRead?: boolean;
   language?: LanguageChoice;
+  logRetention?: LogRetention;
   cutoff?: number;
   prompt?: string;
   publicDomainsAdded?: string[];
@@ -92,6 +94,9 @@ export function applySettingsPatch(current: Settings, patch: unknown): { setting
         break;
       case "language":
         settings.language = asOneOf<LanguageChoice>(value, LANGUAGE_CHOICES, key);
+        break;
+      case "logRetention":
+        settings.logRetention = asLogRetention(value, key);
         break;
       case "newEntryScope":
         settings.newEntryScope = asOneOf<NewEntryScope>(value, ["shared", "account"], key);

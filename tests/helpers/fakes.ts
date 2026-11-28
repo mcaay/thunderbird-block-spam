@@ -20,6 +20,10 @@ export class MemoryStore implements KeyValueStore {
       delete this.data[key];
     }
   }
+
+  async get(keys: string[]): Promise<Record<string, unknown>> {
+    return structuredClone(Object.fromEntries(keys.filter((key) => key in this.data).map((key) => [key, this.data[key]])));
+  }
 }
 
 export interface FakeMessage extends MessageInfo {

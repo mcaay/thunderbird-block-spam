@@ -980,8 +980,32 @@
   "newEntriesHint": {
     "message": "Zmiana dotyczy tylko przyszłych wpisów. Wpis dodawany w formularzu w kategorii $1 korzysta z własnego pola „Dotyczy”."
   },
-  "logHint": {
+  "logHint30": {
+    "message": "Decyzje i oceny testowe Block Spam z ostatnich 30 dni, najwyżej 5000, bez treści wiadomości."
+  },
+  "logHint90": {
+    "message": "Decyzje i oceny testowe Block Spam z ostatnich 90 dni, najwyżej 5000, bez treści wiadomości."
+  },
+  "logHint365": {
+    "message": "Decyzje i oceny testowe Block Spam z ostatniego roku, najwyżej 5000, bez treści wiadomości."
+  },
+  "logHintForever": {
     "message": "Ostatnie 5000 decyzji i ocen testowych Block Spam, bez treści wiadomości."
+  },
+  "logKeepLabel": {
+    "message": "Przechowuj decyzje przez:"
+  },
+  "logKeep30": {
+    "message": "30 dni"
+  },
+  "logKeep90": {
+    "message": "90 dni"
+  },
+  "logKeep365": {
+    "message": "1 rok"
+  },
+  "logKeepForever": {
+    "message": "Dopóki nie wyczyszczę logu"
   },
   "logUndoHint": {
     "message": "Aby cofnąć decyzję, użyj przycisku w jej wierszu."

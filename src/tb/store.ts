@@ -19,6 +19,11 @@ export class BrowserStore implements KeyValueStore {
     return this.enqueue(() => browser.storage.local.remove(keys));
   }
 
+  async get(keys: string[]): Promise<Record<string, unknown>> {
+    await this.queue;
+    return browser.storage.local.get(keys);
+  }
+
   clear(): Promise<void> {
     return this.enqueue(() => browser.storage.local.clear());
   }

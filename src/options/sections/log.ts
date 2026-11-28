@@ -9,7 +9,7 @@ import { logEntryKey } from "../../core/log";
 import { expectsMove, fittingAction, logOffer } from "../../core/logAction";
 import type { LogAction } from "../../core/logAction";
 import { SCOPE_ALL } from "../../core/types";
-import type { LogEntry, Outcome, Settings } from "../../core/types";
+import type { LogEntry, LogRetention, Outcome, Settings } from "../../core/types";
 import { BUNDLED_PUBLIC_DOMAINS } from "../../data/publicDomains";
 import { stringsLocale, t, tCode } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
@@ -151,12 +151,41 @@ export function logSection(): Section {
     "small",
   );
   const countRow = h("div", { class: "count-row", hidden: true }, summary, clear);
+  /** What the lead says: how long decisions are kept. */
+  const lead = h("p", { class: "lead", id: "log-hint" });
+  // How long decisions are kept: the log holds the senders and subjects of mail, and old decisions are past any useful undo.
+  const retention = h(
+    "select",
+    {
+      id: "log-retention",
+      attrs: { "aria-describedby": "log-hint" },
+      onchange: () =>
+        void guard(async () => {
+          const value = retention.value === "forever" ? null : (Number(retention.value) as Exclude<LogRetention, null>);
+          await send("updateSettings", { patch: { logRetention: value } });
+          drawLead(value);
+          // Decisions older than a shorter time are gone at once.
+          await load();
+        }),
+    },
+    option("30", t("logKeep30")),
+    option("90", t("logKeep90")),
+    option("365", t("logKeep365")),
+    option("forever", t("logKeepForever")),
+  );
+  const drawLead = (value: LogRetention): void => {
+    const text = t(value === 30 ? "logHint30" : value === 90 ? "logHint90" : value === 365 ? "logHint365" : "logHintForever");
+    if (lead.textContent !== text) {
+      lead.textContent = text;
+    }
+  };
   const header = (label: string, cls: string): HTMLElement => h("th", { text: label, class: cls, attrs: { role: "columnheader", scope: "col" } });
 
   replace(
     root,
     h("h1", { text: t("catLog"), tabIndex: -1 }),
-    h("p", { class: "lead", text: t("logHint") }),
+    lead,
+    h("div", { class: "row" }, h("label", { for: "log-retention", text: t("logKeepLabel") }), retention),
     h("div", { class: "description" }, undoHint),
     h(
       "div",
@@ -582,6 +611,8 @@ export function logSection(): Section {
       if (next.status.fatal !== null || settings === null) {
         return;
       }
+      retention.value = settings.logRetention === null ? "forever" : String(settings.logRetention);
+      drawLead(settings.logRetention);
       const scopeSetting: Settings["newEntryScope"] = settings.newEntryScope;
       lists = {
         entries: entriesFromArray(next.entries),

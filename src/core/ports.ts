@@ -44,6 +44,8 @@ export interface AiPort {
 export interface KeyValueStore {
   set(items: Record<string, unknown>): Promise<void>;
   remove(keys: string[]): Promise<void>;
+  /** The stored values of the keys, after the writes before it. */
+  get(keys: string[]): Promise<Record<string, unknown>>;
 }
 
 export function folderKey(folder: FolderRef): string {

@@ -3,7 +3,7 @@
 import { normalizeAddress, normalizeDomain } from "./address";
 import { DEFAULT_FORWARD_LABELS } from "./forward";
 import { DEFAULT_CUTOFF } from "./score";
-import type { AccessPoint, AccessPointType, AccountSwitch, ChatGptAuth, Entry, FolderRef, LanguageChoice, NewEntryScope, NoVerdictAction, Settings } from "./types";
+import type { AccessPoint, AccessPointType, AccountSwitch, ChatGptAuth, Entry, FolderRef, LanguageChoice, LogRetention, NewEntryScope, NoVerdictAction, Settings } from "./types";
 
 export const SCHEMA_VERSION = 1;
 
@@ -33,6 +33,19 @@ export const ACCESS_POINT_TYPES: readonly AccessPointType[] = [
 /** The languages Block Spam can be shown in, and "auto" for Thunderbird's. */
 export const LANGUAGE_CHOICES: readonly LanguageChoice[] = ["auto", "en", "pl"];
 
+/** How long decisions stay in the log: days, or null for until the log is cleared. */
+export const LOG_RETENTION_CHOICES: readonly LogRetention[] = [30, 90, 365, null];
+/** Old decisions are past any useful undo, and the log holds the senders and subjects of client mail. */
+export const DEFAULT_LOG_RETENTION: LogRetention = 90;
+
+export function asLogRetention(value: unknown, path: string): LogRetention {
+  const choice = LOG_RETENTION_CHOICES.find((item) => item === value);
+  if (choice === undefined) {
+    fail(path, "30, 90, 365 or null");
+  }
+  return choice;
+}
+
 export function defaultSettings(now: number): Settings {
   return {
     schemaVersion: SCHEMA_VERSION,
@@ -46,6 +59,7 @@ export function defaultSettings(now: number): Settings {
     periodicCheck: true,
     markJunkRead: true,
     language: "auto",
+    logRetention: DEFAULT_LOG_RETENTION,
     cutoff: DEFAULT_CUTOFF,
     prompt: DEFAULT_PROMPT,
     publicDomainsAdded: [],
@@ -185,6 +199,8 @@ const SETTINGS_FIELDS: { [Name in keyof Settings]: (value: unknown, path: string
   markJunkRead: (value, path) => (value === undefined ? true : asBoolean(value, path)),
   // Settings stored before the language could be chosen follow Thunderbird's language, as they always did.
   language: (value, path) => (value === undefined ? "auto" : asOneOf<LanguageChoice>(value, LANGUAGE_CHOICES, path)),
+  // Settings stored before the log had a time limit get the default.
+  logRetention: (value, path) => (value === undefined ? DEFAULT_LOG_RETENTION : asLogRetention(value, path)),
   cutoff: validateCutoff,
   prompt: validatePrompt,
   publicDomainsAdded: (value, path) => asArray(value, path, asString),
