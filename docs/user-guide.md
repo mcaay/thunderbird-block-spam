@@ -62,7 +62,7 @@ Nothing is ever deleted. Every failure leaves mail where it is.
 - You can modify the cutoff point - by default the cutoff is 0.85, meaning any probability above this value will classify the email as spam.
 - Connect multiple AI subscriptions or keys as fallback (when your limits run out on the main one, the next one keeps AI functioning).
 - An editable prompt, with a button that restores the default.
-- **Observation mode:** decisions are computed and logged, but no message is moved and the AI adds nothing to the black list. The recommended way to try a model, a prompt or a cutoff before trusting them.
+- **Observation mode:** decisions are computed and logged, but no message is moved and the AI adds nothing to the black list. The recommended way to try Block Spam first with peace of mind, or a model, a prompt or a cutoff before trusting them.
 - A log of the last 5000 decisions, with a filter and a search by sender or subject. Each decision can be undone in its row: "Trust domain" or "Trust address" puts the sender on the white list and moves the message back to the Inbox, "Block domain" or "Block address" does the opposite, and "Show message" opens the message itself. Message bodies are never stored.
 - "Test AI on selected messages" in the toolbar popup, to tune the prompt and the cutoff on real mail: up to 50 messages at a time, after a confirmation that says how many.
 - Export and import of the lists, the settings and the AI services (without keys), to move to another computer.

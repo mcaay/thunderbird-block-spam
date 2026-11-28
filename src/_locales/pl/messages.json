@@ -636,7 +636,7 @@
     "message": "Tylko obserwuj: podejmuj decyzje i zapisuj je, ale niczego nie przenoś"
   },
   "observationHint": {
-    "message": "Block Spam podejmuje decyzje i je zapisuje, ale sam nie przenosi żadnej wiadomości i niczego nie dodaje do czarnej listy. $1 pokazuje, co by się stało. Wypróbuj w ten sposób model, prompt lub próg, zanim im zaufasz."
+    "message": "Block Spam podejmuje decyzje i je zapisuje, ale sam nie przenosi żadnej wiadomości i niczego nie dodaje do czarnej listy. $1 pokazuje, co by się stało. Dzięki temu możesz najpierw bez obaw wypróbować ten dodatek albo model, prompt lub próg, zanim im zaufasz."
   },
   "observationOff": {
     "message": "Ochrona jest wyłączona, więc na razie nic nie jest obserwowane."
@@ -2025,10 +2025,10 @@
     "message": "Polecenia dla domeny"
   },
   "smartLabel": {
-    "message": "Smart: u publicznych dostawców poczty używaj adresu nadawcy"
+    "message": "Smart: nie dodawaj przypadkiem całego gmail.com do żadnej listy"
   },
   "smartHint": {
-    "message": "Przy włączonej opcji Smart polecenia dla domeny (skróty, przyciski „Cała domena” w panelu i menu kontekstowe) blokują firmę lub ufają jej jako całej domenie, a nadawcę u dostawcy takiego jak gmail.com traktują według adresu. Przy wyłączonej zawsze używają domeny."
+    "message": "Przy włączonej opcji Smart, gdy użyjesz skrótu klawiszowego lub przycisku „zablokuj domenę” albo „zaufaj domenie”, a nadawca ma publiczną domenę, taką jak gmail.com czy outlook.com, na czarną lub białą listę trafi tylko jego adres, a nie cała publiczna domena. Przy wyłączonej opcji Smart trafi tam cała domena, nawet jeśli to gmail.com."
   },
   "otherWaysTitle": {
     "message": "Przycisk na pasku narzędzi, menu kontekstowe i dziennik"

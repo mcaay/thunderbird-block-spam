@@ -636,7 +636,7 @@
     "message": "Only observe: decide and log, but move nothing"
   },
   "observationHint": {
-    "message": "Block Spam decides and logs, but by itself moves no message and adds nothing to the black list. The $1 shows what would have happened. Use it to try a model, a prompt or a cutoff before you trust them."
+    "message": "Block Spam decides and logs, but by itself moves no message and adds nothing to the black list. The $1 shows what would have happened. Use it to try this plugin with peace of mind first, or to try a model, a prompt or a cutoff before you trust them."
   },
   "observationOff": {
     "message": "Protection is off, so nothing is observed yet."
@@ -2025,10 +2025,10 @@
     "message": "Whole\u2011domain commands"
   },
   "smartLabel": {
-    "message": "Smart: use the address for senders at public mail providers"
+    "message": "Smart: don’t accidentally block or trust everyone at gmail.com"
   },
   "smartHint": {
-    "message": "With Smart on, the domain commands (shortcuts, the “Whole domain” buttons of the panel and the context menu) block or trust a company as a whole domain and a sender at a provider such as gmail.com by address. With Smart off they always use the domain."
+    "message": "With Smart on, when you press the “block domain” or “trust domain” keyboard shortcut or button and the sender has a public domain like gmail.com or outlook.com, only their address will be blocked or trusted, not the entire public domain. With Smart off, you will block or trust the entire domain, even if it’s gmail.com."
   },
   "otherWaysTitle": {
     "message": "Toolbar button, context menu and log"
