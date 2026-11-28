@@ -100,7 +100,7 @@ function holdsEncrypted(part: MimePart, depth: number): boolean {
   return depth < 64 && part.parts.some((inner) => holdsEncrypted(inner, depth + 1));
 }
 
-/** How often the decision gives up on a message whose encryption cannot be told: the third time it decides. */
+/** How often the decision waits for a message whose encryption or sender cannot be told: the third time it decides. */
 export const UNREADABLE_TRIES = 3;
 
 /** The tries so far, per state and message, in memory: a restart only means more tries. */
@@ -133,8 +133,9 @@ const deferredEntries = new WeakSet<LogEntry>();
 
 /**
  * True for an entry of a decision that was not made, because something changed while the message was handled
- * (protection paused, the account switched off) or Thunderbird could not parse the sender. It is never logged, and
- * the message is not recorded as processed, so that the next check decides it by the state then.
+ * (protection paused, the account switched off, the lists or the folder right before a move), or because Thunderbird
+ * could not parse the sender or read what tells who sent the message or whether it is encrypted. It is never logged,
+ * and the message is not recorded as processed, so that the next check decides it by the state then.
  */
 export function isDeferred(entry: LogEntry): boolean {
   return deferredEntries.has(entry);
