@@ -732,7 +732,7 @@
     "message": "Pobierz surowe dane…"
   },
   "fatalDownloadHint": {
-    "message": "Plik zawiera Twoje listy, ustawienia i log. Klucze API i dane logowania są pominięte."
+    "message": "Plik zawiera Twoje listy, ustawienia i log, więc chroń go tak jak swoją pocztę. Klucze API i dane logowania są pominięte."
   },
   "fatalReset": {
     "message": "Zresetuj wszystko…"
@@ -799,6 +799,9 @@
   },
   "scanDoneEmpty": {
     "message": "Skanowanie zakończone. W folderach wysłanej poczty nie znaleziono żadnych wiadomości."
+  },
+  "scanDoneUntil": {
+    "message": "Skanowanie do daty końcowej zakończone. Przeczytane wiadomości: $1. Dodane wpisy: $2. Poczta wysłana po tej dacie nie została przeczytana: przeskanuj bez daty końcowej, aby wszyscy, do których piszesz, trafili na białą listę."
   },
   "scanCheckFolders": {
     "message": "Sprawdź foldery wysłanej poczty"

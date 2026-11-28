@@ -53,6 +53,14 @@ export interface ScanOptions {
   to: number | null;
 }
 
+/**
+ * True when a scan stops at an end date that has passed, so that mail sent after it is not read. An end date later
+ * than now reads everything, like no end date.
+ */
+export function stopsBeforeNow(options: ScanOptions, now: number): boolean {
+  return options.to !== null && options.to <= now;
+}
+
 export interface ScanProgress {
   running: boolean;
   cancelled: boolean;
@@ -67,6 +75,8 @@ export interface ScanProgress {
    * many messages they hold, and the scan has no date limit. Null otherwise.
    */
   total: number | null;
+  /** The scan stops at an end date that has passed, so mail sent after it is not read and the scan does not finish setup step 1. */
+  untilEndDate: boolean;
 }
 
 /** One message a command moved: where it came from and where it went. */
@@ -604,6 +614,7 @@ export class Engine {
       added: 0,
       errors: [],
       total: null,
+      untilEndDate: stopsBeforeNow(options, this.deps.now()),
     };
     onProgress({ ...progress });
     if (options.from === null && options.to === null && folders.length > 0) {

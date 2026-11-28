@@ -24,7 +24,7 @@ import { errorText } from "./core/decision";
 import { applySettingsPatch, manualEntry } from "./core/edit";
 import { chosenFolders, mayJoin, refusedFolders, screeningFolderPaths, withAccountSwitch } from "./core/folders";
 import type { FolderFacts } from "./core/folders";
-import { Engine } from "./core/engine";
+import { Engine, stopsBeforeNow } from "./core/engine";
 import type { CommandOutcome, CommandUndo, LogActionUndo, ScanProgress } from "./core/engine";
 import { applyImport, buildExport } from "./core/exportImport";
 import { KEY_ACCESS_POINTS, KEY_ATTENTION_NOTIFIED, KEY_LAST_COMMAND, KEY_LAST_IMPORT, KEY_PROTECTION_WISH, KEY_SETTINGS } from "./core/keys";
@@ -604,10 +604,12 @@ async function settleWish(ended: RunningScan): Promise<void> {
 }
 
 function beginScan(engine: Engine, from: number | null, to: number | null): void {
+  // An end date that has not passed yet reads everything up to now, like no end date.
+  const untilEndDate = stopsBeforeNow({ from, to }, Date.now());
   const current: RunningScan = {
     cancelled: false,
     range: { from, to },
-    progress: { running: true, cancelled: false, folderIndex: 0, folderCount: 0, folder: null, scanned: 0, added: 0, errors: [], total: null },
+    progress: { running: true, cancelled: false, folderIndex: 0, folderCount: 0, folder: null, scanned: 0, added: 0, errors: [], total: null, untilEndDate },
   };
   scan = current;
   mail.resetCache();
@@ -623,13 +625,13 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
     } catch (error) {
       current.progress = { ...current.progress, running: false, errors: [...current.progress.errors, errorText(error)] };
     }
-    // Remembered only for a scan that read everything up to now: one with an end date leaves the newest sent mail
-    // unread. A start date alone is the user's choice of how far back the contacts go.
-    if (scan === current && app?.engine === engine && to === null && scanIsComplete(current.progress)) {
+    // Remembered only for a scan that read everything up to now: one with an end date that has passed leaves the
+    // newest sent mail unread. A start date alone is the user's choice of how far back the contacts go.
+    if (scan === current && app?.engine === engine && !untilEndDate && scanIsComplete(current.progress)) {
       await app.state.setSentScan(Date.now()).catch((error: unknown) => console.error("Block Spam: the end of the scan could not be stored", error));
     }
     const waits = wish.waiting !== null || wish.services !== null || wish.noVerdict !== null;
-    if (scan === current && waits && to !== null && scanIsComplete(current.progress) && app?.engine === engine && app.state.sentScanAt === null) {
+    if (scan === current && waits && untilEndDate && scanIsComplete(current.progress) && app?.engine === engine && app.state.sentScanAt === null) {
       // What waits needs the sent mail read up to now: the scan goes on from the same start date, without the end date.
       const open = <Range extends ScanRange>(range: Range | null): Range | null => (range === null ? null : { ...range, to: null });
       await saveWish({ ...wish, waiting: open(wish.waiting), services: open(wish.services), noVerdict: open(wish.noVerdict) }).catch((error: unknown) =>

@@ -34,8 +34,14 @@ export function scanText(model: Model): ScanText {
             : t("scanRunningOf", scan.folderIndex, scan.folderCount, folder, scan.scanned, scan.added, Math.max(scan.total, scan.scanned)),
     };
   }
-  const empty = scanIsComplete(scan) && scan.scanned === 0;
-  const summary = empty ? t("scanDoneEmpty") : t(scan.cancelled ? "scanCancelled" : "scanDone", scan.scanned, scan.added);
+  // A scan that stopped at an end date says so: it leaves newer sent mail unread, so setup step 1 stays open.
+  const untilEndDate = scanIsComplete(scan) && scan.untilEndDate;
+  const empty = scanIsComplete(scan) && !untilEndDate && scan.scanned === 0;
+  const summary = untilEndDate
+    ? t("scanDoneUntil", scan.scanned, scan.added)
+    : empty
+      ? t("scanDoneEmpty")
+      : t(scan.cancelled ? "scanCancelled" : "scanDone", scan.scanned, scan.added);
   // A folder that could not be read is named with what went wrong: "/Sent: ...".
   const problems = scan.errors.map((error) => {
     const separator = error.indexOf(": ");

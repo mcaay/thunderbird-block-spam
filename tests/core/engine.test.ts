@@ -495,7 +495,7 @@ describe("manual scan", () => {
     h.mail.put(SENT2, { recipients: ["d@gmail.com"], date: h.clock.now - DAY });
     const { progress, onProgress } = collect();
     const result = await h.engine.scan({ from: null, to: null }, onProgress, () => false);
-    expect(result).toMatchObject({ running: false, cancelled: false, folderCount: 2, scanned: 4, added: 3, errors: [] });
+    expect(result).toMatchObject({ running: false, cancelled: false, folderCount: 2, scanned: 4, added: 3, errors: [], untilEndDate: false });
     expect(h.state.entries.get(entryKey("domain", "one.example", "all"))).toMatchObject({ list: "white", source: "scan" });
     expect(h.state.entries.get(entryKey("address", "d@gmail.com", "all"))?.source).toBe("scan");
     expect(progress[0]).toMatchObject({ running: true, scanned: 0 });
@@ -531,7 +531,8 @@ describe("manual scan", () => {
     h.mail.put(SENT1, { recipients: ["a@before.example"], date: start - DAY });
     h.mail.put(SENT1, { recipients: ["b@inside.example"], date: start + DAY });
     h.mail.put(SENT1, { recipients: ["c@after.example"], date: end + DAY });
-    await h.engine.scan({ from: start, to: end }, () => undefined, () => false);
+    // An end date leaves newer sent mail unread, and the result says so.
+    expect(await h.engine.scan({ from: start, to: end }, () => undefined, () => false)).toMatchObject({ untilEndDate: true });
     expect([...h.state.entries.values()].map((entry) => entry.value)).toEqual(["inside.example"]);
 
     await h.engine.scan({ from: null, to: start }, () => undefined, () => false);
@@ -540,6 +541,9 @@ describe("manual scan", () => {
 
     await h.engine.scan({ from: end, to: null }, () => undefined, () => false);
     expect(h.state.entries.has(entryKey("domain", "after.example", "all"))).toBe(true);
+
+    // An end date that has not passed reads everything up to now, like no end date.
+    expect(await h.engine.scan({ from: null, to: h.clock.now + DAY }, () => undefined, () => false)).toMatchObject({ untilEndDate: false });
   });
 
   it("ignores the processed set, so running it again is harmless", async () => {

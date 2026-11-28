@@ -732,7 +732,7 @@
     "message": "Download the raw data…"
   },
   "fatalDownloadHint": {
-    "message": "The file holds your lists, settings and log. API keys and sign\u2011ins are left out."
+    "message": "The file holds your lists, settings and log, so keep it as private as your mail. API keys and sign\u2011ins are left out."
   },
   "fatalReset": {
     "message": "Reset everything…"
@@ -799,6 +799,9 @@
   },
   "scanDoneEmpty": {
     "message": "Scan finished. No sent mail was found in the Sent folders."
+  },
+  "scanDoneUntil": {
+    "message": "Scan up to the end date finished. Messages read: $1. Entries added: $2. Mail sent after that date was not read: scan without an end date to put everyone you write to on the white list."
   },
   "scanCheckFolders": {
     "message": "Check the Sent folders"

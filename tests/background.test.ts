@@ -1787,9 +1787,9 @@ describe("the scan of the sent mail, remembered", () => {
     expect(await scanComplete(again)).toBe(true);
   });
 
-  it("is not stored for a scan with an end date, nor for one that was cancelled", async () => {
+  it("is not stored for a scan with an end date that has passed, nor for one that was cancelled", async () => {
     const { fake, background } = await setup();
-    await background.send("startScan", { from: null, to: Date.UTC(2030, 0, 1) });
+    await background.send("startScan", { from: null, to: Date.UTC(2020, 0, 1) });
     await settle();
     expect(meta(fake).sentScanAt).toBeNull();
     expect(await scanComplete(background)).toBe(false);
@@ -1799,9 +1799,17 @@ describe("the scan of the sent mail, remembered", () => {
     expect(meta(fake).sentScanAt).toBeNull();
   });
 
+  it("is stored for a scan whose end date has not passed: it reads everything up to now", async () => {
+    const { fake, background } = await setup();
+    await background.send("startScan", { from: null, to: Date.now() + 86_400_000 });
+    await settle();
+    expect(meta(fake).sentScanAt).toEqual(expect.any(Number));
+    expect(await scanComplete(background)).toBe(true);
+  });
+
   it("goes on reading up to now when something waits for a scan that has an end date", async () => {
     const { fake, background } = await setup();
-    await background.send("startScan", { from: null, to: Date.UTC(2030, 0, 1) });
+    await background.send("startScan", { from: null, to: Date.UTC(2020, 0, 1) });
     await background.send("enableAfterScan", { id: "jev" });
     await settle();
     expect(meta(fake).sentScanAt).toEqual(expect.any(Number));
