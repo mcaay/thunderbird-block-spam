@@ -1602,7 +1602,7 @@
     "message": "Block Spam prosi program Thunderbird tylko o potrzebne uprawnienia, nigdy o pełny dostęp do programu Thunderbird i komputera."
   },
   "privacyText": {
-    "message": "Nic innego nie opuszcza tego komputera, poza wiadomościami, które samodzielnie oceniasz w ramach testu. Poza ocenianiem poczty Block Spam łączy się tylko z dodanymi przez Ciebie usługami AI: aby je przetestować na wbudowanej przykładowej wiadomości (także zaraz po zapisaniu usługi), aby pobrać ich modele, a w przypadku planu ChatGPT, aby się zalogować i utrzymać logowanie. Żadne z tych połączeń nie zawiera Twojej poczty, a dane o użyciu nie są zbierane. Jak każde zapytanie Thunderbirda, zawierają one adres dodatku i wersję Thunderbirda."
+    "message": "Nic innego nie opuszcza tego komputera, poza wiadomościami, które samodzielnie oceniasz w ramach testu. Poza ocenianiem poczty Block Spam łączy się tylko z dodanymi przez Ciebie usługami AI: aby je przetestować na wbudowanej przykładowej wiadomości (także zaraz po zapisaniu usługi), aby pobrać ich modele, a w przypadku planu ChatGPT, aby się zalogować i utrzymać logowanie. Żadne z tych połączeń nie zawiera Twojej poczty, a dane o użyciu nie są zbierane. Tak jak wszystkie zapytania programu Thunderbird, zawierają one adres dodatku i wersję programu Thunderbird."
   },
   "servicesTitle": {
     "message": "Usługi AI"

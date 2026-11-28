@@ -1925,6 +1925,25 @@ describe("the scan of the sent mail, remembered", () => {
     expect(await again.send("setAccountProtection", { accountId: "account1", on: "yes" as unknown as boolean })).toMatchObject({ ok: false });
   });
 
+  it("protects an account that waited again once the Sent folder no scan read is gone, and leaves an account the user switched off alone", async () => {
+    const { fake, background } = await setup();
+    await background.send("startScan", { from: null, to: null });
+    await settle();
+    // A Sent folder that cannot be read: the automatic scan fails, and the account waits.
+    await background.send("updateSettings", { patch: { sentFoldersAdded: [{ accountId: "account1", path: "/Gone" }] } });
+    await settle();
+    expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toEqual([{ accountId: "account1", on: false, at: expect.any(Number), scan: "waiting" }]);
+    const problems = await background.send("getStatus", {});
+    expect(problems).toMatchObject({ ok: true, result: { scanComplete: true } });
+    await background.send("updateSettings", { patch: { sentFoldersAdded: [] } });
+    expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toEqual([{ accountId: "account1", on: true, at: expect.any(Number) }]);
+    // Switched off by the user: a new Sent folder does not switch it on, and no scan of it starts by itself.
+    await background.send("setAccountProtection", { accountId: "account1", on: false });
+    await background.send("updateSettings", { patch: { sentFoldersAdded: [{ accountId: "account1", path: "/Gone" }] } });
+    await settle();
+    expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toEqual([{ accountId: "account1", on: false, at: expect.any(Number) }]);
+  });
+
   it("comes with a replacing file only for the accounts and Sent folders it read, never with a merge", async () => {
     const { fake, background } = await setup();
     await background.send("startScan", { from: null, to: null });
