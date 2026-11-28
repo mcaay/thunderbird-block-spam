@@ -408,6 +408,22 @@ describe("the text sent to an AI service carries only addresses", () => {
     expect(h.ai.calls).toHaveLength(1);
     expect(h.log()).toHaveLength(1);
   });
+
+  it("leaves the message where it is, not sent, when Thunderbird's parser fails the third time", async () => {
+    const h = await ready();
+    h.state.settings.noVerdictAction = "junk";
+    h.mail.parseAddresses = async () => {
+      throw new Error("parser failed");
+    };
+    const msg = h.mail.put(INBOX1, { author: "anna@customer.example", date: arrived(h) });
+    await h.engine.tick();
+    await h.engine.tick();
+    expect(h.log()).toEqual([]);
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.mail.ids(INBOX1)).toContain(msg.id);
+    expect(h.log()[0]).toMatchObject({ outcome: "no-verdict", action: "none", reason: "unreadable" });
+  });
 });
 
 describe("encrypted mail", () => {
