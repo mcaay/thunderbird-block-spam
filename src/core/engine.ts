@@ -300,7 +300,6 @@ export class Engine {
     }
     await state.setLastTick(started);
     await state.pruneProcessed(started);
-    await state.pruneLog(started);
   }
 
   /** Learns from sent messages dated after the previous tick minus 48 hours. */

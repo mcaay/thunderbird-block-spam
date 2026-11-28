@@ -113,7 +113,7 @@ async function repairableSettings(raw: Record<string, unknown>): Promise<string[
     return null;
   }
   try {
-    const nowhere = { set: async () => undefined, remove: async () => undefined, get: async () => ({}) };
+    const nowhere = { set: async () => undefined, remove: async () => undefined };
     await AppState.load({ ...raw, [KEY_SETTINGS]: withDefaults(raw[KEY_SETTINGS], names, Date.now()) }, nowhere, BUNDLED_PUBLIC_DOMAINS, Date.now());
     return names;
   } catch {
@@ -1366,13 +1366,8 @@ const handlers: Handlers = {
     }
     const periodicChanged = settings.periodicCheck !== state.settings.periodicCheck;
     const languageChanged = settings.language !== state.settings.language;
-    const retentionChanged = settings.logRetention !== state.settings.logRetention;
     state.settings = settings;
     await state.saveSettings();
-    if (retentionChanged) {
-      // A shorter time takes the older decisions away at once, not only at the next check.
-      await state.pruneLog(Date.now());
-    }
     if (languageChanged) {
       // The menu and the button speak the new language at once. Open pages draw themselves anew.
       await useLanguage(settings.language);

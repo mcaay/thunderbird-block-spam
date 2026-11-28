@@ -43,8 +43,6 @@ export type NewEntryScope = "shared" | "account";
 export type NoVerdictAction = "leave" | "junk" | "screening";
 /** The language of the add-on: Thunderbird's ("auto"), or one the user chose. */
 export type LanguageChoice = "auto" | "en" | "pl";
-/** Days a decision stays in the log, or null for until the log is cleared. */
-export type LogRetention = 30 | 90 | 365 | null;
 
 export interface Settings {
   schemaVersion: number;
@@ -65,8 +63,6 @@ export interface Settings {
   /** Mail that Block Spam moves to Junk is marked read, so that Junk does not count it as unread. */
   markJunkRead: boolean;
   language: LanguageChoice;
-  /** How many days decisions stay in the log, see LOG_RETENTION_CHOICES. Null keeps them until the log is cleared. */
-  logRetention: LogRetention;
   cutoff: number;
   prompt: string;
   publicDomainsAdded: string[];

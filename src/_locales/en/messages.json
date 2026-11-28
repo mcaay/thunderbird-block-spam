@@ -989,32 +989,8 @@
   "newEntriesHint": {
     "message": "Changing this affects future entries only. An entry you add with the form under $1 uses its own “Applies to”."
   },
-  "logHint30": {
-    "message": "The decisions and test scores of Block Spam from the last 30 days, at most 5,000, without the text of any message."
-  },
-  "logHint90": {
-    "message": "The decisions and test scores of Block Spam from the last 90 days, at most 5,000, without the text of any message."
-  },
-  "logHint365": {
-    "message": "The decisions and test scores of Block Spam from the last year, at most 5,000, without the text of any message."
-  },
-  "logHintForever": {
+  "logHint": {
     "message": "The last 5,000 decisions and test scores of Block Spam, without the text of any message."
-  },
-  "logKeepLabel": {
-    "message": "Keep decisions for:"
-  },
-  "logKeep30": {
-    "message": "30 days"
-  },
-  "logKeep90": {
-    "message": "90 days"
-  },
-  "logKeep365": {
-    "message": "1 year"
-  },
-  "logKeepForever": {
-    "message": "Until I clear the log"
   },
   "logUndoHint": {
     "message": "To undo a decision, use the button in its row."

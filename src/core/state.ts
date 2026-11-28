@@ -55,19 +55,6 @@ interface Meta {
   mailConsentSeen: boolean;
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** The oldest and the newest time of a chunk of the log. */
-function timesOf(chunk: readonly LogEntry[]): { oldest: number; newest: number } {
-  let oldest = Infinity;
-  let newest = -Infinity;
-  for (const entry of chunk) {
-    oldest = Math.min(oldest, entry.time);
-    newest = Math.max(newest, entry.time);
-  }
-  return { oldest, newest };
-}
-
 /** Entries that only a scan of the sent mail writes. */
 function holdsScanEntries(entries: EntryMap): boolean {
   return [...entries.values()].some((entry) => entry.source === "scan");
@@ -100,8 +87,6 @@ export class AppState {
   private readonly processed: Record<ProcessedKind, ProcessedSet>;
   private logMeta: LogMeta;
   private lastLogChunk: LogEntry[];
-  /** The times of the oldest and the newest decision of each stored log chunk, so that old ones go without reading the log. */
-  private readonly logTimes: Map<number, { oldest: number; newest: number }>;
   private entriesSave: Promise<void> | null = null;
 
   private constructor(
@@ -116,7 +101,6 @@ export class AppState {
       processedSent: ProcessedSet;
       logMeta: LogMeta;
       lastLogChunk: LogEntry[];
-      logTimes: Map<number, { oldest: number; newest: number }>;
     },
   ) {
     this.settings = parts.settings;
@@ -129,7 +113,6 @@ export class AppState {
     this.processed = { in: parts.processedIn, sent: parts.processedSent };
     this.logMeta = parts.logMeta;
     this.lastLogChunk = parts.lastLogChunk;
-    this.logTimes = parts.logTimes;
     this.refreshDerived();
   }
 
@@ -200,14 +183,10 @@ export class AppState {
     // Every chunk the pages read is checked, not only the newest one that is appended to.
     const logMeta = raw[KEY_LOG_META] === undefined ? EMPTY_LOG_META : validateLogMeta(raw[KEY_LOG_META]);
     let lastLogChunk: LogEntry[] = [];
-    const logTimes = new Map<number, { oldest: number; newest: number }>();
     for (let index = logMeta.first; index <= logMeta.last; index += 1) {
       const key = logChunkKey(index);
       if (raw[key] !== undefined) {
         const chunk = asArray(raw[key], key, validateLogEntry);
-        if (chunk.length > 0) {
-          logTimes.set(index, timesOf(chunk));
-        }
         if (index === logMeta.last) {
           lastLogChunk = chunk;
         }
@@ -226,7 +205,6 @@ export class AppState {
       processedSent: new ProcessedSet(buckets.sent),
       logMeta,
       lastLogChunk,
-      logTimes,
     });
   }
 
@@ -366,10 +344,6 @@ export class AppState {
     const write = appendLog(this.logMeta, this.lastLogChunk, entry);
     this.logMeta = write.meta;
     this.lastLogChunk = write.chunk;
-    this.logTimes.set(write.chunkIndex, timesOf(write.chunk));
-    for (const index of write.removeChunks) {
-      this.logTimes.delete(index);
-    }
     const writes: Record<string, unknown> = { [logChunkKey(write.chunkIndex)]: write.chunk, [KEY_LOG_META]: write.meta };
     if (processed !== undefined) {
       this.recordProcessed(writes, processed.kind, processed.id, processed.now, processed.messageDate);
@@ -388,72 +362,7 @@ export class AppState {
     // Chunk numbers keep growing, so a page that still shows old chunks never mixes them with new ones.
     this.logMeta = { first: this.logMeta.last + 1, last: this.logMeta.last + 1 };
     this.lastLogChunk = [];
-    this.logTimes.clear();
     await this.store.remove(keys);
     await this.store.set({ [KEY_LOG_META]: this.logMeta });
-  }
-
-  /**
-   * Drops the decisions that are older than the user keeps them (Settings.logRetention). Whole chunks go by the
-   * times kept in memory; only the one chunk that holds both older and newer decisions is read and written again.
-   * The cap of 5000 entries stays as it is.
-   */
-  async pruneLog(now: number): Promise<void> {
-    const days = this.settings.logRetention;
-    if (days === null) {
-      return;
-    }
-    const cutoff = now - days * DAY_MS;
-    const removed: number[] = [];
-    const writes: Record<string, unknown> = {};
-    let first = this.logMeta.first;
-    for (let index = this.logMeta.first; index <= this.logMeta.last; index += 1) {
-      const times = this.logTimes.get(index);
-      if (times !== undefined && times.oldest >= cutoff) {
-        break;
-      }
-      if (times === undefined || times.newest < cutoff) {
-        if (index === this.logMeta.last) {
-          // Every decision is older: the log is empty, and chunk numbers keep growing, as after Clear.
-          if (times !== undefined) {
-            removed.push(index);
-          }
-          first = index + 1;
-          break;
-        }
-        removed.push(index);
-        first = index + 1;
-        continue;
-      }
-      // Older and newer decisions in one chunk: the newer ones stay.
-      const key = logChunkKey(index);
-      const stored = index === this.logMeta.last ? this.lastLogChunk : ((await this.store.get([key]))[key] as LogEntry[] | undefined) ?? [];
-      const kept = stored.filter((entry) => entry.time >= cutoff);
-      writes[key] = kept;
-      this.logTimes.set(index, timesOf(kept));
-      if (index === this.logMeta.last) {
-        this.lastLogChunk = kept;
-      }
-      break;
-    }
-    if (removed.length === 0 && Object.keys(writes).length === 0) {
-      return;
-    }
-    for (const index of removed) {
-      this.logTimes.delete(index);
-    }
-    // A decision logged while a chunk was read can have dropped chunks at the old end for the cap.
-    first = Math.max(first, this.logMeta.first);
-    if (first > this.logMeta.last) {
-      this.logMeta = { first: this.logMeta.last + 1, last: this.logMeta.last + 1 };
-      this.lastLogChunk = [];
-    } else {
-      this.logMeta = { first, last: this.logMeta.last };
-    }
-    // The meta first, so that a page never reads a chunk that is about to go.
-    await this.store.set({ ...writes, [KEY_LOG_META]: this.logMeta });
-    if (removed.length > 0) {
-      await this.store.remove(removed.map(logChunkKey));
-    }
   }
 }
