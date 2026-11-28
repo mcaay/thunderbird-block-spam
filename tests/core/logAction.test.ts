@@ -326,7 +326,7 @@ describe("undo of a log action", () => {
     const outcome = await h.engine.runLogAction(logged(msg, {}), "trust");
     expect(h.mail.ids(INBOX1)).toEqual([msg.id]);
 
-    expect(await h.engine.undoLogAction(outcome.undo)).toEqual({ move: "moved", failure: "" });
+    expect(await h.engine.undoLogAction(outcome.undo)).toEqual({ move: "moved", failure: "", kept: [] });
     expect([...h.state.entries.values()]).toEqual(before);
     expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
     expect(h.mail.ids(INBOX1)).toEqual([]);
@@ -378,7 +378,7 @@ describe("undo of a log action", () => {
     const outcome = await h.engine.runLogAction(logged(msg, {}), "trust");
     const filed = h.mail.addFolder({ accountId: "account1", path: "/Projects" });
     await h.mail.move([msg.id], filed);
-    expect(await h.engine.undoLogAction(outcome.undo)).toEqual({ move: "not-found", failure: "" });
+    expect(await h.engine.undoLogAction(outcome.undo)).toEqual({ move: "not-found", failure: "", kept: [] });
     expect(h.state.entries.size).toBe(0);
   });
 });
@@ -397,6 +397,7 @@ describe("the sender a command would act on", () => {
       deciding: null,
       accountId: "account1",
       messageId: company.headerMessageId,
+      copy: expect.stringMatching(/^account1 =[0-9a-f]{24}$/),
       unchanged: [],
       effects: {
         "block-address": { target: { kind: "address", value: "mike@mail.outreach.example" }, change: "added", lifted: [], moves: true, kept: null },
@@ -426,6 +427,7 @@ describe("the sender a command would act on", () => {
       deciding: null,
       accountId: "account1",
       messageId: unknown.headerMessageId,
+      copy: expect.stringMatching(/^account1 =[0-9a-f]{24}$/),
       unchanged: [],
       effects: {},
     });

@@ -239,7 +239,9 @@ describe("decision for one message", () => {
       h.state.settings.noVerdictAction = "junk";
       const msg = h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
       await h.engine.tick();
-      expect(h.mail.bodyReads + h.mail.headerReads).toBe(0);
+      // The tick reads the headers once to tell when the message arrived; the decision reads nothing more.
+      expect(h.mail.bodyReads).toBe(0);
+      expect(h.mail.headerReads).toBe(1);
       expect(h.ai.calls).toHaveLength(0);
       expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
       expect(h.log()).toMatchObject([{ outcome: "no-verdict", action: "junk", reason: "ai-failed", detail: "" }]);

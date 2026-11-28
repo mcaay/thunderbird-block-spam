@@ -18,7 +18,7 @@ import type {
 import type { ExportResult, ImportMode, ImportReport } from "../core/exportImport";
 import type { LogAction } from "../core/logAction";
 import type { MovingAction, NoVerdictOutcome, ServicesOutcome, WishOutcome } from "../core/protectionWish";
-import type { Entry, EntryKind, ListName, LogEntry } from "../core/types";
+import type { Entry, EntryKind, FolderRef, ListName, LogEntry } from "../core/types";
 
 /** Where a block or trust command came from. */
 export type CommandSource = "popup" | "shortcut" | "menu";
@@ -82,7 +82,7 @@ export interface Requests {
   restoreEntries: { request: { entries: Entry[] }; result: { restored: number } };
   /** Undoes the decision of one log entry: trusts or blocks its sender and moves its message. */
   logAction: { request: { entry: LogEntry; action: LogAction }; result: LogActionOutcome };
-  undoLogAction: { request: { undo: LogActionUndo }; result: { move: MoveResult; failure: string } };
+  undoLogAction: { request: { undo: LogActionUndo }; result: { move: MoveResult; failure: string; kept: string[] } };
   startScan: { request: { from: number | null; to: number | null }; result: null };
   cancelScan: { request: Record<string, never>; result: null };
   createScreeningFolder: { request: { accountId: string }; result: { path: string } };
@@ -131,8 +131,14 @@ export interface Requests {
   undoCommand: { request: { id: string }; result: { lines: string[]; failed: boolean } };
   /** Forgets that command without taking it back. */
   dismissCommand: { request: { id: string }; result: null };
-  /** Opens the message of a log entry in a tab. Not found when it was deleted, or moved out of the account. */
-  showMessage: { request: { accountId: string; messageId: string }; result: { found: boolean } };
+  /**
+   * Opens the message of a log entry in a tab: the copy with the entry's identity. Not found when it was deleted, or
+   * moved out of the account; ambiguous when an entry without that identity matches copies that differ.
+   */
+  showMessage: {
+    request: { accountId: string; messageId: string; copy?: string; folder?: FolderRef };
+    result: { found: boolean; ambiguous?: boolean };
+  };
   /** While stored data is not valid: sets one stored setting back to its default. Only settings named in the status. */
   repairSetting: { request: { name: string }; result: null };
   scoreSelected: { request: { tabId: number }; result: TestScoreSummary & { selected: number } };

@@ -992,6 +992,21 @@
   "logHint": {
     "message": "Ostatnie 5000 decyzji i ocen testowych Block Spam, bez treści wiadomości."
   },
+  "undoKept": {
+    "message": "Zmienione w międzyczasie, więc zostawione bez zmian: $1."
+  },
+  "commandUndoneSome": {
+    "message": "Cofnięto wpisy: $1."
+  },
+  "commandUndoAmbiguous": {
+    "message": "Znaleziono więcej niż raz, więc nie przeniesiono z powrotem: $1"
+  },
+  "logMoveAmbiguous": {
+    "message": "Pasuje więcej niż jedna wiadomość, więc niczego nie przeniesiono."
+  },
+  "logMessageAmbiguous": {
+    "message": "Pasuje więcej niż jedna wiadomość, więc żadnej nie otwarto."
+  },
   "logUndoHint": {
     "message": "Aby cofnąć decyzję, użyj przycisku w jej wierszu."
   },

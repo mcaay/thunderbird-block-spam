@@ -3,26 +3,44 @@
 
 import { normalizeAddress } from "./address";
 import { AccessPointError } from "./chain";
-import { applyCommand, commandEffect, COMMANDS, commandTarget } from "./commands";
-import type { CommandMessage, CommandName, CommandPlan } from "./commands";
-import { decideMessage, errorText, MessageReader, REASONS, scorePayload } from "./decision";
+import { applyCommand, commandEffect, COMMANDS, commandTarget, undoneEntries } from "./commands";
+import type { CommandMessage, CommandName, CommandPlan, UndoneEntry } from "./commands";
+import { decideMessage, errorText, isDeferred, MessageReader, REASONS, scorePayload } from "./decision";
 import type { DecisionDeps } from "./decision";
 import { accountProtected, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders } from "./folders";
 import { learnRecipients, syncIdentities } from "./learning";
-import { entryKey, matchSender } from "./lists";
+import { entryKey, keyOf, matchSender } from "./lists";
+import type { EntryMap } from "./lists";
 import { applyLogAction, expectsMove } from "./logAction";
 import type { LogAction, LogChange } from "./logAction";
 import { moveMessages } from "./move";
 import { SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort } from "./ports";
 import { folderKey, sameFolder } from "./ports";
-import { processedId } from "./processed";
+import { legacyProcessedId, PROCESSED_KEEP_DAYS, processedId } from "./processed";
 import { isSpam } from "./score";
-import type { AppState } from "./state";
-import type { AccessPoint, Entry, FolderRef, ListName, LogEntry, MessageInfo, Scope, Target } from "./types";
+import type { AppState, ProcessedKind } from "./state";
+import type { AccessPoint, Entry, FolderRef, ListName, LogEntry, MessageInfo, Scope, Sender, Target } from "./types";
 
 /** Queries reach back this far before the previous tick, to catch late arrivals. */
 export const WINDOW_MS = 48 * 60 * 60 * 1000;
+/**
+ * The tick looks at mail dated at most this far ahead of the local clock: a sender's clock that runs fast. Mail dated
+ * further ahead is handled when it arrives, and does not come back with every tick.
+ */
+export const FUTURE_MS = 24 * 60 * 60 * 1000;
+/**
+ * Mail dated far ahead of its arrival that arrived longer ago than this is never handled by the tick when its date
+ * comes: its record in the processed set, kept for 30 days from when it was handled, may be gone already.
+ */
+export const RECENT_MS = (PROCESSED_KEEP_DAYS - 2) * 24 * 60 * 60 * 1000;
+/**
+ * At startup and with the first tick of every day, the tick also looks at this many of the newest messages of each
+ * monitored folder, in the folder's own order, which is the order of arrival: mail dated far in the past or in the
+ * future that arrived without a new mail event is found there, whatever date its sender wrote.
+ */
+export const NEWEST_COUNT = 100;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const MOVE_BATCH = 100;
 const RECIPIENT_CACHE_LIMIT = 5000;
 
@@ -84,6 +102,11 @@ export interface CommandMove {
   accountId: string;
   /** Message-ID header. The message is found again by it, since its number changes when it is moved. */
   messageId: string;
+  /**
+   * The exact copy that was moved: a hash of its Message-ID, author, date and size (see processedId). Undo moves back
+   * only a copy that has it, because the sender writes the Message-ID. Missing in commands stored before it was kept.
+   */
+  copy?: string;
   from: FolderRef;
   to: FolderRef;
   /** The read state the message had before the command changed it. Missing when the command left it as it was. */
@@ -96,6 +119,11 @@ export interface CommandUndo {
   remove: string[];
   /** Entries to put back exactly as they were. */
   restore: Entry[];
+  /**
+   * The entries the command left at those keys; a key it emptied has none. Undo changes a key only while it still
+   * holds what the command wrote there. Missing in commands stored before it was kept.
+   */
+  written?: Entry[];
   moves: CommandMove[];
 }
 
@@ -111,9 +139,15 @@ export interface CommandUndoOutcome {
   moved: number;
   /** Messages that were no longer where the command had put them. */
   notFound: number;
+  /** Messages of which more than one copy matches there: none of them was moved. */
+  ambiguous: number;
   failures: string[];
   /** Where each message that was moved back is again: the Spam folder, the Inbox, or another folder. */
   back: { place: "junk" | "inbox" | "folder"; folder: FolderRef }[];
+  /** What is true again on the lists: the entries that were taken back, see undoneEntries. */
+  entries: UndoneEntry[];
+  /** The values of entries that were changed since the command: the newer decision, left as it is. */
+  kept: string[];
 }
 
 export interface TestScoreSummary {
@@ -135,9 +169,13 @@ export interface SenderInfo {
   domainTarget: Target | null;
   /** The list entry that decides this sender now. Null when the sender is on neither list. */
   deciding: Entry | null;
-  /** The account and the Message-ID of the message, for finding its decision in the log. The Message-ID may be empty. */
+  /**
+   * The account, the Message-ID and the identity of the exact copy (see processedId), for finding its decision in
+   * the log: a log entry that has an identity is the decision only when it is this one. The Message-ID may be empty.
+   */
   accountId: string;
   messageId: string;
+  copy: string;
   /**
    * Commands that would change nothing: the sender is already decided that way, and
    * the message is where the command would put it.
@@ -163,18 +201,23 @@ export interface CommandPreview {
  * What became of the message of a log action.
  * - none: the action moves nothing (the decision had moved nothing either).
  * - not-found: the message is no longer where the decision left it.
+ * - ambiguous: more than one copy there matches, so none was moved.
  * - no-folder: the account has no Junk folder, or no Inbox.
  */
-export type MoveResult = "none" | "moved" | "not-found" | "no-folder" | "failed";
+export type MoveResult = "none" | "moved" | "not-found" | "ambiguous" | "no-folder" | "failed";
 
 /** Everything needed to take a log action back. */
 export interface LogActionUndo {
   accountId: string;
   messageId: string;
+  /** The exact copy the action moved, see CommandMove.copy. Missing when it moved nothing, and in older records. */
+  copy?: string;
   /** Keys of entries to remove. */
   remove: string[];
   /** Entries to put back exactly as they were. */
   restore: Entry[];
+  /** The entries the action left at those keys, see CommandUndo.written. */
+  written?: Entry[];
   /**
    * Where the message came from and where the action put it, and the read state it had when the
    * action changed that. Null when it was not moved.
@@ -218,13 +261,53 @@ function wholeSecond(time: number): number {
   return Math.floor(time / 1000) * 1000;
 }
 
+function sameEntry(a: Entry | undefined, b: Entry | undefined): boolean {
+  if (a === undefined || b === undefined) {
+    return a === b;
+  }
+  return a.list === b.list && a.kind === b.kind && a.value === b.value && a.scope === b.scope && a.source === b.source && a.addedAt === b.addedAt;
+}
+
+/** What a change left at the keys it touched, for Undo to compare with: the entries there now. A key it emptied has none. */
+function writtenAt(entries: EntryMap, undo: { remove: readonly string[]; restore: readonly Entry[] }): Entry[] {
+  const keys = [...undo.remove, ...undo.restore.map(keyOf)];
+  return keys.flatMap((key) => {
+    const entry = entries.get(key);
+    return entry === undefined ? [] : [{ ...entry }];
+  });
+}
+
+/** The fields of a log entry that identify the exact copy it is about. */
+function copyOf(message: MessageInfo, id: string): Pick<LogEntry, "copy" | "folder"> {
+  return message.folder === null ? { copy: id } : { copy: id, folder: { ...message.folder } };
+}
+
 export class Engine {
   private sweeping = false;
   private sweepAgain = false;
+  /** Releases already logged while observing, so that a sweep does not log them again. In memory only. */
+  private readonly observedReleases = new Set<string>();
+  /** A sweep found releases while observing: the first tick after observation ends sweeps again. In memory only. */
+  private releasesWait = false;
   /** Parsed recipient header values, to spare one parser call per repeated recipient. */
   private readonly parsedRecipients = new Map<string, string[]>();
+  /** The headers the tick read to tell when a message arrived, so that its decision does not read them again. */
+  private readHeaders: { id: number; headers: Promise<Record<string, string[]>> } | null = null;
+  /** The mail layer for decisions: the headers of the message just read come from readHeaders. */
+  private readonly decisionMail: MailPort;
 
-  constructor(private readonly deps: EngineDeps) {}
+  constructor(private readonly deps: EngineDeps) {
+    const mail = deps.mail;
+    this.decisionMail = new Proxy(mail, {
+      get: (target, property) => {
+        if (property === "headers") {
+          return (id: number) => (this.readHeaders !== null && this.readHeaders.id === id ? this.readHeaders.headers : target.headers(id));
+        }
+        const value: unknown = Reflect.get(target, property, target);
+        return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+  }
 
   private warn(message: string, error?: unknown): void {
     this.deps.warn?.(message, error);
@@ -263,7 +346,7 @@ export class Engine {
   private decisionDeps(context: Context): DecisionDeps {
     return {
       state: this.deps.state,
-      mail: this.deps.mail,
+      mail: this.decisionMail,
       ai: this.deps.ai,
       now: this.deps.now,
       accountName: context.accountName,
@@ -282,7 +365,7 @@ export class Engine {
   async tick(options: { sweep?: boolean } = {}): Promise<void> {
     const { state, now } = this.deps;
     const started = now();
-    if (options.sweep === true) {
+    if (options.sweep === true || (this.releasesWait && !state.settings.observation)) {
       state.whiteAdded = true;
     }
     const context = await this.context();
@@ -293,7 +376,10 @@ export class Engine {
     }
     await this.watchSentFolders(context);
     if (state.settings.protection) {
-      await this.handleMonitoredFolders(context, started);
+      // Once a day, and at startup: reading the newest messages costs a read of each whole folder, which on a large
+      // Inbox is too much to do every hour.
+      const newest = options.sweep === true || state.lastTick === null || Math.floor(started / DAY_MS) !== Math.floor(state.lastTick / DAY_MS);
+      await this.handleMonitoredFolders(context, started, newest);
     }
     if (state.whiteAdded) {
       await this.sweepScreening(context);
@@ -310,15 +396,19 @@ export class Engine {
     for (const folder of resolveSentFolders(context.sentDefaults, state.settings)) {
       try {
         for await (const page of mail.messagesSince(folder, since)) {
-          const fresh: { id: string; date: number }[] = [];
+          const fresh: string[] = [];
           let changed = 0;
           for (const message of page) {
-            const id = await processedId(message);
-            if (state.isProcessed("sent", id)) {
+            const seen = await this.seen("sent", message);
+            if (seen.done) {
               continue;
             }
-            changed += await this.learnMessage(message, context.own, "sent");
-            fresh.push({ id, date: message.date });
+            const learned = await this.learnMessage(message, context.own, "sent");
+            changed += learned.changed;
+            // A message whose recipients the parser could not read is tried again with the next tick.
+            if (learned.unreadable === null) {
+              fresh.push(seen.id);
+            }
           }
           if (changed > 0) {
             state.whiteAdded = true;
@@ -332,10 +422,31 @@ export class Engine {
     }
   }
 
-  /** Learns the To, Cc and Bcc recipients of one sent message. Returns the number of changed entries. */
-  private async learnMessage(message: MessageInfo, own: ReadonlySet<string>, source: "sent" | "scan"): Promise<number> {
+  /**
+   * Whether a message was handled already, by its identity or by the one versions before the size was part of it
+   * recorded: such records stay valid until they expire, so that an update never handles a message twice.
+   */
+  private async seen(kind: ProcessedKind, message: MessageInfo): Promise<{ id: string; done: boolean }> {
+    const { state } = this.deps;
+    const id = await processedId(message);
+    if (state.isProcessed(kind, id)) {
+      return { id, done: true };
+    }
+    return { id, done: state.holdsLegacyProcessed(kind) && state.isProcessed(kind, await legacyProcessedId(message)) };
+  }
+
+  /**
+   * Learns the To, Cc and Bcc recipients of one sent message. Returns the number of changed entries, and the first
+   * failure of the address parser (an exception, not a value that holds no address), or null.
+   */
+  private async learnMessage(
+    message: MessageInfo,
+    own: ReadonlySet<string>,
+    source: "sent" | "scan",
+  ): Promise<{ changed: number; unreadable: { error: unknown } | null }> {
     const { state, mail, now } = this.deps;
     const addresses: string[] = [];
+    let unreadable: { error: unknown } | null = null;
     for (const raw of [...message.recipients, ...message.ccList, ...message.bccList]) {
       if (raw.trim() === "") {
         continue;
@@ -353,9 +464,10 @@ export class Engine {
         addresses.push(...parsed);
       } catch (error) {
         this.warn("A recipient could not be parsed", error);
+        unreadable ??= { error };
       }
     }
-    return learnRecipients(
+    const { changed } = learnRecipients(
       {
         entries: state.entries,
         publicDomains: state.publicDomains,
@@ -366,7 +478,8 @@ export class Engine {
         now: now(),
       },
       addresses,
-    ).changed;
+    );
+    return { changed, unreadable };
   }
 
   /** Live send: teaches the recipients immediately. */
@@ -387,36 +500,98 @@ export class Engine {
       size: 0,
       read: true,
     };
-    if ((await this.learnMessage(message, context.own, "sent")) > 0) {
+    if ((await this.learnMessage(message, context.own, "sent")).changed > 0) {
       state.whiteAdded = true;
       await state.saveEntries();
       await this.sweepScreening(context);
     }
   }
 
-  /** Handles monitored folders: every message dated from the window start on that was not processed yet. */
-  private async handleMonitoredFolders(context: Context, started: number): Promise<void> {
+  /**
+   * Handles monitored folders: every message dated from the window start on that was not processed yet and, with
+   * newest, the newest messages of each folder that were not, whatever their date.
+   */
+  private async handleMonitoredFolders(context: Context, started: number, newest: boolean): Promise<void> {
     const { state, mail } = this.deps;
     const sinceAll = Math.max(wholeSecond(state.settings.protectionOnAt ?? started), (state.lastTick ?? started) - WINDOW_MS);
     for (const folder of resolveProtectedFolders(context.inboxes, state.settings)) {
       // An account that was switched on again by hand: mail that arrived in it before that moment is never touched.
-      const since = Math.max(sinceAll, wholeSecond(accountProtectedSince(state.settings, folder.accountId)));
+      const protectedSince = Math.max(wholeSecond(state.settings.protectionOnAt ?? started), wholeSecond(accountProtectedSince(state.settings, folder.accountId)));
+      const since = Math.max(sinceAll, protectedSince);
       try {
-        pages: for await (const page of mail.messagesSince(folder, since)) {
-          for (const message of page) {
-            if (!state.settings.protection) {
-              return;
-            }
-            if (!accountProtected(state.settings, folder.accountId)) {
-              // Switched off while its mail was being handled: the rest of the account is left alone.
-              break pages;
-            }
-            await this.handleIncoming(context, message);
+        let reading = true;
+        for await (const page of mail.messagesSince(folder, since, started + FUTURE_MS)) {
+          reading = await this.handlePage(context, folder, page, protectedSince, started, false, since);
+          if (!reading) {
+            break;
           }
+        }
+        if (newest && reading) {
+          const last: MessageInfo[] = [];
+          for await (const page of mail.allMessages(folder)) {
+            last.push(...page);
+            last.splice(0, Math.max(0, last.length - NEWEST_COUNT));
+          }
+          await this.handlePage(context, folder, last, protectedSince, started, true, since);
         }
       } catch (error) {
         this.warn(`Folder ${folder.path} could not be read`, error);
       }
+      if (!state.settings.protection) {
+        return;
+      }
+    }
+  }
+
+  /**
+   * Handles the messages of one page of a monitored folder that were not processed yet. The Date is the sender's:
+   * when the newest Received header says that a message arrived before protection was switched on, or that it was
+   * dated far ahead of its arrival and arrived so long ago that its record may have expired, it is left alone and
+   * recorded, so that it is not read again. Found among the newest messages, a message counts only when the server
+   * says when it arrived, and only when that was in the last 28 days; the others are recorded too. False when the
+   * folder is not to be read on.
+   */
+  private async handlePage(
+    context: Context,
+    folder: FolderRef,
+    page: readonly MessageInfo[],
+    protectedSince: number,
+    started: number,
+    byArrival: boolean,
+    windowSince: number,
+  ): Promise<boolean> {
+    const { state, now } = this.deps;
+    const old: string[] = [];
+    try {
+      for (const message of page) {
+        // Switched off while its mail was being handled: the rest is left alone.
+        if (!state.settings.protection || !accountProtected(state.settings, folder.accountId)) {
+          return false;
+        }
+        const seen = await this.seen("in", message);
+        if (seen.done) {
+          continue;
+        }
+        const arrival = await this.arrival(message);
+        if (byArrival && arrival === 0) {
+          // Nothing tells when it arrived: the date window decides about it. Only a message the window will never
+          // see is recorded, so that it is not read again; one inside the window may have been left for the next
+          // check (a decision that was not made) and must stay open.
+          if (message.date < windowSince || message.date > started + FUTURE_MS) {
+            old.push(seen.id);
+          }
+          continue;
+        }
+        const longAgo = arrival < started - RECENT_MS && (byArrival || message.date > arrival + FUTURE_MS);
+        if (arrival !== 0 && (arrival < protectedSince || longAgo)) {
+          old.push(seen.id);
+          continue;
+        }
+        await this.handleIncoming(context, message);
+      }
+      return true;
+    } finally {
+      await state.markProcessedMany("in", old, now());
     }
   }
 
@@ -455,18 +630,26 @@ export class Engine {
    * receiving server and tells when the message really arrived.
    */
   private async arrivedSince(message: MessageInfo, time: number): Promise<boolean> {
+    const arrival = await this.arrival(message);
+    return arrival !== 0 && arrival >= time;
+  }
+
+  /** When a message arrived, by its newest Received header. 0 when that cannot be told. The headers are kept for its decision. */
+  private async arrival(message: MessageInfo): Promise<number> {
+    const headers = this.deps.mail.headers(message.id);
+    this.readHeaders = { id: message.id, headers };
     try {
-      const received = (await this.deps.mail.headers(message.id))["received"]?.[0];
-      return received !== undefined && receivedTime(received) >= time;
+      const received = (await headers)["received"]?.[0];
+      return received === undefined ? 0 : receivedTime(received);
     } catch {
-      return false;
+      return 0;
     }
   }
 
   private async handleIncoming(context: Context, message: MessageInfo): Promise<void> {
     const { state, now } = this.deps;
-    const id = await processedId(message);
-    if (state.isProcessed("in", id)) {
+    const { id, done } = await this.seen("in", message);
+    if (done) {
       return;
     }
     let entry: LogEntry;
@@ -492,8 +675,17 @@ export class Engine {
         messageId: message.headerMessageId,
       };
     }
+    this.readHeaders = null;
+    if (isDeferred(entry)) {
+      // The decision was not made (something changed meanwhile): the message is neither logged nor recorded as
+      // processed, so that the next check decides it by the state then. Checked before the copy is added, since a
+      // new object is no longer the deferred one.
+      return;
+    }
+    // The exact copy, so that the log's actions and "Show message" act on this message and on no other.
+    entry = { ...entry, ...copyOf(message, id) };
     // One write: the decision is logged and the message recorded as processed together.
-    await state.log(entry, { kind: "in", id, now: now(), messageDate: message.date });
+    await state.log(entry, { kind: "in", ids: [id], now: now() });
   }
 
   /** Runs the screening sweep when a white list entry was added since the last one. */
@@ -516,6 +708,7 @@ export class Engine {
     try {
       do {
         this.sweepAgain = false;
+        this.releasesWait = false;
         this.deps.state.whiteAdded = false;
         await this.sweepOnce(context);
       } while (this.sweepAgain);
@@ -531,7 +724,7 @@ export class Engine {
       if (inbox === null || sameFolder(inbox, folder)) {
         continue;
       }
-      const release: { message: MessageInfo; entry: LogEntry }[] = [];
+      const release: { message: MessageInfo; sender: Sender; entry: LogEntry }[] = [];
       try {
         for await (const page of mail.allMessages(folder)) {
           for (const message of page) {
@@ -548,6 +741,7 @@ export class Engine {
             }
             release.push({
               message,
+              sender: effective.sender,
               entry: {
                 time: now(),
                 accountId: message.accountId,
@@ -564,6 +758,7 @@ export class Engine {
                 observed: false,
                 test: false,
                 messageId: message.headerMessageId,
+                ...copyOf(message, await processedId(message)),
               },
             });
           }
@@ -572,7 +767,25 @@ export class Engine {
         this.warn(`Screening folder ${folder.path} could not be read`, error);
       }
       for (let start = 0; start < release.length; start += MOVE_BATCH) {
-        const batch = release.slice(start, start + MOVE_BATCH);
+        // Checked again right before the move: a block made in the meantime wins.
+        const batch = release
+          .slice(start, start + MOVE_BATCH)
+          .filter((item) => matchSender(state.entries, item.sender, item.message.accountId)?.list === "white");
+        if (state.settings.observation) {
+          // Observation moves nothing: the sweep logs the releases it would make, each once.
+          this.releasesWait ||= batch.length > 0;
+          for (const item of batch) {
+            const copy = item.entry.copy ?? "";
+            if (!this.observedReleases.has(copy)) {
+              this.observedReleases.add(copy);
+              await state.log({ ...item.entry, observed: true });
+            }
+          }
+          continue;
+        }
+        if (batch.length === 0) {
+          continue;
+        }
         let failure = "";
         try {
           await mail.move(
@@ -637,13 +850,21 @@ export class Engine {
           options.from === null && options.to === null
             ? mail.allMessages(folder)
             : mail.messagesSince(folder, options.from ?? 0, options.to ?? undefined);
+        // The first message of this folder whose recipients the address parser could not read: the scan is not
+        // complete then, so that it can be run again.
+        let unreadable = false;
         for await (const page of pages) {
           let changed = 0;
           for (const message of page) {
             if (isCancelled()) {
               break;
             }
-            changed += await this.learnMessage(message, context.own, "scan");
+            const learned = await this.learnMessage(message, context.own, "scan");
+            changed += learned.changed;
+            if (learned.unreadable !== null && !unreadable) {
+              unreadable = true;
+              progress.errors.push(`${folder.path}: ${errorText(learned.unreadable.error)}`);
+            }
             progress.scanned += 1;
           }
           if (changed > 0) {
@@ -694,7 +915,7 @@ export class Engine {
       await state.saveEntries();
     }
 
-    const outcome: CommandOutcome = { plan, moved: 0, failures: [], undo: { ...plan.undo, moves: [] } };
+    const outcome: CommandOutcome = { plan, moved: 0, failures: [], undo: { ...plan.undo, written: writtenAt(state.entries, plan.undo), moves: [] } };
     // Mail moved to Junk is marked read, when the user wants that.
     const read = plan.list === "black" && state.settings.markJunkRead ? true : null;
     const byAccount = new Map<string, MessageInfo[]>();
@@ -715,15 +936,17 @@ export class Engine {
       const moving = group.filter((message) => !sameFolder(message.folder, target));
       for (let start = 0; start < moving.length; start += MOVE_BATCH) {
         const batch = moving.slice(start, start + MOVE_BATCH);
-        // Noted before the move: where each message is now.
-        const origins = batch.map((message) => ({ id: message.id, messageId: message.headerMessageId, from: message.folder }));
+        // Noted before the move: which copy each message is, and where it is now.
+        const origins = await Promise.all(
+          batch.map(async (message) => ({ id: message.id, messageId: message.headerMessageId, copy: await processedId(message), from: message.folder })),
+        );
         try {
           const changed = await moveMessages(mail, batch, target, read);
           outcome.moved += batch.length;
           for (const origin of origins) {
             if (origin.from !== null) {
               const readBefore = read !== null && changed.has(origin.id) ? { readBefore: !read } : {};
-              outcome.undo.moves.push({ accountId, messageId: origin.messageId, from: { ...origin.from }, to: target, ...readBefore });
+              outcome.undo.moves.push({ accountId, messageId: origin.messageId, copy: origin.copy, from: { ...origin.from }, to: target, ...readBefore });
             }
           }
         } catch (error) {
@@ -739,29 +962,101 @@ export class Engine {
   }
 
   /**
-   * Takes a command back: the entries exactly as they were, and every message it moved
-   * to where it came from. A message the user has moved on since is left alone.
+   * Takes back what a command or a log action changed on the lists, key by key, and only where the key still holds
+   * what the change wrote there: an entry changed since (by hand, by learning, by another command) is the newer
+   * decision and is left as it is. A key that is as it was before already needs nothing. Applied in memory; the
+   * caller stores the entries.
+   */
+  private takeBack(undo: { remove: readonly string[]; restore: readonly Entry[]; written?: readonly Entry[] }): {
+    entries: UndoneEntry[];
+    kept: string[];
+    changed: boolean;
+  } {
+    const { state } = this.deps;
+    const written = undo.written === undefined ? null : new Map(undo.written.map((entry) => [keyOf(entry), entry]));
+    // Stored before what was written was kept: a change made by hand writes manual entries, so only those count.
+    const holdsWritten = (key: string, current: Entry | undefined): boolean =>
+      written === null ? current === undefined || current.source === "manual" : sameEntry(current, written.get(key));
+    const remove: string[] = [];
+    const restore: Entry[] = [];
+    const kept: string[] = [];
+    for (const key of undo.remove) {
+      const current = state.entries.get(key);
+      if (current === undefined) {
+        continue;
+      }
+      if (holdsWritten(key, current)) {
+        remove.push(key);
+      } else {
+        kept.push(current.value);
+      }
+    }
+    for (const entry of undo.restore) {
+      const current = state.entries.get(keyOf(entry));
+      if (sameEntry(current, entry)) {
+        continue;
+      }
+      if (holdsWritten(keyOf(entry), current)) {
+        restore.push(entry);
+      } else {
+        kept.push(entry.value);
+      }
+    }
+    // Read before the lists change: which entries come back, and which go.
+    const entries = undoneEntries({ remove, restore }, state.entries);
+    for (const key of remove) {
+      state.removeEntry(key);
+    }
+    for (const entry of restore) {
+      state.restoreEntry(entry);
+    }
+    return { entries, kept, changed: remove.length > 0 || restore.length > 0 };
+  }
+
+  /**
+   * takeBack, stored. When the entries cannot be stored, the lists in memory are put back as they were and the error
+   * is passed on: nothing was taken back, and Undo can be pressed again.
+   */
+  private async takeBackStored(undo: { remove: readonly string[]; restore: readonly Entry[]; written?: readonly Entry[] }): Promise<ReturnType<Engine["takeBack"]>> {
+    const { state } = this.deps;
+    const before = new Map([...undo.remove, ...undo.restore.map(keyOf)].map((key) => [key, state.entries.get(key)]));
+    const lists = this.takeBack(undo);
+    if (lists.changed) {
+      try {
+        await state.saveEntries();
+      } catch (error) {
+        for (const [key, entry] of before) {
+          if (entry === undefined) {
+            state.entries.delete(key);
+          } else {
+            state.entries.set(key, entry);
+          }
+        }
+        throw error;
+      }
+    }
+    return lists;
+  }
+
+  /**
+   * Takes a command back: the entries as they were, where nothing changed them since, and every message it moved to
+   * where it came from. A message the user has moved on since is left alone, and so is one of which more than one
+   * copy matches.
    */
   async undoCommand(undo: CommandUndo): Promise<CommandUndoOutcome> {
     const { state } = this.deps;
     const context = await this.context();
-    for (const key of undo.remove) {
-      state.removeEntry(key);
-    }
-    for (const entry of undo.restore) {
-      state.restoreEntry(entry);
-    }
-    if (undo.remove.length > 0 || undo.restore.length > 0) {
-      await state.saveEntries();
-    }
-    const outcome: CommandUndoOutcome = { moved: 0, notFound: 0, failures: [], back: [] };
+    const lists = await this.takeBackStored(undo);
+    const outcome: CommandUndoOutcome = { moved: 0, notFound: 0, ambiguous: 0, failures: [], back: [], entries: lists.entries, kept: lists.kept };
     for (const move of undo.moves) {
-      const result = await this.moveLogged(move.accountId, move.messageId, (folder) => sameFolder(folder, move.to), move.from, move.readBefore ?? null);
+      const result = await this.moveLogged(move.accountId, move.messageId, move.copy, (folder) => sameFolder(folder, move.to), move.from, move.readBefore ?? null);
       if (result.move === "moved") {
         outcome.moved += 1;
         outcome.back.push({ place: context.isJunk(move.from) ? "junk" : context.inboxes.some((inbox) => sameFolder(inbox, move.from)) ? "inbox" : "folder", folder: move.from });
       } else if (result.move === "failed") {
         outcome.failures.push(result.failure);
+      } else if (result.move === "ambiguous") {
+        outcome.ambiguous += 1;
       } else {
         outcome.notFound += 1;
       }
@@ -778,7 +1073,7 @@ export class Engine {
     const context = await this.context();
     const effective = await new MessageReader(mail, message).effectiveSender(state);
     const sender = effective.sender;
-    const where = { accountId: message.accountId, messageId: message.headerMessageId };
+    const where = { accountId: message.accountId, messageId: message.headerMessageId, copy: await processedId(message) };
     if (sender === null) {
       return { address: "", via: effective.forwarder ?? "", own: false, domainTarget: null, deciding: null, ...where, unchanged: [], effects: {} };
     }
@@ -822,46 +1117,84 @@ export class Engine {
     };
   }
 
-  /** The first copy of a message in an account, by its Message-ID header. Null when there is none. */
-  async findMessage(accountId: string, messageId: string): Promise<MessageInfo | null> {
+  /**
+   * The copies of a message in an account that a click may act on: with the Message-ID, in a folder the caller
+   * accepts and, when the copy is known, with its identity (Message-ID, author, date and size), because the sender
+   * writes the Message-ID. Without a known copy (an entry or a command stored before it was kept) only the Message-ID
+   * can be compared.
+   */
+  private async matchingCopies(accountId: string, messageId: string, copy: string | undefined, accepts: (folder: FolderRef) => boolean): Promise<MessageInfo[]> {
     if (messageId === "") {
-      return null;
+      return [];
     }
-    return (await this.deps.mail.findByMessageId(accountId, messageId))[0] ?? null;
+    const inPlace = (await this.deps.mail.findByMessageId(accountId, messageId)).filter((message) => message.folder !== null && accepts(message.folder));
+    if (copy === undefined) {
+      return inPlace;
+    }
+    const matching: MessageInfo[] = [];
+    for (const message of inPlace) {
+      if ((await processedId(message)) === copy) {
+        matching.push(message);
+      }
+    }
+    return matching;
   }
 
   /**
-   * Moves the copies of a message that are in one of the expected folders, with the read
-   * state given, if any. A message the user has filed or deleted since is left alone and
-   * reported as not found. `changed` says whether the read state of a copy was changed.
+   * The message of a log entry, for "Show message": the copy with the entry's identity, the one in the folder it was
+   * decided in when it is still there. Copies of one message (a label of Gmail, a copy rule) share that identity, so
+   * each of them shows the message. An entry logged before the identity was kept is compared by its Message-ID: when
+   * the copies found differ in author, date or size, which one is meant is unclear, and none is opened. Null when
+   * there is none.
+   */
+  async findMessage(entry: { accountId: string; messageId: string; copy?: string; folder?: FolderRef }): Promise<MessageInfo | "ambiguous" | null> {
+    const found = await this.matchingCopies(entry.accountId, entry.messageId, entry.copy, () => true);
+    if (entry.copy === undefined && new Set(await Promise.all(found.map((message) => processedId(message)))).size > 1) {
+      return "ambiguous";
+    }
+    return found.find((message) => sameFolder(message.folder, entry.folder ?? null)) ?? found[0] ?? null;
+  }
+
+  /**
+   * Moves the one copy of a message that is in one of the expected folders and matches (see matchingCopies), with the
+   * read state given, if any. A message the user has filed or deleted since is left alone and reported as not found.
+   * When more than one copy matches, none is moved: which message a click moves must never rest on a guess.
+   * `changed` says whether the read state of the copy was changed, `copy` which copy was moved.
    */
   private async moveLogged(
     accountId: string,
     messageId: string,
+    copy: string | undefined,
     isSource: (folder: FolderRef) => boolean,
     target: FolderRef | null,
     read: boolean | null = null,
-  ): Promise<{ move: MoveResult; failure: string; from: FolderRef | null; changed: boolean }> {
+  ): Promise<{ move: MoveResult; failure: string; from: FolderRef | null; changed: boolean; copy: string }> {
     const { mail } = this.deps;
+    const none = { failure: "", from: null, changed: false, copy: "" };
     if (target === null) {
-      return { move: "no-folder", failure: "", from: null, changed: false };
+      return { ...none, move: "no-folder" };
     }
-    let found: MessageInfo[] = [];
+    let sources: MessageInfo[] = [];
     try {
-      found = messageId === "" ? [] : await mail.findByMessageId(accountId, messageId);
+      sources = await this.matchingCopies(accountId, messageId, copy, (folder) => isSource(folder) && !sameFolder(folder, target));
     } catch (error) {
-      return { move: "failed", failure: errorText(error), from: null, changed: false };
+      return { ...none, move: "failed", failure: errorText(error) };
     }
-    const sources = found.filter((message) => message.folder !== null && isSource(message.folder) && !sameFolder(message.folder, target));
-    const from = sources[0]?.folder ?? null;
-    if (from === null) {
-      return { move: "not-found", failure: "", from: null, changed: false };
+    const [source] = sources;
+    if (source === undefined || source.folder === null) {
+      return { ...none, move: "not-found" };
     }
+    if (sources.length > 1) {
+      return { ...none, move: "ambiguous" };
+    }
+    // Noted before the move: which copy it is, and where it is now.
+    const from = { ...source.folder };
+    const moving = await processedId(source);
     try {
-      const changed = await moveMessages(mail, sources, target, read);
-      return { move: "moved", failure: "", from, changed: changed.size > 0 };
+      const changed = await moveMessages(mail, [source], target, read);
+      return { move: "moved", failure: "", from, changed: changed.size > 0, copy: moving };
     } catch (error) {
-      return { move: "failed", failure: errorText(error), from: null, changed: false };
+      return { ...none, move: "failed", failure: errorText(error) };
     }
   }
 
@@ -875,12 +1208,13 @@ export class Engine {
     const { state, now } = this.deps;
     const context = await this.context();
     const plan = applyLogAction(state, entry, action, context.own, now());
+    const written = writtenAt(state.entries, plan.undo);
     if (plan.change !== "none") {
       await state.saveEntries();
     }
 
     const screening = new Set(state.settings.screeningFolders.map(folderKey));
-    let moved: { move: MoveResult; failure: string; from: FolderRef | null; changed: boolean } = { move: "none", failure: "", from: null, changed: false };
+    let moved: { move: MoveResult; failure: string; from: FolderRef | null; changed: boolean; copy: string } = { move: "none", failure: "", from: null, changed: false, copy: "" };
     let target: FolderRef | null = null;
     let read: boolean | null = null;
     if (expectsMove(entry, action)) {
@@ -891,6 +1225,7 @@ export class Engine {
         moved = await this.moveLogged(
           entry.accountId,
           entry.messageId,
+          entry.copy,
           (folder) => context.isJunk(folder) || screening.has(folderKey(folder)),
           target,
           read,
@@ -902,6 +1237,7 @@ export class Engine {
         moved = await this.moveLogged(
           entry.accountId,
           entry.messageId,
+          entry.copy,
           (folder) => monitored.has(folderKey(folder)) || screening.has(folderKey(folder)),
           target,
           read,
@@ -924,35 +1260,32 @@ export class Engine {
       undo: {
         accountId: entry.accountId,
         messageId: entry.messageId,
+        ...(moved.copy === "" ? {} : { copy: moved.copy }),
         remove: plan.undo.remove,
         restore: plan.undo.restore,
+        written,
         move: moved.move === "moved" && moved.from !== null && target !== null ? { from: moved.from, to: target, ...readBefore } : null,
       },
     };
   }
 
-  /** Takes a log action back: the entries exactly as they were, and the message to where it came from. */
-  async undoLogAction(undo: LogActionUndo): Promise<{ move: MoveResult; failure: string }> {
+  /**
+   * Takes a log action back: the entries as they were, where nothing changed them since, and the message to where it
+   * came from. `kept` names the entries that were changed since and left as they are.
+   */
+  async undoLogAction(undo: LogActionUndo): Promise<{ move: MoveResult; failure: string; kept: string[] }> {
     const { state } = this.deps;
     const context = await this.context();
-    for (const key of undo.remove) {
-      state.removeEntry(key);
-    }
-    for (const entry of undo.restore) {
-      state.restoreEntry(entry);
-    }
-    if (undo.remove.length > 0 || undo.restore.length > 0) {
-      await state.saveEntries();
-    }
+    const lists = await this.takeBackStored(undo);
     let moved: { move: MoveResult; failure: string } = { move: "none", failure: "" };
     const move = undo.move;
     if (move !== null) {
-      moved = await this.moveLogged(undo.accountId, undo.messageId, (folder) => sameFolder(folder, move.to), move.from, move.readBefore ?? null);
+      moved = await this.moveLogged(undo.accountId, undo.messageId, undo.copy, (folder) => sameFolder(folder, move.to), move.from, move.readBefore ?? null);
     }
     if (state.whiteAdded) {
       await this.sweepScreening(context);
     }
-    return { move: moved.move, failure: moved.failure };
+    return { move: moved.move, failure: moved.failure, kept: lists.kept };
   }
 
   /**
@@ -983,6 +1316,7 @@ export class Engine {
         observed: false,
         test: true,
         messageId: message.headerMessageId,
+        ...copyOf(message, await processedId(message)),
       };
       if (result.verdict === null) {
         summary.failed += 1;

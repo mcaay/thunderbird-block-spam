@@ -2,6 +2,7 @@
 // Taking the decision back marks it unread again.
 
 import { describe, expect, it } from "vitest";
+import { processedId } from "../../src/core/processed";
 import type { LogEntry } from "../../src/core/types";
 import type { FakeMessage } from "../helpers/fakes";
 import { accessPoint, harness, HOUR, INBOX1, JUNK1, SCREEN1 } from "../helpers/harness";
@@ -144,7 +145,7 @@ describe("mail moved to Junk by a command", () => {
     const msg = h.mail.put(INBOX1, { author: "cold@outreach.example" });
     const outcome = await h.engine.runCommand("block-address", [msg]);
     expect(msg.read).toBe(true);
-    expect(outcome.undo.moves).toEqual([{ accountId: "account1", messageId: msg.headerMessageId, from: INBOX1, to: JUNK1, readBefore: false }]);
+    expect(outcome.undo.moves).toEqual([{ accountId: "account1", messageId: msg.headerMessageId, copy: await processedId(msg), from: INBOX1, to: JUNK1, readBefore: false }]);
     await h.engine.undoCommand(outcome.undo);
     expect(h.mail.ids(INBOX1)).toEqual([msg.id]);
     expect(msg.read).toBe(false);

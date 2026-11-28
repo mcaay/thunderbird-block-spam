@@ -992,6 +992,21 @@
   "logHint": {
     "message": "The last 5,000 decisions and test scores of Block Spam, without the text of any message."
   },
+  "undoKept": {
+    "message": "Changed since, so left as it is: $1."
+  },
+  "commandUndoneSome": {
+    "message": "Taken back: $1 entries."
+  },
+  "commandUndoAmbiguous": {
+    "message": "Found more than once, so not moved back: $1"
+  },
+  "logMoveAmbiguous": {
+    "message": "More than one message matches, so nothing was moved."
+  },
+  "logMessageAmbiguous": {
+    "message": "More than one message matches, so none was opened."
+  },
   "logUndoHint": {
     "message": "To undo a decision, use the button in its row."
   },

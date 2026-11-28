@@ -80,8 +80,8 @@ export function logSection(): Section {
   let highlighted: string | null = null;
   const results = new Map<string, RowResult>();
   const busy = new Set<string>();
-  /** Rows whose message was looked for and is gone. */
-  const gone = new Set<string>();
+  /** Rows whose message was looked for and is gone, or that match more than one message. */
+  const gone = new Map<string, "gone" | "ambiguous">();
 
   const undoHint = h("span");
   const filter = h(
@@ -240,6 +240,8 @@ export function logSection(): Section {
       parts.push(t(white ? "logMovedInbox" : "logMovedJunk"));
     } else if (outcome.move === "not-found") {
       parts.push(t("logMoveNotFound"));
+    } else if (outcome.move === "ambiguous") {
+      parts.push(t("logMoveAmbiguous"));
     } else if (outcome.move === "no-folder") {
       parts.push(t(white ? "logMoveNoInbox" : "logMoveNoJunk"));
     } else if (outcome.move === "failed") {
@@ -268,8 +270,12 @@ export function logSection(): Section {
    * What is true again after Undo: which list the entry is on again (or that it is on neither), and where the message
    * is when it was moved back. The line stays in the row under the decision, so it never says a bare "Undone".
    */
-  function undoneText(back: RowResult["back"], data: LogActionUndo, outcome: { move: string; failure: string }): string {
-    const parts = back === null ? [] : [tCode("logUndone", back.code, ...back.args)];
+  function undoneText(back: RowResult["back"], data: LogActionUndo, outcome: { move: string; failure: string; kept: readonly string[] }): string {
+    // An entry changed since the action is left as it is, so what was true before is not said.
+    const parts = back === null || outcome.kept.length > 0 ? [] : [tCode("logUndone", back.code, ...back.args)];
+    if (outcome.kept.length > 0) {
+      parts.push(t("undoKept", outcome.kept.join(", ")));
+    }
     if (outcome.move === "moved" && data.move !== null) {
       // The message went back to where the action took it from.
       const folder = model === null ? null : folderView(model, data.move.from);
@@ -277,6 +283,8 @@ export function logSection(): Section {
       parts.push(place === "folder" ? tCode("logBack", place, folder?.name ?? data.move.from.path.replace(/^\//, "")) : tCode("logBack", place));
     } else if (outcome.move === "not-found") {
       parts.push(t("logMoveNotFound"));
+    } else if (outcome.move === "ambiguous") {
+      parts.push(t("logMoveAmbiguous"));
     } else if (outcome.move === "failed") {
       parts.push(t("logMoveFailed", outcome.failure));
     }
@@ -292,7 +300,8 @@ export function logSection(): Section {
         const outcome = await send("undoLogAction", { undo: data });
         results.set(key, { text: undoneText(back, data, outcome), kind: outcome.move === "failed" ? "error" : "ok", undo: null, back: null });
       } catch (error) {
-        results.set(key, { text: errorText(error), kind: "error", undo: null, back: null });
+        // Undo checks what is there now, so it can be pressed again.
+        results.set(key, { text: errorText(error), kind: "error", undo: data, back: results.get(key)?.back ?? null });
       }
       busy.delete(key);
       draw();
@@ -348,7 +357,7 @@ export function logSection(): Section {
         ? h("div", { class: `row-feedback ${result.kind}` }, text)
         : gone.has(key)
           ? // Where the results of actions stand: the message of this row was looked for and is gone.
-            h("div", { class: "row-feedback plain" }, h("span", { text: t("logMessageGone"), attrs: { role: "status" } }))
+            h("div", { class: "row-feedback plain" }, h("span", { text: t(gone.get(key) === "ambiguous" ? "logMessageAmbiguous" : "logMessageGone"), attrs: { role: "status" } }))
           : null;
     if (current === null) {
       return { control: null, feedback };
@@ -368,9 +377,11 @@ export function logSection(): Section {
   /** Opens the message of a row in a tab, so that the decision can be judged against the message itself. */
   function showMessage(entry: LogEntry, key: string): void {
     void guard(async () => {
-      const { found } = await send("showMessage", { accountId: entry.accountId, messageId: entry.messageId });
+      // The exact copy of the entry, where it has one: the sender writes the Message-ID.
+      const identity = { ...(entry.copy === undefined ? {} : { copy: entry.copy }), ...(entry.folder === undefined ? {} : { folder: entry.folder }) };
+      const { found, ambiguous } = await send("showMessage", { accountId: entry.accountId, messageId: entry.messageId, ...identity });
       if (!found) {
-        gone.add(key);
+        gone.set(key, ambiguous === true ? "ambiguous" : "gone");
         draw();
       }
     });
