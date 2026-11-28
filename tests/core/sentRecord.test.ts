@@ -1,0 +1,183 @@
+// The record of where the mail of a message went.
+
+import { describe, expect, it } from "vitest";
+import { AccessPointError } from "../../src/core/chain";
+import { KEY_ENTRIES } from "../../src/core/keys";
+import { REASON_UNDECIDED, validateLogEntry } from "../../src/core/log";
+import { SendCancelled } from "../../src/core/ports";
+import type { AiPort } from "../../src/core/ports";
+import { processedId } from "../../src/core/processed";
+import { ValidationError } from "../../src/core/settings";
+import { summarizeDay } from "../../src/core/stats";
+import type { AccessPoint, LogEntry } from "../../src/core/types";
+import { accessPoint, harness, HOUR, INBOX1 } from "../helpers/harness";
+import type { Harness } from "../helpers/harness";
+
+const SERVER = "mx.mycompany.example";
+
+async function ready(): Promise<Harness> {
+  const h = await harness();
+  h.protect();
+  h.clock.now += HOUR;
+  h.state.accessPoints = [accessPoint({ id: "a", name: "A" }), accessPoint({ id: "b", name: "B" })];
+  for (let index = 0; index < 5; index += 1) {
+    await h.state.authServ.record("account1", SERVER);
+  }
+  return h;
+}
+
+const arrived = (h: Harness): number => h.clock.now - 10 * 60 * 1000;
+
+/** An AI that asks beforeSend right before its request, as the AI layer does, and says which services it sent to. */
+function askingAi(h: Harness, reply: (point: AccessPoint) => number | Promise<number>): string[] {
+  const sent: string[] = [];
+  const ai: AiPort = {
+    async score(point, _prompt, _payload, beforeSend) {
+      if (beforeSend !== undefined && !(await beforeSend())) {
+        throw new SendCancelled();
+      }
+      sent.push(point.id);
+      return reply(point);
+    },
+  };
+  h.ai.score = ai.score;
+  return sent;
+}
+
+const failsFirst = (point: AccessPoint): number => {
+  if (point.id === "a") {
+    throw new AccessPointError("transient", "HTTP 500");
+  }
+  return 0.2;
+};
+
+describe("the record of where the mail went", () => {
+  it("names every service by its id, so that two services of one name stay apart", async () => {
+    const h = await ready();
+    h.state.accessPoints = [accessPoint({ id: "a", name: "OpenAI" }), accessPoint({ id: "b", name: "OpenAI" })];
+    askingAi(h, failsFirst);
+    h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+    await h.engine.tick();
+    expect(h.log()).toMatchObject([{ outcome: "passed", accessPoint: "OpenAI", sentTo: ["OpenAI", "OpenAI"], sentToIds: ["a", "b"] }]);
+  });
+
+  it("keeps a service that failed after it got the mail when a later one answers, also for a test of selected messages", async () => {
+    const h = await ready();
+    const sent = askingAi(h, (point) => (point.id === "a" ? Promise.reject(new AccessPointError("transient", "HTTP 500")) : 0.97));
+    const msg = h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+    expect(await h.engine.scoreSelected([msg])).toEqual({ scored: 1, failed: 0 });
+    expect(sent).toEqual(["a", "b"]);
+    expect(h.log()).toMatchObject([{ test: true, outcome: "spam", accessPoint: "B", sentTo: ["A", "B"], sentToIds: ["a", "b"] }]);
+  });
+
+  it("records nothing for a test whose request never left, and nothing for a service that was never asked", async () => {
+    const h = await ready();
+    // A local failure before the request: nothing was sent.
+    h.ai.score = async () => {
+      throw new AccessPointError("auth", "the host is not allowed");
+    };
+    const msg = h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+    expect(await h.engine.scoreSelected([msg])).toEqual({ scored: 0, failed: 1 });
+    expect(h.log()[0]?.sentTo).toBeUndefined();
+    expect(h.log()[0]?.sentToIds).toBeUndefined();
+  });
+
+  it("keeps on record where the mail went when the decision is not made afterwards, and leaves the message for the next check", async () => {
+    const h = await ready();
+    askingAi(h, (point) => {
+      // While the first service works on the mail, the user switches protection off.
+      h.state.settings.protection = false;
+      return failsFirst(point);
+    });
+    const msg = h.mail.put(INBOX1, { author: "x@unknown.example", subject: "Offer", date: arrived(h) });
+    await h.engine.tick();
+    const copy = await processedId(msg);
+    expect(h.log()).toEqual([
+      {
+        time: expect.any(Number),
+        accountId: "account1",
+        account: "Work",
+        sender: "x@unknown.example",
+        via: "",
+        subject: "Offer",
+        outcome: "no-verdict",
+        action: "none",
+        score: null,
+        accessPoint: "",
+        reason: REASON_UNDECIDED,
+        detail: "",
+        observed: false,
+        test: false,
+        messageId: msg.headerMessageId,
+        sentTo: ["A"],
+        sentToIds: ["a"],
+        copy,
+        folder: INBOX1,
+      },
+    ]);
+    // Nothing was decided: the message is open for the next check, and the day counts no decision.
+    expect(h.state.isProcessed("in", copy)).toBe(false);
+    expect(summarizeDay(h.log(), 0)).toEqual({ checked: 0, junk: 0, scored: 0 });
+  });
+
+  it("logs nothing when the decision is not made before any mail went out", async () => {
+    const h = await ready();
+    askingAi(h, () => 0.2);
+    const body = h.mail.bodyText.bind(h.mail);
+    h.mail.bodyText = async (id) => {
+      h.state.settings.protection = false;
+      return body(id);
+    };
+    h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+    await h.engine.tick();
+    expect(h.log()).toEqual([]);
+  });
+
+  it("keeps on record where the mail went when the decision fails afterwards", async () => {
+    const h = await ready();
+    // The black list entry of the verdict cannot be stored.
+    let answered = false;
+    askingAi(h, () => {
+      answered = true;
+      return 0.97;
+    });
+    const set = h.store.set.bind(h.store);
+    h.store.set = async (items) => {
+      if (answered && KEY_ENTRIES in items) {
+        throw new Error("disk full");
+      }
+      await set(items);
+    };
+    h.mail.put(INBOX1, {
+      author: "x@unknown.example",
+      date: arrived(h),
+      headers: { "authentication-results": [`${SERVER}; dkim=pass header.d=unknown.example; dmarc=pass header.from=unknown.example`] },
+    });
+    await h.engine.tick();
+    expect(h.log()).toMatchObject([{ outcome: "error", reason: "failed", detail: "disk full", sentTo: ["A"], sentToIds: ["a"] }]);
+  });
+
+  it("loads entries logged before the ids were kept, and refuses ids that do not match the names", () => {
+    const entry: LogEntry = {
+      time: 1,
+      accountId: "account1",
+      account: "Work",
+      sender: "x@unknown.example",
+      via: "",
+      subject: "Offer",
+      outcome: "passed",
+      action: "none",
+      score: 0.2,
+      accessPoint: "A",
+      reason: "ai-below",
+      detail: "",
+      observed: false,
+      test: false,
+      messageId: "m1",
+    };
+    expect(validateLogEntry({ ...entry, sentTo: ["A"] }, "entry")).toEqual({ ...entry, sentTo: ["A"] });
+    expect(validateLogEntry({ ...entry, sentTo: ["A", "A"], sentToIds: ["a", "b"] }, "entry")).toEqual({ ...entry, sentTo: ["A", "A"], sentToIds: ["a", "b"] });
+    expect(() => validateLogEntry({ ...entry, sentTo: ["A"], sentToIds: ["a", "b"] }, "entry")).toThrow(ValidationError);
+    expect(() => validateLogEntry({ ...entry, sentToIds: ["a"] }, "entry")).toThrow(ValidationError);
+  });
+});

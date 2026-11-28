@@ -459,12 +459,13 @@ describe("decision for one message", () => {
       await h.engine.tick();
       expect(h.mail.ids(INBOX1)).toEqual([msg.id]);
       expect(h.state.entries.has(entryKey("domain", "outreach.example", "all"))).toBe(false);
-      // The decision was not made: nothing is logged and the message is not recorded as processed.
-      expect(h.log()).toEqual([]);
+      // The decision was not made: the message is not recorded as processed. Its mail went to the service, and one
+      // entry says so and decides nothing.
+      expect(h.log()).toMatchObject([{ outcome: "no-verdict", action: "none", reason: "undecided", score: null, accessPoint: "", sentTo: ["Primary"], sentToIds: ["ap1"] }]);
       h.state.settings.protection = true;
       h.ai.replies["*"] = 0.2;
       await h.engine.tick();
-      expect(h.log()).toMatchObject([{ outcome: "passed" }]);
+      expect(h.log()).toMatchObject([{ reason: "undecided" }, { outcome: "passed" }]);
     });
 
     it("uses the cutoff that is set when the score arrives", async () => {

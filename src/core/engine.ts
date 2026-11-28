@@ -12,6 +12,7 @@ import { accountProtected, accountProtectedSince, resolveMonitoredFolders, resol
 import { learnRecipients, syncIdentities } from "./learning";
 import { entryKey, keyOf, matchSender } from "./lists";
 import type { EntryMap } from "./lists";
+import { REASON_UNDECIDED } from "./log";
 import { applyLogAction, expectsMove } from "./logAction";
 import type { LogAction, LogChange } from "./logAction";
 import { moveMessages } from "./move";
@@ -283,6 +284,42 @@ function copyOf(message: MessageInfo, id: string): Pick<LogEntry, "copy" | "fold
   return message.folder === null ? { copy: id } : { copy: id, folder: { ...message.folder } };
 }
 
+/** A service that got the mail of a message, as it was named then. */
+interface Dispatch {
+  id: string;
+  name: string;
+}
+
+/** Where the mail of a message went, for its log entry: the names for the Log, the ids so that two services of one name stay apart. */
+function sentFields(sent: readonly Dispatch[]): Pick<LogEntry, "sentTo" | "sentToIds"> {
+  return sent.length === 0 ? {} : { sentTo: sent.map((item) => item.name), sentToIds: sent.map((item) => item.id) };
+}
+
+/**
+ * The log entry of a decision that was not made after its mail went to a service: it records where the mail went
+ * and decides nothing. The message stays open, so that the next check decides it by the state then.
+ */
+function undecided(entry: LogEntry, sent: readonly Dispatch[]): LogEntry {
+  return {
+    time: entry.time,
+    accountId: entry.accountId,
+    account: entry.account,
+    sender: entry.sender,
+    via: entry.via,
+    subject: entry.subject,
+    outcome: "no-verdict",
+    action: "none",
+    score: null,
+    accessPoint: "",
+    reason: REASON_UNDECIDED,
+    detail: "",
+    observed: false,
+    test: false,
+    messageId: entry.messageId,
+    ...sentFields(sent),
+  };
+}
+
 export class Engine {
   private sweeping = false;
   private sweepAgain = false;
@@ -344,14 +381,43 @@ export class Engine {
     };
   }
 
-  private decisionDeps(context: Context): DecisionDeps {
+  private decisionDeps(context: Context, sent: Dispatch[]): DecisionDeps {
     return {
       state: this.deps.state,
       mail: this.decisionMail,
-      ai: this.deps.ai,
+      ai: this.notingAi(sent),
       now: this.deps.now,
       accountName: context.accountName,
       junkFolder: async (accountId) => context.junk(accountId),
+    };
+  }
+
+  /**
+   * The AI layer for the mail of one message, which notes in `sent` every service the mail goes to, by id and with
+   * its name then: one whose request `beforeSend` let go, also when it failed afterwards, and one that answered. The
+   * sample a probe sends carries no `beforeSend` and is not mail.
+   */
+  private notingAi(sent: Dispatch[]): AiPort {
+    const note = (point: AccessPoint): void => {
+      if (!sent.some((item) => item.id === point.id)) {
+        sent.push({ id: point.id, name: point.name });
+      }
+    };
+    return {
+      score: async (point, prompt, payload, beforeSend) => {
+        if (beforeSend === undefined) {
+          return this.deps.ai.score(point, prompt, payload);
+        }
+        const score = await this.deps.ai.score(point, prompt, payload, async () => {
+          const go = await beforeSend();
+          if (go) {
+            note(point);
+          }
+          return go;
+        });
+        note(point);
+        return score;
+      },
     };
   }
 
@@ -656,9 +722,11 @@ export class Engine {
     if (done) {
       return;
     }
+    /** Every service the mail goes to while the message is decided. */
+    const sent: Dispatch[] = [];
     let entry: LogEntry;
     try {
-      entry = await decideMessage(this.decisionDeps(context), message);
+      entry = await decideMessage(this.decisionDeps(context, sent), message);
     } catch (error) {
       // Every failure leaves mail where it is. The message is not retried.
       entry = {
@@ -681,13 +749,19 @@ export class Engine {
     }
     this.readHeaders = null;
     if (isDeferred(entry)) {
-      // The decision was not made (something changed meanwhile): the message is neither logged nor recorded as
-      // processed, so that the next check decides it by the state then. Checked before the copy is added, since a
-      // new object is no longer the deferred one.
+      // The decision was not made (something changed meanwhile): the message is not recorded as processed, so that
+      // the next check decides it by the state then. Checked before the copy is added, since a new object is no
+      // longer the deferred one. Mail that went to a service before that stays on the record: an entry says where it
+      // went, and decides nothing.
+      if (sent.length > 0) {
+        await state.log({ ...undecided(entry, sent), ...copyOf(message, id) });
+      }
       return;
     }
-    // The exact copy, so that the log's actions and "Show message" act on this message and on no other.
-    entry = { ...entry, ...copyOf(message, id) };
+    // Where the mail went, as noted while it was sent, in place of the names the decision gathered. The exact copy,
+    // so that the log's actions and "Show message" act on this message and on no other.
+    const { sentTo: _names, sentToIds: _ids, ...decided } = entry;
+    entry = { ...decided, ...sentFields(sent), ...copyOf(message, id) };
     // One write: the decision is logged and the message recorded as processed together.
     await state.log(entry, { kind: "in", ids: [id], now: now() });
   }
@@ -1306,7 +1380,9 @@ export class Engine {
     for (const message of messages) {
       const reader = new MessageReader(mail, message);
       const effective = await reader.effectiveSender(state);
-      const result = await scorePayload(this.deps, await reader.payload(effective));
+      // The user asked for the test, so every request may go, and each service that gets the mail is on the record.
+      const sent: Dispatch[] = [];
+      const result = await scorePayload({ state, ai: this.notingAi(sent), now }, await reader.payload(effective), undefined, async () => true);
       const entry: LogEntry = {
         time: now(),
         accountId: message.accountId,
@@ -1324,6 +1400,7 @@ export class Engine {
         test: true,
         messageId: message.headerMessageId,
         ...copyOf(message, await processedId(message)),
+        ...sentFields(sent),
       };
       if (result.verdict === null) {
         summary.failed += 1;

@@ -186,6 +186,11 @@ export interface LogEntry {
   markedRead?: boolean;
   /** The AI services the mail was sent to, in order, also those that failed before another answered. */
   sentTo?: string[];
+  /**
+   * The ids of the services in sentTo, in the same order, so that two services of one name stay apart. Missing in
+   * entries logged before they were kept.
+   */
+  sentToIds?: string[];
 }
 
 /** Message metadata supplied by the mail layer. */
