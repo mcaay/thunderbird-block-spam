@@ -726,7 +726,7 @@
     "message": "Wysłane do dnia:"
   },
   "scanDatesHint": {
-    "message": "Obie daty są opcjonalne. Wpisz dzień, miesiąc i rok w kolejności podanej w polu albo wybierz dzień z kalendarza. Puste pole oznacza brak ograniczenia z tej strony."
+    "message": "Obie daty są opcjonalne. Wpisz datę w formacie RRRR-MM-DD albo wybierz dzień z kalendarza. Puste pole oznacza brak ograniczenia z tej strony."
   },
   "scanStart": {
     "message": "Skanuj wysłaną pocztę"
@@ -736,6 +736,18 @@
   },
   "scanCancel": {
     "message": "Anuluj skanowanie"
+  },
+  "datePlaceholder": {
+    "message": "RRRR-MM-DD"
+  },
+  "scanFromPick": {
+    "message": "Wybierz pierwszy dzień z kalendarza"
+  },
+  "scanToPick": {
+    "message": "Wybierz ostatni dzień z kalendarza"
+  },
+  "scanDateInvalid": {
+    "message": "Wpisz datę w formacie RRRR-MM-DD, na przykład 2026-11-28."
   },
   "scanRangeInvalid": {
     "message": "Data końcowa jest wcześniejsza niż początkowa."

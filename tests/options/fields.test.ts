@@ -1,5 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { cutoffNumber, endOfLocalDay, mayRedraw, sameLabels, sameNumber } from "../../src/options/fields";
+import { cutoffNumber, endOfLocalDay, isoDayStart, mayRedraw, sameLabels, sameNumber } from "../../src/options/fields";
+
+describe("a day of the scan, typed as YYYY-MM-DD", () => {
+  it("is its local midnight", () => {
+    expect(isoDayStart("2026-11-28")).toBe(new Date(2026, 10, 28).getTime());
+    expect(isoDayStart(" 2026-01-05 ")).toBe(new Date(2026, 0, 5).getTime());
+  });
+
+  it("sets no limit when the field is empty", () => {
+    expect(isoDayStart("")).toBeNull();
+    expect(isoDayStart("   ")).toBeNull();
+  });
+
+  it("is refused when it is not such a day, so that a typing error never becomes no limit", () => {
+    for (const bad of ["28.11.2026", "11/28/2026", "2026-2-5", "2026-02-30", "2026-13-01", "20261128", "2026-11-28x"]) {
+      expect(isoDayStart(bad), bad).toBe(false);
+    }
+  });
+});
 
 describe("the scan's inclusive end date", () => {
   it("includes the selected day's last millisecond and excludes the next midnight", () => {

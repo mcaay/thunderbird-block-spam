@@ -1,30 +1,30 @@
 import { describe, expect, it } from "vitest";
 import { logEntryKey } from "../../src/core/keys";
-import { addressPieces, breakableParts, firstFew, formatLogTime, formatScore, formatShortcut, formatShortTime, logTimeParts, matchesSearch, parseEntryDetail } from "../../src/options/format";
+import { addressPieces, breakableParts, firstFew, formatDate, formatFullTime, formatLogTime, formatScore, formatShortcut, formatShortTime, logTimeParts, matchesSearch, parseEntryDetail } from "../../src/options/format";
 import { folderDisplayName } from "../../src/options/model";
 
 describe("times", () => {
   const now = new Date(2026, 10, 21, 22, 0).getTime();
 
-  it("shows the time for today, the day and month for this year, the whole date for older moments", () => {
-    expect(formatShortTime(new Date(2026, 10, 21, 20, 35).getTime(), now, "en-GB")).toBe("20:35");
-    expect(formatShortTime(new Date(2026, 10, 20, 20, 35).getTime(), now, "en-GB")).toBe("20/11");
-    expect(formatShortTime(new Date(2025, 11, 31, 20, 35).getTime(), now, "en-GB")).toBe("31/12/2025");
-    expect(formatShortTime(new Date(2026, 10, 20, 20, 35).getTime(), now, "pl")).toBe("20.11");
+  it("shows the time for today and the ISO date for any other day, whatever the language", () => {
+    expect(formatShortTime(new Date(2026, 10, 21, 20, 35).getTime(), now)).toBe("20:35");
+    expect(formatShortTime(new Date(2026, 10, 20, 20, 35).getTime(), now)).toBe("2026-11-20");
+    expect(formatShortTime(new Date(2025, 11, 31, 20, 35).getTime(), now)).toBe("2025-12-31");
   });
 
   it("adds the time of day to other days in the log", () => {
-    expect(formatLogTime(new Date(2026, 10, 21, 8, 5).getTime(), now, "en-GB")).toBe("08:05");
-    expect(formatLogTime(new Date(2026, 10, 20, 8, 5).getTime(), now, "en-GB")).toBe("20/11, 08:05");
+    expect(formatLogTime(new Date(2026, 10, 21, 8, 5).getTime(), now)).toBe("08:05");
+    expect(formatLogTime(new Date(2026, 10, 20, 8, 5).getTime(), now)).toBe("2026-11-20 08:05");
   });
 
   it("gives the log the date and the time of day as two parts, so that the date can stand above the time", () => {
-    expect(logTimeParts(new Date(2026, 10, 21, 8, 5).getTime(), now, "en-GB")).toEqual({ date: null, clock: "08:05" });
-    expect(logTimeParts(new Date(2026, 10, 20, 8, 5).getTime(), now, "en-GB")).toEqual({ date: "20/11", clock: "08:05" });
-    expect(logTimeParts(new Date(2025, 11, 31, 20, 35).getTime(), now, "pl")).toEqual({ date: "31.12.2025", clock: "20:35" });
-    // A 12-hour clock has an AM or PM that makes the time longer. It still is one part.
-    expect(logTimeParts(new Date(2025, 11, 31, 20, 35).getTime(), now, "en-US").date).toBe("12/31/2025");
-    expect(logTimeParts(new Date(2025, 11, 31, 20, 35).getTime(), now, "en-US").clock).toMatch(/^08:35\sPM$/);
+    expect(logTimeParts(new Date(2026, 10, 21, 8, 5).getTime(), now)).toEqual({ date: null, clock: "08:05" });
+    expect(logTimeParts(new Date(2025, 11, 31, 20, 35).getTime(), now)).toEqual({ date: "2025-12-31", clock: "20:35" });
+  });
+
+  it("writes a full moment and a day as ISO 8601 does, on a 24-hour clock", () => {
+    expect(formatFullTime(new Date(2026, 0, 5, 7, 3, 9).getTime())).toBe("2026-01-05 07:03:09");
+    expect(formatDate(new Date(2026, 0, 5, 23, 59).getTime())).toBe("2026-01-05");
   });
 
   it("writes scores with two decimals, the way the language of the strings writes numbers", () => {

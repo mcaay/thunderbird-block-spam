@@ -22,6 +22,7 @@ const PATHS = {
   warning: ["fill:M8 2.2 14.3 13.2H1.7z", "M8 6.4v3.2M8 11.4v.2"],
   critical: ["fill:M5.4 1.8h5.2l3.6 3.6v5.2l-3.6 3.6H5.4l-3.6-3.6V5.4z", "M8 4.8v3.8M8 10.8v.2"],
   external: ["M6.5 3.5h-3v9h9v-3M9 3h4v4M13 3 7.5 8.5"],
+  calendar: ["fill:M2.8 3.8h10.4v9.4H2.8z", "M2.8 6.6h10.4M5.4 2.4v2.6M10.6 2.4v2.6"],
 } as const;
 
 export type IconName = keyof typeof PATHS;

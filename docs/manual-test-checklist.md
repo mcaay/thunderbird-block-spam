@@ -227,6 +227,8 @@ Learning and Incoming mail:
 - [ ] Without any mail account in Thunderbird, both panes say so in one line and "Scan sent mail" is unavailable.
 - [ ] Remove a folder: its row stays in its place as a quiet row with Undo and the close button, and the lists of the accounts below do not move. Undo puts the folder back in its place.
 - [ ] The date fields of the scan: the line under them says that both are optional and what an empty field means.
+- [ ] The date fields take a date as YYYY-MM-DD (RRRR-MM-DD in Polish), whatever the language. The calendar button next to each opens Thunderbird's calendar, and the day picked there lands in the field as YYYY-MM-DD. "28.11.2026" is refused with "Type the date as YYYY-MM-DD, for example 2026-11-28." and nothing is scanned.
+- [ ] Every date on the pages and in the panel reads 2026-11-28, every time 13:05 on a 24-hour clock: the log, the Added column of Lists, the last check on the Overview.
 
 Advanced:
 
@@ -363,7 +365,7 @@ Block and trust:
 - [ ] The category list with the keyboard: Tab from the state under the name lands on the current category, the next Tab reaches the pane. Up, Down, Home and End (and Left and Right, also in a narrow window) move between the categories and the pane follows. Shift+Tab from the pane comes back to the current category. After every arrow key the focus ring is on the category whose pane is shown, and the next arrow key goes on from there.
 - [ ] Lists, add an entry, then remove a row of the table: the bar of the add stays above the table without "Undo", the removed row offers "Undo", and no row moves. Undo of the removal puts the row back.
 - [ ] Outgoing mail, protection waiting for the scan: directly under the progress of the scan, before "Sent folders", the pane reads "Protection switches on when the scan has finished. If you cancel the scan, protection stays off." Afterwards the same place says what came of it.
-- [ ] Outgoing mail with a screen reader: entering the row of the scan announces the group "Scan of sent mail" with the hint of the dates once; the parts of a date field do not repeat it.
+- [ ] Outgoing mail with a screen reader: entering the row of the scan announces the group "Scan of sent mail" with the hint of the dates once. Each calendar button is named for its field ("Pick the first day from the calendar", "Pick the last day from the calendar").
 - [ ] Lists: the lead says what the white list and the black list do and that an address entry beats a domain entry; "Learn more" starts with how a sender is matched.
 - [ ] Incoming mail, an account without a screening folder: "... stays where it is until you choose or create a folder below." The warning on the Overview has the button "Set up the folder" (or "Set up the folders"). The bar "Mail without an AI verdict is now moved ..." has the button "Show the setting".
 - [ ] Polish log and popup: "przeniesiono do folderu do sprawdzenia"; observed decisions read "trafiłaby do Niechcianych", "trafiłaby do folderu do sprawdzenia", "trafiłaby do Odebranych".

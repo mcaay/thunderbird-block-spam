@@ -6,8 +6,8 @@ import type { FolderRef, Settings } from "../../core/types";
 import { t } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
 import { wishOutcomeText } from "../../tb/stateText";
-import { button, byId, description, fieldError, guard, h, learnMore, reconcile, removedRows, replace, setUnavailable, withMore } from "../dom";
-import { endOfLocalDay } from "../fields";
+import { button, byId, description, fieldError, guard, h, iconButton, learnMore, reconcile, removedRows, replace, setUnavailable, withMore } from "../dom";
+import { endOfLocalDay, isoDayStart } from "../fields";
 import { chosenIn, hasFolder, sentFolders, withoutFolder } from "../model";
 import type { AccountView, Model } from "../model";
 import type { Section, Shell } from "../section";
@@ -18,13 +18,50 @@ function update(patch: SettingsPatch): Promise<unknown> {
   return send("updateSettings", { patch });
 }
 
-/** Local midnight of a date input value (YYYY-MM-DD), or null when empty. */
-function dayStart(value: string): number | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    return null;
-  }
-  const [year, month, day] = value.split("-").map(Number) as [number, number, number];
-  return new Date(year, month - 1, day).getTime();
+interface DateField {
+  element: HTMLElement;
+  input: HTMLInputElement;
+  setDisabled(disabled: boolean): void;
+}
+
+/**
+ * A date typed as YYYY-MM-DD whatever the language (decided by the owner on 2026-11-28), with a button that opens
+ * Thunderbird's own calendar. Thunderbird's date field writes a date in the order of the language, so it stays
+ * invisible at the foot of the button and lends only its calendar.
+ */
+function isoDateField(id: string, pickLabel: string, onEdit: () => void): DateField {
+  const input = h("input", {
+    type: "text",
+    id,
+    class: "iso-date",
+    attrs: { inputmode: "numeric", autocomplete: "off", spellcheck: "false", maxlength: "10", placeholder: t("datePlaceholder") },
+    oninput: onEdit,
+  });
+  const picker = h("input", { type: "date", class: "date-picker", tabIndex: -1, attrs: { "aria-hidden": "true" } });
+  picker.addEventListener("change", () => {
+    if (picker.value !== "") {
+      input.value = picker.value;
+      onEdit();
+    }
+    input.focus();
+  });
+  const open = iconButton("calendar", pickLabel, () => {
+    picker.value = typeof isoDayStart(input.value) === "number" ? input.value.trim() : "";
+    try {
+      picker.showPicker();
+    } catch {
+      // Without the calendar the date can still be typed.
+      input.focus();
+    }
+  });
+  return {
+    element: h("span", { class: "iso-date-field" }, input, picker, open),
+    input,
+    setDisabled(disabled) {
+      input.disabled = disabled;
+      setUnavailable(open, disabled);
+    },
+  };
 }
 
 /** A Sent folder of the account itself is taken off by listing it as removed, any other folder by not listing it as added. */
@@ -52,11 +89,14 @@ export function learningSection(shell: Shell): Section {
       section.render(shown);
     }
   });
-  // The field itself is Thunderbird's own date control. What it expects and what an empty field means is said under it,
-  // and belongs to the group of their row: each field is several stops of the keyboard, and the hint is read once.
-  const from = h("input", { type: "date", id: "scan-from", oninput: () => rangeError.set(null) });
-  const to = h("input", { type: "date", id: "scan-to", oninput: () => rangeError.set(null) });
-  const rangeError = fieldError(to, "scan-range-error");
+  // What the fields expect and what an empty field means is said under them, and belongs to the group of their row.
+  const from = isoDateField("scan-from", t("scanFromPick"), () => {
+    fromError.set(null);
+    rangeError.set(null);
+  });
+  const to = isoDateField("scan-to", t("scanToPick"), () => rangeError.set(null));
+  const fromError = fieldError(from.input, "scan-from-error");
+  const rangeError = fieldError(to.input, "scan-range-error");
   const status = scanStatusView();
   /** What the scan means for protection that waits for it, or waited: said here too, directly under the scan, where it is started and cancelled. */
   const wishLine = h("p", { class: "wish-line", hidden: true, attrs: { role: "status" } });
@@ -68,15 +108,27 @@ export function learningSection(shell: Shell): Section {
     starting = true;
     drawStart();
     void guard(async () => {
-      const fromTime = dayStart(from.value);
-      const toDay = dayStart(to.value);
+      const fromTime = isoDayStart(from.input.value);
+      const toDay = isoDayStart(to.input.value);
+      // A date that is not one never becomes "no limit": the scan would read far more than was asked for.
+      if (fromTime === false) {
+        fromError.set(t("scanDateInvalid"));
+        from.input.focus();
+        return;
+      }
+      if (toDay === false) {
+        rangeError.set(t("scanDateInvalid"));
+        to.input.focus();
+        return;
+      }
       // messages.query includes toDate, so exclude midnight of the following day.
       const toTime = toDay === null ? null : endOfLocalDay(toDay);
       if (fromTime !== null && toTime !== null && fromTime >= toTime) {
         rangeError.set(t("scanRangeInvalid"));
-        to.focus();
+        to.input.focus();
         return;
       }
+      fromError.set(null);
       rangeError.set(null);
       await send("startScan", { from: fromTime, to: toTime });
       shell.startPolling();
@@ -97,8 +149,8 @@ export function learningSection(shell: Shell): Section {
     }
     // The dates belong to the button: while it cannot start a scan they have nothing to limit.
     const idle = accountCount > 0 && !scanRunning;
-    from.disabled = !idle;
-    to.disabled = !idle;
+    from.setDisabled(!idle);
+    to.setDisabled(!idle);
   }
 
   /** Said in place of the folder lists while Thunderbird has no mail account. */
@@ -117,13 +169,14 @@ export function learningSection(shell: Shell): Section {
       // The row of the scan is a group named by its heading and described by the hint under it.
       { class: "row", attrs: { role: "group", "aria-labelledby": "scan-title", "aria-describedby": "scan-dates-hint" } },
       h("label", { for: "scan-from", text: t("scanFrom") }),
-      from,
+      from.element,
       h("label", { for: "scan-to", text: t("scanTo") }),
-      to,
+      to.element,
       start,
       cancel,
     ),
     h("div", { class: "description", id: "scan-dates-hint", text: t("scanDatesHint") }),
+    fromError.element,
     rangeError.element,
     status.element,
     wishLine,

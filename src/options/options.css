@@ -651,9 +651,31 @@ h2 > .state {
   max-width: 360px;
 }
 
-/* A date field has one width, with its calendar button and without it (an unavailable one has none), so the button after it never moves. */
-input[type="date"] {
-  width: 9.5em;
+/* A date is typed as YYYY-MM-DD in a plain field. The calendar button after it opens Thunderbird's own calendar. */
+.iso-date-field {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+input.iso-date {
+  width: 8em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Thunderbird's own date field lends only its calendar: it is invisible, at the foot of the button that opens it. */
+input.date-picker {
+  position: absolute;
+  inset-inline-end: 0;
+  bottom: 0;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* A number is typed into a plain field, as wide as its two decimals need. */

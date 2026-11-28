@@ -1,6 +1,24 @@
 // Fields that show a stored setting. The page is redrawn after every storage change,
 // often while the background writes the log, and must never overwrite an edit.
 
+/**
+ * A day typed as YYYY-MM-DD: its local midnight. Null for an empty field, false for anything that is not such a
+ * day, such as 2026-02-30 or 28.11.2026, so that a typing error never silently becomes "no limit".
+ */
+export function isoDayStart(value: string): number | null | false {
+  const text = value.trim();
+  if (text === "") {
+    return null;
+  }
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (match === null) {
+    return false;
+  }
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const date = new Date(year, month - 1, day);
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day ? date.getTime() : false;
+}
+
 /** Inclusive end of a date input's local day, also across daylight-saving changes. */
 export function endOfLocalDay(start: number): number {
   const next = new Date(start);

@@ -726,7 +726,7 @@
     "message": "Sent on or before:"
   },
   "scanDatesHint": {
-    "message": "Both dates are optional. Type the day, month and year in the order the field shows, or pick a day from its calendar. An empty field sets no limit on that side."
+    "message": "Both dates are optional. Type a date as YYYY-MM-DD or pick a day from the calendar. An empty field sets no limit on that side."
   },
   "scanStart": {
     "message": "Scan sent mail"
@@ -736,6 +736,18 @@
   },
   "scanCancel": {
     "message": "Cancel scan"
+  },
+  "datePlaceholder": {
+    "message": "YYYY-MM-DD"
+  },
+  "scanFromPick": {
+    "message": "Pick the first day from the calendar"
+  },
+  "scanToPick": {
+    "message": "Pick the last day from the calendar"
+  },
+  "scanDateInvalid": {
+    "message": "Type the date as YYYY-MM-DD, for example 2026-11-28."
   },
   "scanRangeInvalid": {
     "message": "The end date is before the start date."

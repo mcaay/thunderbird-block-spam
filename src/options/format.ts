@@ -4,48 +4,52 @@ function sameDay(a: Date, b: Date): boolean {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 }
 
-function clock(date: Date, locale?: string): string {
-  return date.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+function pad(value: number): string {
+  return String(value).padStart(2, "0");
 }
 
 /**
- * A moment as short as it can be said: the time for today ("20:35"), day and month
- * for this year, the whole date for older ones.
+ * The day of a moment as ISO 8601 writes it, "2026-11-21", in local time. Decided by the owner on 2026-11-28: dates
+ * are always written this way, whatever the language of Thunderbird or of the system.
  */
-export function formatShortTime(time: number, now: number, locale?: string): string {
+export function isoDay(date: Date): string {
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** The time of day on a 24-hour clock, "20:35", as ISO 8601 writes it. */
+function clock(date: Date): string {
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/** A moment as short as it can be said: the time for today ("20:35"), the date for any other day ("2026-11-20"). */
+export function formatShortTime(time: number, now: number): string {
   const date = new Date(time);
-  const today = new Date(now);
-  if (sameDay(date, today)) {
-    return clock(date, locale);
-  }
-  return date.getFullYear() === today.getFullYear()
-    ? date.toLocaleDateString(locale, { day: "numeric", month: "numeric" })
-    : date.toLocaleDateString(locale, { day: "numeric", month: "numeric", year: "numeric" });
+  return sameDay(date, new Date(now)) ? clock(date) : isoDay(date);
 }
 
 /**
- * A moment in two parts: the date, when it is not today (day and month for this year,
- * the whole date for older ones), and the time of day. The log shows the date above
+ * A moment in two parts: the date, when it is not today, and the time of day. The log shows the date above
  * the time, so that the column is as wide as the longer of the two, not as their sum.
  */
-export function logTimeParts(time: number, now: number, locale?: string): { date: string | null; clock: string } {
+export function logTimeParts(time: number, now: number): { date: string | null; clock: string } {
   const date = new Date(time);
-  return { date: sameDay(date, new Date(now)) ? null : formatShortTime(time, now, locale), clock: clock(date, locale) };
+  return { date: sameDay(date, new Date(now)) ? null : isoDay(date), clock: clock(date) };
 }
 
-/** The same in one line: "20:35" for today, "21.11, 20:35" for another day. */
-export function formatLogTime(time: number, now: number, locale?: string): string {
-  const parts = logTimeParts(time, now, locale);
-  return parts.date === null ? parts.clock : `${parts.date}, ${parts.clock}`;
+/** The same in one line: "20:35" for today, "2026-11-20 20:35" for another day. */
+export function formatLogTime(time: number, now: number): string {
+  const parts = logTimeParts(time, now);
+  return parts.date === null ? parts.clock : `${parts.date} ${parts.clock}`;
 }
 
-/** The complete date and time, in numbers only, for tooltips. */
-export function formatFullTime(time: number, locale?: string): string {
-  return new Date(time).toLocaleString(locale, { dateStyle: "short", timeStyle: "medium" });
+/** The complete date and time, "2026-11-20 20:35:07", for tooltips. */
+export function formatFullTime(time: number): string {
+  const date = new Date(time);
+  return `${isoDay(date)} ${clock(date)}:${pad(date.getSeconds())}`;
 }
 
-export function formatDate(time: number, locale?: string): string {
-  return new Date(time).toLocaleDateString(locale);
+export function formatDate(time: number): string {
+  return isoDay(new Date(time));
 }
 
 /** A score with two decimals, written the way the given language writes numbers: 0.97, or 0,97 in Polish. */
