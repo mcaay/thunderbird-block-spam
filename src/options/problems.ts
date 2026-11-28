@@ -46,6 +46,7 @@ export function problemsOf(model: Model): Problem[] {
     scanNeeded: scanNeeded(model),
     hostGranted,
     now: Date.now(),
+    scoringPausedUntil: model.status.scoringPausedUntil,
   });
 }
 

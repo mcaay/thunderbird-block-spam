@@ -126,6 +126,8 @@ let scanJob: Promise<void> | null = null;
 let scoringJob: Promise<unknown> | null = null;
 /** Set while a reset runs: no new work starts, and the state that is being deleted writes nothing any more. */
 let resetting = false;
+/** How many resets began in this session, so that work which began before one keeps nothing of it. */
+let resets = 0;
 
 /** How long the confirmation of "Test AI on selected messages" stays valid. */
 const SCORE_TOKEN_MS = 2 * 60 * 1000;
@@ -925,10 +927,10 @@ function publicRecord(command: StoredCommand): CommandRecord {
   return { id: command.id, time: command.time, source: command.source, lines: command.lines, failed: command.failed, undoable: command.undoable };
 }
 
-/** Runs a command on the given messages. Null when there is nothing to act on. */
+/** Runs a command on the given messages. Null when there is nothing to act on, and while a reset deletes everything. */
 async function executeCommand(command: CommandName, messages: MessageInfo[]): Promise<CommandOutcome | null> {
   await ready;
-  if (app === null || messages.length === 0) {
+  if (app === null || resetting || messages.length === 0) {
     return null;
   }
   const engine = app.engine;
@@ -942,8 +944,10 @@ async function executeCommand(command: CommandName, messages: MessageInfo[]): Pr
  * A command that changed nothing leaves the one before it in place.
  */
 async function recordCommand(command: CommandName, messages: MessageInfo[], source: CommandSource): Promise<CommandRecord | null> {
+  const era = resets;
   const outcome = await executeCommand(command, messages);
-  if (outcome === null) {
+  // A reset that began meanwhile deletes the command too: nothing of it is kept or announced.
+  if (outcome === null || resetting || resets !== era) {
     return null;
   }
   const { undo } = outcome;
@@ -1593,6 +1597,7 @@ const handlers: Handlers = {
         accessPointId: signIn?.accessPointId ?? null,
       },
       scoring,
+      scoringPausedUntil: app === null ? null : app.state.ceiling.pausedUntil(Date.now()),
       wish: {
         waiting: wish.waiting !== null,
         outcome: wish.outcome,
@@ -2199,6 +2204,7 @@ const handlers: Handlers = {
     // A reset is final: from here on no new work starts, and the old state writes nothing any more, so that a scan,
     // a test, live learning or a token refresh still running cannot bring back what is deleted.
     resetting = true;
+    resets += 1;
     try {
       if (app !== null) {
         app.state.retire();

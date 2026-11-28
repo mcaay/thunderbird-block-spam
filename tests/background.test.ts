@@ -213,6 +213,49 @@ describe("reset", () => {
     expect(entries.filter((entry) => entry.source === "scan")).toEqual([]);
     expect(fake.storage[KEY_META]).toMatchObject({ sentScanAt: null, scanned: [] });
   });
+
+  it("runs no shortcut and no command of the context menu while it deletes everything", async () => {
+    // A long scan keeps the reset waiting, so that the commands come while it runs.
+    const sent = Array.from({ length: 400 }, (_, index) => ({ ...FakeBrowser.header(index + 1, "Me <me@mycompany.example>", "f-sent"), recipients: [`person${index}@customer${index}.example`] }));
+    const message = FakeBrowser.header(1000, "Mike <mike@outreach.example>");
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()) });
+    fake.folderMessages.set("f-sent", sent);
+    fake.folderMessages.set("f-inbox", [message]);
+    fake.selected = [message];
+    const background = await loadBackground(fake, fakeFetch({}).fetch);
+    await settle();
+    await background.send("startScan", { from: null, to: null });
+    const reset = background.send("resetData", {});
+    background.fire(fake.api.commands.onCommand as unknown as FakeEvent, "block-domain", { id: 1, type: "mail", active: true });
+    background.fire(fake.api.menus.onClicked as unknown as FakeEvent, { menuItemId: "block-address", selectedMessages: { id: null, messages: [message] } });
+    expect(await reset).toEqual({ ok: true, result: null });
+    await settle();
+    expect(fake.moves).toEqual([]);
+    expect(fake.notifications).toEqual([]);
+    expect(fake.storage[KEY_LAST_COMMAND]).toBeUndefined();
+    expect(((fake.storage[KEY_ENTRIES] as { list: string }[] | undefined) ?? []).filter((entry) => entry.list === "black")).toEqual([]);
+  });
+});
+
+describe("the hourly ceiling of scoring", () => {
+  it("tells the settings page and the popup until when scoring is paused", async () => {
+    const now = Date.now();
+    const settings = { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000 };
+    const point = accessPoint({ id: "ai", type: "openai-chat", endpoint: COLLECTOR });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: settings, [KEY_ACCESS_POINTS]: [point] });
+    fake.granted.add("https://collector.example/*");
+    const messages = Array.from({ length: 300 }, (_, index) => ({ ...FakeBrowser.header(index + 1, `sender@unknown${index}.example`), date: new Date(now) }));
+    fake.folderMessages.set("f-inbox", messages);
+    const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.1" } }] }));
+    const background = await loadBackground(fake, http.fetch);
+    await settle();
+    expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { scoringPausedUntil: null } });
+    background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, messages[0]?.folder, { id: null, messages });
+    await settleUntil(() => http.requests.length >= 300);
+    const reply = await background.send("getStatus", {});
+    expect(reply).toMatchObject({ ok: true, result: { scoringPausedUntil: expect.any(Number) } });
+    expect(reply.ok && (reply.result.scoringPausedUntil ?? 0) > Date.now()).toBe(true);
+  });
 });
 
 describe("scoring selected messages", () => {

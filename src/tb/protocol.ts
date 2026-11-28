@@ -237,6 +237,8 @@ export interface Status {
   signIn: SignInStatus;
   /** A test of selected messages is running. */
   scoring: boolean;
+  /** Until when scoring is paused because the most messages an hour were sent, or null. */
+  scoringPausedUntil: number | null;
   /** "Switch protection on" that waits for the scan: whether one is waiting, and what the last one came to until the user has seen it. */
   wish: {
     waiting: boolean;
