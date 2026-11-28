@@ -196,10 +196,23 @@ describe("reset", () => {
     const openai = await fakeOpenAi();
     const background = await loadBackground(fake, openai.http.fetch);
     expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { fatal: expect.stringContaining("cutoff") } });
-    expect(await background.send("resetData", {})).toEqual({ ok: true, result: null });
+    expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: [] } });
     expect(openai.revoked()).toEqual(["refresh-1"]);
     expect(fake.storage[KEY_ACCESS_POINTS]).toBeUndefined();
     expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { fatal: null } });
+  });
+
+  it("names the ChatGPT services whose end of session OpenAI did not confirm, after it deleted everything", async () => {
+    const points = [
+      accessPoint({ id: "plan", name: "Work plan", type: "chatgpt", auth: { clientId: "oaiapp_1", subject: "s", email: "e@example.com", idToken: "i", accessToken: "a", refreshToken: "refresh-1", expiresAt: 1, earliestRefreshAt: 0, scopes: [] } }),
+    ];
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: points });
+    const openai = await fakeOpenAi();
+    openai.handlers[REVOKE_URL] = () => new Response("", { status: 503 });
+    const background = await loadBackground(fake, openai.http.fetch);
+    await settle();
+    expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: ["Work plan"] } });
+    expect(fake.storage[KEY_ACCESS_POINTS]).toBeUndefined();
   });
 
   it("is final: a scan that was running when it started writes nothing of the old state after it", async () => {
@@ -209,7 +222,7 @@ describe("reset", () => {
     const background = await loadBackground(fake, fakeFetch({}).fetch);
     await settle();
     await background.send("startScan", { from: null, to: null });
-    expect(await background.send("resetData", {})).toEqual({ ok: true, result: null });
+    expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: [] } });
     await settle();
     // Only what a fresh start writes: no entry the scan learned, no record of the scan.
     const entries = (fake.storage[KEY_ENTRIES] as { source: string }[] | undefined) ?? [];
@@ -231,7 +244,7 @@ describe("reset", () => {
     const reset = background.send("resetData", {});
     background.fire(fake.api.commands.onCommand as unknown as FakeEvent, "block-domain", { id: 1, type: "mail", active: true });
     background.fire(fake.api.menus.onClicked as unknown as FakeEvent, { menuItemId: "block-address", selectedMessages: { id: null, messages: [message] } });
-    expect(await reset).toEqual({ ok: true, result: null });
+    expect(await reset).toEqual({ ok: true, result: { unconfirmed: [] } });
     await settle();
     expect(fake.moves).toEqual([]);
     expect(fake.notifications).toEqual([]);
@@ -1730,6 +1743,22 @@ describe("import", () => {
     expect(reply).toMatchObject({ ok: false, code: "import-invalid" });
     expect(fake.storage[KEY_ENTRIES]).toBeUndefined();
   });
+
+  it("names a replaced ChatGPT service whose end of session OpenAI did not confirm", async () => {
+    const plan = accessPoint({ id: "plan", name: "Work plan", type: "chatgpt", auth: { clientId: "oaiapp_1", subject: "s", email: "e@example.com", idToken: "i", accessToken: "a", refreshToken: "refresh-1", expiresAt: 1, earliestRefreshAt: 0, scopes: [] } });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [plan] });
+    const openai = await fakeOpenAi();
+    openai.handlers[REVOKE_URL] = () => new Response("", { status: 503 });
+    const background = await loadBackground(fake, openai.http.fetch);
+    await settle();
+    const exported = await background.send("exportData", {});
+    if (!exported.ok) {
+      throw new Error(exported.error);
+    }
+    const reply = await background.send("importData", { file: { ...exported.result.file, accessPoints: [] }, mode: "replace" });
+    expect(reply).toMatchObject({ ok: true, result: { mode: "replace", unconfirmed: ["Work plan"] } });
+    expect(fake.storage[KEY_ACCESS_POINTS]).toEqual([]);
+  });
 });
 
 describe("ChatGPT sign-in", () => {
@@ -2234,7 +2263,7 @@ describe("optional permissions, given back when nothing needs them", () => {
     const { fake, background } = await setup([openai], ["https://api.openai.com/*"]);
     fake.grantedApis.add("accountsFolders");
     fake.dataCollection = new Set(["personalCommunications", "personallyIdentifyingInfo"]);
-    expect(await background.send("resetData", {})).toEqual({ ok: true, result: null });
+    expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: [] } });
     expect(fake.granted).toEqual(new Set());
     expect(fake.grantedApis).toEqual(new Set());
     expect(fake.dataCollection).toEqual(new Set());

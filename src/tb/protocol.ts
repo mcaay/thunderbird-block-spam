@@ -120,7 +120,8 @@ export interface Requests {
   undoImport: { request: { id: string }; result: { removed: number; restored: number; changedSince: number } };
   /** Forgets what is kept for taking the last merge back. */
   forgetImport: { request: Record<string, never>; result: null };
-  resetData: { request: Record<string, never>; result: null };
+  /** `unconfirmed`: the ChatGPT services whose end of session OpenAI did not confirm. Everything here is deleted all the same. */
+  resetData: { request: Record<string, never>; result: { unconfirmed: string[] } };
   /**
    * The selection of a tab: how many messages, counted up to one more than the limit
    * of a scoring run, and for a single message the sender the commands would act on.
@@ -159,6 +160,8 @@ export type ImportReply = Omit<ImportReport, "undo"> & {
   undoId: string | null;
   /** AI services that were imported switched off, because protection is on and the sent mail was not scanned yet. */
   servicesOff: number;
+  /** The replaced ChatGPT services whose end of session OpenAI did not confirm. Their sign-ins are gone here all the same. */
+  unconfirmed: string[];
   /** The file would have started moving mail without an AI verdict, and that was not taken over, for the same reason. */
   noVerdictKept: boolean;
 };

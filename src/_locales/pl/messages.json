@@ -815,6 +815,12 @@
   "reason_ai_off_account": {
     "message": "Usługi AI nie są pytane o pocztę tego konta"
   },
+  "exportShortened": {
+    "message": "Usługi, których adres zawierał nazwę użytkownika, hasło, zapytanie lub fragment: $1. W pliku te adresy są bez nich, a usługi są wyłączone."
+  },
+  "revocationUnconfirmedOf": {
+    "message": "OpenAI nie potwierdziło zakończenia sesji tych usług: $1. Ich dane logowania usunięto z tego komputera; aplikację możesz odłączyć w ustawieniach ChatGPT."
+  },
   "warnScanWaiting_one": {
     "message": "Konto $2 nie jest jeszcze chronione: żadne skanowanie nie przeczytało jego wysłanej poczty. Do tego czasu jego nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona."
   },

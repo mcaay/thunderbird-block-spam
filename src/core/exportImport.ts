@@ -95,6 +95,23 @@ export interface ExportResult {
   file: ExportFile;
   /** Entries and folder choices of accounts that no longer exist. They are left out. */
   skipped: number;
+  /** Services whose address was written without its user name, password, query or fragment, and switched off. */
+  shortened: number;
+}
+
+/**
+ * The address of a service without what can carry a credential: the user name and password, the query and the
+ * fragment. Null when it holds none of them (or is no address), and it is written as it is.
+ */
+function withoutCredentialParts(endpoint: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    return null;
+  }
+  const holds = url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "" || endpoint.includes("?") || endpoint.includes("#");
+  return holds ? `${url.protocol}//${url.host}${url.pathname}` : null;
 }
 
 export function buildExport(
@@ -132,9 +149,21 @@ export function buildExport(
     return result;
   };
 
+  // Secrets (API keys, sign-in tokens) and temporary state are never exported, and neither is a credential in an
+  // address: a shortened address may lack what the service needs, so that service comes switched off.
+  let shortened = 0;
+  const accessPoints = source.accessPoints.map((point): ExportedAccessPoint => {
+    const clean = withoutCredentialParts(point.endpoint);
+    if (clean !== null) {
+      shortened += 1;
+    }
+    return { type: point.type, name: point.name, enabled: clean === null && point.enabled, endpoint: clean ?? point.endpoint, model: point.model };
+  });
+
   const { settings } = source;
   return {
     skipped,
+    shortened,
     file: {
       format: EXPORT_FORMAT,
       version: EXPORT_VERSION,
@@ -156,14 +185,7 @@ export function buildExport(
         monitoredFoldersAdded: folders(settings.monitoredFoldersAdded),
         screeningFolders: folders(settings.screeningFolders),
       },
-      // Secrets (API keys, sign-in tokens) and temporary state are never exported.
-      accessPoints: source.accessPoints.map((point) => ({
-        type: point.type,
-        name: point.name,
-        enabled: point.enabled,
-        endpoint: point.endpoint,
-        model: point.model,
-      })),
+      accessPoints,
       // By email address, like everything of an account: another computer takes only what it has itself.
       scanned: (source.scanned ?? []).flatMap((item) => {
         const account = references.get(item.accountId);

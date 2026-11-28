@@ -815,6 +815,12 @@
   "reason_ai_off_account": {
     "message": "AI services are not asked about mail of this account"
   },
+  "exportShortened": {
+    "message": "Services whose address held a user name, a password, a query or a fragment: $1. The file has these addresses without them, with the services switched off."
+  },
+  "revocationUnconfirmedOf": {
+    "message": "OpenAI did not confirm that the sessions of these services ended: $1. Their sign\u2011ins were removed from this computer; you can disconnect the app in ChatGPT settings."
+  },
   "warnScanWaiting_one": {
     "message": "$2 is not protected yet: no scan has read its sent mail. Until one has, its new mail is not checked, sent to an AI service or moved."
   },

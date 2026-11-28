@@ -96,6 +96,10 @@ function reportLines(report: ImportReply): (string | Child[])[] {
   if (report.servicesOff > 0) {
     lines.push(tNodes("importServicesOff", String(report.servicesOff), pane("ai", t("catAi"))));
   }
+  if (report.unconfirmed.length > 0) {
+    // The replaced sign-ins are gone here; that OpenAI ended their sessions is not certain.
+    lines.push(t("revocationUnconfirmedOf", report.unconfirmed.join(", ")));
+  }
   if (report.noVerdictKept) {
     lines.push(tNodes("importNoVerdictKept", pane("incoming", t("catIncoming"))));
   }
@@ -256,7 +260,8 @@ export function backupSection(): Section {
           async () => {
             const result = await send("exportData", {});
             download(`block-spam-export-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(result.file, null, 2));
-            exportStatus.set(result.skipped > 0 ? t("exportSkipped", result.skipped) : t("exportDone"), "ok");
+            const done = result.skipped > 0 ? t("exportSkipped", result.skipped) : t("exportDone");
+            exportStatus.set(result.shortened > 0 ? `${done} ${t("exportShortened", result.shortened)}` : done, "ok");
           },
           (message) => exportStatus.set(message, "error"),
         ),

@@ -1422,21 +1422,27 @@ async function revoke(auth: ChatGptAuth | null): Promise<boolean> {
   return auth === null ? true : withKeepAlive(() => revokeSession(httpFetch, auth));
 }
 
-/** The sign-ins in stored data, read leniently: Reset runs when the data may be invalid. */
-function storedSessions(raw: Record<string, unknown>): ChatGptAuth[] {
+/** The sign-ins in stored data with the names of their services, read leniently: Reset runs when the data may be invalid. */
+function storedSessions(raw: Record<string, unknown>): { name: string; auth: ChatGptAuth }[] {
   const points = raw[KEY_ACCESS_POINTS];
-  const sessions: ChatGptAuth[] = [];
+  const sessions: { name: string; auth: ChatGptAuth }[] = [];
   for (const point of Array.isArray(points) ? points : []) {
-    const auth: unknown = typeof point === "object" && point !== null ? (point as { auth?: unknown }).auth : null;
+    const { auth, name } = typeof point === "object" && point !== null ? (point as { auth?: unknown; name?: unknown }) : { auth: null, name: null };
     if (typeof auth !== "object" || auth === null) {
       continue;
     }
     const { refreshToken, clientId } = auth as { refreshToken?: unknown; clientId?: unknown };
     if (typeof refreshToken === "string" && refreshToken !== "" && typeof clientId === "string") {
-      sessions.push(auth as ChatGptAuth);
+      sessions.push({ name: typeof name === "string" && name !== "" ? name : t("type_chatgpt"), auth: auth as ChatGptAuth });
     }
   }
   return sessions;
+}
+
+/** Ends the sessions and names the services whose end OpenAI did not confirm. */
+async function revokeAll(sessions: readonly { name: string; auth: ChatGptAuth | null }[]): Promise<string[]> {
+  const confirmed = await Promise.all(sessions.map((session) => revoke(session.auth).catch(() => false)));
+  return sessions.filter((_session, index) => confirmed[index] !== true).map((session) => session.name);
 }
 
 // ---------------------------------------------------------------------------
@@ -2158,6 +2164,8 @@ const handlers: Handlers = {
     const scanned = report.scanned ?? undefined;
     let servicesOff = 0;
     let noVerdictKept = false;
+    /** The replaced ChatGPT services whose end of session OpenAI did not confirm. */
+    let unconfirmed: string[] = [];
     if (report.mode === "replace") {
       // An account that the file's scans did not read waits for its own scan and is not protected before. Without
       // any scan in the file, nobody is learned.
@@ -2192,11 +2200,12 @@ const handlers: Handlers = {
       }
       // The replaced ChatGPT sign-ins are gone: end their sessions. Their tokens are
       // cleared first, so that a token refresh still running is not installed.
-      const sessions = previous.map((point) => point.auth);
+      const sessions = previous.map((point) => ({ name: point.name, auth: point.auth }));
       for (const point of previous) {
         point.auth = null;
       }
-      await Promise.all(sessions.map((auth) => revoke(auth).catch(() => false)));
+      // Said after the import, as when one service is removed: the sign-in is gone here, the session may not be.
+      unconfirmed = await revokeAll(sessions);
       // A sign-in started again for a replaced service ends with it.
       await cancelSignInOf(previous.map((point) => point.id));
       // The hosts of the replaced services go back, unless a service of the committed file needs them.
@@ -2206,7 +2215,7 @@ const handlers: Handlers = {
     }
     mail.resetCache();
     await withKeepAlive(() => engine.sweepIfNeeded());
-    return { ...summary, undoId, servicesOff, noVerdictKept };
+    return { ...summary, undoId, servicesOff, noVerdictKept, unconfirmed };
   },
 
   async undoImport({ id }) {
@@ -2248,6 +2257,7 @@ const handlers: Handlers = {
     // a test, live learning or a token refresh still running cannot bring back what is deleted.
     resetting = true;
     resets += 1;
+    let unconfirmed: string[] = [];
     try {
       if (app !== null) {
         app.state.retire();
@@ -2267,8 +2277,9 @@ const handlers: Handlers = {
       await clearSignIn(true);
       // The tokens are about to be forgotten, and the raw data the page offers to download
       // contains them: end those sessions first, as signing out and removing do. Read after the work above has
-      // ended, so that a token a refresh got meanwhile is ended too.
-      await Promise.all(storedSessions(await store.all()).map((auth) => revoke(auth).catch(() => false)));
+      // ended, so that a token a refresh got meanwhile is ended too. The services whose end was not confirmed are
+      // named afterwards, as when one service is removed.
+      unconfirmed = await revokeAll(storedSessions(await store.all()));
       await store.clear();
       await releaseEverything();
       app = null;
@@ -2284,7 +2295,7 @@ const handlers: Handlers = {
     }
     await syncAlarm();
     requestTick();
-    return null;
+    return { unconfirmed };
   },
 
   async selection({ tabId, confirm }) {

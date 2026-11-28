@@ -302,8 +302,12 @@ export function overviewSection(shell: Shell): Section {
             confirmLabel: t("fatalResetConfirm"),
             danger: true,
             onConfirm: async () => {
-              await send("resetData", {});
+              const { unconfirmed } = await send("resetData", {});
               await shell.refresh();
+              if (unconfirmed.length > 0) {
+                // As when one service is removed: the sign-in is gone here, the session at OpenAI may not be.
+                await dialog({ title: t("chatgptRevocationTitle"), body: [t("revocationUnconfirmedOf", unconfirmed.join(", "))], confirmLabel: t("ok"), hideCancel: true });
+              }
             },
           }),
         ),

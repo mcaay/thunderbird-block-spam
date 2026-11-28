@@ -133,6 +133,29 @@ describe("export", () => {
     }
   });
 
+  it("writes no credential that an address of a service holds, and switches such a service off in the file", () => {
+    const stored = source();
+    stored.accessPoints = [
+      accessPoint({ id: "q", name: "Query", type: "systemone", endpoint: "https://gateway.example/v1/score?key=k-secret-1#part" }),
+      accessPoint({ id: "u", name: "User", type: "openai-chat", endpoint: "https://user:p-secret-2@llm.example:8443/v1" }),
+      accessPoint({ id: "c", name: "Clean", type: "openai-chat", endpoint: "https://api.example.com/v1" }),
+    ];
+    const { file, shortened } = buildExport(stored, ACCOUNTS, NOW);
+    expect(shortened).toBe(2);
+    expect(file.accessPoints).toMatchObject([
+      { name: "Query", enabled: false, endpoint: "https://gateway.example/v1/score" },
+      { name: "User", enabled: false, endpoint: "https://llm.example:8443/v1" },
+      { name: "Clean", enabled: true, endpoint: "https://api.example.com/v1" },
+    ]);
+    const text = JSON.stringify(file);
+    for (const secret of ["k-secret-1", "p-secret-2", "user:", "#part"]) {
+      expect(text, secret).not.toContain(secret);
+    }
+    // The services here are left as they are.
+    expect(stored.accessPoints[0]?.endpoint).toBe("https://gateway.example/v1/score?key=k-secret-1#part");
+    expect(buildExport(source(), ACCOUNTS, NOW).shortened).toBe(0);
+  });
+
   it("names an account by its email address, or by its name when it has none", () => {
     expect(accountReference(ACCOUNTS[0] as AccountInfo)).toBe("me@mycompany.example");
     expect(accountReference(ACCOUNTS[2] as AccountInfo)).toBe("name:Local Folders");
