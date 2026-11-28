@@ -598,6 +598,12 @@ async function coverAccounts(): Promise<void> {
         switches = withAccountSwitch(switches, accountId, false, now, "waiting");
       }
     }
+    // An account that waited and is covered now (the Sent folder that was not read is gone) is protected from now on.
+    for (const item of switches) {
+      if (item.scan === "waiting" && !item.on && !unscanned.includes(item.accountId)) {
+        switches = withAccountSwitch(switches, item.accountId, true, now);
+      }
+    }
     if (switches !== state.settings.accountSwitches) {
       state.settings = { ...state.settings, accountSwitches: switches };
       await state.saveSettings();

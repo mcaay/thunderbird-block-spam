@@ -870,10 +870,10 @@
     "message": "none"
   },
   "importReplacePrompt": {
-    "message": "Its prompt differs from yours."
+    "message": "The prompt in the file differs from yours."
   },
   "importReplaceCutoff": {
-    "message": "Its cutoff differs from yours."
+    "message": "The cutoff in the file differs from yours."
   },
   "undoChangedSince_one": {
     "message": "$1 entry was changed since and stays as it is."
@@ -1596,7 +1596,7 @@
     "message": "Your lists, settings and log stay in your Thunderbird profile. By itself, Block Spam sends only mail from unknown senders, those on neither list, and only to the AI services you added."
   },
   "privacyProvider": {
-    "message": "What an AI service does with the mail it receives is governed by its provider’s terms. With no AI service, or with one that runs on this computer, no mail leaves the computer at all."
+    "message": "What an AI service does with the mail it receives is governed by its provider’s terms. With no AI service, or with one whose model runs on this computer, no mail leaves the computer at all; a local bridge to a cloud service sends it on."
   },
   "privacyAccess": {
     "message": "Block Spam asks Thunderbird only for the permissions it needs, never for full access to Thunderbird or your computer."

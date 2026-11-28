@@ -870,10 +870,10 @@
     "message": "brak"
   },
   "importReplacePrompt": {
-    "message": "Jego prompt różni się od Twojego."
+    "message": "Prompt w pliku różni się od Twojego."
   },
   "importReplaceCutoff": {
-    "message": "Jego próg różni się od Twojego."
+    "message": "Próg w pliku różni się od Twojego."
   },
   "undoChangedSince_one": {
     "message": "$1 wpis zmienił się od tego czasu i pozostaje bez zmian."
@@ -1596,7 +1596,7 @@
     "message": "Listy, ustawienia i log zostają w Twoim profilu programu Thunderbird. Block Spam samoczynnie wysyła wyłącznie pocztę od nieznanych nadawców, czyli tych spoza obu list, i tylko do dodanych przez Ciebie usług AI."
   },
   "privacyProvider": {
-    "message": "Co usługa AI robi z otrzymaną pocztą, określa regulamin jej dostawcy. Bez usługi AI albo z usługą działającą na tym komputerze poczta w ogóle nie opuszcza komputera."
+    "message": "Co usługa AI robi z otrzymaną pocztą, określa regulamin jej dostawcy. Bez usługi AI albo z usługą, której model działa na tym komputerze, poczta w ogóle nie opuszcza komputera; lokalny pośrednik do usługi w chmurze przesyła ją dalej."
   },
   "privacyAccess": {
     "message": "Block Spam prosi program Thunderbird tylko o potrzebne uprawnienia, nigdy o pełny dostęp do programu Thunderbird i komputera."
