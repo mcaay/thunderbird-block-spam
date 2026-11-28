@@ -45,7 +45,7 @@ import type { Child, DialogResult, FieldError, Keyed } from "../dom";
 import { cutoffNumber, mayRedraw, sameNumber } from "../fields";
 import { formatLogTime, formatScore } from "../format";
 import { icon } from "../icons";
-import { LOOPBACK_ORIGIN, requestAccess } from "../permissions";
+import { LOOPBACK_ORIGIN, mailConsentMissing, refreshMailConsent, requestAccess } from "../permissions";
 import type { Model } from "../model";
 import { effectsOf, scanNeeded } from "../problems";
 
@@ -787,6 +787,7 @@ export function aiSection(shell: Shell): Section {
     /** The host the user agreed to in this editor, through "Load models". */
     let consented: string | null = null;
     const lookUp = (): void => {
+      void refreshMailConsent();
       const pattern = patternOf(FIXED_ENDPOINTS[type] ?? endpoint.value);
       if (pattern !== null && !granted.has(pattern)) {
         void browser.permissions
@@ -888,7 +889,8 @@ export function aiSection(shell: Shell): Section {
       onClosed: (result: DialogResult) => void = () => undefined,
     ): void {
       const pattern = patternOf(definition.endpoint);
-      if (pattern === null || alreadyAllowed(pattern)) {
+      // The permission to send mail that the user withdrew in Thunderbird is asked for again with the host.
+      if (pattern === null || (alreadyAllowed(pattern) && !mailConsentMissing())) {
         void guard(run, onError);
         return;
       }

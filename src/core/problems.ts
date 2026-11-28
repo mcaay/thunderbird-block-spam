@@ -2,6 +2,7 @@
 // that follows from it. The settings page shows one warning with a fix per problem, and
 // the popup and the toolbar button count and name them.
 
+import { DIAGNOSTICS } from "./diagnostics";
 import { resolveProtectedFolders } from "./folders";
 import { aiHealth } from "./stats";
 import type { AccessPoint, FolderRef, Settings } from "./types";
@@ -105,7 +106,7 @@ export function scanStep(
 }
 
 /** Why a service needs attention, as the code of the sentence that says what to do about it. */
-export type Remedy = "sign-in" | "permission" | "key-missing" | "key-rejected" | "plan-refused";
+export type Remedy = "sign-in" | "permission" | "consent" | "key-missing" | "key-rejected" | "plan-refused";
 
 /** Whether a ChatGPT plan service holds a sign-in. */
 export function signedIn(point: Pick<AccessPoint, "type" | "auth">): boolean {
@@ -117,6 +118,10 @@ export function signedIn(point: Pick<AccessPoint, "type" | "auth">): boolean {
  * this computer is known not to allow the host of the service.
  */
 export function remedyFor(point: Pick<AccessPoint, "type" | "auth" | "apiKey" | "lastError">, hostGranted: boolean): Remedy {
+  if (point.lastError === DIAGNOSTICS.consentWithdrawn) {
+    // The user withdrew the permission to send mail in Thunderbird: saving the service asks for it again.
+    return "consent";
+  }
   if (point.type === "chatgpt") {
     return signedIn(point) ? (hostGranted ? "plan-refused" : "permission") : "sign-in";
   }

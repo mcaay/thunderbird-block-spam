@@ -1812,7 +1812,7 @@ describe("the scan of the sent mail, remembered", () => {
     const scanned = { list: "white", kind: "domain", value: "customer.example", scope: "all", source: "scan", addedAt: 5 };
     const { fake, background } = await setup({ [KEY_ENTRIES]: [scanned], [KEY_META]: { lastTick: 1, hostId: "urn:uuid:host" } });
     expect(await scanComplete(background)).toBe(true);
-    expect(meta(fake)).toEqual({ lastTick: expect.any(Number), hostId: "urn:uuid:host", sentScanAt: expect.any(Number) });
+    expect(meta(fake)).toEqual({ lastTick: expect.any(Number), hostId: "urn:uuid:host", sentScanAt: expect.any(Number), mailConsentSeen: false });
     const none = await setup({ [KEY_ENTRIES]: [{ ...scanned, source: "sent" }], [KEY_META]: { lastTick: 1, hostId: "urn:uuid:host" } });
     expect(await scanComplete(none.background)).toBe(false);
     expect(meta(none.fake).sentScanAt).toBeNull();
@@ -1939,5 +1939,55 @@ describe("optional permissions, given back when nothing needs them", () => {
     await settle();
     expect(fake.granted).toEqual(new Set(["https://collector.example/*"]));
     expect(fake.grantedApis.has("webRequest")).toBe(false);
+  });
+});
+
+describe("the permission to send mail, withdrawn in Thunderbird", () => {
+  const collector = accessPoint({ id: "collector", name: "Collector", type: "openai-chat", endpoint: COLLECTOR, apiKey: "" });
+
+  async function setup(dataCollection: Set<string> | null, extra: Record<string, unknown> = {}) {
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: { ...defaultSettings(Date.now()), protection: true, protectionOnAt: 1 }, [KEY_ACCESS_POINTS]: [collector], ...extra });
+    fake.granted.add("https://collector.example/*");
+    fake.dataCollection = dataCollection;
+    const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.97" } }] }));
+    const background = await loadBackground(fake, http.fetch);
+    await settle();
+    return { fake, background, http };
+  }
+  it("sends nothing once the user withdrew it, and the service needs attention with how to allow it again", async () => {
+    const { fake, background, http } = await setup(new Set(["personalCommunications"]));
+    expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: true } });
+    expect(http.requests).toHaveLength(1);
+    // Withdrawn in the Add-ons Manager.
+    fake.dataCollection?.delete("personalCommunications");
+    const reply = await background.send("testAccessPoint", { id: "collector" });
+    expect(reply).toMatchObject({ ok: true, result: { ok: false, error: "the permission to send mail to AI services was withdrawn in Thunderbird" } });
+    expect(http.requests).toHaveLength(1);
+  });
+
+  it("changes nothing where Thunderbird has no data collection permissions, or where it was never granted", async () => {
+    for (const dataCollection of [null, new Set<string>()]) {
+      const { background, http } = await setup(dataCollection);
+      expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: true } });
+      expect(http.requests).toHaveLength(1);
+    }
+  });
+
+  it("is noted when Thunderbird grants it, so that withdrawing it later is noticed before the first request", async () => {
+    const { fake, background, http } = await setup(new Set());
+    fake.dataCollection?.add("personalCommunications");
+    background.fire(fake.api.permissions.onAdded as unknown as FakeEvent, { data_collection: ["personalCommunications"] });
+    await settle();
+    fake.dataCollection?.delete("personalCommunications");
+    expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: false } });
+    expect(http.requests).toHaveLength(0);
+  });
+
+  it("goes back with the last service, and a new service asks for it again", async () => {
+    const { fake, background } = await setup(new Set(["personalCommunications", "personallyIdentifyingInfo"]));
+    await background.send("testAccessPoint", { id: "collector" });
+    await background.send("removeAccessPoint", { id: "collector" });
+    expect(fake.dataCollection).toEqual(new Set());
+    expect((fake.storage[KEY_META] as { mailConsentSeen: boolean }).mailConsentSeen).toBe(false);
   });
 });

@@ -437,6 +437,9 @@
   "remedy_permission": {
     "message": "Thunderbird nie ma jeszcze zgody na połączenia z tą usługą. Edytuj tę usługę i naciśnij „Zapisz”, aby na nie zezwolić."
   },
+  "remedy_consent": {
+    "message": "Thunderbird nie pozwala już Block Spam wysyłać do niej poczty. Edytuj tę usługę i naciśnij „Zapisz”, aby znów na to zezwolić."
+  },
   "remedy_sign_in": {
     "message": "Brak zalogowania. Użyj przycisku „Kontynuuj z ChatGPT” w jej wierszu."
   },
@@ -454,6 +457,9 @@
   },
   "remedyMany_permission": {
     "message": "Thunderbird nie ma jeszcze zgody na połączenia z tymi usługami. Edytuj każdą z nich i naciśnij „Zapisz”, aby na nie zezwolić."
+  },
+  "remedyMany_consent": {
+    "message": "Thunderbird nie pozwala już Block Spam wysyłać do nich poczty. Edytuj jedną z nich i naciśnij „Zapisz”, aby znów na to zezwolić."
   },
   "remedyMany_sign_in": {
     "message": "Brak zalogowania. Użyj przycisku „Kontynuuj z ChatGPT” w wierszu każdej z nich."
@@ -1741,6 +1747,9 @@
   },
   "diag_endpoint_invalid": {
     "message": "Adres usługi jest nieprawidłowy."
+  },
+  "diag_consent_withdrawn": {
+    "message": "Thunderbird nie pozwala już Block Spam wysyłać poczty do usług AI. Edytuj usługę i naciśnij „Zapisz”, aby znów na to zezwolić."
   },
   "diagServiceSaid": {
     "message": "Jej komunikat: „$1”."

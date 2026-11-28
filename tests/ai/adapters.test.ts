@@ -561,6 +561,17 @@ describe("adapter registry", () => {
     expect(await ai.listModels(accessPoint({ type: "systemone" }))).toEqual([]);
   });
 
+  it("sends nothing once the user withdrew the permission to send mail, and the service needs attention", async () => {
+    const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.2" } }] }));
+    let allowed = true;
+    const ai = createAi({ fetch: http.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true, maySendMail: async () => allowed });
+    expect(await ai.score(accessPoint({ type: "openai-chat" }), PROMPT, PAYLOAD)).toBe(0.2);
+    allowed = false;
+    const withdrawn = await failure(ai.score(accessPoint({ type: "openai-chat" }), PROMPT, PAYLOAD));
+    expect(withdrawn).toMatchObject({ kind: "auth", message: "the permission to send mail to AI services was withdrawn in Thunderbird" });
+    expect(http.requests).toHaveLength(1);
+  });
+
   it("sends nothing to a host without a granted host permission", async () => {
     const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.2" } }], data: [{ id: "m" }] }));
     const asked: string[] = [];

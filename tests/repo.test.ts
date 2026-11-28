@@ -72,9 +72,9 @@ describe("strings", () => {
     problem: ["name-missing", "endpoint-invalid", "endpoint-insecure", "endpoint-placeholder", "model-missing", "key-missing"],
     // Mistakes a user can make: the codes of ValidationError that the pages translate.
     invalid: ["entry-invalid", "address-invalid", "account-unknown", "cutoff-range", "prompt-empty", "own-address", "no-sender", "import-invalid", "undo-gone", "folder-role"],
-    remedy: ["sign-in", "permission", "key-missing", "key-rejected", "plan-refused"],
+    remedy: ["sign-in", "permission", "consent", "key-missing", "key-rejected", "plan-refused"],
     // The same for several services that share the cause.
-    remedyMany: ["sign-in", "permission", "key-missing", "key-rejected", "plan-refused"],
+    remedyMany: ["sign-in", "permission", "consent", "key-missing", "key-rejected", "plan-refused"],
     // The state of protection on the page and in the popup, and as the tooltip of the toolbar button. Problems are counted with a string of their own.
     state: PROTECTION_STATES.filter((state) => state !== "problems"),
     tooltip: PROTECTION_STATES.filter((state) => state !== "problems"),

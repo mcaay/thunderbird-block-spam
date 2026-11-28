@@ -433,6 +433,8 @@ What changed in layout and look, and why:
 
 - **The log forgets.** `Settings.logRetention` (30, 90, 365 or null) is read with the default 90 when it is missing. `AppState` keeps the oldest and the newest time of every log chunk (`logTimes`, filled when the state is loaded and with every decision), so `pruneLog` drops whole chunks without reading them and reads only the one chunk that is partly older (through the new `KeyValueStore.get`). It runs at the end of `Engine.tick` after `pruneProcessed`, and from `updateSettings` when the time changes. When everything is older, the meta moves on as after Clear, so chunk numbers keep growing.
 
+- **Withdrawn consent stops sending.** `createAi` takes `maySendMail`; the background answers it from `permissions.getAll().data_collection` and `AppState.mailConsentSeen`, which is set when the permission is seen granted (a request, or `permissions.onAdded`). Seen and then missing means withdrawn: `score` throws an auth failure with `consentWithdrawn` before any host check or request, so the chain marks the service and `remedyFor` gives `consent`. The editor looks the permission up when it opens (`refreshMailConsent`) and, while it is missing, Save shows the consent dialog and asks for it with the host, also for a host that is allowed already. Removing the last service gives it back and forgets that it was seen.
+
 ## Known limits
 
 - Moments are compared by whole seconds, the precision of mail Date and Received headers. A message from the very second protection was switched on is handled, which can include one that arrived a fraction of a second before the switch. The practical test had shown that with millisecond precision such a message was skipped by both the event and the tick.

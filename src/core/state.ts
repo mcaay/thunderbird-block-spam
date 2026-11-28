@@ -51,6 +51,8 @@ interface Meta {
   hostId: string;
   /** When a scan of the sent mail last ran to its end, see AppState.sentScanAt. */
   sentScanAt: number | null;
+  /** See AppState.mailConsentSeen. */
+  mailConsentSeen: boolean;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -84,6 +86,11 @@ export class AppState {
    * unknown senders.
    */
   sentScanAt: number | null;
+  /**
+   * Thunderbird was seen to grant the permission to send personal communications. Where it has data collection
+   * permissions, that permission missing after this means the user withdrew it, and nothing is sent.
+   */
+  mailConsentSeen: boolean;
   /** Set when a white list entry was added. Cleared by the screening sweep. */
   whiteAdded = false;
 
@@ -118,6 +125,7 @@ export class AppState {
     this.lastTick = parts.meta.lastTick;
     this.hostId = parts.meta.hostId;
     this.sentScanAt = parts.meta.sentScanAt;
+    this.mailConsentSeen = parts.meta.mailConsentSeen;
     this.processed = { in: parts.processedIn, sent: parts.processedSent };
     this.logMeta = parts.logMeta;
     this.lastLogChunk = parts.lastLogChunk;
@@ -154,7 +162,7 @@ export class AppState {
     // update does not ask for the scan again.
     const migratedScan = holdsScanEntries(entries) ? now : null;
     if (raw[KEY_META] === undefined) {
-      meta = { lastTick: null, hostId: `urn:uuid:${crypto.randomUUID()}`, sentScanAt: migratedScan };
+      meta = { lastTick: null, hostId: `urn:uuid:${crypto.randomUUID()}`, sentScanAt: migratedScan, mailConsentSeen: false };
       fresh[KEY_META] = meta;
     } else {
       const record = asRecord(raw[KEY_META], KEY_META);
@@ -166,7 +174,11 @@ export class AppState {
       if (sentScanAt !== null && (typeof sentScanAt !== "number" || !Number.isFinite(sentScanAt))) {
         throw new ValidationError("meta.sentScanAt: expected a number or null");
       }
-      meta = { lastTick, hostId: asString(record.hostId, "meta.hostId"), sentScanAt };
+      const mailConsentSeen = record.mailConsentSeen === undefined ? false : record.mailConsentSeen;
+      if (typeof mailConsentSeen !== "boolean") {
+        throw new ValidationError("meta.mailConsentSeen: expected a boolean");
+      }
+      meta = { lastTick, hostId: asString(record.hostId, "meta.hostId"), sentScanAt, mailConsentSeen };
       if (record.sentScanAt === undefined) {
         fresh[KEY_META] = meta;
       }
@@ -288,13 +300,23 @@ export class AppState {
     await this.saveMeta();
   }
 
+  /** Remembers whether Thunderbird was seen to grant the permission to send mail, see mailConsentSeen. */
+  async setMailConsentSeen(seen: boolean): Promise<void> {
+    if (this.mailConsentSeen !== seen) {
+      this.mailConsentSeen = seen;
+      await this.saveMeta();
+    }
+  }
+
   /** True when the lists hold entries that a scan of the sent mail wrote. */
   holdsScanEntries(): boolean {
     return holdsScanEntries(this.entries);
   }
 
   private async saveMeta(): Promise<void> {
-    await this.store.set({ [KEY_META]: { lastTick: this.lastTick, hostId: this.hostId, sentScanAt: this.sentScanAt } satisfies Meta });
+    await this.store.set({
+      [KEY_META]: { lastTick: this.lastTick, hostId: this.hostId, sentScanAt: this.sentScanAt, mailConsentSeen: this.mailConsentSeen } satisfies Meta,
+    });
   }
 
   isProcessed(kind: ProcessedKind, id: string): boolean {

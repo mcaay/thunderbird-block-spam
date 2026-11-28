@@ -41,7 +41,7 @@ import { asArray, asBoolean, asNumber, asOneOf, asRecord, asString, invalidSetti
 import { AppState } from "./core/state";
 import type { AccessPoint, ChatGptAuth, FolderRef, MessageInfo } from "./core/types";
 import { BUNDLED_PUBLIC_DOMAINS } from "./data/publicDomains";
-import { DATA_COLLECTION } from "./tb/dataCollection";
+import { DATA_COLLECTION, PERSONAL_COMMUNICATIONS } from "./tb/dataCollection";
 import { t, tCode, tn, useLanguage } from "./tb/i18n";
 import { hold, withKeepAlive } from "./tb/keepAlive";
 import { collect, messagePages, messagesOfTab, ThunderbirdMail } from "./tb/mail";
@@ -133,6 +133,7 @@ async function start(): Promise<void> {
       now: Date.now,
       persist: () => state.saveAccessPoints(),
       hasHostPermission: (pattern) => browser.permissions.contains({ origins: [pattern] }),
+      maySendMail: () => maySendMail(state),
     });
     const engine = new Engine({
       state,
@@ -1001,6 +1002,47 @@ ensureRedirectListener();
 browser.permissions.onAdded.addListener(() => ensureRedirectListener());
 
 // ---------------------------------------------------------------------------
+// Where Thunderbird has data collection permissions, the user can withdraw the permission to send personal
+// communications in the Add-ons Manager. It is asked before every request to an AI service. Where Thunderbird has
+// none, or where it was never granted (consent given before Thunderbird asked for it), nothing changes.
+
+/** Notes that Thunderbird grants the permission to send mail, and says whether mail may be sent now. */
+async function maySendMail(state: AppState): Promise<boolean> {
+  const granted = await browser.permissions.getAll().catch(() => null);
+  const collection = granted?.data_collection;
+  if (!Array.isArray(collection)) {
+    return true;
+  }
+  if (collection.includes(PERSONAL_COMMUNICATIONS)) {
+    await state.setMailConsentSeen(true);
+    return true;
+  }
+  return !state.mailConsentSeen;
+}
+
+browser.permissions.onAdded.addListener((added) => {
+  if (added.data_collection?.includes(PERSONAL_COMMUNICATIONS) === true) {
+    void (async () => {
+      await ready;
+      await app?.state.setMailConsentSeen(true);
+    })().catch((error: unknown) => console.warn("Block Spam: the permission could not be noted", error));
+  }
+});
+
+/** No service is left: the permission to send mail goes back too, and a new service asks for it again. */
+async function releaseMailConsent(state: AppState): Promise<void> {
+  if (state.accessPoints.length > 0 || signIn !== null) {
+    return;
+  }
+  const granted = await browser.permissions.getAll().catch(() => null);
+  const collection = (granted?.data_collection ?? []).filter((name) => DATA_COLLECTION.includes(name));
+  await state.setMailConsentSeen(false);
+  if (collection.length > 0) {
+    await giveBack({ data_collection: collection });
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Optional permissions are given back once nothing needs them: the host of a service that is gone or moved, what
 // the ChatGPT sign-in needed once the attempt has ended, and the right to create folders once the folder is made.
 // The host permission is the record of the user's consent, so a service added later on such a host asks again.
@@ -1492,6 +1534,7 @@ const handlers: Handlers = {
     }
     const revocationConfirmed = await revoke(auth);
     await releaseHosts(requiredOrigins(point) ?? [], state.accessPoints);
+    await releaseMailConsent(state);
     return { revocationConfirmed };
   },
 
@@ -1699,6 +1742,7 @@ const handlers: Handlers = {
       await Promise.all(sessions.map((auth) => revoke(auth).catch(() => false)));
       // The hosts of the replaced services go back, unless a service of the file needs them.
       await releaseHosts(previous.flatMap((point) => requiredOrigins(point) ?? []), state.accessPoints);
+      await releaseMailConsent(state);
     }
     mail.resetCache();
     await withKeepAlive(() => engine.sweepIfNeeded());

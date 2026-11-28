@@ -21,6 +21,7 @@ const FIXED = {
   noModelSelected: ["no model is selected", "no-model"],
   notSignedIn: ["not signed in", "not-signed-in"],
   endpointInvalid: ["the endpoint address is not valid", "endpoint-invalid"],
+  consentWithdrawn: ["the permission to send mail to AI services was withdrawn in Thunderbird", "consent-withdrawn"],
 } as const;
 
 type FixedName = keyof typeof FIXED;
@@ -48,6 +49,7 @@ export const DIAGNOSTIC_CODES = [
   "no-model",
   "not-signed-in",
   "endpoint-invalid",
+  "consent-withdrawn",
 ] as const;
 export type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[number];
 

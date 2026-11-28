@@ -7,7 +7,7 @@
 // alternative forms synchronously, and, when a form is refused later, remembers
 // that and asks the user to press the button again.
 
-import { DATA_COLLECTION } from "../tb/dataCollection";
+import { DATA_COLLECTION, PERSONAL_COMMUNICATIONS } from "../tb/dataCollection";
 import { t } from "../tb/i18n";
 
 export { DATA_COLLECTION } from "../tb/dataCollection";
@@ -20,13 +20,20 @@ const support = {
   dataCollection: false,
   /** webRequest can be requested as an optional permission. */
   webRequest: true,
+  /** The permission to send personal communications is granted, or Thunderbird has no data collection permissions. */
+  mailConsent: true,
 };
+
+function grantsMail(granted: tb.PermissionSet): boolean {
+  return !Array.isArray(granted.data_collection) || granted.data_collection.includes(PERSONAL_COMMUNICATIONS);
+}
 
 /** Finds out which optional features this Thunderbird supports. Called when the page loads. */
 export async function detectPermissionSupport(): Promise<void> {
   try {
     const granted = await browser.permissions.getAll();
     support.dataCollection = Array.isArray(granted.data_collection);
+    support.mailConsent = grantsMail(granted);
   } catch {
     support.dataCollection = false;
   }
@@ -36,6 +43,23 @@ export async function detectPermissionSupport(): Promise<void> {
   } catch {
     support.webRequest = true;
   }
+}
+
+/** Looks again whether the permission to send mail is granted: the user can withdraw it in the Add-ons Manager. */
+export async function refreshMailConsent(): Promise<void> {
+  try {
+    support.mailConsent = grantsMail(await browser.permissions.getAll());
+  } catch {
+    // What was known stays.
+  }
+}
+
+/**
+ * True where Thunderbird has data collection permissions and the permission to send mail is not granted: saving a
+ * service then asks for it again, also for a host that is allowed already.
+ */
+export function mailConsentMissing(): boolean {
+  return support.dataCollection && !support.mailConsent;
 }
 
 /** The forms of a request, from the most complete to the plainest. */
@@ -87,7 +111,14 @@ export function requestAccess(origins: readonly string[], permissions: readonly 
   if (permissions.includes(WEB_REQUEST) && used.permissions?.includes(WEB_REQUEST) !== true) {
     support.webRequest = false;
   }
-  return pending.catch((error: unknown) => {
+  return pending.then(
+    (granted) => {
+      if (granted && used.data_collection !== undefined) {
+        support.mailConsent = true;
+      }
+      return granted;
+    },
+    (error: unknown) => {
     // Refused after the click ended. Drop the most optional part and let the user try again.
     if (used.data_collection !== undefined) {
       support.dataCollection = false;
@@ -97,15 +128,17 @@ export function requestAccess(origins: readonly string[], permissions: readonly 
       throw error;
     }
     throw new Error(t("permissionTryAgain"));
-  });
+    },
+  );
 }
 
 /** For tests. */
 export function permissionSupport(): { dataCollection: boolean; webRequest: boolean } {
-  return { ...support };
+  return { dataCollection: support.dataCollection, webRequest: support.webRequest };
 }
 
 export function resetPermissionSupport(): void {
   support.dataCollection = false;
   support.webRequest = true;
+  support.mailConsent = true;
 }

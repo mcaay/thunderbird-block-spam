@@ -80,6 +80,12 @@ describe("what to do about a service that needs attention", () => {
     expect(remedyFor(accessPoint({ apiKey: "sk-wrong", lastError: "HTTP 401" }), true)).toBe("key-rejected");
   });
 
+  it("asks to save the service again when the permission to send mail was withdrawn in Thunderbird", () => {
+    const withdrawn = "the permission to send mail to AI services was withdrawn in Thunderbird";
+    expect(remedyFor(accessPoint({ apiKey: "sk-1", lastError: withdrawn }), true)).toBe("consent");
+    expect(remedyFor(accessPoint({ type: "chatgpt", lastError: withdrawn }), true)).toBe("consent");
+  });
+
   it("asks for the permission first when this computer has not allowed the host", () => {
     expect(remedyFor(accessPoint({ apiKey: "" }), false)).toBe("permission");
   });

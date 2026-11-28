@@ -3,7 +3,9 @@ import {
   DATA_COLLECTION,
   detectPermissionSupport,
   LOOPBACK_ORIGIN,
+  mailConsentMissing,
   permissionSupport,
+  refreshMailConsent,
   requestAccess,
   resetPermissionSupport,
 } from "../../src/options/permissions";
@@ -151,5 +153,29 @@ describe("requestAccess", () => {
       throw new Error("refused");
     };
     await expect(requestAccess(["https://api.example.com/*"])).rejects.toThrowError("refused");
+  });
+});
+
+describe("the permission to send mail", () => {
+  it("is missing only where Thunderbird has data collection permissions and it is not granted", async () => {
+    granted = { origins: [], permissions: [] };
+    await detectPermissionSupport();
+    expect(mailConsentMissing()).toBe(false);
+    granted = { data_collection: ["personalCommunications"] };
+    await detectPermissionSupport();
+    expect(mailConsentMissing()).toBe(false);
+    // Withdrawn in the Add-ons Manager while the page is open: the editor looks again when it opens.
+    granted = { data_collection: [] };
+    await refreshMailConsent();
+    expect(mailConsentMissing()).toBe(true);
+  });
+
+  it("is granted again with the host when a service is saved", async () => {
+    granted = { data_collection: [] };
+    await detectPermissionSupport();
+    expect(mailConsentMissing()).toBe(true);
+    expect(await requestAccess(["https://api.example.com/*"])).toBe(true);
+    expect(requests.at(-1)).toMatchObject({ data_collection: [...DATA_COLLECTION] });
+    expect(mailConsentMissing()).toBe(false);
   });
 });

@@ -23,6 +23,11 @@ export interface AiDeps {
   persist: () => Promise<void>;
   /** True when this computer granted the host permission for a match pattern such as https://api.openai.com/*. */
   hasHostPermission: (pattern: string) => Promise<boolean>;
+  /**
+   * False once the user withdrew the permission to send personal communications, where Thunderbird has data
+   * collection permissions. Without it, or where Thunderbird has none, mail may be sent.
+   */
+  maySendMail?: () => Promise<boolean>;
 }
 
 export interface Ai extends AiPort {
@@ -51,6 +56,10 @@ export function createAi(deps: AiDeps): Ai {
 
   return {
     async score(point, prompt, payload) {
+      // Asked before every request: nothing is sent once the user withdrew the permission in Thunderbird.
+      if (deps.maySendMail !== undefined && !(await deps.maySendMail())) {
+        throw new AccessPointError("auth", DIAGNOSTICS.consentWithdrawn);
+      }
       await checkAccess(point);
       switch (point.type) {
         case "systemone":
