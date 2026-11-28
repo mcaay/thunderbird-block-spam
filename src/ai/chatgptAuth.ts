@@ -7,7 +7,7 @@
 import { DIAGNOSTICS, httpDiagnostic, renewDiagnostic } from "../core/diagnostics";
 import { AccessPointError } from "../core/chain";
 import type { ChatGptAuth } from "../core/types";
-import { errorCodeFromBody, errorMessageFromBody, knownErrorCode, postForm, request, safeMessage } from "./http";
+import { errorCodeFromBody, knownErrorCode, postForm, request } from "./http";
 import type { FetchLike } from "./http";
 
 export const ISSUER = "https://auth.openai.com";
@@ -39,6 +39,7 @@ export type SignInErrorCode =
   | "wrong-address"
   | "denied"
   | "provider-error"
+  | "provider-unknown"
   | "no-code"
   | "registration-incomplete"
   | "client-mismatch"
@@ -248,7 +249,9 @@ export function parseCallback(callbackUrl: string, pending: PendingSignIn): { co
     if (error === "access_denied") {
       throw new SignInError("denied");
     }
-    throw new SignInError("provider-error", safeMessage(`${error} ${params.get("error_description") ?? ""}`));
+    // Only an error code the add-on knows is kept: the provider's description, or a code it made up, could carry anything.
+    const known = knownErrorCode(error);
+    throw known === "" ? new SignInError("provider-unknown") : new SignInError("provider-error", known);
   }
   const code = params.get("code");
   if (code === null || code === "") {
@@ -434,8 +437,9 @@ export async function completeSignIn(
   });
   const tokens = response.ok ? readTokenResponse(response.body) : null;
   if (tokens === null || tokens.refreshToken === "" || tokens.idToken === "") {
-    const reason = safeMessage(errorMessageFromBody(response.body)) || `HTTP ${response.status}`;
-    throw new SignInError("exchange-failed", reason);
+    // The status and a code the add-on knows, never the words of the server.
+    const code = knownErrorCode(errorCodeFromBody(response.body));
+    throw new SignInError("exchange-failed", code === "" ? `HTTP ${response.status}` : `HTTP ${response.status}: ${code}`);
   }
   const identity = await verifyIdToken(fetchFn, tokens.idToken, { clientId, nonce: pending.nonce, now });
   if (pending.expectedSubject !== null && identity.subject !== pending.expectedSubject) {

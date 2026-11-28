@@ -2033,6 +2033,9 @@
   "plainModelHint": {
     "message": "Użyj zwykłego modelu, bez narzędzi i konektorów do poczty, plików czy internetu, bo trafia do niego treść poczty od nieznanych nadawców."
   },
+  "signInError_provider_unknown": {
+    "message": "OpenAI zgłosiło błąd, którego Block Spam nie zna. Rozpocznij logowanie ponownie."
+  },
   "keyPasteFor": {
     "message": "Wklej klucz dla $1"
   },

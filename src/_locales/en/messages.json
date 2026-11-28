@@ -2033,6 +2033,9 @@
   "plainModelHint": {
     "message": "Use a plain model, without tools or connectors to mail, files or the web, because the text of mail from unknown senders goes to it."
   },
+  "signInError_provider_unknown": {
+    "message": "OpenAI reported an error that Block Spam does not know. Start the sign\u2011in again."
+  },
   "keyPasteFor": {
     "message": "Paste the key for $1"
   },

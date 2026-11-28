@@ -96,6 +96,18 @@ export function errorCodeFromBody(body: unknown): string {
   return "";
 }
 
+/** The documented error codes of the ChatGPT plan, each of which the plan adapter maps to a failure of its own. */
+export const PLAN_ERROR_CODES = [
+  "subscription_sharing_usage_limit_exceeded",
+  "subscription_sharing_usage_unavailable",
+  "subscription_sharing_user_unavailable",
+  "subscription_sharing_user_not_eligible",
+  "subscription_sharing_invalid_user",
+  "subscription_sharing_route_not_supported",
+  "subscription_sharing_unsupported_capability",
+  "chatpass_v2_scope_not_authorized",
+] as const;
+
 /**
  * Error codes of the supported providers that may be kept with a failure. A provider's own text can quote the mail it
  * was sent, so what is kept of a failed request (the last error of the service, the log) is only the HTTP status, one
@@ -121,23 +133,31 @@ const KNOWN_ERROR_CODES: ReadonlySet<string> = new Set([
   "api_error",
   "overloaded_error",
   "billing_error",
-  // OAuth, for the ChatGPT sign-in.
+  // OAuth, for the ChatGPT sign-in: the token endpoint, and the authorization answer of the callback.
   "invalid_grant",
   "invalid_client",
   "invalid_request",
   "invalid_scope",
   "unauthorized_client",
   "unsupported_grant_type",
+  "unsupported_response_type",
+  "temporarily_unavailable",
+  "interaction_required",
+  "login_required",
+  "consent_required",
+  "account_selection_required",
   "invalid_refresh_token",
   "token_expired",
   "refresh_token_expired",
   "refresh_token_invalidated",
   "refresh_token_reused",
+  // The ChatGPT plan.
+  ...PLAN_ERROR_CODES,
 ]);
 
-/** The provider's error code when it is one the add-on knows, otherwise "". Never the provider's free text. */
+/** The provider's error code when it is exactly one the add-on knows, otherwise "". Never the provider's free text. */
 export function knownErrorCode(code: string): string {
-  return KNOWN_ERROR_CODES.has(code) || /^(subscription_sharing|chatpass_v2)_[a-z0-9_]{1,60}$/.test(code) ? code : "";
+  return KNOWN_ERROR_CODES.has(code) ? code : "";
 }
 
 /**

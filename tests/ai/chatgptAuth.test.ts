@@ -154,10 +154,19 @@ describe("parseCallback", () => {
       expect((error as SignInError).code).toBe("denied");
     }
     try {
-      parseCallback(callback(pending, { error: "server_error", error_description: "try later" }), pending);
+      parseCallback(callback(pending, { error: "server_error", error_description: "your email about the merger" }), pending);
       expect.unreachable();
     } catch (error) {
-      expect((error as SignInError).code).toBe("provider-error");
+      // The known code stays, the provider's words never.
+      expect(error).toMatchObject({ code: "provider-error", detail: "server_error" });
+      expect((error as SignInError).message).not.toContain("merger");
+    }
+    try {
+      parseCallback(callback(pending, { error: "leaked_user@example.com" }), pending);
+      expect.unreachable();
+    } catch (error) {
+      // A code the add-on does not know becomes a generic failure of its own.
+      expect(error).toMatchObject({ code: "provider-unknown", detail: "" });
     }
   });
 
@@ -317,10 +326,15 @@ describe("completeSignIn", () => {
   it("reports a failed exchange", async () => {
     const { pending, url } = await scenario();
     const http = fakeFetch({
-      [TOKEN_URL]: () => jsonResponse({ error: "invalid_grant", error_description: "code expired" }, 400),
+      [TOKEN_URL]: () => jsonResponse({ error: "invalid_grant", error_description: "code expired for user@example.com" }, 400),
     });
+    // The status and the known code, never the words of the server.
     await expect(completeSignIn(http.fetch, url, pending, NOW)).rejects.toSatisfy(
-      (error) => error instanceof SignInError && error.code === "exchange-failed" && error.detail === "invalid_grant: code expired",
+      (error) => error instanceof SignInError && error.code === "exchange-failed" && error.detail === "HTTP 400: invalid_grant",
+    );
+    const odd = fakeFetch({ [TOKEN_URL]: () => jsonResponse({ error: "made_up_code_user_example_com" }, 400) });
+    await expect(completeSignIn(odd.fetch, url, pending, NOW)).rejects.toSatisfy(
+      (error) => error instanceof SignInError && error.code === "exchange-failed" && error.detail === "HTTP 400",
     );
   });
 
