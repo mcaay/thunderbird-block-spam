@@ -554,7 +554,8 @@ function scanStillNeeded(state: AppState): boolean {
  * protected, so it does not count.
  */
 function scanCovers(state: AppState): boolean {
-  return state.scanned !== null && state.scanned.length > 0 && unscannedProtected.length === 0;
+  // Null: an installation that counted as scanned, whose record coverAccounts has not filled yet.
+  return (state.scanned === null || state.scanned.length > 0) && unscannedProtected.length === 0;
 }
 
 /** The protected accounts whose sent mail no complete scan read, as found by coverAccounts. */
@@ -2004,7 +2005,11 @@ const handlers: Handlers = {
     // a test, live learning or a token refresh still running cannot bring back what is deleted.
     resetting = true;
     try {
-      app?.state.retire();
+      if (app !== null) {
+        app.state.retire();
+        // Work that runs (a check of new mail) stops at its next message: the state that is being deleted protects nothing.
+        app.state.settings = { ...app.state.settings, protection: false };
+      }
       if (scan !== null) {
         scan.cancelled = true;
       }
@@ -2025,6 +2030,11 @@ const handlers: Handlers = {
       app = null;
       ready = start();
       await ready;
+    } catch (error) {
+      // A reset that failed on the way leaves the add-on as storage has it now, never with the state that writes nothing.
+      ready = start();
+      await ready;
+      throw error;
     } finally {
       resetting = false;
     }
