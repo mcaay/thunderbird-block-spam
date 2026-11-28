@@ -171,7 +171,7 @@ Decision models are much cheaper and faster, but less accurate. In the only benc
 
 Local servers reject requests from add-ons unless told otherwise. The editor of a service on this computer shows the add-on's origin (`moz-extension://...`) with a button that copies it.
 
-- **Ollama:** start it with `OLLAMA_ORIGINS` set to that origin, or to `moz-extension://*`.
+- **Ollama:** start it with `OLLAMA_ORIGINS` set to exactly that origin, as the editor shows it. A pattern for every add-on would let any other add-on use your model too.
 - **basal:** pass the origin to `basal-serve` with `--cors-origins`.
 - **Other servers and bridges:** allow that origin in their CORS setting.
 

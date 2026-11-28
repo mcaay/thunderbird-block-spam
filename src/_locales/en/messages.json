@@ -1755,10 +1755,10 @@
     "message": "The chat models of OpenAI, with an API key."
   },
   "presetHint_gemini": {
-    "message": "Gemini, with an API key from Google AI Studio."
+    "message": "Gemini, with an API key from Google AI Studio. With a free key, Google may use the mail to improve its products and people may read it: use a key of a project with billing enabled."
   },
   "presetHint_openrouter": {
-    "message": "Any chat model through an OpenRouter account."
+    "message": "Any chat model through an OpenRouter account. Which provider gets the mail and whether it keeps it follows your OpenRouter privacy settings: allow only providers that do not log or train on prompts."
   },
   "presetHint_ollama": {
     "message": "A model that Ollama runs on this computer. No mail leaves the computer."
