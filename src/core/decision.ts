@@ -11,7 +11,7 @@ import type { EffectiveSender } from "./forward";
 import { matchSender } from "./lists";
 import { moveMessages } from "./move";
 import { buildPayload, MAX_BODY_MESSAGE_SIZE, SAMPLE_PAYLOAD } from "./payload";
-import type { AiPort, MailPort } from "./ports";
+import type { AiPort, MailPort, MimePart } from "./ports";
 import { sameFolder } from "./ports";
 import { isSpam } from "./score";
 import type { AppState } from "./state";
@@ -47,6 +47,8 @@ export const REASONS = {
   senderFailed: "sender-failed",
   /** Encrypted mail is never sent to an AI service. */
   encrypted: "encrypted",
+  /** Whether the message is encrypted could not be told three times: it is left where it is and never sent. */
+  unreadable: "unreadable",
   senderUnparsed: "sender-unparsed",
   noJunkFolder: "no-junk-folder",
   noScreeningFolder: "no-screening-folder",
@@ -60,8 +62,66 @@ export const NO_READABLE_ADDRESS = "(no readable address)";
 /** The text sent to an AI service, or why it is never sent. */
 export interface Payload {
   text: string;
-  /** Null: the text may be sent. "encrypted": the message is encrypted, and nothing is sent. */
-  withheld: "encrypted" | null;
+  /**
+   * Null: the text may be sent. "encrypted": the message is encrypted, and nothing is sent. "unreadable": whether it
+   * is encrypted cannot be told, and nothing is sent either.
+   */
+  withheld: "encrypted" | "unreadable" | null;
+}
+
+/** The first line of an OpenPGP message in ASCII armor. */
+const PGP_ARMOR = "-----BEGIN PGP MESSAGE-----";
+
+/** An encrypted Content-Type: OpenPGP/MIME, or S/MIME with enveloped data (signed-only S/MIME says so). */
+function encryptedType(type: string): boolean {
+  if (/^\s*multipart\/encrypted\b/.test(type) || /^\s*application\/pgp-encrypted\b/.test(type)) {
+    return true;
+  }
+  if (/^\s*application\/(x-)?pkcs7-mime\b/.test(type)) {
+    // Without an smime-type the content is taken to be enveloped.
+    const kind = /smime-type\s*=\s*"?([a-z-]+)/.exec(type)?.[1];
+    return kind === undefined || kind === "enveloped-data" || kind === "authenveloped-data";
+  }
+  return false;
+}
+
+/** An encrypted part at any depth, a part Thunderbird says it decrypted, or the armor of an OpenPGP message in a text part. */
+function holdsEncrypted(part: MimePart, depth: number): boolean {
+  if (encryptedType(part.contentType) || (part.decryption !== undefined && part.decryption !== "none")) {
+    return true;
+  }
+  if (part.body !== undefined && part.body.includes(PGP_ARMOR)) {
+    return true;
+  }
+  return depth < 64 && part.parts.some((inner) => holdsEncrypted(inner, depth + 1));
+}
+
+/** How often the decision gives up on a message whose encryption cannot be told: the third time it decides. */
+export const UNREADABLE_TRIES = 3;
+
+/** The tries so far, per state and message, in memory: a restart only means more tries. */
+const unreadableTries = new WeakMap<AppState, Map<string, number>>();
+
+/** Counts one more try for a message and says whether it was the last one. */
+function lastUnreadableTry(state: AppState, key: string): boolean {
+  let tries = unreadableTries.get(state);
+  if (tries === undefined) {
+    tries = new Map();
+    unreadableTries.set(state, tries);
+  }
+  const count = (tries.get(key) ?? 0) + 1;
+  if (count >= UNREADABLE_TRIES) {
+    tries.delete(key);
+    return true;
+  }
+  if (!tries.has(key) && tries.size >= 1000) {
+    const oldest = tries.keys().next().value;
+    if (oldest !== undefined) {
+      tries.delete(oldest);
+    }
+  }
+  tries.set(key, count);
+  return false;
 }
 
 /** Decisions that were not made: the message is left for the next check. See isDeferred. */
@@ -108,31 +168,35 @@ export class MessageReader {
   }
 
   /**
-   * OpenPGP or S/MIME encrypted mail: the Content-Type of the headers already read, or a body that starts as an
-   * OpenPGP message. Thunderbird can decrypt such mail for add-ons, so it is recognized before anything is sent.
+   * Whether the message is OpenPGP or S/MIME encrypted: "encrypted", "plain", or "unreadable" when the headers or the
+   * structure cannot be read, so that nothing can be said. Thunderbird can decrypt such mail for add-ons, so it is
+   * recognized from what Thunderbird reports without decrypting: an encrypted part at any depth (multipart/encrypted,
+   * application/pgp-encrypted, enveloped application/pkcs7-mime) or the armor of an OpenPGP message anywhere in a text.
    */
-  async encrypted(): Promise<boolean> {
-    let type = "";
+  async encryption(): Promise<"encrypted" | "plain" | "unreadable"> {
+    this.encryptionPromise ??= this.readEncryption();
+    return this.encryptionPromise;
+  }
+
+  private encryptionPromise: Promise<"encrypted" | "plain" | "unreadable"> | null = null;
+
+  private async readEncryption(): Promise<"encrypted" | "plain" | "unreadable"> {
+    let type: string;
     try {
       type = ((await this.headers())["content-type"]?.[0] ?? "").toLowerCase();
     } catch {
-      type = "";
+      return "unreadable";
     }
-    if (/^\s*multipart\/encrypted\b/.test(type)) {
-      return true;
+    if (encryptedType(type)) {
+      return "encrypted";
     }
-    if (/^\s*application\/(x-)?pkcs7-mime\b/.test(type)) {
-      // Signed-only S/MIME says so; without an smime-type the content is taken to be enveloped.
-      const kind = /smime-type\s*=\s*"?([a-z-]+)/.exec(type)?.[1];
-      return kind === undefined || kind === "enveloped-data" || kind === "authenveloped-data";
-    }
-    let body = "";
+    let structure: MimePart;
     try {
-      body = await this.bodyText();
+      structure = await this.mail.structure(this.message.id);
     } catch {
-      body = "";
+      return "unreadable";
     }
-    return body.trimStart().startsWith("-----BEGIN PGP MESSAGE-----");
+    return holdsEncrypted(structure, 0) ? "encrypted" : "plain";
   }
 
   /**
@@ -203,10 +267,14 @@ export class MessageReader {
     return addresses;
   }
 
-  /** The text sent to the AI. A missing body or header never stops scoring. Encrypted mail is withheld. */
+  /**
+   * The text sent to the AI. A missing body or Reply-To never stops scoring. Encrypted mail is withheld, and so is
+   * mail whose encryption cannot be told.
+   */
   async payload(effective: EffectiveSender): Promise<Payload> {
-    if (await this.encrypted()) {
-      return { text: "", withheld: "encrypted" };
+    const encryption = await this.encryption();
+    if (encryption !== "plain") {
+      return { text: "", withheld: encryption };
     }
     let replyTo: string[] = [];
     try {
@@ -220,6 +288,10 @@ export class MessageReader {
       body = await this.bodyText();
     } catch {
       body = "";
+    }
+    if (body.includes(PGP_ARMOR)) {
+      // The text to be sent holds an OpenPGP message, wherever it stands.
+      return { text: "", withheld: "encrypted" };
     }
     const text = buildPayload({
       from: effective.sender?.address ?? effective.forwarder ?? addressLike(this.message.author) ?? NO_READABLE_ADDRESS,
@@ -461,23 +533,45 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
   }
   unlisted = true;
 
+  /**
+   * Encrypted mail stays where it is and is never sent. Mail whose encryption cannot be told (its headers or its
+   * structure cannot be read) waits for the next check; the third time it is left where it is, not sent.
+   */
+  const unsafe = async (): Promise<LogEntry | null> => {
+    const encryption = await reader.encryption();
+    if (encryption === "encrypted") {
+      return finish("no-verdict", "none", REASONS.encrypted, "");
+    }
+    if (encryption === "unreadable") {
+      return lastUnreadableTry(state, `${message.accountId} ${message.id}`) ? finish("no-verdict", "none", REASONS.unreadable, "") : defer();
+    }
+    return null;
+  };
+  /** The setting for mail without a verdict: mail it would move is checked first, so that encrypted mail stays. */
+  const withoutVerdict = async (reason: string): Promise<LogEntry> =>
+    state.settings.noVerdictAction === "leave" ? noVerdict(reason, "") : ((await unsafe()) ?? noVerdict(reason, ""));
+
   if (!state.accessPoints.some((point) => point.enabled)) {
-    return noVerdict(REASONS.noAi, "");
+    return withoutVerdict(REASONS.noAi);
   }
   // Every enabled access point cools down or needs attention: the chain would skip
   // them all, so headers and body are not read for nothing.
   if (!state.accessPoints.some((point) => isAvailable(point, now()))) {
-    return noVerdict(REASONS.aiFailed, "");
+    return withoutVerdict(REASONS.aiFailed);
+  }
+  const unsafeStop = await unsafe();
+  if (unsafeStop !== null) {
+    return unsafeStop;
   }
   const headers = await readHeaders();
-  if (await reader.encrypted()) {
-    return finish("no-verdict", "none", REASONS.encrypted, "");
-  }
   if (state.ceiling.pausedUntil(now()) !== null) {
     return noVerdict(REASONS.aiLimit, "");
   }
 
   const payload = await reader.payload(effective);
+  if (payload.withheld !== null) {
+    return finish("no-verdict", "none", payload.withheld === "encrypted" ? REASONS.encrypted : REASONS.unreadable, "");
+  }
   /** Still to be scored by this service: nothing changed that would decide the message otherwise. */
   const wanted = (point: AccessPoint): boolean =>
     active() && listed() === null && state.accessPoints.some((item) => item.id === point.id && item.enabled);

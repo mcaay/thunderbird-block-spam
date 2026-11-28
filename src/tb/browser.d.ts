@@ -62,6 +62,16 @@ declare namespace tb {
     content: string;
   }
 
+  /** A part of messages.getFull. */
+  interface MessagePart {
+    contentType?: string;
+    headers?: Record<string, string[]>;
+    body?: string;
+    /** Only for encrypted parts: "none", "skipped", "success" or "fail". */
+    decryptionStatus?: string;
+    parts?: MessagePart[];
+  }
+
   interface MessageAttachment {
     contentType: string;
     name: string;
@@ -155,6 +165,8 @@ declare namespace tb {
       getHeaders(messageId: number): Promise<Record<string, string[]>>;
       listAttachments(messageId: number): Promise<MessageAttachment[]>;
       listInlineTextParts(messageId: number): Promise<InlineTextPart[]>;
+      /** `decrypt: false` returns encrypted parts as they are. */
+      getFull(messageId: number, options?: { decrypt?: boolean }): Promise<MessagePart>;
       move(messageIds: number[], folderId: string): Promise<void>;
       /** Needs the messagesUpdate permission. */
       update(messageId: number, newProperties: { read?: boolean }): Promise<void>;

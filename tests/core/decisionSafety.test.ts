@@ -4,7 +4,7 @@ import { applyCommand } from "../../src/core/commands";
 import { manualEntry } from "../../src/core/edit";
 import { entryKey } from "../../src/core/lists";
 import { SendCancelled } from "../../src/core/ports";
-import type { AiPort } from "../../src/core/ports";
+import type { AiPort, MimePart } from "../../src/core/ports";
 import { findProblems } from "../../src/core/problems";
 import { PassedIndex, SCORING_PER_HOUR, ScoringCeiling } from "../../src/core/recent";
 import { ValidationError } from "../../src/core/settings";
@@ -105,17 +105,23 @@ describe("an AI verdict never lists a service that carries other people's messag
 });
 
 describe("an AI verdict lists a sender only with the word of the account's server", () => {
-  it("lists nothing when the headers cannot be read", async () => {
+  it("sends nothing while the headers cannot be read, and the third time leaves the message where it is", async () => {
     const h = await ready();
     h.ai.replies["*"] = 0.97;
+    h.state.settings.noVerdictAction = "junk";
     h.mail.headers = async () => {
       throw new Error("Timed out reading message headers");
     };
     const msg = h.mail.put(INBOX1, { author: "cold@outreach.example", date: arrived(h) });
     await h.engine.tick();
-    expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+    await h.engine.tick();
+    expect(h.log()).toEqual([]);
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.mail.ids(INBOX1)).toContain(msg.id);
     expect(blackEntries(h)).toEqual([]);
-    expect(h.log()[0]).toMatchObject({ reason: "ai-unread" });
+    expect(h.log()).toHaveLength(1);
+    expect(h.log()[0]).toMatchObject({ outcome: "no-verdict", action: "none", reason: "unreadable" });
   });
 
   it("lists nothing when the newest header was written by another server", async () => {
@@ -263,6 +269,46 @@ describe("encrypted mail", () => {
     expect(h.ai.calls).toHaveLength(1);
     expect(h.mail.ids(INBOX1).sort()).toEqual([pgp.id, smime.id, inline.id, signed.id].sort());
     expect(h.log().map((entry) => entry.reason)).toEqual(["encrypted", "encrypted", "encrypted", "ai-below"]);
+  });
+
+  it("is found at any depth of the structure, and by its armor anywhere in the text", async () => {
+    const h = await ready();
+    const part = (contentType: string, parts: MimePart[] = [], body?: string): MimePart => ({ contentType, parts, ...(body === undefined ? {} : { body }) });
+    const mixed = (...parts: MimePart[]): MimePart => part("multipart/mixed; boundary=a", parts);
+    const nested = [
+      mixed(part("text/plain", [], "See below"), part('multipart/encrypted; protocol="application/pgp-encrypted"', [part("application/pgp-encrypted"), part("application/octet-stream")])),
+      mixed(part("application/pgp-encrypted")),
+      mixed(part("application/pkcs7-mime; smime-type=enveloped-data")),
+      mixed(part("text/plain", [], "Hello,\n-----BEGIN PGP MESSAGE-----\nhQEMA...")),
+      { ...part("multipart/alternative"), decryption: "success" },
+    ];
+    for (const [index, structure] of nested.entries()) {
+      h.mail.put(INBOX1, { author: `n${index}@unknown.example`, date: arrived(h), structure });
+    }
+    // Thunderbird gave the decrypted text, but the armor stands after a line of text.
+    h.mail.put(INBOX1, { author: "late@unknown.example", date: arrived(h), body: "Hi,\nhere it is:\n-----BEGIN PGP MESSAGE-----\nhQEMA..." });
+    h.mail.put(INBOX1, { author: "signed@unknown.example", date: arrived(h), structure: mixed(part("text/plain", [], "Hi"), part("application/pkcs7-mime; smime-type=signed-data")) });
+    await h.engine.tick();
+    expect(h.log().map((entry) => entry.reason)).toEqual(["encrypted", "encrypted", "encrypted", "encrypted", "encrypted", "encrypted", "ai-below"]);
+    expect(h.ai.calls).toHaveLength(1);
+  });
+
+  it("stays where it is also when no AI service gives a verdict, and waits while its structure cannot be read", async () => {
+    const h = await ready();
+    h.state.accessPoints = [];
+    h.state.settings.noVerdictAction = "junk";
+    const pgp = h.mail.put(INBOX1, { author: "a@unknown.example", date: arrived(h), headers: { "content-type": ["multipart/encrypted; boundary=x"] } });
+    const unknown = h.mail.put(INBOX1, { author: "b@unknown.example", date: arrived(h), structure: "unreadable" });
+    const plain = h.mail.put(INBOX1, { author: "c@unknown.example", date: arrived(h) });
+    await h.engine.tick();
+    expect(h.mail.ids(INBOX1).sort()).toEqual([pgp.id, unknown.id].sort());
+    expect(h.mail.ids(JUNK1)).toEqual([plain.id]);
+    expect(h.log().map((entry) => entry.reason)).toEqual(["encrypted", "no-ai"]);
+    // Left as it is: the setting moves nothing.
+    h.state.settings.noVerdictAction = "leave";
+    await h.engine.tick();
+    expect(h.log().map((entry) => entry.reason)).toEqual(["encrypted", "no-ai", "no-ai"]);
+    expect(h.mail.ids(INBOX1)).toContain(unknown.id);
   });
 
   it("counts as not scored in a test", async () => {

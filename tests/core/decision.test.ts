@@ -239,7 +239,8 @@ describe("decision for one message", () => {
       h.state.settings.noVerdictAction = "junk";
       const msg = h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
       await h.engine.tick();
-      // The tick reads the headers once to tell when the message arrived; the decision reads nothing more.
+      // The tick reads the headers once to tell when the message arrived; before the move the decision reads only
+      // the structure, so that encrypted mail stays where it is.
       expect(h.mail.bodyReads).toBe(0);
       expect(h.mail.headerReads).toBe(1);
       expect(h.ai.calls).toHaveLength(0);
