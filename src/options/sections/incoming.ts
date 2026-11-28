@@ -5,7 +5,7 @@
 // menu the pane says what the choice does right now, and guards it with "scan first".
 
 import type { SettingsPatch } from "../../core/edit";
-import { accountProtected, folderCandidates, mayJoin, screeningFolderPaths } from "../../core/folders";
+import { accountProtected, accountWaitsForScan, folderCandidates, mayJoin, screeningFolderPaths } from "../../core/folders";
 import { folderKey } from "../../core/ports";
 import { aiHealth } from "../../core/stats";
 import type { Settings } from "../../core/types";
@@ -435,7 +435,8 @@ export function incomingSection(shell: Shell): Section {
           accountSwitch: {
             label: t("accountProtect"),
             on: (account) => accountProtected(settings, account.id),
-            offNote: t("accountUnprotected"),
+            // An account that came after the scan waits for its own: the box protects it without that scan.
+            offNote: (account) => (accountWaitsForScan(settings, account.id) ? t("accountWaitsForScan") : t("accountUnprotected")),
             onChange: (account, on) => {
               changed.clear();
               void guard(() => send("setAccountProtection", { accountId: account.id, on }));

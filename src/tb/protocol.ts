@@ -108,7 +108,7 @@ export interface Requests {
   exportData: { request: Record<string, never>; result: ExportResult };
   importData: { request: { file: unknown; mode: ImportMode }; result: ImportReply };
   /** Takes the last merge back: removes what it added and puts back what it moved, exactly. */
-  undoImport: { request: { id: string }; result: { removed: number; restored: number } };
+  undoImport: { request: { id: string }; result: { removed: number; restored: number; changedSince: number } };
   /** Forgets what is kept for taking the last merge back. */
   forgetImport: { request: Record<string, never>; result: null };
   resetData: { request: Record<string, never>; result: null };

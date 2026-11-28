@@ -3,7 +3,7 @@
 // the popup and the toolbar button count and name them.
 
 import { DIAGNOSTICS } from "./diagnostics";
-import { resolveProtectedFolders } from "./folders";
+import { accountWaitsForScan, resolveProtectedFolders } from "./folders";
 import { aiHealth } from "./stats";
 import type { AccessPoint, FolderRef, Settings } from "./types";
 
@@ -18,9 +18,10 @@ export interface AccountFacts {
 export type Problem =
   /**
    * No scan of the sent mail has run to its end while something acts on unknown senders: until then, the people the
-   * user writes to count as such. One cause, whatever acts.
+   * user writes to count as such (`acting`). One cause, whatever acts. It also names the accounts that wait for a scan
+   * of their sent mail and are not protected until then (`accountIds`), because they came after the scan.
    */
-  | ({ kind: "before-scan" } & UnknownSenderEffects)
+  | ({ kind: "before-scan"; acting: boolean; accountIds: string[] } & UnknownSenderEffects)
   /** Monitored accounts without a Junk folder, so nothing can be moved there. */
   | { kind: "no-junk"; accountIds: string[] }
   /** AI services that are switched on and need the user for the same reason: a rejected key, a missing sign-in. */
@@ -141,8 +142,10 @@ export function findProblems(input: ProblemInput): Problem[] {
   const { settings, accessPoints, accounts, now } = input;
   const problems: Problem[] = [];
   const effects = unknownSenderEffects(settings, accessPoints);
-  if (input.scanNeeded && actsOnUnknownSenders(effects)) {
-    problems.push({ kind: "before-scan", ...effects });
+  const acting = input.scanNeeded && actsOnUnknownSenders(effects);
+  const waiting = accounts.filter((account) => accountWaitsForScan(settings, account.id)).map((account) => account.id);
+  if (acting || waiting.length > 0) {
+    problems.push({ kind: "before-scan", acting, accountIds: waiting, ...effects });
   }
   // An account whose protection is switched off needs neither a Junk folder nor a screening folder.
   const monitored = accounts.filter(

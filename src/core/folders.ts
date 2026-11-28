@@ -30,9 +30,43 @@ export function resolveMonitoredFolders(inboxes: readonly FolderRef[], settings:
 // ---------------------------------------------------------------------------
 // Protection per account. Every account is protected unless the user switched it off.
 
-/** False only for an account whose protection the user switched off. */
+/** False for an account whose protection the user switched off, and for one that waits for the scan of its sent mail. */
 export function accountProtected(settings: Pick<Settings, "accountSwitches">, accountId: string): boolean {
   return settings.accountSwitches.find((item) => item.accountId === accountId)?.on !== false;
+}
+
+/** True for an account that Block Spam protects only once a scan has read its sent mail (see AccountSwitch.scan). */
+export function accountWaitsForScan(settings: Pick<Settings, "accountSwitches">, accountId: string): boolean {
+  const item = settings.accountSwitches.find((candidate) => candidate.accountId === accountId);
+  return item !== undefined && !item.on && item.scan === "waiting";
+}
+
+// ---------------------------------------------------------------------------
+// What complete scans of the sent mail read, per account.
+
+/** The Sent folders of one account that a scan read to its end, by path. */
+export interface ScannedAccount {
+  accountId: string;
+  folders: string[];
+}
+
+/** What a scan of these Sent folders reads, per account. Every account is named, also one without a Sent folder. */
+export function coverageOf(accountIds: readonly string[], sentFolders: readonly FolderRef[]): ScannedAccount[] {
+  return accountIds.map((accountId) => ({ accountId, folders: sentFolders.filter((folder) => folder.accountId === accountId).map((folder) => folder.path) }));
+}
+
+/** The record after a scan that read `read` to its end: those accounts are replaced, the others stay. */
+export function withCoverage(scanned: readonly ScannedAccount[], read: readonly ScannedAccount[]): ScannedAccount[] {
+  const ids = new Set(read.map((item) => item.accountId));
+  return [...scanned.filter((item) => !ids.has(item.accountId)), ...read.map((item) => ({ accountId: item.accountId, folders: [...item.folders] }))];
+}
+
+/** The accounts that no complete scan read, or one of whose Sent folders it did not read. */
+export function unscannedAccounts(accountIds: readonly string[], sentFolders: readonly FolderRef[], scanned: readonly ScannedAccount[]): string[] {
+  return accountIds.filter((accountId) => {
+    const record = scanned.find((item) => item.accountId === accountId);
+    return record === undefined || sentFolders.some((folder) => folder.accountId === accountId && !record.folders.includes(folder.path));
+  });
 }
 
 /** When the user switched the account on again. 0 for an account that was never switched off, or is off. */
@@ -41,9 +75,9 @@ export function accountProtectedSince(settings: Pick<Settings, "accountSwitches"
   return item !== undefined && item.on ? item.at : 0;
 }
 
-/** The switches with this account switched at the given time. */
-export function withAccountSwitch(switches: readonly AccountSwitch[], accountId: string, on: boolean, now: number): AccountSwitch[] {
-  return [...switches.filter((item) => item.accountId !== accountId), { accountId, on, at: now }];
+/** The switches with this account switched at the given time. `scan` marks a switch made because of the scan, see AccountSwitch.scan. */
+export function withAccountSwitch(switches: readonly AccountSwitch[], accountId: string, on: boolean, now: number, scan?: AccountSwitch["scan"]): AccountSwitch[] {
+  return [...switches.filter((item) => item.accountId !== accountId), scan === undefined ? { accountId, on, at: now } : { accountId, on, at: now, scan }];
 }
 
 /**

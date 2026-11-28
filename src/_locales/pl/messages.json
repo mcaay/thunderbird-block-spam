@@ -803,6 +803,87 @@
   "scanDoneUntil": {
     "message": "Skanowanie do daty końcowej zakończone. Przeczytane wiadomości: $1. Dodane wpisy: $2. Poczta wysłana po tej dacie nie została przeczytana: przeskanuj bez daty końcowej, aby wszyscy, do których piszesz, trafili na białą listę."
   },
+  "warnScanWaiting_one": {
+    "message": "Konto $2 nie jest jeszcze chronione: żadne skanowanie nie przeczytało jego wysłanej poczty. Do tego czasu jego nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona."
+  },
+  "warnScanWaiting_few": {
+    "message": "Konta $2 nie są jeszcze chronione: żadne skanowanie nie przeczytało ich wysłanej poczty. Do tego czasu ich nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona."
+  },
+  "warnScanWaiting_many": {
+    "message": "Konta $2 nie są jeszcze chronione: żadne skanowanie nie przeczytało ich wysłanej poczty. Do tego czasu ich nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona."
+  },
+  "warnScanWaitingRunning_one": {
+    "message": "Konto $2 będzie chronione, gdy skończy się skanowanie jego wysłanej poczty. Do tego czasu jego nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona."
+  },
+  "warnScanWaitingRunning_few": {
+    "message": "Konta $2 będą chronione, gdy skończy się skanowanie ich wysłanej poczty. Do tego czasu ich nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona."
+  },
+  "warnScanWaitingRunning_many": {
+    "message": "Konta $2 będą chronione, gdy skończy się skanowanie ich wysłanej poczty. Do tego czasu ich nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona."
+  },
+  "scanWaitingAnyway": {
+    "message": "Chroń bez skanowania"
+  },
+  "accountWaitsForScan": {
+    "message": "Konto będzie chronione, gdy skanowanie przeczyta jego wysłaną pocztę. Do tego czasu jego nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona. Zaznacz pole, aby chronić je bez skanowania."
+  },
+  "importScanned": {
+    "message": "Wysłana poczta jest teraz uznana za zeskanowaną dla: $1."
+  },
+  "importScannedNone": {
+    "message": "Plik nie uznaje żadnego konta na tym komputerze za zeskanowane: zeskanuj wysłaną pocztę w Przeglądzie."
+  },
+  "importAddedWhite": {
+    "message": "Nowe na białej liście: $1."
+  },
+  "importAddedWhiteMore": {
+    "message": "Nowe na białej liście: $1 i jeszcze $2."
+  },
+  "importAddedBlack": {
+    "message": "Nowe na czarnej liście: $1."
+  },
+  "importAddedBlackMore": {
+    "message": "Nowe na czarnej liście: $1 i jeszcze $2."
+  },
+  "importAddedPublicWhite": {
+    "message": "$1, publiczny dostawca poczty: każdy nadawca z tej domeny jest zaufany"
+  },
+  "importAddedPublicBlack": {
+    "message": "$1, publiczny dostawca poczty: każdy nadawca z tej domeny jest blokowany"
+  },
+  "importAddedOverWhite": {
+    "message": "$1, ważniejszy niż wpis z czarnej listy"
+  },
+  "importAddedOverBlack": {
+    "message": "$1, ważniejszy niż wpis z białej listy"
+  },
+  "importSkippedRefused": {
+    "message": "Pominięto folder $1: jego rola w Thunderbirdzie wyklucza go z tej listy, tak jak na stronie ustawień."
+  },
+  "importTooLarge": {
+    "message": "Ten plik ma ponad $1 MB, znacznie więcej niż jakikolwiek eksport Block Spam. Wybierz wyeksportowany plik."
+  },
+  "importReplaceSummary": {
+    "message": "Wpisy białej listy w pliku: $1. Wpisy czarnej listy: $2. Usługi AI: $3."
+  },
+  "importReplaceNoServices": {
+    "message": "brak"
+  },
+  "importReplacePrompt": {
+    "message": "Jego prompt różni się od Twojego."
+  },
+  "importReplaceCutoff": {
+    "message": "Jego próg różni się od Twojego."
+  },
+  "undoChangedSince_one": {
+    "message": "$1 wpis zmienił się od tego czasu i pozostaje bez zmian."
+  },
+  "undoChangedSince_few": {
+    "message": "$1 wpisy zmieniły się od tego czasu i pozostają bez zmian."
+  },
+  "undoChangedSince_many": {
+    "message": "$1 wpisów zmieniło się od tego czasu i pozostaje bez zmian."
+  },
   "scanCheckFolders": {
     "message": "Sprawdź foldery wysłanej poczty"
   },

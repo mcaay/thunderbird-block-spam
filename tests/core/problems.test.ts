@@ -106,7 +106,7 @@ describe("problems that keep protection from working as set up", () => {
   });
 
   it("warns when an AI service is on before anyone but the user is on the white list", () => {
-    expect(findProblems(input({ accessPoints: [accessPoint()], scanNeeded: true }))).toEqual([{ kind: "before-scan", sent: true, moved: null }]);
+    expect(findProblems(input({ accessPoints: [accessPoint()], scanNeeded: true }))).toEqual([{ kind: "before-scan", acting: true, accountIds: [], sent: true, moved: null }]);
     // Without a service that is switched on, nothing would be sent, and mail without a verdict stays where it is.
     expect(findProblems(input({ scanNeeded: true }))).toEqual([]);
     expect(findProblems(input({ accessPoints: [accessPoint({ enabled: false })], scanNeeded: true }))).toEqual([]);
@@ -116,11 +116,11 @@ describe("problems that keep protection from working as set up", () => {
     const junk = { ...defaultSettings(NOW), noVerdictAction: "junk" as const };
     const screening = { ...defaultSettings(NOW), noVerdictAction: "screening" as const, screeningFolders: [{ accountId: "work", path: "/Screening" }] };
     // The README's own use without AI: every message from people the user writes to would be moved.
-    expect(findProblems(input({ settings: junk, scanNeeded: true }))).toEqual([{ kind: "before-scan", sent: false, moved: "junk" }]);
-    expect(findProblems(input({ settings: screening, scanNeeded: true }))).toEqual([{ kind: "before-scan", sent: false, moved: "screening" }]);
-    expect(findProblems(input({ settings: junk, accessPoints: [accessPoint({ enabled: false })], scanNeeded: true }))).toEqual([{ kind: "before-scan", sent: false, moved: "junk" }]);
+    expect(findProblems(input({ settings: junk, scanNeeded: true }))).toEqual([{ kind: "before-scan", acting: true, accountIds: [], sent: false, moved: "junk" }]);
+    expect(findProblems(input({ settings: screening, scanNeeded: true }))).toEqual([{ kind: "before-scan", acting: true, accountIds: [], sent: false, moved: "screening" }]);
+    expect(findProblems(input({ settings: junk, accessPoints: [accessPoint({ enabled: false })], scanNeeded: true }))).toEqual([{ kind: "before-scan", acting: true, accountIds: [], sent: false, moved: "junk" }]);
     // One cause is one problem, also when a service is on and all of them can fail: it names both things that happen.
-    expect(findProblems(input({ settings: junk, accessPoints: [accessPoint()], scanNeeded: true }))).toEqual([{ kind: "before-scan", sent: true, moved: "junk" }]);
+    expect(findProblems(input({ settings: junk, accessPoints: [accessPoint()], scanNeeded: true }))).toEqual([{ kind: "before-scan", acting: true, accountIds: [], sent: true, moved: "junk" }]);
     // Once the sent mail is scanned, the choice is no problem.
     expect(findProblems(input({ settings: junk }))).toEqual([]);
     expect(findProblems(input({ settings: screening }))).toEqual([]);

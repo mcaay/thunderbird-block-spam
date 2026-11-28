@@ -1201,7 +1201,7 @@ describe("undoing a merge of an import", () => {
     expect(reply.result).not.toHaveProperty("undo");
     expect((fake.storage[KEY_ENTRIES] as unknown[]).length).toBe(3002);
 
-    expect(await background.send("undoImport", { id: reply.result.undoId })).toEqual({ ok: true, result: { removed: 3000, restored: 1 } });
+    expect(await background.send("undoImport", { id: reply.result.undoId })).toEqual({ ok: true, result: { removed: 3000, restored: 1, changedSince: 0 } });
     expect(fake.storage[KEY_ENTRIES]).toEqual(mine);
     // It can be taken back once.
     expect(await background.send("undoImport", { id: reply.result.undoId })).toMatchObject({ ok: false, code: "undo-gone" });
@@ -1745,8 +1745,9 @@ describe("ChatGPT sign-in", () => {
 });
 
 describe("the scan of the sent mail, remembered", () => {
+  type Settings = ReturnType<typeof defaultSettings>;
   const sent = (id: number): tb.MessageHeader => ({ ...FakeBrowser.header(id, "Me <me@mycompany.example>", "f-sent"), recipients: [`person${id}@customer${id}.example`] });
-  const meta = (fake: FakeBrowser) => fake.storage[KEY_META] as { sentScanAt?: number | null };
+  const meta = (fake: FakeBrowser) => fake.storage[KEY_META] as { sentScanAt?: number | null; scanned?: unknown };
   const scanComplete = async (background: Background) => {
     const reply = await background.send("getStatus", {});
     if (!reply.ok) {
@@ -1820,27 +1821,72 @@ describe("the scan of the sent mail, remembered", () => {
     const scanned = { list: "white", kind: "domain", value: "customer.example", scope: "all", source: "scan", addedAt: 5 };
     const { fake, background } = await setup({ [KEY_ENTRIES]: [scanned], [KEY_META]: { lastTick: 1, hostId: "urn:uuid:host" } });
     expect(await scanComplete(background)).toBe(true);
-    expect(meta(fake)).toEqual({ lastTick: expect.any(Number), hostId: "urn:uuid:host", sentScanAt: expect.any(Number), mailConsentSeen: false });
+    // Every account and Sent folder there is counts as scanned, once.
+    expect(meta(fake)).toEqual({ lastTick: expect.any(Number), hostId: "urn:uuid:host", sentScanAt: expect.any(Number), scanned: expect.any(Array), scanFrom: null, mailConsentSeen: false });
+    expect((meta(fake).scanned as unknown[]).length).toBeGreaterThan(0);
     const none = await setup({ [KEY_ENTRIES]: [{ ...scanned, source: "sent" }], [KEY_META]: { lastTick: 1, hostId: "urn:uuid:host" } });
     expect(await scanComplete(none.background)).toBe(false);
     expect(meta(none.fake).sentScanAt).toBeNull();
   });
 
-  it("comes with an imported file whose entries a scan wrote, and goes with a replacing file without them", async () => {
+  it("covers a Sent folder that came after the scan with a scan of its own, which protects its account when it has run to its end", async () => {
     const { fake, background } = await setup();
+    await background.send("startScan", { from: Date.UTC(2020, 0, 1), to: null });
+    await settle();
+    expect(meta(fake)).toMatchObject({ scanned: [{ accountId: "account1", folders: ["/Sent"] }], scanFrom: Date.UTC(2020, 0, 1) });
+    fake.extraFolders.push({ id: "f-sent2", accountId: "account1", name: "Sent 2", path: "/Sent2", specialUse: ["sent"], isRoot: false, isVirtual: false, isUnified: false, isTag: false });
+    const before = Date.now();
+    const again = await loadBackground(fake, fakeFetch({}).fetch);
+    await settle();
+    // It was scanned by itself, from the same start date, and the account is protected from the end of that scan on.
+    expect(meta(fake)).toMatchObject({ scanned: [{ accountId: "account1", folders: ["/Sent", "/Sent2"] }], scanFrom: Date.UTC(2020, 0, 1) });
+    const switches = (fake.storage[KEY_SETTINGS] as Settings).accountSwitches;
+    expect(switches).toEqual([{ accountId: "account1", on: true, at: expect.any(Number) }]);
+    expect(switches[0]?.at).toBeGreaterThanOrEqual(before);
+    expect(await scanComplete(again)).toBe(true);
+  });
+
+  it("keeps an account that waits for its scan unprotected until then, and the user can protect it without the scan", async () => {
+    const waiting = { ...defaultSettings(Date.now()), accountSwitches: [{ accountId: "account1", on: false, at: 1, scan: "waiting" }] };
+    const record = { lastTick: 1, hostId: "urn:uuid:host", sentScanAt: 5, scanned: [{ accountId: "account1", folders: [] }], scanFrom: null, mailConsentSeen: false };
+    const { fake, background } = await setup({ [KEY_SETTINGS]: waiting, [KEY_META]: record });
+    // Its sent mail was read by the scan that started by itself: the account is protected now.
+    expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toEqual([{ accountId: "account1", on: true, at: expect.any(Number) }]);
+    await background.send("setAccountProtection", { accountId: "account1", on: false });
+    (fake.storage[KEY_SETTINGS] as Settings).accountSwitches = [{ accountId: "account1", on: false, at: 1, scan: "waiting" }];
+    const again = await loadBackground(fake, fakeFetch({}).fetch);
+    await settle();
+    await again.send("setAccountProtection", { accountId: "account1", on: true });
+    expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toEqual([{ accountId: "account1", on: true, at: expect.any(Number) }]);
+    // Only exact values change it.
+    expect(await again.send("setAccountProtection", { accountId: "account1", on: "yes" as unknown as boolean })).toMatchObject({ ok: false });
+  });
+
+  it("comes with a replacing file only for the accounts and Sent folders it read, never with a merge", async () => {
+    const { fake, background } = await setup();
+    await background.send("startScan", { from: null, to: null });
+    await settle();
     const exported = await background.send("exportData", {});
     if (!exported.ok) {
       throw new Error(exported.error);
     }
     const file = exported.result.file as unknown as Record<string, unknown>;
-    const entry = { list: "white", kind: "domain", value: "customer.example", scope: "all", addedAt: 9 };
-    await background.send("importData", { file: { ...file, entries: [{ ...entry, source: "sent" }] }, mode: "merge" });
-    expect(await scanComplete(background)).toBe(false);
-    await background.send("importData", { file: { ...file, entries: [{ ...entry, source: "scan" }] }, mode: "merge" });
-    expect(await scanComplete(background)).toBe(true);
-    await background.send("importData", { file: { ...file, entries: [{ ...entry, source: "sent" }] }, mode: "replace" });
+    // The export names the accounts the scan read by their address.
+    expect(file.scanned).toEqual([expect.objectContaining({ account: expect.stringContaining("@") })]);
+    const entry = { list: "white", kind: "domain", value: "customer.example", scope: "all", addedAt: 9, source: "scan" };
+    await background.send("importData", { file: { ...file, entries: [entry], scanned: [] }, mode: "replace" });
     expect(await scanComplete(background)).toBe(false);
     expect(meta(fake).sentScanAt).toBeNull();
+    // Entries of a scan in someone else's lists say nothing about the sent mail here.
+    const merged = await background.send("importData", { file: { ...file, entries: [{ ...entry, value: "other.example" }] }, mode: "merge" });
+    expect(merged).toMatchObject({ ok: true, result: { scanned: null, scannedAccounts: [] } });
+    expect(await scanComplete(background)).toBe(false);
+    // An account that is not here is not taken.
+    await background.send("importData", { file: { ...file, scanned: [{ account: "someone@elsewhere.example", folders: ["/Sent"] }] }, mode: "replace" });
+    expect(await scanComplete(background)).toBe(false);
+    const replaced = await background.send("importData", { file, mode: "replace" });
+    expect(replaced).toMatchObject({ ok: true, result: { scannedAccounts: (file.scanned as { account: string }[]).map((item) => item.account) } });
+    expect(await scanComplete(background)).toBe(true);
   });
 });
 

@@ -333,14 +333,32 @@ export function overviewSection(shell: Shell): Section {
         // service, moved, or both). While protection is on it happens, while it is off it would. Its button starts the scan.
         const on = current.settings.protection;
         const scanning = current.status.scan?.running === true;
-        const text = beforeScanText(problem, on);
+        // Accounts that came after the scan are protected once a scan has read their sent mail. Until then nothing of theirs is sent or moved.
+        const waiting = problem.accountIds.map((id) => accountName(current, id));
+        const text = [
+          ...(problem.acting ? [beforeScanText(problem, on)] : []),
+          ...(waiting.length === 0
+            ? []
+            : [scanning ? tn("warnScanWaitingRunning", waiting.length, waiting.join(", ")) : tn("warnScanWaiting", waiting.length, waiting.join(", "))]),
+        ].join(" ");
         const scanButton: HTMLButtonElement = button(t("scanStart"), () => void whileBusy(scanButton, () => guard(startFullScan)));
         scanButton.dataset.focus = "scan-first";
         if (scanning) {
           // The scan is running and has not learned anyone yet: the button has nothing to start, and step 1 below shows its progress.
           setUnavailable(scanButton, true, t("errorScanRunning"));
         }
-        bars.push({ key: "before-scan", signature: JSON.stringify([text, scanning]), build: () => bar("warning", [text], [scanButton]) });
+        // The user's explicit choice: protect those accounts without the scan.
+        const anyway: HTMLButtonElement = button(t("scanWaitingAnyway"), () =>
+          void whileBusy(anyway, () =>
+            guard(async () => {
+              for (const accountId of problem.accountIds) {
+                await send("setAccountProtection", { accountId, on: true });
+              }
+            }),
+          ),
+        );
+        const actions = waiting.length > 0 && !scanning ? [scanButton, anyway] : [scanButton];
+        bars.push({ key: "before-scan", signature: JSON.stringify([text, scanning, problem.accountIds]), build: () => bar("warning", [text], actions) });
       } else if (problem.kind === "no-junk") {
         const names = problem.accountIds.map((id) => accountName(current, id)).join(", ");
         // The button checks the accounts again. When the folder is still missing, the bar says that it checked and what it found.

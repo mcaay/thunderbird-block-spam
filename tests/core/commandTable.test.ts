@@ -344,7 +344,7 @@ describe("the add row, the remove button and the merge of an import", () => {
     const h = await harness();
     seed(h, "company", "white address inside a black domain");
     const before = snapshot(h);
-    const report = applyImport(h.state, JSON.parse(JSON.stringify(file)), "merge", { accounts, folders: new Set(), newId: () => "id", needsSecret: () => true, checkAccessPoint: checkImportedDefinition });
+    const report = applyImport(h.state, JSON.parse(JSON.stringify(file)), "merge", { accounts, folders: new Set(), folderFacts: [], sentDefaults: [], inboxes: [], publicDomains: new Set(), now: 50, newId: () => "id", needsSecret: () => true, checkAccessPoint: checkImportedDefinition });
     const changed = diff(before, snapshot(h));
     expect(report).toMatchObject({ entriesAdded: 1, entriesReplaced: 2, entriesUnchanged: 0 });
     const undo = report.undo;

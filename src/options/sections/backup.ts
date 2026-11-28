@@ -1,14 +1,60 @@
 // Export and import: one file with the lists, the settings and the AI services
 // without their secrets.
 
-import type { ImportMode } from "../../core/exportImport";
-import { t } from "../../tb/i18n";
+import { ADDED_SHOWN } from "../../core/exportImport";
+import type { AddedEntry, ImportMode } from "../../core/exportImport";
+import { t, tn } from "../../tb/i18n";
 import { RequestError, send } from "../../tb/protocol";
 import type { ImportReply } from "../../tb/protocol";
 import { addressed, bar, button, byId, closeButton, description, dialog, download, errorText, guard, h, inlineStatus, learnMore, named, option, paneLink, replace, tNodes, whileBusy } from "../dom";
 import type { Child } from "../dom";
 import { firstFew } from "../format";
+import type { Model } from "../model";
 import type { Section } from "../section";
+
+/** The largest file the import reads: far above any backup of Block Spam, far below what would strain the computer. */
+export const IMPORT_FILE_MAX_MB = 50;
+
+/** One added entry as the report names it: a public provider says what it does, an override says what it beats. */
+function addedText(entry: AddedEntry, list: "white" | "black"): string {
+  if (entry.publicProvider) {
+    return t(list === "white" ? "importAddedPublicWhite" : "importAddedPublicBlack", entry.value);
+  }
+  return entry.overrides ? t(list === "white" ? "importAddedOverWhite" : "importAddedOverBlack", entry.value) : entry.value;
+}
+
+/**
+ * One line about a parsed file for the question before "Replace everything": entries per list, the AI services with
+ * their hosts, and whether its prompt and cutoff differ from those here. Empty when the file cannot be read so.
+ */
+export function replaceSummary(file: unknown, settings: { prompt: string; cutoff: number } | null): string {
+  if (typeof file !== "object" || file === null) {
+    return "";
+  }
+  const record = file as Record<string, unknown>;
+  const entries = Array.isArray(record.entries) ? (record.entries as unknown[]) : [];
+  const count = (list: string): number => entries.filter((entry) => typeof entry === "object" && entry !== null && (entry as { list?: unknown }).list === list).length;
+  const services = (Array.isArray(record.accessPoints) ? (record.accessPoints as unknown[]) : []).map((item) => {
+    const point = (typeof item === "object" && item !== null ? item : {}) as { name?: unknown; endpoint?: unknown };
+    let host = "";
+    try {
+      host = new URL(String(point.endpoint)).host;
+    } catch {
+      host = "";
+    }
+    const name = typeof point.name === "string" ? point.name : "";
+    return host === "" ? name : `${name} (${host})`;
+  });
+  const fileSettings = (typeof record.settings === "object" && record.settings !== null ? record.settings : {}) as { prompt?: unknown; cutoff?: unknown };
+  const lines = [t("importReplaceSummary", count("white"), count("black"), services.length === 0 ? t("importReplaceNoServices") : services.join(", "))];
+  if (settings !== null && fileSettings.prompt !== settings.prompt) {
+    lines.push(t("importReplacePrompt"));
+  }
+  if (settings !== null && fileSettings.cutoff !== settings.cutoff) {
+    lines.push(t("importReplaceCutoff"));
+  }
+  return lines.join(" ");
+}
 
 /** A pane that a line of the report names: a link that opens it. */
 function pane(name: string, label: string): HTMLAnchorElement {
@@ -29,8 +75,23 @@ function reportLines(report: ImportReply): (string | Child[])[] {
   if (black.shown.length > 0) {
     lines.push(black.more === 0 ? t("importMovedBlack", black.shown.join(", ")) : t("importMovedBlackMore", black.shown.join(", "), black.more));
   }
+  // What a merge added, named like what it moved: an entry for a public provider or one that beats the other list first.
+  for (const list of ["white", "black"] as const) {
+    const shown = report.added[list].map((entry) => addedText(entry, list));
+    const total = list === "white" ? report.added.whiteCount : report.added.blackCount;
+    if (shown.length > 0) {
+      const more = Math.max(0, total - Math.min(total, ADDED_SHOWN));
+      const names = shown.join("; ");
+      if (list === "white") {
+        lines.push(more === 0 ? t("importAddedWhite", names) : t("importAddedWhiteMore", names, more));
+      } else {
+        lines.push(more === 0 ? t("importAddedBlack", names) : t("importAddedBlackMore", names, more));
+      }
+    }
+  }
   if (report.mode === "replace") {
     lines.push(t("importReplaced", report.accessPoints));
+    lines.push(report.scannedAccounts.length > 0 ? t("importScanned", report.scannedAccounts.join(", ")) : t("importScannedNone"));
   }
   if (report.servicesOff > 0) {
     lines.push(tNodes("importServicesOff", String(report.servicesOff), pane("ai", t("catAi"))));
@@ -39,7 +100,7 @@ function reportLines(report: ImportReply): (string | Child[])[] {
     lines.push(tNodes("importNoVerdictKept", pane("incoming", t("catIncoming"))));
   }
   for (const item of report.skipped) {
-    lines.push(item.account === "" ? t("importSkippedFolder", item.item) : t("importSkippedAccount", item.item, item.account));
+    lines.push(item.refused === true ? t("importSkippedRefused", item.item) : item.account === "" ? t("importSkippedFolder", item.item) : t("importSkippedAccount", item.item, item.account));
   }
   return lines;
 }
@@ -59,6 +120,8 @@ export function backupSection(): Section {
   const report = h("div", { class: "import-report notice", tabIndex: -1, attrs: { role: "group" } });
   /** Set while the last merge can still be taken back. */
   let undoable = false;
+  /** What the page shows, for the line about the file before "Replace everything". */
+  let current: Model | null = null;
   const exportStatus = inlineStatus();
   /** The close button of the report and of what its Undo says: both stay until the next import or until the pane is left. */
   const closeReport = (): HTMLButtonElement =>
@@ -107,6 +170,11 @@ export function backupSection(): Section {
     if (chosen === undefined) {
       return;
     }
+    // Checked before the file is read: a file chosen by mistake can be large enough to strain the computer.
+    if (chosen.size > IMPORT_FILE_MAX_MB * 1024 * 1024) {
+      showProblem(t("importTooLarge", IMPORT_FILE_MAX_MB));
+      return;
+    }
     let parsed: unknown;
     try {
       parsed = JSON.parse(await chosen.text()) as unknown;
@@ -130,7 +198,7 @@ export function backupSection(): Section {
                   async () => {
                     const undone = await send("undoImport", { id: undoId });
                     undoable = false;
-                    const text = t("importUndone", undone.removed, undone.restored);
+                    const text = [t("importUndone", undone.removed, undone.restored), ...(undone.changedSince > 0 ? [tn("undoChangedSince", undone.changedSince)] : [])].join(" ");
                     const box = bar("information", [text], [closeReport()]);
                     box.setAttribute("role", "status");
                     report.setAttribute("aria-label", text);
@@ -160,7 +228,7 @@ export function backupSection(): Section {
       if (selected === "replace") {
         await dialog({
           title: t("importReplaceTitle"),
-          body: [t("importReplaceText")],
+          body: [replaceSummary(parsed, current?.settings ?? null), t("importReplaceText")].filter((line) => line !== ""),
           confirmLabel: t("importReplaceConfirm"),
           danger: true,
           onConfirm: apply,
@@ -204,8 +272,9 @@ export function backupSection(): Section {
   );
 
   return {
-    render() {
-      // Nothing here depends on stored data.
+    render(model: Model) {
+      // Only the line before "Replace everything" reads it: the prompt and the cutoff of the file are compared with these.
+      current = model;
     },
     leave() {
       // What the last import did was said here and is history once the pane is left, like every confirmation in place.

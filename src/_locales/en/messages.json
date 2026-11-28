@@ -803,6 +803,87 @@
   "scanDoneUntil": {
     "message": "Scan up to the end date finished. Messages read: $1. Entries added: $2. Mail sent after that date was not read: scan without an end date to put everyone you write to on the white list."
   },
+  "warnScanWaiting_one": {
+    "message": "$2 is not protected yet: no scan has read its sent mail. Until one has, its new mail is not checked, sent to an AI service or moved."
+  },
+  "warnScanWaiting_few": {
+    "message": "$2 are not protected yet: no scan has read their sent mail. Until one has, their new mail is not checked, sent to an AI service or moved."
+  },
+  "warnScanWaiting_many": {
+    "message": "$2 are not protected yet: no scan has read their sent mail. Until one has, their new mail is not checked, sent to an AI service or moved."
+  },
+  "warnScanWaitingRunning_one": {
+    "message": "$2 is protected when the scan of its sent mail has finished. Until then its new mail is not checked, sent to an AI service or moved."
+  },
+  "warnScanWaitingRunning_few": {
+    "message": "$2 are protected when the scan of their sent mail has finished. Until then their new mail is not checked, sent to an AI service or moved."
+  },
+  "warnScanWaitingRunning_many": {
+    "message": "$2 are protected when the scan of their sent mail has finished. Until then their new mail is not checked, sent to an AI service or moved."
+  },
+  "scanWaitingAnyway": {
+    "message": "Protect without the scan"
+  },
+  "accountWaitsForScan": {
+    "message": "Protected once a scan has read the sent mail of this account. Until then its new mail is not checked, sent to an AI service or moved. Tick the box to protect it without the scan."
+  },
+  "importScanned": {
+    "message": "The sent mail now counts as scanned for: $1."
+  },
+  "importScannedNone": {
+    "message": "The file counts no account here as scanned: scan your sent mail on the Overview."
+  },
+  "importAddedWhite": {
+    "message": "New on the white list: $1."
+  },
+  "importAddedWhiteMore": {
+    "message": "New on the white list: $1 and $2 more."
+  },
+  "importAddedBlack": {
+    "message": "New on the black list: $1."
+  },
+  "importAddedBlackMore": {
+    "message": "New on the black list: $1 and $2 more."
+  },
+  "importAddedPublicWhite": {
+    "message": "$1, a public mail provider: every sender there is trusted"
+  },
+  "importAddedPublicBlack": {
+    "message": "$1, a public mail provider: every sender there is blocked"
+  },
+  "importAddedOverWhite": {
+    "message": "$1, over an entry of the black list"
+  },
+  "importAddedOverBlack": {
+    "message": "$1, over an entry of the white list"
+  },
+  "importSkippedRefused": {
+    "message": "Skipped the folder $1: its role in Thunderbird rules it out of that list, as on the settings page."
+  },
+  "importTooLarge": {
+    "message": "This file is larger than $1 MB, far more than any Block Spam export. Choose the file you exported."
+  },
+  "importReplaceSummary": {
+    "message": "White list entries in the file: $1. Black list entries: $2. AI services: $3."
+  },
+  "importReplaceNoServices": {
+    "message": "none"
+  },
+  "importReplacePrompt": {
+    "message": "Its prompt differs from yours."
+  },
+  "importReplaceCutoff": {
+    "message": "Its cutoff differs from yours."
+  },
+  "undoChangedSince_one": {
+    "message": "$1 entry was changed since and stays as it is."
+  },
+  "undoChangedSince_few": {
+    "message": "$1 entries were changed since and stay as they are."
+  },
+  "undoChangedSince_many": {
+    "message": "$1 entries were changed since and stay as they are."
+  },
   "scanCheckFolders": {
     "message": "Check the Sent folders"
   },
