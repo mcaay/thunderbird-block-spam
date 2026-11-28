@@ -298,7 +298,8 @@ export function logSection(): Section {
         const outcome = await send("undoLogAction", { undo: data });
         results.set(key, { text: undoneText(back, data, outcome), kind: outcome.move === "failed" ? "error" : "ok", undo: null, back: null });
       } catch (error) {
-        results.set(key, { text: errorText(error), kind: "error", undo: null, back: null });
+        // Undo checks what is there now, so it can be pressed again.
+        results.set(key, { text: errorText(error), kind: "error", undo: data, back: results.get(key)?.back ?? null });
       }
       busy.delete(key);
       draw();

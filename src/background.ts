@@ -93,8 +93,6 @@ interface RunningScan {
   range: { from: number | null; to: number | null };
 }
 let scan: RunningScan | null = null;
-/** Commands being taken back, so that a second click on Undo cannot take one back twice. */
-const undoing = new Set<string>();
 /** What waits for the scan, as stored: "switch protection on", AI services to be switched on, and the choice to move mail without a verdict. See core/protectionWish. */
 let wish: ProtectionWish = NO_WISH;
 let scoring = false;
@@ -701,6 +699,9 @@ async function notifyCommand(record: CommandRecord): Promise<void> {
     iconUrl: browser.runtime.getURL("icons/icon.svg"),
   });
 }
+
+/** Commands being taken back, so that a second click on Undo cannot take one back twice. */
+const undoing = new Set<string>();
 
 function asCommandUndo(value: unknown): CommandUndo {
   const record = asRecord(value, "undo");
