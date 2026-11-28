@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createAi, requiredOrigins } from "../../src/ai";
+import { createAi, destinationOf, requiredOrigins } from "../../src/ai";
 import { ANTHROPIC_MESSAGES_URL, scoreAnthropic } from "../../src/ai/anthropic";
 import { CHATGPT_RESPONSES_URL } from "../../src/ai/chatgpt";
 import {
@@ -22,6 +22,7 @@ import { OPENAI_DECISIONS_URL, scoreOpenAiDecisions } from "../../src/ai/openaiD
 import { checkDefinition, FIXED_ENDPOINTS, newAccessPoint, normalizeDefinition, PRESET_GROUPS, PRESETS } from "../../src/ai/presets";
 import { readSystemOneAnswer, scoreSystemOne } from "../../src/ai/systemOne";
 import { AccessPointError } from "../../src/core/chain";
+import { SendCancelled } from "../../src/core/ports";
 import { FIXED_INSTRUCTIONS, fixedInstructions } from "../../src/core/score";
 import type { AccessPoint } from "../../src/core/types";
 import { accessPoint } from "../helpers/harness";
@@ -614,6 +615,66 @@ describe("adapter registry", () => {
     const withdrawn = await failure(ai.score(accessPoint({ type: "openai-chat" }), PROMPT, PAYLOAD));
     expect(withdrawn).toMatchObject({ kind: "auth", message: "the permission to send mail to AI services was withdrawn in Thunderbird" });
     expect(http.requests).toHaveLength(1);
+  });
+
+  it("asks before every request that carries the mail, and sends nothing when the answer is no", async () => {
+    const http = fakeFetch((request) =>
+      request.url.endsWith("/decisions")
+        ? jsonResponse({ answers: [{ type: "predicate", name: "spam", probability: 0.6 }] })
+        : request.url.endsWith("/systemone")
+          ? jsonResponse({ answers: { spam: { type: "noul", noul: 0.4 } } })
+          : request.url.endsWith("/messages")
+            ? jsonResponse({ content: [{ type: "text", text: "0.8" }], stop_reason: "end_turn" })
+            : jsonResponse({ choices: [{ message: { content: "0.2" } }] }),
+    );
+    const ai = createAi({ fetch: http.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true });
+    let asked = 0;
+    const no = async (): Promise<boolean> => {
+      asked += 1;
+      return false;
+    };
+    for (const point of [
+      accessPoint({ type: "openai-chat" }),
+      accessPoint({ type: "systemone", endpoint: "https://api.typesafe.ai/v1/systemone" }),
+      accessPoint({ type: "openai-decisions", endpoint: OPENAI_DECISIONS_URL }),
+      accessPoint({ type: "anthropic", endpoint: ANTHROPIC_MESSAGES_URL }),
+    ]) {
+      await expect(ai.score(point, PROMPT, PAYLOAD, no)).rejects.toBeInstanceOf(SendCancelled);
+    }
+    expect(asked).toBe(4);
+    expect(http.requests).toHaveLength(0);
+    expect(await ai.score(accessPoint({ type: "openai-chat" }), PROMPT, PAYLOAD, async () => true)).toBe(0.2);
+  });
+
+  it("sends nothing while the permission to send mail cannot be looked up, and does not blame the service", async () => {
+    const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.2" } }] }));
+    const ai = createAi({
+      fetch: http.fetch,
+      now: () => NOW,
+      persist: async () => undefined,
+      hasHostPermission: async () => true,
+      maySendMail: () => Promise.reject(new Error("not now")),
+    });
+    await expect(ai.score(accessPoint({ type: "openai-chat" }), PROMPT, PAYLOAD)).rejects.toBeInstanceOf(SendCancelled);
+    expect(http.requests).toHaveLength(0);
+  });
+
+  it("sends mail to an address that can be edited only at the destination agreed to, and loads models with the host alone", async () => {
+    const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.2" } }], data: [{ id: "m" }] }));
+    const ai = createAi({
+      fetch: http.fetch,
+      now: () => NOW,
+      persist: async () => undefined,
+      hasHostPermission: async () => true,
+      destinationApproved: (destination) => destination === "http://localhost:11434/v1",
+    });
+    expect(await ai.score(accessPoint({ type: "openai-chat", endpoint: "http://LOCALHOST:11434/v1/" }), PROMPT, PAYLOAD)).toBe(0.2);
+    const elsewhere = accessPoint({ type: "openai-chat", endpoint: "http://localhost:11435/v1" });
+    expect(await failure(ai.score(elsewhere, PROMPT, PAYLOAD))).toMatchObject({ kind: "auth", message: "no permission for http://localhost/*: open the access point and save it" });
+    expect(await ai.listModels(elsewhere)).toEqual([{ id: "m", label: "m" }]);
+    // A provider-bound address is fixed: its host permission is the whole record.
+    expect(destinationOf({ type: "anthropic", endpoint: "https://elsewhere.example" })).toBeNull();
+    expect(destinationOf({ type: "systemone", endpoint: "https://Api.Example.com:443/v1/systemone/" })).toBe("https://api.example.com/v1/systemone");
   });
 
   it("sends nothing to a host without a granted host permission", async () => {

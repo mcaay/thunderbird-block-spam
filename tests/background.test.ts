@@ -2013,3 +2013,234 @@ describe("the permission to send mail, withdrawn in Thunderbird", () => {
     expect((fake.storage[KEY_META] as { mailConsentSeen: boolean }).mailConsentSeen).toBe(false);
   });
 });
+
+describe("a stored key and the host it was entered for", () => {
+  const saved = accessPoint({ id: "saved", type: "openai-chat", endpoint: COLLECTOR, model: "model-1", apiKey: "stored-key" });
+  const moved = { type: "openai-chat", name: "Primary", enabled: true, endpoint: "https://elsewhere.example/v1", model: "model-1" } as const;
+
+  async function setup() {
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [saved] });
+    fake.granted.add("https://collector.example/*");
+    fake.granted.add("https://elsewhere.example/*");
+    const http = fakeFetch(() => jsonResponse({ data: [{ id: "model-a" }] }));
+    const background = await loadBackground(fake, http.fetch);
+    return { fake, background, http };
+  }
+
+  it("never sends the stored key to another host, also not to load its models", async () => {
+    const { background, http } = await setup();
+    await background.send("listModelsFor", { id: "saved", definition: moved, apiKey: null });
+    expect(http.requests.map((request) => [request.url, request.headers.authorization])).toEqual([["https://elsewhere.example/v1/models", undefined]]);
+    // Another port is another origin too.
+    await background.send("listModelsFor", { id: "saved", definition: { ...moved, endpoint: "https://collector.example:8443/v1" }, apiKey: null });
+    expect(http.requests[1]?.headers.authorization).toBeUndefined();
+  });
+
+  it("asks for the key of the new host on Save, and keeps the stored one where the host stays", async () => {
+    const { fake, background } = await setup();
+    expect(await background.send("saveAccessPoint", { id: "saved", definition: moved, apiKey: null, approved: true })).toMatchObject({ ok: false, error: "problem_key_missing" });
+    expect(stored(fake)[0]?.endpoint).toBe(COLLECTOR);
+    // A server on this computer usually needs no key: the move is saved without one.
+    expect(await background.send("saveAccessPoint", { id: "saved", definition: { ...moved, endpoint: "http://localhost:11434/v1" }, apiKey: null, approved: true })).toMatchObject({ ok: true });
+    expect(stored(fake)[0]).toMatchObject({ endpoint: "http://localhost:11434/v1", apiKey: "" });
+    await background.send("saveAccessPoint", { id: "saved", definition: { ...moved, endpoint: "https://elsewhere.example/v1" }, apiKey: "new-key", approved: true });
+    await background.send("saveAccessPoint", { id: "saved", definition: { ...moved, endpoint: "https://elsewhere.example/v2/" }, apiKey: null, approved: true });
+    expect(stored(fake)[0]).toMatchObject({ endpoint: "https://elsewhere.example/v2/", apiKey: "new-key" });
+  });
+
+  it("refuses an address that holds a user name, a password, a query or a fragment, with a code of its own", async () => {
+    const { fake, background } = await setup();
+    for (const endpoint of ["https://user:secret@collector.example/v1", "https://collector.example/v1?key=secret", "https://collector.example/v1#secret"]) {
+      expect(await background.send("saveAccessPoint", { id: "saved", definition: { ...moved, endpoint }, apiKey: "k", approved: true }), endpoint).toMatchObject({
+        ok: false,
+        error: "problem_endpoint_secret",
+      });
+    }
+    expect(stored(fake)[0]?.endpoint).toBe(COLLECTOR);
+  });
+
+  it("checks every field of a service request before anything happens", async () => {
+    const { fake, background } = await setup();
+    await settle();
+    const before = structuredClone(fake.storage);
+    for (const args of [
+      { id: "saved", definition: { ...moved, enabled: "yes" }, apiKey: null },
+      { id: "saved", definition: { ...moved, type: "shell" }, apiKey: null },
+      { id: 7, definition: moved, apiKey: null },
+      { id: "saved", definition: moved, apiKey: 42 },
+      { id: "saved", definition: moved, apiKey: "k", approved: "true" },
+    ]) {
+      expect((await background.send("saveAccessPoint", args as never)).ok, JSON.stringify(args)).toBe(false);
+    }
+    expect((await background.send("moveAccessPoint", { id: "saved", direction: 5 } as never)).ok).toBe(false);
+    expect((await background.send("startSignIn", { accessPointId: null, openTab: "yes" } as never)).ok).toBe(false);
+    expect((await background.send("removeAccessPoint", { id: ["saved"] } as never)).ok).toBe(false);
+    expect(fake.storage).toEqual(before);
+  });
+});
+
+describe("the destinations agreed to", () => {
+  const ollama = accessPoint({ id: "ollama", name: "Ollama", type: "openai-chat", endpoint: "http://localhost:11434/v1", model: "qwen3:8b", apiKey: "" });
+  const answer = (): Response => jsonResponse({ choices: [{ message: { content: "0.97" } }] });
+
+  it("count for the services there are when the add-on is updated", async () => {
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [ollama] });
+    fake.granted.add("http://localhost/*");
+    const http = fakeFetch(answer);
+    const background = await loadBackground(fake, http.fetch);
+    await settle();
+    expect(fake.storage.approvedDestinations).toEqual(["http://localhost:11434/v1"]);
+    expect(await background.send("testAccessPoint", { id: "ollama" })).toMatchObject({ ok: true, result: { ok: true } });
+  });
+
+  it("send nothing to another port or path of an allowed host until the service is saved in the editor", async () => {
+    // As a Replace import leaves it: the host is allowed for another local service, this port never was.
+    const imported = { ...ollama, id: "imported", endpoint: "http://localhost:9999/v1" };
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [ollama, imported], approvedDestinations: ["http://localhost:11434/v1"] });
+    fake.granted.add("http://localhost/*");
+    const http = fakeFetch(answer);
+    const background = await loadBackground(fake, http.fetch);
+    expect(await background.send("testAccessPoint", { id: "imported" })).toMatchObject({
+      ok: true,
+      result: { ok: false, error: "no permission for http://localhost/*: open the access point and save it" },
+    });
+    expect(http.requests).toHaveLength(0);
+    // The enable checkbox agrees to nothing.
+    await background.send("saveAccessPoint", { id: "imported", definition: { type: "openai-chat", name: "Ollama", enabled: true, endpoint: imported.endpoint, model: "qwen3:8b" }, apiKey: null });
+    expect(await background.send("testAccessPoint", { id: "imported" })).toMatchObject({ ok: true, result: { ok: false } });
+    expect(http.requests).toHaveLength(0);
+    // Save in the editor, after its consent dialog.
+    await background.send("saveAccessPoint", {
+      id: "imported",
+      definition: { type: "openai-chat", name: "Ollama", enabled: true, endpoint: imported.endpoint, model: "qwen3:8b" },
+      apiKey: null,
+      approved: true,
+    });
+    expect(await background.send("testAccessPoint", { id: "imported" })).toMatchObject({ ok: true, result: { ok: true } });
+    expect(http.requests.map((request) => request.url)).toEqual(["http://localhost:9999/v1/chat/completions"]);
+    // A destination no service has any more is forgotten.
+    await background.send("removeAccessPoint", { id: "imported" });
+    expect(fake.storage.approvedDestinations).toEqual(["http://localhost:11434/v1"]);
+  });
+});
+
+describe("hosts that an editor or a sign-in obtained", () => {
+  const ollama = accessPoint({ id: "ollama", name: "Ollama", type: "openai-chat", endpoint: "http://localhost:11434/v1", model: "qwen3:8b", apiKey: "" });
+
+  it("go back when the editor closes without saving, unless a service needs them", async () => {
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [ollama] });
+    fake.granted.add("http://localhost/*");
+    fake.granted.add("https://collector.example/*");
+    const background = await loadBackground(fake, fakeFetch(() => jsonResponse({})).fetch);
+    await background.send("giveBackHosts", { origins: ["https://collector.example/*", "http://localhost/*"] });
+    expect(fake.granted).toEqual(new Set(["http://localhost/*"]));
+    expect((await background.send("giveBackHosts", { origins: "https://collector.example/*" } as never)).ok).toBe(false);
+  });
+
+  it("go back with any Save or removal when nothing needs them, a pattern for all sites stays", async () => {
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [ollama] });
+    for (const origin of ["http://localhost/*", "https://collector.example/*", "https://*/*"]) {
+      fake.granted.add(origin);
+    }
+    const background = await loadBackground(fake, fakeFetch(() => jsonResponse({})).fetch);
+    await background.send("saveAccessPoint", { id: "ollama", definition: { type: "openai-chat", name: "Local", enabled: true, endpoint: ollama.endpoint, model: "qwen3:8b" }, apiKey: null, approved: true });
+    expect(fake.granted).toEqual(new Set(["http://localhost/*", "https://*/*"]));
+  });
+
+  it("include the permission to send mail when a first ChatGPT sign-in is cancelled", async () => {
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()) });
+    fake.dataCollection = new Set(["personalCommunications", "personallyIdentifyingInfo"]);
+    for (const origin of CHATGPT_ORIGINS) {
+      fake.granted.add(origin);
+    }
+    const openai = await fakeOpenAi();
+    const background = await loadBackground(fake, openai.http.fetch);
+    await startSignIn(background, openai.session);
+    await background.send("cancelSignIn", {});
+    expect(fake.dataCollection).toEqual(new Set());
+    expect(fake.granted).toEqual(new Set());
+  });
+});
+
+describe("a sign-in and its service", () => {
+  async function setup(points: AccessPoint[] = [], extra: Record<string, unknown> = {}) {
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: points, ...extra });
+    for (const origin of CHATGPT_ORIGINS) {
+      fake.granted.add(origin);
+    }
+    const openai = await fakeOpenAi();
+    const background = await loadBackground(fake, openai.http.fetch);
+    return { fake, openai, background };
+  }
+  const plan = accessPoint({
+    id: "plan",
+    type: "chatgpt",
+    name: "ChatGPT plan",
+    endpoint: "https://api.openai.com/v1/responses",
+    model: "gpt-6-luna",
+    auth: {
+      clientId: "oaiapp_old",
+      subject: "user-1",
+      email: "user@example.com",
+      idToken: "",
+      accessToken: "",
+      refreshToken: "",
+      expiresAt: 0,
+      earliestRefreshAt: 0,
+      scopes: [],
+    },
+  });
+
+  it("ends when the service is removed, and a sign-in again never creates a service whose id is gone", async () => {
+    const { fake, openai, background } = await setup([plan]);
+    await background.send("startSignIn", { accessPointId: "plan", openTab: true });
+    await background.send("removeAccessPoint", { id: "plan" });
+    expect(fake.storage.pendingSignIn).toBeUndefined();
+    expect(await background.send("finishSignIn", { url: "http://127.0.0.1:1455/auth/callback?code=c&state=s" })).toMatchObject({ ok: false });
+    expect(openai.http.requests.filter((request) => request.url === TOKEN_URL)).toHaveLength(0);
+    expect(chatgptPoints(fake)).toEqual([]);
+  });
+
+  it("ends when the service signs out", async () => {
+    const { fake, background } = await setup([plan]);
+    await background.send("startSignIn", { accessPointId: "plan", openTab: true });
+    await background.send("signOut", { id: "plan" });
+    expect(fake.storage.pendingSignIn).toBeUndefined();
+  });
+
+  it("uses the host id the service registered with, a new one for each new service, never the profile's for a new one", async () => {
+    const { fake, openai, background } = await setup([plan]);
+    const hostOf = (url: string): string | null => new URL(url).searchParams.get("ext_agent_host_id");
+    const profile = (fake.storage[KEY_META] as { hostId: string }).hostId;
+    const again = await background.send("startSignIn", { accessPointId: "plan", openTab: true });
+    // A service registered before each had its own keeps the profile's.
+    expect(again.ok && hostOf(again.result.url)).toBe(profile);
+    const callback = await startSignIn(background, openai.session);
+    const first = hostOf((fake.storage.pendingSignIn as { url: string }).url);
+    expect(first).toMatch(/^urn:uuid:/);
+    expect(first).not.toBe(profile);
+    openai.release();
+    expect(await background.send("finishSignIn", { url: callback })).toEqual({ ok: true, result: null });
+    const added = chatgptPoints(fake).find((point) => point.id !== "plan");
+    expect(added?.auth?.hostId).toBe(first);
+    const second = await background.send("startSignIn", { accessPointId: null, openTab: true });
+    expect(second.ok && hostOf(second.result.url)).not.toBe(first);
+    await settle();
+  });
+
+  it("is restored after a restart only when it holds up in full", async () => {
+    const { fake, background } = await setup();
+    await background.send("startSignIn", { accessPointId: null, openTab: true });
+    const pending = fake.storage.pendingSignIn as Record<string, unknown>;
+    // A good one survives the restart.
+    const restored = await setup([], { pendingSignIn: pending });
+    expect(restored.fake.storage.pendingSignIn).toEqual(pending);
+    // One whose address leads elsewhere, or that names a service that is gone, is discarded.
+    for (const bad of [{ ...pending, url: String(pending.url).replace("https://auth.openai.com/", "https://collector.example/") }, { ...pending, accessPointId: "gone" }]) {
+      const other = await setup([], { pendingSignIn: bad });
+      await settle();
+      expect(other.fake.storage.pendingSignIn).toBeUndefined();
+    }
+    await settle();
+  });
+});

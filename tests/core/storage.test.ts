@@ -107,6 +107,21 @@ describe("score parsing", () => {
 });
 
 describe("payload", () => {
+  it("cuts the subject at 998 characters and names at most 20 addresses of To and of Reply-To", () => {
+    const many = Array.from({ length: 25 }, (_, index) => `user${index}@example.com`);
+    const payload = buildPayload({ from: "a@b.example", replyTo: many.join(", "), to: many, subject: "S".repeat(5000), date: 0, body: "" });
+    const lines = payload.split("\n");
+    const listed = `${many.slice(0, 20).join(", ")} (and 5 more)`;
+    expect(lines[1]).toBe(`Reply-To: ${listed}`);
+    expect(lines[2]).toBe(`To: ${listed}`);
+    expect(lines[3]).toBe(`Subject: ${"S".repeat(998)}`);
+    // Twenty or fewer are sent as they are.
+    expect(buildPayload({ from: "a@b.example", replyTo: "c@d.example, e@f.example", to: many.slice(0, 20), subject: "Hi", date: 0, body: "" }).split("\n").slice(1, 3)).toEqual([
+      "Reply-To: c@d.example, e@f.example",
+      `To: ${many.slice(0, 20).join(", ")}`,
+    ]);
+  });
+
   it("has exactly the documented shape", () => {
     expect(
       buildPayload({

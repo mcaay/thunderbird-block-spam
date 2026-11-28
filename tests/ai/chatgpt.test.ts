@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { CHATGPT_MODELS_URL, CHATGPT_RESPONSES_URL, listChatGptModels, readEventStream, scoreChatGpt } from "../../src/ai/chatgpt";
 import { DISCOVERY_URL, signedOut, TOKEN_URL } from "../../src/ai/chatgptAuth";
 import { AccessPointError } from "../../src/core/chain";
+import { SendCancelled } from "../../src/core/ports";
 import { fixedInstructions } from "../../src/core/score";
 import type { AccessPoint, ChatGptAuth } from "../../src/core/types";
 import { accessPoint } from "../helpers/harness";
@@ -158,6 +159,31 @@ describe("ChatGPT plan adapter", () => {
     expect(calls).toBe(2);
     expect(http.requests.map((request) => request.url)).toEqual([CHATGPT_RESPONSES_URL, TOKEN_URL, CHATGPT_RESPONSES_URL]);
     expect(early.auth?.refreshToken).toBe("refresh-2");
+  });
+
+  it("asks again before the resend after a renewed token, and sends nothing more when the answer is no", async () => {
+    const { http, deps, target } = setup({
+      [CHATGPT_RESPONSES_URL]: () => jsonResponse({ detail: "token expired" }, 401),
+      [TOKEN_URL]: () => jsonResponse({ access_token: "access-2", refresh_token: "refresh-2", expires_in: 3600 }),
+    });
+    const early = point();
+    target.current = early;
+    let asked = 0;
+    const once = async (): Promise<boolean> => {
+      asked += 1;
+      return asked === 1;
+    };
+    await expect(scoreChatGpt(early, PROMPT, PAYLOAD, { ...deps, beforeSend: once })).rejects.toBeInstanceOf(SendCancelled);
+    expect(asked).toBe(2);
+    expect(http.requests.filter((request) => request.url === CHATGPT_RESPONSES_URL)).toHaveLength(1);
+  });
+
+  it("keeps the code of a failure, never the words of the server", async () => {
+    const { deps } = setup({
+      [CHATGPT_RESPONSES_URL]: () => jsonResponse({ error: { code: "subscription_sharing_usage_limit_exceeded", message: "Your email about the merger..." } }, 429),
+    });
+    const error = await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, deps));
+    expect(error).toMatchObject({ kind: "quota", message: "usage limit reached: subscription_sharing_usage_limit_exceeded" });
   });
 
   it("needs attention when the renewed token is refused as well", async () => {
