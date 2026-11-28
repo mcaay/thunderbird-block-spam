@@ -751,8 +751,10 @@ export function aiSection(shell: Shell): Section {
     /** The stored key is kept only for the origin it was entered for: at another one the field asks for that host's key. */
     const drawKeyPlaceholder = (): void => {
       const stored = existing !== null && existing.apiKey !== "";
-      const same = stored && endpointOrigin(FIXED_ENDPOINTS[type] ?? existing.endpoint) === endpointOrigin(FIXED_ENDPOINTS[type] ?? endpoint.value);
-      const text = !stored ? t("keyPlaceholder") : same ? t("keyKeep") : t("keyPasteFor", hostOf(endpoint.value));
+      const next = endpointOrigin(FIXED_ENDPOINTS[type] ?? endpoint.value);
+      const same = stored && next === endpointOrigin(FIXED_ENDPOINTS[type] ?? existing.endpoint);
+      // While the address is not one yet, the field says nothing about a host.
+      const text = !stored || next === null ? t("keyPlaceholder") : same ? t("keyKeep") : t("keyPasteFor", hostOf(endpoint.value));
       if (key.placeholder !== text) {
         key.placeholder = text;
       }

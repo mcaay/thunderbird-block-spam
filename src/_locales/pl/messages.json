@@ -438,7 +438,7 @@
     "message": "Thunderbird nie ma jeszcze zgody na połączenia z tą usługą. Edytuj tę usługę i naciśnij „Zapisz”, aby na nie zezwolić."
   },
   "remedy_consent": {
-    "message": "Thunderbird nie pozwala już Block Spam wysyłać do niej poczty. Edytuj tę usługę i naciśnij „Zapisz”, aby znów zezwolić na komunikację osobistą i dane umożliwiające identyfikację."
+    "message": "Thunderbird nie pozwala już Block Spam wysyłać do niej poczty. Edytuj tę usługę i naciśnij „Zapisz”, aby znów zezwolić na udostępnianie komunikacji osobistej i danych umożliwiających identyfikację."
   },
   "remedy_sign_in": {
     "message": "Brak zalogowania. Użyj przycisku „Kontynuuj z ChatGPT” w jej wierszu."
@@ -459,7 +459,7 @@
     "message": "Thunderbird nie ma jeszcze zgody na połączenia z tymi usługami. Edytuj każdą z nich i naciśnij „Zapisz”, aby na nie zezwolić."
   },
   "remedyMany_consent": {
-    "message": "Thunderbird nie pozwala już Block Spam wysyłać do nich poczty. Edytuj jedną z nich i naciśnij „Zapisz”, aby znów zezwolić na komunikację osobistą i dane umożliwiające identyfikację."
+    "message": "Thunderbird nie pozwala już Block Spam wysyłać do nich poczty. Edytuj jedną z nich i naciśnij „Zapisz”, aby znów zezwolić na udostępnianie komunikacji osobistej i danych umożliwiających identyfikację."
   },
   "remedyMany_sign_in": {
     "message": "Brak zalogowania. Użyj przycisku „Kontynuuj z ChatGPT” w wierszu każdej z nich."
@@ -1728,7 +1728,7 @@
     "message": "Adres usługi jest nieprawidłowy."
   },
   "diag_consent_withdrawn": {
-    "message": "Thunderbird nie pozwala już Block Spam wysyłać poczty do usług AI. Edytuj usługę i naciśnij „Zapisz”, aby znów zezwolić na komunikację osobistą i dane umożliwiające identyfikację."
+    "message": "Thunderbird nie pozwala już Block Spam wysyłać poczty do usług AI. Edytuj usługę i naciśnij „Zapisz”, aby znów zezwolić na udostępnianie komunikacji osobistej i danych umożliwiających identyfikację."
   },
   "diagServiceSaid": {
     "message": "Jej komunikat: „$1”."

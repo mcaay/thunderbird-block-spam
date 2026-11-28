@@ -438,7 +438,7 @@
     "message": "Thunderbird is not allowed to connect to this service yet. Edit this service and press “Save” to allow it."
   },
   "remedy_consent": {
-    "message": "Thunderbird no longer allows Block Spam to send mail to it. Edit this service and press “Save” to allow personal communications and personally identifying information again."
+    "message": "Thunderbird no longer allows Block Spam to send mail to it. Edit this service and press “Save” to allow sharing personal communications and personally identifying information again."
   },
   "remedy_sign_in": {
     "message": "You are not signed in. Use “Continue with ChatGPT” in its row."
@@ -459,7 +459,7 @@
     "message": "Thunderbird is not allowed to connect to these services yet. Edit each of them and press “Save” to allow it."
   },
   "remedyMany_consent": {
-    "message": "Thunderbird no longer allows Block Spam to send mail to them. Edit one of them and press “Save” to allow personal communications and personally identifying information again."
+    "message": "Thunderbird no longer allows Block Spam to send mail to them. Edit one of them and press “Save” to allow sharing personal communications and personally identifying information again."
   },
   "remedyMany_sign_in": {
     "message": "You are not signed in. Use “Continue with ChatGPT” in the row of each of them."
@@ -1728,7 +1728,7 @@
     "message": "The address of the service is not valid."
   },
   "diag_consent_withdrawn": {
-    "message": "Thunderbird no longer allows Block Spam to send mail to AI services. Edit the service and press “Save” to allow personal communications and personally identifying information again."
+    "message": "Thunderbird no longer allows Block Spam to send mail to AI services. Edit the service and press “Save” to allow sharing personal communications and personally identifying information again."
   },
   "diagServiceSaid": {
     "message": "Its message: “$1”."
