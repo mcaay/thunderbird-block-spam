@@ -248,7 +248,7 @@ export class AppState {
     if (Object.keys(fresh).length > 0) {
       await store.set(fresh);
     }
-    return new AppState(store, bundledPublicDomains, {
+    const state = new AppState(store, bundledPublicDomains, {
       settings,
       entries,
       accessPoints,
@@ -260,6 +260,9 @@ export class AppState {
       logEntries,
       authServ: raw[KEY_AUTHSERV],
     });
+    // The messages sent for scoring in the last hour, by the log: the ceiling holds across an unload of the background.
+    state.ceiling.seed(logEntries, now);
+    return state;
   }
 
   /**

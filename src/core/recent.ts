@@ -38,7 +38,10 @@ export class PassedIndex {
 export const SCORING_PER_HOUR = 300;
 export const HOUR_MS = 60 * 60 * 1000;
 
-/** When messages were sent for scoring in the last hour, in memory. */
+/**
+ * When messages were sent for scoring in the last hour, oldest first. Kept in memory and seeded from the log when it
+ * loads, so that an unload of the background page does not start the count anew.
+ */
 export class ScoringCeiling {
   private times: number[] = [];
 
@@ -55,8 +58,23 @@ export class ScoringCeiling {
     return this.times.length >= SCORING_PER_HOUR ? (this.times[0] as number) + HOUR_MS : null;
   }
 
+  /** One message, when the first service gets its mail. */
   record(now: number): void {
     this.prune(now);
     this.times.push(now);
+    if (this.times.length > 1 && now < (this.times.at(-2) as number)) {
+      // The clock went back: the oldest time stays first.
+      this.times.sort((a, b) => a - b);
+    }
+  }
+
+  /**
+   * Counts the messages of the last hour whose mail the log says went to a service, once each, whichever services
+   * got it. Tests are not counted, as they are not when they run.
+   */
+  seed(entries: readonly Pick<LogEntry, "time" | "test" | "sentTo">[], now: number): void {
+    const since = now - HOUR_MS;
+    const sent = entries.filter((entry) => !entry.test && (entry.sentTo?.length ?? 0) > 0 && entry.time > since && entry.time <= now);
+    this.times = [...this.times, ...sent.map((entry) => entry.time)].sort((a, b) => a - b);
   }
 }

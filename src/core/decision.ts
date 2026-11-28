@@ -449,8 +449,17 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
   /** Still to be scored by this service: nothing changed that would decide the message otherwise. */
   const wanted = (point: AccessPoint): boolean =>
     active() && listed() === null && state.accessPoints.some((item) => item.id === point.id && item.enabled);
-  state.ceiling.record(now());
-  const result = await scorePayload(deps, payload, (point) => !wanted(point), async (point) => wanted(point));
+  // The message counts against the hourly ceiling once, when the first service gets its mail: a failure before any
+  // request costs nothing.
+  let counted = false;
+  const result = await scorePayload(deps, payload, (point) => !wanted(point), async (point) => {
+    const go = wanted(point);
+    if (go && !counted) {
+      counted = true;
+      state.ceiling.record(now());
+    }
+    return go;
+  });
   if (result.sentTo.length > 0) {
     entry.sentTo = result.sentTo;
   }

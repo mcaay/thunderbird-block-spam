@@ -1,4 +1,4 @@
-// The record of where the mail of a message went.
+// The record of where the mail of a message went, and the hourly ceiling that counts it.
 
 import { describe, expect, it } from "vitest";
 import { AccessPointError } from "../../src/core/chain";
@@ -7,9 +7,11 @@ import { REASON_UNDECIDED, validateLogEntry } from "../../src/core/log";
 import { SendCancelled } from "../../src/core/ports";
 import type { AiPort } from "../../src/core/ports";
 import { processedId } from "../../src/core/processed";
+import { SCORING_PER_HOUR } from "../../src/core/recent";
 import { ValidationError } from "../../src/core/settings";
 import { summarizeDay } from "../../src/core/stats";
 import type { AccessPoint, LogEntry } from "../../src/core/types";
+import { reload } from "../helpers/fakes";
 import { accessPoint, harness, HOUR, INBOX1 } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
 
@@ -179,5 +181,73 @@ describe("the record of where the mail went", () => {
     expect(validateLogEntry({ ...entry, sentTo: ["A", "A"], sentToIds: ["a", "b"] }, "entry")).toEqual({ ...entry, sentTo: ["A", "A"], sentToIds: ["a", "b"] });
     expect(() => validateLogEntry({ ...entry, sentTo: ["A"], sentToIds: ["a", "b"] }, "entry")).toThrow(ValidationError);
     expect(() => validateLogEntry({ ...entry, sentToIds: ["a"] }, "entry")).toThrow(ValidationError);
+  });
+});
+
+describe("the hourly ceiling", () => {
+  /** Fills the ceiling up to `count` messages sent now. */
+  function fill(h: Harness, count: number): void {
+    for (let index = 0; index < count; index += 1) {
+      h.state.ceiling.record(h.clock.now);
+    }
+  }
+
+  it("counts a message once, when the first service gets its mail, whichever services get it", async () => {
+    const h = await ready();
+    askingAi(h, failsFirst);
+    fill(h, SCORING_PER_HOUR - 2);
+    h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+    await h.engine.tick();
+    expect(h.log()).toMatchObject([{ sentTo: ["A", "B"] }]);
+    expect(h.state.ceiling.pausedUntil(h.clock.now)).toBeNull();
+    fill(h, 1);
+    expect(h.state.ceiling.pausedUntil(h.clock.now)).not.toBeNull();
+  });
+
+  it("does not count a message whose mail never left", async () => {
+    const h = await ready();
+    h.ai.score = async () => {
+      throw new AccessPointError("auth", "the host is not allowed");
+    };
+    fill(h, SCORING_PER_HOUR - 1);
+    h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+    await h.engine.tick();
+    expect(h.log()).toMatchObject([{ outcome: "no-verdict", reason: "ai-failed" }]);
+    expect(h.state.ceiling.pausedUntil(h.clock.now)).toBeNull();
+  });
+
+  it("holds across an unload of the background: the log of the last hour counts again, without tests", async () => {
+    const h = await ready();
+    const entry: LogEntry = {
+      time: h.clock.now,
+      accountId: "account1",
+      account: "Work",
+      sender: "x@unknown.example",
+      via: "",
+      subject: "Offer",
+      outcome: "passed",
+      action: "none",
+      score: 0.2,
+      accessPoint: "A",
+      reason: "ai-below",
+      detail: "",
+      observed: false,
+      test: false,
+      messageId: "",
+    };
+    // Sent for scoring in the last hour, also as a record of a decision that was not made.
+    for (let index = 0; index < SCORING_PER_HOUR - 2; index += 1) {
+      await h.state.log({ ...entry, time: h.clock.now - 30 * 60 * 1000, sentTo: ["A"], sentToIds: ["a"] });
+    }
+    await h.state.log({ ...entry, outcome: "no-verdict", score: null, accessPoint: "", reason: REASON_UNDECIDED, sentTo: ["A", "B"], sentToIds: ["a", "b"] });
+    // Not counted: a test, an entry older than an hour, and one whose mail went nowhere.
+    await h.state.log({ ...entry, test: true, sentTo: ["A"], sentToIds: ["a"] });
+    await h.state.log({ ...entry, time: h.clock.now - HOUR - 1, sentTo: ["A"], sentToIds: ["a"] });
+    await h.state.log({ ...entry, outcome: "trusted", reason: "white-address" });
+    const loaded = await reload(h.store, h.clock.now);
+    expect(loaded.ceiling.pausedUntil(h.clock.now)).toBeNull();
+    loaded.ceiling.record(h.clock.now);
+    // The oldest of them leaves the count an hour after it was sent.
+    expect(loaded.ceiling.pausedUntil(h.clock.now)).toBe(h.clock.now + 30 * 60 * 1000);
   });
 });
