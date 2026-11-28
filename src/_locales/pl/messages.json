@@ -1335,7 +1335,7 @@
     "message": "Serwer odbiorczy twierdzi, że ta wiadomość nie pochodzi od $1: tylko ona trafi do Spamu, a $1 zostaje na białej liście."
   },
   "logResult_message_only": {
-    "message": "Nikt nie trafił na czarną listę."
+    "message": "Adres $1 nie trafił na czarną listę."
   },
   "reason_ai_unread": {
     "message": "Ocena AI przekracza próg, ale nie udało się odczytać nagłówków wiadomości, więc nadawca nie trafia na czarną listę"
