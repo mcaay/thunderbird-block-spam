@@ -2,6 +2,8 @@
 // writer; nothing depends on this object surviving, it is rebuilt from storage.
 
 import { buildPublicDomains } from "./address";
+import { AuthServMemory, KEY_AUTHSERV } from "./authResults";
+import { isDeferred } from "./decision";
 import { addEntry, entriesFromArray, keyOf, removeEntry } from "./lists";
 import type { AddResult, EntryMap, NewEntry } from "./lists";
 import {
@@ -19,6 +21,7 @@ import type { LogMeta } from "./keys";
 import { appendLog, validateLogEntry, validateLogMeta } from "./log";
 import type { KeyValueStore } from "./ports";
 import { ProcessedSet } from "./processed";
+import { PassedIndex, ScoringCeiling } from "./recent";
 import {
   asArray,
   asRecord,
@@ -83,6 +86,12 @@ export class AppState {
 
   publicDomains: Set<string> = new Set();
   forwardingMailboxes: Set<string> = new Set();
+  /** Which server writes the Authentication-Results headers of each account. */
+  readonly authServ: AuthServMemory;
+  /** The senders whose mail passed in a real decision of the log. */
+  readonly passed = new PassedIndex();
+  /** How many messages were sent for scoring in the last hour. */
+  readonly ceiling = new ScoringCeiling();
 
   private readonly processed: Record<ProcessedKind, ProcessedSet>;
   private logMeta: LogMeta;
@@ -101,6 +110,8 @@ export class AppState {
       processedSent: ProcessedSet;
       logMeta: LogMeta;
       lastLogChunk: LogEntry[];
+      logEntries: LogEntry[];
+      authServ: unknown;
     },
   ) {
     this.settings = parts.settings;
@@ -113,6 +124,10 @@ export class AppState {
     this.processed = { in: parts.processedIn, sent: parts.processedSent };
     this.logMeta = parts.logMeta;
     this.lastLogChunk = parts.lastLogChunk;
+    this.authServ = new AuthServMemory(store, KEY_AUTHSERV, parts.authServ);
+    for (const entry of parts.logEntries) {
+      this.passed.add(entry);
+    }
     this.refreshDerived();
   }
 
@@ -183,10 +198,12 @@ export class AppState {
     // Every chunk the pages read is checked, not only the newest one that is appended to.
     const logMeta = raw[KEY_LOG_META] === undefined ? EMPTY_LOG_META : validateLogMeta(raw[KEY_LOG_META]);
     let lastLogChunk: LogEntry[] = [];
+    const logEntries: LogEntry[] = [];
     for (let index = logMeta.first; index <= logMeta.last; index += 1) {
       const key = logChunkKey(index);
       if (raw[key] !== undefined) {
         const chunk = asArray(raw[key], key, validateLogEntry);
+        logEntries.push(...chunk);
         if (index === logMeta.last) {
           lastLogChunk = chunk;
         }
@@ -205,6 +222,8 @@ export class AppState {
       processedSent: new ProcessedSet(buckets.sent),
       logMeta,
       lastLogChunk,
+      logEntries,
+      authServ: raw[KEY_AUTHSERV],
     });
   }
 
@@ -341,6 +360,11 @@ export class AppState {
     entry: LogEntry,
     processed?: { kind: ProcessedKind; id: string; now: number; messageDate: number },
   ): Promise<void> {
+    if (isDeferred(entry)) {
+      // The decision was not made: the message is left for the next check.
+      return;
+    }
+    this.passed.add(entry);
     const write = appendLog(this.logMeta, this.lastLogChunk, entry);
     this.logMeta = write.meta;
     this.lastLogChunk = write.chunk;
@@ -362,6 +386,7 @@ export class AppState {
     // Chunk numbers keep growing, so a page that still shows old chunks never mixes them with new ones.
     this.logMeta = { first: this.logMeta.last + 1, last: this.logMeta.last + 1 };
     this.lastLogChunk = [];
+    this.passed.clear();
     await this.store.remove(keys);
     await this.store.set({ [KEY_LOG_META]: this.logMeta });
   }

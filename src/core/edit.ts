@@ -182,9 +182,10 @@ export function inferKind(raw: string): EntryKind {
 /**
  * An entry added by hand in settings. The scope is chosen explicitly. A domain is
  * stored as its registrable domain, because that is what senders are matched by.
- * Mistakes a user can make carry a code that the page translates.
+ * Mistakes a user can make carry a code that the page translates. The domain of one of the user's own addresses
+ * (`ownDomains`) is never put on the black list.
  */
-export function manualEntry(input: ManualEntryInput, accountIds: readonly string[]): NewEntry {
+export function manualEntry(input: ManualEntryInput, accountIds: readonly string[], ownDomains: ReadonlySet<string> = new Set()): NewEntry {
   const list = asOneOf(input.list, ["white", "black"] as const, "list");
   const raw = asString(input.value, "value");
   const kind = input.kind === undefined ? inferKind(raw) : asOneOf(input.kind, ["address", "domain"] as const, "kind");
@@ -204,6 +205,9 @@ export function manualEntry(input: ManualEntryInput, accountIds: readonly string
       throw new ValidationError("value: not a domain", "entry-invalid");
     }
     value = registrableDomain(domain);
+    if (list === "black" && ownDomains.has(value)) {
+      throw new ValidationError("value: the domain of one of your own addresses", "own-domain");
+    }
   }
   return { list, kind, value, scope, source: "manual" };
 }

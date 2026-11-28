@@ -133,6 +133,8 @@ The pane Settings, Block and trust lists all of these ways with the current shor
 
 With the **Smart** setting (on by default) the whole-domain variants handle a company as a whole domain and a sender at a public provider by address.
 
+Your own domain (the domain of one of your addresses, when it is not a public provider) is never put on the black list, because that would cut off your colleagues and your other devices: the domain variants then block only the address and say so, and the Lists pane refuses such an entry.
+
 
 ## AI services
 
@@ -194,6 +196,8 @@ Spam that reaches you through another mailbox's automatic forwarding or copy rul
 
 - If a forwarded message shows the **original author** as its sender (alias, server redirect, copy rule, Gmail forwarding), nothing needs to be configured.
 - If it shows **the mailbox that forwarded it** (for example an Outlook or Exchange "Forward" rule, or Google Groups), add that mailbox once under Settings, Advanced, Forwarding mailboxes. Block Spam then finds the original sender in the message and never passes on the forwarding mailbox's own trust.
+- The original sender is read only from what the forwarding mailbox writes: an X-Original-From header, the block of header lines at the top of the forwarded text, or an attached message, never from quoted text further down.
+- When the AI scores such a message as spam, it goes to Spam, but its original sender is never put on the black list, because your server checked the forwarding mailbox, not the original sender. The Log says so. An original sender on your white list stays trusted.
 
 
 ## Privacy and permissions
@@ -204,7 +208,7 @@ Spam that reaches you through another mailbox's automatic forwarding or copy rul
 - Required permissions: see your accounts and folders, read messages, move messages, mark messages read (for mail moved to Spam), the compose window (to learn recipients when you send), storage, alarms, notifications, and the context menu entry.
 - Where Thunderbird asks for permission to share personal communications, Block Spam asks for it with the first AI service. If you withdraw it in the Add-ons Manager, nothing is sent any more and the Overview says to edit the service and press "Save" to allow it again.
 - Optional permissions, asked for when a feature is first used and given back when nothing needs them any more: creating a screening folder (until the folder is made), the host of each AI service (until the last service on that host is removed), and reading the sign-in redirect for the ChatGPT plan (until the sign-in has ended).
-- The add-on does not check SPF, DKIM or DMARC itself, does not look at attachments, does not set Thunderbird's junk flag and does not process mail that arrived before protection was switched on. It reads what your mail server found: when the AI scores a message as spam and the newest `Authentication-Results` header shows that the server could not verify the sender (neither DMARC passed for the sender's domain nor a DKIM signature of that domain), the message still goes to Spam, but nothing is put on the black list, so a forged message cannot block a real organization. The log says so. Without that header nothing changes.
+- The add-on does not check SPF, DKIM or DMARC itself, does not look at attachments, does not set Thunderbird's junk flag and does not process mail that arrived before protection was switched on. It reads what your mail server found, and only what the server of your account wrote: Block Spam learns from the mail of each account which server that is. When the AI scores a message as spam, the sender goes on the black list only when that server verified it (DMARC passed for the sender's domain, or without a DMARC result a DKIM signature of that domain). When the headers cannot be read, carry no such header of your server, or show that the sender was not verified, the message still goes to Spam, but nobody is put on the black list, so a forged message cannot block a real organization. The same holds for services that carry other people's messages, such as PayPal, Google or GitHub, and for a sender whose earlier mail passed. A message from a sender on your white list whose From your server explicitly failed (DMARC failed) is not trusted: it is never sent to an AI service and is handled like mail without an AI verdict. The Log always says why.
 
 
 ## Build

@@ -1,6 +1,7 @@
 // The AI chain: access points are tried in order and the first valid score is final.
 
 import { DIAGNOSTICS } from "./diagnostics";
+import { SendCancelled } from "./ports";
 import type { AccessPoint } from "./types";
 
 export const DEFAULT_COOLDOWN_MS = 10 * 60 * 1000;
@@ -41,6 +42,13 @@ export interface ChainResult {
   attempts: ChainAttempt[];
   /** True when the temporary state of an access point changed and must be stored. */
   stateChanged: boolean;
+  /** The chain ended because the message was no longer to be scored (see ChainOptions.stop and SendCancelled). */
+  cancelled: boolean;
+  /**
+   * The names of the access points the mail was sent to, in order: those that `beforeSend` let send, and the one
+   * that answered. A local failure before a request, and the sample a probe sends, do not count.
+   */
+  sentTo: string[];
 }
 
 export function isAvailable(point: AccessPoint, now: number): boolean {
@@ -54,8 +62,11 @@ export interface ChainOptions {
    * only when it refuses the sample as well.
    */
   probe?: (point: AccessPoint) => Promise<number>;
-  /** Asked before each access point. True ends the chain without a verdict, for example once the sender is on a list. */
-  stop?: () => boolean;
+  /**
+   * Asked before each access point. True ends the chain without a verdict, for example once the sender is on a list
+   * or protection was paused: the result is then cancelled.
+   */
+  stop?: (point: AccessPoint) => boolean;
 }
 
 /** At most a day, and always a number that can be stored and validated again. */
@@ -86,12 +97,15 @@ export async function runChain(
     available: points.some((point) => point.enabled),
     attempts: [],
     stateChanged: false,
+    cancelled: false,
+    sentTo: [],
   };
   for (const point of points) {
     if (!isAvailable(point, now())) {
       continue;
     }
-    if (options.stop?.() === true) {
+    if (options.stop?.(point) === true) {
+      result.cancelled = true;
       break;
     }
     try {
@@ -105,8 +119,16 @@ export async function runChain(
         result.stateChanged = true;
       }
       result.verdict = { score: value, accessPoint: point.name };
+      if (!result.sentTo.includes(point.name)) {
+        result.sentTo.push(point.name);
+      }
       return result;
     } catch (error) {
+      if (error instanceof SendCancelled) {
+        // Not a failure of the service: the message was no longer to be scored, and nothing was sent.
+        result.cancelled = true;
+        break;
+      }
       let failure = asFailure(error);
       result.attempts.push({ accessPoint: point.name, error: failure.message });
       point.lastError = failure.message;

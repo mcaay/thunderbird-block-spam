@@ -192,11 +192,23 @@ describe("identities", () => {
 
   it("adds nothing when an entry with that key exists in either list", () => {
     const entries: EntryMap = new Map();
-    black(entries, { kind: "domain", value: "mycompany.example" });
-    addEntry(entries, { list: "white", kind: "address", value: "private@gmail.com", scope: "all", source: "sent" }, 1);
+    black(entries, { kind: "address", value: "private@gmail.com" });
+    addEntry(entries, { list: "white", kind: "domain", value: "mycompany.example", scope: "all", source: "sent" }, 1);
     expect(syncIdentities(entries, ["me@mycompany.example", "private@gmail.com"], publicDomains, 7)).toBe(0);
-    expect(entries.get(entryKey("domain", "mycompany.example", "all"))?.list).toBe("black");
-    expect(entries.get(entryKey("address", "private@gmail.com", "all"))?.source).toBe("sent");
+    expect(entries.get(entryKey("address", "private@gmail.com", "all"))?.list).toBe("black");
+    expect(entries.get(entryKey("domain", "mycompany.example", "all"))?.source).toBe("sent");
+  });
+
+  it("never keeps the user's own domain on the black list, in any scope", () => {
+    const entries: EntryMap = new Map();
+    black(entries, { kind: "domain", value: "mycompany.example" });
+    addEntry(entries, { list: "black", kind: "domain", value: "mycompany.example", scope: "account1", source: "ai" }, 1);
+    addEntry(entries, { list: "black", kind: "address", value: "it@mycompany.example", scope: "all", source: "manual" }, 1);
+    expect(syncIdentities(entries, ["me@mycompany.example"], publicDomains, 7)).toBe(2);
+    expect(entries.get(entryKey("domain", "mycompany.example", "all"))).toMatchObject({ list: "white", source: "identity" });
+    expect(entries.has(entryKey("domain", "mycompany.example", "account1"))).toBe(false);
+    // A blocked address of the own domain stays blocked.
+    expect(entries.get(entryKey("address", "it@mycompany.example", "all"))?.list).toBe("black");
   });
 
   it("adds the entry again after the user removed it", () => {

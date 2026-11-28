@@ -18,6 +18,21 @@ function arrived(h: Harness): number {
   return h.clock.now - 10 * 60 * 1000;
 }
 
+/** The server that writes the Authentication-Results headers of the accounts. */
+const SERVER = "mx.mycompany.example";
+
+/** The account's server is known, as after a few messages: its headers are read from now on. */
+async function learnServer(h: Harness, accountId = "account1"): Promise<void> {
+  for (let index = 0; index < 5; index += 1) {
+    await h.state.authServ.record(accountId, SERVER);
+  }
+}
+
+/** Headers in which the account's server verified the domain of the sender. */
+function verifiedBy(domain: string): Record<string, string[]> {
+  return { "authentication-results": [`${SERVER}; dkim=pass header.d=${domain}; dmarc=pass header.from=${domain}`] };
+}
+
 describe("decision for one message", () => {
   it("leaves a white list match where it is, without AI", async () => {
     const h = await protectedHarness();
@@ -46,8 +61,9 @@ describe("decision for one message", () => {
     const h = await protectedHarness();
     h.state.accessPoints = [accessPoint()];
     h.ai.replies["*"] = 0.93;
-    const company = h.mail.put(INBOX1, { author: "Mike <mike@mail.outreach.example>", date: arrived(h) });
-    const personal = h.mail.put(INBOX1, { author: "spammer@gmail.com", date: arrived(h) });
+    await learnServer(h);
+    const company = h.mail.put(INBOX1, { author: "Mike <mike@mail.outreach.example>", date: arrived(h), headers: verifiedBy("outreach.example") });
+    const personal = h.mail.put(INBOX1, { author: "spammer@gmail.com", date: arrived(h), headers: verifiedBy("gmail.com") });
     await h.engine.tick();
     expect(h.mail.ids(JUNK1).sort()).toEqual([company.id, personal.id].sort());
     expect(h.state.entries.get(entryKey("domain", "outreach.example", "all"))).toMatchObject({ list: "black", source: "ai" });
@@ -59,6 +75,7 @@ describe("decision for one message", () => {
     const h = await protectedHarness();
     h.state.accessPoints = [accessPoint()];
     h.ai.replies["*"] = 0.97;
+    await learnServer(h);
     const forged = "mx.mycompany.example; spf=fail smtp.mailfrom=attacker.example; dkim=none; dmarc=fail header.from=supplier.example";
     const msg = h.mail.put(INBOX1, { author: "invoices@supplier.example", date: arrived(h), headers: { "authentication-results": [forged] } });
     await h.engine.tick();
@@ -67,24 +84,27 @@ describe("decision for one message", () => {
     expect(h.log()[0]).toMatchObject({ outcome: "spam", action: "junk", score: 0.97, reason: "ai-unverified", detail: "dkim=none, dmarc=fail header.from=supplier.example" });
   });
 
-  it("blacklists a sender the receiving server verified, and one of a message without the header, as before", async () => {
+  it("blacklists a sender the receiving server verified, but nobody for a message without its header", async () => {
     const h = await protectedHarness();
     h.state.accessPoints = [accessPoint()];
     h.ai.replies["*"] = 0.97;
+    await learnServer(h);
     const verified = "mx.mycompany.example; dkim=pass header.d=outreach.example; dmarc=pass header.from=outreach.example";
     h.mail.put(INBOX1, { author: "mike@outreach.example", date: arrived(h), headers: { "authentication-results": [verified] } });
     h.mail.put(INBOX1, { author: "anna@leadgen.example", date: arrived(h) });
     await h.engine.tick();
     expect(h.state.entries.get(entryKey("domain", "outreach.example", "all"))).toMatchObject({ list: "black", source: "ai" });
-    expect(h.state.entries.get(entryKey("domain", "leadgen.example", "all"))).toMatchObject({ list: "black", source: "ai" });
-    expect(h.log().map((entry) => entry.reason)).toEqual(["ai-above", "ai-above"]);
+    expect(h.state.entries.has(entryKey("domain", "leadgen.example", "all"))).toBe(false);
+    expect(h.mail.ids(JUNK1)).toHaveLength(2);
+    expect(h.log().map((entry) => entry.reason)).toEqual(["ai-above", "ai-no-header"]);
   });
 
   it("writes the black list entry before the move", async () => {
     const h = await protectedHarness();
     h.state.accessPoints = [accessPoint()];
     h.ai.replies["*"] = 0.99;
-    h.mail.put(INBOX1, { author: "mike@outreach.example", date: arrived(h) });
+    await learnServer(h);
+    h.mail.put(INBOX1, { author: "mike@outreach.example", date: arrived(h), headers: verifiedBy("outreach.example") });
     let storedAtMove: Entry[] = [];
     const move = h.mail.move.bind(h.mail);
     h.mail.move = async (ids, target) => {
@@ -125,7 +145,8 @@ describe("decision for one message", () => {
     h.state.accessPoints = [accessPoint()];
     h.state.settings.newEntryScope = "account";
     h.ai.replies["*"] = 1;
-    h.mail.put(INBOX2, { author: "x@outreach.example", date: arrived(h) });
+    await learnServer(h, "account2");
+    h.mail.put(INBOX2, { author: "x@outreach.example", date: arrived(h), headers: verifiedBy("outreach.example") });
     await h.engine.tick();
     expect(h.state.entries.get(entryKey("domain", "outreach.example", "account2"))?.list).toBe("black");
     expect(h.state.entries.has(entryKey("domain", "outreach.example", "all"))).toBe(false);
@@ -248,8 +269,9 @@ describe("decision for one message", () => {
       h.state.accessPoints = [accessPoint()];
       h.ai.replies["*"] = 0.99;
       h.state.addEntry({ list: "black", kind: "domain", value: "blocked.example", scope: "all", source: "manual" }, 1);
+      await learnServer(h);
       const blocked = h.mail.put(INBOX1, { author: "a@blocked.example", date: arrived(h) });
-      const spam = h.mail.put(INBOX1, { author: "b@outreach.example", date: arrived(h) });
+      const spam = h.mail.put(INBOX1, { author: "b@outreach.example", date: arrived(h), headers: verifiedBy("outreach.example") });
       await h.engine.tick();
       expect(h.mail.ids(INBOX1)).toEqual([blocked.id, spam.id]);
       expect(h.mail.moves).toHaveLength(0);
@@ -294,7 +316,8 @@ describe("decision for one message", () => {
       h.state.accessPoints = [accessPoint()];
       h.ai.replies["*"] = 0.95;
       h.mail.failMoves = true;
-      h.mail.put(INBOX1, { author: "a@outreach.example", date: arrived(h) });
+      await learnServer(h);
+      h.mail.put(INBOX1, { author: "a@outreach.example", date: arrived(h), headers: verifiedBy("outreach.example") });
       await h.engine.tick();
       expect(h.state.entries.get(entryKey("domain", "outreach.example", "all"))?.list).toBe("black");
       expect(h.log()[0]).toMatchObject({ outcome: "spam", action: "none", reason: "move-failed" });
@@ -422,18 +445,24 @@ describe("decision for one message", () => {
       expect(h.log()[0]).toMatchObject({ outcome: "spam", action: "junk", observed: true });
     });
 
-    it("moves nothing when protection is paused during scoring", async () => {
+    it("moves nothing, lists nothing and leaves the message for the next check when protection is paused during scoring", async () => {
       const h = await protectedHarness();
       h.state.accessPoints = [accessPoint()];
+      await learnServer(h);
       h.ai.replies["*"] = () => {
         h.state.settings.protection = false;
         return 0.99;
       };
-      const msg = h.mail.put(INBOX1, { author: "a@outreach.example", date: arrived(h) });
+      const msg = h.mail.put(INBOX1, { author: "a@outreach.example", date: arrived(h), headers: verifiedBy("outreach.example") });
       await h.engine.tick();
       expect(h.mail.ids(INBOX1)).toEqual([msg.id]);
       expect(h.state.entries.has(entryKey("domain", "outreach.example", "all"))).toBe(false);
-      expect(h.log()[0]).toMatchObject({ outcome: "spam", observed: true });
+      // The decision was not made: nothing is logged and the message is not recorded as processed.
+      expect(h.log()).toEqual([]);
+      h.state.settings.protection = true;
+      h.ai.replies["*"] = 0.2;
+      await h.engine.tick();
+      expect(h.log()).toMatchObject([{ outcome: "passed" }]);
     });
 
     it("uses the cutoff that is set when the score arrives", async () => {
@@ -468,13 +497,14 @@ describe("forwarded mail", () => {
     const h = await protectedHarness();
     h.state.accessPoints = [accessPoint()];
     h.ai.replies["*"] = 0.97;
-    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example", recipients: ["alias@partner.example"], date: arrived(h) });
+    await learnServer(h);
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example", recipients: ["alias@partner.example"], date: arrived(h), headers: verifiedBy("outreach.example") });
     await h.engine.tick();
     expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
     expect(h.state.entries.get(entryKey("domain", "outreach.example", "all"))?.list).toBe("black");
   });
 
-  it("judges a wrapped forward by its original sender, not by the trusted forwarder", async () => {
+  it("judges a wrapped forward by its original sender, not by the trusted forwarder, and never lists that sender", async () => {
     const h = await forwardHarness();
     h.ai.replies["*"] = 0.96;
     const msg = h.mail.put(INBOX1, {
@@ -485,9 +515,10 @@ describe("forwarded mail", () => {
     await h.engine.tick();
     expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
     expect(h.ai.calls[0]?.payload.startsWith("From: cold@outreach.example\n")).toBe(true);
-    expect(h.state.entries.get(entryKey("domain", "outreach.example", "all"))).toMatchObject({ list: "black", source: "ai" });
+    // The Authentication-Results describe the forwarding mailbox: the original sender cannot be verified.
+    expect(h.state.entries.has(entryKey("domain", "outreach.example", "all"))).toBe(false);
     expect(h.state.entries.get(entryKey("domain", "partner.example", "all"))?.list).toBe("white");
-    expect(h.log()[0]).toMatchObject({ outcome: "spam", sender: "cold@outreach.example", via: FORWARDER });
+    expect(h.log()[0]).toMatchObject({ outcome: "spam", action: "junk", reason: "ai-forward", sender: "cold@outreach.example", via: FORWARDER });
   });
 
   it("lets a wrapped forward from a whitelisted original sender pass without AI", async () => {

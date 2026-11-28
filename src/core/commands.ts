@@ -1,6 +1,6 @@
 // Shortcut commands: block and trust, by address or by domain.
 
-import { smartTarget } from "./address";
+import { ownDomains, smartTarget } from "./address";
 import type { CommandName } from "./commandNames";
 import type { EffectiveSender } from "./forward";
 import { entryKey, keyOf, matchSender } from "./lists";
@@ -35,6 +35,11 @@ export interface CommandPlan {
   ignoredOwn: number;
   /** Messages whose effective sender could not be determined: moved, but no entry added. */
   unknownSenders: number;
+  /**
+   * A domain command on a sender of one of the user's own domains: only the address was blocked, never the domain.
+   * In order, without duplicates.
+   */
+  ownDomain: { domain: string; address: string }[];
   entriesChanged: boolean;
   /** How to take the list changes back: keys to remove, and entries to put back exactly as they were. */
   undo: { remove: string[]; restore: Entry[] };
@@ -87,16 +92,33 @@ export function commandEffect(
   return { target, scope, change: existing === undefined ? "added" : existing.list === list ? "none" : "moved", lifted, kept };
 }
 
-/** The entry a command adds for a sender, and whether the command works on the domain. */
+/** The user's own domains that the lists know of: the domain entries learned from the user's addresses. */
+export function identityDomains(entries: EntryMap): Set<string> {
+  const domains = new Set<string>();
+  for (const entry of entries.values()) {
+    if (entry.source === "identity" && entry.kind === "domain") {
+      domains.add(entry.value);
+    }
+  }
+  return domains;
+}
+
+/**
+ * The entry a command adds for a sender, and whether the command works on the domain. The domain of one of the
+ * user's own addresses (`own`, by default those the lists know of) is never put on the black list: a block command
+ * then works on the address.
+ */
 export function commandTarget(
-  state: Pick<AppState, "settings" | "publicDomains">,
+  state: Pick<AppState, "settings" | "publicDomains" | "entries">,
   command: CommandName,
   sender: Sender,
+  own: ReadonlySet<string> = identityDomains(state.entries),
 ): Target {
   if (!command.endsWith("domain")) {
     return { kind: "address", value: sender.address };
   }
-  return state.settings.smart ? smartTarget(sender, state.publicDomains) : { kind: "domain", value: sender.domain };
+  const target: Target = state.settings.smart ? smartTarget(sender, state.publicDomains) : { kind: "domain", value: sender.domain };
+  return command.startsWith("block") && target.kind === "domain" && own.has(target.value) ? { kind: "address", value: sender.address } : target;
 }
 
 /**
@@ -121,10 +143,15 @@ export function applyCommand(
     moves: [],
     ignoredOwn: 0,
     unknownSenders: 0,
+    ownDomain: [],
     entriesChanged: false,
     undo: { remove: [], restore: [] },
   };
   const seen = new Set<string>();
+  const own = ownDomains(ownAddresses, state.publicDomains);
+  for (const domain of identityDomains(state.entries)) {
+    own.add(domain);
+  }
   /** Every key the command touches, with the entry that held it before. The first touch counts. */
   const before = new Map<string, Entry | undefined>();
   const touch = (key: string): void => {
@@ -143,7 +170,13 @@ export function applyCommand(
       // The effective sender could not be determined: the message is only moved.
       plan.unknownSenders += 1;
     } else {
-      const target = commandTarget(state, command, sender);
+      const target = commandTarget(state, command, sender, own);
+      if (list === "black" && command.endsWith("domain") && target.kind === "address" && commandTarget(state, command, sender, new Set()).kind === "domain") {
+        // The sender is at one of the user's own domains: only the address is blocked, and the command says so.
+        if (!plan.ownDomain.some((item) => item.address === sender.address)) {
+          plan.ownDomain.push({ domain: sender.domain, address: sender.address });
+        }
+      }
       const scope = state.newEntryScope(item.message.accountId);
       touch(entryKey(target.kind, target.value, scope));
       const result = state.addEntry({ list, kind: target.kind, value: target.value, scope, source: "manual" }, now);

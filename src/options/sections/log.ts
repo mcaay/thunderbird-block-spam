@@ -201,7 +201,9 @@ export function logSection(): Section {
     // Neither a sender nor a forwarding mailbox: the From field could not be read, and the
     // message was handled as mail from an unknown sender. The row says why no sender is shown.
     const unread = entry.sender === "" && entry.via === "" && entry.reason !== "sender-unparsed";
-    return unread ? [...lines, tCode("reason", "sender-unparsed")] : lines;
+    // The services the mail was sent to, also one that failed before the next answered.
+    const sent = entry.sentTo !== undefined && entry.sentTo.length > 0 ? [t("logSentTo", entry.sentTo.join(", "))] : [];
+    return [...(unread ? [...lines, tCode("reason", "sender-unparsed")] : lines), ...sent];
   }
 
   function decisionLines(entry: LogEntry): string[] {

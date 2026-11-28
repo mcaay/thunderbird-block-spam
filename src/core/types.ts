@@ -166,6 +166,8 @@ export interface LogEntry {
   messageId: string;
   /** Block Spam marked the message read when it moved it to Junk. Trust from the log marks it unread again. */
   markedRead?: boolean;
+  /** The AI services the mail was sent to, in order, also those that failed before another answered. */
+  sentTo?: string[];
 }
 
 /** Message metadata supplied by the mail layer. */

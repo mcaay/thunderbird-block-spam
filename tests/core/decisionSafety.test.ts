@@ -1,0 +1,364 @@
+import { describe, expect, it } from "vitest";
+import { AccessPointError } from "../../src/core/chain";
+import { applyCommand } from "../../src/core/commands";
+import { manualEntry } from "../../src/core/edit";
+import { entryKey } from "../../src/core/lists";
+import { SendCancelled } from "../../src/core/ports";
+import type { AiPort } from "../../src/core/ports";
+import { findProblems } from "../../src/core/problems";
+import { PassedIndex, SCORING_PER_HOUR, ScoringCeiling } from "../../src/core/recent";
+import { ValidationError } from "../../src/core/settings";
+import type { AccessPoint } from "../../src/core/types";
+import { reload } from "../helpers/fakes";
+import { accessPoint, harness, HOUR, INBOX1, JUNK1, SCREEN1 } from "../helpers/harness";
+import type { Harness } from "../helpers/harness";
+
+const SERVER = "mx.mycompany.example";
+
+async function ready(): Promise<Harness> {
+  const h = await harness();
+  h.protect();
+  h.clock.now += HOUR;
+  h.state.accessPoints = [accessPoint()];
+  for (let index = 0; index < 5; index += 1) {
+    await h.state.authServ.record("account1", SERVER);
+  }
+  return h;
+}
+
+const arrived = (h: Harness): number => h.clock.now - 10 * 60 * 1000;
+const verifiedBy = (domain: string): Record<string, string[]> => ({
+  "authentication-results": [`${SERVER}; dkim=pass header.d=${domain}; dmarc=pass header.from=${domain}`],
+});
+const blackEntries = (h: Harness): string[] => [...h.state.entries.values()].filter((entry) => entry.list === "black").map((entry) => entry.value);
+
+/** An AI that asks beforeSend right before its request, as the AI layer does. */
+function askingAi(h: Harness, reply: (point: AccessPoint) => number | Promise<number>): string[] {
+  const sent: string[] = [];
+  const ai: AiPort = {
+    async score(point, _prompt, _payload, beforeSend) {
+      if (beforeSend !== undefined && !(await beforeSend())) {
+        throw new SendCancelled();
+      }
+      sent.push(point.name);
+      return reply(point);
+    },
+  };
+  h.ai.score = ai.score;
+  return sent;
+}
+
+describe("an AI verdict never lists a service that carries other people's messages", () => {
+  it("moves the message of a relay service and lists nothing", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    const msg = h.mail.put(INBOX1, { author: "PayPal <service@paypal.com>", date: arrived(h), headers: verifiedBy("paypal.com") });
+    await h.engine.tick();
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+    expect(blackEntries(h)).toEqual([]);
+    expect(h.log()[0]).toMatchObject({ outcome: "spam", action: "junk", reason: "ai-relay" });
+  });
+
+  it("moves the message and lists nothing when earlier mail of the target passed, also after a reload of the log", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.2;
+    h.mail.put(INBOX1, { author: "alerts@bank.example", date: arrived(h), headers: verifiedBy("bank.example") });
+    await h.engine.tick();
+    expect(h.log()[0]).toMatchObject({ outcome: "passed" });
+    h.ai.replies["*"] = 0.95;
+    const spam = h.mail.put(INBOX1, { author: "offers@bank.example", date: arrived(h), headers: verifiedBy("bank.example") });
+    await h.engine.tick();
+    expect(h.mail.ids(JUNK1)).toEqual([spam.id]);
+    expect(blackEntries(h)).toEqual([]);
+    expect(h.log()[1]).toMatchObject({ outcome: "spam", reason: "ai-passed-before" });
+    // The index is built again from the stored log.
+    const state = await reload(h.store);
+    expect(state.passed.has({ kind: "domain", value: "bank.example" })).toBe(true);
+    expect(state.passed.has({ kind: "domain", value: "other.example" })).toBe(false);
+  });
+
+  it("counts only real decisions that passed", () => {
+    const index = new PassedIndex();
+    index.add({ outcome: "passed", test: true, sender: "a@test.example" });
+    index.add({ outcome: "spam", test: false, sender: "b@spam.example" });
+    index.add({ outcome: "passed", test: false, sender: "c@mail.real.example" });
+    expect(index.has({ kind: "domain", value: "test.example" })).toBe(false);
+    expect(index.has({ kind: "domain", value: "spam.example" })).toBe(false);
+    expect(index.has({ kind: "domain", value: "real.example" })).toBe(true);
+    expect(index.has({ kind: "address", value: "c@mail.real.example" })).toBe(true);
+    index.clear();
+    expect(index.has({ kind: "domain", value: "real.example" })).toBe(false);
+  });
+});
+
+describe("an AI verdict lists a sender only with the word of the account's server", () => {
+  it("lists nothing when the headers cannot be read", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    h.mail.headers = async () => {
+      throw new Error("Timed out reading message headers");
+    };
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example", date: arrived(h) });
+    await h.engine.tick();
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+    expect(blackEntries(h)).toEqual([]);
+    expect(h.log()[0]).toMatchObject({ reason: "ai-unread" });
+  });
+
+  it("lists nothing when the newest header was written by another server", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    const forged = "mx.outreach.example; dkim=pass header.d=outreach.example; dmarc=pass header.from=outreach.example";
+    h.mail.put(INBOX1, { author: "cold@outreach.example", date: arrived(h), headers: { "authentication-results": [forged] } });
+    await h.engine.tick();
+    expect(blackEntries(h)).toEqual([]);
+    expect(h.log()[0]).toMatchObject({ reason: "ai-foreign" });
+  });
+
+  it("learns the account's server from the mail it handles", async () => {
+    const h = await harness();
+    h.protect();
+    h.clock.now += HOUR;
+    h.state.accessPoints = [accessPoint()];
+    h.ai.replies["*"] = 0.1;
+    for (let index = 0; index < 5; index += 1) {
+      h.mail.put(INBOX1, { author: `person${index}@prospect${index}.example`, date: arrived(h), headers: verifiedBy(`prospect${index}.example`) });
+    }
+    await h.engine.tick();
+    expect(h.state.authServ.usual("account1")).toBe(SERVER);
+    const state = await reload(h.store);
+    expect(state.authServ.usual("account1")).toBe(SERVER);
+  });
+
+  it("never puts the user's own domain on the black list, only the address", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    // The identity entry of the own domain was removed by hand, so nothing on the lists decides the sender.
+    await h.engine.tick();
+    h.state.entries.delete(entryKey("domain", "mycompany.example", "all"));
+    const msg = h.mail.put(INBOX1, { author: "it@mycompany.example", date: arrived(h), headers: verifiedBy("mycompany.example") });
+    await h.engine.handleNewMail(INBOX1, (async function* () {
+      yield [msg];
+    })());
+    expect(h.state.entries.has(entryKey("domain", "mycompany.example", "all"))).toBe(false);
+    expect(h.state.entries.get(entryKey("address", "it@mycompany.example", "all"))).toMatchObject({ list: "black", source: "ai" });
+  });
+});
+
+describe("a sender on the white list whose From the account's server failed", () => {
+  const failed = { "authentication-results": [`${SERVER}; spf=fail smtp.mailfrom=attacker.example; dmarc=fail header.from=customer.example`] };
+
+  it("is not trusted, never sent to an AI service and takes the no verdict path", async () => {
+    const h = await ready();
+    h.state.addEntry({ list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent" }, 1);
+    h.state.settings.noVerdictAction = "screening";
+    h.state.settings.screeningFolders = [SCREEN1];
+    h.mail.addFolder(SCREEN1);
+    const msg = h.mail.put(INBOX1, { author: "ceo@customer.example", date: arrived(h), headers: failed });
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.mail.ids(SCREEN1)).toEqual([msg.id]);
+    expect(h.log()[0]).toMatchObject({ outcome: "no-verdict", action: "screening", reason: "sender-failed", detail: "dmarc=fail header.from=customer.example" });
+    // The screening sweep does not release it, although the sender is on the white list.
+    await h.engine.tick({ sweep: true });
+    expect(h.mail.ids(SCREEN1)).toEqual([msg.id]);
+  });
+
+  it("stays trusted when the account's server says nothing of the kind", async () => {
+    const h = await ready();
+    h.state.addEntry({ list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent" }, 1);
+    h.mail.put(INBOX1, { author: "anna@customer.example", date: arrived(h), headers: verifiedBy("customer.example") });
+    h.mail.put(INBOX1, { author: "jan@customer.example", date: arrived(h), headers: { "authentication-results": [`mx.forged.example; dmarc=fail header.from=customer.example`] } });
+    await h.engine.tick();
+    expect(h.log().map((entry) => entry.outcome)).toEqual(["trusted", "trusted"]);
+  });
+});
+
+describe("the text sent to an AI service carries only addresses", () => {
+  it("sends an address found in an unparsable From, or none, never the raw value", async () => {
+    const h = await ready();
+    h.mail.put(INBOX1, { author: "Jan Kowalski", recipients: ["Team (all of us)", "Anna <anna@customer.example>"], date: arrived(h) });
+    h.mail.put(INBOX1, { author: "Jan <jan@@broken>, x", recipients: [], date: arrived(h) });
+    await h.engine.tick();
+    expect(h.ai.calls[0]?.payload).toContain("From: (no readable address)\n");
+    expect(h.ai.calls[0]?.payload).not.toContain("Kowalski");
+    expect(h.ai.calls[0]?.payload).not.toContain("all of us");
+    expect(h.ai.calls[0]?.payload).toContain("anna@customer.example");
+    expect(h.ai.calls[1]?.payload).not.toContain("Jan <");
+  });
+
+  it("decides nothing now when Thunderbird's parser fails, and tries again later", async () => {
+    const h = await ready();
+    const parse = h.mail.parseAddresses.bind(h.mail);
+    h.mail.parseAddresses = async () => {
+      throw new Error("parser failed");
+    };
+    h.mail.put(INBOX1, { author: "anna@customer.example", date: arrived(h) });
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.log()).toEqual([]);
+    h.mail.parseAddresses = parse;
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.log()).toHaveLength(1);
+  });
+});
+
+describe("encrypted mail", () => {
+  it("is never sent to an AI service and stays in place", async () => {
+    const h = await ready();
+    h.state.settings.noVerdictAction = "junk";
+    const pgp = h.mail.put(INBOX1, { author: "a@unknown.example", date: arrived(h), headers: { "content-type": ['multipart/encrypted; protocol="application/pgp-encrypted"; boundary="x"'] } });
+    const smime = h.mail.put(INBOX1, { author: "b@unknown.example", date: arrived(h), headers: { "content-type": ['application/pkcs7-mime; smime-type=enveloped-data; name="smime.p7m"'] } });
+    const inline = h.mail.put(INBOX1, { author: "c@unknown.example", date: arrived(h), body: "\n-----BEGIN PGP MESSAGE-----\nhQEMA..." });
+    const signed = h.mail.put(INBOX1, { author: "d@unknown.example", date: arrived(h), headers: { "content-type": ["application/pkcs7-mime; smime-type=signed-data"] } });
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.mail.ids(INBOX1).sort()).toEqual([pgp.id, smime.id, inline.id, signed.id].sort());
+    expect(h.log().map((entry) => entry.reason)).toEqual(["encrypted", "encrypted", "encrypted", "ai-below"]);
+  });
+
+  it("counts as not scored in a test", async () => {
+    const h = await ready();
+    const msg = h.mail.put(INBOX1, { author: "a@unknown.example", date: arrived(h), headers: { "content-type": ["multipart/encrypted; boundary=x"] } });
+    const summary = await h.engine.scoreSelected([msg]);
+    expect(summary).toEqual({ scored: 0, failed: 1 });
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.log()[0]).toMatchObject({ test: true, reason: "encrypted" });
+  });
+});
+
+describe("the decision must still be wanted", () => {
+  it("sends nothing more once the next service was switched off, and is no failure of it", async () => {
+    const h = await ready();
+    h.state.accessPoints = [accessPoint({ id: "a", name: "A" }), accessPoint({ id: "b", name: "B" })];
+    const sent = askingAi(h, (point) => {
+      if (point.id === "a") {
+        (h.state.accessPoints[1] as AccessPoint).enabled = false;
+        throw new AccessPointError("transient", "HTTP 500");
+      }
+      return 0.1;
+    });
+    h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+    await h.engine.tick();
+    expect(sent).toEqual(["A"]);
+    expect(h.state.accessPoints[1]?.lastError).toBe("");
+  });
+
+  it("is asked right before every request: an account switched off meanwhile sends nothing and leaves the message", async () => {
+    const h = await ready();
+    const sent: string[] = [];
+    const ai: AiPort = {
+      async score(point, _prompt, _payload, beforeSend) {
+        // The account is switched off after the chain took the service up, right before the request.
+        h.state.settings.accountSwitches = [{ accountId: "account1", on: false, at: h.clock.now }];
+        if (beforeSend !== undefined && !(await beforeSend())) {
+          throw new SendCancelled();
+        }
+        sent.push(point.name);
+        return 0.99;
+      },
+    };
+    h.ai.score = ai.score;
+    h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+    await h.engine.tick();
+    expect(sent).toEqual([]);
+    expect(h.log()).toEqual([]);
+    expect(h.mail.ids(JUNK1)).toEqual([]);
+    expect(h.state.accessPoints[0]?.lastError).toBe("");
+  });
+
+  it("moves nothing when the account is switched off while the body is read", async () => {
+    const h = await ready();
+    const body = h.mail.bodyText.bind(h.mail);
+    h.mail.bodyText = async (id) => {
+      h.state.settings.accountSwitches = [{ accountId: "account1", on: false, at: h.clock.now }];
+      return body(id);
+    };
+    h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.log()).toEqual([]);
+  });
+
+  it("records every service the mail was sent to, also one that failed before the next answered", async () => {
+    const h = await ready();
+    h.state.accessPoints = [accessPoint({ id: "a", name: "A" }), accessPoint({ id: "b", name: "B" })];
+    askingAi(h, (point) => {
+      if (point.id === "a") {
+        throw new AccessPointError("transient", "the answer was cut off");
+      }
+      return 0.2;
+    });
+    h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+    await h.engine.tick();
+    expect(h.log()[0]).toMatchObject({ outcome: "passed", accessPoint: "B", sentTo: ["A", "B"] });
+  });
+});
+
+describe("strict answers", () => {
+  it("counts only a number from the AI layer: an answer it rejects, or one that is no number, is a failure and the next service answers", async () => {
+    const h = await ready();
+    h.state.accessPoints = [accessPoint({ id: "a", name: "A" }), accessPoint({ id: "b", name: "B" }), accessPoint({ id: "c", name: "C" })];
+    h.ai.replies = { a: new AccessPointError("transient", "the answer is incomplete"), b: () => Number.NaN, c: 0.1 };
+    h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+    await h.engine.tick();
+    expect(h.log()[0]).toMatchObject({ outcome: "passed", accessPoint: "C", score: 0.1 });
+    expect(h.state.accessPoints.map((point) => point.lastError)).toEqual(["the answer is incomplete", "invalid score", ""]);
+  });
+});
+
+describe("the ceiling of messages sent for scoring", () => {
+  it("pauses scoring for the rest of the hour above it, and the Overview says until when", async () => {
+    const ceiling = new ScoringCeiling();
+    const start = 1_000_000;
+    for (let index = 0; index < SCORING_PER_HOUR; index += 1) {
+      ceiling.record(start + index);
+    }
+    expect(ceiling.pausedUntil(start + SCORING_PER_HOUR)).toBe(start + HOUR);
+    expect(ceiling.pausedUntil(start + HOUR + SCORING_PER_HOUR)).toBeNull();
+
+    const h = await ready();
+    for (let index = 0; index < SCORING_PER_HOUR; index += 1) {
+      h.state.ceiling.record(h.clock.now);
+    }
+    h.state.settings.noVerdictAction = "junk";
+    const msg = h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+    expect(h.log()[0]).toMatchObject({ outcome: "no-verdict", reason: "ai-limit" });
+    const problems = findProblems({ settings: h.state.settings, accessPoints: h.state.accessPoints, accounts: [], scanNeeded: false, now: h.clock.now, scoringPausedUntil: h.state.ceiling.pausedUntil(h.clock.now) });
+    expect(problems).toContainEqual({ kind: "ai-limit", until: h.clock.now + HOUR });
+  });
+});
+
+describe("the user's own domain", () => {
+  it("is never blocked by a command: the address is, and the command says so", async () => {
+    const h = await ready();
+    await h.engine.tick();
+    const message = h.mail.put(INBOX1, { author: "it@mycompany.example", date: arrived(h) });
+    const plan = applyCommand(
+      h.state,
+      "block-domain",
+      [{ message, effective: { sender: { address: "it@mycompany.example", host: "mycompany.example", domain: "mycompany.example" }, forwarder: null, source: "from" }, location: "other" }],
+      new Set(["me@mycompany.example"]),
+      h.clock.now,
+    );
+    expect(plan.targets).toEqual([{ kind: "address", value: "it@mycompany.example" }]);
+    expect(plan.ownDomain).toEqual([{ domain: "mycompany.example", address: "it@mycompany.example" }]);
+    expect(h.state.entries.get(entryKey("domain", "mycompany.example", "all"))).toMatchObject({ list: "white", source: "identity" });
+  });
+
+  it("is refused as a black entry by hand", () => {
+    let code = "";
+    try {
+      manualEntry({ list: "black", value: "mycompany.example", scope: "all" }, [], new Set(["mycompany.example"]));
+    } catch (error) {
+      code = error instanceof ValidationError ? (error.code ?? "") : "";
+    }
+    expect(code).toBe("own-domain");
+    expect(manualEntry({ list: "white", value: "mycompany.example", scope: "all" }, [], new Set(["mycompany.example"]))).toMatchObject({ list: "white" });
+    expect(manualEntry({ list: "black", value: "jan@mycompany.example", scope: "all" }, [], new Set(["mycompany.example"]))).toMatchObject({ kind: "address" });
+  });
+});

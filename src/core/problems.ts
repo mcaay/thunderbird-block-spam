@@ -27,6 +27,8 @@ export type Problem =
   | { kind: "attention"; remedy: Remedy; accessPointIds: string[] }
   /** AI services are switched on, none of them would be asked now, and waiting can change that. */
   | { kind: "ai-down" }
+  /** The most messages an hour were sent for scoring: scoring is paused until then (epoch milliseconds). */
+  | { kind: "ai-limit"; until: number }
   /** Mail without a verdict goes to a screening folder, but these monitored accounts have none. */
   | { kind: "no-screening"; accountIds: string[] };
 
@@ -50,7 +52,7 @@ export function actsOnUnknownSenders(effects: UnknownSenderEffects): boolean {
 }
 
 /** The kinds of problems, as the codes of their short names. */
-export const PROBLEM_KINDS = ["before-scan", "no-junk", "attention", "ai-down", "no-screening"] as const;
+export const PROBLEM_KINDS = ["before-scan", "no-junk", "attention", "ai-down", "ai-limit", "no-screening"] as const;
 
 export interface ProblemInput {
   settings: Settings;
@@ -58,6 +60,8 @@ export interface ProblemInput {
   accounts: readonly AccountFacts[];
   /** True while no scan of the sent mail has run to its end. Contacts learned in other ways never stand in for it. */
   scanNeeded: boolean;
+  /** Until when scoring is paused because the most messages an hour were sent, or null. */
+  scoringPausedUntil?: number | null;
   /** False only for a service whose host this computer is known not to allow. Without it every host counts as allowed. */
   hostGranted?: (point: AccessPoint) => boolean;
   now: number;
@@ -164,6 +168,10 @@ export function findProblems(input: ProblemInput): Problem[] {
   const health = aiHealth(accessPoints, now);
   if (health.enabled > 0 && health.working === 0 && accessPoints.some((point) => point.enabled && !point.needsAttention)) {
     problems.push({ kind: "ai-down" });
+  }
+  const until = input.scoringPausedUntil ?? null;
+  if (until !== null && until > now && accessPoints.some((point) => point.enabled)) {
+    problems.push({ kind: "ai-limit", until });
   }
   if (settings.noVerdictAction === "screening") {
     const withoutScreening = monitored.filter((item) => !settings.screeningFolders.some((folder) => folder.accountId === item.id)).map((account) => account.id);

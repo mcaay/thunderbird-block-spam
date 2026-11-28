@@ -139,8 +139,8 @@ describe("extractForwardedFrom", () => {
     expect(extractForwardedFrom("Nadawca: jan@firma.example", labels)).toBe("jan@firma.example");
   });
 
-  it("is case-insensitive and tolerates quoting and emphasis marks", () => {
-    expect(extractForwardedFrom("> from: a@b.example", labels)).toBe("a@b.example");
+  it("is case-insensitive and tolerates emphasis marks, but never reads quoted text", () => {
+    expect(extractForwardedFrom("> from: a@b.example", labels)).toBeNull();
     expect(extractForwardedFrom("*From:* John <a@b.example>", labels)).toBe("a@b.example");
     expect(extractForwardedFrom("**Od**: Jan <a@b.example>", labels)).toBe("a@b.example");
     expect(extractForwardedFrom("   FROM : a@b.example", labels)).toBe("a@b.example");
