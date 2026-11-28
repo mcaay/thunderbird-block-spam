@@ -3,7 +3,7 @@
 
 import { CHATGPT_ORIGINS, USAGE_URL } from "../../ai/chatgptAuth";
 import { isLoopbackHost, originPattern, validateEndpoint } from "../../ai/http";
-import { checkDefinition, destinationOf, endpointOrigin, FIXED_ENDPOINTS, keyLeftBehind, normalizeDefinition, PRESET_GROUPS, PRESETS } from "../../ai/presets";
+import { checkDefinition, destinationOf, endpointOrigin, FIXED_ENDPOINTS, normalizeDefinition, PRESET_GROUPS, PRESETS, saveProblems } from "../../ai/presets";
 import type { AccessPointDefinition, DefinitionProblem, Preset } from "../../ai/presets";
 import { DIAGNOSTICS } from "../../core/diagnostics";
 import { KEY_APPROVED_DESTINATIONS } from "../../core/keys";
@@ -961,13 +961,8 @@ export function aiSection(shell: Shell): Section {
 
     const save = (): void => {
       const { definition, newKey } = readDefinition();
-      const sameOrigin = existing !== null && endpointOrigin(FIXED_ENDPOINTS[type] ?? existing.endpoint) === endpointOrigin(definition.endpoint);
-      const problems = checkDefinition(definition, newKey !== null || (existing !== null && existing.apiKey !== "" && sameOrigin));
-      // A service that had a key and moves to a host that is not on this computer needs the key of that host.
-      if (keyLeftBehind(existing, definition.endpoint, newKey) && !problems.includes("key-missing")) {
-        problems.push("key-missing");
-      }
-      if (!showProblems(problems)) {
+      // The checks of the background: a key left behind at another host, and a secret in a new address, included.
+      if (!showProblems(saveProblems(definition, existing, newKey))) {
         return;
       }
       saveStatus.clear();

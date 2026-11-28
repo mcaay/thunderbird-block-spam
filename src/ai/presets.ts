@@ -219,6 +219,36 @@ export function keyLeftBehind(existing: Pick<AccessPoint, "type" | "endpoint" | 
   return !(checked.ok && isLoopbackHost(checked.url.hostname));
 }
 
+/**
+ * True when an address holds a part that can carry a credential: a user name, a password, a query or a fragment. The
+ * address is exported, so Save refuses such a part in an address that is new or changed; a key belongs in the key
+ * field. A stored address that stays as it was keeps working, and so does an import of it.
+ */
+export function addressHoldsSecret(endpoint: string): boolean {
+  const checked = validateEndpoint(endpoint);
+  if (!checked.ok) {
+    return checked.reason === "secret";
+  }
+  return checked.url.search !== "" || checked.url.hash !== "" || /[?#]/.test(endpoint);
+}
+
+/** The problems of Save: those of the definition, a key left behind at another host, and a secret in a new address. */
+export function saveProblems(
+  definition: AccessPointDefinition,
+  existing: Pick<AccessPoint, "type" | "endpoint" | "apiKey"> | null,
+  newKey: string | null,
+): DefinitionProblem[] {
+  const problems = checkDefinition(definition, keyFor(existing, definition.endpoint, newKey) !== "");
+  if (keyLeftBehind(existing, definition.endpoint, newKey) && !problems.includes("key-missing")) {
+    problems.push("key-missing");
+  }
+  const changed = existing === null || existing.endpoint.trim() !== definition.endpoint;
+  if (changed && addressHoldsSecret(definition.endpoint) && !problems.some((problem) => problem.startsWith("endpoint-"))) {
+    problems.push("endpoint-secret");
+  }
+  return problems;
+}
+
 /** Types that cannot work without an API key. */
 export const KEY_REQUIRED_TYPES: readonly AccessPointType[] = ["openai-decisions", "anthropic"];
 
@@ -263,9 +293,6 @@ export function checkDefinition(definition: AccessPointDefinition, hasKey: boole
     const endpoint = validateEndpoint(definition.endpoint);
     if (!endpoint.ok) {
       problems.push(endpoint.reason === "insecure" ? "endpoint-insecure" : endpoint.reason === "secret" ? "endpoint-secret" : "endpoint-invalid");
-    } else if (endpoint.url.search !== "" || endpoint.url.hash !== "" || /[?#]/.test(definition.endpoint)) {
-      // A user name, a password, a query or a fragment can hold a credential, and the address is exported.
-      problems.push("endpoint-secret");
     }
   }
   const modelOptional = definition.type === "systemone" || definition.type === "chatgpt";

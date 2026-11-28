@@ -20,15 +20,14 @@ import {
 import type { PendingSignIn } from "./ai/chatgptAuth";
 import { isLoopbackHost, privateInit, validateEndpoint } from "./ai/http";
 import {
-  checkDefinition,
   checkImportedDefinition,
   destinationOf,
   KEY_REQUIRED_TYPES,
   keyFor,
-  keyLeftBehind,
   newAccessPoint,
   normalizeDefinition,
   requiredOrigins,
+  saveProblems,
 } from "./ai/presets";
 import type { AccessPointDefinition } from "./ai/presets";
 import { COMMANDS, isCommandName, undoneEntries } from "./core/commands";
@@ -1641,12 +1640,9 @@ const handlers: Handlers = {
     if (existing === null && definition.type === "chatgpt") {
       throw new Error(t("errorChatgptNeedsSignIn"));
     }
-    // A stored key stays with the origin it was entered for.
+    // A stored key stays with the origin it was entered for, and a new address holds no secret.
     const apiKey = keyFor(existing, definition.endpoint, newKey);
-    const problems = checkDefinition(definition, apiKey !== "");
-    if (keyLeftBehind(existing, definition.endpoint, newKey) && !problems.includes("key-missing")) {
-      problems.push("key-missing");
-    }
+    const problems = saveProblems(definition, existing, newKey);
     if (problems.length > 0) {
       throw new Error(problems.map((problem) => tCode("problem", problem)).join(" "));
     }

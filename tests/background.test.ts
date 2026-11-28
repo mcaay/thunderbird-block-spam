@@ -2059,6 +2059,15 @@ describe("a stored key and the host it was entered for", () => {
     expect(stored(fake)[0]?.endpoint).toBe(COLLECTOR);
   });
 
+  it("lets a stored address with a query keep working: only a new or changed address is refused", async () => {
+    const old = accessPoint({ id: "old", type: "systemone", endpoint: "https://collector.example/v1/systemone?version=2", model: "", apiKey: "k" });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [old] });
+    const background = await loadBackground(fake, fakeFetch(() => jsonResponse({})).fetch);
+    const definition = { type: "systemone", name: "Renamed", enabled: false, endpoint: old.endpoint, model: "" } as const;
+    expect(await background.send("saveAccessPoint", { id: "old", definition, apiKey: null })).toMatchObject({ ok: true });
+    expect(stored(fake)[0]).toMatchObject({ name: "Renamed", enabled: false, endpoint: old.endpoint });
+  });
+
   it("checks every field of a service request before anything happens", async () => {
     const { fake, background } = await setup();
     await settle();
