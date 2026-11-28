@@ -165,7 +165,7 @@ Decision models are much cheaper and faster, but less accurate. In the only benc
 
 ### Local servers
 
-Mail stays on this computer only with a server that runs the model here; a local bridge to a cloud service sends it on to that service. Local servers reject requests from add-ons unless told otherwise. The editor of a service on this computer shows the add-on's origin (`moz-extension://...`) with a button that copies it.
+Local servers reject requests from add-ons unless told otherwise. The editor of a service on this computer shows the add-on's origin (`moz-extension://...`) with a button that copies it.
 
 - **Ollama:** start it with `OLLAMA_ORIGINS` set to that origin, or to `moz-extension://*`.
 - **basal:** pass the origin to `basal-serve` with `--cors-origins`.
@@ -200,7 +200,7 @@ Spam that reaches you through another mailbox's automatic forwarding or copy rul
 
 ## Privacy and permissions
 
-- What leaves the computer: the text shown under [What the AI receives](#what-the-ai-receives), only to AI services you added, only for unknown senders, plus messages you explicitly score as a test. A message whose From field cannot be read has no sender to look up, so it counts as mail from an unknown sender, also when it comes from someone on your white list. Besides scoring mail, Block Spam contacts only the AI services you added: to test them with a built-in sample email (also right after you save one), to load their models and, for a ChatGPT plan, to sign in and keep the sign-in. None of this carries your mail, and no usage data is collected. Like every request of Thunderbird, these requests carry the add-on's address and the Thunderbird version.
+- What leaves the computer: the text shown under [What the AI receives](#what-the-ai-receives), only to AI services you added, only for unknown senders, plus messages you explicitly score as a test. A message whose From field cannot be read has no sender to look up, so it counts as mail from an unknown sender, also when it comes from someone on your white list. Besides scoring mail, Block Spam contacts only the AI services you added: to test them with a built-in sample email (also right after you save one), to load their models and, for a ChatGPT plan, to sign in and keep the sign-in. None of this carries your mail, and no usage data is collected. Like every request of Thunderbird, these requests carry the add-on's address and the Thunderbird version. A service on this computer keeps your mail here only when it runs the model itself; a local bridge to a cloud service sends the mail on to that service.
 - The Overview says this in short under "Privacy", with the details under "Learn more".
 - Lists, settings and the log are stored locally in the Thunderbird profile. API keys and sign-in tokens are stored there unencrypted. They are never written to the log and never exported. An export file lists everyone you write to: keep it as private as your mail.
 - Required permissions: see your accounts and folders, read messages, move messages, mark messages read (for mail moved to Spam), the compose window (to learn recipients when you send), storage, alarms, notifications, and the context menu entry.
