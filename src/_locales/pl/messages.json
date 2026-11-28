@@ -159,7 +159,7 @@
     "message": "Listy"
   },
   "catLog": {
-    "message": "Dziennik"
+    "message": "Log"
   },
   "catLearning": {
     "message": "Poczta wychodząca"
@@ -735,7 +735,7 @@
     "message": "Zresetować wszystkie dane Block Spam?"
   },
   "fatalResetText": {
-    "message": "Zostaną usunięte listy, ustawienia, usługi AI z kluczami oraz dziennik, a logowania do ChatGPT zostaną zakończone. Tej czynności nie można cofnąć. Jeśli surowe dane mogą się jeszcze przydać, najpierw je pobierz."
+    "message": "Zostaną usunięte listy, ustawienia, usługi AI z kluczami oraz log, a logowania do ChatGPT zostaną zakończone. Tej czynności nie można cofnąć. Jeśli surowe dane mogą się jeszcze przydać, najpierw je pobierz."
   },
   "fatalResetConfirm": {
     "message": "Zresetuj"
@@ -1032,19 +1032,19 @@
     "message": "Szukaj nadawcy lub tematu"
   },
   "logSearchLabel": {
-    "message": "Szukaj nadawcy lub tematu w dzienniku"
+    "message": "Szukaj nadawcy lub tematu w logu"
   },
   "logClear": {
-    "message": "Wyczyść dziennik…"
+    "message": "Wyczyść log…"
   },
   "logClearTitle": {
-    "message": "Wyczyścić dziennik?"
+    "message": "Wyczyścić log?"
   },
   "logClearText": {
     "message": "Wszystkie zapisane decyzje zostaną usunięte i nie da się ich przywrócić. Listy pozostaną bez zmian."
   },
   "logClearConfirm": {
-    "message": "Wyczyść dziennik"
+    "message": "Wyczyść log"
   },
   "logCount": {
     "message": "Wyświetlono $1 z $2."
@@ -1371,7 +1371,7 @@
     "message": "Oznaczaj pocztę przeniesioną do folderu Spam jako przeczytaną"
   },
   "junkReadHint": {
-    "message": "Wtedy folder Spam nie pokazuje jej jako nieprzeczytanej. Gdy cofniesz decyzję, przyciskiem Cofnij albo w dzienniku, wiadomość znów jest nieprzeczytana."
+    "message": "Wtedy folder Spam nie pokazuje jej jako nieprzeczytanej. Gdy cofniesz decyzję, przyciskiem Cofnij albo w logu, wiadomość znów jest nieprzeczytana."
   },
   "statusNoPeriodic": {
     "message": "Sprawdzanie co 5 minut jest wyłączone."
@@ -1479,13 +1479,13 @@
     "message": "Usługa AI otrzymuje nadawcę, adres Reply\u2011To, jeśli występuje, odbiorców, temat, datę i pierwsze 20 000 znaków treści, a odpowiedzieć może wyłącznie prawdopodobieństwem od 0,00 do 1,00."
   },
   "aiSecretsHint": {
-    "message": "Klucze API i dane logowania są przechowywane w profilu programu Thunderbird bez szyfrowania. Nigdy nie trafiają do dziennika ani do eksportu."
+    "message": "Klucze API i dane logowania są przechowywane w profilu programu Thunderbird bez szyfrowania. Nigdy nie trafiają do logu ani do eksportu."
   },
   "privacyTitle": {
     "message": "Prywatność"
   },
   "overviewPrivacy": {
-    "message": "Listy, ustawienia i dziennik zostają w Twoim profilu programu Thunderbird. Block Spam samoczynnie wysyła wyłącznie pocztę od nieznanych nadawców, czyli tych spoza obu list, i tylko do dodanych przez Ciebie usług AI."
+    "message": "Listy, ustawienia i log zostają w Twoim profilu programu Thunderbird. Block Spam samoczynnie wysyła wyłącznie pocztę od nieznanych nadawców, czyli tych spoza obu list, i tylko do dodanych przez Ciebie usług AI."
   },
   "privacyProvider": {
     "message": "Co usługa AI robi z otrzymaną pocztą, określa regulamin jej dostawcy. Bez usługi AI albo z usługą działającą na tym komputerze poczta w ogóle nie opuszcza komputera."
@@ -2070,7 +2070,7 @@
     "message": "Przy włączonej opcji Smart, gdy użyjesz skrótu klawiszowego lub przycisku „zablokuj domenę” albo „zaufaj domenie”, a nadawca ma publiczną domenę, taką jak gmail.com czy outlook.com, na czarną lub białą listę trafi tylko jego adres, a nie cała publiczna domena. Przy wyłączonej opcji Smart trafi tam cała domena, nawet jeśli to gmail.com."
   },
   "otherWaysTitle": {
-    "message": "Przycisk na pasku narzędzi, menu kontekstowe i dziennik"
+    "message": "Przycisk na pasku narzędzi, menu kontekstowe i log"
   },
   "otherWaysPopupName": {
     "message": "Przycisk na pasku narzędzi."
@@ -2085,13 +2085,13 @@
     "message": "Kliknij prawym przyciskiem wiadomość na liście wiadomości i wybierz Block Spam."
   },
   "otherWaysLogName": {
-    "message": "Dziennik."
+    "message": "Log."
   },
   "otherWaysLog": {
     "message": "Decyzję można cofnąć przyciskiem w jej wierszu."
   },
   "otherWaysLogLink": {
-    "message": "Otwórz dziennik"
+    "message": "Otwórz log"
   },
   "bareKeysHint": {
     "message": "Niestety sam klawisz, na przykład B, nie może być skrótem: Thunderbird pozwala dodatkom przechwytywać klawisze naciskane bez klawisza Alt, Ctrl lub podobnego tylko wtedy, gdy dodatek otrzyma pełny dostęp do programu Thunderbird i do komputera. Block Spam nigdy o to nie prosi."
@@ -2301,7 +2301,7 @@
     "message": "Nie ma go na żadnej liście."
   },
   "popupDecisionLabel": {
-    "message": "$1, $2. Decyzja w sprawie tej wiadomości: pokaż w dzienniku."
+    "message": "$1, $2. Decyzja w sprawie tej wiadomości: pokaż w logu."
   },
   "popupNoChange": {
     "message": "Nic do zmiany: nadawca jest już na tej liście."
@@ -2391,16 +2391,16 @@
     "message": "Nie ma jeszcze żadnych decyzji."
   },
   "popupRowLabel": {
-    "message": "$1: $2, $3. Pokaż w dzienniku."
+    "message": "$1: $2, $3. Pokaż w logu."
   },
   "popupScoreSelected": {
     "message": "Przetestuj AI na zaznaczonych…"
   },
   "popupScoreSelectedTitle": {
-    "message": "Wysyła zaznaczone wiadomości do usług AI i zapisuje oceny w dzienniku. Nic nie zostaje przeniesione."
+    "message": "Wysyła zaznaczone wiadomości do usług AI i zapisuje oceny w logu. Nic nie zostaje przeniesione."
   },
   "popupScoreConfirm": {
-    "message": "Zaznaczone wiadomości: $1. Ich treść zostanie wysłana do usług AI, także w przypadku nadawców z list. Nic nie zostanie przeniesione i żaden wpis nie powstanie. Oceny pojawią się w dzienniku."
+    "message": "Zaznaczone wiadomości: $1. Ich treść zostanie wysłana do usług AI, także w przypadku nadawców z list. Nic nie zostanie przeniesione i żaden wpis nie powstanie. Oceny pojawią się w logu."
   },
   "popupScoreTooMany": {
     "message": "Aby ocenić wiadomości za jednym razem, zaznacz ich najwyżej $1."
@@ -2412,19 +2412,19 @@
     "message": "Ocenianie…"
   },
   "popupScoreDone": {
-    "message": "Ocenione wiadomości: $1. Oceny są w dzienniku."
+    "message": "Ocenione wiadomości: $1. Oceny są w logu."
   },
   "popupScoreDoneFailed": {
-    "message": "Ocenione wiadomości: $1. Bez oceny: $2. Oceny i przyczyny są w dzienniku."
+    "message": "Ocenione wiadomości: $1. Bez oceny: $2. Oceny i przyczyny są w logu."
   },
   "popupScoreNone_one": {
-    "message": "Żadna usługa AI nie odpowiedziała: wiadomość nie otrzymała oceny. Przyczynę podaje dziennik."
+    "message": "Żadna usługa AI nie odpowiedziała: wiadomość nie otrzymała oceny. Przyczynę podaje log."
   },
   "popupScoreNone_few": {
-    "message": "Żadna usługa AI nie odpowiedziała: żadna z $1 wiadomości nie otrzymała oceny. Przyczynę podaje dziennik."
+    "message": "Żadna usługa AI nie odpowiedziała: żadna z $1 wiadomości nie otrzymała oceny. Przyczynę podaje log."
   },
   "popupScoreNone_many": {
-    "message": "Żadna usługa AI nie odpowiedziała: żadna z $1 wiadomości nie otrzymała oceny. Przyczynę podaje dziennik."
+    "message": "Żadna usługa AI nie odpowiedziała: żadna z $1 wiadomości nie otrzymała oceny. Przyczynę podaje log."
   },
   "popupNothingSelected": {
     "message": "Najpierw zaznacz jedną lub kilka wiadomości na liście wiadomości."
