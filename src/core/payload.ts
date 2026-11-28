@@ -6,7 +6,9 @@ export const MAX_BODY_MESSAGE_SIZE = 5 * 1024 * 1024;
 export interface PayloadInput {
   /** Effective sender, or the forwarding mailbox when the original sender was not found. */
   from: string;
+  /** The addresses of the Reply-To header, without names. */
   replyTo: string | null;
+  /** The addresses of the recipients, without names. */
   to: readonly string[];
   subject: string;
   /** Epoch milliseconds, 0 when unknown. */

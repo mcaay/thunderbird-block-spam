@@ -1,6 +1,6 @@
 // The decision for one incoming message (design section 5.2).
 
-import { smartTarget } from "./address";
+import { normalizeAddress, smartTarget } from "./address";
 import { checkSender } from "./authResults";
 import { isAvailable, runChain } from "./chain";
 import type { ChainResult } from "./chain";
@@ -65,13 +65,35 @@ export class MessageReader {
     });
   }
 
+  /**
+   * The addresses in mailbox header values, normalized, without names or comments, as the sender's is. A value that
+   * cannot be parsed is left out.
+   */
+  private async addressesOf(values: readonly string[]): Promise<string[]> {
+    const addresses: string[] = [];
+    for (const value of values) {
+      if (value.trim() === "") {
+        continue;
+      }
+      try {
+        for (const parsed of await this.mail.parseAddresses(value)) {
+          addresses.push(normalizeAddress(parsed) ?? parsed.trim());
+        }
+      } catch {
+        // A recipient that cannot be read is not sent.
+      }
+    }
+    return addresses.filter((address) => address !== "");
+  }
+
   /** The text sent to the AI. A missing body or header never stops scoring. */
   async payload(effective: EffectiveSender): Promise<string> {
-    let replyTo: string | null = null;
+    let replyTo: string[] = [];
     try {
-      replyTo = (await this.headers())["reply-to"]?.[0] ?? null;
+      const value = (await this.headers())["reply-to"]?.[0];
+      replyTo = value === undefined ? [] : await this.addressesOf([value]);
     } catch {
-      replyTo = null;
+      replyTo = [];
     }
     let body = "";
     try {
@@ -81,8 +103,8 @@ export class MessageReader {
     }
     return buildPayload({
       from: effective.sender?.address ?? effective.forwarder ?? this.message.author,
-      replyTo,
-      to: this.message.recipients,
+      replyTo: replyTo.length === 0 ? null : replyTo.join(", "),
+      to: await this.addressesOf(this.message.recipients),
       subject: this.message.subject,
       date: this.message.date,
       body,

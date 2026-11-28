@@ -1485,7 +1485,7 @@
     "message": "wysyłane dane"
   },
   "aiHint": {
-    "message": "Usługa AI otrzymuje nadawcę, adres Reply\u2011To, jeśli występuje, odbiorców, temat, datę i pierwsze 20 000 znaków treści, a odpowiedzieć może wyłącznie prawdopodobieństwem od 0,00 do 1,00."
+    "message": "Usługa AI otrzymuje adres nadawcy, adres Reply\u2011To, jeśli występuje, adresy odbiorców bez imion i nazw, temat, datę i pierwsze 20 000 znaków treści, a odpowiedzieć może wyłącznie prawdopodobieństwem od 0,00 do 1,00."
   },
   "aiSecretsHint": {
     "message": "Klucze API i dane logowania są przechowywane w profilu programu Thunderbird bez szyfrowania. Nigdy nie trafiają do logu ani do eksportu."
@@ -1863,7 +1863,7 @@
     "message": "Block Spam będzie w tle wysyłać pocztę od nieznanych nadawców, czyli tych spoza obu list, do $1, aby uzyskać prawdopodobieństwo spamu."
   },
   "consentWhat": {
-    "message": "Wysyłane są: nadawca, adres Reply\u2011To, jeśli występuje, odbiorcy, temat, data i pierwsze 20 000 znaków treści. Załączniki, treści zdalne i pozostałe nagłówki nigdy nie są wysyłane."
+    "message": "Wysyłane są: adres nadawcy, adres Reply\u2011To, jeśli występuje, adresy odbiorców bez imion i nazw, temat, data i pierwsze 20 000 znaków treści. Załączniki, treści zdalne i pozostałe nagłówki nigdy nie są wysyłane."
   },
   "consentNever": {
     "message": "Poczta od nadawców z białej listy nigdy nie jest nigdzie wysyłana."

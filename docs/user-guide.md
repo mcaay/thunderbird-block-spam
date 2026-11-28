@@ -176,16 +176,16 @@ Local servers reject requests from add-ons unless told otherwise. The editor of 
 Only this, and only for senders on neither list (plus messages you score yourself as a test):
 
 ```
-From: <sender>
-Reply-To: <if present>
-To: <recipients>
+From: <address of the sender>
+Reply-To: <its addresses, if present>
+To: <addresses of the recipients>
 Subject: <subject>
 Date: <date>
 
 <plain-text body, first 20,000 characters>
 ```
 
-Attachments, remote content, other headers, other messages and the lists are never sent.
+Names are never sent, only the addresses. Attachments, remote content, other headers, other messages and the lists are never sent.
 
 
 ## Forwarded mail

@@ -131,16 +131,16 @@ describe("decision for one message", () => {
     expect(h.state.entries.has(entryKey("domain", "outreach.example", "all"))).toBe(false);
   });
 
-  it("sends the AI only the documented payload", async () => {
+  it("sends the AI only the documented payload, with addresses and never names", async () => {
     const h = await protectedHarness();
     h.state.accessPoints = [accessPoint()];
     h.mail.put(INBOX1, {
       author: "Mike Growth <Mike@Outreach.example>",
-      recipients: ["Me <me@mycompany.example>"],
+      recipients: ["Me Myself <Me@MyCompany.example>", "\"Nowak, Anna\" <anna@mycompany.example>"],
       ccList: ["hidden@mycompany.example"],
       subject: "Quick question",
       date: arrived(h),
-      headers: { "reply-to": ["sales@outreach.example"], "x-secret": ["never sent"] },
+      headers: { "reply-to": ["Sales Team <sales@outreach.example>, Mike <mike@outreach.example>"], "x-secret": ["never sent"] },
       body: "We sell SEO.",
     });
     await h.engine.tick();
@@ -149,8 +149,8 @@ describe("decision for one message", () => {
     expect(h.ai.calls[0]?.payload).toBe(
       [
         "From: mike@outreach.example",
-        "Reply-To: sales@outreach.example",
-        "To: Me <me@mycompany.example>",
+        "Reply-To: sales@outreach.example, mike@outreach.example",
+        "To: me@mycompany.example, anna@mycompany.example",
         "Subject: Quick question",
         `Date: ${new Date(arrived(h)).toISOString()}`,
         "",

@@ -1485,7 +1485,7 @@
     "message": "what is sent"
   },
   "aiHint": {
-    "message": "An AI service receives the sender, the Reply\u2011To address if there is one, the recipients, the subject, the date and the first 20,000 characters of the text, and can answer with nothing but a probability from 0.00 to 1.00."
+    "message": "An AI service receives the address of the sender, the Reply\u2011To address if there is one, the addresses of the recipients without their names, the subject, the date and the first 20,000 characters of the text, and can answer with nothing but a probability from 0.00 to 1.00."
   },
   "aiSecretsHint": {
     "message": "API keys and sign\u2011ins are stored unencrypted in your Thunderbird profile. They are never written to the log and never exported."
@@ -1863,7 +1863,7 @@
     "message": "Block Spam will send mail from unknown senders, those on neither list, to $1, in the background, to get a spam probability."
   },
   "consentWhat": {
-    "message": "What is sent: the sender, the Reply\u2011To address if there is one, the recipients, the subject, the date and the first 20,000 characters of the text. Attachments, remote content and other headers are never sent."
+    "message": "What is sent: the address of the sender, the Reply\u2011To address if there is one, the addresses of the recipients without their names, the subject, the date and the first 20,000 characters of the text. Attachments, remote content and other headers are never sent."
   },
   "consentNever": {
     "message": "Mail from senders on your white list is never sent anywhere."
