@@ -157,6 +157,19 @@ describe("an AI verdict lists a sender only with the word of the account's serve
     expect(state.authServ.usual("account1")).toBe(SERVER);
   });
 
+  it("does not learn from the user's own domain, whose mail often carries no header of the server", async () => {
+    const h = await harness();
+    h.protect();
+    h.clock.now += HOUR;
+    await h.engine.tick();
+    for (let index = 0; index < 5; index += 1) {
+      h.mail.put(INBOX1, { author: `colleague${index}@mycompany.example`, date: arrived(h) });
+    }
+    await h.engine.tick();
+    expect(h.log().map((entry) => entry.reason)).toEqual(Array.from({ length: 5 }, () => "white-domain"));
+    expect(h.state.authServ.usual("account1")).toBeNull();
+  });
+
   it("is not taken over by forged headers in mail from unknown senders", async () => {
     const h = await ready();
     h.ai.replies["*"] = 0.97;

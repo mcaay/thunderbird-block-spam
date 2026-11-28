@@ -565,9 +565,10 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
   if (match !== null) {
     if (match.list === "white") {
       // Only direct mail of a sender the user writes to teaches which server writes the account's headers: mail from
-      // unknown senders, which anybody can send in bulk, never does.
+      // unknown senders, which anybody can send in bulk, never does. Nor does mail from the user's own addresses and
+      // domains, which often stays inside the user's own server and carries no such header.
       const headers = await readHeaders();
-      if (headers !== null && effective.source === "from") {
+      if (headers !== null && effective.source === "from" && match.source !== "identity") {
         const sample = authSample(headers["authentication-results"]);
         await state.authServ.record(message.accountId, sample.id, sample.count);
       }
