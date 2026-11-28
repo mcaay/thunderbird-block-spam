@@ -1314,13 +1314,13 @@
     "message": "Thunderbird nie mógł odczytać wiadomości, więc została na miejscu i nie trafiła do usługi AI"
   },
   "reason_several_authors": {
-    "message": "Pole „Od” wymienia kilku nadawców, w tym jednego z listy, więc wiadomość została na miejscu i nie trafiła do usługi AI"
+    "message": "Pole „Od” wymienia kilku nadawców, a jeden z nich jest na którejś z list, więc wiadomość została na miejscu i nie trafiła do usługi AI"
   },
   "reason_forward_unresolved": {
     "message": "Nie udało się ustalić pierwotnego nadawcy przekazanej wiadomości, więc została na miejscu i nie trafiła do usługi AI"
   },
   "forwardUnresolvedLabel": {
-    "message": "Gdy nie da się ustalić pierwotnego nadawcy"
+    "message": "Gdy nie da się ustalić pierwotnego nadawcy:"
   },
   "forwardUnresolved_score": {
     "message": "Oceniaj jak pocztę od nieznanego nadawcy"
@@ -2364,7 +2364,7 @@
     "message": "Gdy pierwotnego nadawcy nie ma w nagłówkach wiadomości, jest on odczytywany z pierwszego wiersza treści, który zaczyna się od jednej z tych etykiet. Etykiety oddziel przecinkami."
   },
   "forwardLabelsMore": {
-    "message": "Dopiero potem sprawdzana jest załączona wiadomość, i tylko w wiadomości przekazanej jako załącznik. Dodaj etykietę, którą skrzynka przekazująca umieszcza przed pierwotnym nadawcą."
+    "message": "Dopiero potem, i tylko w wiadomości przekazanej jako załącznik, sprawdzana jest załączona wiadomość. Dodaj etykietę, którą skrzynka przekazująca umieszcza przed pierwotnym nadawcą."
   },
   "forwardLabelsUnused": {
     "message": "Etykiety nie są jeszcze używane: na liście nie ma żadnej skrzynki przekazującej."

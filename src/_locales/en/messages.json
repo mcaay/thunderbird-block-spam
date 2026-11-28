@@ -1320,7 +1320,7 @@
     "message": "The original sender of a forwarded message could not be found, so it was left where it is and not sent to an AI service"
   },
   "forwardUnresolvedLabel": {
-    "message": "When the original sender cannot be found"
+    "message": "When the original sender cannot be found:"
   },
   "forwardUnresolved_score": {
     "message": "Score it like mail from an unknown sender"
