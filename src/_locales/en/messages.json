@@ -2352,7 +2352,7 @@
     "message": "How to tell: if a forwarded message shows the original author as its sender, nothing needs to be configured. If it shows the mailbox that forwarded it, add that mailbox here once."
   },
   "forwardingMore": {
-    "message": "The trust of a forwarding mailbox is never passed on: a message whose original sender cannot be found counts as mail from an unknown sender, one on neither list."
+    "message": "The trust of a forwarding mailbox is never passed on: a message whose original sender cannot be found counts as mail from an unknown sender, one on neither list, unless you choose below never to send it to an AI service."
   },
   "forwardingMailboxLabel": {
     "message": "Mailbox address:"
@@ -2364,7 +2364,7 @@
     "message": "When the original sender is not in the message headers, it is read from the first line of the text that starts with one of these labels. Separate the labels with commas."
   },
   "forwardLabelsMore": {
-    "message": "Only after that is an attached message looked at. Add the label your forwarding mailbox writes before the original sender."
+    "message": "Only after that is an attached message looked at, and only in a forward sent as an attachment. Add the label your forwarding mailbox writes before the original sender."
   },
   "forwardLabelsUnused": {
     "message": "The labels are not used yet: no forwarding mailbox is listed."

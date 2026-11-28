@@ -2352,7 +2352,7 @@
     "message": "Jak to rozpoznać: jeśli przekazana wiadomość pokazuje jako nadawcę pierwotnego autora, niczego nie musisz konfigurować. Jeśli pokazuje skrzynkę, która ją przekazała, dodaj tę skrzynkę tutaj, wystarczy raz."
   },
   "forwardingMore": {
-    "message": "Zaufanie do skrzynki przekazującej nigdy nie przechodzi dalej: wiadomość, której pierwotnego nadawcy nie udało się ustalić, jest traktowana jak poczta od nieznanego nadawcy, czyli spoza obu list."
+    "message": "Zaufanie do skrzynki przekazującej nigdy nie przechodzi dalej: wiadomość, której pierwotnego nadawcy nie udało się ustalić, jest traktowana jak poczta od nieznanego nadawcy, czyli spoza obu list, chyba że wybierzesz niżej, by nigdy nie trafiała do usługi AI."
   },
   "forwardingMailboxLabel": {
     "message": "Adres skrzynki:"
@@ -2364,7 +2364,7 @@
     "message": "Gdy pierwotnego nadawcy nie ma w nagłówkach wiadomości, jest on odczytywany z pierwszego wiersza treści, który zaczyna się od jednej z tych etykiet. Etykiety oddziel przecinkami."
   },
   "forwardLabelsMore": {
-    "message": "Dopiero potem sprawdzana jest załączona wiadomość. Dodaj etykietę, którą skrzynka przekazująca umieszcza przed pierwotnym nadawcą."
+    "message": "Dopiero potem sprawdzana jest załączona wiadomość, i tylko w wiadomości przekazanej jako załącznik. Dodaj etykietę, którą skrzynka przekazująca umieszcza przed pierwotnym nadawcą."
   },
   "forwardLabelsUnused": {
     "message": "Etykiety nie są jeszcze używane: na liście nie ma żadnej skrzynki przekazującej."

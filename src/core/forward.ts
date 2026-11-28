@@ -52,9 +52,12 @@ export interface ForwardSources {
   bodyText(): Promise<string>;
 }
 
-/** The subject without the prefixes of replies and forwards ("Fwd:", "FW:", "RE:", "PD:", "TR:", "WG:", "AW:"), lowercased. */
+/**
+ * The subject without the prefixes of replies and forwards ("Fwd:", "FW:", "RE:", "PD:", "TR:", "WG:", "AW:"),
+ * lowercased. Only its first 998 characters count, so that a subject of many prefixes costs no time.
+ */
 export function bareSubject(subject: string): string {
-  let rest = subject.trim().toLowerCase();
+  let rest = subject.slice(0, FORWARD_LINE_LIMIT).trim().toLowerCase();
   for (;;) {
     const next = rest.replace(/^(fwd?|re|pd|odp|tr|wg|aw|sv|vs|rv|enc)\s*(\[\d+\])?\s*:\s*/u, "");
     if (next === rest) {

@@ -155,6 +155,9 @@ describe("an attached-forward wrapper", () => {
   it("has the attached message as its only attachment, with the subject of that message", () => {
     expect(bareSubject("FW: Re[2]: Offer")).toBe("offer");
     expect(bareSubject("PD: Odp: Faktura")).toBe("faktura");
+    const started = performance.now();
+    expect(bareSubject("re:".repeat(100000))).toBe("re");
+    expect(performance.now() - started).toBeLessThan(1000);
     expect(isForwardWrapper("FW: Offer", [{ message: true, subject: "Offer" }])).toBe(true);
     expect(isForwardWrapper("Offer", [{ message: true, subject: "Offer" }])).toBe(true);
     // An inline forward carries along what the original sender attached.
