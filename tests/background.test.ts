@@ -1534,6 +1534,26 @@ describe("list entries from the settings page", () => {
     expect(fake.storage[KEY_ENTRIES]).toMatchObject([{ list: "white", value: "outreach.example", source: "manual" }]);
   });
 
+  it("leaves the lists as they were when a change of the Lists pane cannot be stored, so that it can be tried again", async () => {
+    const learned = { list: "white", kind: "domain", value: "customer.example", scope: "all", source: "scan", addedAt: 123 };
+    const { fake, background } = await setup([learned]);
+    const local = fake.api.storage.local as { set: (items: Record<string, unknown>) => Promise<void> };
+    const set = local.set;
+    local.set = async (items) => {
+      if (KEY_ENTRIES in items) {
+        throw new Error("disk full");
+      }
+      await set(items);
+    };
+    expect(await background.send("removeEntries", { keys: ["domain all customer.example"] })).toMatchObject({ ok: false });
+    expect(await background.send("addEntry", { list: "black", value: "outreach.example", scope: "all" })).toMatchObject({ ok: false });
+    expect(await background.send("restoreEntries", { entries: [{ ...learned, value: "partner.example" } as never], wrote: [] })).toMatchObject({ ok: false });
+    local.set = set;
+    // Nothing changed: the removal works when it is tried again, and nothing of the failed add or restore is stored with it.
+    expect(await background.send("removeEntries", { keys: ["domain all customer.example"] })).toEqual({ ok: true, result: { removed: 1, changedSince: 0 } });
+    expect(fake.storage[KEY_ENTRIES]).toEqual([]);
+  });
+
   it("restores nothing that is not a valid entry", async () => {
     const { fake, background } = await setup();
     const broken = { list: "white", kind: "domain", value: "Not Normalized.example", scope: "all", source: "scan", addedAt: 1 };
