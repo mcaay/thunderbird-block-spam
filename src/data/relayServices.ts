@@ -6,6 +6,7 @@
 export const RELAY_SERVICES: readonly string[] = [
   "amazon.com",
   "apple.com",
+  "box.com",
   "docusign.net",
   "dropbox.com",
   "ebay.com",
@@ -13,9 +14,17 @@ export const RELAY_SERVICES: readonly string[] = [
   "github.com",
   "google.com",
   "googlegroups.com",
+  "intuit.com",
   "linkedin.com",
   "microsoft.com",
   "paypal.com",
+  "sharepointonline.com",
   "slack.com",
+  "squareup.com",
+  "stripe.com",
+  "wetransfer.com",
   "zoom.us",
 ];
+
+/** Services that carry messages of other people under every country domain of theirs: amazon.de, ebay.co.uk, paypal.fr. */
+export const RELAY_BRANDS: readonly string[] = ["amazon", "ebay", "paypal"];

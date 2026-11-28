@@ -122,13 +122,20 @@ export function smartTarget(sender: Sender, publicDomains: ReadonlySet<string>):
 }
 
 /**
+ * How many characters of a header value addressLike searches: the longest line RFC 5322 allows. The patterns are
+ * quadratic on a long value without "@", which a sender can write.
+ */
+export const ADDRESS_SEARCH_LIMIT = 998;
+
+/**
  * The address in a value that could not be parsed, for the text sent to an AI service: the part inside "<...>", or
- * a bare local@host, when it is a valid address. Null otherwise: the value itself, with names and comments, is never
- * sent.
+ * a bare local@host, when it is a valid address, within the first 998 characters. Null otherwise: the value itself,
+ * with names and comments, is never sent.
  */
 export function addressLike(raw: string): string | null {
+  const text = raw.slice(0, ADDRESS_SEARCH_LIMIT);
   for (const pattern of [/<\s*([^<>\s]+@[^<>\s]+)\s*>/, /([^\s<>()[\],;:"]+@[^\s<>()[\],;:"]+)/]) {
-    const candidate = pattern.exec(raw)?.[1];
+    const candidate = pattern.exec(text)?.[1];
     if (candidate !== undefined) {
       const sender = parseSender(candidate);
       if (sender !== null) {

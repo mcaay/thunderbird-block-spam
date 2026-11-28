@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  addressLike,
   buildPublicDomains,
   domainToAscii,
   isPublic,
@@ -155,5 +156,20 @@ describe("smartTarget", () => {
     const gmail = parseSender("x@gmail.com");
     expect(sender && smartTarget(sender, edited).kind).toBe("address");
     expect(gmail && smartTarget(gmail, edited)).toEqual({ kind: "domain", value: "gmail.com" });
+  });
+});
+
+describe("addressLike", () => {
+  it("finds an address in a value that could not be parsed, and never the value itself", () => {
+    expect(addressLike("Jan Kowalski <Jan@Example.COM>")).toBe("jan@example.com");
+    expect(addressLike("broken jan@example.com, x")).toBe("jan@example.com");
+    expect(addressLike("Jan Kowalski")).toBeNull();
+  });
+
+  it("searches only the first 998 characters, so a long value without an @ costs no time", () => {
+    const started = performance.now();
+    expect(addressLike("a".repeat(200000))).toBeNull();
+    expect(addressLike(`${"b".repeat(200000)}x@example.com`)).toBeNull();
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 });

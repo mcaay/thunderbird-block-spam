@@ -4,6 +4,7 @@ import {
   AUTHSERV_MIN_SAMPLES,
   AUTHSERV_SAMPLES,
   AuthServMemory,
+  authSample,
   checkSender,
   explicitFailure,
   firstAuthservId,
@@ -80,9 +81,24 @@ describe("the Authentication-Results headers of the account's server", () => {
     expect(checkSender([forged, real], supplier, true, OWN)).toEqual({ kind: "unknown", why: "foreign" });
   });
 
-  it("reads all leading headers of the server, which some servers write one per check", () => {
-    const headers = ["mx.mycompany.example; dkim=pass header.d=supplier.example", "mx.mycompany.example; dmarc=pass header.from=supplier.example", "mx.other.example; dmarc=fail"];
-    expect(checkSender(headers, supplier, true, OWN)).toEqual({ kind: "verified" });
+  it("verifies only by the newest header: more headers of the server than usual, or a pass in a later one, leave the sender unverified", () => {
+    const newest = "mx.mycompany.example; dkim=none; dmarc=none";
+    const forged = "mx.mycompany.example; dkim=pass header.d=supplier.example; dmarc=pass header.from=supplier.example";
+    // A header with the server's id written below the server's own, by anybody on the way.
+    expect(checkSender([newest, forged], supplier, true, OWN)).toMatchObject({ kind: "unverified" });
+    expect(checkSender([newest, forged], supplier, true, OWN, 2)).toMatchObject({ kind: "unverified" });
+    // A server that writes one header per check: the later ones can only make the sender unverified.
+    const perCheck = ["mx.mycompany.example; dmarc=pass header.from=supplier.example", "mx.mycompany.example; spf=pass smtp.mailfrom=supplier.example"];
+    expect(checkSender(perCheck, supplier, true, OWN, 2)).toEqual({ kind: "verified" });
+    expect(checkSender(perCheck, supplier, true, OWN, 1)).toMatchObject({ kind: "unverified" });
+    expect(checkSender([perCheck[0] as string, "mx.mycompany.example; dmarc=fail header.from=supplier.example"], supplier, true, OWN, 2)).toMatchObject({ kind: "unverified" });
+    expect(checkSender([perCheck[0] as string, "mx.other.example; dmarc=fail"], supplier, true, OWN)).toEqual({ kind: "verified" });
+  });
+
+  it("counts the headers of the newest server from the top", () => {
+    expect(authSample(undefined)).toEqual({ id: NO_HEADER, count: 0 });
+    expect(authSample(["mx.mycompany.example; dkim=pass", "mx.mycompany.example; spf=pass", "mx.other.example; none", "mx.mycompany.example; none"])).toEqual({ id: OWN, count: 2 });
+    expect(authSample(["dkim=pass header.d=supplier.example"])).toEqual({ id: NO_ID, count: 1 });
   });
 
   it("reads headers that name no server, as some servers write them", () => {
@@ -135,33 +151,55 @@ describe("the Authentication-Results headers of the account's server", () => {
 });
 
 describe("the memory of the server that writes an account's headers", () => {
-  it("learns the id more than half of the last messages carry, once there are enough of them", async () => {
+  it("learns the id more than half of the first messages carry, once there are enough of them", async () => {
     const writes: Record<string, unknown>[] = [];
     const memory = new AuthServMemory({ set: async (items) => void writes.push(items), remove: async () => undefined }, "authservIds", undefined);
-    for (let index = 0; index < AUTHSERV_MIN_SAMPLES - 1; index += 1) {
+    await memory.record("a1", "mx.forged.example");
+    for (let index = 0; index < AUTHSERV_MIN_SAMPLES - 2; index += 1) {
       await memory.record("a1", OWN);
     }
     expect(memory.usual("a1")).toBeNull();
     await memory.record("a1", OWN);
     expect(memory.usual("a1")).toBe(OWN);
     expect(memory.usual("a2")).toBeNull();
-    expect(writes.at(-1)).toEqual({ authservIds: { a1: [OWN, OWN, OWN, OWN, OWN] } });
+    expect(writes.at(-1)).toEqual({ authservIds: { a1: { usual: OWN, samples: [["mx.forged.example", 1], [OWN, 1], [OWN, 1], [OWN, 1], [OWN, 1]] } } });
   });
 
-  it("keeps the last 20 messages and has no usual id without a majority", async () => {
-    const memory = new AuthServMemory(null, "authservIds", { a1: Array.from({ length: 30 }, () => OWN) });
-    for (let index = 0; index < AUTHSERV_SAMPLES / 2; index += 1) {
+  it("changes an established id only when all of the last 20 messages carry the new one", async () => {
+    const memory = new AuthServMemory(null, "authservIds", { a1: { usual: OWN, samples: Array.from({ length: 30 }, () => [OWN, 1]) } });
+    for (let index = 0; index < AUTHSERV_SAMPLES - 1; index += 1) {
       await memory.record("a1", "mx.forged.example");
     }
-    expect(memory.usual("a1")).toBeNull();
+    expect(memory.usual("a1")).toBe(OWN);
     await memory.record("a1", "mx.forged.example");
     expect(memory.usual("a1")).toBe("mx.forged.example");
+    // The state that the server writes no header is an established one as well.
+    const none = new AuthServMemory(null, "authservIds", { a1: { usual: NO_HEADER, samples: [] } });
+    for (let index = 0; index < AUTHSERV_SAMPLES - 1; index += 1) {
+      await none.record("a1", "mx.forged.example");
+    }
+    await none.record("a1", NO_HEADER);
+    expect(none.usual("a1")).toBe(NO_HEADER);
   });
 
-  it("learns that a server writes no header, and drops stored data that does not validate", async () => {
-    const memory = new AuthServMemory(null, "authservIds", { a1: [NO_HEADER, NO_HEADER, NO_HEADER, NO_HEADER, NO_HEADER], a2: [1, 2] });
+  it("knows how many headers with the usual id the account's mail carries", async () => {
+    const memory = new AuthServMemory(null, "authservIds", undefined);
+    expect(memory.usualCount("a1")).toBe(1);
+    for (const count of [2, 2, 2, 1, 3]) {
+      await memory.record("a1", OWN, count);
+    }
+    expect(memory.usualCount("a1")).toBe(2);
+  });
+
+  it("learns that a server writes no header, and drops stored data that does not validate, and the samples of earlier versions", async () => {
+    const memory = new AuthServMemory(null, "authservIds", {
+      a1: { usual: NO_HEADER, samples: [[NO_HEADER, 0]] },
+      a2: { usual: OWN, samples: [[1, 2]] },
+      a3: [OWN, OWN, OWN, OWN, OWN],
+    });
     expect(memory.usual("a1")).toBe(NO_HEADER);
     expect(memory.usual("a2")).toBeNull();
+    expect(memory.usual("a3")).toBeNull();
     expect(firstAuthservId(undefined)).toBe(NO_HEADER);
     expect(new AuthServMemory(null, "authservIds", "nonsense").usual("a1")).toBeNull();
   });

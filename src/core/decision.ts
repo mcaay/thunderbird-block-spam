@@ -1,8 +1,8 @@
 // The decision for one incoming message (design section 5.2).
 
-import { RELAY_SERVICES } from "../data/relayServices";
+import { RELAY_BRANDS, RELAY_SERVICES } from "../data/relayServices";
 import { addressLike, isPublic, normalizeAddress, ownDomains, parseSender, smartTarget } from "./address";
-import { checkSender, explicitFailure, firstAuthservId } from "./authResults";
+import { authSample, checkSender, explicitFailure } from "./authResults";
 import { isAvailable, runChain } from "./chain";
 import type { ChainResult } from "./chain";
 import { accountProtected } from "./folders";
@@ -15,7 +15,7 @@ import type { AiPort, MailPort } from "./ports";
 import { sameFolder } from "./ports";
 import { isSpam } from "./score";
 import type { AppState } from "./state";
-import type { AccessPoint, Action, Entry, FolderRef, LogEntry, MessageInfo, Outcome, Target } from "./types";
+import type { AccessPoint, Action, Entry, FolderRef, LogEntry, MessageInfo, Outcome, Sender, Target } from "./types";
 
 /** Reason codes written to the log. The settings page translates them. */
 export const REASONS = {
@@ -154,6 +154,30 @@ export class MessageReader {
   }
 
   /**
+   * True when the headers show that the message was carried for somebody else: a mailing list (List-Id or List-Post),
+   * or a Sender of another registrable domain than the From, also one that cannot be read. Reply-To says nothing of
+   * the kind: anybody can write one.
+   */
+  async carriedForOthers(sender: Sender): Promise<boolean> {
+    let headers: Record<string, string[]>;
+    try {
+      headers = await this.headers();
+    } catch {
+      return false;
+    }
+    const present = (name: string): boolean => (headers[name] ?? []).some((value) => value.trim() !== "");
+    if (present("list-id") || present("list-post")) {
+      return true;
+    }
+    const value = (headers["sender"] ?? []).find((item) => item.trim() !== "");
+    if (value === undefined) {
+      return false;
+    }
+    const [first] = await this.addressesOf([value]);
+    return first === undefined || parseSender(first)?.domain !== sender.domain;
+  }
+
+  /**
    * The addresses in mailbox header values, normalized, without names or comments, as the sender's is. A value
    * that cannot be parsed gives only an address it holds, or nothing.
    */
@@ -277,8 +301,16 @@ function matchDetail(entry: Entry): string {
   return `${entry.value} [${entry.scope}]`;
 }
 
-/** The sender carries messages of other people: its host or its registrable domain is a relay service. */
 const RELAYS: ReadonlySet<string> = new Set(RELAY_SERVICES);
+const RELAY_NAMES: ReadonlySet<string> = new Set(RELAY_BRANDS);
+
+/**
+ * The sender carries messages of other people: its host or its registrable domain is a relay service, or its
+ * registrable domain is one of the country domains of a brand that is one (amazon.de, ebay.co.uk, paypal.fr).
+ */
+export function isRelay(sender: Sender): boolean {
+  return RELAYS.has(sender.host) || RELAYS.has(sender.domain) || RELAY_NAMES.has(sender.domain.split(".")[0] ?? "");
+}
 
 /**
  * Decides one message and carries the decision out: writes the black list entry
@@ -331,16 +363,10 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
     return defer();
   }
 
-  /** The headers, or null when they cannot be read. Every message read so teaches which server writes them. */
-  let sampled = false;
+  /** The headers, or null when they cannot be read. */
   const readHeaders = async (): Promise<Record<string, string[]> | null> => {
     try {
-      const headers = await reader.headers();
-      if (!sampled) {
-        sampled = true;
-        await state.authServ.record(message.accountId, firstAuthservId(headers["authentication-results"]));
-      }
-      return headers;
+      return await reader.headers();
     } catch {
       return null;
     }
@@ -416,10 +442,16 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
   const match = listed();
   if (match !== null) {
     if (match.list === "white" && effective.source === "from") {
+      // Only direct mail of a sender the user writes to teaches which server writes the account's headers: mail from
+      // unknown senders, which anybody can send in bulk, never does.
+      const headers = await readHeaders();
+      if (headers !== null) {
+        const sample = authSample(headers["authentication-results"]);
+        await state.authServ.record(message.accountId, sample.id, sample.count);
+      }
       // The white list trusts a From that the account's server explicitly failed no more: it is not sent anywhere.
       // It is left where it is, whatever the setting for mail without a verdict, because a sender the user writes
       // to is never moved to Spam: a real message of a client can fail too, on a mailing list that changes it.
-      await readHeaders();
       const failure = await reader.failedVerification(state, effective, usualId);
       if (failure !== null) {
         return finish("no-verdict", "none", REASONS.senderFailed, failure);
@@ -484,7 +516,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
     // The Authentication-Results describe the forwarding mailbox, never the original sender.
     return finish("spam", "junk", REASONS.aiForward, "");
   }
-  if (RELAYS.has(sender.host) || RELAYS.has(sender.domain)) {
+  if (isRelay(sender) || (await reader.carriedForOthers(sender))) {
     return finish("spam", "junk", REASONS.aiRelay, "");
   }
   let target: Target = smartTarget(sender, state.publicDomains);
@@ -496,7 +528,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
   if (headers === null) {
     return finish("spam", "junk", REASONS.aiUnread, "");
   }
-  const check = checkSender(headers["authentication-results"], sender, true, usualId);
+  const check = checkSender(headers["authentication-results"], sender, true, usualId, state.authServ.usualCount(message.accountId));
   if (check.kind === "unverified") {
     return finish("spam", "junk", REASONS.aiUnverified, check.summary);
   }

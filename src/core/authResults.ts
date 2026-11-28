@@ -166,13 +166,34 @@ export const NO_HEADER = "";
 /** The first header names no server. Never an authserv-id: a "(" starts a comment, so no parsed id holds one. */
 export const NO_ID = "(none)";
 
-/** The sample a message gives for learning which server writes the headers of its account. */
+/** The id of the server that wrote a message's first Authentication-Results header. */
 export function firstAuthservId(values: readonly string[] | undefined): string {
-  const newest = values?.[0];
+  return authSample(values).id;
+}
+
+/** What a message says about the server that writes its account's headers: the first id, and how many headers carry it from the top. */
+export interface AuthSample {
+  id: string;
+  /** How many headers from the top carry the id; 0 without a header. */
+  count: number;
+}
+
+/** The sample a message gives for learning which server writes the headers of its account. */
+export function authSample(values: readonly string[] | undefined): AuthSample {
+  const list = values ?? [];
+  const newest = list[0];
   if (newest === undefined) {
-    return NO_HEADER;
+    return { id: NO_HEADER, count: 0 };
   }
-  return parseAuthenticationResults(newest).authservId ?? NO_ID;
+  const id = parseAuthenticationResults(newest).authservId ?? NO_ID;
+  let count = 0;
+  for (const value of list) {
+    if ((parseAuthenticationResults(value).authservId ?? NO_ID) !== id) {
+      break;
+    }
+    count += 1;
+  }
+  return { id, count };
 }
 
 /**
@@ -217,11 +238,14 @@ function summaryOf(results: readonly AuthResult[]): string {
 /**
  * Checks the sender against the headers that the account's server wrote. `usualId` is the id the account's mail
  * usually carries (see AuthServMemory): NO_HEADER when its server writes none, null while that is not known.
- * Thunderbird lists the values of a header from the top of the message, the newest first. DMARC decides first: a
- * DMARC result for the From domain that is not "pass", or two DMARC results that differ, leave the sender unverified
- * whatever DKIM says. `fromHeader` is true when the sender is the From of the message itself.
+ * `usualCount` is how many headers with that id its mail usually carries from the top.
+ * Thunderbird lists the values of a header from the top of the message, the newest first. Only the newest header can
+ * verify: anybody on the way can write a header with the server's id below it, so more such headers than the account
+ * usually has, or a pass in a later one, leave the sender unverified. DMARC decides first: a DMARC result for the From
+ * domain that is not "pass", or two DMARC results that differ, leave the sender unverified whatever DKIM says.
+ * `fromHeader` is true when the sender is the From of the message itself.
  */
-export function checkSender(values: readonly string[] | undefined, sender: Sender, fromHeader: boolean, usualId: string | null): SenderCheck {
+export function checkSender(values: readonly string[] | undefined, sender: Sender, fromHeader: boolean, usualId: string | null, usualCount = 1): SenderCheck {
   if (usualId === null) {
     return { kind: "unknown", why: "foreign" };
   }
@@ -233,17 +257,21 @@ export function checkSender(values: readonly string[] | undefined, sender: Sende
     return { kind: "unknown", why: "foreign" };
   }
   const results = headers.flatMap((header) => header.results);
+  const newest = headers[0]?.results ?? [];
+  const passesBelow = headers
+    .slice(1)
+    .some((header) => header.results.some((item) => (item.method === "dmarc" || item.method === "dkim") && item.result === "pass"));
   const dmarcResults = results.filter((item) => item.method === "dmarc");
   const dmarc = dmarcFor(results, sender, fromHeader);
   const differ = new Set(dmarcResults.map((item) => item.result)).size > 1;
   let verified: boolean;
   // DMARC results only about another From domain: the server read another From than Thunderbird did.
-  if (differ || dmarc.some((item) => item.result !== "pass") || (dmarcResults.length > 0 && dmarc.length === 0)) {
+  if (headers.length > Math.max(1, usualCount) || passesBelow || differ || dmarc.some((item) => item.result !== "pass") || (dmarcResults.length > 0 && dmarc.length === 0)) {
     verified = false;
   } else if (dmarc.length > 0) {
     verified = true;
   } else {
-    verified = results.some(
+    verified = newest.some(
       (item) => item.method === "dkim" && item.result === "pass" && domainOf(item.properties.get("header.d") ?? item.properties.get("header.i")) === sender.domain,
     );
   }
@@ -274,24 +302,52 @@ export const AUTHSERV_SAMPLES = 20;
 /** Fewer samples than this say nothing yet. */
 export const AUTHSERV_MIN_SAMPLES = 5;
 
+/** What the memory keeps of one account: the established id, null while there is none, and the last samples. */
+interface AccountServer {
+  usual: string | null;
+  samples: AuthSample[];
+}
+
+/** A stored sample: [id, count]. */
+type StoredSample = [string, number];
+
+function isStoredSample(value: unknown): value is StoredSample {
+  return (
+    Array.isArray(value) &&
+    value.length === 2 &&
+    typeof value[0] === "string" &&
+    value[0].length <= 255 &&
+    Number.isInteger(value[1]) &&
+    (value[1] as number) >= 0 &&
+    (value[1] as number) <= 1000
+  );
+}
+
 /**
- * Which server writes the Authentication-Results headers of each account: the first id of the last 20 handled
- * messages. The usual id is the one that more than half of them carry, once there are at least five. It is stored
- * under its own key; data that does not validate is dropped, which only means it is learned again.
+ * Which server writes the Authentication-Results headers of each account, learned only from direct messages of
+ * senders on the white list: anybody can send mail from unknown senders in bulk, with any header in it. The first
+ * learning takes the id that more than half of at least five such messages carry. An established id (the state that
+ * the server writes none included) changes only when all of the last 20 samples carry the new one. It is stored
+ * under its own key; data that does not validate, and the samples of earlier versions, which counted every message,
+ * are dropped, which only means it is learned again.
  */
 export class AuthServMemory {
-  private readonly samples: Map<string, string[]>;
+  private readonly accounts: Map<string, AccountServer>;
 
   constructor(
     private readonly store: KeyValueStore | null,
     private readonly key: string,
     raw: unknown,
   ) {
-    this.samples = new Map();
+    this.accounts = new Map();
     if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
-      for (const [accountId, list] of Object.entries(raw as Record<string, unknown>)) {
-        if (Array.isArray(list) && list.every((item) => typeof item === "string" && item.length <= 255)) {
-          this.samples.set(accountId, (list as string[]).slice(-AUTHSERV_SAMPLES));
+      for (const [accountId, value] of Object.entries(raw as Record<string, unknown>)) {
+        if (value === null || typeof value !== "object" || Array.isArray(value)) {
+          continue;
+        }
+        const { usual, samples } = value as { usual?: unknown; samples?: unknown };
+        if ((usual === null || (typeof usual === "string" && usual.length <= 255)) && Array.isArray(samples) && samples.every(isStoredSample)) {
+          this.accounts.set(accountId, { usual, samples: samples.slice(-AUTHSERV_SAMPLES).map(([id, count]) => ({ id, count })) });
         }
       }
     }
@@ -299,35 +355,65 @@ export class AuthServMemory {
 
   /** The id the account's mail usually carries, NO_HEADER when its server writes none, null while not known. */
   usual(accountId: string): string | null {
-    const list = this.samples.get(accountId) ?? [];
-    if (list.length < AUTHSERV_MIN_SAMPLES) {
-      return null;
-    }
-    const counts = new Map<string, number>();
-    for (const id of list) {
-      counts.set(id, (counts.get(id) ?? 0) + 1);
-    }
-    for (const [id, count] of counts) {
-      if (count * 2 > list.length) {
-        return id;
-      }
-    }
-    return null;
+    return this.accounts.get(accountId)?.usual ?? null;
   }
 
-  /** Remembers the first id of a handled message. Stored only when the memory changed. */
-  async record(accountId: string, id: string): Promise<void> {
-    const list = this.samples.get(accountId) ?? [];
-    const next = [...list, id.slice(0, 255)].slice(-AUTHSERV_SAMPLES);
-    if (next.length === list.length && next.every((item, index) => item === list[index])) {
+  /**
+   * How many headers with the usual id the account's mail usually carries from the top: the count most samples with
+   * that id show (the smaller one when two are as frequent), 1 when none does.
+   */
+  usualCount(accountId: string): number {
+    const memory = this.accounts.get(accountId);
+    const counts = new Map<number, number>();
+    for (const sample of memory?.samples ?? []) {
+      if (sample.id === memory?.usual && sample.count > 0) {
+        counts.set(sample.count, (counts.get(sample.count) ?? 0) + 1);
+      }
+    }
+    let best = 1;
+    let frequency = 0;
+    for (const [count, times] of counts) {
+      if (times > frequency || (times === frequency && count < best)) {
+        best = count;
+        frequency = times;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Remembers the sample of a direct message from a sender on the white list (see authSample). Stored only when the
+   * memory changed.
+   */
+  async record(accountId: string, id: string, count = id === NO_HEADER ? 0 : 1): Promise<void> {
+    const memory = this.accounts.get(accountId) ?? { usual: null, samples: [] };
+    const sample: AuthSample = { id: id.slice(0, 255), count: Math.max(0, Math.min(1000, Math.trunc(count))) };
+    const samples = [...memory.samples, sample].slice(-AUTHSERV_SAMPLES);
+    let usual = memory.usual;
+    if (usual === null) {
+      if (samples.length >= AUTHSERV_MIN_SAMPLES) {
+        usual = samples.find((item) => samples.filter((other) => other.id === item.id).length * 2 > samples.length)?.id ?? null;
+      }
+    } else if (samples.length === AUTHSERV_SAMPLES && samples.every((item) => item.id === sample.id)) {
+      usual = sample.id;
+    }
+    const same =
+      usual === memory.usual &&
+      samples.length === memory.samples.length &&
+      samples.every((item, index) => item.id === memory.samples[index]?.id && item.count === memory.samples[index]?.count);
+    if (same) {
       return;
     }
-    this.samples.set(accountId, next);
-    await this.store?.set({ [this.key]: Object.fromEntries(this.samples) });
+    this.accounts.set(accountId, { usual, samples });
+    await this.store?.set({
+      [this.key]: Object.fromEntries(
+        [...this.accounts].map(([key, value]) => [key, { usual: value.usual, samples: value.samples.map((item): StoredSample => [item.id, item.count]) }]),
+      ),
+    });
   }
 
   /** Forgets everything, as a reset does. */
   clear(): void {
-    this.samples.clear();
+    this.accounts.clear();
   }
 }

@@ -59,6 +59,19 @@ describe("an AI verdict never lists a service that carries other people's messag
     expect(h.log()[0]).toMatchObject({ outcome: "spam", action: "junk", reason: "ai-relay" });
   });
 
+  it("knows the country domains of a relay brand, and mail that a list or another sender carried, but not by Reply-To", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    h.mail.put(INBOX1, { author: "marketplace@amazon.de", date: arrived(h), headers: verifiedBy("amazon.de") });
+    h.mail.put(INBOX1, { author: "invoice@stripe.com", date: arrived(h), headers: verifiedBy("stripe.com") });
+    h.mail.put(INBOX1, { author: "news@club.example", date: arrived(h), headers: { ...verifiedBy("club.example"), "list-id": ["<news.club.example>"] } });
+    h.mail.put(INBOX1, { author: "anna@shop.example", date: arrived(h), headers: { ...verifiedBy("shop.example"), sender: ["bounce@mailer.example"] } });
+    h.mail.put(INBOX1, { author: "deals@outlet.example", date: arrived(h), headers: { ...verifiedBy("outlet.example"), "reply-to": ["help@other.example"], sender: ["deals@mail.outlet.example"] } });
+    await h.engine.tick();
+    expect(h.log().map((entry) => entry.reason)).toEqual(["ai-relay", "ai-relay", "ai-relay", "ai-relay", "ai-above"]);
+    expect(blackEntries(h)).toEqual(["outlet.example"]);
+  });
+
   it("moves the message and lists nothing when earlier mail of the target passed, also after a reload of the log", async () => {
     const h = await ready();
     h.ai.replies["*"] = 0.2;
@@ -115,7 +128,7 @@ describe("an AI verdict lists a sender only with the word of the account's serve
     expect(h.log()[0]).toMatchObject({ reason: "ai-foreign" });
   });
 
-  it("learns the account's server from the mail it handles", async () => {
+  it("learns the account's server only from direct mail of senders on the white list", async () => {
     const h = await harness();
     h.protect();
     h.clock.now += HOUR;
@@ -125,9 +138,41 @@ describe("an AI verdict lists a sender only with the word of the account's serve
       h.mail.put(INBOX1, { author: `person${index}@prospect${index}.example`, date: arrived(h), headers: verifiedBy(`prospect${index}.example`) });
     }
     await h.engine.tick();
+    expect(h.state.authServ.usual("account1")).toBeNull();
+    h.state.addEntry({ list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent" }, 1);
+    for (let index = 0; index < 5; index += 1) {
+      h.mail.put(INBOX1, { author: `person${index}@customer.example`, date: arrived(h), headers: verifiedBy("customer.example") });
+    }
+    await h.engine.tick();
     expect(h.state.authServ.usual("account1")).toBe(SERVER);
     const state = await reload(h.store);
     expect(state.authServ.usual("account1")).toBe(SERVER);
+  });
+
+  it("is not taken over by forged headers in mail from unknown senders", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    const forged = (domain: string): Record<string, string[]> => ({ "authentication-results": [`mx.forged.example; dkim=pass header.d=${domain}; dmarc=pass header.from=${domain}`] });
+    for (let index = 0; index < 11; index += 1) {
+      h.mail.put(INBOX1, { author: `cold${index}@outreach${index}.example`, date: arrived(h), headers: forged(`outreach${index}.example`) });
+    }
+    await h.engine.tick();
+    expect(h.state.authServ.usual("account1")).toBe(SERVER);
+    h.mail.put(INBOX1, { author: "billing@victim.example", date: arrived(h), headers: forged("victim.example") });
+    await h.engine.tick();
+    expect(blackEntries(h)).toEqual([]);
+    expect(h.log().at(-1)).toMatchObject({ outcome: "spam", reason: "ai-foreign" });
+  });
+
+  it("lists nobody for forged headers with the server's id under the server's own", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    const own = `${SERVER}; spf=pass smtp.mailfrom=victim.example; dkim=none`;
+    const forged = `${SERVER}; dkim=pass header.d=victim.example; dmarc=pass header.from=victim.example`;
+    h.mail.put(INBOX1, { author: "billing@victim.example", date: arrived(h), headers: { "authentication-results": [own, forged] } });
+    await h.engine.tick();
+    expect(blackEntries(h)).toEqual([]);
+    expect(h.log()[0]).toMatchObject({ outcome: "spam", reason: "ai-unverified" });
   });
 
   it("never puts the user's own domain on the black list, only the address", async () => {
