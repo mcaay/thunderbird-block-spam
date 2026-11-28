@@ -227,7 +227,8 @@ const MAX_PART_DEPTH = 32;
 
 /** The part as the core reads it: the Content-Type with its parameters, the text of a text part, the parts inside. */
 function toMimePart(part: tb.MessagePart, depth: number): MimePart {
-  const contentType = (part.headers?.["content-type"]?.[0] ?? part.contentType ?? "").toLowerCase();
+  const header = Object.entries(part.headers ?? {}).find(([name]) => name.toLowerCase() === "content-type")?.[1]?.[0];
+  const contentType = String(header ?? part.contentType ?? "").toLowerCase();
   const result: MimePart = { contentType, parts: depth >= MAX_PART_DEPTH ? [] : (part.parts ?? []).map((inner) => toMimePart(inner, depth + 1)) };
   if (typeof part.body === "string" && contentType.startsWith("text/")) {
     result.body = part.body;
