@@ -4,7 +4,7 @@
 
 import { DIAGNOSTICS, serviceDiagnostic, usageLimitDiagnostic } from "../core/diagnostics";
 import { AccessPointError, REQUEST_TIMEOUT_MS } from "../core/chain";
-import { llmInstructions, parseLlmScore } from "../core/score";
+import { llmInstructions, llmPayload, parseLlmScore } from "../core/score";
 import type { AccessPoint, ChatGptAuth } from "../core/types";
 import { needsRefresh, refreshTokens, revokeSession } from "./chatgptAuth";
 import {
@@ -102,6 +102,32 @@ function planError(code: string, message: string, status: number, retryAfter: st
 
 /** A score is a few characters: a longer answer can never be valid. */
 export const ANSWER_LIMIT = 10_000;
+
+/**
+ * Output items and stream events of a tool: a function, a custom tool, a hosted tool such as web or file search,
+ * or an MCP server ("function_call", "web_search_call", "mcp_list_tools", "response.function_call_arguments.delta",
+ * "response.custom_tool_call_input.delta", "response.mcp_call.in_progress").
+ */
+function isToolType(type: unknown): boolean {
+  if (typeof type !== "string") {
+    return false;
+  }
+  const name = type.startsWith("response.") ? type.slice("response.".length).split(".")[0] ?? "" : type;
+  return name.includes("_call") || name.startsWith("mcp_");
+}
+
+/** True when an event of the stream is about a tool, or carries an output item of one. */
+function usesTool(event: Record<string, unknown>): boolean {
+  if (isToolType(event.type)) {
+    return true;
+  }
+  const item = event.item as { type?: unknown } | undefined;
+  if (typeof item === "object" && item !== null && isToolType(item.type)) {
+    return true;
+  }
+  const output = (event.response as { output?: unknown } | undefined)?.output;
+  return Array.isArray(output) && output.some((entry) => typeof entry === "object" && entry !== null && isToolType((entry as { type?: unknown }).type));
+}
 
 /**
  * Parses a server-sent event stream and calls onEvent with each JSON payload. Stops
@@ -204,7 +230,7 @@ async function requestAnswer(
       body: JSON.stringify({
         model: point.model,
         instructions: llmInstructions(prompt),
-        input: [{ role: "user", content: payload }],
+        input: [{ role: "user", content: llmPayload(payload) }],
         store: false,
         stream: true,
       }),
@@ -238,6 +264,11 @@ async function requestAnswer(
     let completed = false;
     let failure: AccessPointError | null = null;
     await readEventStream(response.body, (event) => {
+      if (usesTool(event)) {
+        // No request offers tools. An answer that uses one never counts, whatever else it says.
+        failure = new AccessPointError("transient", DIAGNOSTICS.toolCall);
+        return true;
+      }
       if (event.type === "response.output_text.delta" && typeof event.delta === "string") {
         output += event.delta;
         if (output.length > ANSWER_LIMIT) {

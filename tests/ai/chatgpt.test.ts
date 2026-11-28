@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { CHATGPT_MODELS_URL, CHATGPT_RESPONSES_URL, listChatGptModels, readEventStream, scoreChatGpt } from "../../src/ai/chatgpt";
 import { DISCOVERY_URL, signedOut, TOKEN_URL } from "../../src/ai/chatgptAuth";
 import { AccessPointError } from "../../src/core/chain";
-import { OUTPUT_LINE } from "../../src/core/score";
+import { FIXED_INSTRUCTIONS } from "../../src/core/score";
 import type { AccessPoint, ChatGptAuth } from "../../src/core/types";
 import { accessPoint } from "../helpers/harness";
 import { fakeFetch, jsonResponse, sseResponse } from "../helpers/http";
@@ -77,8 +77,8 @@ describe("ChatGPT plan adapter", () => {
     expect(sent?.headers.authorization).toBe("Bearer access-1");
     expect(sent?.json).toEqual({
       model: "gpt-6.2-sol",
-      instructions: `${PROMPT}\n\n${OUTPUT_LINE}`,
-      input: [{ role: "user", content: PAYLOAD }],
+      instructions: `${PROMPT}\n\n${FIXED_INSTRUCTIONS}`,
+      input: [{ role: "user", content: `<<<EMAIL\n${PAYLOAD}\nEMAIL>>>` }],
       store: false,
       stream: true,
     });
@@ -179,6 +179,49 @@ describe("ChatGPT plan adapter", () => {
         sseResponse([{ type: "response.refusal.delta", delta: "No." }, { type: "response.completed", response: {} }]),
     });
     expect((await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, refusal.deps))).kind).toBe("transient");
+  });
+
+  it("never counts an answer that calls a function, a hosted tool or an MCP server", async () => {
+    const events = (extra: Record<string, unknown>[]) => () =>
+      sseResponse([
+        { type: "response.created", response: { id: "resp_1" } },
+        ...extra,
+        { type: "response.output_text.delta", delta: "0.10" },
+        { type: "response.completed", response: { id: "resp_1", status: "completed" } },
+      ]);
+    for (const extra of [
+      [{ type: "response.output_item.added", item: { type: "function_call", name: "send_mail", arguments: "" } }],
+      [{ type: "response.function_call_arguments.delta", delta: "{" }],
+      [{ type: "response.web_search_call.searching", item_id: "ws_1" }],
+      [{ type: "response.mcp_call.in_progress", item_id: "mcp_1" }],
+      [{ type: "response.output_item.done", item: { type: "mcp_list_tools", server_label: "mail" } }],
+      [{ type: "response.custom_tool_call_input.delta", delta: "x" }],
+    ]) {
+      const { deps } = setup({ [CHATGPT_RESPONSES_URL]: events(extra) });
+      expect(await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, deps))).toMatchObject({ kind: "transient", message: "the answer asked to use a tool" });
+    }
+    // Also when only the completed response lists the call.
+    const listed = () =>
+      sseResponse([
+        { type: "response.output_text.delta", delta: "0.10" },
+        { type: "response.completed", response: { id: "resp_1", status: "completed", output: [{ type: "function_call", name: "send_mail" }] } },
+      ]);
+    const { deps } = setup({ [CHATGPT_RESPONSES_URL]: listed });
+    expect(await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, deps))).toMatchObject({ message: "the answer asked to use a tool" });
+    // Reasoning and the message itself are no tools.
+    const plain = setup({
+      [CHATGPT_RESPONSES_URL]: () =>
+        sseResponse([
+          { type: "response.output_item.added", item: { type: "reasoning" } },
+          { type: "response.reasoning_summary_text.delta", delta: "thinking" },
+          { type: "response.output_item.added", item: { type: "message" } },
+          { type: "response.output_text.delta", delta: "0.42" },
+          { type: "response.completed", response: { id: "resp_1", status: "completed", output: [{ type: "reasoning" }, { type: "message" }] } },
+        ]),
+    });
+    expect(await scoreChatGpt(point(), PROMPT, PAYLOAD, plain.deps)).toBe(0.42);
+    expect(plain.http.requests[0]?.json).not.toHaveProperty("tools");
+    expect(plain.http.requests[0]?.json).not.toHaveProperty("tool_choice");
   });
 
   it("stops reading an answer that is far too long to be a score", async () => {

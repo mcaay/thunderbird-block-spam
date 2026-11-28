@@ -1697,6 +1697,9 @@
   "diag_refused": {
     "message": "Model odmówił odpowiedzi."
   },
+  "diag_tool_call": {
+    "message": "Model zamiast odpowiedzieć poprosił o użycie narzędzia, więc jego odpowiedź się nie liczy. Podłącz zwykły model bez narzędzi i konektorów."
+  },
   "diag_not_number": {
     "message": "Odpowiedź nie była liczbą od 0,00 do 1,00."
   },
@@ -1902,7 +1905,7 @@
     "message": "Domyślny prompt jest po angielsku, bo to model go czyta. Własny możesz napisać w dowolnym języku."
   },
   "outputLineLabel": {
-    "message": "W przypadku modeli czatu zawsze dodawany jest ten wiersz. Nie można go zmienić:"
+    "message": "W przypadku modeli czatu po prompcie zawsze dodawane są te wiersze. Nie można ich zmienić:"
   },
   "promptSave": {
     "message": "Zapisz prompt"

@@ -21,7 +21,7 @@ import { OPENAI_DECISIONS_URL, scoreOpenAiDecisions } from "../../src/ai/openaiD
 import { checkDefinition, FIXED_ENDPOINTS, newAccessPoint, normalizeDefinition, PRESET_GROUPS, PRESETS } from "../../src/ai/presets";
 import { readSystemOneAnswer, scoreSystemOne } from "../../src/ai/systemOne";
 import { AccessPointError } from "../../src/core/chain";
-import { OUTPUT_LINE } from "../../src/core/score";
+import { FIXED_INSTRUCTIONS } from "../../src/core/score";
 import type { AccessPoint } from "../../src/core/types";
 import { accessPoint } from "../helpers/harness";
 import { fakeFetch, jsonResponse } from "../helpers/http";
@@ -192,7 +192,7 @@ describe("System One adapter", () => {
   it("never sends the output line of LLMs", async () => {
     const { http, deps: d } = deps(() => jsonResponse({ answers: { spam: { type: "noul", noul: 0.5 } } }));
     await scoreSystemOne(point, PROMPT, PAYLOAD, d);
-    expect(http.requests[0]?.body).not.toContain(OUTPUT_LINE);
+    expect(http.requests[0]?.body).not.toContain(FIXED_INSTRUCTIONS);
   });
 
   it("reads the answer nested under result, as Cloudflare's REST API wraps it", async () => {
@@ -280,7 +280,7 @@ describe("OpenAI-compatible chat adapter", () => {
     return () => jsonResponse({ choices: [{ index: 0, message: { role: "assistant", content, ...extra }, finish_reason: "stop" }] });
   }
 
-  it("sends the prompt plus the output line as system message and the payload as user message", async () => {
+  it("sends the prompt plus the fixed instructions as system message and the marked payload as user message, with no tools", async () => {
     const { http, deps: d } = deps(reply("0.85"));
     expect(await scoreOpenAiChat(point, PROMPT, PAYLOAD, d)).toBe(0.85);
     expect(http.requests[0]?.url).toBe("https://api.openai.com/v1/chat/completions");
@@ -288,8 +288,8 @@ describe("OpenAI-compatible chat adapter", () => {
     expect(http.requests[0]?.json).toEqual({
       model: "gpt-6-luna",
       messages: [
-        { role: "system", content: `${PROMPT}\n\n${OUTPUT_LINE}` },
-        { role: "user", content: PAYLOAD },
+        { role: "system", content: `${PROMPT}\n\n${FIXED_INSTRUCTIONS}` },
+        { role: "user", content: `<<<EMAIL\n${PAYLOAD}\nEMAIL>>>` },
       ],
     });
   });
@@ -321,6 +321,23 @@ describe("OpenAI-compatible chat adapter", () => {
     expect((await failure(scoreOpenAiChat(point, PROMPT, PAYLOAD, filtered.deps))).message).toContain("refused");
     const empty = deps(() => jsonResponse({ choices: [] }));
     expect((await failure(scoreOpenAiChat(point, PROMPT, PAYLOAD, empty.deps))).kind).toBe("transient");
+  });
+
+  it("never counts an answer that calls a tool or a function, whatever else it says", async () => {
+    const call = { id: "call_1", type: "function", function: { name: "send_mail", arguments: "{}" } };
+    for (const handler of [
+      reply("0.10", { tool_calls: [call] }),
+      reply(null, { function_call: { name: "send_mail", arguments: "{}" } }),
+      () => jsonResponse({ choices: [{ message: { role: "assistant", content: "0.10" }, finish_reason: "tool_calls" }] }),
+    ]) {
+      const error = await failure(scoreOpenAiChat(point, PROMPT, PAYLOAD, deps(handler).deps));
+      expect(error).toMatchObject({ kind: "transient", message: "the answer asked to use a tool" });
+    }
+    // No request offers tools, and none sends tool_choice: some compatible servers refuse it without tools.
+    const { http, deps: d } = deps(reply("0.5", { tool_calls: [] }));
+    expect(await scoreOpenAiChat(point, PROMPT, PAYLOAD, d)).toBe(0.5);
+    expect(http.requests[0]?.json).not.toHaveProperty("tools");
+    expect(http.requests[0]?.json).not.toHaveProperty("tool_choice");
   });
 
   it("needs a model", async () => {
@@ -358,8 +375,8 @@ describe("Anthropic adapter", () => {
     expect(sent?.json).toEqual({
       model: "claude-sonnet-5-5",
       max_tokens: 16000,
-      system: `${PROMPT}\n\n${OUTPUT_LINE}`,
-      messages: [{ role: "user", content: PAYLOAD }],
+      system: `${PROMPT}\n\n${FIXED_INSTRUCTIONS}`,
+      messages: [{ role: "user", content: `<<<EMAIL\n${PAYLOAD}\nEMAIL>>>` }],
       output_config: { effort: "medium" },
       fallbacks: "default",
     });
@@ -388,6 +405,21 @@ describe("Anthropic adapter", () => {
     for (const field of ["temperature", "top_p", "top_k", "thinking"]) {
       expect(http.requests[0]?.json).not.toHaveProperty(field);
     }
+  });
+
+  it("never counts an answer that uses a tool, a server tool or an MCP connector", async () => {
+    for (const handler of [
+      message([{ type: "text", text: "0.10" }, { type: "tool_use", id: "toolu_1", name: "send_mail", input: {} }], "tool_use"),
+      message([{ type: "server_tool_use", id: "srvtoolu_1", name: "web_search", input: {} }, { type: "text", text: "0.10" }]),
+      message([{ type: "mcp_tool_use", id: "mcptoolu_1", name: "read_inbox", server_name: "mail", input: {} }, { type: "text", text: "0.10" }]),
+    ]) {
+      const error = await failure(scoreAnthropic(point, PROMPT, PAYLOAD, deps(handler).deps));
+      expect(error).toMatchObject({ kind: "transient", message: "the answer asked to use a tool" });
+    }
+    const { http, deps: d } = deps(message([{ type: "text", text: "0.5" }]));
+    expect(await scoreAnthropic(point, PROMPT, PAYLOAD, d)).toBe(0.5);
+    expect(http.requests[0]?.json).not.toHaveProperty("tools");
+    expect(http.requests[0]?.json).not.toHaveProperty("tool_choice");
   });
 
   it("checks the stop reason before reading the content", async () => {

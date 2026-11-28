@@ -3,7 +3,7 @@
 
 import { DIAGNOSTICS } from "../core/diagnostics";
 import { AccessPointError } from "../core/chain";
-import { llmInstructions, parseLlmScore } from "../core/score";
+import { llmInstructions, llmPayload, parseLlmScore } from "../core/score";
 import type { AccessPoint } from "../core/types";
 import { postJson, request, statusError } from "./http";
 import type { FetchLike } from "./http";
@@ -48,7 +48,7 @@ export async function scoreOpenAiChat(
     model: point.model,
     messages: [
       { role: "system", content: llmInstructions(prompt) },
-      { role: "user", content: payload },
+      { role: "user", content: llmPayload(payload) },
     ],
   });
   if (!response.ok) {
@@ -62,6 +62,17 @@ export async function scoreOpenAiChat(
   }
   if ((typeof message.refusal === "string" && message.refusal !== "") || choice?.finish_reason === "content_filter") {
     throw new AccessPointError("transient", DIAGNOSTICS.refused);
+  }
+  // No request offers tools. A model that asks for one anyway was steered by the email or runs as an agent with
+  // tools of its own: its answer never counts, whatever else it says.
+  const toolCalls = message.tool_calls;
+  if (
+    (Array.isArray(toolCalls) && toolCalls.length > 0) ||
+    (typeof message.function_call === "object" && message.function_call !== null) ||
+    choice?.finish_reason === "tool_calls" ||
+    choice?.finish_reason === "function_call"
+  ) {
+    throw new AccessPointError("transient", DIAGNOSTICS.toolCall);
   }
   const score = parseLlmScore(replyText(message));
   if (score === null) {

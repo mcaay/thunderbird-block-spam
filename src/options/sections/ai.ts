@@ -5,7 +5,7 @@ import { CHATGPT_ORIGINS, USAGE_URL } from "../../ai/chatgptAuth";
 import { isLoopbackHost, originPattern, validateEndpoint } from "../../ai/http";
 import { checkDefinition, FIXED_ENDPOINTS, normalizeDefinition, PRESET_GROUPS, PRESETS } from "../../ai/presets";
 import type { AccessPointDefinition, DefinitionProblem, Preset } from "../../ai/presets";
-import { isSpam, OUTPUT_LINE } from "../../core/score";
+import { FIXED_INSTRUCTIONS, isSpam } from "../../core/score";
 import { DEFAULT_PROMPT } from "../../core/settings";
 import type { AccessPoint } from "../../core/types";
 import { stringsLocale, t, tCode } from "../../tb/i18n";
@@ -342,7 +342,7 @@ export function aiSection(shell: Shell): Section {
     // The default prompt is English in every language of the interface: it is the model that reads it.
     description(t("promptLanguage")),
     description(t("outputLineLabel")),
-    h("pre", { class: "code-block", text: OUTPUT_LINE }),
+    h("pre", { class: "code-block", text: FIXED_INSTRUCTIONS }),
     // The buttons stand 8px apart. "Unsaved changes" stands after the last of them, so nothing moves when it appears.
     h("div", { class: "row" }, savePromptButton, discardPromptButton, restorePromptButton, promptStatus.element),
     // Where a prompt or a cutoff is tried: the two tools for it live elsewhere, and this is the place that says so.

@@ -5,7 +5,7 @@
 
 import { DIAGNOSTICS } from "../core/diagnostics";
 import { AccessPointError } from "../core/chain";
-import { llmInstructions, parseLlmScore } from "../core/score";
+import { llmInstructions, llmPayload, parseLlmScore } from "../core/score";
 import type { AccessPoint } from "../core/types";
 import { postJson, statusError } from "./http";
 import type { FetchLike } from "./http";
@@ -56,7 +56,7 @@ export async function scoreAnthropic(
       model: point.model,
       max_tokens: MAX_TOKENS,
       system: llmInstructions(prompt),
-      messages: [{ role: "user", content: payload }],
+      messages: [{ role: "user", content: llmPayload(payload) }],
       output_config: { effort: EFFORT },
       // "default" lets the API choose the fallback model by the kind of refusal.
       ...(withFallback ? { fallbacks: "default" } : {}),
@@ -75,6 +75,15 @@ export async function scoreAnthropic(
     throw new AccessPointError("transient", DIAGNOSTICS.cutOff);
   }
   const blocks = Array.isArray(body?.content) ? body.content : [];
+  // No request offers tools. An answer that uses one (a client tool, a server tool or an MCP connector) never
+  // counts, whatever else it says.
+  const usesTool = blocks.some((block) => {
+    const type = typeof block === "object" && block !== null ? (block as { type?: unknown }).type : null;
+    return typeof type === "string" && type.endsWith("tool_use");
+  });
+  if (body?.stop_reason === "tool_use" || usesTool) {
+    throw new AccessPointError("transient", DIAGNOSTICS.toolCall);
+  }
   const text = blocks
     .map((block) =>
       typeof block === "object" && block !== null && (block as { type?: unknown }).type === "text"

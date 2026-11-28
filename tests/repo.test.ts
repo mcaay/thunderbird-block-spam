@@ -389,10 +389,16 @@ describe("specification", () => {
     expect(match?.[1]).toBe(DEFAULT_PROMPT);
   });
 
-  it("uses the fixed output line of the specification", async () => {
-    const { OUTPUT_LINE } = await import("../src/core/score");
-    const match = /appends one fixed output line to the prompt:\n\n```\n([\s\S]*?)\n```/.exec(spec);
-    expect(match?.[1]).toBe(OUTPUT_LINE);
+  it("uses the fixed instructions of the specification", async () => {
+    const { FIXED_INSTRUCTIONS } = await import("../src/core/score");
+    const match = /appends these fixed instructions to the prompt:\n\n```\n([\s\S]*?)\n```/.exec(spec);
+    expect(match?.[1]).toBe(FIXED_INSTRUCTIONS);
+  });
+
+  it("puts the payload for LLMs between the markers of the specification", async () => {
+    const { llmPayload } = await import("../src/core/score");
+    const match = /stands between two marker lines:\n\n```\n([\s\S]*?)\n```/.exec(spec);
+    expect(match?.[1]).toBe(llmPayload("<payload>"));
   });
 });
 

@@ -1697,6 +1697,9 @@
   "diag_refused": {
     "message": "The model refused to answer."
   },
+  "diag_tool_call": {
+    "message": "The model asked to use a tool instead of answering, so its answer does not count. Connect a plain model without tools or connectors."
+  },
   "diag_not_number": {
     "message": "The answer was not a number from 0.00 to 1.00."
   },
@@ -1902,7 +1905,7 @@
     "message": "The default prompt is in English because it is the model that reads it. You can write yours in any language."
   },
   "outputLineLabel": {
-    "message": "For chat models this line is always added. It cannot be changed:"
+    "message": "For chat models these lines are always added after the prompt. They cannot be changed:"
   },
   "promptSave": {
     "message": "Save prompt"
