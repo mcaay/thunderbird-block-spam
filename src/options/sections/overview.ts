@@ -400,6 +400,10 @@ export function overviewSection(shell: Shell): Section {
         // The sentence also says what then happens to such mail: where the choice of Incoming mail sends it.
         const action = current.settings.noVerdictAction;
         bars.push(warning("ai-down", action, [tCode("warnAiDown", action)], fix(t("openAi"), "ai", () => shell.go("ai"))));
+      } else if (problem.kind === "ai-limit") {
+        // Says until when: scoring comes back by itself, so there is nothing to fix.
+        const until = formatShortTime(problem.until, Date.now());
+        bars.push(warning("ai-limit", until, [t("warnAiLimit", until)], null));
       } else {
         const [firstAccount] = problem.accountIds;
         const names = problem.accountIds.map((id) => accountName(current, id)).join(", ");

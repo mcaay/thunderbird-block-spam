@@ -120,3 +120,36 @@ export function smartTarget(sender: Sender, publicDomains: ReadonlySet<string>):
     ? { kind: "address", value: sender.address }
     : { kind: "domain", value: sender.domain };
 }
+
+/**
+ * The address in a value that could not be parsed, for the text sent to an AI service: the part inside "<...>", or
+ * a bare local@host, when it is a valid address. Null otherwise: the value itself, with names and comments, is never
+ * sent.
+ */
+export function addressLike(raw: string): string | null {
+  for (const pattern of [/<\s*([^<>\s]+@[^<>\s]+)\s*>/, /([^\s<>()[\],;:"]+@[^\s<>()[\],;:"]+)/]) {
+    const candidate = pattern.exec(raw)?.[1];
+    if (candidate !== undefined) {
+      const sender = parseSender(candidate);
+      if (sender !== null) {
+        return sender.address;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * The registrable domains of the user's own addresses at a domain of their own, never at a public provider: such a
+ * domain is never put on the black list as a whole, because it would cut off the user's colleagues and own devices.
+ */
+export function ownDomains(ownAddresses: Iterable<string>, publicDomains: ReadonlySet<string>): Set<string> {
+  const domains = new Set<string>();
+  for (const raw of ownAddresses) {
+    const own = parseSender(raw);
+    if (own !== null && !isPublic(own, publicDomains)) {
+      domains.add(own.domain);
+    }
+  }
+  return domains;
+}

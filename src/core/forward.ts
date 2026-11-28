@@ -13,7 +13,8 @@ export const FORWARD_BODY_LIMIT = 20000;
  */
 export const FORWARD_LINE_LIMIT = 998;
 
-export type SenderSource = "from" | "x-original-from" | "x-original-sender" | "attachment" | "body" | "none";
+/** "unreadable": Thunderbird's parser failed (an exception, not a malformed value), so the sender is not known now. */
+export type SenderSource = "from" | "x-original-from" | "x-original-sender" | "attachment" | "body" | "none" | "unreadable";
 
 export interface EffectiveSender {
   /** The sender trust decisions are made about. Null when it could not be determined. */
@@ -52,7 +53,12 @@ export async function resolveEffectiveSender(
   labels: readonly string[],
   sources: ForwardSources,
 ): Promise<EffectiveSender> {
-  const fromAddress = await safely(() => sources.parseAddress(rawFrom));
+  let fromAddress: string | null;
+  try {
+    fromAddress = await sources.parseAddress(rawFrom);
+  } catch {
+    return { sender: null, forwarder: null, source: "unreadable" };
+  }
   const from = fromAddress === null ? null : parseSender(fromAddress);
   if (from === null) {
     return { sender: null, forwarder: null, source: "from" };
@@ -69,10 +75,18 @@ export async function resolveEffectiveSender(
     return sender !== null && !forwardingMailboxes.has(sender.address) ? sender : null;
   };
 
+  /** Thunderbird's parser failing is not a malformed value: the sender is not known now. */
+  const unreadable: EffectiveSender = { sender: null, forwarder: from.address, source: "unreadable" };
   const headers = (await safely(() => sources.headers())) ?? {};
   for (const name of ["x-original-from", "x-original-sender"] as const) {
     for (const value of headers[name] ?? []) {
-      const sender = accept(await safely(() => sources.parseAddress(value)));
+      let parsed: string | null;
+      try {
+        parsed = await sources.parseAddress(value);
+      } catch {
+        return unreadable;
+      }
+      const sender = accept(parsed);
       if (sender !== null) {
         return { sender, forwarder: from.address, source: name };
       }
@@ -89,7 +103,13 @@ export async function resolveEffectiveSender(
 
   const attachedFrom = await safely(() => sources.attachedMessageFrom());
   if (attachedFrom !== null) {
-    const sender = accept(await safely(() => sources.parseAddress(attachedFrom)));
+    let parsed: string | null;
+    try {
+      parsed = await sources.parseAddress(attachedFrom);
+    } catch {
+      return unreadable;
+    }
+    const sender = accept(parsed);
     if (sender !== null) {
       return { sender, forwarder: from.address, source: "attachment" };
     }
@@ -106,18 +126,35 @@ async function safely<T>(read: () => Promise<T | null>): Promise<T | null> {
   }
 }
 
+/** A line of a forwarded-header block: a short label, a colon and a value ("Subject: Hello", "Wysłano: wtorek"). */
+const HEADER_LINE = /^[\p{L}][\p{L}\p{M} .-]{0,30}[*_]*\s*:\s*\S/u;
+
 /**
- * Returns the address on the first line of a plain-text body that starts with a
- * forwarded-header label, or null. Only that first labelled line is considered.
+ * Returns the address on the labelled line of the forwarded-header block at the top of the forwarded part, or
+ * null. That block is the first group of header lines in the body: the forwarding mailbox writes it above the
+ * forwarded text, after its own note and a separator line, if any. A labelled line further down, in quoted text or
+ * in the forwarded text itself, was written by somebody else and never names the sender.
  */
 export function extractForwardedFrom(body: string, labels: readonly string[]): string | null {
   const wanted = labels.map(normalizeLabel).filter((label) => label !== "");
   if (wanted.length === 0) {
     return null;
   }
+  let inBlock = false;
   for (const rawLine of body.slice(0, FORWARD_BODY_LIMIT).split(/\r?\n/)) {
-    // Quote markers and the emphasis marks that HTML to text conversion leaves around bold labels.
-    const line = rawLine.slice(0, FORWARD_LINE_LIMIT).replace(/^[\s>*_]+/, "");
+    // The emphasis marks that HTML to text conversion leaves around bold labels. A quote marker is kept: quoted text
+    // is never the forwarding mailbox's block.
+    const line = rawLine.slice(0, FORWARD_LINE_LIMIT).replace(/^[\s*_]+/, "");
+    if (line === "") {
+      continue;
+    }
+    if (!HEADER_LINE.test(line)) {
+      if (inBlock) {
+        return null; // the block ended without a labelled line
+      }
+      continue;
+    }
+    inBlock = true;
     const lower = line.toLowerCase();
     for (const label of wanted) {
       if (!lower.startsWith(label)) {

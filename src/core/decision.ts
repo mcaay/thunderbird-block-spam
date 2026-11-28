@@ -1,9 +1,11 @@
 // The decision for one incoming message (design section 5.2).
 
-import { normalizeAddress, smartTarget } from "./address";
-import { checkSender } from "./authResults";
+import { RELAY_SERVICES } from "../data/relayServices";
+import { addressLike, isPublic, normalizeAddress, ownDomains, parseSender, smartTarget } from "./address";
+import { checkSender, explicitFailure, firstAuthservId } from "./authResults";
 import { isAvailable, runChain } from "./chain";
 import type { ChainResult } from "./chain";
+import { accountProtected } from "./folders";
 import { resolveEffectiveSender } from "./forward";
 import type { EffectiveSender } from "./forward";
 import { matchSender } from "./lists";
@@ -13,7 +15,7 @@ import type { AiPort, MailPort } from "./ports";
 import { sameFolder } from "./ports";
 import { isSpam } from "./score";
 import type { AppState } from "./state";
-import type { Action, Entry, FolderRef, LogEntry, MessageInfo, Outcome } from "./types";
+import type { AccessPoint, Action, Entry, FolderRef, LogEntry, MessageInfo, Outcome, Target } from "./types";
 
 /** Reason codes written to the log. The settings page translates them. */
 export const REASONS = {
@@ -24,15 +26,55 @@ export const REASONS = {
   aiAbove: "ai-above",
   /** Scored as spam, but the receiving server could not verify the sender: nothing is put on the black list. */
   aiUnverified: "ai-unverified",
+  /** Scored as spam, but the headers could not be read: nothing is put on the black list. */
+  aiUnread: "ai-unread",
+  /** Scored as spam, but no header of the account's server verifies senders: nothing is put on the black list. */
+  aiNoHeader: "ai-no-header",
+  /** Scored as spam, but the verification does not come from the account's server: nothing is put on the black list. */
+  aiForeign: "ai-foreign",
+  /** Scored as spam, but earlier mail of the sender passed: only the message is moved. */
+  aiPassedBefore: "ai-passed-before",
+  /** Scored as spam, but the sender carries messages of other people: only the message is moved. */
+  aiRelay: "ai-relay",
+  /** Scored as spam, but the original sender of a forwarded message cannot be verified: only the message is moved. */
+  aiForward: "ai-forward",
   aiBelow: "ai-below",
   noAi: "no-ai",
   aiFailed: "ai-failed",
+  /** Scoring is paused: the most messages an hour were sent already. */
+  aiLimit: "ai-limit",
+  /** The receiving server says the sender on the white list was forged: the message is not trusted and not sent. */
+  senderFailed: "sender-failed",
+  /** Encrypted mail is never sent to an AI service. */
+  encrypted: "encrypted",
   senderUnparsed: "sender-unparsed",
   noJunkFolder: "no-junk-folder",
   noScreeningFolder: "no-screening-folder",
   moveFailed: "move-failed",
   whitelisted: "whitelisted",
 } as const;
+
+/** The From of the text sent to an AI service when no address can be read from it. */
+export const NO_READABLE_ADDRESS = "(no readable address)";
+
+/** The text sent to an AI service, or why it is never sent. */
+export interface Payload {
+  text: string;
+  /** Null: the text may be sent. "encrypted": the message is encrypted, and nothing is sent. */
+  withheld: "encrypted" | null;
+}
+
+/** Decisions that were not made: the message is left for the next check. See isDeferred. */
+const deferredEntries = new WeakSet<LogEntry>();
+
+/**
+ * True for an entry of a decision that was not made, because something changed while the message was handled
+ * (protection paused, the account switched off) or Thunderbird could not parse the sender. It is never logged, and
+ * the message is not recorded as processed, so that the next check decides it by the state then.
+ */
+export function isDeferred(entry: LogEntry): boolean {
+  return deferredEntries.has(entry);
+}
 
 /** Reads the expensive parts of a message at most once. */
 export class MessageReader {
@@ -66,8 +108,54 @@ export class MessageReader {
   }
 
   /**
-   * The addresses in mailbox header values, normalized, without names or comments, as the sender's is. A value that
-   * cannot be parsed is left out.
+   * OpenPGP or S/MIME encrypted mail: the Content-Type of the headers already read, or a body that starts as an
+   * OpenPGP message. Thunderbird can decrypt such mail for add-ons, so it is recognized before anything is sent.
+   */
+  async encrypted(): Promise<boolean> {
+    let type = "";
+    try {
+      type = ((await this.headers())["content-type"]?.[0] ?? "").toLowerCase();
+    } catch {
+      type = "";
+    }
+    if (/^\s*multipart\/encrypted\b/.test(type)) {
+      return true;
+    }
+    if (/^\s*application\/(x-)?pkcs7-mime\b/.test(type)) {
+      // Signed-only S/MIME says so; without an smime-type the content is taken to be enveloped.
+      const kind = /smime-type\s*=\s*"?([a-z-]+)/.exec(type)?.[1];
+      return kind === undefined || kind === "enveloped-data" || kind === "authenveloped-data";
+    }
+    let body = "";
+    try {
+      body = await this.bodyText();
+    } catch {
+      body = "";
+    }
+    return body.trimStart().startsWith("-----BEGIN PGP MESSAGE-----");
+  }
+
+  /**
+   * The summary of the receiving server when its own header says DMARC failed for the From domain of a direct
+   * message: the white list then does not trust the sender. Null otherwise, also when the headers cannot be read or
+   * the account's server is not known yet. A wrapped forward is never checked: its headers describe the forwarder.
+   */
+  async failedVerification(state: AppState, effective: EffectiveSender, usualId = state.authServ.usual(this.message.accountId)): Promise<string | null> {
+    if (effective.source !== "from" || effective.sender === null) {
+      return null;
+    }
+    let headers: Record<string, string[]>;
+    try {
+      headers = await this.headers();
+    } catch {
+      return null;
+    }
+    return explicitFailure(headers["authentication-results"], effective.sender, usualId);
+  }
+
+  /**
+   * The addresses in mailbox header values, normalized, without names or comments, as the sender's is. A value
+   * that cannot be parsed gives only an address it holds, or nothing.
    */
   private async addressesOf(values: readonly string[]): Promise<string[]> {
     const addresses: string[] = [];
@@ -75,19 +163,27 @@ export class MessageReader {
       if (value.trim() === "") {
         continue;
       }
+      let parsed: string[];
       try {
-        for (const parsed of await this.mail.parseAddresses(value)) {
-          addresses.push(normalizeAddress(parsed) ?? parsed.trim());
-        }
+        parsed = await this.mail.parseAddresses(value);
       } catch {
-        // A recipient that cannot be read is not sent.
+        parsed = [value];
+      }
+      for (const item of parsed) {
+        const address = parseSender(item)?.address ?? addressLike(item);
+        if (address !== null) {
+          addresses.push(address);
+        }
       }
     }
-    return addresses.filter((address) => address !== "");
+    return addresses;
   }
 
-  /** The text sent to the AI. A missing body or header never stops scoring. */
-  async payload(effective: EffectiveSender): Promise<string> {
+  /** The text sent to the AI. A missing body or header never stops scoring. Encrypted mail is withheld. */
+  async payload(effective: EffectiveSender): Promise<Payload> {
+    if (await this.encrypted()) {
+      return { text: "", withheld: "encrypted" };
+    }
     let replyTo: string[] = [];
     try {
       const value = (await this.headers())["reply-to"]?.[0];
@@ -101,14 +197,15 @@ export class MessageReader {
     } catch {
       body = "";
     }
-    return buildPayload({
-      from: effective.sender?.address ?? effective.forwarder ?? this.message.author,
+    const text = buildPayload({
+      from: effective.sender?.address ?? effective.forwarder ?? addressLike(this.message.author) ?? NO_READABLE_ADDRESS,
       replyTo: replyTo.length === 0 ? null : replyTo.join(", "),
       to: await this.addressesOf(this.message.recipients),
       subject: this.message.subject,
       date: this.message.date,
       body,
     });
+    return { text, withheld: null };
   }
 }
 
@@ -121,24 +218,52 @@ export interface DecisionDeps {
   junkFolder(accountId: string): Promise<FolderRef | null>;
 }
 
+/** What scoring gave. `withheld`: the payload was never sent, see Payload. */
+export interface ScoreResult extends ChainResult {
+  withheld: Payload["withheld"];
+}
+
 /**
  * Runs the chain with the current prompt and stores changed access point state.
- * The chain ends early when stop() turns true before an access point is asked.
+ * The chain ends early when stop() turns true before an access point is asked. `beforeSend` is asked right before
+ * every request that carries the payload, and a service it lets send counts as one the mail was sent to.
+ * A withheld payload is never sent.
  */
 export async function scorePayload(
   deps: Pick<DecisionDeps, "state" | "ai" | "now">,
-  payload: string,
-  stop?: () => boolean,
-): Promise<ChainResult> {
+  payload: Payload,
+  stop?: (point: AccessPoint) => boolean,
+  beforeSend?: (point: AccessPoint) => Promise<boolean>,
+): Promise<ScoreResult> {
   const { state, ai, now } = deps;
-  const result = await runChain(state.accessPoints, (point) => ai.score(point, state.settings.prompt, payload), now, {
+  if (payload.withheld !== null) {
+    return { verdict: null, available: state.accessPoints.some((point) => point.enabled), attempts: [], stateChanged: false, cancelled: false, sentTo: [], withheld: payload.withheld };
+  }
+  const sent: string[] = [];
+  const asked = (point: AccessPoint): (() => Promise<boolean>) | undefined =>
+    beforeSend === undefined
+      ? undefined
+      : async () => {
+          const go = await beforeSend(point);
+          if (go && !sent.includes(point.name)) {
+            sent.push(point.name);
+          }
+          return go;
+        };
+  const result = await runChain(state.accessPoints, (point) => ai.score(point, state.settings.prompt, payload.text, asked(point)), now, {
     probe: (point) => ai.score(point, state.settings.prompt, SAMPLE_PAYLOAD),
     stop,
   });
+  for (const name of result.sentTo) {
+    if (!sent.includes(name)) {
+      sent.push(name);
+    }
+  }
+  result.sentTo = sent;
   if (result.stateChanged) {
     await state.saveAccessPoints();
   }
-  return result;
+  return { ...result, withheld: null };
 }
 
 function matchReason(entry: Entry): string {
@@ -152,6 +277,9 @@ function matchDetail(entry: Entry): string {
   return `${entry.value} [${entry.scope}]`;
 }
 
+/** The sender carries messages of other people: its host or its registrable domain is a relay service. */
+const RELAYS: ReadonlySet<string> = new Set(RELAY_SERVICES);
+
 /**
  * Decides one message and carries the decision out: writes the black list entry
  * first, then moves. In observation mode nothing is moved and no entry is written.
@@ -159,14 +287,20 @@ function matchDetail(entry: Entry): string {
  *
  * Reading the body and asking the AI take time, during which the user can trust the
  * sender, switch observation mode on or pause protection. So the lists and settings
- * are read when they are used, never kept from the start.
+ * are read when they are used, never kept from the start. Right before each service gets the mail, and right before
+ * the message is moved or a list entry written, the decision must still be wanted: protection on, the account still
+ * protected, the sender on neither list, the service still switched on. When that changed, nothing more is sent,
+ * moved or listed, and the decision is deferred (see isDeferred).
  */
 export async function decideMessage(deps: DecisionDeps, message: MessageInfo): Promise<LogEntry> {
   const { state, mail, now } = deps;
   const reader = new MessageReader(mail, message);
+  // The server the account's mail usually comes from, as known before this message.
+  const usualId = state.authServ.usual(message.accountId);
   const effective = await reader.effectiveSender(state);
-  /** A decision that finishes after protection was paused is only observed, too. */
-  const observing = (): boolean => state.settings.observation || !state.settings.protection;
+  const observing = (): boolean => state.settings.observation;
+  /** Protection is on and the account still protected. */
+  const active = (): boolean => state.settings.protection && accountProtected(state.settings, message.accountId);
   const listed = (): Entry | null =>
     effective.sender === null ? null : matchSender(state.entries, effective.sender, message.accountId);
 
@@ -187,6 +321,30 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
     test: false,
     messageId: message.headerMessageId,
   };
+  const defer = (): LogEntry => {
+    deferredEntries.add(entry);
+    return entry;
+  };
+
+  if (effective.source === "unreadable") {
+    // Thunderbird failed to parse the sender: without a list lookup nothing is decided, and nothing is sent.
+    return defer();
+  }
+
+  /** The headers, or null when they cannot be read. Every message read so teaches which server writes them. */
+  let sampled = false;
+  const readHeaders = async (): Promise<Record<string, string[]> | null> => {
+    try {
+      const headers = await reader.headers();
+      if (!sampled) {
+        sampled = true;
+        await state.authServ.record(message.accountId, firstAuthservId(headers["authentication-results"]));
+      }
+      return headers;
+    } catch {
+      return null;
+    }
+  };
 
   const finish = async (outcome: Outcome, action: Action, reason: string, detail: string): Promise<LogEntry> => {
     entry.outcome = outcome;
@@ -194,6 +352,9 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
     entry.detail = detail;
     entry.action = action;
     entry.observed = observing();
+    if (!active()) {
+      return defer();
+    }
     if (action === "none" || entry.observed) {
       return entry;
     }
@@ -209,6 +370,9 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
     if (sameFolder(message.folder, target)) {
       entry.action = "none";
       return entry;
+    }
+    if (!active()) {
+      return defer();
     }
     try {
       // Mail moved to Junk is marked read, when the user wants that.
@@ -234,18 +398,26 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
       ? finish("trusted", "none", matchReason(match), matchDetail(match))
       : finish("blocked", "junk", matchReason(match), matchDetail(match));
 
-  // For a wrapped forward whose original sender is unknown, the forwarding
-  // mailbox's own list status is never used: the sender is simply unknown.
-  const match = listed();
-  if (match !== null) {
-    return byList(match);
-  }
-
   const noVerdict = (reason: string, detail: string): Promise<LogEntry> => {
     const setting = state.settings.noVerdictAction;
     const action: Action = setting === "junk" ? "junk" : setting === "screening" ? "screening" : "none";
     return finish("no-verdict", action, reason, detail);
   };
+
+  // For a wrapped forward whose original sender is unknown, the forwarding
+  // mailbox's own list status is never used: the sender is simply unknown.
+  const match = listed();
+  if (match !== null) {
+    if (match.list === "white" && effective.source === "from") {
+      // The white list trusts a From that the account's server explicitly failed no more: it is not sent anywhere.
+      await readHeaders();
+      const failure = await reader.failedVerification(state, effective, usualId);
+      if (failure !== null) {
+        return noVerdict(REASONS.senderFailed, failure);
+      }
+    }
+    return byList(match);
+  }
 
   if (!state.accessPoints.some((point) => point.enabled)) {
     return noVerdict(REASONS.noAi, "");
@@ -255,10 +427,23 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
   if (!state.accessPoints.some((point) => isAvailable(point, now()))) {
     return noVerdict(REASONS.aiFailed, "");
   }
+  const headers = await readHeaders();
+  if (await reader.encrypted()) {
+    return finish("no-verdict", "none", REASONS.encrypted, "");
+  }
+  if (state.ceiling.pausedUntil(now()) !== null) {
+    return noVerdict(REASONS.aiLimit, "");
+  }
 
   const payload = await reader.payload(effective);
-  // Nothing more is sent once the sender is on a list.
-  const result = await scorePayload(deps, payload, () => listed() !== null);
+  /** Still to be scored by this service: nothing changed that would decide the message otherwise. */
+  const wanted = (point: AccessPoint): boolean =>
+    active() && listed() === null && state.accessPoints.some((item) => item.id === point.id && item.enabled);
+  state.ceiling.record(now());
+  const result = await scorePayload(deps, payload, (point) => !wanted(point), async (point) => wanted(point));
+  if (result.sentTo.length > 0) {
+    entry.sentTo = result.sentTo;
+  }
   if (result.verdict !== null) {
     entry.score = result.verdict.score;
     entry.accessPoint = result.verdict.accessPoint;
@@ -270,6 +455,9 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
   if (later !== null) {
     return byList(later);
   }
+  if (result.cancelled || !active()) {
+    return defer();
+  }
   if (result.verdict === null) {
     return noVerdict(REASONS.aiFailed, result.attempts.map((attempt) => `${attempt.accessPoint}: ${attempt.error}`).join("; "));
   }
@@ -278,28 +466,52 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
     return finish("passed", "none", REASONS.aiBelow, "");
   }
 
-  let detail = "";
-  if (effective.sender !== null) {
-    // From is written by whoever sends the message. When the receiving server shows that it could not verify the
-    // sender, a forged message could otherwise block a real organization: it goes to Spam, but nobody is listed.
-    let headers: Record<string, string[]> | null = null;
-    try {
-      headers = await reader.headers();
-    } catch {
-      headers = null;
+  const sender = effective.sender;
+  if (sender === null) {
+    return finish("spam", "junk", REASONS.aiAbove, "");
+  }
+  if (effective.forwarder !== null) {
+    // The Authentication-Results describe the forwarding mailbox, never the original sender.
+    return finish("spam", "junk", REASONS.aiForward, "");
+  }
+  if (RELAYS.has(sender.host) || RELAYS.has(sender.domain)) {
+    return finish("spam", "junk", REASONS.aiRelay, "");
+  }
+  let target: Target = smartTarget(sender, state.publicDomains);
+  if (state.passed.has(target)) {
+    return finish("spam", "junk", REASONS.aiPassedBefore, "");
+  }
+  // From is written by whoever sends the message, and so is any header. Only the account's own server can say that
+  // the sender is real: without its word the message goes to Spam, but nobody is listed.
+  if (headers === null) {
+    return finish("spam", "junk", REASONS.aiUnread, "");
+  }
+  const check = checkSender(headers["authentication-results"], sender, true, usualId);
+  if (check.kind === "unverified") {
+    return finish("spam", "junk", REASONS.aiUnverified, check.summary);
+  }
+  if (check.kind === "unknown") {
+    return finish("spam", "junk", check.why === "no-header" ? REASONS.aiNoHeader : REASONS.aiForeign, "");
+  }
+  if (target.kind === "domain" && !isPublic(sender, state.publicDomains)) {
+    // The domain of one of the user's own addresses is never put on the black list: only the address is.
+    const own = ownDomains((await mail.identities().catch(() => [])).map((identity) => normalizeAddress(identity.email) ?? ""), state.publicDomains);
+    if (own.has(target.value)) {
+      target = { kind: "address", value: sender.address };
     }
-    const check = headers === null ? null : checkSender(headers["authentication-results"], effective.sender, effective.source === "from");
-    if (check?.kind === "unverified") {
-      return finish("spam", "junk", REASONS.aiUnverified, check.summary);
+  }
+  const scope = state.newEntryScope(message.accountId);
+  const detail = `${target.value} [${scope}]`;
+  if (!observing()) {
+    if (!active()) {
+      return defer();
     }
-    const target = smartTarget(effective.sender, state.publicDomains);
-    const scope = state.newEntryScope(message.accountId);
-    detail = `${target.value} [${scope}]`;
-    if (!observing()) {
-      // The black list entry is always written before the move.
-      state.addEntry({ list: "black", kind: target.kind, value: target.value, scope, source: "ai" }, now());
-      await state.saveEntries();
+    if (listed() !== null) {
+      return byList(listed() as Entry);
     }
+    // The black list entry is always written before the move.
+    state.addEntry({ list: "black", kind: target.kind, value: target.value, scope, source: "ai" }, now());
+    await state.saveEntries();
   }
   return finish("spam", "junk", REASONS.aiAbove, detail);
 }

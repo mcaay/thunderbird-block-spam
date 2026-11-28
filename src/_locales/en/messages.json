@@ -1205,6 +1205,48 @@
   "logUnverifiedObserved": {
     "message": "The receiving server could not verify the sender ($1), so nothing would be put on the black list"
   },
+  "reason_ai_unread": {
+    "message": "The AI score is above the cutoff, but the headers of the message could not be read, so the sender is not put on the black list"
+  },
+  "reason_ai_no_header": {
+    "message": "The AI score is above the cutoff, but the message carries no check of the sender by the server of this account, so the sender is not put on the black list"
+  },
+  "reason_ai_foreign": {
+    "message": "The AI score is above the cutoff, but the check of the sender in the message does not come from the server of this account, so the sender is not put on the black list"
+  },
+  "reason_ai_passed_before": {
+    "message": "Earlier mail of this sender passed, so only this message was moved"
+  },
+  "reason_ai_relay": {
+    "message": "The sender is a service that carries messages of other people, so only this message was moved"
+  },
+  "reason_ai_forward": {
+    "message": "The original sender of a forwarded message cannot be verified, so only this message was moved"
+  },
+  "reason_ai_limit": {
+    "message": "Scoring is paused: at most 300 messages an hour are sent for scoring"
+  },
+  "reason_sender_failed": {
+    "message": "The sender failed verification by the receiving server, so the white list does not count and the message was not sent to an AI service"
+  },
+  "reason_encrypted": {
+    "message": "Encrypted mail is never sent to an AI service"
+  },
+  "logSentTo": {
+    "message": "Sent to: $1"
+  },
+  "notifyOwnDomain": {
+    "message": "$1 is your own domain: only $2 was blocked"
+  },
+  "invalid_own_domain": {
+    "message": "This is the domain of one of your own addresses. Block single addresses instead."
+  },
+  "cause_ai_limit": {
+    "message": "AI scoring is paused"
+  },
+  "warnAiLimit": {
+    "message": "At most 300 messages an hour are sent for scoring, and that many were sent. Scoring is paused until $1; until then mail from unknown senders is handled as mail without an AI verdict."
+  },
   "logWouldAddScoped": {
     "message": "Would be added to the black list: $1 ($2)"
   },

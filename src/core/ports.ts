@@ -32,12 +32,22 @@ export interface MailPort {
   setRead(messageIds: number[], read: boolean): Promise<number[]>;
 }
 
+/** Thrown by the AI layer when `beforeSend` answers false: nothing was sent. */
+export class SendCancelled extends Error {
+  constructor() {
+    super("The request was not sent: the message is no longer to be scored.");
+    this.name = "SendCancelled";
+  }
+}
+
 export interface AiPort {
   /**
    * Scores a payload with one access point and returns a number from 0.00 to 1.00.
-   * Rejects with an AccessPointError.
+   * Rejects with an AccessPointError. `beforeSend`, when given, is asked right before every request that carries
+   * the payload, a resend after a renewed sign-in included; when it answers false, nothing is sent and the call
+   * rejects with SendCancelled.
    */
-  score(point: AccessPoint, prompt: string, payload: string): Promise<number>;
+  score(point: AccessPoint, prompt: string, payload: string, beforeSend?: () => Promise<boolean>): Promise<number>;
 }
 
 /** Persistent key-value storage, written through one serialized queue. */

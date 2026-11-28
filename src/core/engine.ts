@@ -543,6 +543,9 @@ export class Engine {
             if (match === null || match.list !== "white") {
               continue;
             }
+            if ((await new MessageReader(mail, message).failedVerification(state, effective)) !== null) {
+              continue; // the receiving server says the sender failed verification: the white list does not release it
+            }
             release.push({
               message,
               entry: {
@@ -975,7 +978,7 @@ export class Engine {
         action: "none",
         score: null,
         accessPoint: "",
-        reason: result.available ? REASONS.aiFailed : REASONS.noAi,
+        reason: result.withheld === "encrypted" ? REASONS.encrypted : result.available ? REASONS.aiFailed : REASONS.noAi,
         detail: result.attempts.map((attempt) => `${attempt.accessPoint}: ${attempt.error}`).join("; "),
         observed: false,
         test: true,

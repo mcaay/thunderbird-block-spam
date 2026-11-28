@@ -35,7 +35,7 @@ describe("chain", () => {
     const list = points();
     const { calls, score } = scorer({ a: 0.91, b: 0.1 });
     const result = await runChain(list, score, () => NOW);
-    expect(result).toEqual({ verdict: { score: 0.91, accessPoint: "A" }, available: true, attempts: [], stateChanged: false });
+    expect(result).toEqual({ verdict: { score: 0.91, accessPoint: "A" }, available: true, attempts: [], stateChanged: false, cancelled: false, sentTo: ["A"] });
     expect(calls).toEqual(["a"]);
   });
 
@@ -162,7 +162,7 @@ describe("chain", () => {
 
   it("has no verdict and is not available when none is enabled", async () => {
     const none = await runChain([], scorer({}).score, () => NOW);
-    expect(none).toEqual({ verdict: null, available: false, attempts: [], stateChanged: false });
+    expect(none).toEqual({ verdict: null, available: false, attempts: [], stateChanged: false, cancelled: false, sentTo: [] });
     const disabled = await runChain([accessPoint({ enabled: false })], scorer({}).score, () => NOW);
     expect(disabled.available).toBe(false);
   });

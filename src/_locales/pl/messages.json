@@ -1205,6 +1205,48 @@
   "logUnverifiedObserved": {
     "message": "Serwer odbiorczy nie potwierdził nadawcy ($1), więc nic nie trafiłoby na czarną listę"
   },
+  "reason_ai_unread": {
+    "message": "Ocena AI przekracza próg, ale nie udało się odczytać nagłówków wiadomości, więc nadawca nie trafia na czarną listę"
+  },
+  "reason_ai_no_header": {
+    "message": "Ocena AI przekracza próg, ale wiadomość nie zawiera sprawdzenia nadawcy przez serwer tego konta, więc nadawca nie trafia na czarną listę"
+  },
+  "reason_ai_foreign": {
+    "message": "Ocena AI przekracza próg, ale sprawdzenie nadawcy w wiadomości nie pochodzi od serwera tego konta, więc nadawca nie trafia na czarną listę"
+  },
+  "reason_ai_passed_before": {
+    "message": "Wcześniejsza poczta od tego nadawcy przeszła, więc przeniesiono tylko tę wiadomość"
+  },
+  "reason_ai_relay": {
+    "message": "Nadawca to usługa, która przekazuje wiadomości innych osób, więc przeniesiono tylko tę wiadomość"
+  },
+  "reason_ai_forward": {
+    "message": "Nie da się potwierdzić pierwotnego nadawcy przekazanej wiadomości, więc przeniesiono tylko tę wiadomość"
+  },
+  "reason_ai_limit": {
+    "message": "Ocenianie wstrzymane: do oceny trafia najwyżej 300 wiadomości na godzinę"
+  },
+  "reason_sender_failed": {
+    "message": "Serwer odbiorczy nie potwierdził nadawcy, więc biała lista się nie liczy, a wiadomość nie trafiła do usługi AI"
+  },
+  "reason_encrypted": {
+    "message": "Zaszyfrowana poczta nigdy nie trafia do usługi AI"
+  },
+  "logSentTo": {
+    "message": "Wysłano do: $1"
+  },
+  "notifyOwnDomain": {
+    "message": "$1 to Twoja własna domena: zablokowano tylko $2"
+  },
+  "invalid_own_domain": {
+    "message": "To domena jednego z Twoich adresów. Zablokuj pojedyncze adresy."
+  },
+  "cause_ai_limit": {
+    "message": "ocenianie AI jest wstrzymane"
+  },
+  "warnAiLimit": {
+    "message": "Do oceny trafia najwyżej 300 wiadomości na godzinę i tyle już wysłano. Ocenianie jest wstrzymane do $1; do tego czasu poczta od nieznanych nadawców jest traktowana jak poczta bez oceny AI."
+  },
   "logWouldAddScoped": {
     "message": "Do czarnej listy trafiłby wpis: $1 ($2)"
   },

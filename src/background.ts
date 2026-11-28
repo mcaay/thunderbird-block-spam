@@ -18,6 +18,7 @@ import {
 import type { PendingSignIn } from "./ai/chatgptAuth";
 import { isLoopbackHost, validateEndpoint } from "./ai/http";
 import { checkDefinition, checkImportedDefinition, KEY_REQUIRED_TYPES, newAccessPoint, normalizeDefinition, requiredOrigins } from "./ai/presets";
+import { ownDomains } from "./core/address";
 import { COMMANDS, isCommandName, undoneEntries } from "./core/commands";
 import type { CommandName } from "./core/commands";
 import { errorText } from "./core/decision";
@@ -382,6 +383,7 @@ async function updateAttention(mode: AttentionMode): Promise<void> {
         scanNeeded: state.sentScanAt === null,
         hostGranted: (point) => !refused.has(point.id),
         now: Date.now(),
+        scoringPausedUntil: state.ceiling.pausedUntil(Date.now()),
       })
     : [];
   const shown = protectionState({
@@ -1394,6 +1396,7 @@ const handlers: Handlers = {
     const entry = manualEntry(
       args,
       accounts.map((account) => account.id),
+      ownDomains((await mail.identities()).map((identity) => identity.email), state.publicDomains),
     );
     const key = keyOf(entry);
     const previous = state.entries.get(key);

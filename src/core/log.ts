@@ -1,7 +1,7 @@
 // The decision log: stored in chunks and capped at 5000 entries. Message bodies are never stored.
 
 import type { LogMeta } from "./keys";
-import { asBoolean, asNumber, asOneOf, asRecord, asString, ValidationError } from "./settings";
+import { asArray, asBoolean, asNumber, asOneOf, asRecord, asString, ValidationError } from "./settings";
 import type { Action, LogEntry, Outcome } from "./types";
 
 /** Each logged decision rewrites the newest chunk, so chunks are kept small. */
@@ -87,6 +87,7 @@ export function validateLogEntry(value: unknown, path: string): LogEntry {
     // Entries logged before the field existed have none. They load with an empty value.
     messageId: record.messageId === undefined ? "" : asString(record.messageId, `${path}.messageId`),
     ...(record.markedRead === undefined ? {} : { markedRead: asBoolean(record.markedRead, `${path}.markedRead`) }),
+    ...(record.sentTo === undefined ? {} : { sentTo: asArray(record.sentTo, `${path}.sentTo`, asString) }),
   };
 }
 
