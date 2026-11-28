@@ -135,7 +135,10 @@ export function restoredSignIn(value: unknown, now: number): (PendingSignIn & { 
   ) {
     return null;
   }
-  return { state, nonce, verifier, redirectUri, clientId, expectedSubject, accessPointId, startedAt, tabId, hostId, url };
+  // An attempt stored by an earlier version kept the hints that name the account: they are not handed out again.
+  params.delete("id_token_hint");
+  params.delete("login_hint");
+  return { state, nonce, verifier, redirectUri, clientId, expectedSubject, accessPointId, startedAt, tabId, hostId, url: address.toString() };
 }
 
 export interface ReturningAccount {
@@ -183,7 +186,7 @@ export async function beginSignIn(options: {
   returning: ReturningAccount | null;
   accessPointId: string | null;
   now: number;
-}): Promise<{ url: string; pending: PendingSignIn }> {
+}): Promise<{ url: string; shareUrl: string; pending: PendingSignIn }> {
   const pending: PendingSignIn = {
     state: randomToken(),
     nonce: randomToken(),
@@ -197,16 +200,17 @@ export async function beginSignIn(options: {
     hostId: options.hostId,
   };
   const params = new URLSearchParams();
+  const hints = new URLSearchParams();
   if (options.returning === null) {
     params.set("client_id", REGISTRATION_CLIENT_ID);
     params.set("agent_name_hint", AGENT_NAME);
   } else {
     params.set("client_id", options.returning.clientId);
     if (options.returning.idToken !== "") {
-      params.set("id_token_hint", options.returning.idToken);
+      hints.set("id_token_hint", options.returning.idToken);
     }
     if (options.returning.email !== "") {
-      params.set("login_hint", options.returning.email);
+      hints.set("login_hint", options.returning.email);
     }
   }
   params.set("ext_agent_host_id", options.hostId);
@@ -218,7 +222,11 @@ export async function beginSignIn(options: {
   params.set("nonce", pending.nonce);
   params.set("code_challenge_method", "S256");
   params.set("code_challenge", await pkceChallenge(pending.verifier));
-  return { url: `${AUTHORIZE_URL}?${params.toString()}`, pending };
+  // The hints only spare a returning account typing on the page of OpenAI. They name the account and carry its signed
+  // ID token, so only the tab of the add-on gets them; the address that is copied or opened in another browser, and the
+  // one that is stored and shown, has neither. The client id, state, nonce, PKCE and the account check stay the same.
+  const shareUrl = `${AUTHORIZE_URL}?${params.toString()}`;
+  return { url: hints.size === 0 ? shareUrl : `${shareUrl}&${hints.toString()}`, shareUrl, pending };
 }
 
 /** True when a URL is the loopback callback of this attempt, whatever its query. */

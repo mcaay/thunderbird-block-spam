@@ -561,6 +561,9 @@ export function aiSection(shell: Shell): Section {
       signIn === undefined || signIn.error === "" ? null : h("p", { class: "field-error", text: t("signInFailed", signIn.error), attrs: { role: "alert" } }),
     );
     if (signIn === undefined || signIn.url === null) {
+      // The attempt ended: the address pasted for it, which holds its code, goes with it.
+      pasted.value = "";
+      pastedFor = null;
       // The panel leaves with the sign-in. When the keyboard was in it, it goes on in the row of that service, or with the menu for adding one.
       const held = signInPanel.contains(document.activeElement);
       const row = signInPanel.closest<HTMLElement>("li");

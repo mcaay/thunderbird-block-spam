@@ -2021,7 +2021,7 @@ const handlers: Handlers = {
       await clearSignIn(true, false);
     }
     const auth = point?.auth ?? null;
-    const { url, pending } = await beginSignIn({
+    const { url, shareUrl, pending } = await beginSignIn({
       // Each service has its own host id, made at its first sign-in. One registered before kept the profile's.
       hostId: auth === null ? newHostId() : auth.hostId !== undefined && auth.hostId !== "" ? auth.hostId : state.hostId,
       returning: auth === null ? null : { clientId: auth.clientId, subject: auth.subject, email: auth.email, idToken: auth.idToken },
@@ -2040,7 +2040,8 @@ const handlers: Handlers = {
         console.warn("Block Spam: the sign-in tab could not be opened", error);
       }
     }
-    signIn = { ...pending, url, afterScan: afterScan === true ? true : afterScan === false ? false : null };
+    // Stored and shown for "Copy" and "Open in my browser": the address without the hints that name the account.
+    signIn = { ...pending, url: shareUrl, afterScan: afterScan === true ? true : afterScan === false ? false : null };
     if (afterScan === true && accessPointId === null && scanStillNeeded(state) && scan?.progress.running !== true) {
       // "Scan first" was the answer: the scan starts now, and the new service follows it when the sign-in is complete.
       beginScan(need().engine, null, null);
@@ -2049,7 +2050,7 @@ const handlers: Handlers = {
     await store.set({ [KEY_PENDING_SIGN_IN]: signIn });
     ensureRedirectListener();
     watchSignIn(signIn);
-    return { url };
+    return { url: shareUrl };
   },
 
   async finishSignIn(args) {

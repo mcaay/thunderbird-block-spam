@@ -93,7 +93,7 @@ describe("beginSignIn", () => {
   });
 
   it("reuses the issued client id for a returning account and sends hints", async () => {
-    const { url, pending } = await beginSignIn({
+    const { url, shareUrl, pending } = await beginSignIn({
       hostId: HOST_ID,
       returning: { clientId: "oaiapp_abc", subject: "user-123", email: "user@example.com", idToken: "old.id.token" },
       accessPointId: "ap1",
@@ -106,6 +106,17 @@ describe("beginSignIn", () => {
     expect(params.get("login_hint")).toBe("user@example.com");
     expect(params.get("ext_agent_host_id")).toBe(HOST_ID);
     expect(pending).toMatchObject({ clientId: "oaiapp_abc", expectedSubject: "user-123", accessPointId: "ap1" });
+    // The address that is copied or opened in another browser names no account and carries no ID token, and keeps
+    // everything else of the attempt.
+    const shared = new URL(shareUrl).searchParams;
+    expect(shared.has("id_token_hint")).toBe(false);
+    expect(shared.has("login_hint")).toBe(false);
+    for (const name of ["client_id", "state", "nonce", "code_challenge", "code_challenge_method", "redirect_uri", "ext_agent_host_id", "scope", "resource"]) {
+      expect(shared.get(name), name).toBe(params.get(name));
+    }
+    // An attempt stored with the hints by an earlier version is handed out without them.
+    const restored = restoredSignIn({ ...pending, url }, NOW);
+    expect(restored?.url).toBe(shareUrl);
   });
 
   it("omits the ID token hint after signing out", async () => {

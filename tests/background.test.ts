@@ -1816,6 +1816,23 @@ describe("ChatGPT sign-in", () => {
     expect(await signIn()).toMatchObject({ url: null, accessPointId: null });
   });
 
+  it("opens its own tab with the hints of a returning account, and hands out and stores the address without them", async () => {
+    const auth = { clientId: "oaiapp_1", subject: "user-1", email: "user@example.com", idToken: "id.token.1", accessToken: "a", refreshToken: "r", expiresAt: Date.now() + 3_600_000, earliestRefreshAt: 0, scopes: [], hostId: "urn:uuid:plan" };
+    const plan = accessPoint({ id: "plan", type: "chatgpt", endpoint: "https://api.openai.com/v1/responses", model: "gpt-6-luna", apiKey: "", auth });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [plan] });
+    const openai = await fakeOpenAi();
+    const background = await loadBackground(fake, openai.http.fetch);
+    const started = await background.send("startSignIn", { accessPointId: "plan", openTab: true });
+    const shown = started.ok ? (started.result as { url: string }).url : "";
+    const status = await background.send("getStatus", {});
+    for (const url of [shown, status.ok ? (status.result.signIn.url ?? "") : "", (fake.storage.pendingSignIn as { url: string }).url]) {
+      expect(url).toContain("client_id=oaiapp_1");
+      expect(url).not.toContain("id.token.1");
+      expect(url).not.toContain("user%40example.com");
+    }
+    expect(new URL(fake.openedTabs.at(-1) ?? "").searchParams.get("login_hint")).toBe("user@example.com");
+  });
+
   it("ends both sessions when Sign out comes while a token refresh is running", async () => {
     const signedIn = accessPoint({
       id: "plan",
