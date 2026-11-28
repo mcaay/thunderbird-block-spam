@@ -127,6 +127,8 @@ export function aiSection(shell: Shell): Section {
   /** Results of Test, kept across redraws. */
   const tests = new Map<string, TestState>();
   let editor: Editor | null = null;
+  // The page closes with an editor open: what the editor obtained for "Load models" goes back too.
+  window.addEventListener("pagehide", () => editor?.release());
   let editorSerial = 0;
   /**
    * The editor that was closed with changes last (Cancel, Escape, another editor): its changes are discarded, and where
