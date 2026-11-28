@@ -38,11 +38,10 @@ function isoDateField(id: string, pickLabel: string, onEdit: () => void): DateFi
     oninput: onEdit,
   });
   const picker = h("input", { type: "date", class: "date-picker", tabIndex: -1, attrs: { "aria-hidden": "true" } });
+  // A day picked in the calendar lands in the field, and "Clear" there empties it.
   picker.addEventListener("change", () => {
-    if (picker.value !== "") {
-      input.value = picker.value;
-      onEdit();
-    }
+    input.value = picker.value;
+    onEdit();
     input.focus();
   });
   const open = iconButton("calendar", pickLabel, () => {
