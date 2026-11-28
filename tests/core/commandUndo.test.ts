@@ -2,9 +2,10 @@
 
 import { describe, expect, it } from "vitest";
 import { undoneEntries } from "../../src/core/commands";
+import { KEY_ENTRIES } from "../../src/core/keys";
 import { entryKey } from "../../src/core/lists";
 import { processedId } from "../../src/core/processed";
-import type { Entry } from "../../src/core/types";
+import type { Entry, LogEntry } from "../../src/core/types";
 import { harness, INBOX1, JUNK1, SCREEN1 } from "../helpers/harness";
 
 const entries = (h: { state: { entries: Map<string, Entry> } }): Entry[] => [...h.state.entries.values()].map((entry) => ({ ...entry }));
@@ -260,6 +261,86 @@ describe("undo that checks what is there now", () => {
     const undone = await h.engine.undoCommand(outcome.undo);
     expect(undone.kept).toEqual(["cold@outreach.example"]);
     expect(h.state.entries.get(entryKey("address", "cold@outreach.example", "all"))).toMatchObject({ list: "white", source: "sent" });
+  });
+
+  it("knows what the command wrote from the moment of the change, also when the entry changes while it is stored", async () => {
+    const h = await harness();
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example" });
+    const key = entryKey("address", "cold@outreach.example", "all");
+    // While the block is being written, the sender is trusted by hand elsewhere: the newer decision.
+    const set = h.store.set.bind(h.store);
+    h.store.set = async (items) => {
+      if (KEY_ENTRIES in items && h.state.entries.get(key)?.list === "black") {
+        h.state.addEntry({ list: "white", kind: "address", value: "cold@outreach.example", scope: "all", source: "manual" }, 9);
+      }
+      await set(items);
+    };
+    const outcome = await h.engine.runCommand("block-address", [msg]);
+    h.store.set = set;
+    expect(outcome.undo.written).toEqual([{ list: "black", kind: "address", value: "cold@outreach.example", scope: "all", source: "manual", addedAt: h.clock.now }]);
+    const undone = await h.engine.undoCommand(outcome.undo);
+    expect(undone.kept).toEqual(["cold@outreach.example"]);
+    expect(undone.entries).toEqual([]);
+    expect(h.state.entries.get(key)).toMatchObject({ list: "white", addedAt: 9 });
+  });
+
+  it("knows what a log action wrote from the moment of the change, also when the entry changes while it is stored", async () => {
+    const h = await harness();
+    h.state.addEntry({ list: "black", kind: "address", value: "cold@outreach.example", scope: "all", source: "manual" }, 2);
+    const msg = h.mail.put(JUNK1, { author: "cold@outreach.example" });
+    const key = entryKey("address", "cold@outreach.example", "all");
+    // While the trust is being written, the sender is blocked by hand again elsewhere: the newer decision.
+    const set = h.store.set.bind(h.store);
+    h.store.set = async (items) => {
+      if (KEY_ENTRIES in items && h.state.entries.get(key)?.list === "white") {
+        h.state.addEntry({ list: "black", kind: "address", value: "cold@outreach.example", scope: "all", source: "manual" }, 9);
+      }
+      await set(items);
+    };
+    const logged: LogEntry = {
+      time: 1,
+      accountId: "account1",
+      account: "Work",
+      sender: "cold@outreach.example",
+      via: "",
+      subject: "",
+      outcome: "blocked",
+      action: "junk",
+      score: null,
+      accessPoint: "",
+      reason: "black-address",
+      detail: "cold@outreach.example [all]",
+      observed: false,
+      test: false,
+      messageId: msg.headerMessageId,
+    };
+    const outcome = await h.engine.runLogAction(logged, "trust");
+    h.store.set = set;
+    expect(outcome.undo.written).toMatchObject([{ list: "white", value: "cold@outreach.example" }]);
+    expect((await h.engine.undoLogAction(outcome.undo)).kept).toEqual(["cold@outreach.example"]);
+    expect(h.state.entries.get(key)).toMatchObject({ list: "black", addedAt: 9 });
+  });
+
+  it("puts the lists back when Undo cannot be stored, but leaves an entry that changed again meanwhile", async () => {
+    const h = await harness();
+    const cold = h.mail.put(INBOX1, { author: "cold@outreach.example" });
+    const spam = h.mail.put(INBOX1, { author: "spam@other.example" });
+    const outcome = await h.engine.runCommand("block-address", [cold, spam]);
+    const coldKey = entryKey("address", "cold@outreach.example", "all");
+    const spamKey = entryKey("address", "spam@other.example", "all");
+    const set = h.store.set.bind(h.store);
+    h.store.set = async (items) => {
+      if (KEY_ENTRIES in items) {
+        // While the Undo is being written, the user trusts one of the senders by hand: the newer decision.
+        h.state.addEntry({ list: "white", kind: "address", value: "cold@outreach.example", scope: "all", source: "manual" }, 9);
+        throw new Error("disk full");
+      }
+      await set(items);
+    };
+    await expect(h.engine.undoCommand(outcome.undo)).rejects.toThrow("disk full");
+    h.store.set = set;
+    expect(h.state.entries.get(coldKey)).toMatchObject({ list: "white", addedAt: 9 });
+    expect(h.state.entries.get(spamKey)).toMatchObject({ list: "black", source: "manual" });
   });
 
   it("compares the source for a command stored before what it wrote was kept", async () => {

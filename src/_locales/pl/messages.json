@@ -1112,6 +1112,9 @@
   "logHint": {
     "message": "Ostatnie 5000 decyzji i ocen testowych Block Spam, bez treści wiadomości."
   },
+  "reason_undecided": {
+    "message": "Nie rozstrzygnięto: w trakcie oceny coś się zmieniło, na przykład wyłączono ochronę"
+  },
   "undoKept": {
     "message": "Zmienione w międzyczasie, więc zostawione bez zmian: $1."
   },

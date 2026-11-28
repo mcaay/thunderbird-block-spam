@@ -12,6 +12,12 @@ export const LOG_SUBJECT_LIMIT = 200;
 export const LOG_DETAIL_LIMIT = 300;
 /** A longer Message-ID is not stored: it could not be looked up when cut. */
 export const LOG_MESSAGE_ID_LIMIT = 300;
+/**
+ * The reason of an entry that only records where the mail of a message went: its decision was not made, because
+ * something changed while it was being scored (protection paused, the account or a service switched off). It
+ * decides nothing, and the message is not recorded as processed.
+ */
+export const REASON_UNDECIDED = "undecided";
 
 export { EMPTY_LOG_META, logChunkKey } from "./keys";
 export type { LogMeta } from "./keys";
@@ -96,7 +102,20 @@ export function validateLogEntry(value: unknown, path: string): LogEntry {
     ...(record.folder === undefined ? {} : { folder: asFolder(record.folder, `${path}.folder`) }),
     ...(record.markedRead === undefined ? {} : { markedRead: asBoolean(record.markedRead, `${path}.markedRead`) }),
     ...(record.sentTo === undefined ? {} : { sentTo: asArray(record.sentTo, `${path}.sentTo`, asString) }),
+    ...sentToIds(record, path),
   };
+}
+
+/** The ids of the services in sentTo: one for each of them, or none in entries logged before they were kept. */
+function sentToIds(record: Record<string, unknown>, path: string): Pick<LogEntry, "sentToIds"> {
+  if (record.sentToIds === undefined) {
+    return {};
+  }
+  const ids = asArray(record.sentToIds, `${path}.sentToIds`, asString);
+  if (!Array.isArray(record.sentTo) || record.sentTo.length !== ids.length) {
+    throw new ValidationError(`${path}.sentToIds: expected one id for each service in sentTo`);
+  }
+  return { sentToIds: ids };
 }
 
 export { logEntryKey } from "./keys";

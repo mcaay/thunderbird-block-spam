@@ -1112,6 +1112,9 @@
   "logHint": {
     "message": "The last 5,000 decisions and test scores of Block Spam, without the text of any message."
   },
+  "reason_undecided": {
+    "message": "Not decided: something changed while it was being scored, for example protection was switched off"
+  },
   "undoKept": {
     "message": "Changed since, so left as it is: $1."
   },

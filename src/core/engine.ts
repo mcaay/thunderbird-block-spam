@@ -12,6 +12,7 @@ import { accountProtected, accountProtectedSince, resolveMonitoredFolders, resol
 import { learnRecipients, syncIdentities } from "./learning";
 import { entryKey, keyOf, matchSender } from "./lists";
 import type { EntryMap } from "./lists";
+import { REASON_UNDECIDED } from "./log";
 import { applyLogAction, expectsMove } from "./logAction";
 import type { LogAction, LogChange } from "./logAction";
 import { moveMessages } from "./move";
@@ -283,6 +284,42 @@ function copyOf(message: MessageInfo, id: string): Pick<LogEntry, "copy" | "fold
   return message.folder === null ? { copy: id } : { copy: id, folder: { ...message.folder } };
 }
 
+/** A service that got the mail of a message, as it was named then. */
+interface Dispatch {
+  id: string;
+  name: string;
+}
+
+/** Where the mail of a message went, for its log entry: the names for the Log, the ids so that two services of one name stay apart. */
+function sentFields(sent: readonly Dispatch[]): Pick<LogEntry, "sentTo" | "sentToIds"> {
+  return sent.length === 0 ? {} : { sentTo: sent.map((item) => item.name), sentToIds: sent.map((item) => item.id) };
+}
+
+/**
+ * The log entry of a decision that was not made after its mail went to a service: it records where the mail went
+ * and decides nothing. The message stays open, so that the next check decides it by the state then.
+ */
+function undecided(entry: LogEntry, sent: readonly Dispatch[]): LogEntry {
+  return {
+    time: entry.time,
+    accountId: entry.accountId,
+    account: entry.account,
+    sender: entry.sender,
+    via: entry.via,
+    subject: entry.subject,
+    outcome: "no-verdict",
+    action: "none",
+    score: null,
+    accessPoint: "",
+    reason: REASON_UNDECIDED,
+    detail: "",
+    observed: false,
+    test: false,
+    messageId: entry.messageId,
+    ...sentFields(sent),
+  };
+}
+
 export class Engine {
   private sweeping = false;
   private sweepAgain = false;
@@ -344,14 +381,43 @@ export class Engine {
     };
   }
 
-  private decisionDeps(context: Context): DecisionDeps {
+  private decisionDeps(context: Context, sent: Dispatch[]): DecisionDeps {
     return {
       state: this.deps.state,
       mail: this.decisionMail,
-      ai: this.deps.ai,
+      ai: this.notingAi(sent),
       now: this.deps.now,
       accountName: context.accountName,
       junkFolder: async (accountId) => context.junk(accountId),
+    };
+  }
+
+  /**
+   * The AI layer for the mail of one message, which notes in `sent` every service the mail goes to, by id and with
+   * its name then: one whose request `beforeSend` let go, also when it failed afterwards, and one that answered. The
+   * sample a probe sends carries no `beforeSend` and is not mail.
+   */
+  private notingAi(sent: Dispatch[]): AiPort {
+    const note = (point: AccessPoint): void => {
+      if (!sent.some((item) => item.id === point.id)) {
+        sent.push({ id: point.id, name: point.name });
+      }
+    };
+    return {
+      score: async (point, prompt, payload, beforeSend) => {
+        if (beforeSend === undefined) {
+          return this.deps.ai.score(point, prompt, payload);
+        }
+        const score = await this.deps.ai.score(point, prompt, payload, async () => {
+          const go = await beforeSend();
+          if (go) {
+            note(point);
+          }
+          return go;
+        });
+        note(point);
+        return score;
+      },
     };
   }
 
@@ -389,11 +455,11 @@ export class Engine {
     await state.pruneProcessed(started);
   }
 
-  /** Learns from sent messages dated after the previous tick minus 48 hours. */
-  private async watchSentFolders(context: Context): Promise<void> {
+  /** Learns from sent messages dated after the previous tick minus 48 hours, and not before `notBefore`. */
+  private async watchSentFolders(context: Context, notBefore = 0): Promise<void> {
     const { state, mail, now } = this.deps;
     const installedAt = state.settings.installedAt;
-    const since = Math.max(installedAt, (state.lastTick ?? installedAt) - WINDOW_MS);
+    const since = Math.max(installedAt, (state.lastTick ?? installedAt) - WINDOW_MS, notBefore);
     for (const folder of resolveSentFolders(context.sentDefaults, state.settings)) {
       try {
         for await (const page of mail.messagesSince(folder, since)) {
@@ -597,7 +663,10 @@ export class Engine {
   }
 
   /**
-   * Fast path for messages.onNewMailReceived. Uses the same handler as the tick.
+   * Fast path for messages.onNewMailReceived. Uses the same handler as the tick, and like the tick it reads the Sent
+   * folders first, so that a reply to mail the user sent from a phone or webmail comes from someone on the white list
+   * once Thunderbird holds that mail in a Sent folder. They are read back 48 hours at most, so that the cost of every
+   * new message does not grow while the periodic check is off; the tick reaches further back.
    * Mail that arrived before the second in which protection was switched on is never handled.
    */
   async handleNewMail(folder: FolderRef, pages: AsyncIterable<MessageInfo[]>): Promise<void> {
@@ -611,6 +680,7 @@ export class Engine {
     if (!monitored.some((candidate) => sameFolder(candidate, folder))) {
       return;
     }
+    await this.watchSentFolders(context, this.deps.now() - WINDOW_MS);
     // The later of the two moments: protection as a whole, and this account when it was switched on again by hand.
     const protectionOnAt = Math.max(wholeSecond(state.settings.protectionOnAt ?? 0), wholeSecond(accountProtectedSince(state.settings, folder.accountId)));
     for await (const page of pages) {
@@ -653,9 +723,11 @@ export class Engine {
     if (done) {
       return;
     }
+    /** Every service the mail goes to while the message is decided. */
+    const sent: Dispatch[] = [];
     let entry: LogEntry;
     try {
-      entry = await decideMessage(this.decisionDeps(context), message);
+      entry = await decideMessage(this.decisionDeps(context, sent), message);
     } catch (error) {
       // Every failure leaves mail where it is. The message is not retried.
       entry = {
@@ -678,15 +750,43 @@ export class Engine {
     }
     this.readHeaders = null;
     if (isDeferred(entry)) {
-      // The decision was not made (something changed meanwhile): the message is neither logged nor recorded as
-      // processed, so that the next check decides it by the state then. Checked before the copy is added, since a
-      // new object is no longer the deferred one.
-      return;
+      if (!this.listedByVerdict(entry)) {
+        // The decision was not made (something changed meanwhile): the message is not recorded as processed, so that
+        // the next check decides it by the state then. Checked before the copy is added, since a new object is no
+        // longer the deferred one. Mail that went to a service before that stays on the record: an entry says where
+        // it went, and decides nothing.
+        if (sent.length > 0) {
+          await state.log({ ...undecided(entry, sent), ...copyOf(message, id) });
+        }
+        return;
+      }
+      // The verdict had put the sender on the black list before the move was called off: that is logged as the
+      // decision it is, with the message left where it is, so that the Log names the entry and Trust takes it back.
+      entry = { ...entry, action: "none" };
     }
-    // The exact copy, so that the log's actions and "Show message" act on this message and on no other.
-    entry = { ...entry, ...copyOf(message, id) };
+    // Where the mail went, as noted while it was sent, in place of the names the decision gathered. The exact copy,
+    // so that the log's actions and "Show message" act on this message and on no other.
+    const { sentTo: _names, sentToIds: _ids, ...decided } = entry;
+    entry = { ...decided, ...sentFields(sent), ...copyOf(message, id) };
     // One write: the decision is logged and the message recorded as processed together.
     await state.log(entry, { kind: "in", ids: [id], now: now() });
+  }
+
+  /**
+   * Whether a decision that was called off had already put its sender on the black list by an AI verdict: the entry
+   * its detail names ("<value> [<scope>]") is on the black list as one the AI added.
+   */
+  private listedByVerdict(entry: LogEntry): boolean {
+    if (entry.outcome !== "spam" || entry.reason !== REASONS.aiAbove) {
+      return false;
+    }
+    const at = entry.detail.lastIndexOf(" [");
+    if (at === -1 || !entry.detail.endsWith("]")) {
+      return false;
+    }
+    const value = entry.detail.slice(0, at);
+    const listed = this.deps.state.entries.get(entryKey(value.includes("@") ? "address" : "domain", value, entry.detail.slice(at + 2, -1)));
+    return listed?.list === "black" && listed.source === "ai";
   }
 
   /** Runs the screening sweep when a white list entry was added since the last one. */
@@ -913,12 +1013,14 @@ export class Engine {
       selected.push({ message, effective, location });
     }
 
+    // The plan holds what the command changed on the lists, read in the same turn as the change: a change made while
+    // the entries are stored or the messages moved is never taken for the command's own.
     const plan = applyCommand(state, command, selected, context.own, now());
+    const outcome: CommandOutcome = { plan, moved: 0, failures: [], undo: { ...plan.undo, moves: [] } };
     if (plan.entriesChanged) {
       await state.saveEntries();
     }
 
-    const outcome: CommandOutcome = { plan, moved: 0, failures: [], undo: { ...plan.undo, written: writtenAt(state.entries, plan.undo), moves: [] } };
     // Mail moved to Junk is marked read, when the user wants that.
     const read = plan.list === "black" && state.settings.markJunkRead ? true : null;
     const byAccount = new Map<string, MessageInfo[]>();
@@ -1018,17 +1120,23 @@ export class Engine {
 
   /**
    * takeBack, stored. When the entries cannot be stored, the lists in memory are put back as they were and the error
-   * is passed on: nothing was taken back, and Undo can be pressed again.
+   * is passed on: nothing was taken back, and Undo can be pressed again. A key that changed again while the entries
+   * were being stored holds the newer decision and is left as it is.
    */
   private async takeBackStored(undo: { remove: readonly string[]; restore: readonly Entry[]; written?: readonly Entry[] }): Promise<ReturnType<Engine["takeBack"]>> {
     const { state } = this.deps;
-    const before = new Map([...undo.remove, ...undo.restore.map(keyOf)].map((key) => [key, state.entries.get(key)]));
+    const keys = [...undo.remove, ...undo.restore.map(keyOf)];
+    const before = new Map(keys.map((key) => [key, state.entries.get(key)]));
     const lists = this.takeBack(undo);
+    const after = new Map(keys.map((key) => [key, state.entries.get(key)]));
     if (lists.changed) {
       try {
         await state.saveEntries();
       } catch (error) {
         for (const [key, entry] of before) {
+          if (state.entries.get(key) !== after.get(key)) {
+            continue;
+          }
           if (entry === undefined) {
             state.entries.delete(key);
           } else {
@@ -1211,7 +1319,8 @@ export class Engine {
     const { state, now } = this.deps;
     const context = await this.context();
     const plan = applyLogAction(state, entry, action, context.own, now());
-    const written = writtenAt(state.entries, plan.undo);
+    // Read in the same turn as the change, as copies: what to put back, and what the action left at those keys.
+    const lists = { remove: [...plan.undo.remove], restore: plan.undo.restore.map((item) => ({ ...item })), written: writtenAt(state.entries, plan.undo) };
     if (plan.change !== "none") {
       await state.saveEntries();
     }
@@ -1264,9 +1373,7 @@ export class Engine {
         accountId: entry.accountId,
         messageId: entry.messageId,
         ...(moved.copy === "" ? {} : { copy: moved.copy }),
-        remove: plan.undo.remove,
-        restore: plan.undo.restore,
-        written,
+        ...lists,
         move: moved.move === "moved" && moved.from !== null && target !== null ? { from: moved.from, to: target, ...readBefore } : null,
       },
     };
@@ -1302,25 +1409,41 @@ export class Engine {
     for (const message of messages) {
       const reader = new MessageReader(mail, message);
       const effective = await reader.effectiveSender(state);
-      const result = await scorePayload(this.deps, await reader.payload(effective));
-      const entry: LogEntry = {
+      // The user asked for the test, so every request may go, and each service that gets the mail is on the record.
+      const sent: Dispatch[] = [];
+      const payload = await reader.payload(effective);
+      const tested = async (fields: Pick<LogEntry, "outcome" | "reason" | "detail">): Promise<LogEntry> => ({
         time: now(),
         accountId: message.accountId,
         account: context.accountName(message.accountId),
         sender: effective.sender?.address ?? "",
         via: effective.forwarder ?? "",
         subject: message.subject,
-        outcome: "no-verdict",
         action: "none",
         score: null,
         accessPoint: "",
-        reason: result.withheld === "encrypted" ? REASONS.encrypted : result.available ? REASONS.aiFailed : REASONS.noAi,
-        detail: result.attempts.map((attempt) => `${attempt.accessPoint}: ${attempt.error}`).join("; "),
         observed: false,
         test: true,
         messageId: message.headerMessageId,
+        ...fields,
         ...copyOf(message, await processedId(message)),
-      };
+        ...sentFields(sent),
+      });
+      let result: Awaited<ReturnType<typeof scorePayload>>;
+      try {
+        result = await scorePayload({ state, ai: this.notingAi(sent), now }, payload, undefined, async () => true);
+      } catch (error) {
+        // The mail may have gone out before the failure: an entry says where, and the failure goes on as before.
+        if (sent.length > 0) {
+          await state.log(await tested({ outcome: "error", reason: "failed", detail: errorText(error) }));
+        }
+        throw error;
+      }
+      const entry = await tested({
+        outcome: "no-verdict",
+        reason: result.withheld === "encrypted" ? REASONS.encrypted : result.available ? REASONS.aiFailed : REASONS.noAi,
+        detail: result.attempts.map((attempt) => `${attempt.accessPoint}: ${attempt.error}`).join("; "),
+      });
       if (result.verdict === null) {
         summary.failed += 1;
       } else {
