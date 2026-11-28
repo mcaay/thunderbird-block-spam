@@ -1913,13 +1913,13 @@ const handlers: Handlers = {
     }
     // A replacing file brings what its scans read, for the accounts and Sent folders found here. A merge never marks
     // anything as scanned: lists from someone else say nothing about the sent mail here.
-    const scanned = report.scanned ?? state.scanned ?? [];
+    const scanned = report.scanned ?? undefined;
     let servicesOff = 0;
     let noVerdictKept = false;
     if (report.mode === "replace") {
       // An account that the file's scans did not read waits for its own scan and is not protected before. Without
       // any scan in the file, nobody is learned.
-      const covered = scanned.length > 0;
+      const covered = (scanned ?? []).length > 0;
       if (state.settings.protection && !covered) {
         // Protection is on and nobody was learned: an imported service that is switched on would get mail from
         // people the user writes to without having been asked. It arrives switched off, and the report says so.
@@ -1939,7 +1939,7 @@ const handlers: Handlers = {
     const { undo, ...summary } = report;
     const undoId = undo === null ? null : crypto.randomUUID();
     // One write: a failed one leaves the old configuration whole.
-    await state.commit({ ...staged, scanned }, Date.now(), undo === null ? {} : { [KEY_LAST_IMPORT]: { id: undoId, ...undo } });
+    await state.commit(scanned === undefined ? staged : { ...staged, scanned }, Date.now(), undo === null ? {} : { [KEY_LAST_IMPORT]: { id: undoId, ...undo } });
     if (undo === null) {
       await store.remove([KEY_LAST_IMPORT]);
     }

@@ -340,13 +340,14 @@ export class AppState {
    * then takes them as the live state: a write that fails leaves the old state whole. `extra` joins the same write.
    */
   async commit(
-    next: { settings: Settings; entries: EntryMap; accessPoints: AccessPoint[]; scanned: readonly ScannedAccount[] },
+    next: { settings: Settings; entries: EntryMap; accessPoints: AccessPoint[]; scanned?: readonly ScannedAccount[] },
     now: number,
     extra: Record<string, unknown> = {},
   ): Promise<void> {
-    const scanned = withCoverage([], next.scanned);
-    const sentScanAt = scanned.length === 0 ? null : now;
-    const scanFrom = scanned.length === 0 ? null : this.scanFrom;
+    // Without a new record of scans (a merge), the record and its dates stay as they are.
+    const scanned = next.scanned === undefined ? this.scanned : withCoverage([], next.scanned);
+    const sentScanAt = next.scanned === undefined ? this.sentScanAt : scanned === null || scanned.length === 0 ? null : now;
+    const scanFrom = next.scanned === undefined || (scanned !== null && scanned.length > 0) ? this.scanFrom : null;
     await this.put({
       ...extra,
       [KEY_SETTINGS]: next.settings,
