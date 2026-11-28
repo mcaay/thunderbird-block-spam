@@ -703,8 +703,9 @@ async function afterCompleteScan(state: AppState, read: ReturnType<typeof covera
   if (switches !== state.settings.accountSwitches) {
     state.settings = { ...state.settings, accountSwitches: switches };
     await state.saveSettings();
-    // Mail that arrived while an account waited is handled now, not only at the next check.
-    requestTick();
+    // Mail that arrived while an account waited is handled now, not only at the next check, also the newest messages
+    // of its folders that a start of Thunderbird during the scan would have looked at.
+    requestTick(true);
   }
   await coverAccounts();
 }

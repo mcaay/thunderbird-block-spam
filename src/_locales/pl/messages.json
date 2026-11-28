@@ -2058,7 +2058,7 @@
     "message": "Wysyłane są: adres nadawcy, adres Reply\u2011To, jeśli występuje, i adresy odbiorców, wszystkie bez imion i nazw, temat, data i pierwsze 20 000 znaków treści w postaci, w jakiej napisał ją nadawca, więc mogą się w niej znaleźć imiona i nazwiska, podpisy i cytowane wcześniejsze wiadomości. Załączniki, treści zdalne i pozostałe nagłówki nigdy nie są wysyłane. Nieznani nadawcy to wszyscy, do których nie piszesz, także sklepy, banki i usługi: każda ich wiadomość jest wysyłana, z wyjątkiem zaszyfrowanej. Aby poczta nadawcy zostawała na tym komputerze, zaufaj mu."
   },
   "consentNever": {
-    "message": "Podczas filtrowania poczta od nadawców z którejkolwiek listy nigdy nie jest nigdzie wysyłana. Wysyłana jest tylko wiadomość, którą samodzielnie oceniasz w ramach testu, bez względu na nadawcę."
+    "message": "Podczas filtrowania poczta od nadawców z którejkolwiek listy nigdy nie jest nigdzie wysyłana. Jedynym wyjątkiem jest wiadomość, którą samodzielnie oceniasz w ramach testu."
   },
   "plainModelHint": {
     "message": "Użyj zwykłego modelu, bez narzędzi i konektorów do poczty, plików czy internetu, bo trafia do niego treść poczty od nieznanych nadawców."

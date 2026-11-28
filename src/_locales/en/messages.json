@@ -2058,7 +2058,7 @@
     "message": "What is sent: the address of the sender, the Reply\u2011To address if there is one and the addresses of the recipients, all without names, the subject, the date and the first 20,000 characters of the text as the sender wrote it, which can hold names, signatures and quoted earlier messages. Attachments, remote content and other headers are never sent. Unknown senders are everyone you have not written to, also shops, banks and services: each of their messages is sent, except encrypted mail. To keep a sender’s mail on this computer, trust it."
   },
   "consentNever": {
-    "message": "While mail is filtered, mail from senders on either list is never sent anywhere. Only a message you score yourself as a test is sent, whoever sent it."
+    "message": "While mail is filtered, mail from senders on either list is never sent anywhere. The only exception is a message you score yourself as a test."
   },
   "plainModelHint": {
     "message": "Use a plain model, without tools or connectors to mail, files or the web, because the text of mail from unknown senders goes to it."
