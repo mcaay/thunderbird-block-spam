@@ -31,7 +31,7 @@ Non-goals:
 - Experiment APIs or native messaging. Nothing in this project ever asks for full access to Thunderbird and the computer.
 - Signing in with Claude or Google subscriptions inside the add-on (section 8.7 lists the supported alternatives).
 - Server-side filtering, synchronization between computers (export and import cover this), running a model inside the add-on.
-- Sender authentication (SPF, DKIM, DMARC), analysis of attachments or remote content.
+- Sender authentication of its own (SPF, DKIM, DMARC; the result the receiving server wrote is read, section 18), analysis of attachments or remote content.
 - Processing mail that arrived before protection was enabled, retroactive bulk moves.
 - Encrypting stored API keys, setting Thunderbird's junk flag, training its junk filter.
 - A persistent job queue, durable move records, automatic state repair.
@@ -195,7 +195,7 @@ Decided by the owner on 2026-11-25: the project never ships anything that asks f
 
 Every access point implements one operation: given the email payload and the prompt, return a number from 0.00 to 1.00 (rounded to two decimals), the probability that the email is spam, or fail. Nothing else can come out of the AI: no text, no action, no address. A message is spam when its score is greater than the cutoff (default 0.85, editable from 0.00 to 1.00).
 
-The score itself can be steered by the content of an email, for decision models and LLMs alike. The worst outcome of that is one wrong score: a spam message that stays in the Inbox, or a legitimate sender that the user restores with a trust shortcut.
+The score itself can be steered by the content of an email, for decision models and LLMs alike. A wrong score has one of two outcomes: a spam message that stays in the Inbox, or a legitimate sender whose smart target (its registrable domain, or its address at a public provider) goes on the black list, so that its later mail goes to Spam unscored until the user restores it with Trust in the log or a trust shortcut. Since 2026-11-28 a sender is listed by an AI verdict only when nothing shows that its From was forged (section 18).
 
 ### 8.2 Chain
 
@@ -476,6 +476,7 @@ Added on 2026-11-22. Not yet confirmed by the owner. After the code review the i
 | 9.1 | Decided by the owner on 2026-11-28: the language of the add-on can be chosen under Advanced, "Language": Same as Thunderbird (the default, named with the language it gives), English, Polski. The settings page, the panel, the context menu, the toolbar button and notifications follow it at once; the add-on's name and its shortcuts in Thunderbird's own windows keep Thunderbird's language. It is local state: neither exported nor imported. |
 | 7.2 | Decided by the owner on 2026-11-25: the companion add-on for bare keys is removed. Nothing in the project asks for full access to Thunderbird and the computer. The Block and trust pane says under the shortcuts why a key on its own, such as B, cannot be a shortcut. |
 | 11 | One more required permission: `menus`, for the commands in the context menu of the message list. Optional host permissions cover `https://*/*` and the two loopback addresses, each host still being granted when its service is saved. |
+| 5.2, 8.1 | Decided on 2026-11-28: an AI verdict lists a sender only when the sender is not shown to be forged. Before the black list entry is written, the newest `Authentication-Results` header (the one the receiving server added last, the first of the values Thunderbird lists) is read leniently (comments, several results, any case). The sender is verified by `dmarc=pass` for its domain (`header.from`; without it, only for the message's own From) or by `dkim=pass` whose `header.d` (or the domain of `header.i`) has the sender's registrable domain. When the header is there and verifies neither, the message still goes to Spam, nothing is put on the black list, and the log says so with the reason `ai-unverified` and what the server found. Without the header nothing changes. |
 | 4.5, 9.1 | Decided on 2026-11-28: the scan of the sent mail counts as done only when it really ran to its end: not cancelled, every folder read, and no end date (a start date alone counts). The background remembers it in storage (`meta.sentScanAt`). Contacts learned in other ways (a message sent, the Sent folders watched, a trust by hand) never stand in for it, because the scan is what keeps mail from people the user already wrote to away from an AI service. Setup step 1, the warning before the scan, every "scan first" question and the popup follow it. An installation from before this holds entries with source `scan` and counts as scanned once; an import whose file holds such entries brings the scan along, and a replacing file without them takes it away. Something that waits for a scan with an end date has the scan go on to the newest sent mail. |
 
 Open points from the last review, not fixed (details in `reviews/2026-11-21-ux-ui/coordinator/round-8/`):

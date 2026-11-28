@@ -1145,6 +1145,9 @@
   "reason_ai_above": {
     "message": "Ocena AI przekracza próg"
   },
+  "reason_ai_unverified": {
+    "message": "Ocena AI przekracza próg, ale nadawcy nie udało się potwierdzić, więc nic nie trafiło na czarną listę"
+  },
   "reason_ai_below": {
     "message": "Ocena AI nie przekracza progu"
   },
@@ -1186,6 +1189,12 @@
   },
   "logWouldAdd": {
     "message": "Do czarnej listy trafiłby wpis: $1"
+  },
+  "logUnverified": {
+    "message": "Serwer odbiorczy nie potwierdził nadawcy ($1), więc nic nie trafiło na czarną listę"
+  },
+  "logUnverifiedObserved": {
+    "message": "Serwer odbiorczy nie potwierdził nadawcy ($1), więc nic nie trafiłoby na czarną listę"
   },
   "logWouldAddScoped": {
     "message": "Do czarnej listy trafiłby wpis: $1 ($2)"

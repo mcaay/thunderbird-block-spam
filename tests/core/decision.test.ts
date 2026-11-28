@@ -55,6 +55,31 @@ describe("decision for one message", () => {
     expect(h.log()[0]).toMatchObject({ outcome: "spam", action: "junk", score: 0.93, accessPoint: "Primary", reason: "ai-above", detail: "outreach.example [all]" });
   });
 
+  it("moves spam from a sender the receiving server could not verify, but puts nobody on the black list", async () => {
+    const h = await protectedHarness();
+    h.state.accessPoints = [accessPoint()];
+    h.ai.replies["*"] = 0.97;
+    const forged = "mx.mycompany.example; spf=fail smtp.mailfrom=attacker.example; dkim=none; dmarc=fail header.from=supplier.example";
+    const msg = h.mail.put(INBOX1, { author: "invoices@supplier.example", date: arrived(h), headers: { "authentication-results": [forged] } });
+    await h.engine.tick();
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+    expect(h.state.entries.has(entryKey("domain", "supplier.example", "all"))).toBe(false);
+    expect(h.log()[0]).toMatchObject({ outcome: "spam", action: "junk", score: 0.97, reason: "ai-unverified", detail: "dkim=none, dmarc=fail header.from=supplier.example" });
+  });
+
+  it("blacklists a sender the receiving server verified, and one of a message without the header, as before", async () => {
+    const h = await protectedHarness();
+    h.state.accessPoints = [accessPoint()];
+    h.ai.replies["*"] = 0.97;
+    const verified = "mx.mycompany.example; dkim=pass header.d=outreach.example; dmarc=pass header.from=outreach.example";
+    h.mail.put(INBOX1, { author: "mike@outreach.example", date: arrived(h), headers: { "authentication-results": [verified] } });
+    h.mail.put(INBOX1, { author: "anna@leadgen.example", date: arrived(h) });
+    await h.engine.tick();
+    expect(h.state.entries.get(entryKey("domain", "outreach.example", "all"))).toMatchObject({ list: "black", source: "ai" });
+    expect(h.state.entries.get(entryKey("domain", "leadgen.example", "all"))).toMatchObject({ list: "black", source: "ai" });
+    expect(h.log().map((entry) => entry.reason)).toEqual(["ai-above", "ai-above"]);
+  });
+
   it("writes the black list entry before the move", async () => {
     const h = await protectedHarness();
     h.state.accessPoints = [accessPoint()];

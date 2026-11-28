@@ -206,8 +206,13 @@ export function logSection(): Section {
 
   function decisionLines(entry: LogEntry): string[] {
     // A score names the service that gave it, in the sentence that says why: no column depends on the length of that name.
-    const scored = entry.accessPoint !== "" && (entry.reason === "ai-above" || entry.reason === "ai-below");
-    const reason = scored ? t(entry.reason === "ai-above" ? "logScoredAbove" : "logScoredNotAbove", entry.accessPoint) : tCode("reason", entry.reason);
+    const above = entry.reason === "ai-above" || entry.reason === "ai-unverified";
+    const scored = entry.accessPoint !== "" && (above || entry.reason === "ai-below");
+    const reason = scored ? t(above ? "logScoredAbove" : "logScoredNotAbove", entry.accessPoint) : tCode("reason", entry.reason);
+    if (entry.reason === "ai-unverified") {
+      // The receiving server could not verify the sender: the detail is what it found, and nobody was listed.
+      return [scored ? reason : tCode("reason", "ai-above"), t(entry.observed ? "logUnverifiedObserved" : "logUnverified", entry.detail)];
+    }
     const listed = parseEntryDetail(entry.detail);
     if (listed === null) {
       return entry.detail === "" ? [reason] : [reason, ...attemptsLines(entry.detail)];

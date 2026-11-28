@@ -1,6 +1,7 @@
 // The decision for one incoming message (design section 5.2).
 
 import { smartTarget } from "./address";
+import { checkSender } from "./authResults";
 import { isAvailable, runChain } from "./chain";
 import type { ChainResult } from "./chain";
 import { resolveEffectiveSender } from "./forward";
@@ -21,6 +22,8 @@ export const REASONS = {
   blackAddress: "black-address",
   blackDomain: "black-domain",
   aiAbove: "ai-above",
+  /** Scored as spam, but the receiving server could not verify the sender: nothing is put on the black list. */
+  aiUnverified: "ai-unverified",
   aiBelow: "ai-below",
   noAi: "no-ai",
   aiFailed: "ai-failed",
@@ -255,6 +258,18 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
 
   let detail = "";
   if (effective.sender !== null) {
+    // From is written by whoever sends the message. When the receiving server shows that it could not verify the
+    // sender, a forged message could otherwise block a real organization: it goes to Spam, but nobody is listed.
+    let headers: Record<string, string[]> | null = null;
+    try {
+      headers = await reader.headers();
+    } catch {
+      headers = null;
+    }
+    const check = headers === null ? null : checkSender(headers["authentication-results"], effective.sender, effective.source === "from");
+    if (check?.kind === "unverified") {
+      return finish("spam", "junk", REASONS.aiUnverified, check.summary);
+    }
     const target = smartTarget(effective.sender, state.publicDomains);
     const scope = state.newEntryScope(message.accountId);
     detail = `${target.value} [${scope}]`;

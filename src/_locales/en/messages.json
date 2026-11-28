@@ -1145,6 +1145,9 @@
   "reason_ai_above": {
     "message": "The AI score is above the cutoff"
   },
+  "reason_ai_unverified": {
+    "message": "The AI score is above the cutoff, but the sender could not be verified, so nothing was put on the black list"
+  },
   "reason_ai_below": {
     "message": "The AI score is not above the cutoff"
   },
@@ -1186,6 +1189,12 @@
   },
   "logWouldAdd": {
     "message": "Would be added to the black list: $1"
+  },
+  "logUnverified": {
+    "message": "The receiving server could not verify the sender ($1), so nothing was put on the black list"
+  },
+  "logUnverifiedObserved": {
+    "message": "The receiving server could not verify the sender ($1), so nothing would be put on the black list"
   },
   "logWouldAddScoped": {
     "message": "Would be added to the black list: $1 ($2)"

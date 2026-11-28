@@ -159,7 +159,7 @@ Addresses must use `https`. Only `localhost` and `127.0.0.1` may use `http`. "Lo
 
 ### Decision models and LLMs
 
-A decision model can answer with nothing but a probability, so the content of an email cannot make it do anything else. It is not immune to manipulation of that score: an email can still be written to look harmless. The worst outcome is one wrong score: a spam message that stays in the Inbox, or a legitimate sender that you restore with a trust shortcut. The same is true for LLMs here, because the add-on accepts only a number from them as well.
+A decision model can answer with nothing but a probability, so the content of an email cannot make it do anything else. It is not immune to manipulation of that score: an email can still be written to look harmless. The same is true for LLMs here, because the add-on accepts only a number from them as well. A wrong score has one of two outcomes: a spam message that stays in the Inbox, or a legitimate sender whose domain (or address, at a public mail provider) goes on the black list, so that its later mail goes to Spam without being scored. The log shows every such decision, and "Trust domain" or "Trust address" in its row takes it back. A sender is put on the black list this way only when nothing shows that the From address was forged, see [Privacy and permissions](#privacy-and-permissions).
 
 Decision models are much cheaper and faster, but less accurate. In the only benchmark found ([Polish and English](https://basal.si5.pl/benchmark/), published by the author of basal) decision models reached 62 to 85 percent accuracy and LLMs 98 to 99 percent. Use observation mode first.
 
@@ -203,7 +203,7 @@ Spam that reaches you through another mailbox's automatic forwarding or copy rul
 - Lists, settings and the log are stored locally in the Thunderbird profile. API keys and sign-in tokens are stored there unencrypted. They are never written to the log and never exported.
 - Required permissions: see your accounts and folders, read messages, move messages, mark messages read (for mail moved to Spam), the compose window (to learn recipients when you send), storage, alarms, notifications, and the context menu entry.
 - Optional permissions, asked for when a feature is first used: creating a screening folder, the host of each AI service, and reading the sign-in redirect for the ChatGPT plan.
-- The add-on does not check SPF, DKIM or DMARC, does not look at attachments, does not set Thunderbird's junk flag and does not process mail that arrived before protection was switched on.
+- The add-on does not check SPF, DKIM or DMARC itself, does not look at attachments, does not set Thunderbird's junk flag and does not process mail that arrived before protection was switched on. It reads what your mail server found: when the AI scores a message as spam and the newest `Authentication-Results` header shows that the server could not verify the sender (neither DMARC passed for the sender's domain nor a DKIM signature of that domain), the message still goes to Spam, but nothing is put on the black list, so a forged message cannot block a real organization. The log says so. Without that header nothing changes.
 
 
 ## Build
