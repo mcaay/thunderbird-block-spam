@@ -308,11 +308,6 @@ export class AppState {
     }
   }
 
-  /** True when the lists hold entries that a scan of the sent mail wrote. */
-  holdsScanEntries(): boolean {
-    return holdsScanEntries(this.entries);
-  }
-
   private async saveMeta(): Promise<void> {
     await this.store.set({
       [KEY_META]: { lastTick: this.lastTick, hostId: this.hostId, sentScanAt: this.sentScanAt, mailConsentSeen: this.mailConsentSeen } satisfies Meta,
