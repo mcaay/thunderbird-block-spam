@@ -265,6 +265,9 @@ function decisionOf(sender: SenderInfo): HTMLElement | null {
   }
   const outcome = outcomeText(entry, true);
   const time = formatShortTime(entry.time, Date.now());
+  // The row says the reason, not only its tooltip, where the message was left where it is and sent nowhere: "No
+  // verdict" alone would not say why.
+  const said = ["sender-failed", "unreadable", "several-authors", "forward-unresolved"].includes(entry.reason);
   const row = h(
     "button",
     {
@@ -276,7 +279,7 @@ function decisionOf(sender: SenderInfo): HTMLElement | null {
       attrs: { "aria-label": t("popupDecisionLabel", outcome, time), "aria-description": tCode("reason", entry.reason) },
     },
     h("span", { class: `dot outcome-${entry.outcome}${entry.test || entry.observed ? " hollow" : ""}`, attrs: { "aria-hidden": "true" } }),
-    h("span", { class: "what", text: outcome }),
+    h("span", { class: "what" }, outcome, ...(said ? [h("br", {}), h("span", { class: "description", text: tCode("reason", entry.reason) })] : [])),
     h("span", { class: "when", text: time }),
   );
   row.addEventListener("click", () => void openSettings({ pane: "log", logKey: logEntryKey(entry) }).catch(() => undefined));

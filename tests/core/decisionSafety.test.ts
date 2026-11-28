@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AccessPointError } from "../../src/core/chain";
 import { applyCommand } from "../../src/core/commands";
+import { expectsMove, fittingAction, logOffer } from "../../src/core/logAction";
 import { manualEntry } from "../../src/core/edit";
 import { entryKey } from "../../src/core/lists";
 import { SendCancelled } from "../../src/core/ports";
@@ -8,7 +9,8 @@ import type { AiPort, MimePart } from "../../src/core/ports";
 import { findProblems } from "../../src/core/problems";
 import { PassedIndex, SCORING_PER_HOUR, ScoringCeiling } from "../../src/core/recent";
 import { ValidationError } from "../../src/core/settings";
-import type { AccessPoint } from "../../src/core/types";
+import type { AccessPoint, LogEntry } from "../../src/core/types";
+import { logLabel, logResult } from "../../src/options/logLabels";
 import { reload } from "../helpers/fakes";
 import { accessPoint, harness, HOUR, INBOX1, JUNK1, SCREEN1 } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
@@ -215,6 +217,40 @@ describe("a sender on the white list whose From the account's server failed", ()
     const screened = h.mail.put(SCREEN1, { author: "ceo@customer.example", date: arrived(h), headers: failed });
     await h.engine.tick({ sweep: true });
     expect(h.mail.ids(SCREEN1)).toContain(screened.id);
+  });
+
+  it("is only moved to Spam from its Log row, and nobody is listed", async () => {
+    const h = await ready();
+    h.state.addEntry({ list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent" }, 1);
+    const msg = h.mail.put(INBOX1, { author: "ceo@customer.example", date: arrived(h), headers: failed });
+    await h.engine.tick();
+    const row = h.log()[0] as LogEntry;
+    expect(fittingAction(row)).toBe("spam");
+    const offer = logOffer({ entries: h.state.entries, publicDomains: h.state.publicDomains, newEntryScope: () => "all" }, row, "spam");
+    expect(offer && logLabel(offer, expectsMove(row, "spam"))).toMatchObject({ label: "move-junk", title: "move-junk-failed", acts: true });
+    const before = structuredClone([...h.state.entries]);
+    const outcome = await h.engine.runLogAction(row, "spam");
+    expect(outcome).toMatchObject({ change: "message", move: "moved" });
+    expect(logResult(outcome).code).toBe("message-only");
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+    expect([...h.state.entries]).toEqual(before);
+    await h.engine.undoLogAction(outcome.undo);
+    expect(h.mail.ids(INBOX1)).toContain(msg.id);
+  });
+
+  it("is moved to Spam by a block command, which lists and lifts nothing and says so", async () => {
+    const h = await ready();
+    h.state.addEntry({ list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent" }, 1);
+    const msg = h.mail.put(INBOX1, { author: "ceo@customer.example", date: arrived(h), headers: failed });
+    const real = h.mail.put(INBOX1, { author: "anna@customer.example", date: arrived(h), headers: verifiedBy("customer.example") });
+    const before = structuredClone([...h.state.entries]);
+    const outcome = await h.engine.runCommand("block-domain", [msg]);
+    expect(outcome.plan).toMatchObject({ targets: [], lifted: [], failedSenders: ["ceo@customer.example"], entriesChanged: false });
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+    expect([...h.state.entries]).toEqual(before);
+    // A message the server did not fail is blocked as always.
+    await h.engine.runCommand("block-address", [real]);
+    expect(h.state.entries.get(entryKey("address", "anna@customer.example", "all"))).toMatchObject({ list: "black" });
   });
 
   it("stays trusted when the account's server says nothing of the kind", async () => {
@@ -531,6 +567,17 @@ describe("the ceiling of messages sent for scoring", () => {
 });
 
 describe("the user's own domain", () => {
+  it("is never offered as a whole by a Log action that blocks", async () => {
+    const h = await ready();
+    const row = { accountId: "account1", sender: "it@mycompany.example", outcome: "passed" } as const;
+    const lists = { entries: h.state.entries, publicDomains: h.state.publicDomains, newEntryScope: () => "all" };
+    // The identity entries of the own domain were removed by hand: the user's addresses still name it.
+    h.state.entries.clear();
+    expect(logOffer(lists, row, "block")?.target).toEqual({ kind: "domain", value: "mycompany.example" });
+    expect(logOffer({ ...lists, own: new Set(["me@mycompany.example"]) }, row, "block")?.target).toEqual({ kind: "address", value: "it@mycompany.example" });
+  });
+
+
   it("is never blocked by a command: the address is, and the command says so", async () => {
     const h = await ready();
     await h.engine.tick();

@@ -29,6 +29,12 @@ export interface EffectiveSender {
    * looked up on the lists, and an AI verdict never lists it.
    */
   recovered?: boolean;
+  /**
+   * What the account's server found when it failed the From of a message whose sender is on the white list (for a
+   * wrapped forward, the forwarding mailbox): the white list does not trust it, and a block command only moves it.
+   * Set by MessageReader.effectiveSender.
+   */
+  failed?: string;
 }
 
 /** Lazy access to the parts of a message that only wrapped forwards need. */

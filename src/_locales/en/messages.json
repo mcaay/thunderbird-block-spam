@@ -1328,6 +1328,15 @@
   "forwardUnresolved_never": {
     "message": "Never send it to an AI service"
   },
+  "notifyFailedSender": {
+    "message": "The receiving server says this message was not sent by $1: it was moved to Spam, and $1 stays on the white list."
+  },
+  "logTitle_move_junk_failed": {
+    "message": "The receiving server says this message was not sent by $1: only the message is moved to the Spam folder, and $1 stays on the white list."
+  },
+  "logResult_message_only": {
+    "message": "Nobody was put on the black list."
+  },
   "reason_ai_unread": {
     "message": "The AI score is above the cutoff, but the headers of the message could not be read, so the sender is not put on the black list"
   },

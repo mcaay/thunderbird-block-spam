@@ -162,13 +162,23 @@ export class MessageReader {
     return this.bodyPromise;
   }
 
-  effectiveSender(state: AppState): Promise<EffectiveSender> {
-    return resolveEffectiveSender(this.message.author, state.forwardingMailboxes, state.settings.forwardLabels, {
+  /**
+   * The sender the lists decide about. For a sender on the white list it also says whether the account's server
+   * failed the message (see failedVerification), so that a block command never lists a sender the user writes to
+   * because somebody forged its address.
+   */
+  async effectiveSender(state: AppState): Promise<EffectiveSender> {
+    const effective = await resolveEffectiveSender(this.message.author, state.forwardingMailboxes, state.settings.forwardLabels, {
       parseAddresses: (raw) => this.mail.parseAddresses(raw),
       headers: () => this.headers(),
       attachedMessageFrom: () => this.mail.attachedMessageFrom(this.message.id, this.message.subject),
       bodyText: () => this.bodyText(),
     });
+    if (effective.sender === null || matchSender(state.entries, effective.sender, this.message.accountId)?.list !== "white") {
+      return effective;
+    }
+    const failed = await this.failedVerification(state, effective);
+    return failed === null ? effective : { ...effective, failed };
   }
 
   /**

@@ -36,6 +36,11 @@ export interface CommandPlan {
   /** Messages whose effective sender could not be determined: moved, but no entry added. */
   unknownSenders: number;
   /**
+   * Senders on the white list of messages whose From the account's server failed (see EffectiveSender.failed): a
+   * block command moved those messages to Junk and listed or lifted nothing for them. In order, without duplicates.
+   */
+  failedSenders: string[];
+  /**
    * A domain command on a sender of one of the user's own domains: only the address was blocked, never the domain.
    * In order, without duplicates.
    */
@@ -143,6 +148,7 @@ export function applyCommand(
     moves: [],
     ignoredOwn: 0,
     unknownSenders: 0,
+    failedSenders: [],
     ownDomain: [],
     entriesChanged: false,
     undo: { remove: [], restore: [] },
@@ -164,6 +170,17 @@ export function applyCommand(
     const sender = item.effective.sender;
     if (sender !== null && ownAddresses.has(sender.address)) {
       plan.ignoredOwn += 1;
+      continue;
+    }
+    if (list === "black" && sender !== null && item.effective.failed !== undefined) {
+      // The account's server says that this message was not sent by its sender, whom the user writes to: the message
+      // goes to Junk, and the sender stays on the white list.
+      if (!plan.failedSenders.includes(sender.address)) {
+        plan.failedSenders.push(sender.address);
+      }
+      if (item.location !== "junk") {
+        plan.moves.push(item.message);
+      }
       continue;
     }
     if (sender === null) {

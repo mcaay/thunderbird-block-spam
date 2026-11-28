@@ -1,13 +1,15 @@
 // Undoing a logged decision where it is seen: trust or block the sender of one log entry.
 
-import { parseSender, smartTarget } from "./address";
+import { ownDomains, parseSender, smartTarget } from "./address";
+import { identityDomains } from "./commands";
 import { entryKey, keyOf, matchSender } from "./lists";
 import type { EntryMap } from "./lists";
 import { ValidationError } from "./settings";
 import type { AppState } from "./state";
 import type { Entry, ListName, LogEntry, Scope, Sender, Target } from "./types";
 
-export const LOG_ACTIONS = ["trust", "block"] as const;
+/** "spam": only the message goes to Junk, nothing changes on the lists. */
+export const LOG_ACTIONS = ["trust", "block", "spam"] as const;
 export type LogAction = (typeof LOG_ACTIONS)[number];
 
 export function isLogAction(value: unknown): value is LogAction {
@@ -20,11 +22,17 @@ export function isLogAction(value: unknown): value is LogAction {
  * to act on (entries logged by older versions have no Message-ID).
  *
  * A decision against the sender (the message was moved, or would have been in
- * observation mode) is undone by trusting, every other decision by blocking.
+ * observation mode) is undone by trusting, every other decision by blocking. A message whose From the account's
+ * server failed although its sender is on the white list is only moved to Junk: blocking would put the real sender,
+ * whom the user writes to, on the black list.
  */
-export function fittingAction(entry: Pick<LogEntry, "outcome" | "action" | "test" | "sender" | "messageId">): LogAction | null {
+export function fittingAction(entry: Pick<LogEntry, "outcome" | "action" | "test" | "sender" | "messageId"> & { reason?: string }): LogAction | null {
   if (entry.test || entry.sender === "" || entry.messageId === "" || entry.outcome === "error") {
     return null;
+  }
+  // REASONS.senderFailed of core/decision.ts, which the pages do not load.
+  if (entry.reason === "sender-failed") {
+    return "spam";
   }
   if (entry.outcome === "spam" || entry.outcome === "blocked") {
     return "trust";
@@ -39,7 +47,7 @@ export function fittingAction(entry: Pick<LogEntry, "outcome" | "action" | "test
  * A second action a row offers, next to the fitting one: a sender whose mail passed the AI service is not
  * remembered, so each of its messages is sent again. Trusting it keeps its mail on this computer. Null otherwise.
  */
-export function secondAction(entry: Pick<LogEntry, "outcome" | "action" | "test" | "sender" | "messageId">): LogAction | null {
+export function secondAction(entry: Pick<LogEntry, "outcome" | "action" | "test" | "sender" | "messageId"> & { reason?: string }): LogAction | null {
   return entry.outcome === "passed" && fittingAction(entry) === "block" ? "trust" : null;
 }
 
@@ -52,7 +60,7 @@ export function expectsMove(entry: Pick<LogEntry, "action" | "observed" | "test"
   if (entry.test) {
     return false;
   }
-  return action === "block" || ((entry.action === "junk" || entry.action === "screening") && !entry.observed);
+  return action !== "trust" || ((entry.action === "junk" || entry.action === "screening") && !entry.observed);
 }
 
 /**
@@ -61,8 +69,9 @@ export function expectsMove(entry: Pick<LogEntry, "action" | "observed" | "test"
  * - move: the entry that decides the sender moves to the other list, with its kind, value and scope.
  * - remove: the black entry that decides the sender is removed, and the white entry behind it decides from then on.
  * - none: the lists already say what the action wants. Only the message may still move.
+ * - message: the action changes nothing on the lists by design ("spam"): only the message moves.
  */
-export type LogChange = "add" | "move" | "remove" | "none";
+export type LogChange = "add" | "move" | "remove" | "none" | "message";
 
 export interface LogOffer {
   action: LogAction;
@@ -99,7 +108,7 @@ function decidingWithout(entries: EntryMap, sender: Sender, accountId: string, w
  * Null when the entry has no sender to act on.
  */
 export function logOffer(
-  state: { entries: EntryMap; publicDomains: ReadonlySet<string>; newEntryScope: (accountId: string) => Scope },
+  state: { entries: EntryMap; publicDomains: ReadonlySet<string>; newEntryScope: (accountId: string) => Scope; own?: ReadonlySet<string> },
   entry: Pick<LogEntry, "accountId" | "sender" | "outcome">,
   action: LogAction,
 ): LogOffer | null {
@@ -108,6 +117,10 @@ export function logOffer(
     return null;
   }
   const list: ListName = action === "trust" ? "white" : "black";
+  if (action === "spam") {
+    // Only the message moves: the sender keeps whatever the lists say about it.
+    return { action, change: "message", list, target: { kind: "address", value: sender.address }, scope: state.newEntryScope(entry.accountId), behind: null };
+  }
   const deciding = matchSender(state.entries, sender, entry.accountId);
   const of = (found: Entry): Target => ({ kind: found.kind, value: found.value });
   if (deciding !== null && deciding.list === list) {
@@ -126,7 +139,15 @@ export function logOffer(
   if (action === "block" && (deciding !== null || entry.outcome === "trusted" || entry.outcome === "released")) {
     return { action, change: "add", list, target: { kind: "address", value: sender.address }, scope, behind: null };
   }
-  return { action, change: "add", list, target: smartTarget(sender, state.publicDomains), scope, behind: null };
+  const target = smartTarget(sender, state.publicDomains);
+  if (action === "block" && target.kind === "domain") {
+    // The domain of one of the user's own addresses is never put on the black list as a whole: only the address is.
+    const own = ownDomains(state.own ?? [], state.publicDomains);
+    if (own.has(target.value) || identityDomains(state.entries).has(target.value)) {
+      return { action, change: "add", list, target: { kind: "address", value: sender.address }, scope, behind: null };
+    }
+  }
+  return { action, change: "add", list, target, scope, behind: null };
 }
 
 export interface LogActionPlan extends LogOffer {
@@ -147,7 +168,11 @@ export function applyLogAction(
   now: number,
 ): LogActionPlan {
   const sender = parseSender(entry.sender);
-  const offer = logOffer({ entries: state.entries, publicDomains: state.publicDomains, newEntryScope: (accountId) => state.newEntryScope(accountId) }, entry, action);
+  const offer = logOffer(
+    { entries: state.entries, publicDomains: state.publicDomains, newEntryScope: (accountId) => state.newEntryScope(accountId), own: ownAddresses },
+    entry,
+    action,
+  );
   if (sender === null || offer === null) {
     throw new ValidationError("entry.sender: not an address", "no-sender");
   }
@@ -164,7 +189,7 @@ export function applyLogAction(
       // The white entry behind it decides now: the sender's mail in a screening folder is released.
       state.whiteAdded = true;
     }
-  } else if (offer.change !== "none") {
+  } else if (offer.change !== "none" && offer.change !== "message") {
     state.addEntry({ list: offer.list, kind: offer.target.kind, value: offer.target.value, scope: offer.scope, source: "manual" }, now);
     if (previous === undefined) {
       undo.remove.push(key);

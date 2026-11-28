@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { entryKey } from "../../src/core/lists";
 import { expectsMove, fittingAction, isLogAction, logOffer, secondAction } from "../../src/core/logAction";
+import type { LogAction } from "../../src/core/logAction";
 import { backPlace, logLabel, logResult, logUndone } from "../../src/options/logLabels";
 import { ValidationError } from "../../src/core/settings";
 import { KEY_ENTRIES } from "../../src/core/state";
@@ -87,7 +88,7 @@ describe("the action that fits a log entry", () => {
 });
 
 /** What a row would offer, as the page computes it. */
-function offered(h: Harness, row: LogEntry, action: "trust" | "block") {
+function offered(h: Harness, row: LogEntry, action: LogAction) {
   return logOffer({ entries: h.state.entries, publicDomains: h.state.publicDomains, newEntryScope: (accountId) => h.state.newEntryScope(accountId) }, row, action);
 }
 
