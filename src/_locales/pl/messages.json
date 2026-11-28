@@ -803,6 +803,18 @@
   "scanDoneUntil": {
     "message": "Skanowanie do daty końcowej zakończone. Przeczytane wiadomości: $1. Dodane wpisy: $2. Poczta wysłana po tej dacie nie została przeczytana: przeskanuj bez daty końcowej, aby wszyscy, do których piszesz, trafili na białą listę."
   },
+  "accountAskAi": {
+    "message": "Pytaj usługi AI o pocztę od nieznanych nadawców"
+  },
+  "accountAiOff": {
+    "message": "Poczta od nieznanych nadawców na tym koncie jest traktowana jak poczta bez oceny AI i nigdy nie trafia do usługi AI."
+  },
+  "privacyNoAi": {
+    "message": "Poczta tych kont nigdy nie trafia do usług AI: $1."
+  },
+  "reason_ai_off_account": {
+    "message": "Usługi AI nie są pytane o pocztę tego konta"
+  },
   "warnScanWaiting_one": {
     "message": "Konto $2 nie jest jeszcze chronione: żadne skanowanie nie przeczytało jego wysłanej poczty. Do tego czasu jego nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona."
   },

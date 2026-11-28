@@ -168,6 +168,9 @@ function validateAccountSwitches(value: unknown, path: string): AccountSwitch[] 
     if (record.since !== undefined) {
       item.since = asNumber(record.since, `${at}.since`);
     }
+    if (record.ai !== undefined) {
+      item.ai = asBoolean(record.ai, `${at}.ai`);
+    }
     return item;
   });
   if (new Set(switches.map((item) => item.accountId)).size !== switches.length) {

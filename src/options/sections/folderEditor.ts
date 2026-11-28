@@ -30,6 +30,13 @@ export interface FolderEditorOptions {
     /** Said in place of the folders of an account that is switched off. */
     offNote: (account: AccountView) => string;
     onChange: (account: AccountView, on: boolean) => void;
+    /** A second switch under the first, shown while the account is switched on, with a sentence while it is off. */
+    second?: {
+      label: string;
+      on: (account: AccountView) => boolean;
+      offNote: string;
+      onChange: (account: AccountView, on: boolean) => void;
+    };
   };
 }
 
@@ -55,6 +62,7 @@ export function folderEditors(accounts: readonly AccountView[], options: FolderE
         keys,
         options.removed.signature(prefix),
         options.accountSwitch?.on(account) ?? null,
+        options.accountSwitch?.second?.on(account) ?? null,
       ]),
       build: () => {
         const accountSwitch = options.accountSwitch;
@@ -71,6 +79,16 @@ export function folderEditors(accounts: readonly AccountView[], options: FolderE
         }
         if (accountSwitch !== undefined && !on) {
           return h("div", { class: "account-block" }, h("h3", {}, ...addressed(account.name)), switchRow, description(accountSwitch.offNote(account), null, "indent"));
+        }
+        const second = accountSwitch?.second;
+        let secondRows: (HTMLElement | null)[] = [];
+        if (second !== undefined) {
+          const secondOn = second.on(account);
+          const check = checkRow(`${options.id}-second-${account.id}`, second.label, (checked) => second.onChange(account, checked));
+          check.input.checked = secondOn;
+          check.input.dataset.focus = "second";
+          named(check.input, account.name, second.label);
+          secondRows = [check.row, secondOn ? null : description(second.offNote, null, "indent")];
         }
         const selectId = `${options.id}-add-${account.id}`;
         const select = h(
@@ -129,6 +147,7 @@ export function folderEditors(accounts: readonly AccountView[], options: FolderE
           { class: "account-block" },
           h("h3", {}, ...addressed(account.name)),
           switchRow,
+          ...secondRows,
           // Nothing listed and nothing to add is one line, not two that say the same of an account without a usable folder.
           rows.length === 0 && candidates.length === 0 ? description(t("noFolderUsable")) : null,
           // An empty list is one line of text, not an empty box.

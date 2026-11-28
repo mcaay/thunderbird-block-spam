@@ -103,6 +103,11 @@ export interface AccountSwitch {
    * handled then, after the scan.
    */
   since?: number;
+  /**
+   * False: AI services are never asked about the mail of this account. Its mail from unknown senders is mail without
+   * an AI verdict, decided before anything of it is read; the lists still work. Missing means true.
+   */
+  ai?: boolean;
 }
 
 export type AccessPointType = "systemone" | "openai-decisions" | "openai-chat" | "anthropic" | "chatgpt";

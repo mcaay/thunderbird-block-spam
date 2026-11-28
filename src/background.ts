@@ -35,7 +35,7 @@ import { COMMANDS, isCommandName } from "./core/commands";
 import type { CommandName } from "./core/commands";
 import { errorText } from "./core/decision";
 import { applySettingsPatch, manualEntry } from "./core/edit";
-import { accountProtected, accountProtectedSince, accountWaitsForScan, chosenFolders, coverageOf, mayJoin, refusedFolders, resolveSentFolders, screeningFolderPaths, unscannedAccounts, withAccountSwitch } from "./core/folders";
+import { accountProtected, accountProtectedSince, accountWaitsForScan, chosenFolders, coverageOf, mayJoin, refusedFolders, resolveSentFolders, screeningFolderPaths, unscannedAccounts, withAccountAi, withAccountSwitch } from "./core/folders";
 import type { FolderFacts } from "./core/folders";
 import { Engine, stopsBeforeNow } from "./core/engine";
 import type { CommandOutcome, CommandUndo, LogActionUndo, ScanProgress } from "./core/engine";
@@ -1663,6 +1663,17 @@ const handlers: Handlers = {
     state.settings.accountSwitches = withAccountSwitch(state.settings.accountSwitches, id, wanted, since ?? Date.now(), skipped ? "skipped" : undefined);
     await state.saveSettings();
     await coverAccounts().catch((error: unknown) => console.warn("Block Spam: the scanned accounts could not be checked", error));
+    return null;
+  },
+
+  async setAccountAi({ accountId, on }) {
+    const { state } = need();
+    const id = asString(accountId, "accountId");
+    if (id === "") {
+      throw new ValidationError("accountId: expected an account id");
+    }
+    state.settings.accountSwitches = withAccountAi(state.settings.accountSwitches, id, asBoolean(on, "on"));
+    await state.saveSettings();
     return null;
   },
 

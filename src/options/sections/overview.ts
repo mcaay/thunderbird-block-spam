@@ -2,7 +2,7 @@
 // mode as its option, a status line and warnings (one per cause), the three setup
 // steps, the ways to block and trust by hand, and what stays on this computer.
 
-import { accountProtected } from "../../core/folders";
+import { accountAsksAi, accountProtected } from "../../core/folders";
 import { DEFAULT_FORWARD_LABELS } from "../../core/forward";
 import { scanStep } from "../../core/problems";
 import { rawDataWithoutSecrets } from "../../core/rawData";
@@ -147,6 +147,7 @@ export function overviewSection(shell: Shell): Section {
   const observationNote = h("div", { class: "option-note indent", id: "observation-note", hidden: true, attrs: { role: "status" } }, icon("info"), t("observationOff"));
   const scanStatus = scanStatusView(() => shell.go("learning"));
   const byHand = h("p", { class: "ways-short" });
+  const privacyNoAi = h("p", { hidden: true });
 
   replace(
     body,
@@ -185,6 +186,7 @@ export function overviewSection(shell: Shell): Section {
       {},
       ...withMore(t("overviewPrivacy"), learnMore(t("privacyTitle"), t("aiHint"), t("privacyText"), t("privacyProvider"), t("aiSecretsHint"), t("privacyAccess"))),
     ),
+    privacyNoAi,
   );
   // What Block Spam does, as the owner wrote it: step by step, the cases of incoming mail lettered under their step.
   const how = h(
@@ -737,6 +739,13 @@ export function overviewSection(shell: Shell): Section {
     reconcile(warnings, warningBars(current));
     renderStatusLine(current);
     renderSetup(current);
+    // The accounts whose mail never goes to an AI service, as chosen on Incoming mail.
+    const noAi = current.accounts.filter((account) => !accountAsksAi(settings, account.id)).map((account) => accountName(current, account.id));
+    privacyNoAi.hidden = noAi.length === 0;
+    const text = noAi.length === 0 ? "" : t("privacyNoAi", noAi.join(", "));
+    if (privacyNoAi.textContent !== text) {
+      privacyNoAi.textContent = text;
+    }
   }
 
   browser.commands.onChanged.addListener(() => void guard(drawByHand));

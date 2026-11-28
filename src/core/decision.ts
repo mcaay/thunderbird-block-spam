@@ -5,7 +5,7 @@ import { addressLike, isPublic, normalizeAddress, ownDomains, parseSender, smart
 import { checkSender, explicitFailure, firstAuthservId } from "./authResults";
 import { isAvailable, runChain } from "./chain";
 import type { ChainResult } from "./chain";
-import { accountProtected } from "./folders";
+import { accountAsksAi, accountProtected } from "./folders";
 import { resolveEffectiveSender } from "./forward";
 import type { EffectiveSender } from "./forward";
 import { matchSender } from "./lists";
@@ -40,6 +40,8 @@ export const REASONS = {
   aiForward: "ai-forward",
   aiBelow: "ai-below",
   noAi: "no-ai",
+  /** The user keeps the mail of this account away from AI services. */
+  aiOffAccount: "ai-off-account",
   aiFailed: "ai-failed",
   /** Scoring is paused: the most messages an hour were sent already. */
   aiLimit: "ai-limit",
@@ -428,6 +430,10 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
     return byList(match);
   }
   unlisted = true;
+  if (!accountAsksAi(state.settings, message.accountId)) {
+    // The user keeps this account away from AI services: nothing more of the message is read.
+    return noVerdict(REASONS.aiOffAccount, "");
+  }
 
   if (!state.accessPoints.some((point) => point.enabled)) {
     return noVerdict(REASONS.noAi, "");

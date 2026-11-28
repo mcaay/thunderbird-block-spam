@@ -87,7 +87,25 @@ export function withAccountSwitch(switches: readonly AccountSwitch[], accountId:
   if (since !== undefined) {
     item.since = since;
   }
+  // Whether AI services are asked is a choice of its own, kept whatever protection does.
+  if (switches.find((candidate) => candidate.accountId === accountId)?.ai === false) {
+    item.ai = false;
+  }
   return [...switches.filter((candidate) => candidate.accountId !== accountId), item];
+}
+
+/** False for an account whose mail the user keeps away from AI services, see AccountSwitch.ai. */
+export function accountAsksAi(settings: Pick<Settings, "accountSwitches">, accountId: string): boolean {
+  return settings.accountSwitches.find((item) => item.accountId === accountId)?.ai !== false;
+}
+
+/**
+ * The switches with AI services asked, or not, about the mail of this account. Its protection stays as it is: an
+ * account without a switch gets one that is on since protection is (`at` 0), as if it had none.
+ */
+export function withAccountAi(switches: readonly AccountSwitch[], accountId: string, ai: boolean): AccountSwitch[] {
+  const { ai: _before, ...item } = switches.find((candidate) => candidate.accountId === accountId) ?? { accountId, on: true, at: 0 };
+  return [...switches.filter((candidate) => candidate.accountId !== accountId), ai ? item : { ...item, ai: false }];
 }
 
 /**

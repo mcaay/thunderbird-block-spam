@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { withAccountAi } from "../../src/core/folders";
 import { entryKey } from "../../src/core/lists";
 import { BODY_LIMIT, MAX_BODY_MESSAGE_SIZE } from "../../src/core/payload";
 import { KEY_ENTRIES } from "../../src/core/state";
@@ -227,6 +228,29 @@ describe("decision for one message", () => {
       expect(h.log()).toMatchObject([
         { outcome: "no-verdict", action: "junk", reason: "ai-failed", detail: "A: HTTP 500; B: HTTP 429", score: null },
       ]);
+    });
+
+    it("asks no AI service about an account the user keeps away from them, and reads nothing more of its mail", async () => {
+      const h = await protectedHarness();
+      h.state.accessPoints = [accessPoint()];
+      h.state.settings.noVerdictAction = "junk";
+      h.state.settings.accountSwitches = withAccountAi(h.state.settings.accountSwitches, "account1", false);
+      h.state.addEntry({ list: "black", kind: "address", value: "cold@outreach.example", scope: "all", source: "manual" }, 1);
+      const stranger = h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+      const blocked = h.mail.put(INBOX1, { author: "cold@outreach.example", date: arrived(h) });
+      const other = h.mail.put(INBOX2, { author: "y@unknown.example", date: arrived(h) });
+      await h.engine.tick();
+      // The lists still work there, and the other account still asks.
+      expect(h.ai.calls).toHaveLength(1);
+      expect(h.mail.ids(JUNK1)).toEqual([stranger.id, blocked.id]);
+      expect(h.mail.ids(INBOX2)).toEqual([other.id]);
+      expect(h.log()).toMatchObject([
+        { sender: "x@unknown.example", outcome: "no-verdict", action: "junk", reason: "ai-off-account" },
+        { sender: "cold@outreach.example", outcome: "blocked", action: "junk" },
+        { sender: "y@unknown.example", outcome: "passed" },
+      ]);
+      // The tick reads the headers of each message once to tell when it arrived; for the account kept away nothing more is read.
+      expect(h.mail.bodyReads).toBe(1);
     });
 
     it("reads nothing when every enabled access point cools down or needs attention", async () => {

@@ -46,6 +46,8 @@ export interface Requests {
   setProtection: { request: { on: boolean }; result: null };
   /** Protection of one account. Every account is protected until it is switched off here. */
   setAccountProtection: { request: { accountId: string; on: boolean }; result: null };
+  /** Whether AI services are asked about the mail of one account from unknown senders. On until it is switched off here. */
+  setAccountAi: { request: { accountId: string; on: boolean }; result: null };
   /**
    * Switches protection on when the scan of the sent mail has finished without an error: the scan that is
    * running, or else a scan of everything that is started here. The wish is stored and survives a restart.

@@ -5,7 +5,7 @@
 // menu the pane says what the choice does right now, and guards it with "scan first".
 
 import type { SettingsPatch } from "../../core/edit";
-import { accountProtected, accountWaitsForScan, folderCandidates, mayJoin, screeningFolderPaths } from "../../core/folders";
+import { accountAsksAi, accountProtected, accountWaitsForScan, folderCandidates, mayJoin, screeningFolderPaths } from "../../core/folders";
 import { folderKey } from "../../core/ports";
 import { aiHealth } from "../../core/stats";
 import type { Settings } from "../../core/types";
@@ -440,6 +440,15 @@ export function incomingSection(shell: Shell): Section {
             onChange: (account, on) => {
               changed.clear();
               void guard(() => send("setAccountProtection", { accountId: account.id, on }));
+            },
+            second: {
+              label: t("accountAskAi"),
+              on: (account) => accountAsksAi(settings, account.id),
+              offNote: t("accountAiOff"),
+              onChange: (account, on) => {
+                changed.clear();
+                void guard(() => send("setAccountAi", { accountId: account.id, on }));
+              },
             },
           },
         }),

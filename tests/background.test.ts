@@ -367,6 +367,21 @@ describe("protection per account", () => {
     expect(await background.send("setAccountProtection", { accountId: "", on: false })).toMatchObject({ ok: false });
     expect(switches()).toHaveLength(1);
   });
+
+  it("stores whether AI services are asked about the mail of one account, and keeps it when protection is switched", async () => {
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()) });
+    const background = await loadBackground(fake, fakeFetch({}).fetch);
+    await settle();
+    const switches = () => (fake.storage[KEY_SETTINGS] as { accountSwitches: unknown[] }).accountSwitches;
+    expect(await background.send("setAccountAi", { accountId: "account2", on: false })).toEqual({ ok: true, result: null });
+    expect(switches()).toEqual([{ accountId: "account2", on: true, at: 0, ai: false }]);
+    await background.send("setAccountProtection", { accountId: "account2", on: false });
+    expect(switches()).toMatchObject([{ accountId: "account2", on: false, ai: false }]);
+    expect(await background.send("setAccountAi", { accountId: "account2", on: true })).toEqual({ ok: true, result: null });
+    expect(switches()).toEqual([{ accountId: "account2", on: false, at: expect.any(Number) }]);
+    expect(await background.send("setAccountAi", { accountId: "", on: false })).toMatchObject({ ok: false });
+    expect(await background.send("setAccountAi", { accountId: "account2", on: "no" as unknown as boolean })).toMatchObject({ ok: false });
+  });
 });
 
 describe("block and trust without shortcuts", () => {
