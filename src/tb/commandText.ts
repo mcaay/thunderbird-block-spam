@@ -88,7 +88,8 @@ export function commandTitle(command: CommandName, preview: CommandPreview | und
 
 /**
  * What is said once a command was taken back, one fact per line, in the sentences of the log: which list the entry
- * is on again (or that it is on neither), and where the message is. Several entries are counted.
+ * is on again (or that it is on neither), and where the message is. Several entries are counted. Entries changed
+ * since the command were left as they are, and messages found more than once were not moved: the lines say so.
  */
 export function undoneLines(entries: readonly UndoneEntry[], outcome: CommandUndoOutcome): string[] {
   const lines: string[] = [];
@@ -96,7 +97,11 @@ export function undoneLines(entries: readonly UndoneEntry[], outcome: CommandUnd
   if (entries.length === 1 && entry !== undefined) {
     lines.push(tCode("logUndone", entry.list === null ? "neither-again" : entry.list === "black" ? "black-again" : "white-again", entry.value));
   } else if (entries.length > 1) {
-    lines.push(t("commandUndoneMany", entries.length));
+    // The lists are as they were before only when nothing was kept.
+    lines.push(t(outcome.kept.length > 0 ? "commandUndoneSome" : "commandUndoneMany", entries.length));
+  }
+  if (outcome.kept.length > 0) {
+    lines.push(t("undoKept", listed(outcome.kept)));
   }
   const [back] = outcome.back;
   if (outcome.moved === 1 && back !== undefined) {
@@ -106,6 +111,9 @@ export function undoneLines(entries: readonly UndoneEntry[], outcome: CommandUnd
   }
   if (outcome.notFound > 0) {
     lines.push(t("commandUndoNotFound", outcome.notFound));
+  }
+  if (outcome.ambiguous > 0) {
+    lines.push(t("commandUndoAmbiguous", outcome.ambiguous));
   }
   const failure = outcome.failures[0];
   if (failure !== undefined) {

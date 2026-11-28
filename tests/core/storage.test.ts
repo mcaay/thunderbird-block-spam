@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { appendLog, EMPTY_LOG_META, LOG_CHUNK_SIZE, LOG_MAX_CHUNKS, LOG_MAX_ENTRIES, logChunkKey, validateLogEntry } from "../../src/core/log";
 import type { LogMeta } from "../../src/core/log";
 import { buildPayload, BODY_LIMIT, truncateBody } from "../../src/core/payload";
-import { dayKey, PROCESSED_PART_SIZE, processedId, ProcessedSet } from "../../src/core/processed";
+import { dayKey, legacyProcessedId, PROCESSED_PART_SIZE, processedId, ProcessedSet } from "../../src/core/processed";
 import { DEFAULT_CUTOFF, FIXED_INSTRUCTIONS, isSpam, llmInstructions, llmPayload, parseLlmScore, parseProbability } from "../../src/core/score";
 import {
   DEFAULT_PROMPT,
@@ -148,17 +148,26 @@ describe("payload", () => {
 });
 
 describe("processed set", () => {
-  it("identifies a message by account, Message-ID, author and date", async () => {
-    const base = { accountId: "account1", headerMessageId: "abc@host", author: "A <a@one.example>", date: 1000 };
+  it("identifies a message by account, Message-ID, author, date and size", async () => {
+    const base = { accountId: "account1", headerMessageId: "abc@host", author: "A <a@one.example>", date: 1000, size: 2048 };
     const first = await processedId(message(base));
     expect(first).toMatch(/^account1 #[0-9a-f]{24}$/);
-    // A copy of the same message has the same identity.
-    expect(await processedId(message(base))).toBe(first);
-    // Another message that reuses the Message-ID does not.
+    // A copy of the same message has the same identity, wherever it is and whatever its read state.
+    expect(await processedId(message({ ...base, folder: { accountId: "account1", path: "/Junk" }, read: true }))).toBe(first);
+    // Another message that reuses the Message-ID does not, also when it copies the author and the date as well.
     expect(await processedId(message({ ...base, author: "spam@two.example" }))).not.toBe(first);
     expect(await processedId(message({ ...base, date: 2000 }))).not.toBe(first);
+    expect(await processedId(message({ ...base, size: 2049 }))).not.toBe(first);
     expect(await processedId(message({ ...base, headerMessageId: "other@host" }))).not.toBe(first);
     expect(await processedId(message({ ...base, accountId: "account2" }))).not.toBe(first);
+  });
+
+  it("knows the identity that earlier versions recorded, without the size", async () => {
+    const base = { accountId: "account1", headerMessageId: "abc@host", author: "A <a@one.example>", date: 1000, size: 2048 };
+    const legacy = await legacyProcessedId(message(base));
+    expect(legacy).toMatch(/^account1 #[0-9a-f]{24}$/);
+    expect(legacy).not.toBe(await processedId(message(base)));
+    expect(await legacyProcessedId(message({ ...base, size: 1 }))).toBe(legacy);
   });
 
   it("falls back to a hash of date, author and subject", async () => {
@@ -167,15 +176,16 @@ describe("processed set", () => {
     expect(first).toMatch(/^account1 #[0-9a-f]{24}$/);
     expect(await processedId(message(base))).toBe(first);
     expect(await processedId(message({ ...base, subject: "Other" }))).not.toBe(first);
+    expect(await processedId(message({ ...base, size: 1 }))).not.toBe(first);
     expect(await processedId(message({ ...base, accountId: "account2" }))).not.toBe(first);
   });
 
   it("stores ids in per-day buckets", () => {
     const set = new ProcessedSet();
-    const bucket = set.add("a", NOW, NOW);
+    const bucket = set.add("a", NOW);
     expect(bucket).toEqual({ key: "2026-11-21", ids: ["a"] });
-    expect(set.add("b", NOW + DAY, NOW)?.key).toBe("2026-11-22");
-    expect(set.add("a", NOW, NOW)).toBeNull();
+    expect(set.add("b", NOW + DAY)?.key).toBe("2026-11-22");
+    expect(set.add("a", NOW)).toBeNull();
     expect(set.has("a")).toBe(true);
     expect(set.has("c")).toBe(false);
     expect(set.days()).toEqual(["2026-11-21", "2026-11-22"]);
@@ -183,14 +193,14 @@ describe("processed set", () => {
 
   it("splits a busy day into parts, so that one message writes at most one small part", () => {
     const set = new ProcessedSet();
-    const written = Array.from({ length: 250 }, (_, index) => set.add(`id${index}`, NOW, NOW));
+    const written = Array.from({ length: 250 }, (_, index) => set.add(`id${index}`, NOW));
     expect(written.every((part) => part !== null && part.ids.length <= PROCESSED_PART_SIZE)).toBe(true);
     expect([...new Set(written.map((part) => part?.key))]).toEqual(["2026-11-21", "2026-11-21:1", "2026-11-21:2"]);
     const stored = Object.fromEntries(written.map((part) => [part?.key ?? "", [...(part?.ids ?? [])]]));
     const again = new ProcessedSet(stored);
     expect(Array.from({ length: 250 }, (_, index) => again.has(`id${index}`)).every(Boolean)).toBe(true);
     // The next id goes into the part that has room, never into a full one.
-    expect(again.add("new", NOW, NOW)).toMatchObject({ key: "2026-11-21:2" });
+    expect(again.add("new", NOW)).toMatchObject({ key: "2026-11-21:2" });
     expect(again.prune(NOW + 40 * DAY).sort()).toEqual(["2026-11-21", "2026-11-21:1", "2026-11-21:2"]);
   });
 
@@ -198,7 +208,7 @@ describe("processed set", () => {
     const old = Array.from({ length: 150 }, (_, index) => `old${index}`);
     const set = new ProcessedSet({ "2026-11-21": old });
     expect(set.has("old149")).toBe(true);
-    expect(set.add("new", NOW, NOW)).toEqual({ key: "2026-11-21:1", ids: ["new"] });
+    expect(set.add("new", NOW)).toEqual({ key: "2026-11-21:1", ids: ["new"] });
   });
 
   it("prunes buckets after 30 days", () => {
@@ -209,12 +219,15 @@ describe("processed set", () => {
     expect(set.has("new")).toBe(true);
   });
 
-  it("files a message dated in the future under its own date", () => {
+  it("files every record under the day it was made, so that the date a sender writes never keeps it longer", () => {
     const set = new ProcessedSet();
-    const future = NOW + 400 * DAY;
-    expect(set.add("future", NOW, future)?.key).toBe(dayKey(future));
-    set.prune(NOW + 100 * DAY);
-    expect(set.has("future")).toBe(true);
+    expect(set.add("future", NOW)?.key).toBe(dayKey(NOW));
+    set.prune(NOW + 31 * DAY);
+    expect(set.has("future")).toBe(false);
+    // A record that an earlier version filed under a future date stays valid until that day has passed.
+    const earlier = new ProcessedSet({ [dayKey(NOW + 400 * DAY)]: ["kept"] });
+    earlier.prune(NOW + 100 * DAY);
+    expect(earlier.has("kept")).toBe(true);
   });
 });
 
@@ -429,8 +442,8 @@ describe("settings and state", () => {
     state.settings.cutoff = 0.5;
     await state.saveSettings();
     await state.setLastTick(1234);
-    await state.markProcessed("in", "account1 a@b", NOW, NOW);
-    await state.markProcessed("sent", "account1 c@d", NOW, NOW);
+    await state.markProcessed("in", "account1 a@b", NOW);
+    await state.markProcessed("sent", "account1 c@d", NOW);
     await state.log(logEntry(1));
 
     const again = await reload(store);
@@ -453,7 +466,7 @@ describe("settings and state", () => {
       await set(items);
     };
     for (let index = 0; index < 1000; index += 1) {
-      await state.log(logEntry(index), { kind: "in", id: `account1 message-${index}@test`, now: NOW, messageDate: NOW });
+      await state.log(logEntry(index), { kind: "in", ids: [`account1 message-${index}@test`], now: NOW });
     }
     expect(sizes).toHaveLength(1000);
     // One part of processed ids and one log chunk at most, not the whole day.

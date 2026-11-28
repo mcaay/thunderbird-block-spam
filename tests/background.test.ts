@@ -482,6 +482,43 @@ describe("undoing a command made by hand", () => {
     expect(fake.storage[KEY_ENTRIES]).toMatchObject([{ list: "black", value: "mike@outreach.example" }]);
   });
 
+  it("leaves an entry alone that was changed since the command, and says so", async () => {
+    const { fake, background } = await setup();
+    const done = await background.send("runCommand", { command: "block-address", tabId: 1 });
+    if (!done.ok) {
+      throw new Error(done.error);
+    }
+    // The user trusts the sender by hand afterwards: the newer decision.
+    await background.send("addEntry", { list: "white", value: "mike@outreach.example", scope: "all" });
+    expect(await background.send("undoCommand", { id: done.result.id })).toEqual({
+      ok: true,
+      result: { lines: ["undoKept(mike@outreach.example)", "logBack_inbox"], failed: false },
+    });
+    expect(fake.storage[KEY_ENTRIES]).toMatchObject([{ list: "white", value: "mike@outreach.example", source: "manual" }]);
+  });
+
+  it("keeps the command when taking it back could not be stored, so that Undo can be pressed again", async () => {
+    const { fake, background } = await setup();
+    const done = await background.send("runCommand", { command: "block-address", tabId: 1 });
+    if (!done.ok) {
+      throw new Error(done.error);
+    }
+    const local = fake.api.storage.local as { set: (items: Record<string, unknown>) => Promise<void> };
+    const set = local.set;
+    local.set = async (items) => {
+      if (KEY_ENTRIES in items) {
+        throw new Error("disk full");
+      }
+      await set(items);
+    };
+    expect(await background.send("undoCommand", { id: done.result.id })).toMatchObject({ ok: false });
+    expect(fake.storage[KEY_LAST_COMMAND]).toBeDefined();
+    local.set = set;
+    expect(await background.send("undoCommand", { id: done.result.id })).toMatchObject({ ok: true, result: { failed: false } });
+    expect(fake.storage[KEY_ENTRIES]).toEqual([]);
+    expect(fake.storage[KEY_LAST_COMMAND]).toBeUndefined();
+  });
+
   it("ignores a stored command that is not one", async () => {
     const { fake, background } = await setup();
     fake.storage[KEY_LAST_COMMAND] = { id: "x", lines: "not a list" };
@@ -1450,7 +1487,7 @@ describe("undoing a decision from the log", () => {
     if (!done.ok) {
       throw new Error(done.error);
     }
-    expect(await background.send("undoLogAction", { undo: done.result.undo })).toEqual({ ok: true, result: { move: "moved", failure: "" } });
+    expect(await background.send("undoLogAction", { undo: done.result.undo })).toEqual({ ok: true, result: { move: "moved", failure: "", kept: [] } });
     expect(fake.storage[KEY_ENTRIES]).toEqual([blocked]);
     expect(fake.moves[1]).toEqual({ ids: [7], folderId: "f-junk" });
   });

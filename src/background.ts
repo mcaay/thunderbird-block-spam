@@ -18,7 +18,7 @@ import {
 import type { PendingSignIn } from "./ai/chatgptAuth";
 import { isLoopbackHost, validateEndpoint } from "./ai/http";
 import { checkDefinition, checkImportedDefinition, KEY_REQUIRED_TYPES, newAccessPoint, normalizeDefinition, requiredOrigins } from "./ai/presets";
-import { COMMANDS, isCommandName, undoneEntries } from "./core/commands";
+import { COMMANDS, isCommandName } from "./core/commands";
 import type { CommandName } from "./core/commands";
 import { errorText } from "./core/decision";
 import { applySettingsPatch, manualEntry } from "./core/edit";
@@ -93,6 +93,8 @@ interface RunningScan {
   range: { from: number | null; to: number | null };
 }
 let scan: RunningScan | null = null;
+/** Commands being taken back, so that a second click on Undo cannot take one back twice. */
+const undoing = new Set<string>();
 /** What waits for the scan, as stored: "switch protection on", AI services to be switched on, and the choice to move mail without a verdict. See core/protectionWish. */
 let wish: ProtectionWish = NO_WISH;
 let scoring = false;
@@ -705,11 +707,14 @@ function asCommandUndo(value: unknown): CommandUndo {
   return {
     remove: asArray(record.remove, "undo.remove", asString),
     restore: asArray(record.restore, "undo.restore", validateEntry),
+    // Commands stored before these were kept have neither: Undo then compares less exactly.
+    ...(record.written === undefined ? {} : { written: asArray(record.written, "undo.written", validateEntry) }),
     moves: asArray(record.moves, "undo.moves", (item, path) => {
       const move = asRecord(item, path);
       return {
         accountId: asString(move.accountId, `${path}.accountId`),
         messageId: asString(move.messageId, `${path}.messageId`),
+        ...(move.copy === undefined ? {} : { copy: asString(move.copy, `${path}.copy`) }),
         from: asFolderRef(move.from, `${path}.from`),
         to: asFolderRef(move.to, `${path}.to`),
         // Commands stored before the read state was kept have none: Undo leaves it as it is.
@@ -1174,8 +1179,10 @@ function asLogActionUndo(value: unknown): LogActionUndo {
   return {
     accountId: asString(record.accountId, "undo.accountId"),
     messageId: asString(record.messageId, "undo.messageId"),
+    ...(record.copy === undefined ? {} : { copy: asString(record.copy, "undo.copy") }),
     remove: asArray(record.remove, "undo.remove", asString),
     restore: asArray(record.restore, "undo.restore", validateEntry),
+    ...(record.written === undefined ? {} : { written: asArray(record.written, "undo.written", validateEntry) }),
     move:
       move === null
         ? null
@@ -1827,18 +1834,24 @@ const handlers: Handlers = {
   },
 
   async undoCommand({ id }) {
-    const { state, engine } = need();
+    const { engine } = need();
     const stored = await storedCommand();
-    if (stored === null || stored.id !== id) {
-      // Another command was made since, or this one was taken back already.
+    if (stored === null || stored.id !== id || undoing.has(id)) {
+      // Another command was made since, or this one was taken back already or is being taken back.
       throw new ValidationError("undo: this command is not the last one any more", "undo-gone");
     }
-    await store.remove([KEY_LAST_COMMAND]);
-    mail.resetCache();
-    // Read before the lists change: which entries come back, and which go.
-    const entries = undoneEntries(stored.undo, state.entries);
-    const outcome = await withKeepAlive(() => engine.undoCommand(stored.undo));
-    return { lines: undoneLines(entries, outcome), failed: outcome.failures.length > 0 };
+    undoing.add(id);
+    try {
+      mail.resetCache();
+      const outcome = await withKeepAlive(() => engine.undoCommand(stored.undo));
+      // Consumed only now that the change is stored: Undo that failed can be pressed again.
+      if ((await storedCommand())?.id === id) {
+        await store.remove([KEY_LAST_COMMAND]);
+      }
+      return { lines: undoneLines(outcome.entries, outcome), failed: outcome.failures.length > 0 };
+    } finally {
+      undoing.delete(id);
+    }
   },
 
   async dismissCommand({ id }) {
@@ -1849,11 +1862,16 @@ const handlers: Handlers = {
     return null;
   },
 
-  async showMessage({ accountId, messageId }) {
+  async showMessage({ accountId, messageId, copy, folder }) {
     const { engine } = need();
-    const found = await engine.findMessage(asString(accountId, "accountId"), asString(messageId, "messageId"));
-    if (found === null) {
-      return { found: false };
+    const found = await engine.findMessage({
+      accountId: asString(accountId, "accountId"),
+      messageId: asString(messageId, "messageId"),
+      ...(copy === undefined ? {} : { copy: asString(copy, "copy") }),
+      ...(folder === undefined ? {} : { folder: asFolderRef(folder, "folder") }),
+    });
+    if (found === null || found === "ambiguous") {
+      return found === null ? { found: false } : { found: false, ambiguous: true };
     }
     await browser.messageDisplay.open({ messageId: found.id, location: "tab", active: true });
     return { found: true };

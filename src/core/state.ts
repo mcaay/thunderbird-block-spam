@@ -297,26 +297,22 @@ export class AppState {
   }
 
   /** Records a processed message in memory and adds the part that changed to the writes. */
-  private recordProcessed(writes: Record<string, unknown>, kind: ProcessedKind, id: string, now: number, messageDate: number): void {
-    const part = this.processed[kind].add(id, now, messageDate);
+  private recordProcessed(writes: Record<string, unknown>, kind: ProcessedKind, id: string, now: number): void {
+    const part = this.processed[kind].add(id, now);
     if (part !== null) {
       writes[(kind === "in" ? PREFIX_PROCESSED_IN : PREFIX_PROCESSED_SENT) + part.key] = part.ids;
     }
   }
 
-  async markProcessed(kind: ProcessedKind, id: string, now: number, messageDate: number): Promise<void> {
-    await this.markProcessedMany(kind, [{ id, date: messageDate }], now);
+  async markProcessed(kind: ProcessedKind, id: string, now: number): Promise<void> {
+    await this.markProcessedMany(kind, [id], now);
   }
 
   /** Records several ids with one write. */
-  async markProcessedMany(
-    kind: ProcessedKind,
-    items: readonly { id: string; date: number }[],
-    now: number,
-  ): Promise<void> {
+  async markProcessedMany(kind: ProcessedKind, ids: readonly string[], now: number): Promise<void> {
     const writes: Record<string, unknown> = {};
-    for (const item of items) {
-      this.recordProcessed(writes, kind, item.id, now, item.date);
+    for (const id of ids) {
+      this.recordProcessed(writes, kind, id, now);
     }
     if (Object.keys(writes).length > 0) {
       await this.store.set(writes);
@@ -339,14 +335,16 @@ export class AppState {
    */
   async log(
     entry: LogEntry,
-    processed?: { kind: ProcessedKind; id: string; now: number; messageDate: number },
+    processed?: { kind: ProcessedKind; ids: readonly string[]; now: number },
   ): Promise<void> {
     const write = appendLog(this.logMeta, this.lastLogChunk, entry);
     this.logMeta = write.meta;
     this.lastLogChunk = write.chunk;
     const writes: Record<string, unknown> = { [logChunkKey(write.chunkIndex)]: write.chunk, [KEY_LOG_META]: write.meta };
     if (processed !== undefined) {
-      this.recordProcessed(writes, processed.kind, processed.id, processed.now, processed.messageDate);
+      for (const id of processed.ids) {
+        this.recordProcessed(writes, processed.kind, id, processed.now);
+      }
     }
     await this.store.set(writes);
     if (write.removeChunks.length > 0) {

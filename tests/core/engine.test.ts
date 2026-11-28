@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { receivedTime, WINDOW_MS } from "../../src/core/engine";
 import type { ScanProgress } from "../../src/core/engine";
 import { entryKey } from "../../src/core/lists";
+import { legacyProcessedId, processedId } from "../../src/core/processed";
 import { Engine } from "../../src/core/engine";
 import { reload } from "../helpers/fakes";
 import { accessPoint, DAY, harness, HOUR, INBOX1, INBOX2, JUNK1, JUNK2, SCREEN1, SENT1, SENT2, unauthorized } from "../helpers/harness";
@@ -213,21 +214,111 @@ describe("tick", () => {
 
   it("prunes processed buckets after a completed tick", async () => {
     const h = await harness();
-    await h.state.markProcessed("in", "account1 old@x", h.clock.now - 40 * DAY, 0);
+    await h.state.markProcessed("in", "account1 old@x", h.clock.now - 40 * DAY);
     await h.engine.tick();
     expect(h.state.isProcessed("in", "account1 old@x")).toBe(false);
   });
 
-  it("does not expire the record of a message dated in the future", async () => {
+  it("handles a message dated far in the future once, when it arrives, and keeps its record no longer than any other", async () => {
     const h = await harness();
     h.protect();
     h.state.accessPoints = [accessPoint()];
-    h.mail.put(INBOX1, { author: "x@prospect.example", date: h.clock.now + 365 * DAY });
+    const msg = h.mail.put(INBOX1, { author: "x@prospect.example", date: h.clock.now + 365 * DAY });
+    await h.engine.handleNewMail(INBOX1, await pages([msg]));
+    expect(h.ai.calls).toHaveLength(1);
+    const reads = h.mail.headerReads;
+    // Its record is filed under the day it was handled, not under the date the sender wrote.
+    expect(Object.keys(h.store.data).filter((key) => key.startsWith("processed:in:"))).toEqual([`processed:in:${new Date(h.clock.now).toISOString().slice(0, 10)}`]);
+    // The tick does not ask for it again and again: it looks no further ahead than a clock that runs fast.
     for (let day = 0; day < 45; day += 1) {
       h.clock.now += DAY;
       await h.engine.tick();
     }
     expect(h.ai.calls).toHaveLength(1);
+    expect(h.mail.headerReads).toBe(reads);
+  });
+
+  it("handles a message whose sender's clock runs a few hours fast", async () => {
+    const h = await harness();
+    h.protect();
+    h.state.addEntry({ list: "black", kind: "domain", value: "blocked.example", scope: "all", source: "manual" }, 1);
+    const msg = h.mail.put(INBOX1, { author: "a@blocked.example", date: h.clock.now + 5 * HOUR });
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+  });
+
+  it("goes by the arrival the server wrote: mail that arrived before protection was switched on is left alone", async () => {
+    const h = await harness();
+    h.state.addEntry({ list: "black", kind: "domain", value: "blocked.example", scope: "all", source: "manual" }, 1);
+    // Arrived an hour before protection was switched on, dated (by a fast clock) after it.
+    const early = h.mail.put(INBOX1, {
+      author: "a@blocked.example",
+      date: h.clock.now + 2 * HOUR,
+      headers: { received: [`by mx.mycompany.example; ${new Date(h.clock.now - HOUR).toUTCString()}`] },
+    });
+    h.protect();
+    const fresh = h.mail.put(INBOX1, {
+      author: "c@blocked.example",
+      date: h.clock.now + HOUR,
+      headers: { received: [`by mx.mycompany.example; ${new Date(h.clock.now + MINUTE).toUTCString()}`] },
+    });
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.mail.ids(INBOX1)).toEqual([early.id]);
+    expect(h.mail.ids(JUNK1)).toEqual([fresh.id]);
+    // The decision used the headers the tick had read: one read per message.
+    expect(h.mail.headerReads).toBe(2);
+    // A message left alone is not read again with every tick.
+    await h.engine.tick();
+    expect(h.mail.headerReads).toBe(2);
+    expect(h.log()).toHaveLength(1);
+  });
+
+  it("never handles again a message dated far ahead of its arrival once its record may have expired", async () => {
+    const h = await harness();
+    h.state.addEntry({ list: "black", kind: "domain", value: "blocked.example", scope: "all", source: "manual" }, 1);
+    h.protect();
+    h.state.settings.protectionOnAt = h.clock.now - 50 * DAY;
+    h.state.lastTick = h.clock.now - 45 * DAY;
+    // Arrived 40 days ago, dated by the sender for about now: handled when it arrived, its record may be gone.
+    const stale = h.mail.put(INBOX1, {
+      author: "b@blocked.example",
+      date: h.clock.now + HOUR,
+      headers: { received: [`by mx.mycompany.example; ${new Date(h.clock.now - 40 * DAY).toUTCString()}`] },
+    });
+    // Arrived as long ago with the date of its arrival, while Thunderbird was not running: it is handled.
+    const offline = h.mail.put(INBOX1, {
+      author: "d@blocked.example",
+      date: h.clock.now - 40 * DAY,
+      headers: { received: [`by mx.mycompany.example; ${new Date(h.clock.now - 40 * DAY + MINUTE).toUTCString()}`] },
+    });
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.mail.ids(INBOX1)).toEqual([stale.id]);
+    expect(h.mail.ids(JUNK1)).toEqual([offline.id]);
+  });
+
+  it("never handles a message twice after an update: records of the earlier identity stay valid", async () => {
+    const h = await harness();
+    h.protect();
+    h.state.accessPoints = [accessPoint()];
+    const msg = h.mail.put(INBOX1, { author: "x@prospect.example", date: h.clock.now + MINUTE });
+    // An earlier version recorded the message without its size.
+    await h.state.markProcessed("in", await legacyProcessedId(msg), h.clock.now);
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+  });
+
+  it("logs which copy it decided and where it was", async () => {
+    const h = await harness();
+    h.protect();
+    h.state.accessPoints = [accessPoint()];
+    const msg = h.mail.put(INBOX1, { author: "x@prospect.example", date: h.clock.now + MINUTE });
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.log()).toMatchObject([{ messageId: msg.headerMessageId, copy: await processedId(msg), folder: INBOX1 }]);
   });
 });
 
@@ -479,6 +570,46 @@ describe("screening sweep", () => {
     expect(h.mail.ids(SCREEN1)).toEqual([anna.id]);
     expect(h.log()).toMatchObject([{ outcome: "released", action: "none", reason: "move-failed" }]);
   });
+
+  it("moves nothing in observation mode: it logs the release it would make, once", async () => {
+    const h = await screening();
+    h.state.settings.observation = true;
+    const anna = h.mail.put(SCREEN1, { author: "anna@customer.example" });
+    await h.engine.learnFromSend("account1", ["anna@customer.example"]);
+    await h.engine.learnFromSend("account1", ["bob@customer.example"]);
+    expect(h.mail.ids(SCREEN1)).toEqual([anna.id]);
+    expect(h.log()).toMatchObject([{ outcome: "released", action: "inbox", observed: true, sender: "anna@customer.example", copy: await processedId(anna) }]);
+    // Once observation ends, the next tick releases the message.
+    h.state.settings.observation = false;
+    await h.engine.tick();
+    expect(h.mail.ids(INBOX1)).toEqual([anna.id]);
+    expect(h.log().map((entry) => entry.observed)).toEqual([true, false]);
+  });
+
+  it("checks again right before the move: a block, or observation, switched on in the meantime wins", async () => {
+    const h = await screening();
+    const anna = h.mail.put(SCREEN1, { author: "anna@customer.example" });
+    const bob = h.mail.put(SCREEN1, { author: "bob@partner.example" });
+    h.state.addEntry({ list: "white", kind: "domain", value: "partner.example", scope: "all", source: "sent" }, 1);
+    const read = h.mail.allMessages.bind(h.mail);
+    h.mail.allMessages = async function* (folder) {
+      yield* read(folder);
+      // While the folder was read, the user blocked Anna.
+      h.state.addEntry({ list: "black", kind: "address", value: "anna@customer.example", scope: "all", source: "manual" }, 2);
+    };
+    await h.engine.learnFromSend("account1", ["anna@customer.example"]);
+    expect(h.mail.ids(SCREEN1)).toEqual([anna.id]);
+    expect(h.mail.ids(INBOX1)).toEqual([bob.id]);
+
+    const carl = h.mail.put(SCREEN1, { author: "carl@partner.example" });
+    h.mail.allMessages = async function* (folder) {
+      yield* read(folder);
+      h.state.settings.observation = true;
+    };
+    await h.engine.tick({ sweep: true });
+    expect(h.mail.ids(SCREEN1)).toEqual([anna.id, carl.id]);
+    expect(h.log().at(-1)).toMatchObject({ sender: "carl@partner.example", observed: true });
+  });
 });
 
 describe("manual scan", () => {
@@ -609,6 +740,46 @@ describe("manual scan", () => {
     expect(result.errors).toHaveLength(1);
     expect(result.errors[0]).toContain("/Gone");
     expect(result.added).toBe(1);
+  });
+
+  it("is not complete when the address parser fails for a message, and learns the rest", async () => {
+    const h = await harness();
+    h.mail.put(SENT1, { recipients: ["broken@one.example"], date: h.clock.now - DAY });
+    h.mail.put(SENT1, { recipients: ["a@two.example"], date: h.clock.now - DAY });
+    h.mail.put(SENT1, { recipients: ["broken@three.example"], date: h.clock.now - DAY });
+    const parse = h.mail.parseAddresses.bind(h.mail);
+    h.mail.parseAddresses = async (raw) => {
+      if (raw.startsWith("broken")) {
+        throw new Error("parser failed");
+      }
+      return parse(raw);
+    };
+    const result = await h.engine.scan({ from: null, to: null }, () => undefined, () => false);
+    // One line for the folder, however many of its messages failed.
+    expect(result.errors).toEqual(["/Sent: parser failed"]);
+    expect(result.scanned).toBe(3);
+    expect(h.state.entries.get(entryKey("domain", "two.example", "all"))?.list).toBe("white");
+  });
+
+  it("tries a sent message again whose recipients the parser could not read", async () => {
+    const h = await harness();
+    await h.engine.tick();
+    h.mail.put(SENT1, { recipients: ["x@one.example"], date: h.clock.now + MINUTE });
+    const parse = h.mail.parseAddresses.bind(h.mail);
+    let fail = true;
+    h.mail.parseAddresses = async (raw) => {
+      if (fail) {
+        throw new Error("parser failed");
+      }
+      return parse(raw);
+    };
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.state.entries.has(entryKey("domain", "one.example", "all"))).toBe(false);
+    fail = false;
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.state.entries.get(entryKey("domain", "one.example", "all"))?.list).toBe("white");
   });
 });
 

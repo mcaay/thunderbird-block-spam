@@ -2,7 +2,7 @@
 
 import type { LogMeta } from "./keys";
 import { asBoolean, asNumber, asOneOf, asRecord, asString, ValidationError } from "./settings";
-import type { Action, LogEntry, Outcome } from "./types";
+import type { Action, FolderRef, LogEntry, Outcome } from "./types";
 
 /** Each logged decision rewrites the newest chunk, so chunks are kept small. */
 export const LOG_CHUNK_SIZE = 50;
@@ -64,7 +64,12 @@ export function validateLogMeta(value: unknown): LogMeta {
   throw new ValidationError("logMeta: expected first and last chunk numbers");
 }
 
-const OUTCOMES: readonly Outcome[] = ["trusted", "blocked", "spam", "passed", "no-verdict", "released", "error"];
+function asFolder(value: unknown, path: string): FolderRef {
+  const record = asRecord(value, path);
+  return { accountId: asString(record.accountId, `${path}.accountId`), path: asString(record.path, `${path}.path`) };
+}
+
+const OUTCOMES: readonly Outcome[] =["trusted", "blocked", "spam", "passed", "no-verdict", "released", "error"];
 const ACTIONS: readonly Action[] = ["none", "junk", "screening", "inbox"];
 
 export function validateLogEntry(value: unknown, path: string): LogEntry {
@@ -86,6 +91,9 @@ export function validateLogEntry(value: unknown, path: string): LogEntry {
     test: asBoolean(record.test, `${path}.test`),
     // Entries logged before the field existed have none. They load with an empty value.
     messageId: record.messageId === undefined ? "" : asString(record.messageId, `${path}.messageId`),
+    // Entries logged before the copy was identified have neither: their actions accept only a single copy.
+    ...(record.copy === undefined ? {} : { copy: asString(record.copy, `${path}.copy`) }),
+    ...(record.folder === undefined ? {} : { folder: asFolder(record.folder, `${path}.folder`) }),
     ...(record.markedRead === undefined ? {} : { markedRead: asBoolean(record.markedRead, `${path}.markedRead`) }),
   };
 }

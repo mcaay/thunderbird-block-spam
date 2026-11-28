@@ -164,6 +164,13 @@ export interface LogEntry {
    * has none, and for entries logged before this field existed: such entries offer no action.
    */
   messageId: string;
+  /**
+   * Identifies the exact copy that was decided: a hash of its Message-ID, author, date and size (its processed id).
+   * The log's actions and "Show message" act only on a copy that has it. Missing in entries logged before it existed.
+   */
+  copy?: string;
+  /** The folder the message was in when it was decided. Missing in entries logged before it existed. */
+  folder?: FolderRef;
   /** Block Spam marked the message read when it moved it to Junk. Trust from the log marks it unread again. */
   markedRead?: boolean;
 }
