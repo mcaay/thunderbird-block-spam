@@ -3,9 +3,9 @@
 
 import { DIAGNOSTICS } from "../core/diagnostics";
 import { AccessPointError } from "../core/chain";
-import { llmInstructions, llmPayload, parseLlmScore } from "../core/score";
+import { llmInstructions, llmPayload, markerToken, parseLlmScore } from "../core/score";
 import type { AccessPoint } from "../core/types";
-import { postJson, request, statusError } from "./http";
+import { confirmSend, postJson, request, statusError } from "./http";
 import type { FetchLike } from "./http";
 
 export interface ModelOption {
@@ -39,20 +39,22 @@ export async function scoreOpenAiChat(
   point: AccessPoint,
   prompt: string,
   payload: string,
-  deps: { fetch: FetchLike; now: () => number },
+  deps: { fetch: FetchLike; now: () => number; beforeSend?: () => Promise<boolean> },
 ): Promise<number> {
   if (point.model === "") {
     throw new AccessPointError("transient", DIAGNOSTICS.noModelSet);
   }
+  const token = markerToken();
+  await confirmSend(deps.beforeSend);
   const response = await postJson(deps.fetch, `${baseUrl(point)}/chat/completions`, authHeaders(point), {
     model: point.model,
     messages: [
-      { role: "system", content: llmInstructions(prompt) },
-      { role: "user", content: llmPayload(payload) },
+      { role: "system", content: llmInstructions(prompt, token) },
+      { role: "user", content: llmPayload(payload, token) },
     ],
   });
   if (!response.ok) {
-    throw statusError(response.status, response.body, response.retryAfter, deps.now(), [point.apiKey]);
+    throw statusError(response.status, response.body, response.retryAfter, deps.now());
   }
   const choices = (response.body as { choices?: unknown } | null)?.choices;
   const choice = Array.isArray(choices) ? (choices[0] as Record<string, unknown> | undefined) : undefined;
@@ -62,6 +64,10 @@ export async function scoreOpenAiChat(
   }
   if ((typeof message.refusal === "string" && message.refusal !== "") || choice?.finish_reason === "content_filter") {
     throw new AccessPointError("transient", DIAGNOSTICS.refused);
+  }
+  // An answer the server says it cut off never counts, also when what came is a number.
+  if (choice?.finish_reason === "length") {
+    throw new AccessPointError("transient", DIAGNOSTICS.cutOff);
   }
   // No request offers tools. A model that asks for one anyway was steered by the email or runs as an agent with
   // tools of its own: its answer never counts, whatever else it says.
@@ -91,7 +97,7 @@ export async function listOpenAiChatModels(
     headers: { accept: "application/json", ...authHeaders(point) },
   });
   if (!response.ok) {
-    throw statusError(response.status, response.body, response.retryAfter, deps.now(), [point.apiKey]);
+    throw statusError(response.status, response.body, response.retryAfter, deps.now());
   }
   const data = (response.body as { data?: unknown } | null)?.data;
   if (!Array.isArray(data)) {

@@ -69,7 +69,7 @@ describe("strings", () => {
 
   const codeKeys: Record<string, readonly string[]> = {
     source: ["identity", "sent", "scan", "ai", "manual"],
-    problem: ["name-missing", "endpoint-invalid", "endpoint-insecure", "endpoint-placeholder", "model-missing", "key-missing"],
+    problem: ["name-missing", "endpoint-invalid", "endpoint-insecure", "endpoint-placeholder", "endpoint-secret", "model-missing", "key-missing"],
     // Mistakes a user can make: the codes of ValidationError that the pages translate.
     invalid: ["entry-invalid", "address-invalid", "account-unknown", "cutoff-range", "prompt-empty", "own-address", "no-sender", "import-invalid", "undo-gone", "folder-role", "own-domain"],
     remedy: ["sign-in", "permission", "consent", "key-missing", "key-rejected", "plan-refused"],
@@ -395,10 +395,10 @@ describe("specification", () => {
     expect(match?.[1]).toBe(FIXED_INSTRUCTIONS);
   });
 
-  it("puts the payload for LLMs between the markers of the specification", async () => {
-    const { llmPayload } = await import("../src/core/score");
+  it("puts the payload for LLMs between the markers of the specification, with the token of the request shown as a placeholder", async () => {
+    const { llmPayload, TOKEN_PLACEHOLDER } = await import("../src/core/score");
     const match = /stands between two marker lines:\n\n```\n([\s\S]*?)\n```/.exec(spec);
-    expect(match?.[1]).toBe(llmPayload("<payload>"));
+    expect(match?.[1]).toBe(llmPayload("<payload>", TOKEN_PLACEHOLDER));
   });
 });
 

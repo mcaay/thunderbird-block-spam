@@ -7,7 +7,7 @@
 import { DIAGNOSTICS, httpDiagnostic, renewDiagnostic } from "../core/diagnostics";
 import { AccessPointError } from "../core/chain";
 import type { ChatGptAuth } from "../core/types";
-import { errorCodeFromBody, errorMessageFromBody, postForm, request, safeMessage } from "./http";
+import { errorCodeFromBody, errorMessageFromBody, knownErrorCode, postForm, request, safeMessage } from "./http";
 import type { FetchLike } from "./http";
 
 export const ISSUER = "https://auth.openai.com";
@@ -75,6 +75,66 @@ export interface PendingSignIn {
   startedAt: number;
   /** Thunderbird tab showing the authorization page, when one was opened. */
   tabId: number | null;
+  /** The ext_agent_host_id of this attempt: the service's own, or a new one for a first sign-in. */
+  hostId: string;
+}
+
+/** A new random host id, for the first sign-in of a ChatGPT service. */
+export function newHostId(): string {
+  return `urn:uuid:${crypto.randomUUID()}`;
+}
+
+/**
+ * A started sign-in read back from storage after a restart, checked in full: the fixed redirect, an authorization
+ * address of the issuer that carries the same state, nonce and host id, the field types, and a start that is neither
+ * in the future nor older than the timeout. Anything else is null and is discarded.
+ */
+export function restoredSignIn(value: unknown, now: number): (PendingSignIn & { url: string }) | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const text = (item: unknown): item is string => typeof item === "string" && item !== "";
+  const textOrNull = (item: unknown): item is string | null => item === null || text(item);
+  const { state, nonce, verifier, redirectUri, clientId, expectedSubject, accessPointId, startedAt, tabId, url } = record;
+  if (
+    !text(state) ||
+    !text(nonce) ||
+    !text(verifier) ||
+    redirectUri !== REDIRECT_URI ||
+    !textOrNull(clientId) ||
+    !textOrNull(expectedSubject) ||
+    !textOrNull(accessPointId) ||
+    typeof startedAt !== "number" ||
+    !Number.isFinite(startedAt) ||
+    startedAt > now + CLOCK_SKEW_MS ||
+    now - startedAt >= SIGN_IN_TIMEOUT_MS ||
+    !(tabId === null || (typeof tabId === "number" && Number.isInteger(tabId))) ||
+    !text(url)
+  ) {
+    return null;
+  }
+  let address: URL;
+  try {
+    address = new URL(url);
+  } catch {
+    return null;
+  }
+  const params = address.searchParams;
+  // A sign-in stored by an earlier version has no host id of its own: its address carries the one it used.
+  const hostId = record.hostId === undefined ? params.get("ext_agent_host_id") : record.hostId;
+  if (
+    `${address.origin}${address.pathname}` !== AUTHORIZE_URL ||
+    address.protocol !== "https:" ||
+    params.get("state") !== state ||
+    params.get("nonce") !== nonce ||
+    params.get("redirect_uri") !== REDIRECT_URI ||
+    !text(hostId) ||
+    params.get("ext_agent_host_id") !== hostId
+  ) {
+    return null;
+  }
+  return { state, nonce, verifier, redirectUri, clientId, expectedSubject, accessPointId, startedAt, tabId, hostId, url };
 }
 
 export interface ReturningAccount {
@@ -133,6 +193,7 @@ export async function beginSignIn(options: {
     accessPointId: options.accessPointId,
     startedAt: options.now,
     tabId: null,
+    hostId: options.hostId,
   };
   const params = new URLSearchParams();
   if (options.returning === null) {
@@ -393,6 +454,7 @@ export async function completeSignIn(
     expiresAt: now + tokens.expiresIn * 1000,
     earliestRefreshAt: tokens.earliestRefreshAt,
     scopes: tokens.scopes,
+    hostId: pending.hostId,
   };
 }
 
@@ -431,7 +493,8 @@ export async function refreshTokens(fetchFn: FetchLike, auth: ChatGptAuth, now: 
   });
   if (!response.ok) {
     const code = errorCodeFromBody(response.body);
-    const message = renewDiagnostic(safeMessage(errorMessageFromBody(response.body), [auth.refreshToken]) || httpDiagnostic(response.status, ""));
+    // The code of the server is kept, never its message.
+    const message = renewDiagnostic(knownErrorCode(code) || httpDiagnostic(response.status, ""));
     if (UNUSABLE_REFRESH_CODES.has(code) || response.status === 401 || response.status === 403) {
       throw new AccessPointError("auth", message);
     }
@@ -462,12 +525,12 @@ export async function revokeSession(fetchFn: FetchLike, auth: ChatGptAuth): Prom
     return true;
   }
   try {
+    // The discovery document follows no redirect, must be the issuer's own, and may name a revocation endpoint only
+    // on the issuer's origin: the refresh token goes nowhere else.
     const discovery = await request(fetchFn, DISCOVERY_URL, { method: "GET", headers: { accept: "application/json" } });
-    const endpoint =
-      discovery.ok && typeof discovery.body === "object" && discovery.body !== null
-        ? (discovery.body as { revocation_endpoint?: unknown }).revocation_endpoint
-        : null;
-    if (typeof endpoint !== "string" || !endpoint.startsWith("https://")) {
+    const document = discovery.ok && typeof discovery.body === "object" && discovery.body !== null ? (discovery.body as Record<string, unknown>) : null;
+    const endpoint = document?.issuer === ISSUER ? document.revocation_endpoint : null;
+    if (typeof endpoint !== "string" || !onIssuerOrigin(endpoint)) {
       return false;
     }
     const response = await postForm(fetchFn, endpoint, {
@@ -476,6 +539,16 @@ export async function revokeSession(fetchFn: FetchLike, auth: ChatGptAuth): Prom
       client_id: auth.clientId,
     });
     return response.status === 200;
+  } catch {
+    return false;
+  }
+}
+
+/** True for an https address on the issuer's own origin. */
+function onIssuerOrigin(address: string): boolean {
+  try {
+    const url = new URL(address);
+    return url.protocol === "https:" && url.origin === new URL(ISSUER).origin;
   } catch {
     return false;
   }

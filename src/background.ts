@@ -10,14 +10,26 @@ import {
   CHATGPT_ORIGINS,
   completeSignIn,
   isCallbackUrl,
+  newHostId,
+  restoredSignIn,
   revokeSession,
   SIGN_IN_TIMEOUT_MS,
   signedOut,
   SignInError,
 } from "./ai/chatgptAuth";
 import type { PendingSignIn } from "./ai/chatgptAuth";
-import { isLoopbackHost, validateEndpoint } from "./ai/http";
-import { checkDefinition, checkImportedDefinition, KEY_REQUIRED_TYPES, newAccessPoint, normalizeDefinition, requiredOrigins } from "./ai/presets";
+import { isLoopbackHost, privateInit, validateEndpoint } from "./ai/http";
+import {
+  checkImportedDefinition,
+  destinationOf,
+  KEY_REQUIRED_TYPES,
+  keyFor,
+  newAccessPoint,
+  normalizeDefinition,
+  requiredOrigins,
+  saveProblems,
+} from "./ai/presets";
+import type { AccessPointDefinition } from "./ai/presets";
 import { ownDomains } from "./core/address";
 import { COMMANDS, isCommandName, undoneEntries } from "./core/commands";
 import type { CommandName } from "./core/commands";
@@ -28,7 +40,7 @@ import type { FolderFacts } from "./core/folders";
 import { Engine, stopsBeforeNow } from "./core/engine";
 import type { CommandOutcome, CommandUndo, LogActionUndo, ScanProgress } from "./core/engine";
 import { applyImport, buildExport } from "./core/exportImport";
-import { KEY_ACCESS_POINTS, KEY_ATTENTION_NOTIFIED, KEY_LAST_COMMAND, KEY_LAST_IMPORT, KEY_PROTECTION_WISH, KEY_SETTINGS } from "./core/keys";
+import { KEY_ACCESS_POINTS, KEY_APPROVED_DESTINATIONS, KEY_ATTENTION_NOTIFIED, KEY_LAST_COMMAND, KEY_LAST_IMPORT, KEY_PROTECTION_WISH, KEY_SETTINGS } from "./core/keys";
 import { keyOf } from "./core/lists";
 import { validateLogEntry } from "./core/log";
 import { isLogAction } from "./core/logAction";
@@ -38,11 +50,24 @@ import type { Remedy } from "./core/problems";
 import { isNoWish, NO_WISH, outcomeOfScan, outcomeWithoutService, readWish, withoutService } from "./core/protectionWish";
 import type { MovingAction, ProtectionWish, ScanRange } from "./core/protectionWish";
 import { SerialQueue } from "./core/queue";
-import { asArray, asBoolean, asNumber, asOneOf, asRecord, asString, invalidSettings, isSettingName, validateEntry, ValidationError, withDefaults } from "./core/settings";
+import {
+  ACCESS_POINT_TYPES,
+  asArray,
+  asBoolean,
+  asNumber,
+  asOneOf,
+  asRecord,
+  asString,
+  invalidSettings,
+  isSettingName,
+  validateEntry,
+  ValidationError,
+  withDefaults,
+} from "./core/settings";
 import { AppState } from "./core/state";
 import type { AccessPoint, ChatGptAuth, FolderRef, MessageInfo } from "./core/types";
 import { BUNDLED_PUBLIC_DOMAINS } from "./data/publicDomains";
-import { DATA_COLLECTION, PERSONAL_COMMUNICATIONS } from "./tb/dataCollection";
+import { DATA_COLLECTION } from "./tb/dataCollection";
 import { t, tCode, tn, useLanguage } from "./tb/i18n";
 import { hold, withKeepAlive } from "./tb/keepAlive";
 import { collect, messagePages, messagesOfTab, ThunderbirdMail } from "./tb/mail";
@@ -80,7 +105,8 @@ type StoredSignIn = PendingSignIn & { url: string; afterScan?: boolean | null };
 const store = new BrowserStore();
 const mail = new ThunderbirdMail();
 const queue = new SerialQueue();
-const httpFetch = (url: string, init?: RequestInit): Promise<Response> => fetch(url, init);
+/** Every request goes to an AI service or the ChatGPT sign-in: without Thunderbird's cookies, and asking for English. */
+const httpFetch = (url: string, init?: RequestInit): Promise<Response> => fetch(url, privateInit(init));
 
 let app: App | null = null;
 /** Set when stored data failed validation: protection stays off and nothing is written. */
@@ -101,6 +127,8 @@ let signIn: StoredSignIn | null = null;
 let signInError = "";
 let releaseSignInHold: (() => void) | null = null;
 let signInTimer: ReturnType<typeof setTimeout> | null = null;
+/** The destinations the user agreed to in the consent dialog, as stored under KEY_APPROVED_DESTINATIONS. */
+let approved = new Set<string>();
 
 let ready = start();
 
@@ -135,6 +163,7 @@ async function start(): Promise<void> {
       persist: () => state.saveAccessPoints(),
       hasHostPermission: (pattern) => browser.permissions.contains({ origins: [pattern] }),
       maySendMail: () => maySendMail(state),
+      destinationApproved: (destination) => approved.has(destination),
     });
     const engine = new Engine({
       state,
@@ -146,6 +175,7 @@ async function start(): Promise<void> {
     app = { state, engine, ai };
     fatal = null;
     repair = null;
+    await loadApprovals(raw[KEY_APPROVED_DESTINATIONS], state.accessPoints);
     wish = readWish(raw[KEY_PROTECTION_WISH]);
     if (wish.waiting !== null && state.settings.protection) {
       // Protection was switched on some other way since: there is nothing left to wait for.
@@ -167,15 +197,12 @@ async function start(): Promise<void> {
       // Thunderbird was closed while the scan ran. The wish is kept, so the scan starts again and what waits follows it.
       beginScan(engine, waitingFor.from, waitingFor.to);
     }
-    const pending = raw[KEY_PENDING_SIGN_IN] as StoredSignIn | undefined;
-    signIn =
-      pending !== undefined && typeof pending.startedAt === "number" && Date.now() - pending.startedAt < SIGN_IN_TIMEOUT_MS
-        ? pending
-        : null;
+    const pending = raw[KEY_PENDING_SIGN_IN];
+    signIn = restoredAttempt(pending, state);
     if (signIn !== null) {
       watchSignIn(signIn);
     } else if (pending !== undefined) {
-      // Thunderbird was closed during the sign-in, and it timed out since.
+      // Thunderbird was closed during the sign-in and it timed out since, or what is stored is not a sign-in this add-on started.
       await store.remove([KEY_PENDING_SIGN_IN]);
       await releaseSignInAccess();
     }
@@ -348,6 +375,11 @@ async function showButton(badge: boolean, title: string): Promise<void> {
 
 async function hostGranted(point: AccessPoint): Promise<boolean> {
   const origins = requiredOrigins(point) ?? [];
+  const destination = destinationOf(point);
+  if (destination !== null && !approved.has(destination)) {
+    // Not agreed to for this port or path: the remedy is the same as for a host that is not allowed.
+    return false;
+  }
   try {
     return origins.length === 0 || (await browser.permissions.contains({ origins }));
   } catch {
@@ -866,6 +898,31 @@ async function clearSignIn(closeTab: boolean, release = true): Promise<void> {
   }
   if (release) {
     await releaseSignInAccess();
+    // A first sign-in that did not complete leaves no service: the permission to send mail it obtained goes back too.
+    if (app !== null) {
+      await releaseMailConsent(app.state);
+    }
+  }
+}
+
+/** A sign-in restored after a restart, checked in full; a re-sign-in also needs its ChatGPT service to be there. */
+function restoredAttempt(value: unknown, state: AppState): StoredSignIn | null {
+  const checked = restoredSignIn(value, Date.now());
+  if (checked === null) {
+    return null;
+  }
+  if (checked.accessPointId !== null && !state.accessPoints.some((point) => point.id === checked.accessPointId && point.type === "chatgpt")) {
+    return null;
+  }
+  const afterScan = (value as { afterScan?: unknown }).afterScan;
+  return { ...checked, afterScan: afterScan === true ? true : afterScan === false ? false : null };
+}
+
+/** Removing, replacing or signing out a service ends the sign-in that was started for it. */
+async function cancelSignInOf(ids: readonly string[]): Promise<void> {
+  if (signIn?.accessPointId !== null && signIn?.accessPointId !== undefined && ids.includes(signIn.accessPointId)) {
+    signInError = "";
+    await clearSignIn(true);
   }
 }
 
@@ -923,12 +980,12 @@ async function completeAttempt(pending: StoredSignIn, callbackUrl: string): Prom
       await revoke(auth).catch(() => false);
       throw new Error(t("signInNoneInProgress"));
     }
-    // The attempt is complete. Ending it now (signIn is cleared at once) means that a
-    // sign-in started from here on is never touched by this one.
-    signInError = "";
-    const ended = clearSignIn(true);
-    ended.catch(() => undefined); // awaited below; this only keeps an early failure from going unhandled
     let point = pending.accessPointId === null ? undefined : state.accessPoints.find((item) => item.id === pending.accessPointId);
+    if (pending.accessPointId !== null && point?.type !== "chatgpt") {
+      // A sign-in again completes only for the service it was started for. That one is gone: nothing is created.
+      await revoke(auth).catch(() => false);
+      throw new Error(t("errorAccessPointGone"));
+    }
     /** A new service that has to wait for the scan of the sent mail before it is switched on. */
     let waits = false;
     if (point === undefined) {
@@ -950,6 +1007,12 @@ async function completeAttempt(pending: StoredSignIn, callbackUrl: string): Prom
       );
       state.accessPoints.push(point);
     }
+    // The attempt is complete. Ending it now (signIn is cleared at once, before anything is awaited) means that a
+    // sign-in started from here on is never touched by this one. The service is in the list already, so nothing it
+    // needs is given back.
+    signInError = "";
+    const ended = clearSignIn(true);
+    ended.catch(() => undefined); // awaited below; this only keeps an early failure from going unhandled
     point.auth = auth;
     point.needsAttention = false;
     point.cooldownUntil = 0;
@@ -1010,22 +1073,29 @@ browser.permissions.onAdded.addListener(() => ensureRedirectListener());
 // communications in the Add-ons Manager. It is asked before every request to an AI service. Where Thunderbird has
 // none, or where it was never granted (consent given before Thunderbird asked for it), nothing changes.
 
-/** Notes that Thunderbird grants the permission to send mail, and says whether mail may be sent now. */
+/**
+ * Notes that Thunderbird grants the permissions to send mail, and says whether mail may be sent now: once they were
+ * seen granted, only while both personal communications and personally identifying information are. A lookup that
+ * fails rejects, so that nothing is sent until Thunderbird can say again.
+ */
 async function maySendMail(state: AppState): Promise<boolean> {
-  const granted = await browser.permissions.getAll().catch(() => null);
-  const collection = granted?.data_collection;
+  const granted = await browser.permissions.getAll();
+  if (typeof granted !== "object" || granted === null) {
+    throw new Error("the permissions could not be read");
+  }
+  const collection = granted.data_collection;
   if (!Array.isArray(collection)) {
+    // This Thunderbird has no data collection permissions.
     return true;
   }
-  if (collection.includes(PERSONAL_COMMUNICATIONS)) {
+  if (DATA_COLLECTION.some((name) => collection.includes(name))) {
     await state.setMailConsentSeen(true);
-    return true;
   }
-  return !state.mailConsentSeen;
+  return DATA_COLLECTION.every((name) => collection.includes(name)) || !state.mailConsentSeen;
 }
 
 browser.permissions.onAdded.addListener((added) => {
-  if (added.data_collection?.includes(PERSONAL_COMMUNICATIONS) === true) {
+  if (added.data_collection?.some((name) => DATA_COLLECTION.includes(name)) === true) {
     void (async () => {
       await ready;
       await app?.state.setMailConsentSeen(true);
@@ -1089,6 +1159,55 @@ async function releaseHosts(origins: Iterable<string>, points: readonly AccessPo
   }
 }
 
+/**
+ * Gives back every granted host of one site that no service and no running sign-in needs, also one that a closed
+ * editor obtained for "Load models". A pattern for all sites, which only the user can grant in the Add-ons Manager,
+ * stays.
+ */
+async function releaseUnneededHosts(points: readonly AccessPoint[], keep: readonly string[]): Promise<void> {
+  const granted = await browser.permissions.getAll().catch(() => null);
+  await releaseHosts((granted?.origins ?? []).filter((origin) => isServiceHost(origin) && !keep.includes(origin)), points);
+}
+
+/** The hosts an open editor obtained and still holds, as a page sends them. */
+function asKept(value: unknown): string[] {
+  return value === undefined ? [] : asArray(value, "keep", asString);
+}
+
+/**
+ * True for the host permission of one AI service, as the add-on asks for it: https on one host, or a loopback address.
+ * Nothing else that Thunderbird may list among the granted origins is ever given back by these.
+ */
+function isServiceHost(origin: string): boolean {
+  return /^https:\/\/[^*/]+\/\*$/.test(origin) || origin === "http://localhost/*" || origin === LOOPBACK_ORIGIN;
+}
+
+/**
+ * Reads the approved destinations. Before this was stored (the first start after an update), the destinations of the
+ * services there are count as approved.
+ */
+async function loadApprovals(value: unknown, points: readonly AccessPoint[]): Promise<void> {
+  if (value === undefined) {
+    approved = new Set(points.map((point) => destinationOf(point)).filter((destination): destination is string => destination !== null));
+    await store.set({ [KEY_APPROVED_DESTINATIONS]: [...approved] });
+    return;
+  }
+  approved = new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
+}
+
+/** Records the destination the user agreed to with Save, and forgets those no service has any more. */
+async function syncApprovals(points: readonly AccessPoint[], agreed: string | null): Promise<void> {
+  const used = new Set(points.map((point) => destinationOf(point)));
+  const next = new Set([...approved].filter((destination) => used.has(destination)));
+  if (agreed !== null) {
+    next.add(agreed);
+  }
+  if (next.size !== approved.size || [...next].some((destination) => !approved.has(destination))) {
+    approved = next;
+    await store.set({ [KEY_APPROVED_DESTINATIONS]: [...approved] });
+  }
+}
+
 /** No sign-in is being completed: the redirect is not read any more, and webRequest and the sign-in's hosts go back unless still needed. */
 async function releaseSignInAccess(): Promise<void> {
   if (signIn !== null) {
@@ -1142,6 +1261,35 @@ function storedSessions(raw: Record<string, unknown>): ChatGptAuth[] {
 
 // ---------------------------------------------------------------------------
 // Requests from the settings page and the popup.
+
+/** The definition of a service as a page sends it, checked field by field before anything happens. */
+function asDefinition(value: unknown): AccessPointDefinition {
+  const record = asRecord(value, "definition");
+  return {
+    type: asOneOf(record.type, ACCESS_POINT_TYPES, "definition.type"),
+    name: asString(record.name, "definition.name"),
+    enabled: asBoolean(record.enabled, "definition.enabled"),
+    endpoint: asString(record.endpoint, "definition.endpoint"),
+    model: asString(record.model, "definition.model"),
+  };
+}
+
+function asId(value: unknown, path: string): string {
+  const id = asString(value, path);
+  if (id === "") {
+    throw new ValidationError(`${path}: expected an id`);
+  }
+  return id;
+}
+
+function asIdOrNull(value: unknown, path: string): string | null {
+  return value === null ? null : asId(value, path);
+}
+
+/** A key typed in the editor, or null when none was typed. */
+function asKey(value: unknown): string | null {
+  return value === null || value === undefined ? null : asString(value, "apiKey");
+}
 
 function findPoint(state: AppState, id: string): AccessPoint {
   const point = state.accessPoints.find((item) => item.id === id);
@@ -1486,9 +1634,14 @@ const handlers: Handlers = {
     }
   },
 
-  async saveAccessPoint({ id, definition: raw, apiKey: newKey }) {
+  async saveAccessPoint(args) {
     const { state } = need();
-    const definition = normalizeDefinition(raw);
+    const id = asIdOrNull(args.id, "id");
+    const definition = normalizeDefinition(asDefinition(args.definition));
+    const newKey = asKey(args.apiKey);
+    // True only from the editor's Save, which shows the consent dialog for a destination not agreed to yet.
+    const agreed = args.approved === undefined ? false : asBoolean(args.approved, "approved");
+    const keep = asKept(args.keep);
     const existing = id === null ? null : findPoint(state, id);
     if (existing !== null && existing.type !== definition.type) {
       throw new Error(t("errorTypeChange"));
@@ -1496,8 +1649,9 @@ const handlers: Handlers = {
     if (existing === null && definition.type === "chatgpt") {
       throw new Error(t("errorChatgptNeedsSignIn"));
     }
-    const apiKey = (newKey ?? existing?.apiKey ?? "").trim();
-    const problems = checkDefinition(definition, apiKey !== "");
+    // A stored key stays with the origin it was entered for, and a new address holds no secret.
+    const apiKey = keyFor(existing, definition.endpoint, newKey);
+    const problems = saveProblems(definition, existing, newKey);
     if (problems.length > 0) {
       throw new Error(problems.map((problem) => tCode("problem", problem)).join(" "));
     }
@@ -1505,15 +1659,18 @@ const handlers: Handlers = {
       const point = newAccessPoint(crypto.randomUUID(), definition, apiKey);
       state.accessPoints.push(point);
       await state.saveAccessPoints();
+      await syncApprovals(state.accessPoints, agreed ? destinationOf(point) : null);
+      await releaseUnneededHosts(state.accessPoints, keep);
       return { id: point.id };
     }
     // Editing an access point clears "needs attention" and the cool-down.
     const switched = existing.enabled !== definition.enabled;
-    const before = requiredOrigins(existing) ?? [];
     Object.assign(existing, definition, { apiKey, needsAttention: false, cooldownUntil: 0, lastError: "" });
     await state.saveAccessPoints();
-    // A service that moved to another host gives the old one back, unless another service still needs it.
-    await releaseHosts(before, state.accessPoints);
+    await syncApprovals(state.accessPoints, agreed ? destinationOf(existing) : null);
+    // A service that moved to another host gives the old one back, unless another service still needs it, and so
+    // does every other host nothing needs any more.
+    await releaseUnneededHosts(state.accessPoints, keep);
     if (switched && (wish.services?.ids.includes(existing.id) === true || wish.servicesOutcome?.ids.includes(existing.id) === true)) {
       // Switched by hand: a service that waited for the scan is settled by this, and what its wish came to is history.
       await saveWish({ ...wish, services: withoutService(wish.services, existing.id), servicesOutcome: outcomeWithoutService(wish.servicesOutcome, existing.id) });
@@ -1521,8 +1678,10 @@ const handlers: Handlers = {
     return { id: existing.id };
   },
 
-  async removeAccessPoint({ id }) {
+  async removeAccessPoint(args) {
     const { state } = need();
+    const id = asId(args.id, "id");
+    const keep = asKept(args.keep);
     const point = findPoint(state, id);
     // Cleared before revoking, so that a token refresh still running is not installed.
     const auth = point.auth;
@@ -1532,14 +1691,30 @@ const handlers: Handlers = {
     if (wish.services?.ids.includes(id) === true || wish.servicesOutcome?.ids.includes(id) === true) {
       await saveWish({ ...wish, services: withoutService(wish.services, id), servicesOutcome: outcomeWithoutService(wish.servicesOutcome, id) });
     }
+    // A sign-in started again for this service ends with it.
+    await cancelSignInOf([id]);
     const revocationConfirmed = await revoke(auth);
-    await releaseHosts(requiredOrigins(point) ?? [], state.accessPoints);
+    await syncApprovals(state.accessPoints, null);
+    await releaseHosts((requiredOrigins(point) ?? []).filter((origin) => !keep.includes(origin)), state.accessPoints);
+    await releaseUnneededHosts(state.accessPoints, keep);
     await releaseMailConsent(state);
     return { revocationConfirmed };
   },
 
-  async moveAccessPoint({ id, direction }) {
+  async giveBackHosts(args) {
     const { state } = need();
+    // An editor closed without saving: the host it obtained for "Load models" goes back unless something needs it.
+    await releaseHosts(asArray(args.origins, "origins", asString).filter(isServiceHost), state.accessPoints);
+    return null;
+  },
+
+  async moveAccessPoint(args) {
+    const { state } = need();
+    const id = asId(args.id, "id");
+    const direction = asNumber(args.direction, "direction");
+    if (direction !== -1 && direction !== 1) {
+      throw new ValidationError("direction: expected -1 or 1");
+    }
     const index = state.accessPoints.findIndex((item) => item.id === id);
     const target = index + (direction < 0 ? -1 : 1);
     const moving = state.accessPoints[index];
@@ -1552,22 +1727,24 @@ const handlers: Handlers = {
     return null;
   },
 
-  async testAccessPoint({ id }) {
+  async testAccessPoint(args) {
     const { state, engine } = need();
-    const point = findPoint(state, id);
+    const point = findPoint(state, asId(args.id, "id"));
     return withKeepAlive(() => engine.testAccessPoint(point));
   },
 
-  async listModels({ id }) {
+  async listModels(args) {
     const { state, ai } = need();
-    const point = findPoint(state, id);
+    const point = findPoint(state, asId(args.id, "id"));
     return withKeepAlive(() => ai.listModels(point));
   },
 
-  async listModelsFor({ id, definition: raw, apiKey: newKey }) {
+  async listModelsFor(args) {
     const { state, ai } = need();
+    const id = asIdOrNull(args.id, "id");
+    const definition = normalizeDefinition(asDefinition(args.definition));
+    const newKey = asKey(args.apiKey);
     const existing = id === null ? null : findPoint(state, id);
-    const definition = normalizeDefinition(raw);
     if (existing !== null && existing.type !== definition.type) {
       throw new Error(t("errorTypeChange"));
     }
@@ -1578,13 +1755,16 @@ const handlers: Handlers = {
       }
       return withKeepAlive(() => ai.listModels(existing));
     }
-    // Never stored: only this request sees the key that is being typed.
-    const point = newAccessPoint(existing?.id ?? "unsaved", definition, (newKey ?? existing?.apiKey ?? "").trim());
+    // Never stored: only this request sees the key that is being typed. The stored key goes only to its own origin.
+    const point = newAccessPoint(existing?.id ?? "unsaved", definition, keyFor(existing, definition.endpoint, newKey));
     return withKeepAlive(() => ai.listModels(point));
   },
 
-  async startSignIn({ accessPointId, openTab, afterScan }, sender) {
+  async startSignIn(args, sender) {
     const { state } = need();
+    const accessPointId = asIdOrNull(args.accessPointId, "accessPointId");
+    const openTab = asBoolean(args.openTab, "openTab");
+    const afterScan = args.afterScan === undefined || args.afterScan === null ? null : asBoolean(args.afterScan, "afterScan");
     const point = accessPointId === null ? null : findPoint(state, accessPointId);
     if (point !== null && point.type !== "chatgpt") {
       throw new Error(t("errorAccessPointGone"));
@@ -1595,7 +1775,8 @@ const handlers: Handlers = {
     }
     const auth = point?.auth ?? null;
     const { url, pending } = await beginSignIn({
-      hostId: state.hostId,
+      // Each service has its own host id, made at its first sign-in. One registered before kept the profile's.
+      hostId: auth === null ? newHostId() : auth.hostId !== undefined && auth.hostId !== "" ? auth.hostId : state.hostId,
       returning: auth === null ? null : { clientId: auth.clientId, subject: auth.subject, email: auth.email, idToken: auth.idToken },
       accessPointId,
       now: Date.now(),
@@ -1624,8 +1805,8 @@ const handlers: Handlers = {
     return { url };
   },
 
-  async finishSignIn({ url }) {
-    await finishSignIn(url);
+  async finishSignIn(args) {
+    await finishSignIn(asString(args.url, "url"));
     return null;
   },
 
@@ -1635,9 +1816,10 @@ const handlers: Handlers = {
     return null;
   },
 
-  async signOut({ id }) {
+  async signOut(args) {
     const { state } = need();
-    const point = findPoint(state, id);
+    const point = findPoint(state, asId(args.id, "id"));
+    await cancelSignInOf([point.id]);
     // Cleared before revoking, so that a token refresh still running is not installed.
     const auth = point.auth;
     if (auth !== null) {
@@ -1740,6 +1922,8 @@ const handlers: Handlers = {
         point.auth = null;
       }
       await Promise.all(sessions.map((auth) => revoke(auth).catch(() => false)));
+      // A sign-in started again for a replaced service ends with it.
+      await cancelSignInOf(previous.map((point) => point.id));
       // The hosts of the replaced services go back, unless a service of the file needs them.
       await releaseHosts(previous.flatMap((point) => requiredOrigins(point) ?? []), state.accessPoints);
       await releaseMailConsent(state);

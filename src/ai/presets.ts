@@ -4,7 +4,7 @@ import type { AccessPoint, AccessPointType } from "../core/types";
 import { ANTHROPIC_MESSAGES_URL } from "./anthropic";
 import { CHATGPT_RESPONSES_URL } from "./chatgpt";
 import { CHATGPT_ORIGINS } from "./chatgptAuth";
-import { originPattern, validateEndpoint } from "./http";
+import { isLoopbackHost, originPattern, validateEndpoint } from "./http";
 import { OPENAI_DECISIONS_URL } from "./openaiDecisions";
 
 /**
@@ -173,6 +173,82 @@ export function requiredOrigins(point: Pick<AccessPoint, "type" | "endpoint">): 
   return checked.ok ? [originPattern(checked.url)] : null;
 }
 
+/**
+ * The exact place an access point with an editable address sends mail to: scheme, host, port and path, without a
+ * trailing slash, for example http://localhost:11434/v1. Null for a provider-bound type, whose address is fixed (its
+ * host permission is then the whole record of consent), and for an address that is not valid.
+ */
+export function destinationOf(point: Pick<AccessPoint, "type" | "endpoint">): string | null {
+  if (FIXED_ENDPOINTS[point.type] !== undefined) {
+    return null;
+  }
+  const checked = validateEndpoint(point.endpoint);
+  return checked.ok ? `${checked.url.protocol}//${checked.url.host}${checked.url.pathname.replace(/\/+$/, "")}` : null;
+}
+
+/** The origin (scheme, host and port) of an address, or null when it is not valid. */
+export function endpointOrigin(endpoint: string): string | null {
+  const checked = validateEndpoint(endpoint);
+  return checked.ok ? checked.url.origin : null;
+}
+
+/**
+ * The key an edited service uses: the one sent with the request, otherwise the stored key, but only for the origin
+ * it was entered for. A stored key never goes to another scheme, host or port.
+ */
+export function keyFor(existing: Pick<AccessPoint, "type" | "endpoint" | "apiKey"> | null, endpoint: string, newKey: string | null): string {
+  if (newKey !== null && newKey.trim() !== "") {
+    return newKey.trim();
+  }
+  if (existing === null) {
+    return "";
+  }
+  const before = endpointOrigin(FIXED_ENDPOINTS[existing.type] ?? existing.endpoint);
+  return before !== null && before === endpointOrigin(FIXED_ENDPOINTS[existing.type] ?? endpoint) ? existing.apiKey.trim() : "";
+}
+
+/**
+ * True when a service that had a key moves to another origin that is not on this computer without a new key: Save
+ * then asks for the key of the new host, because the stored one stays behind.
+ */
+export function keyLeftBehind(existing: Pick<AccessPoint, "type" | "endpoint" | "apiKey"> | null, endpoint: string, newKey: string | null): boolean {
+  if (existing === null || existing.apiKey === "" || keyFor(existing, endpoint, newKey) !== "") {
+    return false;
+  }
+  const checked = validateEndpoint(endpoint);
+  return !(checked.ok && isLoopbackHost(checked.url.hostname));
+}
+
+/**
+ * True when an address holds a part that can carry a credential: a user name, a password, a query or a fragment. The
+ * address is exported, so Save refuses such a part in an address that is new or changed; a key belongs in the key
+ * field. A stored address that stays as it was keeps working, and so does an import of it.
+ */
+export function addressHoldsSecret(endpoint: string): boolean {
+  const checked = validateEndpoint(endpoint);
+  if (!checked.ok) {
+    return checked.reason === "secret";
+  }
+  return checked.url.search !== "" || checked.url.hash !== "" || /[?#]/.test(endpoint);
+}
+
+/** The problems of Save: those of the definition, a key left behind at another host, and a secret in a new address. */
+export function saveProblems(
+  definition: AccessPointDefinition,
+  existing: Pick<AccessPoint, "type" | "endpoint" | "apiKey"> | null,
+  newKey: string | null,
+): DefinitionProblem[] {
+  const problems = checkDefinition(definition, keyFor(existing, definition.endpoint, newKey) !== "");
+  if (keyLeftBehind(existing, definition.endpoint, newKey) && !problems.includes("key-missing")) {
+    problems.push("key-missing");
+  }
+  const changed = existing === null || existing.endpoint.trim() !== definition.endpoint;
+  if (changed && addressHoldsSecret(definition.endpoint) && !problems.some((problem) => problem.startsWith("endpoint-"))) {
+    problems.push("endpoint-secret");
+  }
+  return problems;
+}
+
 /** Types that cannot work without an API key. */
 export const KEY_REQUIRED_TYPES: readonly AccessPointType[] = ["openai-decisions", "anthropic"];
 
@@ -181,6 +257,7 @@ export type DefinitionProblem =
   | "endpoint-invalid"
   | "endpoint-insecure"
   | "endpoint-placeholder"
+  | "endpoint-secret"
   | "model-missing"
   | "key-missing";
 
@@ -215,7 +292,7 @@ export function checkDefinition(definition: AccessPointDefinition, hasKey: boole
   } else {
     const endpoint = validateEndpoint(definition.endpoint);
     if (!endpoint.ok) {
-      problems.push(endpoint.reason === "insecure" ? "endpoint-insecure" : "endpoint-invalid");
+      problems.push(endpoint.reason === "insecure" ? "endpoint-insecure" : endpoint.reason === "secret" ? "endpoint-secret" : "endpoint-invalid");
     }
   }
   const modelOptional = definition.type === "systemone" || definition.type === "chatgpt";

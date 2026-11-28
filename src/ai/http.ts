@@ -3,6 +3,7 @@
 
 import { DIAGNOSTICS, httpDiagnostic, networkDiagnostic, timeoutDiagnostic } from "../core/diagnostics";
 import { AccessPointError, MAX_COOLDOWN_MS, REQUEST_TIMEOUT_MS } from "../core/chain";
+import { SendCancelled } from "../core/ports";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -96,18 +97,56 @@ export function errorCodeFromBody(body: unknown): string {
 }
 
 /**
+ * Error codes of the supported providers that may be kept with a failure. A provider's own text can quote the mail it
+ * was sent, so what is kept of a failed request (the last error of the service, the log) is only the HTTP status, one
+ * of these codes and the add-on's own words.
+ */
+const KNOWN_ERROR_CODES: ReadonlySet<string> = new Set([
+  // OpenAI and compatible servers.
+  "invalid_api_key",
+  "invalid_request_error",
+  "insufficient_quota",
+  "rate_limit_exceeded",
+  "model_not_found",
+  "context_length_exceeded",
+  "billing_hard_limit_reached",
+  "server_error",
+  "unsupported_country_region_territory",
+  // Anthropic.
+  "authentication_error",
+  "permission_error",
+  "not_found_error",
+  "request_too_large",
+  "rate_limit_error",
+  "api_error",
+  "overloaded_error",
+  "billing_error",
+  // OAuth, for the ChatGPT sign-in.
+  "invalid_grant",
+  "invalid_client",
+  "invalid_request",
+  "invalid_scope",
+  "unauthorized_client",
+  "unsupported_grant_type",
+  "invalid_refresh_token",
+  "token_expired",
+  "refresh_token_expired",
+  "refresh_token_invalidated",
+  "refresh_token_reused",
+]);
+
+/** The provider's error code when it is one the add-on knows, otherwise "". Never the provider's free text. */
+export function knownErrorCode(code: string): string {
+  return KNOWN_ERROR_CODES.has(code) || /^(subscription_sharing|chatpass_v2)_[a-z0-9_]{1,60}$/.test(code) ? code : "";
+}
+
+/**
  * Maps an HTTP error status to a chain failure (design section 8.2):
  * 401 and 403 need attention, 429 and 402 are quota errors, everything else moves on.
+ * The diagnostic holds the status and a known error code of the provider, never its message.
  */
-export function statusError(
-  status: number,
-  body: unknown,
-  retryAfter: string | null,
-  now: number,
-  secrets: readonly string[] = [],
-): AccessPointError {
-  const text = safeMessage(errorMessageFromBody(body), secrets);
-  const message = httpDiagnostic(status, text);
+export function statusError(status: number, body: unknown, retryAfter: string | null, now: number): AccessPointError {
+  const message = httpDiagnostic(status, knownErrorCode(errorCodeFromBody(body)));
   if (status === 401 || status === 403) {
     return new AccessPointError("auth", message);
   }
@@ -163,9 +202,33 @@ async function readBody(response: Response): Promise<unknown> {
   }
 }
 
+/** The language every request asks for: the user's own list of languages is no business of an AI service. */
+export const REQUEST_LANGUAGE = "en";
+
+/**
+ * What every request to an AI service or the sign-in carries: no cookies or stored logins of Thunderbird
+ * (`credentials: "omit"`), and "en" in place of the user's list of languages. Plain header objects stay plain.
+ */
+export function privateInit(init: RequestInit = {}): RequestInit {
+  const headers: Record<string, string> = {};
+  new Headers(init.headers).forEach((value, name) => {
+    headers[name] = value;
+  });
+  headers["accept-language"] = REQUEST_LANGUAGE;
+  return { ...init, headers, credentials: "omit" };
+}
+
+/** Asked right before a request that carries the mail: when the answer is false, nothing is sent. */
+export async function confirmSend(beforeSend: (() => Promise<boolean>) | undefined): Promise<void> {
+  if (beforeSend !== undefined && !(await beforeSend())) {
+    throw new SendCancelled();
+  }
+}
+
 /**
  * Sends a request and reads the whole response within the timeout. Network errors
- * and timeouts become transient failures.
+ * and timeouts become transient failures. A redirect fails too, unless the caller
+ * asks for one: the address was checked, the place it redirects to was not.
  */
 export async function request(
   fetchFn: FetchLike,
@@ -174,7 +237,7 @@ export async function request(
   timeoutMs: number = REQUEST_TIMEOUT_MS,
 ): Promise<HttpResult> {
   return withTimeout(timeoutMs, async (signal) => {
-    const response = await fetchFn(url, { ...init, signal });
+    const response = await fetchFn(url, privateInit({ redirect: NO_REDIRECT, ...init, signal }));
     return {
       status: response.status,
       ok: response.ok,
@@ -191,7 +254,7 @@ export async function withTimeout<T>(timeoutMs: number, run: (signal: AbortSigna
   try {
     return await run(controller.signal);
   } catch (error) {
-    if (error instanceof AccessPointError) {
+    if (error instanceof AccessPointError || error instanceof SendCancelled) {
       throw error;
     }
     if (controller.signal.aborted) {
@@ -249,8 +312,11 @@ export function postForm(
   );
 }
 
-/** Endpoints on loopback addresses may use http. All others must use https. */
-export function validateEndpoint(raw: string): { ok: true; url: URL } | { ok: false; reason: "invalid" | "insecure" } {
+/**
+ * Endpoints on loopback addresses may use http. All others must use https. An address with a user name or a
+ * password is refused ("secret"): a key belongs in the key field, never in an address that is exported.
+ */
+export function validateEndpoint(raw: string): { ok: true; url: URL } | { ok: false; reason: "invalid" | "insecure" | "secret" } {
   let url: URL;
   try {
     url = new URL(raw.trim());
@@ -258,7 +324,7 @@ export function validateEndpoint(raw: string): { ok: true; url: URL } | { ok: fa
     return { ok: false, reason: "invalid" };
   }
   if (url.username !== "" || url.password !== "") {
-    return { ok: false, reason: "invalid" };
+    return { ok: false, reason: "secret" };
   }
   if (url.protocol === "https:") {
     return { ok: true, url };

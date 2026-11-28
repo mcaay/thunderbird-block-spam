@@ -2,6 +2,7 @@
 
 import { DIAGNOSTICS, permissionDiagnostic } from "../core/diagnostics";
 import { AccessPointError } from "../core/chain";
+import { SendCancelled } from "../core/ports";
 import type { AiPort } from "../core/ports";
 import type { AccessPoint } from "../core/types";
 import { scoreAnthropic } from "./anthropic";
@@ -11,10 +12,10 @@ import { validateEndpoint } from "./http";
 import { listOpenAiChatModels, scoreOpenAiChat } from "./openaiChat";
 import type { ModelOption } from "./openaiChat";
 import { scoreOpenAiDecisions } from "./openaiDecisions";
-import { requiredOrigins } from "./presets";
+import { destinationOf, requiredOrigins } from "./presets";
 import { scoreSystemOne } from "./systemOne";
 
-export { requiredOrigins } from "./presets";
+export { destinationOf, requiredOrigins } from "./presets";
 
 export interface AiDeps {
   fetch: FetchLike;
@@ -24,10 +25,16 @@ export interface AiDeps {
   /** True when this computer granted the host permission for a match pattern such as https://api.openai.com/*. */
   hasHostPermission: (pattern: string) => Promise<boolean>;
   /**
-   * False once the user withdrew the permission to send personal communications, where Thunderbird has data
-   * collection permissions. Without it, or where Thunderbird has none, mail may be sent.
+   * False once the user withdrew a permission to send mail (personal communications or personally identifying
+   * information), where Thunderbird has data collection permissions. Without it, or where Thunderbird has none, mail
+   * may be sent. A lookup that fails rejects: then nothing is sent now (SendCancelled), and the message is tried later.
    */
   maySendMail?: () => Promise<boolean>;
+  /**
+   * True when the user agreed in the consent dialog to this exact destination (see destinationOf), for the types
+   * whose address can be edited. A host permission covers every port and path of a host; this does not.
+   */
+  destinationApproved?: (destination: string) => boolean;
 }
 
 export interface Ai extends AiPort {
@@ -41,7 +48,7 @@ export function createAi(deps: AiDeps): Ai {
    * granted only by saving the access point after the consent dialog. Nothing is sent
    * to a host without it, also when a server would answer a request without it.
    */
-  async function checkAccess(point: AccessPoint): Promise<void> {
+  async function checkAccess(point: AccessPoint, mail: boolean): Promise<void> {
     // Endpoints on loopback addresses may use http, all others must use https.
     const origins = requiredOrigins(point);
     if (origins === null) {
@@ -52,35 +59,57 @@ export function createAi(deps: AiDeps): Ai {
         throw new AccessPointError("auth", permissionDiagnostic(origin));
       }
     }
+    // Mail to an address the user can edit goes to exactly the place agreed to: another port or path of an allowed
+    // host, as an import can bring, needs the consent dialog first. The remedy is the same: edit the service and press
+    // Save. Loading the models sends no mail and needs only the host.
+    const destination = mail ? destinationOf(point) : null;
+    if (destination !== null && deps.destinationApproved !== undefined && !deps.destinationApproved(destination)) {
+      throw new AccessPointError("auth", permissionDiagnostic(origins[0] ?? destination));
+    }
+  }
+
+  /** Asked before every request: nothing is sent once the user withdrew a permission in Thunderbird. */
+  async function checkConsent(): Promise<void> {
+    if (deps.maySendMail === undefined) {
+      return;
+    }
+    let allowed: boolean;
+    try {
+      allowed = await deps.maySendMail();
+    } catch {
+      // Thunderbird could not say what is granted: nothing is sent now, and the message is tried again later.
+      throw new SendCancelled();
+    }
+    if (!allowed) {
+      throw new AccessPointError("auth", DIAGNOSTICS.consentWithdrawn);
+    }
   }
 
   return {
-    async score(point, prompt, payload) {
-      // Asked before every request: nothing is sent once the user withdrew the permission in Thunderbird.
-      if (deps.maySendMail !== undefined && !(await deps.maySendMail())) {
-        throw new AccessPointError("auth", DIAGNOSTICS.consentWithdrawn);
-      }
-      await checkAccess(point);
+    async score(point, prompt, payload, beforeSend) {
+      await checkConsent();
+      await checkAccess(point, true);
+      const send = beforeSend === undefined ? deps : { ...deps, beforeSend };
       switch (point.type) {
         case "systemone":
-          return scoreSystemOne(point, prompt, payload, deps);
+          return scoreSystemOne(point, prompt, payload, send);
         case "openai-decisions":
-          return scoreOpenAiDecisions(point, prompt, payload, deps);
+          return scoreOpenAiDecisions(point, prompt, payload, send);
         case "openai-chat":
-          return scoreOpenAiChat(point, prompt, payload, deps);
+          return scoreOpenAiChat(point, prompt, payload, send);
         case "anthropic":
-          return scoreAnthropic(point, prompt, payload, deps);
+          return scoreAnthropic(point, prompt, payload, send);
         case "chatgpt":
-          return scoreChatGpt(point, prompt, payload, deps);
+          return scoreChatGpt(point, prompt, payload, send);
       }
     },
     async listModels(point) {
       if (point.type === "chatgpt") {
-        await checkAccess(point);
+        await checkAccess(point, false);
         return listChatGptModels(point, deps);
       }
       if (point.type === "openai-chat" && validateEndpoint(point.endpoint).ok) {
-        await checkAccess(point);
+        await checkAccess(point, false);
         return listOpenAiChatModels(point, deps);
       }
       return [];

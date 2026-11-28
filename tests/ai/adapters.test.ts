@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createAi, requiredOrigins } from "../../src/ai";
+import { createAi, destinationOf, requiredOrigins } from "../../src/ai";
 import { ANTHROPIC_MESSAGES_URL, scoreAnthropic } from "../../src/ai/anthropic";
 import { CHATGPT_RESPONSES_URL } from "../../src/ai/chatgpt";
 import {
@@ -9,6 +9,7 @@ import {
   originPattern,
   parseRetryAfter,
   postForm,
+  privateInit,
   readText,
   request,
   RESPONSE_LIMIT_BYTES,
@@ -21,10 +22,11 @@ import { OPENAI_DECISIONS_URL, scoreOpenAiDecisions } from "../../src/ai/openaiD
 import { checkDefinition, FIXED_ENDPOINTS, newAccessPoint, normalizeDefinition, PRESET_GROUPS, PRESETS } from "../../src/ai/presets";
 import { readSystemOneAnswer, scoreSystemOne } from "../../src/ai/systemOne";
 import { AccessPointError } from "../../src/core/chain";
-import { FIXED_INSTRUCTIONS } from "../../src/core/score";
+import { SendCancelled } from "../../src/core/ports";
+import { FIXED_INSTRUCTIONS, fixedInstructions } from "../../src/core/score";
 import type { AccessPoint } from "../../src/core/types";
 import { accessPoint } from "../helpers/harness";
-import { fakeFetch, jsonResponse } from "../helpers/http";
+import { fakeFetch, jsonResponse, tokenOf } from "../helpers/http";
 import type { Handler } from "../helpers/http";
 
 const NOW = 5_000_000;
@@ -69,15 +71,23 @@ describe("HTTP helpers", () => {
     expect(parseRetryAfter("-5", NOW)).toBeNull();
   });
 
-  it("refuses redirects for every POST, which carries the mail or a token", async () => {
+  it("refuses redirects for every request, and sends no cookies and no list of languages", async () => {
     const { http, deps: context } = deps(() => jsonResponse({ answers: { spam: { type: "noul", noul: 0.4 } } }));
     await scoreSystemOne(accessPoint({ type: "systemone", endpoint: "http://localhost:8000/v1/systemone" }), PROMPT, PAYLOAD, context);
     await postForm(http.fetch, "https://auth.example/token", { grant_type: "refresh_token" });
     await request(http.fetch, "https://api.example.com/v1/models", { method: "GET" });
+    // A GET that names its own redirect mode keeps it.
+    await request(http.fetch, "https://api.example.com/v1/other", { method: "GET", redirect: "follow" });
+    expect(http.requests.map((sent) => [sent.credentials, sent.headers["accept-language"]])).toEqual(Array(4).fill(["omit", "en"]));
+    expect(privateInit({ headers: new Headers({ Authorization: "Bearer k", "Accept-Language": "pl" }) })).toEqual({
+      headers: { authorization: "Bearer k", "accept-language": "en" },
+      credentials: "omit",
+    });
     expect(http.requests.map((sent) => [sent.method, sent.redirect])).toEqual([
       ["POST", "error"],
       ["POST", "error"],
-      ["GET", undefined],
+      ["GET", "error"],
+      ["GET", "follow"],
     ]);
   });
 
@@ -133,7 +143,11 @@ describe("HTTP helpers", () => {
   it("removes secrets from messages and shortens them", () => {
     expect(safeMessage("Incorrect API key provided: sk-secret-123.", ["sk-secret-123"])).toBe("Incorrect API key provided: ***.");
     expect(safeMessage("x".repeat(1000)).length).toBeLessThanOrEqual(303);
-    expect(statusError(401, { error: { message: "bad key sk-secret-123" } }, null, NOW, ["sk-secret-123"]).message).toBe("HTTP 401: bad key ***");
+    // What is kept of a failed request is the status and a known code of the provider, never its own words, which can
+    // quote the mail or the key.
+    expect(statusError(401, { error: { message: "bad key sk-secret-123", code: "invalid_api_key" } }, null, NOW).message).toBe("HTTP 401: invalid_api_key");
+    expect(statusError(400, { error: { message: "Your email said: the merger closes Friday", code: "the merger closes Friday" } }, null, NOW).message).toBe("HTTP 400");
+    expect(statusError(400, "plain text that quotes the mail", null, NOW).message).toBe("HTTP 400");
   });
 
   it("allows http only on loopback addresses", () => {
@@ -144,7 +158,7 @@ describe("HTTP helpers", () => {
     expect(validateEndpoint("http://api.example.com/v1")).toEqual({ ok: false, reason: "insecure" });
     expect(validateEndpoint("http://localhost.evil.example/v1")).toEqual({ ok: false, reason: "insecure" });
     expect(validateEndpoint("ftp://example.com")).toEqual({ ok: false, reason: "invalid" });
-    expect(validateEndpoint("https://user:pass@example.com/v1")).toEqual({ ok: false, reason: "invalid" });
+    expect(validateEndpoint("https://user:pass@example.com/v1")).toEqual({ ok: false, reason: "secret" });
     expect(validateEndpoint("")).toEqual({ ok: false, reason: "invalid" });
     expect(isLoopbackHost("localhost")).toBe(true);
     expect(isLoopbackHost("example.com")).toBe(false);
@@ -231,13 +245,24 @@ describe("System One adapter", () => {
 
   it("classifies HTTP errors", async () => {
     const unauthorized = deps(() => jsonResponse({ detail: "Invalid API key" }, 401));
-    expect(await failure(scoreSystemOne(point, PROMPT, PAYLOAD, unauthorized.deps))).toMatchObject({ kind: "auth", message: "HTTP 401: Invalid API key" });
+    expect(await failure(scoreSystemOne(point, PROMPT, PAYLOAD, unauthorized.deps))).toMatchObject({ kind: "auth", message: "HTTP 401" });
     const limited = deps(() => jsonResponse({ detail: "slow down" }, 429, { "retry-after": "7" }));
     expect(await failure(scoreSystemOne(point, PROMPT, PAYLOAD, limited.deps))).toMatchObject({ kind: "quota", retryAfterMs: 7000 });
     const overloaded = deps(() => jsonResponse({ detail: "overloaded" }, 529));
     expect((await failure(scoreSystemOne(point, PROMPT, PAYLOAD, overloaded.deps))).kind).toBe("transient");
     const forbiddenOrigin = deps(() => new Response("Forbidden", { status: 403 }));
-    expect(await failure(scoreSystemOne(point, PROMPT, PAYLOAD, forbiddenOrigin.deps))).toMatchObject({ kind: "auth", message: "HTTP 403: Forbidden" });
+    expect(await failure(scoreSystemOne(point, PROMPT, PAYLOAD, forbiddenOrigin.deps))).toMatchObject({ kind: "auth", message: "HTTP 403" });
+  });
+
+  it("counts a number only as the answer of the noul question, and never from an envelope that did not succeed", async () => {
+    for (const body of [
+      { answers: { spam: { type: "predicate", noul: 0.5 } } },
+      { answers: { spam: { noul: 0.5 } } },
+      { result: { answers: { spam: { type: "noul", noul: 0.5 } } }, success: false, errors: [] },
+    ]) {
+      const { deps: d } = deps(() => jsonResponse(body));
+      expect((await failure(scoreSystemOne(point, PROMPT, PAYLOAD, d))).kind, JSON.stringify(body)).toBe("transient");
+    }
   });
 });
 
@@ -263,6 +288,18 @@ describe("OpenAI Decisions adapter", () => {
     }
   });
 
+  it("takes only the answer to the question that was asked, as the type it was asked as", async () => {
+    const other = { answers: [{ type: "predicate", name: "other", probability: 0.01 }, { type: "predicate", name: "spam", probability: 0.93 }] };
+    expect(await scoreOpenAiDecisions(point, PROMPT, PAYLOAD, deps(() => jsonResponse(other)).deps)).toBe(0.93);
+    for (const body of [
+      { answers: [{ type: "predicate", name: "other", probability: 0.01 }] },
+      { answers: [{ type: "classification", name: "spam", probability: 0.01 }] },
+      { answers: [{ type: "predicate", probability: 0.01 }] },
+    ]) {
+      expect((await failure(scoreOpenAiDecisions(point, PROMPT, PAYLOAD, deps(() => jsonResponse(body)).deps))).kind, JSON.stringify(body)).toBe("transient");
+    }
+  });
+
   it("treats insufficient quota as a quota error and never leaks the key", async () => {
     const { deps: d } = deps(() =>
       jsonResponse({ error: { message: "You exceeded your current quota (key sk-openai)", type: "insufficient_quota", code: "insufficient_quota" } }, 429),
@@ -285,13 +322,17 @@ describe("OpenAI-compatible chat adapter", () => {
     expect(await scoreOpenAiChat(point, PROMPT, PAYLOAD, d)).toBe(0.85);
     expect(http.requests[0]?.url).toBe("https://api.openai.com/v1/chat/completions");
     expect(http.requests[0]?.headers.authorization).toBe("Bearer sk-openai");
+    const token = tokenOf((http.requests[0]?.json as { messages: { content: string }[] }).messages[1]?.content ?? "");
     expect(http.requests[0]?.json).toEqual({
       model: "gpt-6-luna",
       messages: [
-        { role: "system", content: `${PROMPT}\n\n${FIXED_INSTRUCTIONS}` },
-        { role: "user", content: `<<<EMAIL\n${PAYLOAD}\nEMAIL>>>` },
+        { role: "system", content: `${PROMPT}\n\n${fixedInstructions(token)}` },
+        { role: "user", content: `<<<EMAIL ${token}\n${PAYLOAD}\nEMAIL ${token}>>>` },
       ],
     });
+    // Every request has a token of its own.
+    await scoreOpenAiChat(point, PROMPT, PAYLOAD, d);
+    expect(tokenOf((http.requests[1]?.json as { messages: { content: string }[] }).messages[1]?.content ?? "")).not.toBe(token);
   });
 
   it("works without a key for local servers", async () => {
@@ -321,6 +362,9 @@ describe("OpenAI-compatible chat adapter", () => {
     expect((await failure(scoreOpenAiChat(point, PROMPT, PAYLOAD, filtered.deps))).message).toContain("refused");
     const empty = deps(() => jsonResponse({ choices: [] }));
     expect((await failure(scoreOpenAiChat(point, PROMPT, PAYLOAD, empty.deps))).kind).toBe("transient");
+    // A number the server says it cut off never counts.
+    const cut = deps(() => jsonResponse({ choices: [{ message: { content: "0" }, finish_reason: "length" }] }));
+    expect(await failure(scoreOpenAiChat(point, PROMPT, PAYLOAD, cut.deps))).toMatchObject({ kind: "transient", message: "the answer was cut off" });
   });
 
   it("never counts an answer that calls a tool or a function, whatever else it says", async () => {
@@ -372,11 +416,12 @@ describe("Anthropic adapter", () => {
     expect(sent?.headers["anthropic-version"]).toBe("2026-10-21");
     expect(sent?.headers["anthropic-dangerous-direct-browser-access"]).toBe("true");
     expect(sent?.headers["anthropic-beta"]).toBe("server-side-fallback-2026-07-01");
+    const token = tokenOf((sent?.json as { messages: { content: string }[] }).messages[0]?.content ?? "");
     expect(sent?.json).toEqual({
       model: "claude-sonnet-5-5",
       max_tokens: 16000,
-      system: `${PROMPT}\n\n${FIXED_INSTRUCTIONS}`,
-      messages: [{ role: "user", content: `<<<EMAIL\n${PAYLOAD}\nEMAIL>>>` }],
+      system: `${PROMPT}\n\n${fixedInstructions(token)}`,
+      messages: [{ role: "user", content: `<<<EMAIL ${token}\n${PAYLOAD}\nEMAIL ${token}>>>` }],
       output_config: { effort: "medium" },
       fallbacks: "default",
     });
@@ -425,8 +470,10 @@ describe("Anthropic adapter", () => {
   it("checks the stop reason before reading the content", async () => {
     const refused = deps(message([{ type: "text", text: "0.9" }], "refusal"));
     expect((await failure(scoreAnthropic(point, PROMPT, PAYLOAD, refused.deps))).message).toContain("refused");
-    const cut = deps(message([{ type: "text", text: "0.9" }], "max_tokens"));
-    expect((await failure(scoreAnthropic(point, PROMPT, PAYLOAD, cut.deps))).message).toContain("cut off");
+    for (const reason of ["max_tokens", "pause_turn", "model_context_window_exceeded"]) {
+      const cut = deps(message([{ type: "text", text: "0.9" }], reason));
+      expect((await failure(scoreAnthropic(point, PROMPT, PAYLOAD, cut.deps))).message, reason).toContain("cut off");
+    }
   });
 
   it("fails on output that is not just a number", async () => {
@@ -570,6 +617,66 @@ describe("adapter registry", () => {
     const withdrawn = await failure(ai.score(accessPoint({ type: "openai-chat" }), PROMPT, PAYLOAD));
     expect(withdrawn).toMatchObject({ kind: "auth", message: "the permission to send mail to AI services was withdrawn in Thunderbird" });
     expect(http.requests).toHaveLength(1);
+  });
+
+  it("asks before every request that carries the mail, and sends nothing when the answer is no", async () => {
+    const http = fakeFetch((request) =>
+      request.url.endsWith("/decisions")
+        ? jsonResponse({ answers: [{ type: "predicate", name: "spam", probability: 0.6 }] })
+        : request.url.endsWith("/systemone")
+          ? jsonResponse({ answers: { spam: { type: "noul", noul: 0.4 } } })
+          : request.url.endsWith("/messages")
+            ? jsonResponse({ content: [{ type: "text", text: "0.8" }], stop_reason: "end_turn" })
+            : jsonResponse({ choices: [{ message: { content: "0.2" } }] }),
+    );
+    const ai = createAi({ fetch: http.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true });
+    let asked = 0;
+    const no = async (): Promise<boolean> => {
+      asked += 1;
+      return false;
+    };
+    for (const point of [
+      accessPoint({ type: "openai-chat" }),
+      accessPoint({ type: "systemone", endpoint: "https://api.typesafe.ai/v1/systemone" }),
+      accessPoint({ type: "openai-decisions", endpoint: OPENAI_DECISIONS_URL }),
+      accessPoint({ type: "anthropic", endpoint: ANTHROPIC_MESSAGES_URL }),
+    ]) {
+      await expect(ai.score(point, PROMPT, PAYLOAD, no)).rejects.toBeInstanceOf(SendCancelled);
+    }
+    expect(asked).toBe(4);
+    expect(http.requests).toHaveLength(0);
+    expect(await ai.score(accessPoint({ type: "openai-chat" }), PROMPT, PAYLOAD, async () => true)).toBe(0.2);
+  });
+
+  it("sends nothing while the permission to send mail cannot be looked up, and does not blame the service", async () => {
+    const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.2" } }] }));
+    const ai = createAi({
+      fetch: http.fetch,
+      now: () => NOW,
+      persist: async () => undefined,
+      hasHostPermission: async () => true,
+      maySendMail: () => Promise.reject(new Error("not now")),
+    });
+    await expect(ai.score(accessPoint({ type: "openai-chat" }), PROMPT, PAYLOAD)).rejects.toBeInstanceOf(SendCancelled);
+    expect(http.requests).toHaveLength(0);
+  });
+
+  it("sends mail to an address that can be edited only at the destination agreed to, and loads models with the host alone", async () => {
+    const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.2" } }], data: [{ id: "m" }] }));
+    const ai = createAi({
+      fetch: http.fetch,
+      now: () => NOW,
+      persist: async () => undefined,
+      hasHostPermission: async () => true,
+      destinationApproved: (destination) => destination === "http://localhost:11434/v1",
+    });
+    expect(await ai.score(accessPoint({ type: "openai-chat", endpoint: "http://LOCALHOST:11434/v1/" }), PROMPT, PAYLOAD)).toBe(0.2);
+    const elsewhere = accessPoint({ type: "openai-chat", endpoint: "http://localhost:11435/v1" });
+    expect(await failure(ai.score(elsewhere, PROMPT, PAYLOAD))).toMatchObject({ kind: "auth", message: "no permission for http://localhost/*: open the access point and save it" });
+    expect(await ai.listModels(elsewhere)).toEqual([{ id: "m", label: "m" }]);
+    // A provider-bound address is fixed: its host permission is the whole record.
+    expect(destinationOf({ type: "anthropic", endpoint: "https://elsewhere.example" })).toBeNull();
+    expect(destinationOf({ type: "systemone", endpoint: "https://Api.Example.com:443/v1/systemone/" })).toBe("https://api.example.com/v1/systemone");
   });
 
   it("sends nothing to a host without a granted host permission", async () => {

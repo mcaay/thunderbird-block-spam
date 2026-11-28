@@ -10,6 +10,7 @@ export interface RecordedRequest {
   json: unknown;
   form: Record<string, string>;
   redirect: RequestRedirect | undefined;
+  credentials: RequestCredentials | undefined;
 }
 
 export type Handler = (request: RecordedRequest) => Response | Promise<Response>;
@@ -26,6 +27,11 @@ export function sseResponse(events: unknown[], status = 200): Response {
 }
 
 /** A fetch that records every request and answers with the handler registered for the URL. */
+/** The token of an LLM request, read from the first marker of its payload. */
+export function tokenOf(markedPayload: string): string {
+  return /^<<<EMAIL ([0-9a-f]{24})\n/.exec(markedPayload)?.[1] ?? "";
+}
+
 export function fakeFetch(handlers: Record<string, Handler> | Handler): { fetch: FetchLike; requests: RecordedRequest[] } {
   const requests: RecordedRequest[] = [];
   const fetch: FetchLike = async (url, init = {}) => {
@@ -48,6 +54,7 @@ export function fakeFetch(handlers: Record<string, Handler> | Handler): { fetch:
       json,
       form: Object.fromEntries(new URLSearchParams(body)),
       redirect: init.redirect,
+      credentials: init.credentials,
     };
     requests.push(recorded);
     const handler = typeof handlers === "function" ? handlers : handlers[url];

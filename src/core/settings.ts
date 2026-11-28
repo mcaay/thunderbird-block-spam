@@ -300,6 +300,7 @@ function validateAuth(value: unknown, path: string): ChatGptAuth {
     expiresAt: asNumber(record.expiresAt, `${path}.expiresAt`),
     earliestRefreshAt: asNumber(record.earliestRefreshAt, `${path}.earliestRefreshAt`),
     scopes: asArray(record.scopes, `${path}.scopes`, asString),
+    ...(record.hostId === undefined ? {} : { hostId: asString(record.hostId, `${path}.hostId`) }),
   };
 }
 

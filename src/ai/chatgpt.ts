@@ -4,18 +4,19 @@
 
 import { DIAGNOSTICS, serviceDiagnostic, usageLimitDiagnostic } from "../core/diagnostics";
 import { AccessPointError, REQUEST_TIMEOUT_MS } from "../core/chain";
-import { llmInstructions, llmPayload, parseLlmScore } from "../core/score";
+import { llmInstructions, llmPayload, markerToken, parseLlmScore } from "../core/score";
 import type { AccessPoint, ChatGptAuth } from "../core/types";
 import { needsRefresh, refreshTokens, revokeSession } from "./chatgptAuth";
 import {
+  confirmSend,
   errorCodeFromBody,
-  errorMessageFromBody,
+  knownErrorCode,
   NO_REDIRECT,
   parseRetryAfter,
+  privateInit,
   readText,
   request,
   RESPONSE_LIMIT_BYTES,
-  safeMessage,
   statusError,
   withTimeout,
 } from "./http";
@@ -30,6 +31,8 @@ export interface ChatGptDeps {
   now: () => number;
   /** Stores the access points. Called after a token refresh, before the new token is used. */
   persist: () => Promise<void>;
+  /** Asked right before each request that carries the mail, see AiPort.score. */
+  beforeSend?: () => Promise<boolean>;
 }
 
 /** One refresh at a time per access point, so a rotating refresh token is never used twice. */
@@ -80,14 +83,17 @@ async function freshAccessToken(point: AccessPoint, deps: ChatGptDeps, renew = f
   return token;
 }
 
-/** Maps the documented plan-usage error codes to chain failures. */
-function planError(code: string, message: string, status: number, retryAfter: string | null, now: number): AccessPointError {
-  const text = safeMessage(message === "" ? code : message);
+/**
+ * Maps the documented plan-usage error codes to chain failures. What is kept is the code, never the message of the
+ * server, which could quote the mail.
+ */
+function planError(rawCode: string, status: number, retryAfter: string | null, now: number): AccessPointError {
+  const code = knownErrorCode(rawCode);
   if (code === "subscription_sharing_usage_limit_exceeded") {
-    return new AccessPointError("quota", usageLimitDiagnostic(text), parseRetryAfter(retryAfter, now));
+    return new AccessPointError("quota", usageLimitDiagnostic(code), parseRetryAfter(retryAfter, now));
   }
   if (code === "subscription_sharing_usage_unavailable" || code === "subscription_sharing_user_unavailable") {
-    return new AccessPointError("transient", serviceDiagnostic(text));
+    return new AccessPointError("transient", serviceDiagnostic(code));
   }
   if (
     code === "subscription_sharing_user_not_eligible" ||
@@ -95,9 +101,9 @@ function planError(code: string, message: string, status: number, retryAfter: st
     code === "subscription_sharing_route_not_supported" ||
     code.startsWith("chatpass_v2_")
   ) {
-    return new AccessPointError("auth", serviceDiagnostic(text));
+    return new AccessPointError("auth", serviceDiagnostic(code));
   }
-  return statusError(status, message === "" ? code : `${code}: ${message}`, retryAfter, now);
+  return statusError(status, { error: { code } }, retryAfter, now);
 }
 
 /** A score is a few characters: a longer answer can never be valid. */
@@ -204,7 +210,8 @@ export async function scoreChatGpt(point: AccessPoint, prompt: string, payload: 
   let text = await requestAnswer(point, prompt, payload, await freshAccessToken(point, deps), deps, true);
   if (text === null) {
     // An access token can end before its stored expiry (revoked early, or a local clock
-    // that runs behind). It is renewed once before the access point needs attention.
+    // that runs behind). It is renewed once before the access point needs attention. The
+    // resend carries the mail again, so it is asked about again too.
     text = await requestAnswer(point, prompt, payload, await freshAccessToken(point, deps, true), deps, false);
   }
   const score = text === null ? null : parseLlmScore(text);
@@ -223,20 +230,25 @@ async function requestAnswer(
   deps: ChatGptDeps,
   renewable: boolean,
 ): Promise<string | null> {
+  const marker = markerToken();
+  await confirmSend(deps.beforeSend);
   return withTimeout(REQUEST_TIMEOUT_MS, async (signal) => {
-    const response = await deps.fetch(CHATGPT_RESPONSES_URL, {
-      method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "text/event-stream" },
-      body: JSON.stringify({
-        model: point.model,
-        instructions: llmInstructions(prompt),
-        input: [{ role: "user", content: llmPayload(payload) }],
-        store: false,
-        stream: true,
+    const response = await deps.fetch(
+      CHATGPT_RESPONSES_URL,
+      privateInit({
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "text/event-stream" },
+        body: JSON.stringify({
+          model: point.model,
+          instructions: llmInstructions(prompt, marker),
+          input: [{ role: "user", content: llmPayload(payload, marker) }],
+          store: false,
+          stream: true,
+        }),
+        redirect: NO_REDIRECT,
+        signal,
       }),
-      redirect: NO_REDIRECT,
-      signal,
-    });
+    );
     if (response.status === 401 && renewable) {
       await response.body?.cancel().catch(() => undefined);
       return null;
@@ -249,13 +261,7 @@ async function requestAnswer(
       } catch {
         body = raw;
       }
-      throw planError(
-        errorCodeFromBody(body),
-        safeMessage(errorMessageFromBody(body), [token]),
-        response.status,
-        response.headers.get("retry-after"),
-        deps.now(),
-      );
+      throw planError(errorCodeFromBody(body), response.status, response.headers.get("retry-after"), deps.now());
     }
     if (response.body === null) {
       throw new AccessPointError("transient", DIAGNOSTICS.answerEmpty);
@@ -283,15 +289,9 @@ async function requestAnswer(
       }
       if (event.type === "response.failed" || event.type === "error") {
         const error = (event.type === "error" ? event : (event.response as { error?: unknown } | undefined)?.error) as
-          | { code?: unknown; message?: unknown }
+          | { code?: unknown }
           | undefined;
-        failure = planError(
-          typeof error?.code === "string" ? error.code : "",
-          typeof error?.message === "string" ? safeMessage(error.message, [token]) : "the request failed",
-          500,
-          null,
-          deps.now(),
-        );
+        failure = planError(typeof error?.code === "string" ? error.code : "", 500, null, deps.now());
         return true;
       }
       if (event.type === "response.incomplete") {
@@ -318,13 +318,7 @@ export async function listChatGptModels(point: AccessPoint, deps: ChatGptDeps): 
     headers: { authorization: `Bearer ${token}`, accept: "application/json" },
   });
   if (!response.ok) {
-    throw planError(
-      errorCodeFromBody(response.body),
-      safeMessage(errorMessageFromBody(response.body), [token]),
-      response.status,
-      response.retryAfter,
-      deps.now(),
-    );
+    throw planError(errorCodeFromBody(response.body), response.status, response.retryAfter, deps.now());
   }
   const body = response.body as { models?: unknown; data?: unknown } | null;
   if (Array.isArray(body?.models)) {

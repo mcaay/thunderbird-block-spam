@@ -438,7 +438,7 @@
     "message": "Thunderbird is not allowed to connect to this service yet. Edit this service and press “Save” to allow it."
   },
   "remedy_consent": {
-    "message": "Thunderbird no longer allows Block Spam to send mail to it. Edit this service and press “Save” to allow it again."
+    "message": "Thunderbird no longer allows Block Spam to send mail to it. Edit this service and press “Save” to allow sharing personal communications and personally identifying information again."
   },
   "remedy_sign_in": {
     "message": "You are not signed in. Use “Continue with ChatGPT” in its row."
@@ -459,7 +459,7 @@
     "message": "Thunderbird is not allowed to connect to these services yet. Edit each of them and press “Save” to allow it."
   },
   "remedyMany_consent": {
-    "message": "Thunderbird no longer allows Block Spam to send mail to them. Edit one of them and press “Save” to allow it again."
+    "message": "Thunderbird no longer allows Block Spam to send mail to them. Edit one of them and press “Save” to allow sharing personal communications and personally identifying information again."
   },
   "remedyMany_sign_in": {
     "message": "You are not signed in. Use “Continue with ChatGPT” in the row of each of them."
@@ -1770,7 +1770,7 @@
     "message": "The address of the service is not valid."
   },
   "diag_consent_withdrawn": {
-    "message": "Thunderbird no longer allows Block Spam to send mail to AI services. Edit the service and press “Save” to allow it again."
+    "message": "Thunderbird no longer allows Block Spam to send mail to AI services. Edit the service and press “Save” to allow sharing personal communications and personally identifying information again."
   },
   "diagServiceSaid": {
     "message": "Its message: “$1”."
@@ -1925,6 +1925,12 @@
   "plainModelHint": {
     "message": "Use a plain model, without tools or connectors to mail, files or the web, because the text of mail from unknown senders goes to it."
   },
+  "keyPasteFor": {
+    "message": "Paste the key for $1"
+  },
+  "problem_endpoint_secret": {
+    "message": "The address may not contain a user name, a password, “?” or “#”. Enter the key in the key field."
+  },
   "consentAgree": {
     "message": "Agree and save"
   },
@@ -1962,7 +1968,7 @@
     "message": "The default prompt is in English because it is the model that reads it. You can write yours in any language."
   },
   "outputLineLabel": {
-    "message": "For chat models these lines are always added after the prompt. They cannot be changed:"
+    "message": "For chat models these lines are always added after the prompt, with a new random value in place of <token> for every request. They cannot be changed:"
   },
   "promptSave": {
     "message": "Save prompt"

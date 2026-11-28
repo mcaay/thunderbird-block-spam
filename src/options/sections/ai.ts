@@ -3,9 +3,10 @@
 
 import { CHATGPT_ORIGINS, USAGE_URL } from "../../ai/chatgptAuth";
 import { isLoopbackHost, originPattern, validateEndpoint } from "../../ai/http";
-import { checkDefinition, FIXED_ENDPOINTS, normalizeDefinition, PRESET_GROUPS, PRESETS } from "../../ai/presets";
+import { checkDefinition, destinationOf, endpointOrigin, FIXED_ENDPOINTS, normalizeDefinition, PRESET_GROUPS, PRESETS, saveProblems } from "../../ai/presets";
 import type { AccessPointDefinition, DefinitionProblem, Preset } from "../../ai/presets";
 import { DIAGNOSTICS } from "../../core/diagnostics";
+import { KEY_APPROVED_DESTINATIONS } from "../../core/keys";
 import { FIXED_INSTRUCTIONS, isSpam } from "../../core/score";
 import { DEFAULT_PROMPT } from "../../core/settings";
 import type { AccessPoint } from "../../core/types";
@@ -91,6 +92,10 @@ interface Editor {
   focus(): void;
   /** True while a field differs from the value the editor opened with. */
   dirty(): boolean;
+  /** Closed without saving: a host the editor obtained for "Load models" goes back unless something needs it. */
+  release(): void;
+  /** The host the open editor obtained and has not saved yet: a change elsewhere on the pane does not give it back. */
+  held(): string[];
 }
 
 /** An editor that was closed with changes: Undo of the confirmation opens it again as it was, with everything that was typed. */
@@ -124,6 +129,8 @@ export function aiSection(shell: Shell): Section {
   /** Results of Test, kept across redraws. */
   const tests = new Map<string, TestState>();
   let editor: Editor | null = null;
+  // The page closes with an editor open: what the editor obtained for "Load models" goes back too.
+  window.addEventListener("pagehide", () => editor?.release());
   let editorSerial = 0;
   /**
    * The editor that was closed with changes last (Cancel, Escape, another editor): its changes are discarded, and where
@@ -633,6 +640,7 @@ export function aiSection(shell: Shell): Section {
     }
     const key = left.id ?? NEW_SERVICE;
     editor = null;
+    left.release();
     const changed = left.dirty();
     if (changed) {
       const active = document.activeElement;
@@ -703,6 +711,7 @@ export function aiSection(shell: Shell): Section {
         drawLocalNote();
         drawEndpointHint();
         drawKeyHint();
+        drawKeyPlaceholder();
         lookUp();
       },
       attrs: { spellcheck: "false" },
@@ -738,9 +747,20 @@ export function aiSection(shell: Shell): Section {
     const key = h("input", {
       type: "password",
       id: `${prefix}-key`,
-      placeholder: existing !== null && existing.apiKey !== "" ? t("keyKeep") : t("keyPlaceholder"),
+      placeholder: t("keyPlaceholder"),
       attrs: { autocomplete: "off" },
     });
+    /** The stored key is kept only for the origin it was entered for: at another one the field asks for that host's key. */
+    const drawKeyPlaceholder = (): void => {
+      const stored = existing !== null && existing.apiKey !== "";
+      const next = endpointOrigin(FIXED_ENDPOINTS[type] ?? endpoint.value);
+      const same = stored && next === endpointOrigin(FIXED_ENDPOINTS[type] ?? existing.endpoint);
+      // While the address is not one yet, the field says nothing about a host.
+      const text = !stored || next === null ? t("keyPlaceholder") : same ? t("keyKeep") : t("keyPasteFor", hostOf(endpoint.value));
+      if (key.placeholder !== text) {
+        key.placeholder = text;
+      }
+    };
     const errors: Record<"name" | "endpoint" | "model" | "key", FieldError> = {
       name: fieldError(name, `${prefix}-name-error`),
       endpoint: fieldError(endpoint, `${prefix}-endpoint-error`),
@@ -787,6 +807,17 @@ export function aiSection(shell: Shell): Section {
     const granted = new Map<string, boolean>();
     /** The host the user agreed to in this editor, through "Load models". */
     let consented: string | null = null;
+    /** The exact destination named in that consent dialog (its port and path included). */
+    let consentedTo: string | null = null;
+    /** The destinations agreed to on this computer, read when the editor opens. Until then none counts. */
+    let approvedHere: ReadonlySet<string> = new Set();
+    void browser.storage.local
+      .get(KEY_APPROVED_DESTINATIONS)
+      .then((stored) => {
+        const value = stored[KEY_APPROVED_DESTINATIONS];
+        approvedHere = new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
+      })
+      .catch(() => undefined);
     const lookUp = (): void => {
       void refreshMailConsent();
       const pattern = patternOf(FIXED_ENDPOINTS[type] ?? endpoint.value);
@@ -872,10 +903,15 @@ export function aiSection(shell: Shell): Section {
       return first === null;
     }
 
-    /** True when the host was already allowed for this very service, or agreed to in this editor. */
-    function alreadyAllowed(pattern: string): boolean {
+    /**
+     * True when the host was already allowed for this very service, or agreed to in this editor, and, for an address
+     * that can be edited, this exact destination (port and path included) was agreed to on this computer.
+     */
+    function alreadyAllowed(pattern: string, definition: AccessPointDefinition): boolean {
       const stored = existing === null ? null : patternOf(existing.endpoint);
-      return granted.get(pattern) === true && (pattern === consented || pattern === stored);
+      const destination = destinationOf(definition);
+      const agreed = destination === null || approvedHere.has(destination) || destination === consentedTo;
+      return granted.get(pattern) === true && (pattern === consented || pattern === stored) && agreed;
     }
 
     /**
@@ -893,7 +929,7 @@ export function aiSection(shell: Shell): Section {
       // A service that stopped because the user withdrew the permission to send mail in Thunderbird asks for it again
       // with the host. Others are not asked: where Thunderbird never asked for it, nothing changes.
       const consentLost = mailConsentMissing() && existing?.lastError === DIAGNOSTICS.consentWithdrawn;
-      if (pattern === null || (alreadyAllowed(pattern) && !consentLost)) {
+      if (pattern === null || (alreadyAllowed(pattern, definition) && !consentLost)) {
         void guard(run, onError);
         return;
       }
@@ -911,17 +947,26 @@ export function aiSection(shell: Shell): Section {
           if (!(await requestAccess([pattern]))) {
             throw new Error(t("permissionDeclined"));
           }
+          if (granted.get(pattern) !== true) {
+            // Obtained by this editor: it goes back if the editor closes without saving.
+            obtained = pattern;
+          }
           granted.set(pattern, true);
           consented = pattern;
+          consentedTo = destinationOf(definition);
           await run();
           return true;
         },
       }).then(onClosed);
     }
 
+    /** A host this editor obtained through the consent dialog, until it is saved with the service. */
+    let obtained: string | null = null;
+
     const save = (): void => {
       const { definition, newKey } = readDefinition();
-      if (!showProblems(checkDefinition(definition, newKey !== null || (existing !== null && existing.apiKey !== "")))) {
+      // The checks of the background: a key left behind at another host, and a secret in a new address, included.
+      if (!showProblems(saveProblems(definition, existing, newKey))) {
         return;
       }
       saveStatus.clear();
@@ -941,7 +986,8 @@ export function aiSection(shell: Shell): Section {
             // Unavailable while the request runs: a second click cannot save the service twice.
             () =>
               whileBusy(saveButton, async () => {
-                const { id: savedId } = await send("saveAccessPoint", { id: existing?.id ?? null, definition: saved, apiKey: newKey });
+                const { id: savedId } = await send("saveAccessPoint", { id: existing?.id ?? null, definition: saved, apiKey: newKey, approved: true });
+                obtained = null;
                 if (waits) {
                   // Saved switched off: the background switches it on when the scan has finished.
                   await send("enableAfterScan", { id: savedId });
@@ -1112,8 +1158,22 @@ export function aiSection(shell: Shell): Section {
     drawLocalNote();
     drawEndpointHint();
     drawKeyHint();
+    drawKeyPlaceholder();
     lookUp();
-    editor = { id: existing?.id ?? null, serial, element, name: existing?.name ?? presetName, focus: () => name.focus(), dirty };
+    const release = (): void => {
+      if (obtained === null) {
+        return;
+      }
+      const origin = obtained;
+      obtained = null;
+      // Undo of the closed editor opens it again: it then asks again before anything is sent there.
+      granted.delete(origin);
+      consented = null;
+      consentedTo = null;
+      void send("giveBackHosts", { origins: [origin] }).catch(() => undefined);
+    };
+    const held = (): string[] => (obtained === null ? [] : [obtained]);
+    editor = { id: existing?.id ?? null, serial, element, name: existing?.name ?? presetName, focus: () => name.focus(), dirty, release, held };
     drawList();
     element.scrollIntoView({ block: "nearest" });
     if (focus === "key" && type !== "chatgpt") {
@@ -1265,7 +1325,7 @@ export function aiSection(shell: Shell): Section {
             }
             enabled.checked = true;
           }
-          await send("saveAccessPoint", { id: point.id, definition: definitionOf(point, { enabled: enabled.checked }), apiKey: null });
+          await send("saveAccessPoint", { id: point.id, definition: definitionOf(point, { enabled: enabled.checked }), apiKey: null, keep: editor?.held() ?? [] });
         }),
     });
     const withFocus = <T extends HTMLElement>(element: T, focus: string): T => {
@@ -1307,7 +1367,7 @@ export function aiSection(shell: Shell): Section {
             confirmLabel: t("remove"),
             danger: true,
             onConfirm: async () => {
-              const { revocationConfirmed } = await send("removeAccessPoint", { id: point.id });
+              const { revocationConfirmed } = await send("removeAccessPoint", { id: point.id, keep: editor?.held() ?? [] });
               tests.delete(point.id);
               forgetDiscarded();
               if (!revocationConfirmed) {
