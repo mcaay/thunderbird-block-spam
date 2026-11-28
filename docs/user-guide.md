@@ -177,7 +177,7 @@ Local servers reject requests from add-ons unless told otherwise. The editor of 
 
 ### What the AI receives
 
-Only this, and only for senders on neither list (plus messages you score yourself as a test):
+While mail is filtered, only this, and only for senders on neither list; a message you score yourself as a test is sent whoever sent it:
 
 ```
 From: <address of the sender>
@@ -189,7 +189,7 @@ Date: <date>
 <plain-text body, first 20,000 characters>
 ```
 
-Names are never sent, only the addresses. Attachments, remote content, other headers, other messages and the lists are never sent. Encrypted mail is never sent.
+The address fields go without names, only the addresses. The text goes as the sender wrote it, so within the limit it can hold names, signatures and quoted earlier messages. Attachments, remote content, other headers, other messages of your mailbox and the lists are never sent. Encrypted mail is never sent.
 
 Unknown senders are everyone you have not written to, also shops, banks and services you use: each of their messages is sent, because a sender whose mail passes is not remembered. To keep a sender's mail on this computer, trust it; the Log offers "Trust address" or "Trust domain" next to "Block" for mail that passed.
 

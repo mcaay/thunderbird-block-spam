@@ -1671,7 +1671,7 @@
     "message": "what is sent"
   },
   "aiHint": {
-    "message": "An AI service receives the address of the sender, the Reply\u2011To address if there is one, the addresses of the recipients without their names, the subject, the date and the first 20,000 characters of the text, and can answer with nothing but a probability from 0.00 to 1.00. Unknown senders are everyone you have not written to, also shops, banks and services: each of their messages is sent, except encrypted mail. To keep a sender’s mail on this computer, trust it."
+    "message": "An AI service receives the address of the sender, the Reply\u2011To address if there is one and the addresses of the recipients, all without names, the subject, the date and the first 20,000 characters of the text as the sender wrote it, which can hold names, signatures and quoted earlier messages, and can answer with nothing but a probability from 0.00 to 1.00. Unknown senders are everyone you have not written to, also shops, banks and services: each of their messages is sent, except encrypted mail. To keep a sender’s mail on this computer, trust it."
   },
   "aiSecretsHint": {
     "message": "API keys and sign\u2011ins are stored unencrypted in your Thunderbird profile. They are never written to the log and never exported."
@@ -2055,10 +2055,10 @@
     "message": "Block Spam will send mail from unknown senders, those on neither list, to $1, in the background, to get a spam probability."
   },
   "consentWhat": {
-    "message": "What is sent: the address of the sender, the Reply\u2011To address if there is one, the addresses of the recipients without their names, the subject, the date and the first 20,000 characters of the text. Attachments, remote content and other headers are never sent. Unknown senders are everyone you have not written to, also shops, banks and services: each of their messages is sent, except encrypted mail. To keep a sender’s mail on this computer, trust it."
+    "message": "What is sent: the address of the sender, the Reply\u2011To address if there is one and the addresses of the recipients, all without names, the subject, the date and the first 20,000 characters of the text as the sender wrote it, which can hold names, signatures and quoted earlier messages. Attachments, remote content and other headers are never sent. Unknown senders are everyone you have not written to, also shops, banks and services: each of their messages is sent, except encrypted mail. To keep a sender’s mail on this computer, trust it."
   },
   "consentNever": {
-    "message": "Mail from senders on your white list is never sent anywhere."
+    "message": "While mail is filtered, mail from senders on either list is never sent anywhere. Only a message you score yourself as a test is sent, whoever sent it."
   },
   "plainModelHint": {
     "message": "Use a plain model, without tools or connectors to mail, files or the web, because the text of mail from unknown senders goes to it."

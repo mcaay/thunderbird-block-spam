@@ -1671,7 +1671,7 @@
     "message": "wysyłane dane"
   },
   "aiHint": {
-    "message": "Usługa AI otrzymuje adres nadawcy, adres Reply\u2011To, jeśli występuje, adresy odbiorców bez imion i nazw, temat, datę i pierwsze 20 000 znaków treści, a odpowiedzieć może wyłącznie prawdopodobieństwem od 0,00 do 1,00. Nieznani nadawcy to wszyscy, do których nie piszesz, także sklepy, banki i usługi: każda ich wiadomość jest wysyłana, z wyjątkiem zaszyfrowanej. Aby poczta nadawcy zostawała na tym komputerze, zaufaj mu."
+    "message": "Usługa AI otrzymuje adres nadawcy, adres Reply\u2011To, jeśli występuje, i adresy odbiorców, wszystkie bez imion i nazw, temat, datę i pierwsze 20 000 znaków treści w postaci, w jakiej napisał ją nadawca, więc mogą się w niej znaleźć imiona i nazwiska, podpisy i cytowane wcześniejsze wiadomości, a odpowiedzieć może wyłącznie prawdopodobieństwem od 0,00 do 1,00. Nieznani nadawcy to wszyscy, do których nie piszesz, także sklepy, banki i usługi: każda ich wiadomość jest wysyłana, z wyjątkiem zaszyfrowanej. Aby poczta nadawcy zostawała na tym komputerze, zaufaj mu."
   },
   "aiSecretsHint": {
     "message": "Klucze API i dane logowania są przechowywane w profilu programu Thunderbird bez szyfrowania. Nigdy nie trafiają do logu ani do eksportu."
@@ -2055,10 +2055,10 @@
     "message": "Block Spam będzie w tle wysyłać pocztę od nieznanych nadawców, czyli tych spoza obu list, do $1, aby uzyskać prawdopodobieństwo spamu."
   },
   "consentWhat": {
-    "message": "Wysyłane są: adres nadawcy, adres Reply\u2011To, jeśli występuje, adresy odbiorców bez imion i nazw, temat, data i pierwsze 20 000 znaków treści. Załączniki, treści zdalne i pozostałe nagłówki nigdy nie są wysyłane. Nieznani nadawcy to wszyscy, do których nie piszesz, także sklepy, banki i usługi: każda ich wiadomość jest wysyłana, z wyjątkiem zaszyfrowanej. Aby poczta nadawcy zostawała na tym komputerze, zaufaj mu."
+    "message": "Wysyłane są: adres nadawcy, adres Reply\u2011To, jeśli występuje, i adresy odbiorców, wszystkie bez imion i nazw, temat, data i pierwsze 20 000 znaków treści w postaci, w jakiej napisał ją nadawca, więc mogą się w niej znaleźć imiona i nazwiska, podpisy i cytowane wcześniejsze wiadomości. Załączniki, treści zdalne i pozostałe nagłówki nigdy nie są wysyłane. Nieznani nadawcy to wszyscy, do których nie piszesz, także sklepy, banki i usługi: każda ich wiadomość jest wysyłana, z wyjątkiem zaszyfrowanej. Aby poczta nadawcy zostawała na tym komputerze, zaufaj mu."
   },
   "consentNever": {
-    "message": "Poczta od nadawców z białej listy nigdy nie jest nigdzie wysyłana."
+    "message": "Podczas filtrowania poczta od nadawców z którejkolwiek listy nigdy nie jest nigdzie wysyłana. Wysyłana jest tylko wiadomość, którą samodzielnie oceniasz w ramach testu, bez względu na nadawcę."
   },
   "plainModelHint": {
     "message": "Użyj zwykłego modelu, bez narzędzi i konektorów do poczty, plików czy internetu, bo trafia do niego treść poczty od nieznanych nadawców."
