@@ -803,6 +803,96 @@
   "scanDoneUntil": {
     "message": "Scan up to the end date finished. Messages read: $1. Entries added: $2. Mail sent after that date was not read: scan without an end date to put everyone you write to on the white list."
   },
+  "warnScanWaiting_one": {
+    "message": "$2 is not protected yet: no scan has read its sent mail. Until one has, its new mail is not checked, sent to an AI service or moved."
+  },
+  "warnScanWaiting_few": {
+    "message": "$2 are not protected yet: no scan has read their sent mail. Until one has, their new mail is not checked, sent to an AI service or moved."
+  },
+  "warnScanWaiting_many": {
+    "message": "$2 are not protected yet: no scan has read their sent mail. Until one has, their new mail is not checked, sent to an AI service or moved."
+  },
+  "warnScanWaitingRunning_one": {
+    "message": "$2 is protected when the scan of its sent mail has finished. Until then its new mail is not checked, sent to an AI service or moved."
+  },
+  "warnScanWaitingRunning_few": {
+    "message": "$2 are protected when the scan of their sent mail has finished. Until then their new mail is not checked, sent to an AI service or moved."
+  },
+  "warnScanWaitingRunning_many": {
+    "message": "$2 are protected when the scan of their sent mail has finished. Until then their new mail is not checked, sent to an AI service or moved."
+  },
+  "scanWaitingAnyway": {
+    "message": "Protect without the scan"
+  },
+  "accountWaitsForScan": {
+    "message": "Protected once a scan has read the sent mail of this account. Until then its new mail is not checked, sent to an AI service or moved. Tick the box to protect it without the scan."
+  },
+  "importScanned": {
+    "message": "The sent mail now counts as scanned for: $1."
+  },
+  "importScannedNone": {
+    "message": "The file counts no account here as scanned: scan your sent mail on the Overview."
+  },
+  "importAddedWhite": {
+    "message": "New on the white list: $1."
+  },
+  "importAddedWhiteMore": {
+    "message": "New on the white list: $1 and $2 more."
+  },
+  "importAddedBlack": {
+    "message": "New on the black list: $1."
+  },
+  "importAddedBlackMore": {
+    "message": "New on the black list: $1 and $2 more."
+  },
+  "importAddedPublicWhite": {
+    "message": "$1, a public mail provider: every sender there is trusted"
+  },
+  "importAddedPublicBlack": {
+    "message": "$1, a public mail provider: every sender there is blocked"
+  },
+  "importAddedOverWhite": {
+    "message": "$1, over an entry of the black list"
+  },
+  "importAddedOverBlack": {
+    "message": "$1, over an entry of the white list"
+  },
+  "importSkippedRefused": {
+    "message": "Skipped the folder $1: its role in Thunderbird rules it out of that list, as on the settings page."
+  },
+  "importTooLarge": {
+    "message": "This file is larger than $1 MB, far more than any Block Spam export. Choose the file you exported."
+  },
+  "importReplaceSummary": {
+    "message": "White list entries in the file: $1. Black list entries: $2. AI services: $3."
+  },
+  "importReplaceNoServices": {
+    "message": "none"
+  },
+  "importReplacePrompt": {
+    "message": "The prompt in the file differs from yours."
+  },
+  "importReplaceCutoff": {
+    "message": "The cutoff in the file differs from yours."
+  },
+  "undoChangedSince_one": {
+    "message": "$1 entry was changed since and stays as it is."
+  },
+  "undoChangedSince_few": {
+    "message": "$1 entries were changed since and stay as they are."
+  },
+  "undoChangedSince_many": {
+    "message": "$1 entries were changed since and stay as they are."
+  },
+  "resetTitle": {
+    "message": "Reset"
+  },
+  "resetHint": {
+    "message": "Deletes everything Block Spam keeps on this computer, ends ChatGPT sign\u2011ins and gives back the permissions you granted. To keep your lists and settings, export them first."
+  },
+  "resetText": {
+    "message": "This deletes the lists, the settings, the AI services with their keys and the log, ends ChatGPT sign\u2011ins and gives back the permissions you granted. It cannot be undone."
+  },
   "scanCheckFolders": {
     "message": "Check the Sent folders"
   },
@@ -1551,7 +1641,7 @@
     "message": "what is sent"
   },
   "aiHint": {
-    "message": "An AI service receives the address of the sender, the Reply\u2011To address if there is one, the addresses of the recipients without their names, the subject, the date and the first 20,000 characters of the text, and can answer with nothing but a probability from 0.00 to 1.00."
+    "message": "An AI service receives the address of the sender, the Reply\u2011To address if there is one, the addresses of the recipients without their names, the subject, the date and the first 20,000 characters of the text, and can answer with nothing but a probability from 0.00 to 1.00. Unknown senders are everyone you have not written to, also shops, banks and services: each of their messages is sent, except encrypted mail. To keep a sender’s mail on this computer, trust it."
   },
   "aiSecretsHint": {
     "message": "API keys and sign\u2011ins are stored unencrypted in your Thunderbird profile. They are never written to the log and never exported."
@@ -1563,13 +1653,13 @@
     "message": "Your lists, settings and log stay in your Thunderbird profile. By itself, Block Spam sends only mail from unknown senders, those on neither list, and only to the AI services you added."
   },
   "privacyProvider": {
-    "message": "What an AI service does with the mail it receives is governed by its provider’s terms. With no AI service, or with one that runs on this computer, no mail leaves the computer at all."
+    "message": "What an AI service does with the mail it receives is governed by its provider’s terms. With no AI service, or with one whose model runs on this computer, no mail leaves the computer at all; a local bridge to a cloud service sends it on."
   },
   "privacyAccess": {
     "message": "Block Spam asks Thunderbird only for the permissions it needs, never for full access to Thunderbird or your computer."
   },
   "privacyText": {
-    "message": "Nothing else leaves this computer, apart from messages you score yourself as a test. Block Spam collects no usage data and makes no other network request."
+    "message": "Nothing else leaves this computer, apart from messages you score yourself as a test. Besides scoring mail, Block Spam contacts only the AI services you added: to test them with a built\u2011in sample email (also right after you save one), to load their models and, for a ChatGPT plan, to sign in and keep the sign\u2011in. None of this carries your mail, and no usage data is collected. Like every request of Thunderbird, these carry the add\u2011on’s address and the Thunderbird version."
   },
   "servicesTitle": {
     "message": "AI services"
@@ -1932,7 +2022,7 @@
     "message": "Block Spam will send mail from unknown senders, those on neither list, to $1, in the background, to get a spam probability."
   },
   "consentWhat": {
-    "message": "What is sent: the address of the sender, the Reply\u2011To address if there is one, the addresses of the recipients without their names, the subject, the date and the first 20,000 characters of the text. Attachments, remote content and other headers are never sent."
+    "message": "What is sent: the address of the sender, the Reply\u2011To address if there is one, the addresses of the recipients without their names, the subject, the date and the first 20,000 characters of the text. Attachments, remote content and other headers are never sent. Unknown senders are everyone you have not written to, also shops, banks and services: each of their messages is sent, except encrypted mail. To keep a sender’s mail on this computer, trust it."
   },
   "consentNever": {
     "message": "Mail from senders on your white list is never sent anywhere."

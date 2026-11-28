@@ -35,7 +35,7 @@ import { COMMANDS, isCommandName } from "./core/commands";
 import type { CommandName } from "./core/commands";
 import { errorText } from "./core/decision";
 import { applySettingsPatch, manualEntry } from "./core/edit";
-import { chosenFolders, mayJoin, refusedFolders, screeningFolderPaths, withAccountSwitch } from "./core/folders";
+import { accountProtected, accountWaitsForScan, chosenFolders, coverageOf, mayJoin, refusedFolders, resolveSentFolders, screeningFolderPaths, unscannedAccounts, withAccountSwitch } from "./core/folders";
 import type { FolderFacts } from "./core/folders";
 import { Engine, stopsBeforeNow } from "./core/engine";
 import type { CommandOutcome, CommandUndo, LogActionUndo, ScanProgress } from "./core/engine";
@@ -65,7 +65,7 @@ import {
   withDefaults,
 } from "./core/settings";
 import { AppState } from "./core/state";
-import type { AccessPoint, ChatGptAuth, FolderRef, MessageInfo } from "./core/types";
+import type { AccessPoint, ChatGptAuth, Entry, FolderRef, MessageInfo } from "./core/types";
 import { BUNDLED_PUBLIC_DOMAINS } from "./data/publicDomains";
 import { DATA_COLLECTION } from "./tb/dataCollection";
 import { t, tCode, tn, useLanguage } from "./tb/i18n";
@@ -120,6 +120,36 @@ interface RunningScan {
   range: { from: number | null; to: number | null };
 }
 let scan: RunningScan | null = null;
+/** The job of the scan that runs, so that a reset can wait for its end. */
+let scanJob: Promise<void> | null = null;
+/** The run of "Score selected messages", so that a reset can wait for its end. */
+let scoringJob: Promise<unknown> | null = null;
+/** Set while a reset runs: no new work starts, and the state that is being deleted writes nothing any more. */
+let resetting = false;
+
+/** How long the confirmation of "Test AI on selected messages" stays valid. */
+const SCORE_TOKEN_MS = 2 * 60 * 1000;
+/** The selections the popup asked the user to confirm for the test: one use each, for exactly these messages. */
+const scoreTokens = new Map<string, { tabId: number; messages: MessageInfo[]; at: number }>();
+
+/** A tab id as the pages send it: a whole number. */
+function asTabId(value: unknown): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+    throw new ValidationError("tabId: expected the id of a tab");
+  }
+  return value;
+}
+
+/** A date of the scan: a finite number of milliseconds, or null for no limit. */
+function asScanDate(value: unknown, path: string): number | null {
+  return value === null ? null : asNumber(value, path);
+}
+
+/** The same messages, in any order. */
+function sameMessages(a: readonly MessageInfo[], b: readonly MessageInfo[]): boolean {
+  const ids = new Set(a.map((message) => message.id));
+  return a.length === b.length && ids.size === new Set(b.map((message) => message.id)).size && b.every((message) => ids.has(message.id));
+}
 /** What waits for the scan, as stored: "switch protection on", AI services to be switched on, and the choice to move mail without a verdict. See core/protectionWish. */
 let wish: ProtectionWish = NO_WISH;
 let scoring = false;
@@ -176,6 +206,8 @@ async function start(): Promise<void> {
     fatal = null;
     repair = null;
     await loadApprovals(raw[KEY_APPROVED_DESTINATIONS], state.accessPoints);
+    unscannedProtected = [];
+    autoScanned.clear();
     wish = readWish(raw[KEY_PROTECTION_WISH]);
     if (wish.waiting !== null && state.settings.protection) {
       // Protection was switched on some other way since: there is nothing left to wait for.
@@ -192,6 +224,8 @@ async function start(): Promise<void> {
       // The choice was made some other way since: there is nothing left to wait for.
       await saveWish({ ...wish, noVerdict: null });
     }
+    // Before anything else reads it: which accounts complete scans read, and an automatic scan for those that came after.
+    await coverAccounts().catch((error: unknown) => console.warn("Block Spam: the scanned accounts could not be checked", error));
     const waitingFor = wish.waiting ?? wish.services ?? wish.noVerdict;
     if (waitingFor !== null && scan?.progress.running !== true) {
       // Thunderbird was closed while the scan ran. The wish is kept, so the scan starts again and what waits follows it.
@@ -238,7 +272,7 @@ function requestTick(startup = false, periodic = false): void {
     () =>
       withKeepAlive(async () => {
         await ready;
-        if (app === null) {
+        if (app === null || resetting) {
           return;
         }
         if (periodic && !app.state.settings.periodicCheck) {
@@ -249,6 +283,7 @@ function requestTick(startup = false, periodic = false): void {
         // Read when the tick runs, so a tick that was already waiting picks it up too.
         const sweep = sweepOnTick;
         sweepOnTick = false;
+        await coverAccounts().catch((error: unknown) => console.warn("Block Spam: the scanned accounts could not be checked", error));
         await app.engine.tick({ sweep });
         requestAttention("loud");
       }),
@@ -304,10 +339,12 @@ browser.messages.onNewMailReceived.addListener((folder, list) => {
   queue.add(() =>
     withKeepAlive(async () => {
       await ready;
-      if (app === null) {
+      if (app === null || resetting) {
         return;
       }
       mail.resetCache();
+      // An account that came after the scan is not protected before its own scan.
+      await coverAccounts().catch((error: unknown) => console.warn("Block Spam: the scanned accounts could not be checked", error));
       await app.engine.handleNewMail({ accountId, path: folder.path }, messagePages(list));
       requestAttention("loud");
     }),
@@ -412,7 +449,7 @@ async function updateAttention(mode: AttentionMode): Promise<void> {
           inboxes: inboxes.filter((folder) => folder.accountId === account.id),
           hasJunk: junk.some((folder) => folder.accountId === account.id),
         })),
-        scanNeeded: state.sentScanAt === null,
+        scanNeeded: !scanCovers(state),
         hostGranted: (point) => !refused.has(point.id),
         now: Date.now(),
         scoringPausedUntil: state.ceiling.pausedUntil(Date.now()),
@@ -542,7 +579,104 @@ async function settingsInFront(): Promise<boolean> {
  * hand) never stand in for the scan.
  */
 function scanStillNeeded(state: AppState): boolean {
-  return scan?.progress.running === true || state.sentScanAt === null;
+  return scan?.progress.running === true || !scanCovers(state);
+}
+
+/**
+ * True when complete scans read the sent mail of every protected account: no scan ever ran to its end, or an account
+ * is protected whose sent mail no scan read (the user chose so), is false. An account that waits for its scan is not
+ * protected, so it does not count.
+ */
+function scanCovers(state: AppState): boolean {
+  // Null: an installation that counted as scanned, whose record coverAccounts has not filled yet.
+  return (state.scanned === null || state.scanned.length > 0) && unscannedProtected.length === 0;
+}
+
+/** The protected accounts whose sent mail no complete scan read, as found by coverAccounts. */
+let unscannedProtected: string[] = [];
+/** Accounts whose automatic scan started in this session: one that failed or was cancelled is not repeated by itself. */
+const autoScanned = new Set<string>();
+
+/** The accounts there are and the Sent folders a scan reads now. */
+async function sentFacts(state: AppState): Promise<{ accountIds: string[]; sent: FolderRef[] }> {
+  const [accounts, sentDefaults] = await Promise.all([mail.accounts(), mail.specialFolders("sent")]);
+  return { accountIds: accounts.map((account) => account.id), sent: resolveSentFolders(sentDefaults, state.settings) };
+}
+
+/**
+ * Brings the protection of every account in line with what complete scans read. Runs before mail is handled.
+ * - An installation from before the record counts every account and Sent folder there is now as scanned, once.
+ * - After a complete scan, an account, or a Sent folder of it, that no scan read is not protected yet: it waits for a
+ *   scan, which starts by itself, so that none of its mail goes to an AI service before. A failed or cancelled one
+ *   leaves it waiting, with the warning; the user can still protect it without the scan.
+ * Before the first complete scan nothing changes here: setup step 1 and the "scan first" questions ask.
+ */
+async function coverAccounts(): Promise<void> {
+  if (app === null) {
+    return;
+  }
+  const { state, engine } = app;
+  const { accountIds, sent } = await sentFacts(state);
+  if (app?.state !== state) {
+    return;
+  }
+  if (state.scanned === null) {
+    await state.setScanned(coverageOf(accountIds, sent), state.sentScanAt);
+  }
+  const unscanned = unscannedAccounts(accountIds, sent, state.scanned ?? []);
+  if ((state.scanned ?? []).length > 0) {
+    const now = Date.now();
+    let switches = state.settings.accountSwitches;
+    for (const accountId of unscanned) {
+      const item = switches.find((candidate) => candidate.accountId === accountId);
+      if (accountProtected(state.settings, accountId) && item?.scan !== "skipped") {
+        switches = withAccountSwitch(switches, accountId, false, now, "waiting");
+      }
+    }
+    // An account that waited and is covered now (the Sent folder that was not read is gone) is protected from now on.
+    for (const item of switches) {
+      if (item.scan === "waiting" && !item.on && !unscanned.includes(item.accountId)) {
+        switches = withAccountSwitch(switches, item.accountId, true, now);
+      }
+    }
+    if (switches !== state.settings.accountSwitches) {
+      state.settings = { ...state.settings, accountSwitches: switches };
+      await state.saveSettings();
+    }
+  }
+  unscannedProtected = unscanned.filter((accountId) => accountProtected(state.settings, accountId));
+  const waiting = accountIds.filter((accountId) => accountWaitsForScan(state.settings, accountId) && !autoScanned.has(accountId));
+  if (waiting.length > 0 && scan?.progress.running !== true) {
+    for (const accountId of waiting) {
+      autoScanned.add(accountId);
+    }
+    // From the start date of the last complete scan: the user's choice of how far back the contacts go.
+    beginScan(engine, state.scanFrom, null);
+  }
+}
+
+/**
+ * After a scan that read `read` to its end: the record takes it, and the accounts that waited for it are protected
+ * from now on (mail that arrived before is never touched, as when protection goes on).
+ */
+async function afterCompleteScan(state: AppState, read: ReturnType<typeof coverageOf>, from: number | null): Promise<void> {
+  await state.recordScan(read, from, Date.now());
+  const now = Date.now();
+  let switches = state.settings.accountSwitches;
+  for (const item of read) {
+    const current = switches.find((candidate) => candidate.accountId === item.accountId);
+    if (current?.scan === "waiting" && !current.on) {
+      switches = withAccountSwitch(switches, item.accountId, true, now);
+    } else if (current?.scan === "skipped") {
+      // Read now: it is protected like any other account.
+      switches = withAccountSwitch(switches, item.accountId, current.on, current.at);
+    }
+  }
+  if (switches !== state.settings.accountSwitches) {
+    state.settings = { ...state.settings, accountSwitches: switches };
+    await state.saveSettings();
+  }
+  await coverAccounts();
 }
 
 /** The dates of the running scan, for a wish that joins it. */
@@ -647,8 +781,14 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
   };
   scan = current;
   mail.resetCache();
-  void withKeepAlive(async () => {
+  scanJob = withKeepAlive(async () => {
+    // What the scan reads, taken as it starts: only that counts as scanned when it has run to its end.
+    let reads: ReturnType<typeof coverageOf> | null = null;
     try {
+      if (app?.engine === engine) {
+        const facts = await sentFacts(app.state);
+        reads = coverageOf(facts.accountIds, facts.sent);
+      }
       current.progress = await engine.scan(
         { from, to },
         (progress) => {
@@ -661,11 +801,11 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
     }
     // Remembered only for a scan that read everything up to now: one with an end date that has passed leaves the
     // newest sent mail unread. A start date alone is the user's choice of how far back the contacts go.
-    if (scan === current && app?.engine === engine && !untilEndDate && scanIsComplete(current.progress)) {
-      await app.state.setSentScan(Date.now()).catch((error: unknown) => console.error("Block Spam: the end of the scan could not be stored", error));
+    if (scan === current && app?.engine === engine && !untilEndDate && scanIsComplete(current.progress) && reads !== null) {
+      await afterCompleteScan(app.state, reads, from).catch((error: unknown) => console.error("Block Spam: the end of the scan could not be stored", error));
     }
     const waits = wish.waiting !== null || wish.services !== null || wish.noVerdict !== null;
-    if (scan === current && waits && untilEndDate && scanIsComplete(current.progress) && app?.engine === engine && app.state.sentScanAt === null) {
+    if (scan === current && waits && untilEndDate && scanIsComplete(current.progress) && app?.engine === engine && !scanCovers(app.state)) {
       // What waits needs the sent mail read up to now: the scan goes on from the same start date, without the end date.
       const open = <Range extends ScanRange>(range: Range | null): Range | null => (range === null ? null : { ...range, to: null });
       await saveWish({ ...wish, waiting: open(wish.waiting), services: open(wish.services), noVerdict: open(wish.noVerdict) }).catch((error: unknown) =>
@@ -679,7 +819,7 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
     }
     // A scan that ran to its end ends the warning about AI before the first scan.
     requestAttention("silent");
-  });
+  }).catch((error: unknown) => console.error("Block Spam: the scan failed", error));
 }
 
 // ---------------------------------------------------------------------------
@@ -697,7 +837,7 @@ browser.compose.onAfterSend.addListener((_tab, sendInfo) => {
     }
     await ready;
     const details = sendInfo.details;
-    if (app === null || details === undefined) {
+    if (app === null || details === undefined || resetting) {
       return;
     }
     const recipients = [...recipientStrings(details.to), ...recipientStrings(details.cc), ...recipientStrings(details.bcc)];
@@ -1324,6 +1464,45 @@ function asFolderRef(value: unknown, path: string): FolderRef {
   return { accountId: asString(record.accountId, `${path}.accountId`), path: asString(record.path, `${path}.path`) };
 }
 
+/** True when two entries are the same: list, kind, value, scope, source and date. */
+function sameEntry(a: Entry | undefined, b: Entry | undefined): boolean {
+  return a === b || (a !== undefined && b !== undefined && keyOf(a) === keyOf(b) && a.list === b.list && a.source === b.source && a.addedAt === b.addedAt);
+}
+
+/**
+ * Takes a change of the lists back, key by key, but only where the key still holds what the change left there
+ * (`wrote`; a key it does not name must be empty). A key changed since is left alone and counted. Without `wrote`
+ * (a record of an earlier version) every key is taken back.
+ */
+function undoChanges(state: AppState, remove: readonly string[], restore: readonly Entry[], wrote: readonly Entry[] | undefined): { removed: number; restored: number; changedSince: number } {
+  const unchanged = (key: string): boolean => wrote === undefined || sameEntry(state.entries.get(key), wrote.find((entry) => keyOf(entry) === key));
+  let removed = 0;
+  let restored = 0;
+  let changedSince = 0;
+  for (const key of new Set(remove)) {
+    if (!unchanged(key)) {
+      changedSince += 1;
+    } else if (state.removeEntry(key)) {
+      removed += 1;
+    }
+  }
+  const seen = new Set<string>();
+  for (const entry of restore) {
+    const key = keyOf(entry);
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    if (unchanged(key)) {
+      state.restoreEntry(entry);
+      restored += 1;
+    } else {
+      changedSince += 1;
+    }
+  }
+  return { removed, restored, changedSince };
+}
+
 function asLogActionUndo(value: unknown): LogActionUndo {
   const record = asRecord(value, "undo");
   const move = record.move === null ? null : asRecord(record.move, "undo.move");
@@ -1406,7 +1585,7 @@ const handlers: Handlers = {
       fatal,
       repair,
       scan: scan?.progress ?? null,
-      scanComplete: app !== null && app.state.sentScanAt !== null,
+      scanComplete: app !== null && scanCovers(app.state),
       signIn: {
         url: signIn?.url ?? null,
         error: signInError,
@@ -1427,7 +1606,7 @@ const handlers: Handlers = {
 
   async setProtection({ on }) {
     const { state } = need();
-    await switchProtection(state, on === true);
+    await switchProtection(state, asBoolean(on, "on"));
     // Switched by hand: a wish that waited for the scan is settled by this, and what the last one came to is history.
     // AI services that wait for the scan go on waiting.
     await saveWish({ ...wish, waiting: null, outcome: null });
@@ -1440,9 +1619,13 @@ const handlers: Handlers = {
     if (id === "") {
       throw new ValidationError("accountId: expected an account id");
     }
+    const wanted = asBoolean(on, "on");
+    // Switched on while it waits for the scan of its sent mail: the user protects it without that scan.
+    const skipped = wanted && accountWaitsForScan(state.settings, id);
     // The moment is taken here: mail that arrived in an account before it was switched on again is never touched.
-    state.settings.accountSwitches = withAccountSwitch(state.settings.accountSwitches, id, on === true, Date.now());
+    state.settings.accountSwitches = withAccountSwitch(state.settings.accountSwitches, id, wanted, Date.now(), skipped ? "skipped" : undefined);
     await state.saveSettings();
+    await coverAccounts().catch((error: unknown) => console.warn("Block Spam: the scanned accounts could not be checked", error));
     return null;
   },
 
@@ -1507,25 +1690,45 @@ const handlers: Handlers = {
 
   async updateSettings({ patch }) {
     const { state } = need();
-    const { settings, invalid } = applySettingsPatch(state.settings, patch);
-    // The menus of the page offer only folders that can be right in their list. The rule holds here too.
-    const lists = [settings.sentFoldersAdded, settings.monitoredFoldersAdded, settings.screeningFolders];
-    const before = [state.settings.sentFoldersAdded, state.settings.monitoredFoldersAdded, state.settings.screeningFolders];
-    if (JSON.stringify(lists) !== JSON.stringify(before)) {
+    asRecord(patch, "patch");
+    // The patch is applied to the settings as they are when it is written: a change made while the folders were
+    // looked up (protection, an account switched) is kept, never put back to what it was.
+    let next = applySettingsPatch(state.settings, patch);
+    for (let checked = 0; ; checked += 1) {
+      const lists = (settings: typeof state.settings) => [settings.sentFoldersAdded, settings.monitoredFoldersAdded, settings.screeningFolders];
+      const proposed = JSON.stringify(lists(next.settings));
+      if (proposed === JSON.stringify(lists(state.settings))) {
+        break;
+      }
+      // The menus of the page offer only folders that can be right in their list. The rule holds here too.
       const [facts, sentDefaults, inboxes] = await Promise.all([
-        folderFacts(new Set(lists.flat().map((folder) => folder.accountId))),
+        folderFacts(new Set(lists(next.settings).flat().map((folder) => folder.accountId))),
         mail.specialFolders("sent"),
         mail.specialFolders("inbox"),
       ]);
-      const refused = refusedFolders(state.settings, settings, facts, sentDefaults, inboxes);
+      const latest = applySettingsPatch(state.settings, patch);
+      if (JSON.stringify(lists(latest.settings)) !== proposed && checked < 3) {
+        // The folders changed meanwhile: the rule is checked again for what is written now.
+        next = latest;
+        continue;
+      }
+      const refused = refusedFolders(state.settings, latest.settings, facts, sentDefaults, inboxes);
       if (refused.length > 0) {
         throw new ValidationError(`folders: not possible in this list: ${refused.map(folderKey).join(", ")}`, "folder-role");
       }
+      next = latest;
+      break;
     }
+    const { settings, invalid } = next;
     const periodicChanged = settings.periodicCheck !== state.settings.periodicCheck;
     const languageChanged = settings.language !== state.settings.language;
+    const sentChanged = JSON.stringify([settings.sentFoldersAdded, settings.sentFoldersRemoved]) !== JSON.stringify([state.settings.sentFoldersAdded, state.settings.sentFoldersRemoved]);
     state.settings = settings;
     await state.saveSettings();
+    if (sentChanged) {
+      // A Sent folder that no scan read is scanned before its account is protected again.
+      await coverAccounts().catch((error: unknown) => console.warn("Block Spam: the scanned accounts could not be checked", error));
+    }
     if (languageChanged) {
       // The menu and the button speak the new language at once. Open pages draw themselves anew.
       await useLanguage(settings.language);
@@ -1561,32 +1764,36 @@ const handlers: Handlers = {
     mail.resetCache();
     await withKeepAlive(() => engine.sweepIfNeeded());
     // How the page takes the add back exactly: a new entry is removed, one that was moved or marked as made by hand is put back as it was.
-    const undo = { remove: result === "added" ? [key] : [], restore: previous !== undefined && (result === "moved" || result === "source-updated") ? [previous] : [] };
+    // `wrote` is what the add left: Undo changes the key only while it still holds that.
+    const written = state.entries.get(key);
+    const undo = {
+      remove: result === "added" ? [key] : [],
+      restore: previous !== undefined && (result === "moved" || result === "source-updated") ? [previous] : [],
+      wrote: written === undefined ? [] : [{ ...written }],
+    };
     return { value: entry.value, kind: entry.kind, list: entry.list, result, undo };
   },
 
-  async removeEntries({ keys }) {
+  async removeEntries({ keys: rawKeys, wrote: rawWrote }) {
     const { state } = need();
-    let removed = 0;
-    for (const key of keys) {
-      if (state.removeEntry(key)) {
-        removed += 1;
-      }
-    }
+    const keys = asArray(rawKeys, "keys", asString);
+    // For an Undo: what the change left under these keys. A key that holds something else now is left alone.
+    const wrote = rawWrote === undefined ? undefined : asArray(rawWrote, "wrote", validateEntry);
+    const undone = undoChanges(state, keys, [], wrote);
     await state.saveEntries();
-    return { removed };
+    return { removed: undone.removed, changedSince: undone.changedSince };
   },
 
-  async restoreEntries({ entries }) {
+  async restoreEntries({ entries, wrote: rawWrote }) {
     const { state, engine } = need();
-    const restored = asArray(entries, "entries", validateEntry);
-    for (const entry of restored) {
-      state.restoreEntry(entry);
-    }
+    const restore = asArray(entries, "entries", validateEntry);
+    // For an Undo: what the change left under these keys (none for a removal). A key that holds something else now is left alone.
+    const wrote = rawWrote === undefined ? undefined : asArray(rawWrote, "wrote", validateEntry);
+    const undone = undoChanges(state, [], restore, wrote);
     await state.saveEntries();
     mail.resetCache();
     await withKeepAlive(() => engine.sweepIfNeeded());
-    return { restored: restored.length };
+    return { restored: undone.restored, changedSince: undone.changedSince };
   },
 
   async logAction({ entry: raw, action }) {
@@ -1606,8 +1813,13 @@ const handlers: Handlers = {
     return withKeepAlive(() => engine.undoLogAction(undo));
   },
 
-  async startScan({ from, to }) {
+  async startScan({ from: rawFrom, to: rawTo }) {
     const { engine } = need();
+    const from = asScanDate(rawFrom, "from");
+    const to = asScanDate(rawTo, "to");
+    if (from !== null && to !== null && from >= to) {
+      throw new ValidationError("to: the end date must come after the start date");
+    }
     if (scan?.progress.running === true) {
       throw new Error(t("errorScanRunning"));
     }
@@ -1626,7 +1838,8 @@ const handlers: Handlers = {
     return null;
   },
 
-  async createScreeningFolder({ accountId }) {
+  async createScreeningFolder({ accountId: rawAccountId }) {
+    const accountId = asString(rawAccountId, "accountId");
     // The page asked for the right to create folders for this click: it goes back once no folder is being made.
     creatingFolders += 1;
     try {
@@ -1852,20 +2065,31 @@ const handlers: Handlers = {
 
   async importData({ file, mode }) {
     const { state, engine } = need();
+    const how = asOneOf(mode, ["merge", "replace"] as const, "mode");
     const accounts = await mail.accounts();
     const folders = new Set<string>();
+    const facts: FolderFacts[] = [];
     for (const account of accounts) {
       for (const folder of await browser.folders.query({ accountId: account.id })) {
         folders.add(folderKey({ accountId: account.id, path: folder.path }));
+        facts.push({ accountId: account.id, path: folder.path, specialUse: folder.specialUse ?? [] });
       }
     }
+    const [sentDefaults, inboxes] = await Promise.all([mail.specialFolders("sent"), mail.specialFolders("inbox")]);
+    // Staged on a copy, taken as the live state only once everything is checked and written.
+    const staged = { settings: state.settings, entries: new Map(state.entries), accessPoints: [...state.accessPoints] };
     const previous = [...state.accessPoints];
     const movedBefore = state.settings.noVerdictAction !== "leave";
     let report;
     try {
-      report = applyImport(state, file, mode === "replace" ? "replace" : "merge", {
+      report = applyImport(staged, file, how, {
         accounts,
         folders,
+        folderFacts: facts,
+        sentDefaults,
+        inboxes,
+        publicDomains: state.publicDomains,
+        now: Date.now(),
         newId: () => crypto.randomUUID(),
         checkAccessPoint: checkImportedDefinition,
         needsSecret: (definition) => {
@@ -1881,48 +2105,43 @@ const handlers: Handlers = {
       // The page says in the user's language that the file is not valid, and adds the detail.
       throw error instanceof ValidationError && error.code === "" ? new ValidationError(error.message, "import-invalid") : error;
     }
-    // A file whose entries came from a scan of the sent mail brings that scan along, so that a move to another
-    // computer does not ask for it again. A replacing file without them replaces what the scan learned here too.
-    if (report.scanEntries && state.sentScanAt === null) {
-      await state.setSentScan(Date.now());
-    } else if (!report.scanEntries && report.mode === "replace" && state.sentScanAt !== null) {
-      await state.setSentScan(null);
-    }
+    // A replacing file brings what its scans read, for the accounts and Sent folders found here. A merge never marks
+    // anything as scanned: lists from someone else say nothing about the sent mail here.
+    const scanned = report.scanned ?? undefined;
     let servicesOff = 0;
     let noVerdictKept = false;
+    if (report.mode === "replace") {
+      // An account that the file's scans did not read waits for its own scan and is not protected before. Without
+      // any scan in the file, nobody is learned.
+      const covered = (scanned ?? []).length > 0;
+      if (state.settings.protection && !covered) {
+        // Protection is on and nobody was learned: an imported service that is switched on would get mail from
+        // people the user writes to without having been asked. It arrives switched off, and the report says so.
+        for (const point of staged.accessPoints.filter((item) => item.enabled)) {
+          point.enabled = false;
+          servicesOff += 1;
+        }
+        if (!movedBefore && staged.settings.noVerdictAction !== "leave") {
+          // The same for a choice of the file that would start moving mail without a verdict: mail from people the
+          // user writes to would be moved without the question having been asked. It stays where it is, and the report says so.
+          staged.settings = { ...staged.settings, noVerdictAction: "leave" };
+          noVerdictKept = true;
+        }
+      }
+    }
+    // A merge can be taken back: what it added and what it moved is kept until the next import.
+    const { undo, ...summary } = report;
+    const undoId = undo === null ? null : crypto.randomUUID();
+    // One write: a failed one leaves the old configuration whole.
+    await state.commit(scanned === undefined ? staged : { ...staged, scanned }, Date.now(), undo === null ? {} : { [KEY_LAST_IMPORT]: { id: undoId, ...undo } });
+    if (undo === null) {
+      await store.remove([KEY_LAST_IMPORT]);
+    }
     if (report.mode === "replace") {
       // The services that waited for the scan are gone with the replaced ones, and a choice that waited is settled by the settings of the file.
       if (wish.services !== null || wish.servicesOutcome !== null || wish.noVerdict !== null || wish.noVerdictOutcome !== null) {
         await saveWish({ ...wish, services: null, servicesOutcome: null, noVerdict: null, noVerdictOutcome: null });
       }
-      if (state.settings.protection && scanStillNeeded(state)) {
-        // Protection is on and nobody was learned: an imported service that is switched on would get mail from
-        // people the user writes to without having been asked. It arrives switched off, and the report says so.
-        for (const point of state.accessPoints.filter((item) => item.enabled)) {
-          point.enabled = false;
-          servicesOff += 1;
-        }
-        if (!movedBefore && state.settings.noVerdictAction !== "leave") {
-          // The same for a choice of the file that would start moving mail without a verdict: mail from people the
-          // user writes to would be moved without the question having been asked. It stays where it is, and the report says so.
-          state.settings.noVerdictAction = "leave";
-          noVerdictKept = true;
-        }
-      }
-    }
-    state.whiteAdded = true;
-    await state.saveSettings();
-    await state.saveEntries();
-    await state.saveAccessPoints();
-    // A merge can be taken back: what it added and what it moved is kept until the next import.
-    const { undo, ...summary } = report;
-    const undoId = undo === null ? null : crypto.randomUUID();
-    if (undo === null) {
-      await store.remove([KEY_LAST_IMPORT]);
-    } else {
-      await store.set({ [KEY_LAST_IMPORT]: { id: undoId, ...undo } });
-    }
-    if (report.mode === "replace") {
       // The replaced ChatGPT sign-ins are gone: end their sessions. Their tokens are
       // cleared first, so that a token refresh still running is not installed.
       const sessions = previous.map((point) => point.auth);
@@ -1932,9 +2151,10 @@ const handlers: Handlers = {
       await Promise.all(sessions.map((auth) => revoke(auth).catch(() => false)));
       // A sign-in started again for a replaced service ends with it.
       await cancelSignInOf(previous.map((point) => point.id));
-      // The hosts of the replaced services go back, unless a service of the file needs them.
+      // The hosts of the replaced services go back, unless a service of the committed file needs them.
       await releaseHosts(previous.flatMap((point) => requiredOrigins(point) ?? []), state.accessPoints);
       await releaseMailConsent(state);
+      await coverAccounts().catch((error: unknown) => console.warn("Block Spam: the scanned accounts could not be checked", error));
     }
     mail.resetCache();
     await withKeepAlive(() => engine.sweepIfNeeded());
@@ -1944,30 +2164,27 @@ const handlers: Handlers = {
   async undoImport({ id }) {
     const { state, engine } = need();
     const raw = (await browser.storage.local.get(KEY_LAST_IMPORT))[KEY_LAST_IMPORT];
-    let stored: { id: string; remove: string[]; restore: ReturnType<typeof validateEntry>[] };
+    let stored: { id: string; remove: string[]; restore: ReturnType<typeof validateEntry>[]; wrote: ReturnType<typeof validateEntry>[] };
     try {
       const record = asRecord(raw, "lastImport");
-      stored = { id: asString(record.id, "lastImport.id"), remove: asArray(record.remove, "lastImport.remove", asString), restore: asArray(record.restore, "lastImport.restore", validateEntry) };
+      stored = {
+        id: asString(record.id, "lastImport.id"),
+        remove: asArray(record.remove, "lastImport.remove", asString),
+        restore: asArray(record.restore, "lastImport.restore", validateEntry),
+        wrote: record.wrote === undefined ? [] : asArray(record.wrote, "lastImport.wrote", validateEntry),
+      };
     } catch {
       throw new ValidationError("undo: there is no import to take back", "undo-gone");
     }
-    if (stored.id !== id) {
+    if (stored.id !== asString(id, "id")) {
       throw new ValidationError("undo: another import was made since", "undo-gone");
     }
     await store.remove([KEY_LAST_IMPORT]);
-    let removed = 0;
-    for (const key of stored.remove) {
-      if (state.removeEntry(key)) {
-        removed += 1;
-      }
-    }
-    for (const entry of stored.restore) {
-      state.restoreEntry(entry);
-    }
+    const undone = undoChanges(state, stored.remove, stored.restore, stored.wrote.length === 0 && Array.isArray(asRecord(raw, "lastImport").wrote) === false ? undefined : stored.wrote);
     await state.saveEntries();
     mail.resetCache();
     await withKeepAlive(() => engine.sweepIfNeeded());
-    return { removed, restored: stored.restore.length };
+    return { removed: undone.removed, restored: undone.restored, changedSince: undone.changedSince };
   },
 
   async forgetImport() {
@@ -1976,34 +2193,73 @@ const handlers: Handlers = {
   },
 
   async resetData() {
-    if (scan !== null) {
-      scan.cancelled = true;
+    if (resetting) {
+      throw new Error(t("errorNotReady"));
     }
-    // Let running jobs finish first, so that nothing is written after the reset.
-    await queue.idle();
-    scan = null;
-    signInError = "";
-    await clearSignIn(true);
-    // The tokens are about to be forgotten, and the raw data the page offers to download
-    // contains them: end those sessions first, as signing out and removing do.
-    await Promise.all(storedSessions(await store.all()).map((auth) => revoke(auth).catch(() => false)));
-    await store.clear();
-    await releaseEverything();
-    ready = start();
-    await ready;
+    // A reset is final: from here on no new work starts, and the old state writes nothing any more, so that a scan,
+    // a test, live learning or a token refresh still running cannot bring back what is deleted.
+    resetting = true;
+    try {
+      if (app !== null) {
+        app.state.retire();
+        // Work that runs (a check of new mail) stops at its next message: the state that is being deleted protects nothing.
+        app.state.settings = { ...app.state.settings, protection: false };
+      }
+      if (scan !== null) {
+        scan.cancelled = true;
+      }
+      // Running work ends first: the queued jobs, the scan, the test of selected messages.
+      await queue.idle();
+      await scanJob?.catch(() => undefined);
+      await scoringJob?.catch(() => undefined);
+      scan = null;
+      scanJob = null;
+      signInError = "";
+      await clearSignIn(true);
+      // The tokens are about to be forgotten, and the raw data the page offers to download
+      // contains them: end those sessions first, as signing out and removing do. Read after the work above has
+      // ended, so that a token a refresh got meanwhile is ended too.
+      await Promise.all(storedSessions(await store.all()).map((auth) => revoke(auth).catch(() => false)));
+      await store.clear();
+      await releaseEverything();
+      app = null;
+      ready = start();
+      await ready;
+    } catch (error) {
+      // A reset that failed on the way leaves the add-on as storage has it now, never with the state that writes nothing.
+      ready = start();
+      await ready;
+      throw error;
+    } finally {
+      resetting = false;
+    }
     await syncAlarm();
     requestTick();
     return null;
   },
 
-  async selection({ tabId }) {
+  async selection({ tabId, confirm }) {
     const { engine } = need();
-    const messages = await messagesOfTab(await browser.tabs.get(tabId), SCORE_SELECTED_LIMIT);
+    const tab = asTabId(tabId);
+    const messages = await messagesOfTab(await browser.tabs.get(tab), SCORE_SELECTED_LIMIT);
     const only = messages.length === 1 ? messages[0] : undefined;
+    // Asked before the question "send these?": the answer is good for exactly these messages, once, for a short while.
+    let token: string | null = null;
+    if (confirm === true && messages.length > 0 && messages.length <= SCORE_SELECTED_LIMIT) {
+      const now = Date.now();
+      for (const [id, item] of scoreTokens) {
+        if (now - item.at > SCORE_TOKEN_MS) {
+          scoreTokens.delete(id);
+        }
+      }
+      token = crypto.randomUUID();
+      scoreTokens.set(token, { tabId: tab, messages, at: now });
+    }
     return {
       count: Math.min(messages.length, SCORE_SELECTED_LIMIT + 1),
       limit: SCORE_SELECTED_LIMIT,
       sender: only === undefined ? null : await engine.describeSender(only),
+      token,
     };
   },
 
@@ -2012,7 +2268,7 @@ const handlers: Handlers = {
     if (!isCommandName(command)) {
       throw new ValidationError("command: expected one of the four commands");
     }
-    const record = await recordCommand(command, await messagesOfTab(await browser.tabs.get(tabId)), "popup");
+    const record = await recordCommand(command, await messagesOfTab(await browser.tabs.get(asTabId(tabId))), "popup");
     return record ?? { id: "", time: Date.now(), source: "popup", lines: [t("popupNothingSelected")], failed: true, undoable: false };
   },
 
@@ -2078,25 +2334,36 @@ const handlers: Handlers = {
     return null;
   },
 
-  async scoreSelected({ tabId }) {
+  async scoreSelected({ tabId, token }) {
     const { engine } = need();
+    const tab = asTabId(tabId);
     if (scoring) {
       throw new Error(t("errorScoringRunning"));
     }
-    const messages = await messagesOfTab(await browser.tabs.get(tabId), SCORE_SELECTED_LIMIT);
-    if (messages.length === 0) {
-      return { selected: 0, scored: 0, failed: 0 };
+    // Claimed before anything is awaited: one confirmation is one run, for the messages the user saw counted.
+    const claim = typeof token === "string" ? scoreTokens.get(token) : undefined;
+    if (typeof token === "string") {
+      scoreTokens.delete(token);
     }
-    if (messages.length > SCORE_SELECTED_LIMIT) {
-      throw new Error(t("popupScoreTooMany", SCORE_SELECTED_LIMIT));
+    if (claim === undefined || claim.tabId !== tab || Date.now() - claim.at > SCORE_TOKEN_MS) {
+      throw new ValidationError("selection: confirm the messages again", "selection-changed");
     }
     scoring = true;
     try {
+      const current = await messagesOfTab(await browser.tabs.get(tab), SCORE_SELECTED_LIMIT);
+      if (!sameMessages(current, claim.messages)) {
+        // Another selection than the one confirmed: the popup asks again.
+        throw new ValidationError("selection: the selection changed since it was confirmed", "selection-changed");
+      }
+      const messages = claim.messages;
       mail.resetCache();
-      const summary = await withKeepAlive(() => engine.scoreSelected(messages));
+      const job = withKeepAlive(() => engine.scoreSelected(messages));
+      scoringJob = job;
+      const summary = await job;
       return { selected: messages.length, ...summary };
     } finally {
       scoring = false;
+      scoringJob = null;
     }
   },
 
@@ -2150,6 +2417,10 @@ browser.runtime.onMessage.addListener((message, sender) => {
   return (async (): Promise<Reply<unknown>> => {
     try {
       await ready;
+      if (resetting && message.blockSpam !== "getStatus") {
+        // Nothing new starts while everything is being deleted.
+        throw new Error(t("errorNotReady"));
+      }
       if (fatal !== null && !ALWAYS_ALLOWED.includes(message.blockSpam)) {
         throw new Error(fatal);
       }

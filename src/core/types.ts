@@ -90,6 +90,12 @@ export interface AccountSwitch {
   on: boolean;
   /** When it was switched (epoch milliseconds). Mail that arrived before an account was switched on again is never handled. */
   at: number;
+  /**
+   * - waiting: switched off by Block Spam because no complete scan read the sent mail of this account (it, or a Sent
+   *   folder of it, came after the scan). A scan that reads it switches it on.
+   * - skipped: the user protects it without that scan.
+   */
+  scan?: "waiting" | "skipped";
 }
 
 export type AccessPointType = "systemone" | "openai-decisions" | "openai-chat" | "anthropic" | "chatgpt";

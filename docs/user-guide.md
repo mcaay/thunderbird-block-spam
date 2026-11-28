@@ -101,7 +101,7 @@ Requires Thunderbird 153 or newer.
 
 The Overview of the settings page lists three steps, each with its button. Until the first one is done, the toolbar popup says "Setup is not finished" and leads there.
 
-1. **Scan your sent mail.** The button starts the scan in place and shows its progress. This puts the people you already write to on the white list. The step is done when a scan has run to its end and read your sent mail up to today, so without an end date in the past; Block Spam remembers that. People you write to or trust by hand in the meantime go on the white list too, but they do not stand in for the scan.
+1. **Scan your sent mail.** The button starts the scan in place and shows its progress. This puts the people you already write to on the white list. The step is done when a scan has run to its end and read your sent mail up to today, so without an end date in the past; Block Spam remembers which accounts and Sent folders it read. People you write to or trust by hand in the meantime go on the white list too, but they do not stand in for the scan. A mail account or a Sent folder that you add later is scanned by itself, from the same start date, and the account is protected once that scan has finished; until then none of its mail is checked, sent to an AI service or moved. If that scan fails or is cancelled, the Overview names the account and offers to scan again or to protect it without the scan.
 2. **Optional: add an AI service.** The button opens the AI pane on the list of services to choose from.
 3. **Switch protection on.** Mail that arrived before protection was switched on is never touched. If an AI service is on, or mail without an AI verdict is set to be moved, before the scan was run or while a scan is still running, Block Spam asks first and offers to scan or to wait: until the scan, the people you already write to count as unknown senders, so their mail would be sent to the AI service or moved. The same question is asked when you choose to move mail without an AI verdict while protection is on already; that choice then waits for the scan as well. Choose that and you can leave: protection switches on by itself when the scan has finished, also when the settings page is closed by then, and a note under the switch lets you call it off. If the scan is cancelled or fails, the page says that protection was not switched on and why.
 
@@ -189,7 +189,9 @@ Date: <date>
 <plain-text body, first 20,000 characters>
 ```
 
-Names are never sent, only the addresses. Attachments, remote content, other headers, other messages and the lists are never sent.
+Names are never sent, only the addresses. Attachments, remote content, other headers, other messages and the lists are never sent. Encrypted mail is never sent.
+
+Unknown senders are everyone you have not written to, also shops, banks and services you use: each of their messages is sent, because a sender whose mail passes is not remembered. To keep a sender's mail on this computer, trust it; the Log offers "Trust address" or "Trust domain" next to "Block" for mail that passed.
 
 
 ## Forwarded mail
@@ -204,13 +206,19 @@ Spam that reaches you through another mailbox's automatic forwarding or copy rul
 
 ## Privacy and permissions
 
-- What leaves the computer: the text shown under [What the AI receives](#what-the-ai-receives), only to AI services you added, only for unknown senders, plus messages you explicitly score as a test. A message whose From field cannot be read has no sender to look up, so it counts as mail from an unknown sender, also when it comes from someone on your white list. There is no telemetry and no other network request.
+- What leaves the computer: the text shown under [What the AI receives](#what-the-ai-receives), only to AI services you added, only for unknown senders, plus messages you explicitly score as a test. A message whose From field cannot be read has no sender to look up, so it counts as mail from an unknown sender, also when it comes from someone on your white list. Besides scoring mail, Block Spam contacts only the AI services you added: to test them with a built-in sample email (also right after you save one), to load their models and, for a ChatGPT plan, to sign in and keep the sign-in. None of this carries your mail, and no usage data is collected. Like every request of Thunderbird, these requests carry the add-on's address and the Thunderbird version. A service on this computer keeps your mail here only when it runs the model itself; a local bridge to a cloud service sends the mail on to that service.
 - The Overview says this in short under "Privacy", with the details under "Learn more".
 - Lists, settings and the log are stored locally in the Thunderbird profile. API keys and sign-in tokens are stored there unencrypted. They are never written to the log and never exported. An export file lists everyone you write to: keep it as private as your mail.
 - Required permissions: see your accounts and folders, read messages, move messages, mark messages read (for mail moved to Spam), the compose window (to learn recipients when you send), storage, alarms, notifications, and the context menu entry.
 - Where Thunderbird asks for permission to share personal communications and personally identifying information, Block Spam asks for both with the first AI service. If you withdraw either in the Add-ons Manager, nothing is sent any more and the Overview says to edit the service and press "Save" to allow them again.
 - Optional permissions, asked for when a feature is first used and given back when nothing needs them any more: creating a screening folder (until the folder is made), the host of each AI service (until the last service on that host is removed), and reading the sign-in redirect for the ChatGPT plan (until the sign-in has ended).
+- Settings, Advanced, "Reset everything…" deletes everything Block Spam keeps, ends ChatGPT sign-ins and gives back the permissions. An import shows what the file holds before "Replace everything", applies the folder rules of the settings page, and names what a merge added.
 - The add-on does not check SPF, DKIM or DMARC itself, does not look at attachments, does not set Thunderbird's junk flag and does not process mail that arrived before protection was switched on. It reads what your mail server found, and only what the server of your account wrote: Block Spam learns from the mail of each account which server that is. When the AI scores a message as spam, the sender goes on the black list only when that server verified it (DMARC passed for the sender's domain, or without a DMARC result a DKIM signature of that domain). When the headers cannot be read, carry no such header of your server, or show that the sender was not verified, the message still goes to Spam, but nobody is put on the black list, so a forged message cannot block a real organization. The same holds for services that carry other people's messages, such as PayPal, Google or GitHub, and for a sender whose earlier mail passed. A message from a sender on your white list whose From your server explicitly failed (DMARC failed) is not trusted: it is never sent to an AI service and is handled like mail without an AI verdict. The Log always says why.
+
+
+## Uninstalling
+
+Thunderbird deletes the add-on's data with it: the lists, the settings, the log and the keys. A ChatGPT plan sign-in ends at OpenAI only when Block Spam ends it, so remove the ChatGPT plan service first (or use Settings, Advanced, "Reset everything…"), then remove the add-on in Add-ons and Themes.
 
 
 ## Build

@@ -28,7 +28,7 @@ export interface FolderEditorOptions {
     label: string;
     on: (account: AccountView) => boolean;
     /** Said in place of the folders of an account that is switched off. */
-    offNote: string;
+    offNote: (account: AccountView) => string;
     onChange: (account: AccountView, on: boolean) => void;
   };
 }
@@ -70,7 +70,7 @@ export function folderEditors(accounts: readonly AccountView[], options: FolderE
           switchRow = check.row;
         }
         if (accountSwitch !== undefined && !on) {
-          return h("div", { class: "account-block" }, h("h3", {}, ...addressed(account.name)), switchRow, description(accountSwitch.offNote, null, "indent"));
+          return h("div", { class: "account-block" }, h("h3", {}, ...addressed(account.name)), switchRow, description(accountSwitch.offNote(account), null, "indent"));
         }
         const selectId = `${options.id}-add-${account.id}`;
         const select = h(

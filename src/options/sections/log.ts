@@ -6,7 +6,7 @@ import type { LogActionOutcome, LogActionUndo } from "../../core/engine";
 import { entriesFromArray } from "../../core/lists";
 import type { EntryMap } from "../../core/lists";
 import { logEntryKey } from "../../core/log";
-import { expectsMove, fittingAction, logOffer } from "../../core/logAction";
+import { expectsMove, fittingAction, logOffer, secondAction } from "../../core/logAction";
 import type { LogAction } from "../../core/logAction";
 import { SCOPE_ALL } from "../../core/types";
 import type { LogEntry, Outcome, Settings } from "../../core/types";
@@ -315,24 +315,37 @@ export function logSection(): Section {
     /** The accessible name: the label and what it acts on. */
     name: string;
     action: LogAction | null;
+    /** A second, quiet action: trusting a sender whose mail passed, so that its next messages stay on this computer. */
+    second?: Offer | null;
   }
 
-  /** The one action that fits a row, given the decision and the lists as they are now. Its label names exactly what it changes. */
-  function offer(entry: LogEntry): Offer | null {
-    const fitting = fittingAction(entry);
+  /** What one action of a row would do, given the decision and the lists as they are now. Its label names exactly what it changes. */
+  function offerOf(entry: LogEntry, action: LogAction): Offer | null {
     const sender = parseSender(entry.sender);
-    if (fitting === null || sender === null || lists === null || lists.own.has(sender.address)) {
+    if (sender === null || lists === null || lists.own.has(sender.address)) {
       return null;
     }
-    const offered = logOffer(lists, entry, fitting);
+    const offered = logOffer(lists, entry, action);
     if (offered === null) {
       return null;
     }
-    const said = logLabel(offered, expectsMove(entry, fitting));
+    const said = logLabel(offered, expectsMove(entry, action));
     const label = tCode("logLabel", said.label);
     // An action that changes the lists is named by the entry it changes, one that only moves the message by the message.
     const object = offered.change === "none" ? (entry.subject === "" ? t("logNoSubject") : entry.subject) : offered.target.value;
-    return { label, title: tCode("logTitle", said.title, ...said.titleArgs), name: t("labelNamed", label, object), action: said.acts ? fitting : null };
+    return { label, title: tCode("logTitle", said.title, ...said.titleArgs), name: t("labelNamed", label, object), action: said.acts ? action : null };
+  }
+
+  /** The action that fits a row, and for a sender that passed a second one that trusts it. */
+  function offer(entry: LogEntry): Offer | null {
+    const fitting = fittingAction(entry);
+    const main = fitting === null ? null : offerOf(entry, fitting);
+    if (main === null) {
+      return null;
+    }
+    const quiet = secondAction(entry);
+    const second = quiet === null ? null : offerOf(entry, quiet);
+    return second === null || second.action === null ? main : { ...main, second };
   }
 
   /**
@@ -371,7 +384,16 @@ export function logSection(): Section {
     // The name is the label and its object. The whole sentence is the tooltip, so that a screen reader does not say it twice.
     actButton.setAttribute("aria-label", current.name);
     actButton.dataset.focus = "act";
-    return { control: actButton, feedback };
+    const second = current.second;
+    const secondAct = second?.action ?? null;
+    if (second === undefined || second === null || secondAct === null) {
+      return { control: actButton, feedback };
+    }
+    // Quiet, under the fitting action: it keeps the next messages of this sender on this computer.
+    const quietButton = setUnavailable(button(second.label, () => act(entry, key, secondAct), "link second-action"), working);
+    quietButton.title = second.title;
+    quietButton.setAttribute("aria-label", second.name);
+    return { control: h("div", { class: "row-actions" }, actButton, quietButton), feedback };
   }
 
   /** Opens the message of a row in a tab, so that the decision can be judged against the message itself. */

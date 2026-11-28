@@ -161,7 +161,11 @@ function validateAccountSwitches(value: unknown, path: string): AccountSwitch[] 
     if (accountId === "") {
       fail(`${at}.accountId`, "an account id");
     }
-    return { accountId, on: asBoolean(record.on, `${at}.on`), at: asNumber(record.at, `${at}.at`) };
+    const item: AccountSwitch = { accountId, on: asBoolean(record.on, `${at}.on`), at: asNumber(record.at, `${at}.at`) };
+    if (record.scan !== undefined) {
+      item.scan = asOneOf(record.scan, ["waiting", "skipped"] as const, `${at}.scan`);
+    }
+    return item;
   });
   if (new Set(switches.map((item) => item.accountId)).size !== switches.length) {
     fail(path, "at most one entry per account");

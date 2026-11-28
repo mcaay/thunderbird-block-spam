@@ -803,6 +803,96 @@
   "scanDoneUntil": {
     "message": "Skanowanie do daty końcowej zakończone. Przeczytane wiadomości: $1. Dodane wpisy: $2. Poczta wysłana po tej dacie nie została przeczytana: przeskanuj bez daty końcowej, aby wszyscy, do których piszesz, trafili na białą listę."
   },
+  "warnScanWaiting_one": {
+    "message": "Konto $2 nie jest jeszcze chronione: żadne skanowanie nie przeczytało jego wysłanej poczty. Do tego czasu jego nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona."
+  },
+  "warnScanWaiting_few": {
+    "message": "Konta $2 nie są jeszcze chronione: żadne skanowanie nie przeczytało ich wysłanej poczty. Do tego czasu ich nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona."
+  },
+  "warnScanWaiting_many": {
+    "message": "Konta $2 nie są jeszcze chronione: żadne skanowanie nie przeczytało ich wysłanej poczty. Do tego czasu ich nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona."
+  },
+  "warnScanWaitingRunning_one": {
+    "message": "Konto $2 będzie chronione, gdy skończy się skanowanie jego wysłanej poczty. Do tego czasu jego nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona."
+  },
+  "warnScanWaitingRunning_few": {
+    "message": "Konta $2 będą chronione, gdy skończy się skanowanie ich wysłanej poczty. Do tego czasu ich nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona."
+  },
+  "warnScanWaitingRunning_many": {
+    "message": "Konta $2 będą chronione, gdy skończy się skanowanie ich wysłanej poczty. Do tego czasu ich nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona."
+  },
+  "scanWaitingAnyway": {
+    "message": "Chroń bez skanowania"
+  },
+  "accountWaitsForScan": {
+    "message": "Konto będzie chronione, gdy skanowanie przeczyta jego wysłaną pocztę. Do tego czasu jego nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona. Zaznacz pole, aby chronić je bez skanowania."
+  },
+  "importScanned": {
+    "message": "Wysłana poczta jest teraz uznana za zeskanowaną dla: $1."
+  },
+  "importScannedNone": {
+    "message": "Plik nie uznaje żadnego konta na tym komputerze za zeskanowane: zeskanuj wysłaną pocztę w Przeglądzie."
+  },
+  "importAddedWhite": {
+    "message": "Nowe na białej liście: $1."
+  },
+  "importAddedWhiteMore": {
+    "message": "Nowe na białej liście: $1 i jeszcze $2."
+  },
+  "importAddedBlack": {
+    "message": "Nowe na czarnej liście: $1."
+  },
+  "importAddedBlackMore": {
+    "message": "Nowe na czarnej liście: $1 i jeszcze $2."
+  },
+  "importAddedPublicWhite": {
+    "message": "$1, publiczny dostawca poczty: każdy nadawca z tej domeny jest zaufany"
+  },
+  "importAddedPublicBlack": {
+    "message": "$1, publiczny dostawca poczty: każdy nadawca z tej domeny jest blokowany"
+  },
+  "importAddedOverWhite": {
+    "message": "$1, ważniejszy niż wpis z czarnej listy"
+  },
+  "importAddedOverBlack": {
+    "message": "$1, ważniejszy niż wpis z białej listy"
+  },
+  "importSkippedRefused": {
+    "message": "Pominięto folder $1: jego rola w Thunderbirdzie wyklucza go z tej listy, tak jak na stronie ustawień."
+  },
+  "importTooLarge": {
+    "message": "Ten plik ma ponad $1 MB, znacznie więcej niż jakikolwiek eksport Block Spam. Wybierz wyeksportowany plik."
+  },
+  "importReplaceSummary": {
+    "message": "Wpisy białej listy w pliku: $1. Wpisy czarnej listy: $2. Usługi AI: $3."
+  },
+  "importReplaceNoServices": {
+    "message": "brak"
+  },
+  "importReplacePrompt": {
+    "message": "Prompt w pliku różni się od Twojego."
+  },
+  "importReplaceCutoff": {
+    "message": "Próg w pliku różni się od Twojego."
+  },
+  "undoChangedSince_one": {
+    "message": "$1 wpis zmienił się od tego czasu i pozostaje bez zmian."
+  },
+  "undoChangedSince_few": {
+    "message": "$1 wpisy zmieniły się od tego czasu i pozostają bez zmian."
+  },
+  "undoChangedSince_many": {
+    "message": "$1 wpisów zmieniło się od tego czasu i pozostaje bez zmian."
+  },
+  "resetTitle": {
+    "message": "Resetowanie"
+  },
+  "resetHint": {
+    "message": "Usuwa wszystko, co Block Spam przechowuje na tym komputerze, kończy logowania do ChatGPT i oddaje przyznane uprawnienia. Aby zachować listy i ustawienia, najpierw je wyeksportuj."
+  },
+  "resetText": {
+    "message": "Zostaną usunięte listy, ustawienia, usługi AI z kluczami oraz log, logowania do ChatGPT zostaną zakończone, a przyznane uprawnienia oddane. Tej czynności nie można cofnąć."
+  },
   "scanCheckFolders": {
     "message": "Sprawdź foldery wysłanej poczty"
   },
@@ -1551,7 +1641,7 @@
     "message": "wysyłane dane"
   },
   "aiHint": {
-    "message": "Usługa AI otrzymuje adres nadawcy, adres Reply\u2011To, jeśli występuje, adresy odbiorców bez imion i nazw, temat, datę i pierwsze 20 000 znaków treści, a odpowiedzieć może wyłącznie prawdopodobieństwem od 0,00 do 1,00."
+    "message": "Usługa AI otrzymuje adres nadawcy, adres Reply\u2011To, jeśli występuje, adresy odbiorców bez imion i nazw, temat, datę i pierwsze 20 000 znaków treści, a odpowiedzieć może wyłącznie prawdopodobieństwem od 0,00 do 1,00. Nieznani nadawcy to wszyscy, do których nie piszesz, także sklepy, banki i usługi: każda ich wiadomość jest wysyłana, z wyjątkiem zaszyfrowanej. Aby poczta nadawcy zostawała na tym komputerze, zaufaj mu."
   },
   "aiSecretsHint": {
     "message": "Klucze API i dane logowania są przechowywane w profilu programu Thunderbird bez szyfrowania. Nigdy nie trafiają do logu ani do eksportu."
@@ -1563,13 +1653,13 @@
     "message": "Listy, ustawienia i log zostają w Twoim profilu programu Thunderbird. Block Spam samoczynnie wysyła wyłącznie pocztę od nieznanych nadawców, czyli tych spoza obu list, i tylko do dodanych przez Ciebie usług AI."
   },
   "privacyProvider": {
-    "message": "Co usługa AI robi z otrzymaną pocztą, określa regulamin jej dostawcy. Bez usługi AI albo z usługą działającą na tym komputerze poczta w ogóle nie opuszcza komputera."
+    "message": "Co usługa AI robi z otrzymaną pocztą, określa regulamin jej dostawcy. Bez usługi AI albo z usługą, której model działa na tym komputerze, poczta w ogóle nie opuszcza komputera; lokalny pośrednik do usługi w chmurze przesyła ją dalej."
   },
   "privacyAccess": {
     "message": "Block Spam prosi program Thunderbird tylko o potrzebne uprawnienia, nigdy o pełny dostęp do programu Thunderbird i komputera."
   },
   "privacyText": {
-    "message": "Nic innego nie opuszcza tego komputera, poza wiadomościami, które samodzielnie oceniasz w ramach testu. Block Spam nie zbiera danych o użyciu i nie nawiązuje żadnych innych połączeń sieciowych."
+    "message": "Nic innego nie opuszcza tego komputera, poza wiadomościami, które samodzielnie oceniasz w ramach testu. Poza ocenianiem poczty Block Spam łączy się tylko z dodanymi przez Ciebie usługami AI: aby je przetestować na wbudowanej przykładowej wiadomości (także zaraz po zapisaniu usługi), aby pobrać ich modele, a w przypadku planu ChatGPT, aby się zalogować i utrzymać logowanie. Żadne z tych połączeń nie zawiera Twojej poczty, a dane o użyciu nie są zbierane. Tak jak wszystkie zapytania programu Thunderbird, zawierają one adres dodatku i wersję programu Thunderbird."
   },
   "servicesTitle": {
     "message": "Usługi AI"
@@ -1932,7 +2022,7 @@
     "message": "Block Spam będzie w tle wysyłać pocztę od nieznanych nadawców, czyli tych spoza obu list, do $1, aby uzyskać prawdopodobieństwo spamu."
   },
   "consentWhat": {
-    "message": "Wysyłane są: adres nadawcy, adres Reply\u2011To, jeśli występuje, adresy odbiorców bez imion i nazw, temat, data i pierwsze 20 000 znaków treści. Załączniki, treści zdalne i pozostałe nagłówki nigdy nie są wysyłane."
+    "message": "Wysyłane są: adres nadawcy, adres Reply\u2011To, jeśli występuje, adresy odbiorców bez imion i nazw, temat, data i pierwsze 20 000 znaków treści. Załączniki, treści zdalne i pozostałe nagłówki nigdy nie są wysyłane. Nieznani nadawcy to wszyscy, do których nie piszesz, także sklepy, banki i usługi: każda ich wiadomość jest wysyłana, z wyjątkiem zaszyfrowanej. Aby poczta nadawcy zostawała na tym komputerze, zaufaj mu."
   },
   "consentNever": {
     "message": "Poczta od nadawców z białej listy nigdy nie jest nigdzie wysyłana."

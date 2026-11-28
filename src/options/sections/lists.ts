@@ -157,11 +157,16 @@ export function listsSection(): Section {
               back === undefined
                 ? undefined
                 : async () => {
+                    // Only while the entry is still what the add left: a change made since stays.
+                    let changedSince = 0;
                     if (reply.undo.remove.length > 0) {
-                      await send("removeEntries", { keys: reply.undo.remove });
+                      changedSince += (await send("removeEntries", { keys: reply.undo.remove, wrote: reply.undo.wrote })).changedSince;
                     }
                     if (reply.undo.restore.length > 0) {
-                      await send("restoreEntries", { entries: reply.undo.restore });
+                      changedSince += (await send("restoreEntries", { entries: reply.undo.restore, wrote: reply.undo.wrote })).changedSince;
+                    }
+                    if (changedSince > 0) {
+                      throw new Error(tn("undoChangedSince", changedSince));
                     }
                   },
               back,
@@ -327,7 +332,13 @@ export function listsSection(): Section {
       row,
       t("listsRemoved", entry.value),
       () => send("removeEntries", { keys: [keyOf(entry)] }),
-      () => send("restoreEntries", { entries: [entry] }),
+      // Only while nothing took its place since.
+      async () => {
+        const { changedSince } = await send("restoreEntries", { entries: [entry], wrote: [] });
+        if (changedSince > 0) {
+          throw new Error(tn("undoChangedSince", changedSince));
+        }
+      },
       t("listsRestored", entry.value),
     );
   }

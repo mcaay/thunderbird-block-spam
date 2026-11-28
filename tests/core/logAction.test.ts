@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { entryKey } from "../../src/core/lists";
-import { expectsMove, fittingAction, isLogAction, logOffer } from "../../src/core/logAction";
+import { expectsMove, fittingAction, isLogAction, logOffer, secondAction } from "../../src/core/logAction";
 import { backPlace, logLabel, logResult, logUndone } from "../../src/options/logLabels";
 import { ValidationError } from "../../src/core/settings";
 import { KEY_ENTRIES } from "../../src/core/state";
@@ -38,6 +38,16 @@ function entry(h: Harness, kind: "address" | "domain", value: string, scope = "a
 
 describe("the action that fits a log entry", () => {
   const base = { outcome: "spam", action: "junk", test: false, sender: "a@b.example", messageId: "m@test" } as const;
+
+  it("offers trusting as a second action only for a sender whose mail passed", () => {
+    expect(secondAction({ ...base, outcome: "passed", action: "none" })).toBe("trust");
+    expect(secondAction(base)).toBeNull();
+    expect(secondAction({ ...base, outcome: "trusted", action: "none" })).toBeNull();
+    expect(secondAction({ ...base, outcome: "passed", action: "none", test: true })).toBeNull();
+    expect(secondAction({ ...base, outcome: "passed", action: "none", messageId: "" })).toBeNull();
+    // Trusting a sender that passed moves nothing: its message is where it was.
+    expect(expectsMove({ action: "none", observed: false, test: false }, "trust")).toBe(false);
+  });
 
   it("trusts after a decision against the sender and blocks after any other", () => {
     expect(fittingAction(base)).toBe("trust");

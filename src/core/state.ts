@@ -4,6 +4,8 @@
 import { buildPublicDomains } from "./address";
 import { AuthServMemory, KEY_AUTHSERV } from "./authResults";
 import { isDeferred } from "./decision";
+import { withCoverage } from "./folders";
+import type { ScannedAccount } from "./folders";
 import { addEntry, entriesFromArray, keyOf, removeEntry } from "./lists";
 import type { AddResult, EntryMap, NewEntry } from "./lists";
 import {
@@ -54,8 +56,22 @@ interface Meta {
   hostId: string;
   /** When a scan of the sent mail last ran to its end, see AppState.sentScanAt. */
   sentScanAt: number | null;
+  /** See AppState.scanned. */
+  scanned: ScannedAccount[] | null;
+  /** See AppState.scanFrom. */
+  scanFrom: number | null;
   /** See AppState.mailConsentSeen. */
   mailConsentSeen: boolean;
+}
+
+function validateScanned(value: unknown): ScannedAccount[] | null {
+  if (value === null) {
+    return null;
+  }
+  return asArray(value, "meta.scanned", (item, path) => {
+    const record = asRecord(item, path);
+    return { accountId: asString(record.accountId, `${path}.accountId`), folders: asArray(record.folders, `${path}.folders`, asString) };
+  });
 }
 
 /** Entries that only a scan of the sent mail writes. */
@@ -77,6 +93,15 @@ export class AppState {
    */
   sentScanAt: number | null;
   /**
+   * What complete scans of the sent mail read: per account, its Sent folders. An account, or a Sent folder of it,
+   * that is not in it was never scanned, and the people the user writes to from there count as unknown senders.
+   * Null for an installation from before this that counts as scanned: the background fills it with every account
+   * and Sent folder there is, once.
+   */
+  scanned: ScannedAccount[] | null;
+  /** The start date of the last complete scan, the user's choice of how far back the contacts go. Null for none. */
+  scanFrom: number | null;
+  /**
    * Thunderbird was seen to grant the permission to send personal communications. Where it has data collection
    * permissions, that permission missing after this means the user withdrew it, and nothing is sent.
    */
@@ -97,6 +122,8 @@ export class AppState {
   private logMeta: LogMeta;
   private lastLogChunk: LogEntry[];
   private entriesSave: Promise<void> | null = null;
+  /** Set by a reset: this state is gone, and nothing it still holds is written any more. */
+  private retired = false;
 
   private constructor(
     private readonly store: KeyValueStore,
@@ -120,6 +147,8 @@ export class AppState {
     this.lastTick = parts.meta.lastTick;
     this.hostId = parts.meta.hostId;
     this.sentScanAt = parts.meta.sentScanAt;
+    this.scanned = parts.meta.scanned;
+    this.scanFrom = parts.meta.scanFrom;
     this.mailConsentSeen = parts.meta.mailConsentSeen;
     this.processed = { in: parts.processedIn, sent: parts.processedSent };
     this.logMeta = parts.logMeta;
@@ -160,7 +189,7 @@ export class AppState {
     // update does not ask for the scan again.
     const migratedScan = holdsScanEntries(entries) ? now : null;
     if (raw[KEY_META] === undefined) {
-      meta = { lastTick: null, hostId: `urn:uuid:${crypto.randomUUID()}`, sentScanAt: migratedScan, mailConsentSeen: false };
+      meta = { lastTick: null, hostId: `urn:uuid:${crypto.randomUUID()}`, sentScanAt: migratedScan, scanned: migratedScan === null ? [] : null, scanFrom: null, mailConsentSeen: false };
       fresh[KEY_META] = meta;
     } else {
       const record = asRecord(raw[KEY_META], KEY_META);
@@ -176,8 +205,14 @@ export class AppState {
       if (typeof mailConsentSeen !== "boolean") {
         throw new ValidationError("meta.mailConsentSeen: expected a boolean");
       }
-      meta = { lastTick, hostId: asString(record.hostId, "meta.hostId"), sentScanAt, mailConsentSeen };
-      if (record.sentScanAt === undefined) {
+      // Stored before the scan was remembered per account: a scan that counted as done covers what there is now.
+      const scanned = record.scanned === undefined ? (sentScanAt === null ? [] : null) : validateScanned(record.scanned);
+      const scanFrom = record.scanFrom === undefined ? null : record.scanFrom;
+      if (scanFrom !== null && (typeof scanFrom !== "number" || !Number.isFinite(scanFrom))) {
+        throw new ValidationError("meta.scanFrom: expected a number or null");
+      }
+      meta = { lastTick, hostId: asString(record.hostId, "meta.hostId"), sentScanAt, scanned, scanFrom, mailConsentSeen };
+      if (record.sentScanAt === undefined || record.scanned === undefined) {
         fresh[KEY_META] = meta;
       }
     }
@@ -227,6 +262,26 @@ export class AppState {
     });
   }
 
+  /**
+   * Ends this state for a reset: from now on every write of it does nothing, so that work still running with it (a
+   * scan, a test, a token refresh) cannot bring back what the reset deletes.
+   */
+  retire(): void {
+    this.retired = true;
+  }
+
+  private async put(items: Record<string, unknown>): Promise<void> {
+    if (!this.retired) {
+      await this.store.set(items);
+    }
+  }
+
+  private async drop(keys: string[]): Promise<void> {
+    if (!this.retired) {
+      await this.store.remove(keys);
+    }
+  }
+
   /** Recomputes the sets derived from settings. Call after settings change. */
   refreshDerived(): void {
     this.publicDomains = buildPublicDomains(
@@ -244,7 +299,7 @@ export class AppState {
 
   async saveSettings(): Promise<void> {
     this.refreshDerived();
-    await this.store.set({ [KEY_SETTINGS]: this.settings });
+    await this.put({ [KEY_SETTINGS]: this.settings });
   }
 
   /** Adds an entry in memory. Call saveEntries to store it. */
@@ -276,14 +331,14 @@ export class AppState {
     if (this.entriesSave === null) {
       this.entriesSave = Promise.resolve().then(() => {
         this.entriesSave = null;
-        return this.store.set({ [KEY_ENTRIES]: [...this.entries.values()] });
+        return this.put({ [KEY_ENTRIES]: [...this.entries.values()] });
       });
     }
     return this.entriesSave;
   }
 
   async saveAccessPoints(): Promise<void> {
-    await this.store.set({ [KEY_ACCESS_POINTS]: this.accessPoints });
+    await this.put({ [KEY_ACCESS_POINTS]: this.accessPoints });
   }
 
   async setLastTick(time: number): Promise<void> {
@@ -291,9 +346,51 @@ export class AppState {
     await this.saveMeta();
   }
 
-  /** Remembers a scan of the sent mail that ran to its end, see sentScanAt. Null forgets it. */
-  async setSentScan(time: number | null): Promise<void> {
+  /** Remembers a scan of the sent mail that ran to its end, see sentScanAt and scanned: what it read joins the record. */
+  async recordScan(read: readonly ScannedAccount[], from: number | null, time: number): Promise<void> {
+    this.scanned = withCoverage(this.scanned ?? [], read);
+    this.scanFrom = from;
     this.sentScanAt = time;
+    await this.saveMeta();
+  }
+
+  /**
+   * Writes the settings, both lists, the services and the record of what scans read in one storage write, and only
+   * then takes them as the live state: a write that fails leaves the old state whole. `extra` joins the same write.
+   */
+  async commit(
+    next: { settings: Settings; entries: EntryMap; accessPoints: AccessPoint[]; scanned?: readonly ScannedAccount[] },
+    now: number,
+    extra: Record<string, unknown> = {},
+  ): Promise<void> {
+    // Without a new record of scans (a merge), the record and its dates stay as they are.
+    const scanned = next.scanned === undefined ? this.scanned : withCoverage([], next.scanned);
+    const sentScanAt = next.scanned === undefined ? this.sentScanAt : scanned === null || scanned.length === 0 ? null : now;
+    const scanFrom = next.scanned === undefined || (scanned !== null && scanned.length > 0) ? this.scanFrom : null;
+    await this.put({
+      ...extra,
+      [KEY_SETTINGS]: next.settings,
+      [KEY_ENTRIES]: [...next.entries.values()],
+      [KEY_ACCESS_POINTS]: next.accessPoints,
+      [KEY_META]: { lastTick: this.lastTick, hostId: this.hostId, sentScanAt, scanned, scanFrom, mailConsentSeen: this.mailConsentSeen } satisfies Meta,
+    });
+    this.settings = next.settings;
+    this.entries = next.entries;
+    this.accessPoints = next.accessPoints;
+    this.scanned = scanned;
+    this.sentScanAt = sentScanAt;
+    this.scanFrom = scanFrom;
+    this.whiteAdded = true;
+    this.refreshDerived();
+  }
+
+  /** Replaces the record of what scans read (an import, or the first start after an update). Empty forgets every scan. */
+  async setScanned(scanned: readonly ScannedAccount[], time: number | null): Promise<void> {
+    this.scanned = withCoverage([], scanned);
+    this.sentScanAt = scanned.length === 0 ? null : (time ?? this.sentScanAt);
+    if (scanned.length === 0) {
+      this.scanFrom = null;
+    }
     await this.saveMeta();
   }
 
@@ -306,8 +403,15 @@ export class AppState {
   }
 
   private async saveMeta(): Promise<void> {
-    await this.store.set({
-      [KEY_META]: { lastTick: this.lastTick, hostId: this.hostId, sentScanAt: this.sentScanAt, mailConsentSeen: this.mailConsentSeen } satisfies Meta,
+    await this.put({
+      [KEY_META]: {
+        lastTick: this.lastTick,
+        hostId: this.hostId,
+        sentScanAt: this.sentScanAt,
+        scanned: this.scanned,
+        scanFrom: this.scanFrom,
+        mailConsentSeen: this.mailConsentSeen,
+      } satisfies Meta,
     });
   }
 
@@ -339,7 +443,7 @@ export class AppState {
       this.recordProcessed(writes, kind, id, now);
     }
     if (Object.keys(writes).length > 0) {
-      await this.store.set(writes);
+      await this.put(writes);
     }
   }
 
@@ -349,7 +453,7 @@ export class AppState {
       ...this.processed.sent.prune(now).map((day) => PREFIX_PROCESSED_SENT + day),
     ];
     if (keys.length > 0) {
-      await this.store.remove(keys);
+      await this.drop(keys);
     }
   }
 
@@ -375,9 +479,9 @@ export class AppState {
         this.recordProcessed(writes, processed.kind, id, processed.now);
       }
     }
-    await this.store.set(writes);
+    await this.put(writes);
     if (write.removeChunks.length > 0) {
-      await this.store.remove(write.removeChunks.map(logChunkKey));
+      await this.drop(write.removeChunks.map(logChunkKey));
     }
   }
 
@@ -390,7 +494,7 @@ export class AppState {
     this.logMeta = { first: this.logMeta.last + 1, last: this.logMeta.last + 1 };
     this.lastLogChunk = [];
     this.passed.clear();
-    await this.store.remove(keys);
-    await this.store.set({ [KEY_LOG_META]: this.logMeta });
+    await this.drop(keys);
+    await this.put({ [KEY_LOG_META]: this.logMeta });
   }
 }

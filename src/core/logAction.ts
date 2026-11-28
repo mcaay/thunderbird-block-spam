@@ -36,6 +36,14 @@ export function fittingAction(entry: Pick<LogEntry, "outcome" | "action" | "test
 }
 
 /**
+ * A second action a row offers, next to the fitting one: a sender whose mail passed the AI service is not
+ * remembered, so each of its messages is sent again. Trusting it keeps its mail on this computer. Null otherwise.
+ */
+export function secondAction(entry: Pick<LogEntry, "outcome" | "action" | "test" | "sender" | "messageId">): LogAction | null {
+  return entry.outcome === "passed" && fittingAction(entry) === "block" ? "trust" : null;
+}
+
+/**
  * Whether the action also moves the message. Trusting moves it back only when the
  * decision really moved it: an observed decision moved nothing. Blocking always
  * moves it to Junk.

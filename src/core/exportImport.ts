@@ -2,7 +2,10 @@
 // and the access point definitions without secrets. Account-scoped entries and
 // folder choices are exported with the account's email address.
 
-import { addEntry, entriesFromArray, keyOf } from "./lists";
+import { parseSender } from "./address";
+import { refusedFolders } from "./folders";
+import type { FolderFacts, ScannedAccount } from "./folders";
+import { addEntry, entriesFromArray, entryKey, keyOf } from "./lists";
 import type { EntryMap } from "./lists";
 import { folderKey } from "./ports";
 import {
@@ -60,6 +63,12 @@ export interface ExportedSettings {
   screeningFolders: ExportedFolder[];
 }
 
+/** The Sent folders of one account that complete scans read, the account by its email address. */
+export interface ExportedScan {
+  account: string;
+  folders: string[];
+}
+
 export interface ExportFile {
   format: typeof EXPORT_FORMAT;
   version: typeof EXPORT_VERSION;
@@ -67,7 +76,15 @@ export interface ExportFile {
   entries: ExportedEntry[];
   settings: ExportedSettings;
   accessPoints: ExportedAccessPoint[];
+  /** What complete scans of the sent mail read. Missing in files of earlier versions: nothing counts as scanned then. */
+  scanned?: ExportedScan[];
 }
+
+/**
+ * The most a file may hold. A backup of a real installation stays far below them; a file above them is refused as a
+ * whole before anything is copied.
+ */
+export const IMPORT_LIMITS = { entries: 200_000, folders: 1_000, strings: 10_000, accessPoints: 100, scannedAccounts: 1_000, text: 100_000 } as const;
 
 /** How an account is named in an export: its email address, or its name when it has no identity. */
 export function accountReference(account: AccountInfo): string {
@@ -81,7 +98,7 @@ export interface ExportResult {
 }
 
 export function buildExport(
-  source: { settings: Settings; entries: EntryMap; accessPoints: readonly AccessPoint[] },
+  source: { settings: Settings; entries: EntryMap; accessPoints: readonly AccessPoint[]; scanned?: readonly ScannedAccount[] | null },
   accounts: readonly AccountInfo[],
   now: number,
 ): ExportResult {
@@ -147,6 +164,11 @@ export function buildExport(
         endpoint: point.endpoint,
         model: point.model,
       })),
+      // By email address, like everything of an account: another computer takes only what it has itself.
+      scanned: (source.scanned ?? []).flatMap((item) => {
+        const account = references.get(item.accountId);
+        return account === undefined ? [] : [{ account, folders: [...item.folders] }];
+      }),
     },
   };
 }
@@ -158,9 +180,24 @@ export interface SkippedItem {
   kind: string;
   /** The entry value or folder path. */
   item: string;
-  /** The account reference that was not found, or "" when the folder is missing. */
+  /** The account reference that was not found, or "" when the folder is missing or not possible in its list. */
   account: string;
+  /** True for a folder whose role in Thunderbird rules it out of its list, as on the settings page. */
+  refused?: boolean;
 }
+
+/** An entry a merge added, as the report names it. */
+export interface AddedEntry {
+  value: string;
+  kind: Entry["kind"];
+  /** It decides senders that an entry of the other list decided before (an address inside a domain, say). */
+  overrides: boolean;
+  /** A domain entry of a public mail provider: every sender there is trusted or blocked. */
+  publicProvider: boolean;
+}
+
+/** How many names of added entries the report shows per list. The rest is counted. */
+export const ADDED_SHOWN = 10;
 
 export interface ImportReport {
   mode: ImportMode;
@@ -175,8 +212,17 @@ export interface ImportReport {
   entriesUnchanged: number;
   skipped: SkippedItem[];
   accessPoints: number;
-  /** The file holds entries that a scan of the sent mail wrote, for an account found here: that scan ran. */
-  scanEntries: boolean;
+  /**
+   * For a merge: the entries it added, per list, the first ADDED_SHOWN of them, those that matter most first
+   * (public providers, then entries that override the other list). Their number is entriesAdded.
+   */
+  added: { white: AddedEntry[]; black: AddedEntry[]; whiteCount: number; blackCount: number };
+  /**
+   * For a replacement: what the file says complete scans read, for the accounts and folders found here, and the
+   * accounts it concerns by their reference. A merge never marks anything as scanned: null.
+   */
+  scanned: ScannedAccount[] | null;
+  scannedAccounts: string[];
   /**
    * For a merge that changed the lists: how to take it back exactly. The keys of the entries it added, and the
    * entries it replaced (they were on the other list) as they were before.
@@ -187,6 +233,28 @@ export interface ImportReport {
 export interface ImportUndo {
   remove: string[];
   restore: Entry[];
+  /** What the merge left under each key it changed: Undo changes a key only while it still holds this. */
+  wrote: Entry[];
+}
+
+/** True when an added entry decides senders that an entry of the other list decided before: an address inside a domain, or an entry of one account over one of all. */
+function overridesOtherList(entries: EntryMap, entry: Entry): boolean {
+  const keys: string[] = [];
+  if (entry.kind === "address") {
+    if (entry.scope !== SCOPE_ALL) {
+      keys.push(entryKey("address", entry.value, SCOPE_ALL));
+    }
+    const sender = parseSender(entry.value);
+    if (sender !== null) {
+      keys.push(entryKey("domain", sender.domain, entry.scope), entryKey("domain", sender.domain, SCOPE_ALL));
+    }
+  } else if (entry.scope !== SCOPE_ALL) {
+    keys.push(entryKey("domain", entry.value, SCOPE_ALL));
+  }
+  return keys.some((key) => {
+    const other = entries.get(key);
+    return other !== undefined && other.list !== entry.list;
+  });
 }
 
 export interface ImportTarget {
@@ -199,6 +267,14 @@ export interface ImportContext {
   accounts: readonly AccountInfo[];
   /** Keys (see folderKey) of the folders that exist locally. */
   folders: ReadonlySet<string>;
+  /** The local folders with their roles, and the defaults of the Sent and monitored lists: the rules of the settings page. */
+  folderFacts: readonly FolderFacts[];
+  sentDefaults: readonly FolderRef[];
+  inboxes: readonly FolderRef[];
+  /** The effective public mail providers, so that the report names an entry that trusts or blocks one of them. */
+  publicDomains: ReadonlySet<string>;
+  /** The time of the import: the entries a merge adds are dated by it. */
+  now: number;
   newId: () => string;
   /** True when an access point of this definition cannot work without a secret. */
   needsSecret: (definition: ExportedAccessPoint) => boolean;
@@ -206,9 +282,26 @@ export interface ImportContext {
   checkAccessPoint: (definition: ExportedAccessPoint) => { definition: ExportedAccessPoint; problems: readonly string[] };
 }
 
+/** A string of a file, at most IMPORT_LIMITS.text long. */
+function fileString(value: unknown, path: string): string {
+  const text = asString(value, path);
+  if (text.length > IMPORT_LIMITS.text) {
+    throw new ValidationError(`${path}: longer than ${IMPORT_LIMITS.text} characters`);
+  }
+  return text;
+}
+
+/** A list of a file, at most `max` long, checked before any member is. */
+function fileArray<T>(value: unknown, path: string, max: number, item: (value: unknown, path: string) => T): T[] {
+  if (Array.isArray(value) && value.length > max) {
+    throw new ValidationError(`${path}: more than ${max} items`);
+  }
+  return asArray(value, path, item);
+}
+
 function parseFolder(value: unknown, path: string): ExportedFolder {
   const record = asRecord(value, path);
-  return { account: asString(record.account, `${path}.account`), path: asString(record.path, `${path}.path`) };
+  return { account: fileString(record.account, `${path}.account`), path: fileString(record.path, `${path}.path`) };
 }
 
 function parseFile(value: unknown): ExportFile {
@@ -224,9 +317,9 @@ function parseFile(value: unknown): ExportFile {
     format: EXPORT_FORMAT,
     version: EXPORT_VERSION,
     exportedAt: typeof record.exportedAt === "string" ? record.exportedAt : "",
-    entries: asArray(record.entries, "file.entries", (item, path) => {
+    entries: fileArray(record.entries, "file.entries", IMPORT_LIMITS.entries, (item, path) => {
       const entry = asRecord(item, path);
-      const scope = entry.scope === "all" ? "all" : { account: asString(asRecord(entry.scope, `${path}.scope`).account, `${path}.scope.account`) };
+      const scope = entry.scope === "all" ? "all" : { account: fileString(asRecord(entry.scope, `${path}.scope`).account, `${path}.scope.account`) };
       // Validate everything but the scope, which is mapped to a local account later.
       const checked = validateEntry({ ...entry, scope: "all" }, path);
       return { ...checked, scope };
@@ -238,23 +331,33 @@ function parseFile(value: unknown): ExportFile {
       smart: asBoolean(settings.smart, "file.settings.smart"),
       cutoff: validateCutoff(settings.cutoff, "file.settings.cutoff"),
       prompt: validatePrompt(settings.prompt, "file.settings.prompt"),
-      publicDomainsAdded: asArray(settings.publicDomainsAdded, "file.settings.publicDomainsAdded", asString),
-      publicDomainsRemoved: asArray(settings.publicDomainsRemoved, "file.settings.publicDomainsRemoved", asString),
-      forwardingMailboxes: asArray(settings.forwardingMailboxes, "file.settings.forwardingMailboxes", asString),
-      forwardLabels: asArray(settings.forwardLabels, "file.settings.forwardLabels", asString),
-      sentFoldersAdded: asArray(settings.sentFoldersAdded, "file.settings.sentFoldersAdded", parseFolder),
-      sentFoldersRemoved: asArray(settings.sentFoldersRemoved, "file.settings.sentFoldersRemoved", parseFolder),
-      monitoredFoldersAdded: asArray(settings.monitoredFoldersAdded, "file.settings.monitoredFoldersAdded", parseFolder),
-      screeningFolders: asArray(settings.screeningFolders, "file.settings.screeningFolders", parseFolder),
+      publicDomainsAdded: fileArray(settings.publicDomainsAdded, "file.settings.publicDomainsAdded", IMPORT_LIMITS.strings, fileString),
+      publicDomainsRemoved: fileArray(settings.publicDomainsRemoved, "file.settings.publicDomainsRemoved", IMPORT_LIMITS.strings, fileString),
+      forwardingMailboxes: fileArray(settings.forwardingMailboxes, "file.settings.forwardingMailboxes", IMPORT_LIMITS.strings, fileString),
+      forwardLabels: fileArray(settings.forwardLabels, "file.settings.forwardLabels", IMPORT_LIMITS.strings, fileString),
+      sentFoldersAdded: fileArray(settings.sentFoldersAdded, "file.settings.sentFoldersAdded", IMPORT_LIMITS.folders, parseFolder),
+      sentFoldersRemoved: fileArray(settings.sentFoldersRemoved, "file.settings.sentFoldersRemoved", IMPORT_LIMITS.folders, parseFolder),
+      monitoredFoldersAdded: fileArray(settings.monitoredFoldersAdded, "file.settings.monitoredFoldersAdded", IMPORT_LIMITS.folders, parseFolder),
+      screeningFolders: fileArray(settings.screeningFolders, "file.settings.screeningFolders", IMPORT_LIMITS.folders, parseFolder),
     },
-    accessPoints: asArray(record.accessPoints, "file.accessPoints", (item, path) => {
+    scanned:
+      record.scanned === undefined
+        ? []
+        : fileArray(record.scanned, "file.scanned", IMPORT_LIMITS.scannedAccounts, (item, path) => {
+            const scanRecord = asRecord(item, path);
+            return {
+              account: fileString(scanRecord.account, `${path}.account`),
+              folders: fileArray(scanRecord.folders, `${path}.folders`, IMPORT_LIMITS.folders, fileString),
+            };
+          }),
+    accessPoints: fileArray(record.accessPoints, "file.accessPoints", IMPORT_LIMITS.accessPoints, (item, path) => {
       const point = asRecord(item, path);
       return {
         type: asOneOf(point.type, ACCESS_POINT_TYPES, `${path}.type`),
-        name: asString(point.name, `${path}.name`),
+        name: fileString(point.name, `${path}.name`),
         enabled: asBoolean(point.enabled, `${path}.enabled`),
-        endpoint: asString(point.endpoint, `${path}.endpoint`),
-        model: asString(point.model, `${path}.model`),
+        endpoint: fileString(point.endpoint, `${path}.endpoint`),
+        model: fileString(point.model, `${path}.model`),
       };
     }),
   };
@@ -318,7 +421,9 @@ export function applyImport(
     entriesUnchanged: 0,
     skipped: [],
     accessPoints: 0,
-    scanEntries: false,
+    added: { white: [], black: [], whiteCount: 0, blackCount: 0 },
+    scanned: null,
+    scannedAccounts: [],
     undo: null,
   };
 
@@ -336,25 +441,51 @@ export function applyImport(
     }
   }
 
-  report.scanEntries = imported.some((entry) => entry.source === "scan");
-
   if (mode === "merge") {
-    const undo: ImportUndo = { remove: [], restore: [] };
-    for (const entry of imported) {
-      const key = keyOf(entry);
+    // One record per key, also when the file names a key on both lists: Undo puts back what was there before the import.
+    const before = new Map<string, Entry | undefined>();
+    const added: AddedEntry[][] = [[], []];
+    for (const fileEntry of imported) {
+      const key = keyOf(fileEntry);
+      // An added entry is dated by the import, and says it came from a file: it was not learned here.
+      const entry: Entry = { ...fileEntry, addedAt: context.now };
       const existing = target.entries.get(key);
+      if (existing !== undefined && existing.list === entry.list) {
+        report.entriesUnchanged += 1;
+        continue;
+      }
+      if (!before.has(key)) {
+        before.set(key, existing);
+      }
+      target.entries.set(key, entry);
       if (existing === undefined) {
-        target.entries.set(key, entry);
         report.entriesAdded += 1;
-        undo.remove.push(key);
-      } else if (existing.list !== entry.list) {
-        target.entries.set(key, entry);
+        added[entry.list === "white" ? 0 : 1]?.push({
+          value: entry.value,
+          kind: entry.kind,
+          overrides: overridesOtherList(target.entries, entry),
+          publicProvider: entry.kind === "domain" && context.publicDomains.has(entry.value),
+        });
+      } else {
         report.entriesReplaced += 1;
         (entry.list === "white" ? report.movedToWhite : report.movedToBlack).push(entry.value);
-        undo.restore.push(existing);
-      } else {
-        report.entriesUnchanged += 1;
       }
+    }
+    const shown = (list: AddedEntry[]): AddedEntry[] =>
+      [...list].sort((a, b) => Number(b.publicProvider) - Number(a.publicProvider) || Number(b.overrides) - Number(a.overrides)).slice(0, ADDED_SHOWN);
+    report.added = { white: shown(added[0] ?? []), black: shown(added[1] ?? []), whiteCount: added[0]?.length ?? 0, blackCount: added[1]?.length ?? 0 };
+    const undo: ImportUndo = { remove: [], restore: [], wrote: [] };
+    for (const [key, was] of before) {
+      const now = target.entries.get(key);
+      if (now === undefined) {
+        continue;
+      }
+      if (was === undefined) {
+        undo.remove.push(key);
+      } else {
+        undo.restore.push(was);
+      }
+      undo.wrote.push(now);
     }
     report.undo = undo.remove.length > 0 || undo.restore.length > 0 ? undo : null;
     return report;
@@ -384,14 +515,44 @@ export function applyImport(
       screening.push(folder);
     }
   }
-  // Protection, the installation time and other local state are kept: importing never
-  // switches protection on.
-  const { settings } = applySettingsPatch(checked.settings, {
+  const lists = {
     sentFoldersAdded: folders(file.settings.sentFoldersAdded, "sentFolder"),
     sentFoldersRemoved: folders(file.settings.sentFoldersRemoved, "sentFolder"),
     monitoredFoldersAdded: folders(file.settings.monitoredFoldersAdded, "monitoredFolder"),
     screeningFolders: screening,
+  } satisfies SettingsPatch;
+  // The rules of the settings page: an Inbox is never a Sent folder, Trash never a screening folder, and a folder
+  // has one job at most. A refused folder is skipped and reported like a missing one.
+  const refused = new Set(
+    refusedFolders(target.settings, applySettingsPatch(checked.settings, lists).settings, context.folderFacts, context.sentDefaults, context.inboxes).map(folderKey),
+  );
+  const allowed = (list: FolderRef[], kind: string): FolderRef[] =>
+    list.filter((folder) => {
+      if (!refused.has(folderKey(folder))) {
+        return true;
+      }
+      report.skipped.push({ kind, item: folder.path, account: "", refused: true });
+      return false;
+    });
+  // Protection, the installation time and other local state are kept: importing never
+  // switches protection on.
+  const { settings } = applySettingsPatch(checked.settings, {
+    sentFoldersAdded: allowed(lists.sentFoldersAdded, "sentFolder"),
+    sentFoldersRemoved: lists.sentFoldersRemoved,
+    monitoredFoldersAdded: allowed(lists.monitoredFoldersAdded, "monitoredFolder"),
+    screeningFolders: allowed(lists.screeningFolders, "screeningFolder"),
   } satisfies SettingsPatch);
+
+  // What complete scans read, only for the accounts and folders found here.
+  report.scanned = [];
+  for (const item of file.scanned ?? []) {
+    const accountId = accountIds.get(item.account);
+    if (accountId === undefined || report.scanned.some((known) => known.accountId === accountId)) {
+      continue;
+    }
+    report.scanned.push({ accountId, folders: item.folders.filter((path) => context.folders.has(folderKey({ accountId, path }))) });
+    report.scannedAccounts.push(item.account);
+  }
 
   const replaced = entriesFromArray([]);
   for (const entry of imported) {
