@@ -346,6 +346,8 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
     }
   };
 
+  /** The decision is about a sender on neither list: one that is listed by the time of the move is decided by the list. */
+  let unlisted = false;
   const finish = async (outcome: Outcome, action: Action, reason: string, detail: string): Promise<LogEntry> => {
     entry.outcome = outcome;
     entry.reason = reason;
@@ -373,6 +375,11 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
     }
     if (!active()) {
       return defer();
+    }
+    const listedMeanwhile = unlisted ? listed() : null;
+    if (listedMeanwhile !== null) {
+      unlisted = false;
+      return byList(listedMeanwhile);
     }
     try {
       // Mail moved to Junk is marked read, when the user wants that.
@@ -418,6 +425,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
     }
     return byList(match);
   }
+  unlisted = true;
 
   if (!state.accessPoints.some((point) => point.enabled)) {
     return noVerdict(REASONS.noAi, "");
@@ -510,6 +518,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
       return byList(listed() as Entry);
     }
     // The black list entry is always written before the move.
+    unlisted = false;
     state.addEntry({ list: "black", kind: target.kind, value: target.value, scope, source: "ai" }, now());
     await state.saveEntries();
   }
