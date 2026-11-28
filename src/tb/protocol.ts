@@ -90,14 +90,20 @@ export interface Requests {
   /**
    * `approved`: sent by the editor's Save, which shows the consent dialog for a destination not agreed to yet.
    * `keep`: hosts an open editor obtained and has not saved yet, which are not given back with the hosts nothing needs.
+   * `editor`: the editor that saves: what it held for other addresses is not held any more, see holdHosts.
    */
   saveAccessPoint: {
-    request: { id: string | null; definition: AccessPointDefinition; apiKey: string | null; approved?: boolean; keep?: string[] };
+    request: { id: string | null; definition: AccessPointDefinition; apiKey: string | null; approved?: boolean; keep?: string[]; editor?: string };
     result: { id: string };
   };
   removeAccessPoint: { request: { id: string; keep?: string[] }; result: { revocationConfirmed: boolean } };
-  /** Hosts an editor obtained and that were not saved with a service: they go back unless something needs them. */
-  giveBackHosts: { request: { origins: string[] }; result: null };
+  /**
+   * Hosts an editor agreed to and that were not saved with a service: they go back unless a service, another open
+   * editor or a running sign-in needs them, and so does the permission to send mail when no service is left.
+   */
+  giveBackHosts: { request: { origins: string[]; editor?: string }; result: null };
+  /** Every host an open editor agreed to in its consent dialog: nothing gives them back while it is open. */
+  holdHosts: { request: { editor: string; origins: string[] }; result: null };
   moveAccessPoint: { request: { id: string; direction: -1 | 1 }; result: null };
   testAccessPoint: { request: { id: string }; result: AccessPointTestResult };
   listModels: { request: { id: string }; result: ModelOption[] };

@@ -2416,6 +2416,42 @@ describe("hosts that an editor or a sign-in obtained", () => {
     expect(fake.dataCollection).toEqual(new Set());
     expect(fake.granted).toEqual(new Set());
   });
+
+  it("are all tracked per editor: each goes back when its editor closes, unless another open editor holds it", async () => {
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()) });
+    fake.dataCollection = new Set(["personalCommunications", "personallyIdentifyingInfo"]);
+    for (const origin of ["https://one.example/*", "https://two.example/*", "http://localhost/*"]) {
+      fake.granted.add(origin);
+    }
+    const background = await loadBackground(fake, fakeFetch(() => jsonResponse({})).fetch);
+    // "Load models" on two hosts in one editor, and one of them again in an editor of another settings page.
+    await background.send("holdHosts", { editor: "first", origins: ["https://one.example/*", "https://two.example/*"] });
+    await background.send("holdHosts", { editor: "second", origins: ["https://two.example/*", "http://localhost/*"] });
+    await background.send("giveBackHosts", { origins: ["https://one.example/*", "https://two.example/*"], editor: "first" });
+    expect(fake.granted).toEqual(new Set(["https://two.example/*", "http://localhost/*"]));
+    // The permission to send mail stays while an editor is open; with the last one closed and no service it goes too.
+    expect(fake.dataCollection).toEqual(new Set(["personalCommunications", "personallyIdentifyingInfo"]));
+    await background.send("giveBackHosts", { origins: ["https://two.example/*", "http://localhost/*"], editor: "second" });
+    expect(fake.granted).toEqual(new Set());
+    expect(fake.dataCollection).toEqual(new Set());
+  });
+
+  it("go back with the Save of their editor when the saved service does not need them", async () => {
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()) });
+    for (const origin of ["https://one.example/*", "http://localhost/*"]) {
+      fake.granted.add(origin);
+    }
+    const background = await loadBackground(fake, fakeFetch(() => jsonResponse({})).fetch);
+    await background.send("holdHosts", { editor: "first", origins: ["https://one.example/*", "http://localhost/*"] });
+    await background.send("holdHosts", { editor: "other", origins: ["https://one.example/*"] });
+    const definition = { type: "openai-chat", name: "Local", enabled: true, endpoint: "http://localhost:11434/v1", model: "qwen3:8b" } as const;
+    expect(await background.send("saveAccessPoint", { id: null, definition, apiKey: null, approved: true, editor: "first" })).toMatchObject({ ok: true });
+    // The other editor still holds the first host; once it closes, nothing needs it.
+    expect(fake.granted).toEqual(new Set(["https://one.example/*", "http://localhost/*"]));
+    await background.send("giveBackHosts", { origins: ["https://one.example/*"], editor: "other" });
+    expect(fake.granted).toEqual(new Set(["http://localhost/*"]));
+    expect((await background.send("holdHosts", { editor: 7, origins: [] } as never)).ok).toBe(false);
+  });
 });
 
 describe("a sign-in and its service", () => {

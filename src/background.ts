@@ -1298,11 +1298,24 @@ const LOOPBACK_ORIGIN = "http://127.0.0.1/*";
 /** Everything a sign-in asks for besides webRequest. */
 const SIGN_IN_ORIGINS: readonly string[] = [...CHATGPT_ORIGINS, LOOPBACK_ORIGIN];
 
-/** The hosts that the services need, and while a sign-in is being completed, the hosts it needs. */
+/**
+ * The hosts each open editor agreed to in its consent dialog and has not saved yet, by a random id of the editor (see
+ * holdHosts). In memory only: a background that starts again knows none, and gives back only what a page names.
+ */
+const editorHolds = new Map<string, Set<string>>();
+/** No page has more editors open than this: the oldest hold goes first. */
+const EDITOR_HOLDS_LIMIT = 20;
+
+/** The hosts that the services and the open editors need, and while a sign-in is being completed, the hosts it needs. */
 function neededOrigins(points: readonly AccessPoint[]): Set<string> {
   const needed = new Set<string>();
   for (const point of points) {
     for (const origin of requiredOrigins(point) ?? []) {
+      needed.add(origin);
+    }
+  }
+  for (const held of editorHolds.values()) {
+    for (const origin of held) {
       needed.add(origin);
     }
   }
@@ -1889,6 +1902,7 @@ const handlers: Handlers = {
     // True only from the editor's Save, which shows the consent dialog for a destination not agreed to yet.
     const agreed = args.approved === undefined ? false : asBoolean(args.approved, "approved");
     const keep = asKept(args.keep);
+    const editor = args.editor === undefined ? null : asString(args.editor, "editor");
     const existing = id === null ? null : findPoint(state, id);
     if (existing !== null && existing.type !== definition.type) {
       throw new Error(t("errorTypeChange"));
@@ -1901,6 +1915,10 @@ const handlers: Handlers = {
     const problems = saveProblems(definition, existing, newKey);
     if (problems.length > 0) {
       throw new Error(problems.map((problem) => tCode("problem", problem)).join(" "));
+    }
+    // Saved: what the editor held for the addresses it tried before is not held any more, and goes back below.
+    if (editor !== null) {
+      editorHolds.delete(editor);
     }
     if (existing === null) {
       const point = newAccessPoint(crypto.randomUUID(), definition, apiKey);
@@ -1950,8 +1968,32 @@ const handlers: Handlers = {
 
   async giveBackHosts(args) {
     const { state } = need();
-    // An editor closed without saving: the host it obtained for "Load models" goes back unless something needs it.
-    await releaseHosts(asArray(args.origins, "origins", asString).filter(isServiceHost), state.accessPoints);
+    const origins = asArray(args.origins, "origins", asString).filter(isServiceHost);
+    const editor = args.editor === undefined ? null : asString(args.editor, "editor");
+    if (editor !== null) {
+      editorHolds.delete(editor);
+    }
+    // An editor closed without saving: every host it agreed to goes back unless a service, another open editor or a
+    // running sign-in needs it.
+    await releaseHosts(origins, state.accessPoints);
+    if (editorHolds.size === 0) {
+      // An abandoned first setup also leaves the permission to send mail, and a sign-in that never started its
+      // webRequest: they go back when no service, editor or sign-in needs them.
+      await releaseSignInAccess();
+      await releaseMailConsent(state);
+    }
+    return null;
+  },
+
+  async holdHosts(args) {
+    need();
+    const editor = asString(args.editor, "editor");
+    const origins = asArray(args.origins, "origins", asString).filter(isServiceHost);
+    editorHolds.delete(editor);
+    editorHolds.set(editor, new Set(origins));
+    for (const oldest of [...editorHolds.keys()].slice(0, Math.max(0, editorHolds.size - EDITOR_HOLDS_LIMIT))) {
+      editorHolds.delete(oldest);
+    }
     return null;
   },
 
