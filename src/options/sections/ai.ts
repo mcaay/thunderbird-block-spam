@@ -5,6 +5,7 @@ import { CHATGPT_ORIGINS, USAGE_URL } from "../../ai/chatgptAuth";
 import { isLoopbackHost, originPattern, validateEndpoint } from "../../ai/http";
 import { checkDefinition, FIXED_ENDPOINTS, normalizeDefinition, PRESET_GROUPS, PRESETS } from "../../ai/presets";
 import type { AccessPointDefinition, DefinitionProblem, Preset } from "../../ai/presets";
+import { DIAGNOSTICS } from "../../core/diagnostics";
 import { FIXED_INSTRUCTIONS, isSpam } from "../../core/score";
 import { DEFAULT_PROMPT } from "../../core/settings";
 import type { AccessPoint } from "../../core/types";
@@ -889,8 +890,10 @@ export function aiSection(shell: Shell): Section {
       onClosed: (result: DialogResult) => void = () => undefined,
     ): void {
       const pattern = patternOf(definition.endpoint);
-      // The permission to send mail that the user withdrew in Thunderbird is asked for again with the host.
-      if (pattern === null || (alreadyAllowed(pattern) && !mailConsentMissing())) {
+      // A service that stopped because the user withdrew the permission to send mail in Thunderbird asks for it again
+      // with the host. Others are not asked: where Thunderbird never asked for it, nothing changes.
+      const consentLost = mailConsentMissing() && existing?.lastError === DIAGNOSTICS.consentWithdrawn;
+      if (pattern === null || (alreadyAllowed(pattern) && !consentLost)) {
         void guard(run, onError);
         return;
       }
