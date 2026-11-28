@@ -207,7 +207,7 @@
     "message": "Zapisz listy, ustawienia i usługi AI do pliku albo wczytaj je z pliku."
   },
   "overviewHow1": {
-    "message": "Gdy wysyłasz wiadomość, odbiorca trafia na białą listę (albo cała jego domena, jeśli to domena firmowa, a nie publiczna, jak gmail.com czy outlook.com)."
+    "message": "Gdy wysyłasz wiadomość, odbiorca trafia na białą listę (albo cała jego domena, jeśli to domena firmowa)."
   },
   "overviewHow2": {
     "message": "Możesz przeskanować cały folder wysłanych, aby za jednym razem wypełnić białą listę."
