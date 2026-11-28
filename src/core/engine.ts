@@ -913,12 +913,14 @@ export class Engine {
       selected.push({ message, effective, location });
     }
 
+    // The plan holds what the command changed on the lists, read in the same turn as the change: a change made while
+    // the entries are stored or the messages moved is never taken for the command's own.
     const plan = applyCommand(state, command, selected, context.own, now());
+    const outcome: CommandOutcome = { plan, moved: 0, failures: [], undo: { ...plan.undo, moves: [] } };
     if (plan.entriesChanged) {
       await state.saveEntries();
     }
 
-    const outcome: CommandOutcome = { plan, moved: 0, failures: [], undo: { ...plan.undo, written: writtenAt(state.entries, plan.undo), moves: [] } };
     // Mail moved to Junk is marked read, when the user wants that.
     const read = plan.list === "black" && state.settings.markJunkRead ? true : null;
     const byAccount = new Map<string, MessageInfo[]>();
@@ -1211,7 +1213,8 @@ export class Engine {
     const { state, now } = this.deps;
     const context = await this.context();
     const plan = applyLogAction(state, entry, action, context.own, now());
-    const written = writtenAt(state.entries, plan.undo);
+    // Read in the same turn as the change, as copies: what to put back, and what the action left at those keys.
+    const lists = { remove: [...plan.undo.remove], restore: plan.undo.restore.map((item) => ({ ...item })), written: writtenAt(state.entries, plan.undo) };
     if (plan.change !== "none") {
       await state.saveEntries();
     }
@@ -1264,9 +1267,7 @@ export class Engine {
         accountId: entry.accountId,
         messageId: entry.messageId,
         ...(moved.copy === "" ? {} : { copy: moved.copy }),
-        remove: plan.undo.remove,
-        restore: plan.undo.restore,
-        written,
+        ...lists,
         move: moved.move === "moved" && moved.from !== null && target !== null ? { from: moved.from, to: target, ...readBefore } : null,
       },
     };

@@ -1760,17 +1760,18 @@ const handlers: Handlers = {
     const key = keyOf(entry);
     const previous = state.entries.get(key);
     const result = state.addEntry(entry, Date.now());
-    await state.saveEntries();
-    mail.resetCache();
-    await withKeepAlive(() => engine.sweepIfNeeded());
     // How the page takes the add back exactly: a new entry is removed, one that was moved or marked as made by hand is put back as it was.
-    // `wrote` is what the add left: Undo changes the key only while it still holds that.
+    // `wrote` is what the add left: Undo changes the key only while it still holds that. Both are copies read in the
+    // same turn as the add, so that a change made while it is stored or the screening folders are swept stays.
     const written = state.entries.get(key);
     const undo = {
       remove: result === "added" ? [key] : [],
-      restore: previous !== undefined && (result === "moved" || result === "source-updated") ? [previous] : [],
+      restore: previous !== undefined && (result === "moved" || result === "source-updated") ? [{ ...previous }] : [],
       wrote: written === undefined ? [] : [{ ...written }],
     };
+    await state.saveEntries();
+    mail.resetCache();
+    await withKeepAlive(() => engine.sweepIfNeeded());
     return { value: entry.value, kind: entry.kind, list: entry.list, result, undo };
   },
 

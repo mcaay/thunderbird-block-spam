@@ -41,8 +41,12 @@ export interface CommandPlan {
    */
   ownDomain: { domain: string; address: string }[];
   entriesChanged: boolean;
-  /** How to take the list changes back: keys to remove, and entries to put back exactly as they were. */
-  undo: { remove: string[]; restore: Entry[] };
+  /**
+   * How to take the list changes back: keys to remove, entries to put back exactly as they were, and the entries the
+   * command left at those keys (a key it emptied has none). Copies, read in the same turn as the change, so that a
+   * later change of an entry is never taken for the command's own.
+   */
+  undo: { remove: string[]; restore: Entry[]; written: Entry[] };
 }
 
 /** What a command would change on the lists for one sender. */
@@ -145,7 +149,7 @@ export function applyCommand(
     unknownSenders: 0,
     ownDomain: [],
     entriesChanged: false,
-    undo: { remove: [], restore: [] },
+    undo: { remove: [], restore: [], written: [] },
   };
   const seen = new Set<string>();
   const own = ownDomains(ownAddresses, state.publicDomains);
@@ -219,7 +223,13 @@ export function applyCommand(
         plan.undo.remove.push(key);
       }
     } else if (current !== original) {
-      plan.undo.restore.push(original);
+      plan.undo.restore.push({ ...original });
+    }
+  }
+  for (const key of [...plan.undo.remove, ...plan.undo.restore.map(keyOf)]) {
+    const current = state.entries.get(key);
+    if (current !== undefined) {
+      plan.undo.written.push({ ...current });
     }
   }
   return plan;

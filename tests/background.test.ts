@@ -1510,6 +1510,30 @@ describe("list entries from the settings page", () => {
     expect(fake.storage[KEY_ENTRIES]).toMatchObject([{ list: "white", value: "outreach.example" }]);
   });
 
+  it("knows what an add left from the moment of the add, also when the entry changes while it is stored", async () => {
+    const { fake, background } = await setup();
+    const local = fake.api.storage.local as { set: (items: Record<string, unknown>) => Promise<void> };
+    const set = local.set;
+    // While the block is being written, the domain is trusted by hand in another window: the newer decision.
+    let trusted: Promise<unknown> | null = null;
+    local.set = async (items) => {
+      if (KEY_ENTRIES in items && trusted === null) {
+        trusted = background.send("addEntry", { list: "white", value: "outreach.example", scope: "all" });
+        await settle();
+      }
+      await set(items);
+    };
+    const added = await background.send("addEntry", { list: "black", value: "outreach.example", scope: "all" });
+    await trusted;
+    local.set = set;
+    if (!added.ok) {
+      throw new Error(added.error);
+    }
+    expect(added.result.undo.wrote).toMatchObject([{ list: "black", value: "outreach.example", source: "manual" }]);
+    expect(await background.send("removeEntries", { keys: added.result.undo.remove, wrote: added.result.undo.wrote })).toEqual({ ok: true, result: { removed: 0, changedSince: 1 } });
+    expect(fake.storage[KEY_ENTRIES]).toMatchObject([{ list: "white", value: "outreach.example", source: "manual" }]);
+  });
+
   it("restores nothing that is not a valid entry", async () => {
     const { fake, background } = await setup();
     const broken = { list: "white", kind: "domain", value: "Not Normalized.example", scope: "all", source: "scan", addedAt: 1 };
