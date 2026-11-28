@@ -284,6 +284,28 @@ describe("undo that checks what is there now", () => {
     expect(h.state.entries.get(key)).toMatchObject({ list: "white", addedAt: 9 });
   });
 
+  it("puts the lists back when Undo cannot be stored, but leaves an entry that changed again meanwhile", async () => {
+    const h = await harness();
+    const cold = h.mail.put(INBOX1, { author: "cold@outreach.example" });
+    const spam = h.mail.put(INBOX1, { author: "spam@other.example" });
+    const outcome = await h.engine.runCommand("block-address", [cold, spam]);
+    const coldKey = entryKey("address", "cold@outreach.example", "all");
+    const spamKey = entryKey("address", "spam@other.example", "all");
+    const set = h.store.set.bind(h.store);
+    h.store.set = async (items) => {
+      if (KEY_ENTRIES in items) {
+        // While the Undo is being written, the user trusts one of the senders by hand: the newer decision.
+        h.state.addEntry({ list: "white", kind: "address", value: "cold@outreach.example", scope: "all", source: "manual" }, 9);
+        throw new Error("disk full");
+      }
+      await set(items);
+    };
+    await expect(h.engine.undoCommand(outcome.undo)).rejects.toThrow("disk full");
+    h.store.set = set;
+    expect(h.state.entries.get(coldKey)).toMatchObject({ list: "white", addedAt: 9 });
+    expect(h.state.entries.get(spamKey)).toMatchObject({ list: "black", source: "manual" });
+  });
+
   it("compares the source for a command stored before what it wrote was kept", async () => {
     const h = await harness();
     const msg = h.mail.put(INBOX1, { author: "cold@outreach.example" });

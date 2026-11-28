@@ -1097,17 +1097,23 @@ export class Engine {
 
   /**
    * takeBack, stored. When the entries cannot be stored, the lists in memory are put back as they were and the error
-   * is passed on: nothing was taken back, and Undo can be pressed again.
+   * is passed on: nothing was taken back, and Undo can be pressed again. A key that changed again while the entries
+   * were being stored holds the newer decision and is left as it is.
    */
   private async takeBackStored(undo: { remove: readonly string[]; restore: readonly Entry[]; written?: readonly Entry[] }): Promise<ReturnType<Engine["takeBack"]>> {
     const { state } = this.deps;
-    const before = new Map([...undo.remove, ...undo.restore.map(keyOf)].map((key) => [key, state.entries.get(key)]));
+    const keys = [...undo.remove, ...undo.restore.map(keyOf)];
+    const before = new Map(keys.map((key) => [key, state.entries.get(key)]));
     const lists = this.takeBack(undo);
+    const after = new Map(keys.map((key) => [key, state.entries.get(key)]));
     if (lists.changed) {
       try {
         await state.saveEntries();
       } catch (error) {
         for (const [key, entry] of before) {
+          if (state.entries.get(key) !== after.get(key)) {
+            continue;
+          }
           if (entry === undefined) {
             state.entries.delete(key);
           } else {
