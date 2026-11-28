@@ -4,6 +4,7 @@ import type { AccessPoint, AccessPointType } from "../core/types";
 import { ANTHROPIC_MESSAGES_URL } from "./anthropic";
 import { CHATGPT_RESPONSES_URL } from "./chatgpt";
 import { CHATGPT_ORIGINS } from "./chatgptAuth";
+import { sha256Hex } from "./digest";
 import { isLoopbackHost, originPattern, validateEndpoint } from "./http";
 import { OPENAI_DECISIONS_URL } from "./openaiDecisions";
 
@@ -174,16 +175,45 @@ export function requiredOrigins(point: Pick<AccessPoint, "type" | "endpoint">): 
 }
 
 /**
- * The exact place an access point with an editable address sends mail to: scheme, host, port and path, without a
- * trailing slash, for example http://localhost:11434/v1. Null for a provider-bound type, whose address is fixed (its
- * host permission is then the whole record of consent), and for an address that is not valid.
+ * The exact route an access point with an editable address sends mail to, as its request really takes it: scheme,
+ * host, port and path, for example http://localhost:11434/v1. A chat service posts to <address>/chat/completions with
+ * the trailing slashes of the address dropped, so those do not count for it; a decision model posts to the address
+ * itself, so its path counts as written. A query or a fragment, which only an older or an imported address can hold,
+ * is part of the route too: it counts by its SHA-256 digest, so that no key that may stand in it is stored here. Null
+ * for a provider-bound type, whose address is fixed (its host permission is then the whole record of consent), and
+ * for an address that is not valid.
  */
 export function destinationOf(point: Pick<AccessPoint, "type" | "endpoint">): string | null {
-  if (FIXED_ENDPOINTS[point.type] !== undefined) {
+  if (FIXED_ENDPOINTS[point.type] !== undefined || !validateEndpoint(point.endpoint).ok) {
     return null;
   }
-  const checked = validateEndpoint(point.endpoint);
-  return checked.ok ? `${checked.url.protocol}//${checked.url.host}${checked.url.pathname.replace(/\/+$/, "")}` : null;
+  const chat = point.type === "openai-chat";
+  let url: URL;
+  try {
+    // The address as the adapter uses it before it adds its own path.
+    url = new URL(chat ? point.endpoint.trim().replace(/\/+$/, "") : point.endpoint.trim());
+  } catch {
+    return null;
+  }
+  const site = `${url.protocol}//${url.host}`;
+  const rest = url.search + url.hash;
+  if (rest !== "") {
+    return `${site}${url.pathname}?sha256=${sha256Hex(rest)}`;
+  }
+  return `${site}${chat ? url.pathname.replace(/\/+$/, "") : url.pathname === "/" ? "" : url.pathname}`;
+}
+
+/**
+ * What the consent dialog names as the place the mail goes to: the scheme, host, port, path and query of the address
+ * it agrees to, as the editor holds it (the fixed address of a provider-bound type).
+ */
+export function destinationLabel(point: Pick<AccessPoint, "type" | "endpoint">): string {
+  const checked = validateEndpoint(FIXED_ENDPOINTS[point.type] ?? point.endpoint);
+  if (!checked.ok) {
+    return point.endpoint.trim();
+  }
+  const url = checked.url;
+  return `${url.protocol}//${url.host}${url.pathname === "/" ? "" : url.pathname}${url.search}`;
 }
 
 /** The origin (scheme, host and port) of an address, or null when it is not valid. */
@@ -308,14 +338,17 @@ export function checkDefinition(definition: AccessPointDefinition, hasKey: boole
 /**
  * Checks an access point definition from an import file with the checks of Save,
  * without the key, which is never exported. The endpoint of a provider-bound type is
- * fixed first, so a file cannot name another host for it.
+ * fixed first, so a file cannot name another host for it. An address with a query or
+ * a fragment, which Save no longer takes in a new address, arrives switched off: the
+ * user reviews it in the editor, whose Save shows the route in the consent dialog.
  */
 export function checkImportedDefinition(definition: AccessPointDefinition): {
   definition: AccessPointDefinition;
   problems: DefinitionProblem[];
 } {
   const normalized = normalizeDefinition(definition);
-  return { definition: normalized, problems: checkDefinition(normalized, true) };
+  const reviewed = addressHoldsSecret(normalized.endpoint) ? { ...normalized, enabled: false } : normalized;
+  return { definition: reviewed, problems: checkDefinition(reviewed, true) };
 }
 
 export function newAccessPoint(id: string, definition: AccessPointDefinition, apiKey: string): AccessPoint {

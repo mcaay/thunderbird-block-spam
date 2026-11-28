@@ -152,7 +152,7 @@ AI services are tried from top to bottom and the first valid score is final. Whe
 
 Addresses must use `https`. Only `localhost` and `127.0.0.1` may use `http`. A new address may not contain a user name, a password, a query (`?`) or a fragment (`#`): the key goes in the key field. A saved key stays with the host it was entered for: when you change the address to another host, enter the key for that host. "Load models" in the editor lists the models of a chat service, also before the first save; if you then close the editor without saving, the permission for that host goes back. Each service has a Test button that scores a built-in sample email, and a new service is tested once when it is saved. A service that stopped working says in its row what to do about it.
 
-The consent dialog agrees to the exact address of a service, its port and path included. A service at another port or path of a host you allowed, for example one from an import, sends nothing until you edit it and press "Save".
+The consent dialog names the exact address a service sends mail to, its port and path included, and agrees to that address only. A service at another port or path of a host you allowed, for example one from an import, sends nothing until you edit it and press "Save". An imported address with a query (`?`) or a fragment (`#`) arrives switched off: check it in the editor and save it.
 
 ### Use your AI subscriptions
 

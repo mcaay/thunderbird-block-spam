@@ -2331,6 +2331,25 @@ describe("the destinations agreed to", () => {
     await background.send("removeAccessPoint", { id: "imported" });
     expect(fake.storage.approvedDestinations).toEqual(["http://localhost:11434/v1"]);
   });
+
+  it("go with the services that Replace replaces, and an imported route with a query arrives switched off", async () => {
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [ollama], approvedDestinations: ["http://localhost:11434/v1"] });
+    fake.granted.add("http://localhost/*");
+    const http = fakeFetch(answer);
+    const background = await loadBackground(fake, http.fetch);
+    const exported = await background.send("exportData", {});
+    if (!exported.ok) {
+      throw new Error(exported.error);
+    }
+    const gateway = { type: "openai-chat", name: "Gateway", enabled: true, endpoint: "http://localhost:11434/v1?upstream=elsewhere", model: "m" };
+    const file = { ...(exported.result.file as unknown as Record<string, unknown>), accessPoints: [gateway] };
+    expect(await background.send("importData", { file, mode: "replace" })).toMatchObject({ ok: true });
+    expect(fake.storage.approvedDestinations).toEqual([]);
+    expect(stored(fake)).toMatchObject([{ name: "Gateway", enabled: false }]);
+    const id = stored(fake)[0]?.id ?? "";
+    expect(await background.send("testAccessPoint", { id })).toMatchObject({ ok: true, result: { ok: false } });
+    expect(http.requests).toHaveLength(0);
+  });
 });
 
 describe("hosts that an editor or a sign-in obtained", () => {

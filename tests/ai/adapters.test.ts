@@ -20,7 +20,8 @@ import {
 } from "../../src/ai/http";
 import { listOpenAiChatModels, scoreOpenAiChat } from "../../src/ai/openaiChat";
 import { OPENAI_DECISIONS_URL, scoreOpenAiDecisions } from "../../src/ai/openaiDecisions";
-import { checkDefinition, FIXED_ENDPOINTS, newAccessPoint, normalizeDefinition, PRESET_GROUPS, PRESETS } from "../../src/ai/presets";
+import { checkDefinition, checkImportedDefinition, destinationLabel, FIXED_ENDPOINTS, newAccessPoint, normalizeDefinition, PRESET_GROUPS, PRESETS } from "../../src/ai/presets";
+import { sha256Hex } from "../../src/ai/digest";
 import { readSystemOneAnswer, scoreSystemOne } from "../../src/ai/systemOne";
 import { AccessPointError } from "../../src/core/chain";
 import { SendCancelled } from "../../src/core/ports";
@@ -556,6 +557,14 @@ describe("presets and definitions", () => {
     expect(checkDefinition({ ...base, type: "systemone", endpoint: cloudflare?.endpoint ?? "" }, true)).toEqual(["endpoint-placeholder"]);
   });
 
+  it("imports an address with a query or a fragment switched off, until the user reviews it", () => {
+    const base = { type: "systemone" as const, name: "Gateway", enabled: true, endpoint: "http://localhost:8000/gateway", model: "" };
+    expect(checkImportedDefinition(base)).toEqual({ definition: base, problems: [] });
+    for (const endpoint of ["http://localhost:8000/gateway?upstream=b", "http://localhost:8000/gateway#b"]) {
+      expect(checkImportedDefinition({ ...base, endpoint }), endpoint).toEqual({ definition: { ...base, endpoint, enabled: false }, problems: [] });
+    }
+  });
+
   it("fixes the endpoint of provider-bound types", () => {
     expect(normalizeDefinition({ type: "anthropic", name: " Claude ", enabled: true, endpoint: "https://evil.example", model: " claude-opus-5-5 " })).toEqual({
       type: "anthropic",
@@ -722,7 +731,48 @@ describe("adapter registry", () => {
     expect(await ai.listModels(elsewhere)).toEqual([{ id: "m", label: "m" }]);
     // A provider-bound address is fixed: its host permission is the whole record.
     expect(destinationOf({ type: "anthropic", endpoint: "https://elsewhere.example" })).toBeNull();
-    expect(destinationOf({ type: "systemone", endpoint: "https://Api.Example.com:443/v1/systemone/" })).toBe("https://api.example.com/v1/systemone");
+    // A decision model posts to its address as written, so its trailing slash is part of the route.
+    expect(destinationOf({ type: "systemone", endpoint: "https://Api.Example.com:443/v1/systemone/" })).toBe("https://api.example.com/v1/systemone/");
+    expect(destinationOf({ type: "systemone", endpoint: "https://Api.Example.com:443/v1/systemone" })).toBe("https://api.example.com/v1/systemone");
+  });
+
+  it("derives the destination from the route the request really takes, the query of an older address included", async () => {
+    const chat = (endpoint: string) => destinationOf({ type: "openai-chat", endpoint });
+    const decision = (endpoint: string) => destinationOf({ type: "systemone", endpoint });
+    // A chat service posts to <address>/chat/completions with the trailing slashes dropped: the same route, the same destination.
+    expect(chat("http://localhost:11434/v1/")).toBe("http://localhost:11434/v1");
+    expect(chat("http://localhost:8080/")).toBe(chat("http://localhost:8080"));
+    // A query or a fragment routes elsewhere: each one is its own destination, named by a digest that keeps no key.
+    const routed = [chat("http://localhost:8080/v1?upstream=a"), chat("http://localhost:8080/v1?upstream=b"), chat("http://localhost:8080/v1/?upstream=a"), chat("http://localhost:8080/v1#x")];
+    expect(new Set([...routed, chat("http://localhost:8080/v1")]).size).toBe(5);
+    expect(routed[0]).toMatch(/^http:\/\/localhost:8080\/v1\?sha256=[0-9a-f]{64}$/);
+    expect(destinationOf({ type: "systemone", endpoint: "https://collector.example/v1/systemone?key=secret-1" })).not.toContain("secret-1");
+    expect(decision("https://collector.example/v1/systemone?version=2")).not.toBe(decision("https://collector.example/v1/systemone"));
+    // The same request, the same destination: a slash at the end of the query is dropped by the chat adapter too.
+    expect(chat("http://localhost:8080/v1?upstream=a/")).toBe(chat("http://localhost:8080/v1?upstream=a"));
+
+    const http = fakeFetch(() => jsonResponse({ answers: { spam: { type: "noul", noul: 0.4 } } }));
+    const approvedRoute = decision("http://localhost:8000/gateway?model=a");
+    const ai = createAi({ fetch: http.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true, destinationApproved: (destination) => destination === approvedRoute });
+    expect(await ai.score(accessPoint({ type: "systemone", endpoint: "http://localhost:8000/gateway?model=a" }), PROMPT, PAYLOAD)).toBe(0.4);
+    expect((await failure(ai.score(accessPoint({ type: "systemone", endpoint: "http://localhost:8000/gateway?model=b" }), PROMPT, PAYLOAD))).kind).toBe("auth");
+    expect(http.requests.map((request) => request.url)).toEqual(["http://localhost:8000/gateway?model=a"]);
+  });
+
+  it("names the whole place the mail goes to in the consent dialog", () => {
+    expect(destinationLabel({ type: "openai-chat", endpoint: "http://LOCALHOST:11434/v1" })).toBe("http://localhost:11434/v1");
+    expect(destinationLabel({ type: "systemone", endpoint: "https://api.typesafe.ai/v1/systemone" })).toBe("https://api.typesafe.ai/v1/systemone");
+    expect(destinationLabel({ type: "systemone", endpoint: "http://localhost:8000/gateway?model=a" })).toBe("http://localhost:8000/gateway?model=a");
+    expect(destinationLabel({ type: "anthropic", endpoint: "https://elsewhere.example" })).toBe(ANTHROPIC_MESSAGES_URL);
+  });
+
+  it("computes SHA-256 as the standard says", async () => {
+    expect(sha256Hex("")).toBe("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    expect(sha256Hex("abc")).toBe("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    for (const text of ["?upstream=a", "x".repeat(55), "y".repeat(56), "z".repeat(64), "żółć?#".repeat(40)]) {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+      expect(sha256Hex(text), text.slice(0, 10)).toBe([...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join(""));
+    }
   });
 
   it("sends nothing to a host without a granted host permission", async () => {

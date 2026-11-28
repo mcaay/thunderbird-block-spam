@@ -2179,6 +2179,8 @@ const handlers: Handlers = {
       await cancelSignInOf(previous.map((point) => point.id));
       // The hosts of the replaced services go back, unless a service of the committed file needs them.
       await releaseHosts(previous.flatMap((point) => requiredOrigins(point) ?? []), state.accessPoints);
+      // The agreements to the routes of the replaced services go with them: an imported service at such a route asks again.
+      await syncApprovals(state.accessPoints, null);
       await releaseMailConsent(state);
       await coverAccounts().catch((error: unknown) => console.warn("Block Spam: the scanned accounts could not be checked", error));
     }

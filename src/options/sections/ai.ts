@@ -3,7 +3,7 @@
 
 import { CHATGPT_ORIGINS, USAGE_URL } from "../../ai/chatgptAuth";
 import { isLoopbackHost, originPattern, validateEndpoint } from "../../ai/http";
-import { checkDefinition, destinationOf, endpointOrigin, FIXED_ENDPOINTS, normalizeDefinition, PRESET_GROUPS, PRESETS, saveProblems } from "../../ai/presets";
+import { checkDefinition, destinationLabel, destinationOf, endpointOrigin, FIXED_ENDPOINTS, normalizeDefinition, PRESET_GROUPS, PRESETS, saveProblems } from "../../ai/presets";
 import type { AccessPointDefinition, DefinitionProblem, Preset } from "../../ai/presets";
 import { DIAGNOSTICS } from "../../core/diagnostics";
 import { KEY_APPROVED_DESTINATIONS } from "../../core/keys";
@@ -61,6 +61,18 @@ import { scanStatusView } from "./scanStatus";
 function hostOf(endpoint: string): string {
   const checked = validateEndpoint(endpoint);
   return checked.ok ? checked.url.host : endpoint;
+}
+
+/** A sentence with the place the consent dialog agrees to shown as one address, scheme, port and path included. */
+function withDestination(text: string, destination: string): Child[] {
+  const at = text.indexOf(destination);
+  if (destination === "" || at < 0) {
+    return addressed(text);
+  }
+  const end = at + destination.length;
+  // What closes the sentence right after the address goes with it, so that it never starts a line.
+  const tail = /^[.,;:!?)\u201d\u2019"]+/.exec(text.slice(end))?.[0] ?? "";
+  return [text.slice(0, at), address(destination, tail), text.slice(end + tail.length)];
 }
 
 function patternOf(endpoint: string): string | null {
@@ -936,7 +948,7 @@ export function aiSection(shell: Shell): Section {
       void dialog({
         title: t("consentTitle"),
         body: [
-          h("p", {}, ...addressed(t("consentText", hostOf(definition.endpoint)))),
+          h("p", {}, ...withDestination(t("consentText", destinationLabel(definition)), destinationLabel(definition))),
           t("consentWhat"),
           t("consentNever"),
           // A chat model reads the text of the mail: one sentence on what to connect. Decision models answer only a probability.
