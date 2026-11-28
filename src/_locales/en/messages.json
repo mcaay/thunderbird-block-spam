@@ -759,7 +759,7 @@
     "message": "Sent on or before:"
   },
   "scanDatesHint": {
-    "message": "Both dates are optional. Type a date as YYYY-MM-DD or pick a day from the calendar. An empty field sets no limit on that side."
+    "message": "Both dates are optional. Type a date as YYYY-MM-DD or pick a day from the calendar. An empty field sets no limit on that side. Mail sent before a start date is not read, so people you last wrote to before it count as unknown senders."
   },
   "scanStart": {
     "message": "Scan sent mail"

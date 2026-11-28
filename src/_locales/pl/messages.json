@@ -759,7 +759,7 @@
     "message": "Wysłane do dnia:"
   },
   "scanDatesHint": {
-    "message": "Obie daty są opcjonalne. Wpisz datę w formacie RRRR-MM-DD albo wybierz dzień z kalendarza. Puste pole oznacza brak ograniczenia z tej strony."
+    "message": "Obie daty są opcjonalne. Wpisz datę w formacie RRRR-MM-DD albo wybierz dzień z kalendarza. Puste pole oznacza brak ograniczenia z tej strony. Poczta wysłana przed datą początkową nie jest czytana, więc kto dostał od Ciebie ostatnią wiadomość wcześniej, jest nieznanym nadawcą."
   },
   "scanStart": {
     "message": "Skanuj wysłaną pocztę"
