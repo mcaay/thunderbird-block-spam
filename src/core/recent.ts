@@ -63,7 +63,7 @@ export class ScoringCeiling {
     this.prune(now);
     this.times.push(now);
     if (this.times.length > 1 && now < (this.times.at(-2) as number)) {
-      // The clock went back: the oldest time stays first.
+      // The clock went back: the times stay in order, oldest first.
       this.times.sort((a, b) => a - b);
     }
   }
