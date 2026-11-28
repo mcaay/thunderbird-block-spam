@@ -1626,7 +1626,8 @@ describe("list entries from the settings page", () => {
     local.set = set;
     // Nothing changed: the removal works when it is tried again, and nothing of the failed add or restore is stored with it.
     expect(await background.send("removeEntries", { keys: ["domain all customer.example"] })).toEqual({ ok: true, result: { removed: 1, changedSince: 0 } });
-    expect(fake.storage[KEY_ENTRIES]).toEqual([]);
+    // Only the user's own domain, which the start puts on the white list, is left.
+    expect((fake.storage[KEY_ENTRIES] as { source: string }[]).filter((entry) => entry.source !== "identity")).toEqual([]);
   });
 
   it("restores nothing that is not a valid entry", async () => {
