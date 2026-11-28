@@ -1207,7 +1207,8 @@ export class Engine {
     });
     const effects: Partial<Record<CommandName, CommandPreview>> = {};
     for (const command of COMMANDS) {
-      const effect = commandEffect(state, command, sender, message.accountId);
+      // A message whose From the account's server failed: Block moves it and lists nobody, and the popup says so.
+      const effect = commandEffect(state, command, sender, message.accountId, effective.failed !== undefined);
       effects[command] = {
         target: effect.target,
         change: effect.change,
@@ -1441,7 +1442,14 @@ export class Engine {
       }
       const entry = await tested({
         outcome: "no-verdict",
-        reason: result.withheld === "encrypted" ? REASONS.encrypted : result.available ? REASONS.aiFailed : REASONS.noAi,
+        reason:
+          result.withheld === "encrypted"
+            ? REASONS.encrypted
+            : result.withheld === "unreadable"
+              ? REASONS.unreadable
+              : result.available
+                ? REASONS.aiFailed
+                : REASONS.noAi,
         detail: result.attempts.map((attempt) => `${attempt.accessPoint}: ${attempt.error}`).join("; "),
       });
       if (result.verdict === null) {
