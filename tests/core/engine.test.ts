@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { receivedTime, WINDOW_MS } from "../../src/core/engine";
+import { NEWEST_COUNT, receivedTime, WINDOW_MS } from "../../src/core/engine";
 import type { ScanProgress } from "../../src/core/engine";
 import { entryKey } from "../../src/core/lists";
 import { legacyProcessedId, processedId } from "../../src/core/processed";
@@ -229,13 +229,14 @@ describe("tick", () => {
     const reads = h.mail.headerReads;
     // Its record is filed under the day it was handled, not under the date the sender wrote.
     expect(Object.keys(h.store.data).filter((key) => key.startsWith("processed:in:"))).toEqual([`processed:in:${new Date(h.clock.now).toISOString().slice(0, 10)}`]);
-    // The tick does not ask for it again and again: it looks no further ahead than a clock that runs fast.
+    // The tick does not ask for it again and again: its date window looks no further ahead than a clock that runs
+    // fast, and among the newest messages it is read once more when its record has expired, and recorded again.
     for (let day = 0; day < 45; day += 1) {
       h.clock.now += DAY;
       await h.engine.tick();
     }
     expect(h.ai.calls).toHaveLength(1);
-    expect(h.mail.headerReads).toBe(reads);
+    expect(h.mail.headerReads - reads).toBe(1);
   });
 
   it("handles a message whose sender's clock runs a few hours fast", async () => {
@@ -273,6 +274,53 @@ describe("tick", () => {
     await h.engine.tick();
     expect(h.mail.headerReads).toBe(2);
     expect(h.log()).toHaveLength(1);
+  });
+
+  it("finds mail dated far in the past that arrived without a new mail event among the newest messages, once an hour", async () => {
+    const h = await harness();
+    h.state.addEntry({ list: "black", kind: "domain", value: "blocked.example", scope: "all", source: "manual" }, 1);
+    h.protect();
+    await h.engine.tick();
+    // Arrived just now, read on a phone first, and dated by its sender in 2020.
+    const backdated = h.mail.put(INBOX1, {
+      author: "a@blocked.example",
+      date: Date.UTC(2020, 0, 1),
+      headers: { received: [`by mx.mycompany.example; ${new Date(h.clock.now + MINUTE).toUTCString()}`] },
+    });
+    // Old mail of the same kind, which arrived before protection was switched on.
+    const before = h.mail.put(INBOX1, {
+      author: "b@blocked.example",
+      date: Date.UTC(2020, 0, 1),
+      headers: { received: [`by mx.mycompany.example; ${new Date(h.clock.now - HOUR).toUTCString()}`] },
+    });
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.mail.ids(INBOX1)).toEqual([backdated.id, before.id]);
+    expect(h.mail.headerReads).toBe(0);
+    // The first tick of the next hour looks at the newest messages, whatever their date.
+    h.clock.now += HOUR;
+    await h.engine.tick();
+    expect(h.mail.ids(JUNK1)).toEqual([backdated.id]);
+    expect(h.mail.ids(INBOX1)).toEqual([before.id]);
+    // What was left alone is not read again.
+    const reads = h.mail.headerReads;
+    h.clock.now += HOUR;
+    await h.engine.tick();
+    expect(h.mail.headerReads).toBe(reads);
+  });
+
+  it("reads only the newest messages of a folder, and only when the server says when they arrived", async () => {
+    const h = await harness();
+    h.state.addEntry({ list: "black", kind: "domain", value: "blocked.example", scope: "all", source: "manual" }, 1);
+    h.protect();
+    const arrived = { received: [`by mx.mycompany.example; ${new Date(h.clock.now + MINUTE).toUTCString()}`] };
+    const older = Array.from({ length: NEWEST_COUNT }, (_, index) => h.mail.put(INBOX1, { author: `x${index}@blocked.example`, date: Date.UTC(2020, 0, 1), headers: arrived }));
+    const unknown = h.mail.put(INBOX1, { author: "y@blocked.example", date: Date.UTC(2020, 0, 1) });
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick({ sweep: true });
+    // The first of them is one too many; the one without a Received header is left to the date window.
+    expect(h.mail.ids(INBOX1)).toEqual([older[0]?.id, unknown.id]);
+    expect(h.mail.ids(JUNK1)).toHaveLength(NEWEST_COUNT - 1);
   });
 
   it("never handles again a message dated far ahead of its arrival once its record may have expired", async () => {

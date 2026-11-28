@@ -34,6 +34,13 @@ export const FUTURE_MS = 24 * 60 * 60 * 1000;
  * comes: its record in the processed set, kept for 30 days from when it was handled, may be gone already.
  */
 export const RECENT_MS = (PROCESSED_KEEP_DAYS - 2) * 24 * 60 * 60 * 1000;
+/**
+ * At startup and with the first tick of every hour, the tick also looks at this many of the newest messages of each
+ * monitored folder, in the folder's own order, which is the order of arrival: mail dated far in the past or in the
+ * future that arrived without a new mail event is found there, whatever date its sender wrote.
+ */
+export const NEWEST_COUNT = 100;
+const HOUR_MS = 60 * 60 * 1000;
 const MOVE_BATCH = 100;
 const RECIPIENT_CACHE_LIMIT = 5000;
 
@@ -369,7 +376,9 @@ export class Engine {
     }
     await this.watchSentFolders(context);
     if (state.settings.protection) {
-      await this.handleMonitoredFolders(context, started);
+      // Once an hour, and at startup: reading the newest messages costs a read of each whole folder.
+      const newest = options.sweep === true || state.lastTick === null || Math.floor(started / HOUR_MS) !== Math.floor(state.lastTick / HOUR_MS);
+      await this.handleMonitoredFolders(context, started, newest);
     }
     if (state.whiteAdded) {
       await this.sweepScreening(context);
@@ -497,44 +506,77 @@ export class Engine {
     }
   }
 
-  /** Handles monitored folders: every message dated from the window start on that was not processed yet. */
-  private async handleMonitoredFolders(context: Context, started: number): Promise<void> {
-    const { state, mail, now } = this.deps;
+  /**
+   * Handles monitored folders: every message dated from the window start on that was not processed yet and, with
+   * newest, the newest messages of each folder that were not, whatever their date.
+   */
+  private async handleMonitoredFolders(context: Context, started: number, newest: boolean): Promise<void> {
+    const { state, mail } = this.deps;
     const sinceAll = Math.max(wholeSecond(state.settings.protectionOnAt ?? started), (state.lastTick ?? started) - WINDOW_MS);
     for (const folder of resolveProtectedFolders(context.inboxes, state.settings)) {
       // An account that was switched on again by hand: mail that arrived in it before that moment is never touched.
       const protectedSince = Math.max(wholeSecond(state.settings.protectionOnAt ?? started), wholeSecond(accountProtectedSince(state.settings, folder.accountId)));
       const since = Math.max(sinceAll, protectedSince);
       try {
-        pages: for await (const page of mail.messagesSince(folder, since, started + FUTURE_MS)) {
-          const old: string[] = [];
-          for (const message of page) {
-            if (!state.settings.protection) {
-              return;
-            }
-            if (!accountProtected(state.settings, folder.accountId)) {
-              // Switched off while its mail was being handled: the rest of the account is left alone.
-              break pages;
-            }
-            const seen = await this.seen("in", message);
-            if (seen.done) {
-              continue;
-            }
-            // The Date is the sender's. When the receiving server says the message arrived before protection was
-            // switched on, or that it was dated far ahead of its arrival and arrived so long ago that its record may
-            // have expired, it is left alone and not read again.
-            const arrival = await this.arrival(message);
-            if (arrival !== 0 && (arrival < protectedSince || (arrival < started - RECENT_MS && message.date > arrival + FUTURE_MS))) {
-              old.push(seen.id);
-              continue;
-            }
-            await this.handleIncoming(context, message);
+        for await (const page of mail.messagesSince(folder, since, started + FUTURE_MS)) {
+          if (!(await this.handlePage(context, folder, page, protectedSince, started, false))) {
+            break;
           }
-          await state.markProcessedMany("in", old, now());
+        }
+        if (newest) {
+          const last: MessageInfo[] = [];
+          for await (const page of mail.allMessages(folder)) {
+            last.push(...page);
+            last.splice(0, Math.max(0, last.length - NEWEST_COUNT));
+          }
+          await this.handlePage(context, folder, last, protectedSince, started, true);
         }
       } catch (error) {
         this.warn(`Folder ${folder.path} could not be read`, error);
       }
+      if (!state.settings.protection) {
+        return;
+      }
+    }
+  }
+
+  /**
+   * Handles the messages of one page of a monitored folder that were not processed yet. The Date is the sender's:
+   * when the newest Received header says that a message arrived before protection was switched on, or that it was
+   * dated far ahead of its arrival and arrived so long ago that its record may have expired, it is left alone and
+   * recorded, so that it is not read again. Found among the newest messages, a message counts only when the server
+   * says when it arrived, and only when that was in the last 28 days; the others are recorded too. False when the
+   * folder is not to be read on.
+   */
+  private async handlePage(context: Context, folder: FolderRef, page: readonly MessageInfo[], protectedSince: number, started: number, byArrival: boolean): Promise<boolean> {
+    const { state, now } = this.deps;
+    const old: string[] = [];
+    try {
+      for (const message of page) {
+        // Switched off while its mail was being handled: the rest is left alone.
+        if (!state.settings.protection || !accountProtected(state.settings, folder.accountId)) {
+          return false;
+        }
+        const seen = await this.seen("in", message);
+        if (seen.done) {
+          continue;
+        }
+        const arrival = await this.arrival(message);
+        if (byArrival && arrival === 0) {
+          // Nothing tells when it arrived: the date window decides about it, and it is not read again.
+          old.push(seen.id);
+          continue;
+        }
+        const longAgo = arrival < started - RECENT_MS && (byArrival || message.date > arrival + FUTURE_MS);
+        if (arrival !== 0 && (arrival < protectedSince || longAgo)) {
+          old.push(seen.id);
+          continue;
+        }
+        await this.handleIncoming(context, message);
+      }
+      return true;
+    } finally {
+      await state.markProcessedMany("in", old, now());
     }
   }
 
