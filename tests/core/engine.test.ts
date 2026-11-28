@@ -392,6 +392,19 @@ describe("fast path for new mail", () => {
     expect(h.log()).toHaveLength(1);
   });
 
+  it("reads the Sent folders before it judges new mail, so a reply to mail sent from a phone is never sent for scoring", async () => {
+    const h = await ready();
+    h.state.accessPoints = [accessPoint()];
+    // Sent from the phone: Thunderbird sees it only as a message in the Sent folder, and no tick ran since.
+    h.mail.put(SENT1, { recipients: ["anna@customer.example"], date: h.clock.now + MINUTE });
+    const reply = h.mail.put(INBOX1, { author: "anna@customer.example", date: h.clock.now + 2 * MINUTE });
+    h.clock.now += 3 * MINUTE;
+    await h.engine.handleNewMail(INBOX1, await pages([reply]));
+    expect(h.ai.calls).toEqual([]);
+    expect(h.log()).toMatchObject([{ outcome: "trusted", reason: "white-domain", detail: "customer.example [all]" }]);
+    expect(h.state.entries.get(entryKey("domain", "customer.example", "all"))).toMatchObject({ list: "white", source: "sent" });
+  });
+
   it("ignores folders that are not monitored, and everything while protection is off", async () => {
     const h = await ready();
     const other = h.mail.addFolder({ accountId: "account1", path: "/Other" });

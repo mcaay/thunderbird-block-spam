@@ -597,7 +597,9 @@ export class Engine {
   }
 
   /**
-   * Fast path for messages.onNewMailReceived. Uses the same handler as the tick.
+   * Fast path for messages.onNewMailReceived. Uses the same handler as the tick, and like the tick it reads the Sent
+   * folders first: a reply to mail the user sent from a phone or webmail, which Thunderbird reports only as a message
+   * in the Sent folder, comes from someone on the white list then, and is never sent to an AI service.
    * Mail that arrived before the second in which protection was switched on is never handled.
    */
   async handleNewMail(folder: FolderRef, pages: AsyncIterable<MessageInfo[]>): Promise<void> {
@@ -611,6 +613,7 @@ export class Engine {
     if (!monitored.some((candidate) => sameFolder(candidate, folder))) {
       return;
     }
+    await this.watchSentFolders(context);
     // The later of the two moments: protection as a whole, and this account when it was switched on again by hand.
     const protectionOnAt = Math.max(wholeSecond(state.settings.protectionOnAt ?? 0), wholeSecond(accountProtectedSince(state.settings, folder.accountId)));
     for await (const page of pages) {
