@@ -1227,7 +1227,7 @@
     "message": "Ocenianie wstrzymane: do oceny trafia najwyżej 300 wiadomości na godzinę"
   },
   "reason_sender_failed": {
-    "message": "Nadawca nie przeszedł weryfikacji na serwerze odbiorczym, więc biała lista się nie liczy, a wiadomość nie trafiła do usługi AI"
+    "message": "Nadawca nie przeszedł weryfikacji na serwerze odbiorczym: wiadomość została na miejscu i nie trafiła do usługi AI"
   },
   "reason_encrypted": {
     "message": "Zaszyfrowana poczta nigdy nie trafia do usługi AI"

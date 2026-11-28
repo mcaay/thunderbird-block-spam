@@ -417,10 +417,12 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
   if (match !== null) {
     if (match.list === "white" && effective.source === "from") {
       // The white list trusts a From that the account's server explicitly failed no more: it is not sent anywhere.
+      // It is left where it is, whatever the setting for mail without a verdict, because a sender the user writes
+      // to is never moved to Spam: a real message of a client can fail too, on a mailing list that changes it.
       await readHeaders();
       const failure = await reader.failedVerification(state, effective, usualId);
       if (failure !== null) {
-        return noVerdict(REASONS.senderFailed, failure);
+        return finish("no-verdict", "none", REASONS.senderFailed, failure);
       }
     }
     return byList(match);

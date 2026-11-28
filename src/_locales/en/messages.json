@@ -1227,7 +1227,7 @@
     "message": "Scoring is paused: at most 300 messages an hour are sent for scoring"
   },
   "reason_sender_failed": {
-    "message": "The sender failed verification by the receiving server, so the white list does not count and the message was not sent to an AI service"
+    "message": "The sender failed verification by the receiving server: the message was left where it is and not sent to an AI service"
   },
   "reason_encrypted": {
     "message": "Encrypted mail is never sent to an AI service"

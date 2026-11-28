@@ -148,20 +148,22 @@ describe("an AI verdict lists a sender only with the word of the account's serve
 describe("a sender on the white list whose From the account's server failed", () => {
   const failed = { "authentication-results": [`${SERVER}; spf=fail smtp.mailfrom=attacker.example; dmarc=fail header.from=customer.example`] };
 
-  it("is not trusted, never sent to an AI service and takes the no verdict path", async () => {
+  it("is not trusted, never sent to an AI service, left where it is, and never released by the screening sweep", async () => {
     const h = await ready();
     h.state.addEntry({ list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent" }, 1);
-    h.state.settings.noVerdictAction = "screening";
+    h.state.settings.noVerdictAction = "junk";
     h.state.settings.screeningFolders = [SCREEN1];
     h.mail.addFolder(SCREEN1);
     const msg = h.mail.put(INBOX1, { author: "ceo@customer.example", date: arrived(h), headers: failed });
     await h.engine.tick();
     expect(h.ai.calls).toHaveLength(0);
-    expect(h.mail.ids(SCREEN1)).toEqual([msg.id]);
-    expect(h.log()[0]).toMatchObject({ outcome: "no-verdict", action: "screening", reason: "sender-failed", detail: "dmarc=fail header.from=customer.example" });
-    // The screening sweep does not release it, although the sender is on the white list.
+    // A sender the user writes to is never moved to Spam, whatever the setting for mail without a verdict.
+    expect(h.mail.ids(INBOX1)).toContain(msg.id);
+    expect(h.log()[0]).toMatchObject({ outcome: "no-verdict", action: "none", reason: "sender-failed", detail: "dmarc=fail header.from=customer.example" });
+    // Such a message in the screening folder is not released, although the sender is on the white list.
+    const screened = h.mail.put(SCREEN1, { author: "ceo@customer.example", date: arrived(h), headers: failed });
     await h.engine.tick({ sweep: true });
-    expect(h.mail.ids(SCREEN1)).toEqual([msg.id]);
+    expect(h.mail.ids(SCREEN1)).toContain(screened.id);
   });
 
   it("stays trusted when the account's server says nothing of the kind", async () => {
