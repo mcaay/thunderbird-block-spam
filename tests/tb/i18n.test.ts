@@ -163,6 +163,17 @@ describe("a language chosen in the settings", () => {
     expect(i18n.t("howTo")).toBe("Otwórz „Account Settings”");
   });
 
+  it("never reads a substituted value as a label of Thunderbird", async () => {
+    const i18n = await withFiles({
+      "moz-extension://test/_locales/pl/messages.json": { ...polish, blocked: { message: "Zablokowano $1 w „{tbAccountSettings}”" } },
+    });
+    expect(i18n.t("greeting", "{tbAccountSettings}@evil.example")).toBe("Hello {tbAccountSettings}@evil.example");
+    await i18n.useLanguage("pl");
+    // Polish ties short words and the last one with a no-break space, which does not matter here.
+    expect(i18n.t("blocked", "{tbAccountSettings}@evil.example").replace(/\u00a0/g, " ")).toBe("Zablokowano {tbAccountSettings}@evil.example w „Account Settings”");
+    expect(i18n.t("greeting", "$2 \u00011\u0001")).toBe("Cześć $2 \u00011\u0001");
+  });
+
   it("keeps Thunderbird's language when the file of the chosen one cannot be read", async () => {
     const i18n = await withFiles({});
     await i18n.useLanguage("pl");

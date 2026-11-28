@@ -31,12 +31,12 @@ import {
   saveProblems,
 } from "./ai/presets";
 import type { AccessPointDefinition } from "./ai/presets";
-import { ownDomains } from "./core/address";
+import { buildPublicDomains, ownDomains } from "./core/address";
 import { COMMANDS, isCommandName } from "./core/commands";
 import type { CommandName } from "./core/commands";
 import { errorText } from "./core/decision";
 import { applySettingsPatch, manualEntry } from "./core/edit";
-import { accountProtected, accountWaitsForScan, chosenFolders, coverageOf, mayJoin, refusedFolders, resolveSentFolders, screeningFolderPaths, unscannedAccounts, withAccountSwitch } from "./core/folders";
+import { accountProtected, accountProtectedSince, accountWaitsForScan, chosenFolders, coverageOf, mayJoin, refusedFolders, resolveSentFolders, screeningFolderPaths, unscannedAccounts, withAccountAi, withAccountSwitch } from "./core/folders";
 import type { FolderFacts } from "./core/folders";
 import { Engine, stopsBeforeNow } from "./core/engine";
 import type { CommandOutcome, CommandUndo, LogActionUndo, ScanProgress } from "./core/engine";
@@ -128,6 +128,8 @@ let scanJob: Promise<void> | null = null;
 let scoringJob: Promise<unknown> | null = null;
 /** Set while a reset runs: no new work starts, and the state that is being deleted writes nothing any more. */
 let resetting = false;
+/** How many resets began in this session, so that work which began before one keeps nothing of it. */
+let resets = 0;
 
 /** How long the confirmation of "Test AI on selected messages" stays valid. */
 const SCORE_TOKEN_MS = 2 * 60 * 1000;
@@ -286,10 +288,12 @@ function requestTick(startup = false, periodic = false): void {
           return;
         }
         mail.resetCache();
+        if (!(await coverageChecked())) {
+          return;
+        }
         // Read when the tick runs, so a tick that was already waiting picks it up too.
         const sweep = sweepOnTick;
         sweepOnTick = false;
-        await coverAccounts().catch((error: unknown) => console.warn("Block Spam: the scanned accounts could not be checked", error));
         await app.engine.tick({ sweep });
         requestAttention("loud");
       }),
@@ -350,7 +354,9 @@ browser.messages.onNewMailReceived.addListener((folder, list) => {
       }
       mail.resetCache();
       // An account that came after the scan is not protected before its own scan.
-      await coverAccounts().catch((error: unknown) => console.warn("Block Spam: the scanned accounts could not be checked", error));
+      if (!(await coverageChecked())) {
+        return;
+      }
       await app.engine.handleNewMail({ accountId, path: folder.path }, messagePages(list));
       requestAttention("loud");
     }),
@@ -611,7 +617,10 @@ async function sentFacts(state: AppState): Promise<{ accountIds: string[]; sent:
 
 /**
  * Brings the protection of every account in line with what complete scans read. Runs before mail is handled.
- * - An installation from before the record counts every account and Sent folder there is now as scanned, once.
+ * - An installation from before the record took a scan as complete from the entries it wrote, which proves nothing
+ *   about the accounts and Sent folders there are now: each protected account waits for a scan that starts by itself,
+ *   without a question, and is protected again from the moment it was before, so that mail that arrived meanwhile is
+ *   handled after the scan. Until then the installation counts as scanned, so nothing asks "scan first".
  * - After a complete scan, an account, or a Sent folder of it, that no scan read is not protected yet: it waits for a
  *   scan, which starts by itself, so that none of its mail goes to an AI service before. A failed or cancelled one
  *   leaves it waiting, with the warning; the user can still protect it without the scan.
@@ -626,23 +635,26 @@ async function coverAccounts(): Promise<void> {
   if (app?.state !== state) {
     return;
   }
-  if (state.scanned === null) {
-    await state.setScanned(coverageOf(accountIds, sent), state.sentScanAt);
+  // Null: taken over from an earlier version, nothing of it proven.
+  const legacy = state.scanned === null;
+  if (legacy && accountIds.length === 0) {
+    // No account to scan again: as before, such an installation counts as not scanned.
+    await state.setScanned([], null);
   }
   const unscanned = unscannedAccounts(accountIds, sent, state.scanned ?? []);
-  if ((state.scanned ?? []).length > 0) {
+  if (legacy || (state.scanned ?? []).length > 0) {
     const now = Date.now();
     let switches = state.settings.accountSwitches;
     for (const accountId of unscanned) {
       const item = switches.find((candidate) => candidate.accountId === accountId);
       if (accountProtected(state.settings, accountId) && item?.scan !== "skipped") {
-        switches = withAccountSwitch(switches, accountId, false, now, "waiting");
+        switches = withAccountSwitch(switches, accountId, false, now, "waiting", legacy ? accountProtectedSince(state.settings, accountId) : undefined);
       }
     }
     // An account that waited and is covered now (the Sent folder that was not read is gone) is protected from now on.
     for (const item of switches) {
       if (item.scan === "waiting" && !item.on && !unscanned.includes(item.accountId)) {
-        switches = withAccountSwitch(switches, item.accountId, true, now);
+        switches = withAccountSwitch(switches, item.accountId, true, item.since ?? now);
       }
     }
     if (switches !== state.settings.accountSwitches) {
@@ -662,6 +674,21 @@ async function coverAccounts(): Promise<void> {
 }
 
 /**
+ * Runs coverAccounts before mail is handled. False when it failed: then no account can be shown to be covered (an
+ * account or a Sent folder may have come since), so the job handles no mail and leaves it for the next check, which
+ * checks again first. The failure is in the console.
+ */
+async function coverageChecked(): Promise<boolean> {
+  try {
+    await coverAccounts();
+    return true;
+  } catch (error) {
+    console.warn("Block Spam: the scanned accounts could not be checked, so mail waits for the next check", error);
+    return false;
+  }
+}
+
+/**
  * After a scan that read `read` to its end: the record takes it, and the accounts that waited for it are protected
  * from now on (mail that arrived before is never touched, as when protection goes on).
  */
@@ -672,7 +699,8 @@ async function afterCompleteScan(state: AppState, read: ReturnType<typeof covera
   for (const item of read) {
     const current = switches.find((candidate) => candidate.accountId === item.accountId);
     if (current?.scan === "waiting" && !current.on) {
-      switches = withAccountSwitch(switches, item.accountId, true, now);
+      // After an update it is protected again from the moment it was before: mail that arrived meanwhile is handled now.
+      switches = withAccountSwitch(switches, item.accountId, true, current.since ?? now);
     } else if (current?.scan === "skipped") {
       // Read now: it is protected like any other account.
       switches = withAccountSwitch(switches, item.accountId, current.on, current.at);
@@ -681,6 +709,9 @@ async function afterCompleteScan(state: AppState, read: ReturnType<typeof covera
   if (switches !== state.settings.accountSwitches) {
     state.settings = { ...state.settings, accountSwitches: switches };
     await state.saveSettings();
+    // Mail that arrived while an account waited is handled now, not only at the next check, also the newest messages
+    // of its folders that a start of Thunderbird during the scan would have looked at.
+    requestTick(true);
   }
   await coverAccounts();
 }
@@ -823,8 +854,10 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
     if (scan === current) {
       await settleWish(current).catch((error: unknown) => console.error("Block Spam: protection could not be switched on after the scan", error));
     }
-    // A scan that ran to its end ends the warning about AI before the first scan.
-    requestAttention("silent");
+    // A scan that ran to its end ends the warning about AI before the first scan. Only the badge follows: a scan that
+    // started by itself (an update, a new account) ends while nobody looks, and a service that needs attention is
+    // still announced by the next check.
+    requestAttention("badge");
   }).catch((error: unknown) => console.error("Block Spam: the scan failed", error));
 }
 
@@ -931,10 +964,10 @@ function publicRecord(command: StoredCommand): CommandRecord {
   return { id: command.id, time: command.time, source: command.source, lines: command.lines, failed: command.failed, undoable: command.undoable };
 }
 
-/** Runs a command on the given messages. Null when there is nothing to act on. */
+/** Runs a command on the given messages. Null when there is nothing to act on, and while a reset deletes everything. */
 async function executeCommand(command: CommandName, messages: MessageInfo[]): Promise<CommandOutcome | null> {
   await ready;
-  if (app === null || messages.length === 0) {
+  if (app === null || resetting || messages.length === 0) {
     return null;
   }
   const engine = app.engine;
@@ -948,8 +981,10 @@ async function executeCommand(command: CommandName, messages: MessageInfo[]): Pr
  * A command that changed nothing leaves the one before it in place.
  */
 async function recordCommand(command: CommandName, messages: MessageInfo[], source: CommandSource): Promise<CommandRecord | null> {
+  const era = resets;
   const outcome = await executeCommand(command, messages);
-  if (outcome === null) {
+  // A reset that began meanwhile deletes the command too: nothing of it is kept or announced.
+  if (outcome === null || resetting || resets !== era) {
     return null;
   }
   const { undo } = outcome;
@@ -1448,21 +1483,27 @@ async function revoke(auth: ChatGptAuth | null): Promise<boolean> {
   return auth === null ? true : withKeepAlive(() => revokeSession(httpFetch, auth));
 }
 
-/** The sign-ins in stored data, read leniently: Reset runs when the data may be invalid. */
-function storedSessions(raw: Record<string, unknown>): ChatGptAuth[] {
+/** The sign-ins in stored data with the names of their services, read leniently: Reset runs when the data may be invalid. */
+function storedSessions(raw: Record<string, unknown>): { name: string; auth: ChatGptAuth }[] {
   const points = raw[KEY_ACCESS_POINTS];
-  const sessions: ChatGptAuth[] = [];
+  const sessions: { name: string; auth: ChatGptAuth }[] = [];
   for (const point of Array.isArray(points) ? points : []) {
-    const auth: unknown = typeof point === "object" && point !== null ? (point as { auth?: unknown }).auth : null;
+    const { auth, name } = typeof point === "object" && point !== null ? (point as { auth?: unknown; name?: unknown }) : { auth: null, name: null };
     if (typeof auth !== "object" || auth === null) {
       continue;
     }
     const { refreshToken, clientId } = auth as { refreshToken?: unknown; clientId?: unknown };
     if (typeof refreshToken === "string" && refreshToken !== "" && typeof clientId === "string") {
-      sessions.push(auth as ChatGptAuth);
+      sessions.push({ name: typeof name === "string" && name !== "" ? name : t("type_chatgpt"), auth: auth as ChatGptAuth });
     }
   }
   return sessions;
+}
+
+/** Ends the sessions and names the services whose end OpenAI did not confirm. */
+async function revokeAll(sessions: readonly { name: string; auth: ChatGptAuth | null }[]): Promise<string[]> {
+  const confirmed = await Promise.all(sessions.map((session) => revoke(session.auth).catch(() => false)));
+  return sessions.filter((_session, index) => confirmed[index] !== true).map((session) => session.name);
 }
 
 // ---------------------------------------------------------------------------
@@ -1644,7 +1685,8 @@ const handlers: Handlers = {
     return {
       fatal,
       repair,
-      scan: scan?.progress ?? null,
+      scan: scan === null ? null : { ...scan.progress, from: scan.range.from },
+      scanFrom: app?.state.scanFrom ?? null,
       scanComplete: app !== null && scanCovers(app.state),
       signIn: {
         url: signIn?.url ?? null,
@@ -1653,6 +1695,7 @@ const handlers: Handlers = {
         accessPointId: signIn?.accessPointId ?? null,
       },
       scoring,
+      scoringPausedUntil: app === null ? null : app.state.ceiling.pausedUntil(Date.now()),
       wish: {
         waiting: wish.waiting !== null,
         outcome: wish.outcome,
@@ -1683,9 +1726,22 @@ const handlers: Handlers = {
     // Switched on while it waits for the scan of its sent mail: the user protects it without that scan.
     const skipped = wanted && accountWaitsForScan(state.settings, id);
     // The moment is taken here: mail that arrived in an account before it was switched on again is never touched.
-    state.settings.accountSwitches = withAccountSwitch(state.settings.accountSwitches, id, wanted, Date.now(), skipped ? "skipped" : undefined);
+    // One that waits for the scan after an update is protected again from the moment it was before.
+    const since = skipped ? state.settings.accountSwitches.find((item) => item.accountId === id)?.since : undefined;
+    state.settings.accountSwitches = withAccountSwitch(state.settings.accountSwitches, id, wanted, since ?? Date.now(), skipped ? "skipped" : undefined);
     await state.saveSettings();
     await coverAccounts().catch((error: unknown) => console.warn("Block Spam: the scanned accounts could not be checked", error));
+    return null;
+  },
+
+  async setAccountAi({ accountId, on }) {
+    const { state } = need();
+    const id = asString(accountId, "accountId");
+    if (id === "") {
+      throw new ValidationError("accountId: expected an account id");
+    }
+    state.settings.accountSwitches = withAccountAi(state.settings.accountSwitches, id, asBoolean(on, "on"));
+    await state.saveSettings();
     return null;
   },
 
@@ -2165,7 +2221,7 @@ const handlers: Handlers = {
         facts.push({ accountId: account.id, path: folder.path, specialUse: folder.specialUse ?? [] });
       }
     }
-    const [sentDefaults, inboxes] = await Promise.all([mail.specialFolders("sent"), mail.specialFolders("inbox")]);
+    const [sentDefaults, inboxes, identities] = await Promise.all([mail.specialFolders("sent"), mail.specialFolders("inbox"), mail.identities()]);
     // Staged on a copy, taken as the live state only once everything is checked and written.
     const staged = { settings: state.settings, entries: new Map(state.entries), accessPoints: [...state.accessPoints] };
     const previous = [...state.accessPoints];
@@ -2179,6 +2235,8 @@ const handlers: Handlers = {
         sentDefaults,
         inboxes,
         publicDomains: state.publicDomains,
+        identities: identities.map((identity) => identity.email),
+        publicDomainsOf: (settings) => buildPublicDomains(BUNDLED_PUBLIC_DOMAINS, settings.publicDomainsAdded, settings.publicDomainsRemoved),
         now: Date.now(),
         newId: () => crypto.randomUUID(),
         checkAccessPoint: checkImportedDefinition,
@@ -2200,6 +2258,8 @@ const handlers: Handlers = {
     const scanned = report.scanned ?? undefined;
     let servicesOff = 0;
     let noVerdictKept = false;
+    /** The replaced ChatGPT services whose end of session OpenAI did not confirm. */
+    let unconfirmed: string[] = [];
     if (report.mode === "replace") {
       // An account that the file's scans did not read waits for its own scan and is not protected before. Without
       // any scan in the file, nobody is learned.
@@ -2234,11 +2294,12 @@ const handlers: Handlers = {
       }
       // The replaced ChatGPT sign-ins are gone: end their sessions. Their tokens are
       // cleared first, so that a token refresh still running is not installed.
-      const sessions = previous.map((point) => point.auth);
+      const sessions = previous.map((point) => ({ name: point.name, auth: point.auth }));
       for (const point of previous) {
         point.auth = null;
       }
-      await Promise.all(sessions.map((auth) => revoke(auth).catch(() => false)));
+      // Said after the import, as when one service is removed: the sign-in is gone here, the session may not be.
+      unconfirmed = await revokeAll(sessions);
       // A sign-in started again for a replaced service ends with it.
       await cancelSignInOf(previous.map((point) => point.id));
       // The hosts of the replaced services go back, unless a service of the committed file needs them.
@@ -2250,7 +2311,7 @@ const handlers: Handlers = {
     }
     mail.resetCache();
     await withKeepAlive(() => engine.sweepIfNeeded());
-    return { ...summary, undoId, servicesOff, noVerdictKept };
+    return { ...summary, undoId, servicesOff, noVerdictKept, unconfirmed };
   },
 
   async undoImport({ id }) {
@@ -2291,6 +2352,8 @@ const handlers: Handlers = {
     // A reset is final: from here on no new work starts, and the old state writes nothing any more, so that a scan,
     // a test, live learning or a token refresh still running cannot bring back what is deleted.
     resetting = true;
+    resets += 1;
+    let unconfirmed: string[] = [];
     try {
       if (app !== null) {
         app.state.retire();
@@ -2310,8 +2373,9 @@ const handlers: Handlers = {
       await clearSignIn(true);
       // The tokens are about to be forgotten, and the raw data the page offers to download
       // contains them: end those sessions first, as signing out and removing do. Read after the work above has
-      // ended, so that a token a refresh got meanwhile is ended too.
-      await Promise.all(storedSessions(await store.all()).map((auth) => revoke(auth).catch(() => false)));
+      // ended, so that a token a refresh got meanwhile is ended too. The services whose end was not confirmed are
+      // named afterwards, as when one service is removed.
+      unconfirmed = await revokeAll(storedSessions(await store.all()));
       await store.clear();
       await releaseEverything();
       app = null;
@@ -2327,7 +2391,7 @@ const handlers: Handlers = {
     }
     await syncAlarm();
     requestTick();
-    return null;
+    return { unconfirmed };
   },
 
   async selection({ tabId, confirm }) {

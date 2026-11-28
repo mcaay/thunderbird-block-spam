@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  accountAsksAi,
   accountProtected,
   accountProtectedSince,
   chosenFolders,
@@ -9,6 +10,7 @@ import {
   resolveMonitoredFolders,
   resolveProtectedFolders,
   screeningFolderPaths,
+  withAccountAi,
   withAccountSwitch,
 } from "../../src/core/folders";
 import type { FolderFacts } from "../../src/core/folders";
@@ -150,5 +152,20 @@ describe("protection per account", () => {
     expect(accountProtectedSince({ accountSwitches: off }, ACCOUNT)).toBe(0);
     expect(accountProtectedSince({ accountSwitches: on }, ACCOUNT)).toBe(9);
     expect(accountProtectedSince({ accountSwitches: on }, "home")).toBe(0);
+  });
+
+  it("asks AI services about every account until the user keeps one away, whatever its protection does", () => {
+    expect(accountAsksAi(settings(), ACCOUNT)).toBe(true);
+    // Kept away without a switch of protection: it stays protected since protection is.
+    const away = withAccountAi([], ACCOUNT, false);
+    expect(away).toEqual([{ accountId: ACCOUNT, on: true, at: 0, ai: false }]);
+    expect(accountAsksAi({ accountSwitches: away }, ACCOUNT)).toBe(false);
+    expect(accountProtectedSince({ accountSwitches: away }, ACCOUNT)).toBe(0);
+    // Protection switched off and on again, or waiting for a scan, keeps the choice.
+    const off = withAccountSwitch(away, ACCOUNT, false, 5, "waiting", 3);
+    expect(off).toEqual([{ accountId: ACCOUNT, on: false, at: 5, scan: "waiting", since: 3, ai: false }]);
+    expect(accountAsksAi({ accountSwitches: withAccountSwitch(off, ACCOUNT, true, 9) }, ACCOUNT)).toBe(false);
+    // Asked again: the switch of protection stays as it was.
+    expect(withAccountAi(off, ACCOUNT, true)).toEqual([{ accountId: ACCOUNT, on: false, at: 5, scan: "waiting", since: 3 }]);
   });
 });

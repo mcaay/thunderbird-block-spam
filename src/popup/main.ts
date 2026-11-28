@@ -90,12 +90,12 @@ async function accountFacts(): Promise<AccountFacts[]> {
 }
 
 /** The warnings the Overview of the settings page shows at the moment, one per cause. They matter here while protection is on. */
-async function currentProblems(settings: Settings, accessPoints: AccessPoint[], accounts: AccountFacts[], scanNeeded: boolean): Promise<Problem[]> {
+async function currentProblems(settings: Settings, accessPoints: AccessPoint[], accounts: AccountFacts[], scanNeeded: boolean, scoringPausedUntil: number | null): Promise<Problem[]> {
   if (!settings.protection) {
     return [];
   }
   await refreshGrants(accessPoints.filter((point) => point.enabled && point.needsAttention)).catch(() => false);
-  return findProblems({ settings, accessPoints, accounts, scanNeeded, hostGranted, now: Date.now() });
+  return findProblems({ settings, accessPoints, accounts, scanNeeded, hostGranted, now: Date.now(), scoringPausedUntil });
 }
 
 /**
@@ -618,7 +618,7 @@ async function draw(): Promise<void> {
   const setupDone = scanned || settings.protection;
   // When the accounts cannot be read, the problems of the AI services are still found, and the popup does not claim that there is no account.
   const accounts = await accountFacts().catch(() => null);
-  const problems = await currentProblems(settings, accessPoints, accounts ?? [], !scanned);
+  const problems = await currentProblems(settings, accessPoints, accounts ?? [], !scanned, status.scoringPausedUntil);
   const shown = protectionState({
     invalid: false,
     accounts: accounts === null ? 1 : accounts.length,

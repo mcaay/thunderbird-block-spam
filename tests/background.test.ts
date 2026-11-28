@@ -100,6 +100,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** A complete scan read the Sent folder of the only account. */
+const SCANNED_META = { lastTick: 1, hostId: "urn:uuid:host", sentScanAt: 5, scanned: [{ accountId: "account1", folders: ["/Sent"] }], scanFrom: null, mailConsentSeen: false };
+
 function stored(fake: FakeBrowser): AccessPoint[] {
   return fake.storage[KEY_ACCESS_POINTS] as AccessPoint[];
 }
@@ -194,10 +197,23 @@ describe("reset", () => {
     const openai = await fakeOpenAi();
     const background = await loadBackground(fake, openai.http.fetch);
     expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { fatal: expect.stringContaining("cutoff") } });
-    expect(await background.send("resetData", {})).toEqual({ ok: true, result: null });
+    expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: [] } });
     expect(openai.revoked()).toEqual(["refresh-1"]);
     expect(fake.storage[KEY_ACCESS_POINTS]).toBeUndefined();
     expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { fatal: null } });
+  });
+
+  it("names the ChatGPT services whose end of session OpenAI did not confirm, after it deleted everything", async () => {
+    const points = [
+      accessPoint({ id: "plan", name: "Work plan", type: "chatgpt", auth: { clientId: "oaiapp_1", subject: "s", email: "e@example.com", idToken: "i", accessToken: "a", refreshToken: "refresh-1", expiresAt: 1, earliestRefreshAt: 0, scopes: [] } }),
+    ];
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: points });
+    const openai = await fakeOpenAi();
+    openai.handlers[REVOKE_URL] = () => new Response("", { status: 503 });
+    const background = await loadBackground(fake, openai.http.fetch);
+    await settle();
+    expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: ["Work plan"] } });
+    expect(fake.storage[KEY_ACCESS_POINTS]).toBeUndefined();
   });
 
   it("is final: a scan that was running when it started writes nothing of the old state after it", async () => {
@@ -207,12 +223,55 @@ describe("reset", () => {
     const background = await loadBackground(fake, fakeFetch({}).fetch);
     await settle();
     await background.send("startScan", { from: null, to: null });
-    expect(await background.send("resetData", {})).toEqual({ ok: true, result: null });
+    expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: [] } });
     await settle();
     // Only what a fresh start writes: no entry the scan learned, no record of the scan.
     const entries = (fake.storage[KEY_ENTRIES] as { source: string }[] | undefined) ?? [];
     expect(entries.filter((entry) => entry.source === "scan")).toEqual([]);
     expect(fake.storage[KEY_META]).toMatchObject({ sentScanAt: null, scanned: [] });
+  });
+
+  it("runs no shortcut and no command of the context menu while it deletes everything", async () => {
+    // A long scan keeps the reset waiting, so that the commands come while it runs.
+    const sent = Array.from({ length: 400 }, (_, index) => ({ ...FakeBrowser.header(index + 1, "Me <me@mycompany.example>", "f-sent"), recipients: [`person${index}@customer${index}.example`] }));
+    const message = FakeBrowser.header(1000, "Mike <mike@outreach.example>");
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()) });
+    fake.folderMessages.set("f-sent", sent);
+    fake.folderMessages.set("f-inbox", [message]);
+    fake.selected = [message];
+    const background = await loadBackground(fake, fakeFetch({}).fetch);
+    await settle();
+    await background.send("startScan", { from: null, to: null });
+    const reset = background.send("resetData", {});
+    background.fire(fake.api.commands.onCommand as unknown as FakeEvent, "block-domain", { id: 1, type: "mail", active: true });
+    background.fire(fake.api.menus.onClicked as unknown as FakeEvent, { menuItemId: "block-address", selectedMessages: { id: null, messages: [message] } });
+    expect(await reset).toEqual({ ok: true, result: { unconfirmed: [] } });
+    await settle();
+    expect(fake.moves).toEqual([]);
+    expect(fake.notifications).toEqual([]);
+    expect(fake.storage[KEY_LAST_COMMAND]).toBeUndefined();
+    expect(((fake.storage[KEY_ENTRIES] as { list: string }[] | undefined) ?? []).filter((entry) => entry.list === "black")).toEqual([]);
+  });
+});
+
+describe("the hourly ceiling of scoring", () => {
+  it("tells the settings page and the popup until when scoring is paused", async () => {
+    const now = Date.now();
+    const settings = { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000 };
+    const point = accessPoint({ id: "ai", type: "openai-chat", endpoint: COLLECTOR });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: settings, [KEY_ACCESS_POINTS]: [point] });
+    fake.granted.add("https://collector.example/*");
+    const messages = Array.from({ length: 300 }, (_, index) => ({ ...FakeBrowser.header(index + 1, `sender@unknown${index}.example`), date: new Date(now) }));
+    fake.folderMessages.set("f-inbox", messages);
+    const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.1" } }] }));
+    const background = await loadBackground(fake, http.fetch);
+    await settle();
+    expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { scoringPausedUntil: null } });
+    background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, messages[0]?.folder, { id: null, messages });
+    await settleUntil(() => http.requests.length >= 300);
+    const reply = await background.send("getStatus", {});
+    expect(reply).toMatchObject({ ok: true, result: { scoringPausedUntil: expect.any(Number) } });
+    expect(reply.ok && (reply.result.scoringPausedUntil ?? 0) > Date.now()).toBe(true);
   });
 });
 
@@ -321,6 +380,21 @@ describe("protection per account", () => {
     expect(switches()).toMatchObject([{ accountId: "account2", on: true }]);
     expect(await background.send("setAccountProtection", { accountId: "", on: false })).toMatchObject({ ok: false });
     expect(switches()).toHaveLength(1);
+  });
+
+  it("stores whether AI services are asked about the mail of one account, and keeps it when protection is switched", async () => {
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()) });
+    const background = await loadBackground(fake, fakeFetch({}).fetch);
+    await settle();
+    const switches = () => (fake.storage[KEY_SETTINGS] as { accountSwitches: unknown[] }).accountSwitches;
+    expect(await background.send("setAccountAi", { accountId: "account2", on: false })).toEqual({ ok: true, result: null });
+    expect(switches()).toEqual([{ accountId: "account2", on: true, at: 0, ai: false }]);
+    await background.send("setAccountProtection", { accountId: "account2", on: false });
+    expect(switches()).toMatchObject([{ accountId: "account2", on: false, ai: false }]);
+    expect(await background.send("setAccountAi", { accountId: "account2", on: true })).toEqual({ ok: true, result: null });
+    expect(switches()).toEqual([{ accountId: "account2", on: false, at: expect.any(Number) }]);
+    expect(await background.send("setAccountAi", { accountId: "", on: false })).toMatchObject({ ok: false });
+    expect(await background.send("setAccountAi", { accountId: "account2", on: "no" as unknown as boolean })).toMatchObject({ ok: false });
   });
 });
 
@@ -583,9 +657,9 @@ describe("problems on the toolbar button", () => {
     accessPoint({ id: "openai", name: "OpenAI", type: "openai-chat", endpoint: "https://api.example.com/v1", needsAttention: true, lastError: "HTTP 401", ...partial });
 
   async function setup(settings: Record<string, unknown>, points: AccessPoint[], extra: Record<string, unknown> = {}) {
-    // Stored before the scan was remembered: an entry from a scan stands for a scan that ran to its end.
+    // A scan ran to its end and read the Sent folder of the only account.
     const learned = { list: "white", kind: "domain", value: "customer.example", scope: "all", source: "scan", addedAt: 5 };
-    const fake = new FakeBrowser({ [KEY_SETTINGS]: { ...defaultSettings(Date.now()), ...settings }, [KEY_ACCESS_POINTS]: points, [KEY_ENTRIES]: [learned], ...extra });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: { ...defaultSettings(Date.now()), ...settings }, [KEY_ACCESS_POINTS]: points, [KEY_ENTRIES]: [learned], [KEY_META]: SCANNED_META, ...extra });
     fake.granted.add("https://api.example.com/*");
     const background = await loadBackground(fake, fakeFetch({}).fetch);
     await settle();
@@ -1003,7 +1077,7 @@ describe("an AI service that waits for the scan of the sent mail", () => {
 
   it("switches the service on at once when nothing is left to wait for", async () => {
     const learned = { list: "white", kind: "domain", value: "customer.example", scope: "all", source: "scan", addedAt: 5 };
-    const { fake, background } = await setup({ [KEY_ENTRIES]: [learned] });
+    const { fake, background } = await setup({ [KEY_ENTRIES]: [learned], [KEY_META]: SCANNED_META });
     await background.send("enableAfterScan", { id: "jev" });
     expect(enabled(fake)).toBe(true);
     expect((await status(background)).scan).toBeNull();
@@ -1183,7 +1257,7 @@ describe("the choice to move mail without a verdict that waits for the scan of t
 
   it("makes the choice at once when nothing is left to wait for, and refuses a choice that moves nothing", async () => {
     const learned = { list: "white", kind: "domain", value: "customer.example", scope: "all", source: "scan", addedAt: 5 };
-    const { fake, background } = await setup({ [KEY_ENTRIES]: [learned] });
+    const { fake, background } = await setup({ [KEY_ENTRIES]: [learned], [KEY_META]: SCANNED_META });
     await background.send("noVerdictAfterScan", { action: "junk" });
     expect(settingsOf(fake).noVerdictAction).toBe("junk");
     expect((await status(background)).scan).toBeNull();
@@ -1670,6 +1744,22 @@ describe("import", () => {
     expect(reply).toMatchObject({ ok: false, code: "import-invalid" });
     expect(fake.storage[KEY_ENTRIES]).toBeUndefined();
   });
+
+  it("names a replaced ChatGPT service whose end of session OpenAI did not confirm", async () => {
+    const plan = accessPoint({ id: "plan", name: "Work plan", type: "chatgpt", auth: { clientId: "oaiapp_1", subject: "s", email: "e@example.com", idToken: "i", accessToken: "a", refreshToken: "refresh-1", expiresAt: 1, earliestRefreshAt: 0, scopes: [] } });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [plan] });
+    const openai = await fakeOpenAi();
+    openai.handlers[REVOKE_URL] = () => new Response("", { status: 503 });
+    const background = await loadBackground(fake, openai.http.fetch);
+    await settle();
+    const exported = await background.send("exportData", {});
+    if (!exported.ok) {
+      throw new Error(exported.error);
+    }
+    const reply = await background.send("importData", { file: { ...exported.result.file, accessPoints: [] }, mode: "replace" });
+    expect(reply).toMatchObject({ ok: true, result: { mode: "replace", unconfirmed: ["Work plan"] } });
+    expect(fake.storage[KEY_ACCESS_POINTS]).toEqual([]);
+  });
 });
 
 describe("ChatGPT sign-in", () => {
@@ -1935,6 +2025,18 @@ describe("the scan of the sent mail, remembered", () => {
     expect(await scanComplete(background)).toBe(true);
   });
 
+  it("tells the pages the start date of a scan, so that they say which sent mail it did not read", async () => {
+    const { background } = await setup();
+    const from = Date.UTC(2020, 0, 1);
+    await background.send("startScan", { from, to: null });
+    await settle();
+    expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { scan: { running: false, from }, scanFrom: from, scanComplete: true } });
+    // A scan without a start date read everything: nothing is left out any more.
+    await background.send("startScan", { from: null, to: null });
+    await settle();
+    expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { scan: { running: false, from: null }, scanFrom: null } });
+  });
+
   it("goes on reading up to now when something waits for a scan that has an end date", async () => {
     const { fake, background } = await setup();
     await background.send("startScan", { from: null, to: Date.UTC(2020, 0, 1) });
@@ -1944,16 +2046,89 @@ describe("the scan of the sent mail, remembered", () => {
     expect((fake.storage[KEY_ACCESS_POINTS] as AccessPoint[])[0]?.enabled).toBe(true);
   });
 
-  it("is taken from entries of a scan stored before it was remembered, once", async () => {
+  it("is taken from entries of a scan stored before it was remembered, and the accounts are scanned again by themselves", async () => {
     const scanned = { list: "white", kind: "domain", value: "customer.example", scope: "all", source: "scan", addedAt: 5 };
     const { fake, background } = await setup({ [KEY_ENTRIES]: [scanned], [KEY_META]: { lastTick: 1, hostId: "urn:uuid:host" } });
+    // Nothing asks "scan first": the installation counted as scanned, and still does.
     expect(await scanComplete(background)).toBe(true);
-    // Every account and Sent folder there is counts as scanned, once.
-    expect(meta(fake)).toEqual({ lastTick: expect.any(Number), hostId: "urn:uuid:host", sentScanAt: expect.any(Number), scanned: expect.any(Array), scanFrom: null, mailConsentSeen: false });
-    expect((meta(fake).scanned as unknown[]).length).toBeGreaterThan(0);
+    // An earlier version took the scan as complete without proof: the account was scanned again, without a question,
+    // and the record holds what that scan read.
+    const status = await background.send("getStatus", {});
+    expect(status).toMatchObject({ ok: true, result: { scan: { running: false, cancelled: false, scanned: 2, errors: [] } } });
+    expect(meta(fake)).toEqual({ lastTick: expect.any(Number), hostId: "urn:uuid:host", sentScanAt: expect.any(Number), scanned: [{ accountId: "account1", folders: ["/Sent"] }], scanFrom: null, mailConsentSeen: false });
+    // Protected again from the moment it was before, so that mail that came during the scan is handled after it.
+    expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toEqual([{ accountId: "account1", on: true, at: 0 }]);
     const none = await setup({ [KEY_ENTRIES]: [{ ...scanned, source: "sent" }], [KEY_META]: { lastTick: 1, hostId: "urn:uuid:host" } });
     expect(await scanComplete(none.background)).toBe(false);
     expect(meta(none.fake).sentScanAt).toBeNull();
+  });
+
+  it("keeps the mail of an account away from an AI service while it is scanned again after an update, and handles it after", async () => {
+    const now = Date.now();
+    const scanned = { list: "white", kind: "domain", value: "customer.example", scope: "all", source: "scan", addedAt: 5 };
+    const settings = { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000 };
+    const point = accessPoint({ id: "ai", type: "openai-chat", endpoint: COLLECTOR });
+    // The first start after the update: the scan entries are there, the record is not.
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: settings, [KEY_ACCESS_POINTS]: [point], [KEY_ENTRIES]: [scanned], [KEY_META]: { lastTick: now - 1000, hostId: "urn:uuid:host" } });
+    fake.granted.add("https://collector.example/*");
+    // A client the user wrote to, whose earlier scan was not complete.
+    fake.folderMessages.set("f-sent", [{ ...sent(1), recipients: ["anna@client.example"] }]);
+    const client = { ...FakeBrowser.header(7, "Anna <anna@client.example>"), date: new Date(now) };
+    fake.folderMessages.set("f-inbox", [client]);
+    const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.97" } }] }));
+    const scanning = deferred<void>();
+    const list = fake.api.messages.list;
+    // The scan of the Sent folder is held until the new mail has come.
+    fake.api.messages.list = (async (folderId: string) => {
+      if (folderId === "f-sent") {
+        await scanning.promise;
+      }
+      return list(folderId);
+    }) as typeof list;
+    const background = await loadBackground(fake, http.fetch);
+    await settle();
+    background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, client.folder, { id: null, messages: [client] });
+    await settle();
+    expect(http.requests).toHaveLength(0);
+    expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toMatchObject([{ accountId: "account1", on: false, scan: "waiting", since: 0 }]);
+    scanning.resolve();
+    await settle();
+    expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toEqual([{ accountId: "account1", on: true, at: 0 }]);
+    // The scan put the client on the white list: her mail is trusted when it is handled, and sent nowhere.
+    background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, client.folder, { id: null, messages: [client] });
+    await settle();
+    expect(http.requests).toHaveLength(0);
+    expect(fake.moves).toEqual([]);
+  });
+
+  it("handles no new mail while it cannot tell which accounts complete scans read, and handles it once it can", async () => {
+    const now = Date.now();
+    const settings = { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000 };
+    const point = accessPoint({ id: "ai", type: "openai-chat", endpoint: COLLECTOR });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: settings, [KEY_ACCESS_POINTS]: [point], [KEY_META]: SCANNED_META });
+    fake.granted.add("https://collector.example/*");
+    const stranger = { ...FakeBrowser.header(7, "Mike <mike@outreach.example>"), date: new Date(now) };
+    fake.folderMessages.set("f-inbox", [stranger]);
+    const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.1" } }] }));
+    const background = await loadBackground(fake, http.fetch);
+    await settle();
+    // The Sent folders cannot be listed for the check of the scanned accounts; a moment later they can.
+    const query = fake.api.folders.query;
+    let failing = 1;
+    fake.api.folders.query = ((info: { specialUse?: string[] } = {}) => {
+      if (info.specialUse?.includes("sent") === true && failing > 0) {
+        failing -= 1;
+        return Promise.reject(new Error("not now"));
+      }
+      return query(info);
+    }) as typeof query;
+    background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, stranger.folder, { id: null, messages: [stranger] });
+    await settle();
+    expect(http.requests).toHaveLength(0);
+    // The next check can tell, and handles the mail.
+    background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, stranger.folder, { id: null, messages: [stranger] });
+    await settleUntil(() => http.requests.length > 0);
+    expect(http.requests).toHaveLength(1);
   });
 
   it("covers a Sent folder that came after the scan with a scan of its own, which protects its account when it has run to its end", async () => {
@@ -2118,7 +2293,7 @@ describe("optional permissions, given back when nothing needs them", () => {
     const { fake, background } = await setup([openai], ["https://api.openai.com/*"]);
     fake.grantedApis.add("accountsFolders");
     fake.dataCollection = new Set(["personalCommunications", "personallyIdentifyingInfo"]);
-    expect(await background.send("resetData", {})).toEqual({ ok: true, result: null });
+    expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: [] } });
     expect(fake.granted).toEqual(new Set());
     expect(fake.grantedApis).toEqual(new Set());
     expect(fake.dataCollection).toEqual(new Set());

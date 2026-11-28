@@ -759,7 +759,7 @@
     "message": "Sent on or before:"
   },
   "scanDatesHint": {
-    "message": "Both dates are optional. Type a date as YYYY-MM-DD or pick a day from the calendar. An empty field sets no limit on that side."
+    "message": "Both dates are optional. Type a date as YYYY-MM-DD or pick a day from the calendar. An empty field sets no limit on that side. Mail sent before a start date is not read, so people you last wrote to before it count as unknown senders."
   },
   "scanStart": {
     "message": "Scan sent mail"
@@ -802,6 +802,36 @@
   },
   "scanDoneUntil": {
     "message": "Scan up to the end date finished. Messages read: $1. Entries added: $2. Mail sent after that date was not read: scan without an end date to put everyone you write to on the white list."
+  },
+  "accountAskAi": {
+    "message": "Ask AI services about mail from unknown senders"
+  },
+  "accountAiOff": {
+    "message": "Mail from unknown senders in this account is handled as mail without an AI verdict and never goes to an AI service."
+  },
+  "privacyNoAi": {
+    "message": "Mail of these accounts never goes to an AI service: $1."
+  },
+  "reason_ai_off_account": {
+    "message": "AI services are not asked about mail of this account"
+  },
+  "exportShortened": {
+    "message": "Services whose address held a user name, a password, a query or a fragment: $1. The file has these addresses without them, with the services switched off."
+  },
+  "revocationUnconfirmedOf": {
+    "message": "OpenAI did not confirm that the sessions of these services ended: $1. Their sign\u2011ins were removed from this computer; you can disconnect the app in ChatGPT settings."
+  },
+  "importReplaceScanned": {
+    "message": "The file counts the sent mail as scanned for: $1. No scan will run, and people you write to who are not on its white list will count as unknown senders."
+  },
+  "importReplaceScannedNone": {
+    "message": "The file counts no account here as scanned: scan your sent mail afterwards, because until then the people you write to count as unknown senders."
+  },
+  "importSkippedOwnDomain": {
+    "message": "Skipped $1 on the black list: it is your own domain, and blocking it would cut off your colleagues."
+  },
+  "scanFromNote": {
+    "message": "Mail sent before $1 was not read: people you last wrote to before that date count as unknown senders, and their mail goes to the AI services."
   },
   "warnScanWaiting_one": {
     "message": "$2 is not protected yet: no scan has read its sent mail. Until one has, its new mail is not checked, sent to an AI service or moved."
@@ -1668,7 +1698,7 @@
     "message": "what is sent"
   },
   "aiHint": {
-    "message": "An AI service receives the address of the sender, the Reply\u2011To address if there is one, the addresses of the recipients without their names, the subject, the date and the first 20,000 characters of the text, and can answer with nothing but a probability from 0.00 to 1.00. Unknown senders are everyone you have not written to, also shops, banks and services: each of their messages is sent, except encrypted mail. To keep a sender’s mail on this computer, trust it."
+    "message": "An AI service receives the address of the sender, the Reply\u2011To address if there is one and the addresses of the recipients, all without names, the subject, the date and the first 20,000 characters of the text as the sender wrote it, which can hold names, signatures and quoted earlier messages, and can answer with nothing but a probability from 0.00 to 1.00. Unknown senders are everyone you have not written to, also shops, banks and services: each of their messages is sent, except encrypted mail. To keep a sender’s mail on this computer, trust it."
   },
   "aiSecretsHint": {
     "message": "API keys and sign\u2011ins are stored unencrypted in your Thunderbird profile. They are never written to the log and never exported."
@@ -2052,10 +2082,10 @@
     "message": "Block Spam will send mail from unknown senders, those on neither list, to $1, in the background, to get a spam probability."
   },
   "consentWhat": {
-    "message": "What is sent: the address of the sender, the Reply\u2011To address if there is one, the addresses of the recipients without their names, the subject, the date and the first 20,000 characters of the text. Attachments, remote content and other headers are never sent. Unknown senders are everyone you have not written to, also shops, banks and services: each of their messages is sent, except encrypted mail. To keep a sender’s mail on this computer, trust it."
+    "message": "What is sent: the address of the sender, the Reply\u2011To address if there is one and the addresses of the recipients, all without names, the subject, the date and the first 20,000 characters of the text as the sender wrote it, which can hold names, signatures and quoted earlier messages. Attachments, remote content and other headers are never sent. Unknown senders are everyone you have not written to, also shops, banks and services: each of their messages is sent, except encrypted mail. To keep a sender’s mail on this computer, trust it."
   },
   "consentNever": {
-    "message": "Mail from senders on your white list is never sent anywhere."
+    "message": "While mail is filtered, mail from senders on either list is never sent anywhere. The only exception is a message you score yourself as a test."
   },
   "plainModelHint": {
     "message": "Use a plain model, without tools or connectors to mail, files or the web, because the text of mail from unknown senders goes to it."

@@ -100,10 +100,22 @@ export interface AccountSwitch {
   at: number;
   /**
    * - waiting: switched off by Block Spam because no complete scan read the sent mail of this account (it, or a Sent
-   *   folder of it, came after the scan). A scan that reads it switches it on.
+   *   folder of it, came after the scan, or an earlier version took a scan as complete without proof). A scan that
+   *   reads it switches it on.
    * - skipped: the user protects it without that scan.
    */
   scan?: "waiting" | "skipped";
+  /**
+   * For an account that waits for the scan Block Spam started by itself after an update: the moment it was protected
+   * since before. The scan that reads it switches it on with that moment, so that mail that arrived meanwhile is
+   * handled then, after the scan.
+   */
+  since?: number;
+  /**
+   * False: AI services are never asked about the mail of this account. Its mail from unknown senders is mail without
+   * an AI verdict, decided before anything of it is read; the lists still work. Missing means true.
+   */
+  ai?: boolean;
 }
 
 export type AccessPointType = "systemone" | "openai-decisions" | "openai-chat" | "anthropic" | "chatgpt";

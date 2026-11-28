@@ -75,9 +75,37 @@ export function accountProtectedSince(settings: Pick<Settings, "accountSwitches"
   return item !== undefined && item.on ? item.at : 0;
 }
 
-/** The switches with this account switched at the given time. `scan` marks a switch made because of the scan, see AccountSwitch.scan. */
-export function withAccountSwitch(switches: readonly AccountSwitch[], accountId: string, on: boolean, now: number, scan?: AccountSwitch["scan"]): AccountSwitch[] {
-  return [...switches.filter((item) => item.accountId !== accountId), scan === undefined ? { accountId, on, at: now } : { accountId, on, at: now, scan }];
+/**
+ * The switches with this account switched at the given time. `scan` marks a switch made because of the scan, see
+ * AccountSwitch.scan, and `since` the moment a waiting account takes again, see AccountSwitch.since.
+ */
+export function withAccountSwitch(switches: readonly AccountSwitch[], accountId: string, on: boolean, now: number, scan?: AccountSwitch["scan"], since?: number): AccountSwitch[] {
+  const item: AccountSwitch = { accountId, on, at: now };
+  if (scan !== undefined) {
+    item.scan = scan;
+  }
+  if (since !== undefined) {
+    item.since = since;
+  }
+  // Whether AI services are asked is a choice of its own, kept whatever protection does.
+  if (switches.find((candidate) => candidate.accountId === accountId)?.ai === false) {
+    item.ai = false;
+  }
+  return [...switches.filter((candidate) => candidate.accountId !== accountId), item];
+}
+
+/** False for an account whose mail the user keeps away from AI services, see AccountSwitch.ai. */
+export function accountAsksAi(settings: Pick<Settings, "accountSwitches">, accountId: string): boolean {
+  return settings.accountSwitches.find((item) => item.accountId === accountId)?.ai !== false;
+}
+
+/**
+ * The switches with AI services asked, or not, about the mail of this account. Its protection stays as it is: an
+ * account without a switch gets one that is on since protection is (`at` 0), as if it had none.
+ */
+export function withAccountAi(switches: readonly AccountSwitch[], accountId: string, ai: boolean): AccountSwitch[] {
+  const { ai: _before, ...item } = switches.find((candidate) => candidate.accountId === accountId) ?? { accountId, on: true, at: 0 };
+  return [...switches.filter((candidate) => candidate.accountId !== accountId), ai ? item : { ...item, ai: false }];
 }
 
 /**

@@ -46,6 +46,8 @@ export interface Requests {
   setProtection: { request: { on: boolean }; result: null };
   /** Protection of one account. Every account is protected until it is switched off here. */
   setAccountProtection: { request: { accountId: string; on: boolean }; result: null };
+  /** Whether AI services are asked about the mail of one account from unknown senders. On until it is switched off here. */
+  setAccountAi: { request: { accountId: string; on: boolean }; result: null };
   /**
    * Switches protection on when the scan of the sent mail has finished without an error: the scan that is
    * running, or else a scan of everything that is started here. The wish is stored and survives a restart.
@@ -124,7 +126,8 @@ export interface Requests {
   undoImport: { request: { id: string }; result: { removed: number; restored: number; changedSince: number } };
   /** Forgets what is kept for taking the last merge back. */
   forgetImport: { request: Record<string, never>; result: null };
-  resetData: { request: Record<string, never>; result: null };
+  /** `unconfirmed`: the ChatGPT services whose end of session OpenAI did not confirm. Everything here is deleted all the same. */
+  resetData: { request: Record<string, never>; result: { unconfirmed: string[] } };
   /**
    * The selection of a tab: how many messages, counted up to one more than the limit
    * of a scoring run, and for a single message the sender the commands would act on.
@@ -163,6 +166,8 @@ export type ImportReply = Omit<ImportReport, "undo"> & {
   undoId: string | null;
   /** AI services that were imported switched off, because protection is on and the sent mail was not scanned yet. */
   servicesOff: number;
+  /** The replaced ChatGPT services whose end of session OpenAI did not confirm. Their sign-ins are gone here all the same. */
+  unconfirmed: string[];
   /** The file would have started moving mail without an AI verdict, and that was not taken over, for the same reason. */
   noVerdictKept: boolean;
 };
@@ -233,8 +238,10 @@ export interface Status {
    * are all that is wrong and each can be set back to its default. Null otherwise.
    */
   repair: string[] | null;
-  /** The scan of this session, while the background page lives. */
-  scan: ScanProgress | null;
+  /** The scan of this session, while the background page lives, with its start date (null for none). */
+  scan: (ScanProgress & { from: number | null }) | null;
+  /** The start date of the last complete scan of the sent mail: mail sent before it was not read. Null for none. */
+  scanFrom: number | null;
   /**
    * A scan of the sent mail has run to its end with no end date, in any session, so that the people the user writes
    * to are on the white list. Remembered in storage. Contacts learned in other ways never set it.
@@ -243,6 +250,8 @@ export interface Status {
   signIn: SignInStatus;
   /** A test of selected messages is running. */
   scoring: boolean;
+  /** Until when scoring is paused because the most messages an hour were sent, or null. */
+  scoringPausedUntil: number | null;
   /** "Switch protection on" that waits for the scan: whether one is waiting, and what the last one came to until the user has seen it. */
   wish: {
     waiting: boolean;

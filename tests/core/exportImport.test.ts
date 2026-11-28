@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applySettingsPatch, inferKind, manualEntry } from "../../src/core/edit";
-import { accountReference, applyImport, buildExport, EXPORT_FORMAT } from "../../src/core/exportImport";
+import { accountReference, applyImport, buildExport, EXPORT_FORMAT, scannedByFile } from "../../src/core/exportImport";
 import type { ExportFile, ImportContext } from "../../src/core/exportImport";
 import { entriesFromArray, entryKey } from "../../src/core/lists";
 import { folderKey } from "../../src/core/ports";
@@ -133,6 +133,37 @@ describe("export", () => {
     }
   });
 
+  it("writes no credential that an address of a service holds, and switches such a service off in the file", () => {
+    const stored = source();
+    stored.accessPoints = [
+      accessPoint({ id: "q", name: "Query", type: "systemone", endpoint: "https://gateway.example/v1/score?key=k-secret-1#part" }),
+      accessPoint({ id: "u", name: "User", type: "openai-chat", endpoint: "https://user:p-secret-2@llm.example:8443/v1" }),
+      accessPoint({ id: "c", name: "Clean", type: "openai-chat", endpoint: "https://api.example.com/v1" }),
+    ];
+    const { file, shortened } = buildExport(stored, ACCOUNTS, NOW);
+    expect(shortened).toBe(2);
+    expect(file.accessPoints).toMatchObject([
+      { name: "Query", enabled: false, endpoint: "https://gateway.example/v1/score" },
+      { name: "User", enabled: false, endpoint: "https://llm.example:8443/v1" },
+      { name: "Clean", enabled: true, endpoint: "https://api.example.com/v1" },
+    ]);
+    const text = JSON.stringify(file);
+    for (const secret of ["k-secret-1", "p-secret-2", "user:", "#part"]) {
+      expect(text, secret).not.toContain(secret);
+    }
+    // The services here are left as they are.
+    expect(stored.accessPoints[0]?.endpoint).toBe("https://gateway.example/v1/score?key=k-secret-1#part");
+    expect(buildExport(source(), ACCOUNTS, NOW).shortened).toBe(0);
+  });
+
+  it("tells before Replace which accounts here the file counts as scanned", () => {
+    const file = { scanned: [{ account: "me@mycompany.example", folders: ["/Sent"] }, { account: "name:Local Folders", folders: [] }, { account: "other@elsewhere.example", folders: ["/Sent"] }, { account: "me@mycompany.example", folders: [] }, "not a record"] };
+    expect(scannedByFile(file, ACCOUNTS)).toEqual(["me@mycompany.example", "name:Local Folders"]);
+    // A file without the record, from an earlier version, counts nothing as scanned.
+    expect(scannedByFile({ entries: [] }, ACCOUNTS)).toEqual([]);
+    expect(scannedByFile(null, ACCOUNTS)).toEqual([]);
+  });
+
   it("names an account by its email address, or by its name when it has none", () => {
     expect(accountReference(ACCOUNTS[0] as AccountInfo)).toBe("me@mycompany.example");
     expect(accountReference(ACCOUNTS[2] as AccountInfo)).toBe("name:Local Folders");
@@ -162,6 +193,37 @@ describe("import: merge", () => {
     expect(local.entries.get(entryKey("address", "cold@outreach.example", "account1"))).toMatchObject({ list: "black", source: "manual" });
     expect(local.entries.get(entryKey("address", "friend@gmail.com", "account3"))?.list).toBe("white");
     expect(local.entries.has(entryKey("domain", "local.example", "all"))).toBe(true);
+  });
+
+  it("never puts the user's own domain on the black list, in a merge or a replace, and says so", () => {
+    const { file } = buildExport(source(), ACCOUNTS, NOW);
+    const own = [
+      { list: "black", kind: "domain", value: "mycompany.example", scope: "all", source: "manual", addedAt: 1 },
+      { list: "black", kind: "domain", value: "side.example", scope: { account: "me@mycompany.example" }, source: "manual", addedAt: 1 },
+      { list: "black", kind: "address", value: "colleague@mycompany.example", scope: "all", source: "manual", addedAt: 1 },
+      { list: "black", kind: "domain", value: "gmail.com", scope: "all", source: "manual", addedAt: 1 },
+    ];
+    const withOwn = { ...file, entries: [...file.entries, ...own] };
+    // Every identity counts, not only the address of each account.
+    const here = context({ identities: ["me@mycompany.example", "me@side.example", "me@gmail.com"] });
+    for (const mode of ["merge", "replace"] as const) {
+      const local = target();
+      const report = applyImport(local, structuredClone(withOwn), mode, here);
+      expect(report.skipped, mode).toEqual([
+        { kind: "entry", item: "mycompany.example", account: "", ownDomain: true },
+        { kind: "entry", item: "side.example", account: "", ownDomain: true },
+      ]);
+      expect(local.entries.has(entryKey("domain", "mycompany.example", "all")), mode).toBe(false);
+      // An address at the own domain, and a domain of a public provider, are taken as they are.
+      expect(local.entries.get(entryKey("address", "colleague@mycompany.example", "all"))?.list, mode).toBe("black");
+      expect(local.entries.get(entryKey("domain", "gmail.com", "all"))?.list, mode).toBe("black");
+    }
+    // A replacing file that makes the domain a public provider takes its entry: that domain is no longer the user's own.
+    const publicThere = { ...withOwn, settings: { ...withOwn.settings, publicDomainsAdded: ["mycompany.example"] } };
+    const local = target();
+    const report = applyImport(local, publicThere, "replace", context({ identities: ["me@mycompany.example"], publicDomainsOf: (settings) => new Set(settings.publicDomainsAdded) }));
+    expect(report.skipped.filter((item) => item.ownDomain === true)).toEqual([]);
+    expect(local.entries.get(entryKey("domain", "mycompany.example", "all"))?.list).toBe("black");
   });
 
   it("attaches account-scoped entries to the local account with the same email address", () => {

@@ -2,7 +2,7 @@
 // mode as its option, a status line and warnings (one per cause), the three setup
 // steps, the ways to block and trust by hand, and what stays on this computer.
 
-import { accountProtected } from "../../core/folders";
+import { accountAsksAi, accountProtected } from "../../core/folders";
 import { DEFAULT_FORWARD_LABELS } from "../../core/forward";
 import { scanStep } from "../../core/problems";
 import { rawDataWithoutSecrets } from "../../core/rawData";
@@ -17,7 +17,7 @@ import { beforeScanText, noVerdictOutcomeText, scanFirstReason, scanWaitReason, 
 import { refreshGrants } from "../aiState";
 import { announce, bar, button, byId, checkRow, closeButton, description, dialog, download, guard, h, iconButton, learnMore, named, notice, paneLink, reconcile, replace, setUnavailable, tNodes, whileBusy, withMore } from "../dom";
 import type { Child, Keyed } from "../dom";
-import { formatLogTime, formatScore, formatShortTime } from "../format";
+import { formatDate, formatLogTime, formatScore, formatShortTime } from "../format";
 import { icon } from "../icons";
 import { logReader } from "../logData";
 import { accountName, forgetAccounts } from "../model";
@@ -147,6 +147,7 @@ export function overviewSection(shell: Shell): Section {
   const observationNote = h("div", { class: "option-note indent", id: "observation-note", hidden: true, attrs: { role: "status" } }, icon("info"), t("observationOff"));
   const scanStatus = scanStatusView(() => shell.go("learning"));
   const byHand = h("p", { class: "ways-short" });
+  const privacyNoAi = h("p", { hidden: true });
 
   replace(
     body,
@@ -185,6 +186,7 @@ export function overviewSection(shell: Shell): Section {
       {},
       ...withMore(t("overviewPrivacy"), learnMore(t("privacyTitle"), t("aiHint"), t("privacyText"), t("privacyProvider"), t("aiSecretsHint"), t("privacyAccess"))),
     ),
+    privacyNoAi,
   );
   // What Block Spam does, as the owner wrote it: step by step, the cases of incoming mail lettered under their step.
   const how = h(
@@ -300,8 +302,12 @@ export function overviewSection(shell: Shell): Section {
             confirmLabel: t("fatalResetConfirm"),
             danger: true,
             onConfirm: async () => {
-              await send("resetData", {});
+              const { unconfirmed } = await send("resetData", {});
               await shell.refresh();
+              if (unconfirmed.length > 0) {
+                // As when one service is removed: the sign-in is gone here, the session at OpenAI may not be.
+                await dialog({ title: t("chatgptRevocationTitle"), body: [t("revocationUnconfirmedOf", unconfirmed.join(", "))], confirmLabel: t("ok"), hideCancel: true });
+              }
             },
           }),
         ),
@@ -623,7 +629,10 @@ export function overviewSection(shell: Shell): Section {
     const next = scan === "running" ? 0 : !scanned ? 1 : !settings.protection ? 3 : 0;
     const noAccounts = current.accounts.length === 0;
     const waiting = current.status.wish.waiting;
-    const signature = JSON.stringify([scan, hasAi, settings.protection, complete, noAccounts, waiting]);
+    // A scan with a start date did not read the mail sent before it: the step says so as long as it is the last one.
+    // The result of a scan of this session says it already, right under the step.
+    const from = scan === "done" && current.status.scan === null ? current.status.scanFrom : null;
+    const signature = JSON.stringify([scan, hasAi, settings.protection, complete, noAccounts, waiting, from]);
     if (setup.dataset.signature === signature) {
       return;
     }
@@ -648,7 +657,7 @@ export function overviewSection(shell: Shell): Section {
       step(
         scan === "done" ? "done" : scan === "running" ? "running" : "todo",
         t("step1Title"),
-        t("step1Text"),
+        from === null ? t("step1Text") : `${t("step1Text")} ${t("scanFromNote", formatDate(from))}`,
         scanStatus.element,
         scanButton,
       ),
@@ -737,6 +746,13 @@ export function overviewSection(shell: Shell): Section {
     reconcile(warnings, warningBars(current));
     renderStatusLine(current);
     renderSetup(current);
+    // The accounts whose mail never goes to an AI service, as chosen on Incoming mail.
+    const noAi = current.accounts.filter((account) => !accountAsksAi(settings, account.id)).map((account) => accountName(current, account.id));
+    privacyNoAi.hidden = noAi.length === 0;
+    const text = noAi.length === 0 ? "" : t("privacyNoAi", noAi.join(", "));
+    if (privacyNoAi.textContent !== text) {
+      privacyNoAi.textContent = text;
+    }
   }
 
   browser.commands.onChanged.addListener(() => void guard(drawByHand));

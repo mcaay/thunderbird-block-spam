@@ -49,14 +49,24 @@ export async function useLanguage(choice: "auto" | "en" | "pl"): Promise<void> {
   pluralRules = null;
 }
 
-/** The message as the locale file has it, with $1, $2... replaced, the way Thunderbird's own lookup does it. */
+/**
+ * The message as the locale file has it, with $1, $2... replaced, the way Thunderbird's own lookup does it. The labels
+ * of Thunderbird are put into the template first, while each substitution is held by a slot, so that a value (a
+ * sender's address, a subject) is never read as a label.
+ */
 function lookup(key: string, substitutions: string[] = []): string {
-  const message =
+  const slots = substitutions.map((_value, index) => `\u0001${index + 1}\u0001`);
+  const template =
     catalog === null
-      ? browser.i18n.getMessage(key, substitutions)
-      : (catalog.get(key) ?? "").replace(/\$(\d)/g, (_match, index: string) => substitutions[Number(index) - 1] ?? "");
-  return message.replace(THUNDERBIRD_LABEL, (_match, name: string) => browser.i18n.getMessage(name) || name);
+      ? browser.i18n.getMessage(key, slots)
+      : (catalog.get(key) ?? "").replace(/\$(\d)/g, (_match, index: string) => slots[Number(index) - 1] ?? "");
+  return template
+    .replace(THUNDERBIRD_LABEL, (_match, name: string) => browser.i18n.getMessage(name) || name)
+    .replace(SLOT, (_match, index: string) => substitutions[Number(index) - 1] ?? "");
 }
+
+/** Where a substitution goes, see lookup. No message and no label holds the control character. */
+const SLOT = /\u0001(\d)\u0001/g;
 
 /**
  * A label of Thunderbird's own windows inside a message, such as {tbSpamSettings}. It is written in Thunderbird's
