@@ -33,9 +33,19 @@ describe("the raw data offered for download", () => {
     expect(raw.accessPoints[0]?.apiKey).toBe("sk-secret");
   });
 
-  it("reads malformed data leniently", () => {
-    expect(rawDataWithoutSecrets({ accessPoints: "broken" })).toEqual({ accessPoints: "broken" });
-    expect(rawDataWithoutSecrets({ accessPoints: [null, 3, { auth: "x", apiKey: 7 }] })).toEqual({ accessPoints: [null, 3, { auth: "x", apiKey: "" }] });
-    expect(rawDataWithoutSecrets({ accessPoints: { a: { apiKey: "sk-secret" } } })).toEqual({ accessPoints: { a: { apiKey: "" } } });
+  it("reads malformed data leniently, and keeps only fields it knows to be safe, whatever the shape", () => {
+    // What is no service record may be a secret: it is left out.
+    expect(rawDataWithoutSecrets({ accessPoints: "sk-broken" })).toEqual({});
+    expect(rawDataWithoutSecrets({ accessPoints: [null, 3, "sk-loose", { auth: "token", apiKey: 7 }] })).toEqual({ accessPoints: [{ apiKey: "" }] });
+    expect(rawDataWithoutSecrets({ accessPoints: { a: { apiKey: "sk-secret" }, b: "sk-loose" } })).toEqual({ accessPoints: { a: { apiKey: "" } } });
+    // One service stored on its own, with fields nobody knows.
+    const single = rawDataWithoutSecrets({ accessPoints: { id: "x", type: "openai-chat", apiKey: "sk-secret", token: "sk-unknown", endpoint: "https://user:pw@api.example.com/v1?key=sk-query#k", nested: { apiKey: "sk-deep" } } });
+    expect(single).toEqual({ accessPoints: { id: "x", type: "openai-chat", apiKey: "", endpoint: "https://api.example.com/v1" } });
+    // A field of the wrong type is left out too.
+    expect(rawDataWithoutSecrets({ accessPoints: [{ id: 5, name: "sk-name-as-secret?", lastError: ["sk-x"] }] })).toEqual({ accessPoints: [{ name: "sk-name-as-secret?" }] });
+    const text = JSON.stringify([single, rawDataWithoutSecrets({ accessPoints: [{ auth: { refreshToken: "sk-r", extra: "sk-e", scopes: ["openid", 3] } }] })]);
+    for (const secret of ["sk-secret", "sk-unknown", "sk-query", "sk-deep", "pw@", "sk-r", "sk-e"]) {
+      expect(text).not.toContain(secret);
+    }
   });
 });

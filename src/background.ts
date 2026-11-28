@@ -93,6 +93,12 @@ interface RunningScan {
   range: { from: number | null; to: number | null };
 }
 let scan: RunningScan | null = null;
+/** The job of the scan that runs, so that a reset can wait for its end. */
+let scanJob: Promise<void> | null = null;
+/** The run of "Score selected messages", so that a reset can wait for its end. */
+let scoringJob: Promise<unknown> | null = null;
+/** Set while a reset runs: no new work starts, and the state that is being deleted writes nothing any more. */
+let resetting = false;
 /** What waits for the scan, as stored: "switch protection on", AI services to be switched on, and the choice to move mail without a verdict. See core/protectionWish. */
 let wish: ProtectionWish = NO_WISH;
 let scoring = false;
@@ -214,7 +220,7 @@ function requestTick(startup = false, periodic = false): void {
     () =>
       withKeepAlive(async () => {
         await ready;
-        if (app === null) {
+        if (app === null || resetting) {
           return;
         }
         if (periodic && !app.state.settings.periodicCheck) {
@@ -281,7 +287,7 @@ browser.messages.onNewMailReceived.addListener((folder, list) => {
   queue.add(() =>
     withKeepAlive(async () => {
       await ready;
-      if (app === null) {
+      if (app === null || resetting) {
         return;
       }
       mail.resetCache();
@@ -710,7 +716,7 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
   };
   scan = current;
   mail.resetCache();
-  void withKeepAlive(async () => {
+  scanJob = withKeepAlive(async () => {
     // What the scan reads, taken as it starts: only that counts as scanned when it has run to its end.
     let reads: ReturnType<typeof coverageOf> | null = null;
     try {
@@ -748,7 +754,7 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
     }
     // A scan that ran to its end ends the warning about AI before the first scan.
     requestAttention("silent");
-  });
+  }).catch((error: unknown) => console.error("Block Spam: the scan failed", error));
 }
 
 // ---------------------------------------------------------------------------
@@ -766,7 +772,7 @@ browser.compose.onAfterSend.addListener((_tab, sendInfo) => {
     }
     await ready;
     const details = sendInfo.details;
-    if (app === null || details === undefined) {
+    if (app === null || details === undefined || resetting) {
       return;
     }
     const recipients = [...recipientStrings(details.to), ...recipientStrings(details.cc), ...recipientStrings(details.bcc)];
@@ -1495,21 +1501,36 @@ const handlers: Handlers = {
 
   async updateSettings({ patch }) {
     const { state } = need();
-    const { settings, invalid } = applySettingsPatch(state.settings, patch);
-    // The menus of the page offer only folders that can be right in their list. The rule holds here too.
-    const lists = [settings.sentFoldersAdded, settings.monitoredFoldersAdded, settings.screeningFolders];
-    const before = [state.settings.sentFoldersAdded, state.settings.monitoredFoldersAdded, state.settings.screeningFolders];
-    if (JSON.stringify(lists) !== JSON.stringify(before)) {
+    asRecord(patch, "patch");
+    // The patch is applied to the settings as they are when it is written: a change made while the folders were
+    // looked up (protection, an account switched) is kept, never put back to what it was.
+    let next = applySettingsPatch(state.settings, patch);
+    for (let checked = 0; ; checked += 1) {
+      const lists = (settings: typeof state.settings) => [settings.sentFoldersAdded, settings.monitoredFoldersAdded, settings.screeningFolders];
+      const proposed = JSON.stringify(lists(next.settings));
+      if (proposed === JSON.stringify(lists(state.settings))) {
+        break;
+      }
+      // The menus of the page offer only folders that can be right in their list. The rule holds here too.
       const [facts, sentDefaults, inboxes] = await Promise.all([
-        folderFacts(new Set(lists.flat().map((folder) => folder.accountId))),
+        folderFacts(new Set(lists(next.settings).flat().map((folder) => folder.accountId))),
         mail.specialFolders("sent"),
         mail.specialFolders("inbox"),
       ]);
-      const refused = refusedFolders(state.settings, settings, facts, sentDefaults, inboxes);
+      const latest = applySettingsPatch(state.settings, patch);
+      if (JSON.stringify(lists(latest.settings)) !== proposed && checked < 3) {
+        // The folders changed meanwhile: the rule is checked again for what is written now.
+        next = latest;
+        continue;
+      }
+      const refused = refusedFolders(state.settings, latest.settings, facts, sentDefaults, inboxes);
       if (refused.length > 0) {
         throw new ValidationError(`folders: not possible in this list: ${refused.map(folderKey).join(", ")}`, "folder-role");
       }
+      next = latest;
+      break;
     }
+    const { settings, invalid } = next;
     const periodicChanged = settings.periodicCheck !== state.settings.periodicCheck;
     const languageChanged = settings.language !== state.settings.language;
     state.settings = settings;
@@ -1931,21 +1952,37 @@ const handlers: Handlers = {
   },
 
   async resetData() {
-    if (scan !== null) {
-      scan.cancelled = true;
+    if (resetting) {
+      throw new Error(t("errorNotReady"));
     }
-    // Let running jobs finish first, so that nothing is written after the reset.
-    await queue.idle();
-    scan = null;
-    signInError = "";
-    await clearSignIn(true);
-    // The tokens are about to be forgotten, and the raw data the page offers to download
-    // contains them: end those sessions first, as signing out and removing do.
-    await Promise.all(storedSessions(await store.all()).map((auth) => revoke(auth).catch(() => false)));
-    await store.clear();
-    await releaseEverything();
-    ready = start();
-    await ready;
+    // A reset is final: from here on no new work starts, and the old state writes nothing any more, so that a scan,
+    // a test, live learning or a token refresh still running cannot bring back what is deleted.
+    resetting = true;
+    try {
+      app?.state.retire();
+      if (scan !== null) {
+        scan.cancelled = true;
+      }
+      // Running work ends first: the queued jobs, the scan, the test of selected messages.
+      await queue.idle();
+      await scanJob?.catch(() => undefined);
+      await scoringJob?.catch(() => undefined);
+      scan = null;
+      scanJob = null;
+      signInError = "";
+      await clearSignIn(true);
+      // The tokens are about to be forgotten, and the raw data the page offers to download
+      // contains them: end those sessions first, as signing out and removing do. Read after the work above has
+      // ended, so that a token a refresh got meanwhile is ended too.
+      await Promise.all(storedSessions(await store.all()).map((auth) => revoke(auth).catch(() => false)));
+      await store.clear();
+      await releaseEverything();
+      app = null;
+      ready = start();
+      await ready;
+    } finally {
+      resetting = false;
+    }
     await syncAlarm();
     requestTick();
     return null;
@@ -2037,10 +2074,13 @@ const handlers: Handlers = {
     scoring = true;
     try {
       mail.resetCache();
-      const summary = await withKeepAlive(() => engine.scoreSelected(messages));
+      const job = withKeepAlive(() => engine.scoreSelected(messages));
+      scoringJob = job;
+      const summary = await job;
       return { selected: messages.length, ...summary };
     } finally {
       scoring = false;
+      scoringJob = null;
     }
   },
 
@@ -2094,6 +2134,10 @@ browser.runtime.onMessage.addListener((message, sender) => {
   return (async (): Promise<Reply<unknown>> => {
     try {
       await ready;
+      if (resetting && message.blockSpam !== "getStatus") {
+        // Nothing new starts while everything is being deleted.
+        throw new Error(t("errorNotReady"));
+      }
       if (fatal !== null && !ALWAYS_ALLOWED.includes(message.blockSpam)) {
         throw new Error(fatal);
       }

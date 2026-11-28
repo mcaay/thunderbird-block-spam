@@ -191,6 +191,21 @@ describe("reset", () => {
     expect(fake.storage[KEY_ACCESS_POINTS]).toBeUndefined();
     expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { fatal: null } });
   });
+
+  it("is final: a scan that was running when it started writes nothing of the old state after it", async () => {
+    const sent = Array.from({ length: 400 }, (_, index) => ({ ...FakeBrowser.header(index + 1, "Me <me@mycompany.example>", "f-sent"), recipients: [`person${index}@customer${index}.example`] }));
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()) });
+    fake.folderMessages.set("f-sent", sent);
+    const background = await loadBackground(fake, fakeFetch({}).fetch);
+    await settle();
+    await background.send("startScan", { from: null, to: null });
+    expect(await background.send("resetData", {})).toEqual({ ok: true, result: null });
+    await settle();
+    // Only what a fresh start writes: no entry the scan learned, no record of the scan.
+    const entries = (fake.storage[KEY_ENTRIES] as { source: string }[] | undefined) ?? [];
+    expect(entries.filter((entry) => entry.source === "scan")).toEqual([]);
+    expect(fake.storage[KEY_META]).toMatchObject({ sentScanAt: null, scanned: [] });
+  });
 });
 
 describe("scoring selected messages", () => {

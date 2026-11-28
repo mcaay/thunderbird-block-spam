@@ -8,7 +8,7 @@ import type { Settings } from "../../core/types";
 import { BUNDLED_PUBLIC_DOMAINS } from "../../data/publicDomains";
 import { stringsLocale, t, tCode, thunderbirdStringsLocale } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
-import { address, addressed, button, byId, description, fieldError, guard, h, inlineStatus, learnMore, named, option, paneLink, reconcile, removeButton, removedRows, replace, tNodes } from "../dom";
+import { address, addressed, button, byId, description, dialog, fieldError, guard, h, inlineStatus, learnMore, named, option, paneLink, reconcile, removeButton, removedRows, replace, tNodes } from "../dom";
 import { icon } from "../icons";
 import type { Keyed } from "../dom";
 import { mayRedraw, sameLabels } from "../fields";
@@ -325,6 +325,26 @@ export function advancedSection(): Section {
     description(t("forwardLabelsHint"), learnMore(t("forwardLabelsTitle"), t("forwardLabelsMore"))),
     h("div", { class: "row" }, h("label", { for: "forward-labels", class: "visually-hidden", text: t("forwardLabelsTitle") }), labels, saveLabels, labelsStatus.element),
     labelsError.element,
+    // The same reset as for data that cannot be read, also while it is healthy: the user's way to erase everything.
+    h("h2", { text: t("resetTitle") }),
+    description(t("resetHint")),
+    h(
+      "div",
+      { class: "row" },
+      button(t("fatalReset"), () =>
+        void dialog({
+          title: t("fatalResetTitle"),
+          body: [t("resetText")],
+          confirmLabel: t("fatalResetConfirm"),
+          danger: true,
+          onConfirm: async () => {
+            await send("resetData", {});
+            // Everything is gone: the Overview starts again with setup.
+            location.hash = "overview";
+          },
+        }),
+      ),
+    ),
   );
   describe();
 

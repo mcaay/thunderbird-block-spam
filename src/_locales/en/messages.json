@@ -884,6 +884,15 @@
   "undoChangedSince_many": {
     "message": "$1 entries were changed since and stay as they are."
   },
+  "resetTitle": {
+    "message": "Reset"
+  },
+  "resetHint": {
+    "message": "Deletes everything Block Spam keeps on this computer, ends ChatGPT sign\u2011ins and gives back the permissions you granted. To keep your lists and settings, export them first."
+  },
+  "resetText": {
+    "message": "This deletes the lists, the settings, the AI services with their keys and the log, ends ChatGPT sign\u2011ins and gives back the permissions you granted. It cannot be undone."
+  },
   "scanCheckFolders": {
     "message": "Check the Sent folders"
   },
@@ -1575,7 +1584,7 @@
     "message": "what is sent"
   },
   "aiHint": {
-    "message": "An AI service receives the address of the sender, the Reply\u2011To address if there is one, the addresses of the recipients without their names, the subject, the date and the first 20,000 characters of the text, and can answer with nothing but a probability from 0.00 to 1.00."
+    "message": "An AI service receives the address of the sender, the Reply\u2011To address if there is one, the addresses of the recipients without their names, the subject, the date and the first 20,000 characters of the text, and can answer with nothing but a probability from 0.00 to 1.00. Unknown senders are everyone you have not written to, also shops, banks and services: each of their messages is sent, except encrypted mail. To keep a sender’s mail on this computer, trust it."
   },
   "aiSecretsHint": {
     "message": "API keys and sign\u2011ins are stored unencrypted in your Thunderbird profile. They are never written to the log and never exported."
@@ -1593,7 +1602,7 @@
     "message": "Block Spam asks Thunderbird only for the permissions it needs, never for full access to Thunderbird or your computer."
   },
   "privacyText": {
-    "message": "Nothing else leaves this computer, apart from messages you score yourself as a test. Block Spam collects no usage data and makes no other network request."
+    "message": "Nothing else leaves this computer, apart from messages you score yourself as a test. Besides scoring mail, Block Spam contacts only the AI services you added: to test them with a built\u2011in sample email (also right after you save one), to load their models and, for a ChatGPT plan, to sign in and keep the sign\u2011in. None of this carries your mail, and no usage data is collected. Like every request of Thunderbird, these carry the add\u2011on’s address and the Thunderbird version."
   },
   "servicesTitle": {
     "message": "AI services"
@@ -1956,7 +1965,7 @@
     "message": "Block Spam will send mail from unknown senders, those on neither list, to $1, in the background, to get a spam probability."
   },
   "consentWhat": {
-    "message": "What is sent: the address of the sender, the Reply\u2011To address if there is one, the addresses of the recipients without their names, the subject, the date and the first 20,000 characters of the text. Attachments, remote content and other headers are never sent."
+    "message": "What is sent: the address of the sender, the Reply\u2011To address if there is one, the addresses of the recipients without their names, the subject, the date and the first 20,000 characters of the text. Attachments, remote content and other headers are never sent. Unknown senders are everyone you have not written to, also shops, banks and services: each of their messages is sent, except encrypted mail. To keep a sender’s mail on this computer, trust it."
   },
   "consentNever": {
     "message": "Mail from senders on your white list is never sent anywhere."

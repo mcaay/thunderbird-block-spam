@@ -113,6 +113,8 @@ export class AppState {
   private logMeta: LogMeta;
   private lastLogChunk: LogEntry[];
   private entriesSave: Promise<void> | null = null;
+  /** Set by a reset: this state is gone, and nothing it still holds is written any more. */
+  private retired = false;
 
   private constructor(
     private readonly store: KeyValueStore,
@@ -241,6 +243,26 @@ export class AppState {
     });
   }
 
+  /**
+   * Ends this state for a reset: from now on every write of it does nothing, so that work still running with it (a
+   * scan, a test, a token refresh) cannot bring back what the reset deletes.
+   */
+  retire(): void {
+    this.retired = true;
+  }
+
+  private async put(items: Record<string, unknown>): Promise<void> {
+    if (!this.retired) {
+      await this.store.set(items);
+    }
+  }
+
+  private async drop(keys: string[]): Promise<void> {
+    if (!this.retired) {
+      await this.store.remove(keys);
+    }
+  }
+
   /** Recomputes the sets derived from settings. Call after settings change. */
   refreshDerived(): void {
     this.publicDomains = buildPublicDomains(
@@ -258,7 +280,7 @@ export class AppState {
 
   async saveSettings(): Promise<void> {
     this.refreshDerived();
-    await this.store.set({ [KEY_SETTINGS]: this.settings });
+    await this.put({ [KEY_SETTINGS]: this.settings });
   }
 
   /** Adds an entry in memory. Call saveEntries to store it. */
@@ -290,14 +312,14 @@ export class AppState {
     if (this.entriesSave === null) {
       this.entriesSave = Promise.resolve().then(() => {
         this.entriesSave = null;
-        return this.store.set({ [KEY_ENTRIES]: [...this.entries.values()] });
+        return this.put({ [KEY_ENTRIES]: [...this.entries.values()] });
       });
     }
     return this.entriesSave;
   }
 
   async saveAccessPoints(): Promise<void> {
-    await this.store.set({ [KEY_ACCESS_POINTS]: this.accessPoints });
+    await this.put({ [KEY_ACCESS_POINTS]: this.accessPoints });
   }
 
   async setLastTick(time: number): Promise<void> {
@@ -325,7 +347,7 @@ export class AppState {
     const scanned = withCoverage([], next.scanned);
     const sentScanAt = scanned.length === 0 ? null : now;
     const scanFrom = scanned.length === 0 ? null : this.scanFrom;
-    await this.store.set({
+    await this.put({
       ...extra,
       [KEY_SETTINGS]: next.settings,
       [KEY_ENTRIES]: [...next.entries.values()],
@@ -361,7 +383,7 @@ export class AppState {
   }
 
   private async saveMeta(): Promise<void> {
-    await this.store.set({
+    await this.put({
       [KEY_META]: {
         lastTick: this.lastTick,
         hostId: this.hostId,
@@ -400,7 +422,7 @@ export class AppState {
       this.recordProcessed(writes, kind, item.id, now, item.date);
     }
     if (Object.keys(writes).length > 0) {
-      await this.store.set(writes);
+      await this.put(writes);
     }
   }
 
@@ -410,7 +432,7 @@ export class AppState {
       ...this.processed.sent.prune(now).map((day) => PREFIX_PROCESSED_SENT + day),
     ];
     if (keys.length > 0) {
-      await this.store.remove(keys);
+      await this.drop(keys);
     }
   }
 
@@ -429,9 +451,9 @@ export class AppState {
     if (processed !== undefined) {
       this.recordProcessed(writes, processed.kind, processed.id, processed.now, processed.messageDate);
     }
-    await this.store.set(writes);
+    await this.put(writes);
     if (write.removeChunks.length > 0) {
-      await this.store.remove(write.removeChunks.map(logChunkKey));
+      await this.drop(write.removeChunks.map(logChunkKey));
     }
   }
 
@@ -443,7 +465,7 @@ export class AppState {
     // Chunk numbers keep growing, so a page that still shows old chunks never mixes them with new ones.
     this.logMeta = { first: this.logMeta.last + 1, last: this.logMeta.last + 1 };
     this.lastLogChunk = [];
-    await this.store.remove(keys);
-    await this.store.set({ [KEY_LOG_META]: this.logMeta });
+    await this.drop(keys);
+    await this.put({ [KEY_LOG_META]: this.logMeta });
   }
 }
