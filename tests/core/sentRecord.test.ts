@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import { AccessPointError } from "../../src/core/chain";
-import { KEY_ENTRIES } from "../../src/core/keys";
+import { KEY_ACCESS_POINTS, KEY_ENTRIES } from "../../src/core/keys";
 import { REASON_UNDECIDED, validateLogEntry } from "../../src/core/log";
 import { SendCancelled } from "../../src/core/ports";
 import type { AiPort } from "../../src/core/ports";
@@ -29,6 +29,8 @@ async function ready(): Promise<Harness> {
 }
 
 const arrived = (h: Harness): number => h.clock.now - 10 * 60 * 1000;
+/** Headers of the account's own server that verify the sender. */
+const verified = { "authentication-results": [`${SERVER}; dkim=pass header.d=unknown.example; dmarc=pass header.from=unknown.example`] };
 
 /** An AI that asks beforeSend right before its request, as the AI layer does, and says which services it sent to. */
 function askingAi(h: Harness, reply: (point: AccessPoint) => number | Promise<number>): string[] {
@@ -153,10 +155,44 @@ describe("the record of where the mail went", () => {
     h.mail.put(INBOX1, {
       author: "x@unknown.example",
       date: arrived(h),
-      headers: { "authentication-results": [`${SERVER}; dkim=pass header.d=unknown.example; dmarc=pass header.from=unknown.example`] },
+      headers: verified,
     });
     await h.engine.tick();
     expect(h.log()).toMatchObject([{ outcome: "error", reason: "failed", detail: "disk full", sentTo: ["A"], sentToIds: ["a"] }]);
+  });
+
+  it("logs a verdict that put the sender on the black list as it was carried out, when the move is called off", async () => {
+    const h = await ready();
+    askingAi(h, () => 0.97);
+    const set = h.store.set.bind(h.store);
+    h.store.set = async (items) => {
+      if (KEY_ENTRIES in items && [...h.state.entries.values()].some((item) => item.source === "ai")) {
+        // Protection is switched off while the black list entry of the verdict is being written.
+        h.state.settings.protection = false;
+      }
+      await set(items);
+    };
+    const msg = h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h), headers: verified });
+    await h.engine.tick();
+    expect(h.mail.ids(INBOX1)).toEqual([msg.id]);
+    // The Log names the entry, and Trust in its row takes it back.
+    expect(h.log()).toMatchObject([{ outcome: "spam", action: "none", reason: "ai-above", detail: "unknown.example [all]", score: 0.97, accessPoint: "A", sentTo: ["A"], sentToIds: ["a"] }]);
+    expect(h.state.isProcessed("in", await processedId(msg))).toBe(true);
+  });
+
+  it("keeps on record where the mail of a test went when the test fails afterwards", async () => {
+    const h = await ready();
+    askingAi(h, failsFirst);
+    const set = h.store.set.bind(h.store);
+    h.store.set = async (items) => {
+      if (KEY_ACCESS_POINTS in items) {
+        throw new Error("disk full");
+      }
+      await set(items);
+    };
+    const msg = h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+    await expect(h.engine.scoreSelected([msg])).rejects.toThrow("disk full");
+    expect(h.log()).toMatchObject([{ test: true, outcome: "error", reason: "failed", detail: "disk full", sentTo: ["A", "B"], sentToIds: ["a", "b"] }]);
   });
 
   it("loads entries logged before the ids were kept, and refuses ids that do not match the names", () => {

@@ -455,11 +455,11 @@ export class Engine {
     await state.pruneProcessed(started);
   }
 
-  /** Learns from sent messages dated after the previous tick minus 48 hours. */
-  private async watchSentFolders(context: Context): Promise<void> {
+  /** Learns from sent messages dated after the previous tick minus 48 hours, and not before `notBefore`. */
+  private async watchSentFolders(context: Context, notBefore = 0): Promise<void> {
     const { state, mail, now } = this.deps;
     const installedAt = state.settings.installedAt;
-    const since = Math.max(installedAt, (state.lastTick ?? installedAt) - WINDOW_MS);
+    const since = Math.max(installedAt, (state.lastTick ?? installedAt) - WINDOW_MS, notBefore);
     for (const folder of resolveSentFolders(context.sentDefaults, state.settings)) {
       try {
         for await (const page of mail.messagesSince(folder, since)) {
@@ -664,8 +664,9 @@ export class Engine {
 
   /**
    * Fast path for messages.onNewMailReceived. Uses the same handler as the tick, and like the tick it reads the Sent
-   * folders first: a reply to mail the user sent from a phone or webmail, which Thunderbird reports only as a message
-   * in the Sent folder, comes from someone on the white list then, and is never sent to an AI service.
+   * folders first, so that a reply to mail the user sent from a phone or webmail comes from someone on the white list
+   * once Thunderbird holds that mail in a Sent folder. They are read back 48 hours at most, so that the cost of every
+   * new message does not grow while the periodic check is off; the tick reaches further back.
    * Mail that arrived before the second in which protection was switched on is never handled.
    */
   async handleNewMail(folder: FolderRef, pages: AsyncIterable<MessageInfo[]>): Promise<void> {
@@ -679,7 +680,7 @@ export class Engine {
     if (!monitored.some((candidate) => sameFolder(candidate, folder))) {
       return;
     }
-    await this.watchSentFolders(context);
+    await this.watchSentFolders(context, this.deps.now() - WINDOW_MS);
     // The later of the two moments: protection as a whole, and this account when it was switched on again by hand.
     const protectionOnAt = Math.max(wholeSecond(state.settings.protectionOnAt ?? 0), wholeSecond(accountProtectedSince(state.settings, folder.accountId)));
     for await (const page of pages) {
@@ -749,14 +750,19 @@ export class Engine {
     }
     this.readHeaders = null;
     if (isDeferred(entry)) {
-      // The decision was not made (something changed meanwhile): the message is not recorded as processed, so that
-      // the next check decides it by the state then. Checked before the copy is added, since a new object is no
-      // longer the deferred one. Mail that went to a service before that stays on the record: an entry says where it
-      // went, and decides nothing.
-      if (sent.length > 0) {
-        await state.log({ ...undecided(entry, sent), ...copyOf(message, id) });
+      if (!this.listedByVerdict(entry)) {
+        // The decision was not made (something changed meanwhile): the message is not recorded as processed, so that
+        // the next check decides it by the state then. Checked before the copy is added, since a new object is no
+        // longer the deferred one. Mail that went to a service before that stays on the record: an entry says where
+        // it went, and decides nothing.
+        if (sent.length > 0) {
+          await state.log({ ...undecided(entry, sent), ...copyOf(message, id) });
+        }
+        return;
       }
-      return;
+      // The verdict had put the sender on the black list before the move was called off: that is logged as the
+      // decision it is, with the message left where it is, so that the Log names the entry and Trust takes it back.
+      entry = { ...entry, action: "none" };
     }
     // Where the mail went, as noted while it was sent, in place of the names the decision gathered. The exact copy,
     // so that the log's actions and "Show message" act on this message and on no other.
@@ -764,6 +770,23 @@ export class Engine {
     entry = { ...decided, ...sentFields(sent), ...copyOf(message, id) };
     // One write: the decision is logged and the message recorded as processed together.
     await state.log(entry, { kind: "in", ids: [id], now: now() });
+  }
+
+  /**
+   * Whether a decision that was called off had already put its sender on the black list by an AI verdict: the entry
+   * its detail names ("<value> [<scope>]") is on the black list as one the AI added.
+   */
+  private listedByVerdict(entry: LogEntry): boolean {
+    if (entry.outcome !== "spam" || entry.reason !== REASONS.aiAbove) {
+      return false;
+    }
+    const at = entry.detail.lastIndexOf(" [");
+    if (at === -1 || !entry.detail.endsWith("]")) {
+      return false;
+    }
+    const value = entry.detail.slice(0, at);
+    const listed = this.deps.state.entries.get(entryKey(value.includes("@") ? "address" : "domain", value, entry.detail.slice(at + 2, -1)));
+    return listed?.list === "black" && listed.source === "ai";
   }
 
   /** Runs the screening sweep when a white list entry was added since the last one. */
@@ -1388,26 +1411,39 @@ export class Engine {
       const effective = await reader.effectiveSender(state);
       // The user asked for the test, so every request may go, and each service that gets the mail is on the record.
       const sent: Dispatch[] = [];
-      const result = await scorePayload({ state, ai: this.notingAi(sent), now }, await reader.payload(effective), undefined, async () => true);
-      const entry: LogEntry = {
+      const payload = await reader.payload(effective);
+      const tested = async (fields: Pick<LogEntry, "outcome" | "reason" | "detail">): Promise<LogEntry> => ({
         time: now(),
         accountId: message.accountId,
         account: context.accountName(message.accountId),
         sender: effective.sender?.address ?? "",
         via: effective.forwarder ?? "",
         subject: message.subject,
-        outcome: "no-verdict",
         action: "none",
         score: null,
         accessPoint: "",
-        reason: result.withheld === "encrypted" ? REASONS.encrypted : result.available ? REASONS.aiFailed : REASONS.noAi,
-        detail: result.attempts.map((attempt) => `${attempt.accessPoint}: ${attempt.error}`).join("; "),
         observed: false,
         test: true,
         messageId: message.headerMessageId,
+        ...fields,
         ...copyOf(message, await processedId(message)),
         ...sentFields(sent),
-      };
+      });
+      let result: Awaited<ReturnType<typeof scorePayload>>;
+      try {
+        result = await scorePayload({ state, ai: this.notingAi(sent), now }, payload, undefined, async () => true);
+      } catch (error) {
+        // The mail may have gone out before the failure: an entry says where, and the failure goes on as before.
+        if (sent.length > 0) {
+          await state.log(await tested({ outcome: "error", reason: "failed", detail: errorText(error) }));
+        }
+        throw error;
+      }
+      const entry = await tested({
+        outcome: "no-verdict",
+        reason: result.withheld === "encrypted" ? REASONS.encrypted : result.available ? REASONS.aiFailed : REASONS.noAi,
+        detail: result.attempts.map((attempt) => `${attempt.accessPoint}: ${attempt.error}`).join("; "),
+      });
       if (result.verdict === null) {
         summary.failed += 1;
       } else {
