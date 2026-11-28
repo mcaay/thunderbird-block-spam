@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AccessPointError } from "../../src/core/chain";
-import { applyCommand } from "../../src/core/commands";
+import { parseSender } from "../../src/core/address";
+import { applyCommand, commandEffect } from "../../src/core/commands";
 import { expectsMove, fittingAction, logOffer } from "../../src/core/logAction";
 import { manualEntry } from "../../src/core/edit";
 import { entryKey } from "../../src/core/lists";
@@ -264,6 +265,9 @@ describe("a sender on the white list whose From the account's server failed", ()
     // A message the server did not fail is blocked as always.
     await h.engine.runCommand("block-address", [real]);
     expect(h.state.entries.get(entryKey("address", "anna@customer.example", "all"))).toMatchObject({ list: "black" });
+    // What the button would do, said beforehand: nothing on the lists, and the white entry stays.
+    const sender = parseSender("ceo@customer.example");
+    expect(sender && commandEffect(h.state, "block-domain", sender, "account1", true)).toMatchObject({ change: "none", lifted: [], kept: { list: "white", value: "customer.example" } });
   });
 
   it("stays trusted when the account's server says nothing of the kind", async () => {

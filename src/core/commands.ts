@@ -68,17 +68,22 @@ export interface CommandEffect {
 /**
  * What a command would change on the lists for a sender of an account, without changing anything. The command
  * is the user's newest decision about this sender, so it always takes effect: an older entry of the other list
- * that would still decide the sender is removed.
+ * that would still decide the sender is removed. `failed`: the account's server failed the From of the message
+ * (see EffectiveSender.failed), so a block command changes nothing on the lists and the entry deciding it stays.
  */
 export function commandEffect(
   state: Pick<AppState, "settings" | "publicDomains" | "entries">,
   command: CommandName,
   sender: Sender,
   accountId: string,
+  failed = false,
 ): CommandEffect {
   const list: ListName = command.startsWith("block") ? "black" : "white";
   const target = commandTarget(state, command, sender);
   const scope: Scope = state.settings.newEntryScope === "shared" ? SCOPE_ALL : accountId;
+  if (failed && list === "black") {
+    return { target, scope, change: "none", lifted: [], kept: matchSender(state.entries, sender, accountId) };
+  }
   const key = entryKey(target.kind, target.value, scope);
   const existing = state.entries.get(key);
   const after: EntryMap = new Map(state.entries);
