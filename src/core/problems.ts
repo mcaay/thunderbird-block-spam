@@ -16,8 +16,8 @@ export interface AccountFacts {
 
 export type Problem =
   /**
-   * The sent mail was not scanned (the white list holds only the user's own addresses) while something acts on
-   * unknown senders: until the scan, the people the user writes to count as such. One cause, whatever acts.
+   * No scan of the sent mail has run to its end while something acts on unknown senders: until then, the people the
+   * user writes to count as such. One cause, whatever acts.
    */
   | ({ kind: "before-scan" } & UnknownSenderEffects)
   /** Monitored accounts without a Junk folder, so nothing can be moved there. */
@@ -55,8 +55,8 @@ export interface ProblemInput {
   settings: Settings;
   accessPoints: readonly AccessPoint[];
   accounts: readonly AccountFacts[];
-  /** True while the white list holds nothing but the user's own addresses and no scan has run to its end. */
-  onlyOwnAddresses: boolean;
+  /** True while no scan of the sent mail has run to its end. Contacts learned in other ways never stand in for it. */
+  scanNeeded: boolean;
   /** False only for a service whose host this computer is known not to allow. Without it every host counts as allowed. */
   hostGranted?: (point: AccessPoint) => boolean;
   now: number;
@@ -65,7 +65,8 @@ export interface ProblemInput {
 /**
  * A scan that ran to its end without an error has put everyone the sent mail names on
  * the white list, also when that is nobody (a mailbox that has sent nothing yet). The
- * state of a scan is kept for the session only.
+ * progress of a scan is kept for the session only; the background remembers in storage
+ * that one ran to its end with no end date (AppState.sentScanAt).
  */
 export function scanIsComplete(scan: { running: boolean; cancelled: boolean; errors: readonly string[] } | null): boolean {
   return scan !== null && !scan.running && !scan.cancelled && scan.errors.length === 0;
@@ -73,25 +74,31 @@ export function scanIsComplete(scan: { running: boolean; cancelled: boolean; err
 
 /**
  * Where setup step 1, the scan of sent mail, stands.
- * - todo: nothing was learned yet and no scan ran in this session.
+ * - todo: no scan has run to its end, and none ran in this session.
  * - running: a scan is in progress. The step is not done before it ends.
- * - incomplete: the last scan was cancelled or could not read a folder: it should run again.
+ * - incomplete: the last scan was cancelled or could not read a folder, or no scan has run to its end yet (one
+ *   limited by an end date leaves the newest sent mail unread): it should run again.
  * - empty: the scan ran to its end and found no sent mail at all.
- * - done: the scan ran to its end, or contacts were learned before this session.
+ * - done: a scan ran to its end, in this session or before.
+ *
+ * `completed` is the stored fact that a scan ran to its end with no end date. Contacts learned in other ways (a
+ * message sent, the Sent folders watched, a trust by hand) never stand in for it. `learned` says whether somebody
+ * but the user is on the white list, which tells an empty mailbox from one whose contacts came some other way.
  */
 export type ScanStep = "todo" | "running" | "incomplete" | "empty" | "done";
 
 export function scanStep(
   scan: { running: boolean; cancelled: boolean; errors: readonly string[]; scanned: number } | null,
+  completed: boolean,
   learned: boolean,
 ): ScanStep {
   if (scan === null) {
-    return learned ? "done" : "todo";
+    return completed ? "done" : "todo";
   }
   if (scan.running) {
     return "running";
   }
-  if (!scanIsComplete(scan)) {
+  if (!scanIsComplete(scan) || !completed) {
     return "incomplete";
   }
   return scan.scanned === 0 && !learned ? "empty" : "done";
@@ -129,7 +136,7 @@ export function findProblems(input: ProblemInput): Problem[] {
   const { settings, accessPoints, accounts, now } = input;
   const problems: Problem[] = [];
   const effects = unknownSenderEffects(settings, accessPoints);
-  if (input.onlyOwnAddresses && actsOnUnknownSenders(effects)) {
+  if (input.scanNeeded && actsOnUnknownSenders(effects)) {
     problems.push({ kind: "before-scan", ...effects });
   }
   // An account whose protection is switched off needs neither a Junk folder nor a screening folder.

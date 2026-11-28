@@ -591,7 +591,7 @@ export function overviewSection(shell: Shell): Section {
       return;
     }
     scanStatus.update(current);
-    const scan = scanStep(current.status.scan, learned(current));
+    const scan = scanStep(current.status.scan, current.status.scanComplete, learned(current));
     const hasAi = current.accessPoints.length > 0;
     // A scan that found no sent mail does not hold setup up: there is nobody to learn yet.
     const scanned = scan === "done" || scan === "empty";

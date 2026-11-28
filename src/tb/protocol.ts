@@ -212,7 +212,13 @@ export interface Status {
    * are all that is wrong and each can be set back to its default. Null otherwise.
    */
   repair: string[] | null;
+  /** The scan of this session, while the background page lives. */
   scan: ScanProgress | null;
+  /**
+   * A scan of the sent mail has run to its end with no end date, in any session, so that the people the user writes
+   * to are on the white list. Remembered in storage. Contacts learned in other ways never set it.
+   */
+  scanComplete: boolean;
   signIn: SignInStatus;
   /** A test of selected messages is running. */
   scoring: boolean;

@@ -6,9 +6,9 @@
 
 import type { CommandName } from "../core/commandNames";
 import type { SenderInfo } from "../core/engine";
-import { KEY_ACCESS_POINTS, KEY_ENTRIES, KEY_SETTINGS, logEntryKey } from "../core/keys";
+import { KEY_ACCESS_POINTS, KEY_SETTINGS, logEntryKey } from "../core/keys";
 import { storedSettings } from "../core/settings";
-import { findProblems, protectionState, scanIsComplete } from "../core/problems";
+import { findProblems, protectionState } from "../core/problems";
 import type { AccountFacts, Problem } from "../core/problems";
 import type { AccessPoint, Entry, LogEntry, Settings } from "../core/types";
 import { hostGranted, refreshGrants } from "../options/aiState";
@@ -90,12 +90,12 @@ async function accountFacts(): Promise<AccountFacts[]> {
 }
 
 /** The warnings the Overview of the settings page shows at the moment, one per cause. They matter here while protection is on. */
-async function currentProblems(settings: Settings, accessPoints: AccessPoint[], accounts: AccountFacts[], onlyOwnAddresses: boolean): Promise<Problem[]> {
+async function currentProblems(settings: Settings, accessPoints: AccessPoint[], accounts: AccountFacts[], scanNeeded: boolean): Promise<Problem[]> {
   if (!settings.protection) {
     return [];
   }
   await refreshGrants(accessPoints.filter((point) => point.enabled && point.needsAttention)).catch(() => false);
-  return findProblems({ settings, accessPoints, accounts, onlyOwnAddresses, hostGranted, now: Date.now() });
+  return findProblems({ settings, accessPoints, accounts, scanNeeded, hostGranted, now: Date.now() });
 }
 
 /**
@@ -586,7 +586,7 @@ function watchWish(waiting: boolean): void {
 async function draw(): Promise<void> {
   const [status, stored, keys] = await Promise.all([
     send("getStatus", {}),
-    browser.storage.local.get([KEY_SETTINGS, KEY_ACCESS_POINTS, KEY_ENTRIES]),
+    browser.storage.local.get([KEY_SETTINGS, KEY_ACCESS_POINTS]),
     loadShortcutKeys().catch(() => shortcuts),
   ]);
   shortcuts = keys;
@@ -600,14 +600,13 @@ async function draw(): Promise<void> {
     return;
   }
   const accessPoints = (stored[KEY_ACCESS_POINTS] as AccessPoint[] | undefined) ?? [];
-  const entries = (stored[KEY_ENTRIES] as Entry[] | undefined) ?? [];
-  // Learned: the white list holds more than the user's own addresses, or a scan found that there is nobody to add.
-  const learned = entries.some((entry) => entry.list === "white" && entry.source !== "identity") || scanIsComplete(status.scan);
+  // A scan of the sent mail ran to its end. Contacts learned in other ways (a message sent, a trust by hand) never stand in for it.
+  const scanned = status.scanComplete;
   // The popup points at setup until then, or until protection was switched on without it.
-  const setupDone = learned || settings.protection;
+  const setupDone = scanned || settings.protection;
   // When the accounts cannot be read, the problems of the AI services are still found, and the popup does not claim that there is no account.
   const accounts = await accountFacts().catch(() => null);
-  const problems = await currentProblems(settings, accessPoints, accounts ?? [], !learned);
+  const problems = await currentProblems(settings, accessPoints, accounts ?? [], !scanned);
   const shown = protectionState({
     invalid: false,
     accounts: accounts === null ? 1 : accounts.length,

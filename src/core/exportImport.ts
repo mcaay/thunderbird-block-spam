@@ -175,6 +175,8 @@ export interface ImportReport {
   entriesUnchanged: number;
   skipped: SkippedItem[];
   accessPoints: number;
+  /** The file holds entries that a scan of the sent mail wrote, for an account found here: that scan ran. */
+  scanEntries: boolean;
   /**
    * For a merge that changed the lists: how to take it back exactly. The keys of the entries it added, and the
    * entries it replaced (they were on the other list) as they were before.
@@ -316,6 +318,7 @@ export function applyImport(
     entriesUnchanged: 0,
     skipped: [],
     accessPoints: 0,
+    scanEntries: false,
     undo: null,
   };
 
@@ -332,6 +335,8 @@ export function applyImport(
       imported.push({ ...entry, scope: accountId });
     }
   }
+
+  report.scanEntries = imported.some((entry) => entry.source === "scan");
 
   if (mode === "merge") {
     const undo: ImportUndo = { remove: [], restore: [] };

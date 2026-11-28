@@ -47,7 +47,7 @@ import { formatLogTime, formatScore } from "../format";
 import { icon } from "../icons";
 import { LOOPBACK_ORIGIN, requestAccess } from "../permissions";
 import type { Model } from "../model";
-import { effectsOf, nothingLearned } from "../problems";
+import { effectsOf, scanNeeded } from "../problems";
 import type { Intent, Section, Shell } from "../section";
 import { scanStatusView } from "./scanStatus";
 
@@ -481,7 +481,7 @@ export function aiSection(shell: Shell): Section {
     // Asked of the background at this moment: a scan can have started since the page last heard of it.
     const status = await send("getStatus", {}).catch(() => current.status);
     const scanning = status.scan?.running === true;
-    if (!scanning && !nothingLearned({ ...current, status })) {
+    if (!scanning && !scanNeeded({ ...current, status })) {
       return { answer: "on", asked: false };
     }
     if (!waiting && status.wish.services.length > 0) {
@@ -1458,9 +1458,9 @@ export function aiSection(shell: Shell): Section {
     const inUse = model.accessPoints.some((point) => point.enabled);
     const waiting = model.status.wish.waiting;
     const scanning = model.status.scan?.running === true;
-    // With protection on and nobody learned, mail from people the user writes to is sent to the service: the warning
+    // With protection on and the sent mail not scanned, mail from people the user writes to is sent to the service: the warning
     // of the Overview stands here too, with the button that starts the scan.
-    const kind = !inUse ? "" : !settings.protection ? (waiting ? "waiting" : "off") : nothingLearned(model) ? (scanning ? "scanning" : "before-scan") : "";
+    const kind = !inUse ? "" : !settings.protection ? (waiting ? "waiting" : "off") : scanNeeded(model) ? (scanning ? "scanning" : "before-scan") : "";
     scanStatus.update(model);
     // The warning names everything that happens to such mail: sent to the service, and moved when no service gives a verdict.
     const effects = effectsOf(model);

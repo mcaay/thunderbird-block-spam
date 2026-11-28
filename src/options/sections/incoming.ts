@@ -16,7 +16,7 @@ import { addressed, bar, button, byId, checkRow, closeButton, description, dialo
 import { icon } from "../icons";
 import { chosenIn, folderRef, folderView, forgetAccounts, hasFolder, monitoredFolders, withoutFolder } from "../model";
 import type { Model } from "../model";
-import { beforeScan, nothingLearned } from "../problems";
+import { beforeScan, scanNeeded } from "../problems";
 import type { Intent, Section, Shell } from "../section";
 import { folderEditors } from "./folderEditor";
 import { scanStatusView } from "./scanStatus";
@@ -248,7 +248,7 @@ export function incomingSection(shell: Shell): Section {
     // Asked of the background at this moment: a scan can have started or ended since the page last heard of it.
     const status = await send("getStatus", {}).catch(() => current.status);
     const scanning = status.scan?.running === true;
-    if (!scanning && !nothingLearned({ ...current, status })) {
+    if (!scanning && !scanNeeded({ ...current, status })) {
       await update({ noVerdictAction: chosen });
       return;
     }

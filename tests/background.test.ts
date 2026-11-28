@@ -495,7 +495,8 @@ describe("problems on the toolbar button", () => {
     accessPoint({ id: "openai", name: "OpenAI", type: "openai-chat", endpoint: "https://api.example.com/v1", needsAttention: true, lastError: "HTTP 401", ...partial });
 
   async function setup(settings: Record<string, unknown>, points: AccessPoint[], extra: Record<string, unknown> = {}) {
-    const learned = { list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent", addedAt: 5 };
+    // Stored before the scan was remembered: an entry from a scan stands for a scan that ran to its end.
+    const learned = { list: "white", kind: "domain", value: "customer.example", scope: "all", source: "scan", addedAt: 5 };
     const fake = new FakeBrowser({ [KEY_SETTINGS]: { ...defaultSettings(Date.now()), ...settings }, [KEY_ACCESS_POINTS]: points, [KEY_ENTRIES]: [learned], ...extra });
     fake.granted.add("https://api.example.com/*");
     const background = await loadBackground(fake, fakeFetch({}).fetch);
@@ -913,7 +914,7 @@ describe("an AI service that waits for the scan of the sent mail", () => {
   });
 
   it("switches the service on at once when nothing is left to wait for", async () => {
-    const learned = { list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent", addedAt: 5 };
+    const learned = { list: "white", kind: "domain", value: "customer.example", scope: "all", source: "scan", addedAt: 5 };
     const { fake, background } = await setup({ [KEY_ENTRIES]: [learned] });
     await background.send("enableAfterScan", { id: "jev" });
     expect(enabled(fake)).toBe(true);
@@ -1093,7 +1094,7 @@ describe("the choice to move mail without a verdict that waits for the scan of t
   });
 
   it("makes the choice at once when nothing is left to wait for, and refuses a choice that moves nothing", async () => {
-    const learned = { list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent", addedAt: 5 };
+    const learned = { list: "white", kind: "domain", value: "customer.example", scope: "all", source: "scan", addedAt: 5 };
     const { fake, background } = await setup({ [KEY_ENTRIES]: [learned] });
     await background.send("noVerdictAfterScan", { action: "junk" });
     expect(settingsOf(fake).noVerdictAction).toBe("junk");
@@ -1740,5 +1741,97 @@ describe("ChatGPT sign-in", () => {
     expect(chatgptPoints(fake)[0]?.auth).toMatchObject({ refreshToken: "", accessToken: "" });
     expect(openai.revoked().sort()).toEqual(["refresh-1", "refresh-2"]);
     expect(openai.http.requests.some((request) => request.url.endsWith("/v1/responses"))).toBe(false);
+  });
+});
+
+describe("the scan of the sent mail, remembered", () => {
+  const sent = (id: number): tb.MessageHeader => ({ ...FakeBrowser.header(id, "Me <me@mycompany.example>", "f-sent"), recipients: [`person${id}@customer${id}.example`] });
+  const meta = (fake: FakeBrowser) => fake.storage[KEY_META] as { sentScanAt?: number | null };
+  const scanComplete = async (background: Background) => {
+    const reply = await background.send("getStatus", {});
+    if (!reply.ok) {
+      throw new Error(reply.error);
+    }
+    return reply.result.scanComplete;
+  };
+
+  async function setup(extra: Record<string, unknown> = {}) {
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [accessPoint({ id: "jev", name: "Jev", enabled: false })], ...extra });
+    fake.folderMessages.set("f-sent", [sent(1), sent(2)]);
+    const background = await loadBackground(fake, fakeFetch({}).fetch);
+    await settle();
+    return { fake, background };
+  }
+
+  it("is not stood in for by contacts learned in other ways: a service still waits for the scan", async () => {
+    const live = { list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent", addedAt: 5 };
+    const manual = { list: "white", kind: "address", value: "friend@gmail.com", scope: "all", source: "manual", addedAt: 5 };
+    const { fake, background } = await setup({ [KEY_ENTRIES]: [live, manual] });
+    expect(await scanComplete(background)).toBe(false);
+    await background.send("enableAfterScan", { id: "jev" });
+    // The service waits, and the scan it waits for starts.
+    expect(fake.storage[KEY_PROTECTION_WISH]).toMatchObject({ services: { ids: ["jev"] } });
+    await settle();
+    expect((fake.storage[KEY_ACCESS_POINTS] as AccessPoint[])[0]?.enabled).toBe(true);
+    expect(await scanComplete(background)).toBe(true);
+  });
+
+  it("is stored when a scan runs to its end, and survives a restart", async () => {
+    const { fake, background } = await setup();
+    await background.send("startScan", { from: Date.UTC(2020, 0, 1), to: null });
+    await settle();
+    // A start date alone is the user's choice of how far back the contacts go: the scan counts.
+    expect(meta(fake).sentScanAt).toEqual(expect.any(Number));
+    const again = await loadBackground(fake, fakeFetch({}).fetch);
+    await settle();
+    expect(await scanComplete(again)).toBe(true);
+  });
+
+  it("is not stored for a scan with an end date, nor for one that was cancelled", async () => {
+    const { fake, background } = await setup();
+    await background.send("startScan", { from: null, to: Date.UTC(2030, 0, 1) });
+    await settle();
+    expect(meta(fake).sentScanAt).toBeNull();
+    expect(await scanComplete(background)).toBe(false);
+    await background.send("startScan", { from: null, to: null });
+    await background.send("cancelScan", {});
+    await settle();
+    expect(meta(fake).sentScanAt).toBeNull();
+  });
+
+  it("goes on reading up to now when something waits for a scan that has an end date", async () => {
+    const { fake, background } = await setup();
+    await background.send("startScan", { from: null, to: Date.UTC(2030, 0, 1) });
+    await background.send("enableAfterScan", { id: "jev" });
+    await settle();
+    expect(meta(fake).sentScanAt).toEqual(expect.any(Number));
+    expect((fake.storage[KEY_ACCESS_POINTS] as AccessPoint[])[0]?.enabled).toBe(true);
+  });
+
+  it("is taken from entries of a scan stored before it was remembered, once", async () => {
+    const scanned = { list: "white", kind: "domain", value: "customer.example", scope: "all", source: "scan", addedAt: 5 };
+    const { fake, background } = await setup({ [KEY_ENTRIES]: [scanned], [KEY_META]: { lastTick: 1, hostId: "urn:uuid:host" } });
+    expect(await scanComplete(background)).toBe(true);
+    expect(meta(fake)).toEqual({ lastTick: expect.any(Number), hostId: "urn:uuid:host", sentScanAt: expect.any(Number) });
+    const none = await setup({ [KEY_ENTRIES]: [{ ...scanned, source: "sent" }], [KEY_META]: { lastTick: 1, hostId: "urn:uuid:host" } });
+    expect(await scanComplete(none.background)).toBe(false);
+    expect(meta(none.fake).sentScanAt).toBeNull();
+  });
+
+  it("comes with an imported file whose entries a scan wrote, and goes with a replacing file without them", async () => {
+    const { fake, background } = await setup();
+    const exported = await background.send("exportData", {});
+    if (!exported.ok) {
+      throw new Error(exported.error);
+    }
+    const file = exported.result.file as unknown as Record<string, unknown>;
+    const entry = { list: "white", kind: "domain", value: "customer.example", scope: "all", addedAt: 9 };
+    await background.send("importData", { file: { ...file, entries: [{ ...entry, source: "sent" }] }, mode: "merge" });
+    expect(await scanComplete(background)).toBe(false);
+    await background.send("importData", { file: { ...file, entries: [{ ...entry, source: "scan" }] }, mode: "merge" });
+    expect(await scanComplete(background)).toBe(true);
+    await background.send("importData", { file: { ...file, entries: [{ ...entry, source: "sent" }] }, mode: "replace" });
+    expect(await scanComplete(background)).toBe(false);
+    expect(meta(fake).sentScanAt).toBeNull();
   });
 });

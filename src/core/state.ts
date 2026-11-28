@@ -49,6 +49,13 @@ interface Meta {
   lastTick: number | null;
   /** Stable, opaque host id for ChatGPT plan sign-in (ext_agent_host_id). */
   hostId: string;
+  /** When a scan of the sent mail last ran to its end, see AppState.sentScanAt. */
+  sentScanAt: number | null;
+}
+
+/** Entries that only a scan of the sent mail writes. */
+function holdsScanEntries(entries: EntryMap): boolean {
+  return [...entries.values()].some((entry) => entry.source === "scan");
 }
 
 export class AppState {
@@ -57,6 +64,13 @@ export class AppState {
   accessPoints: AccessPoint[];
   lastTick: number | null;
   hostId: string;
+  /**
+   * When a scan of the sent mail ran to its end with no folder left unread and no end date, so that everyone the
+   * user wrote to is on the white list. Null until then. Contacts learned in other ways (a message sent, the Sent
+   * folders watched, a trust by hand) never stand in for it: until it is set, people the user writes to count as
+   * unknown senders.
+   */
+  sentScanAt: number | null;
   /** Set when a white list entry was added. Cleared by the screening sweep. */
   whiteAdded = false;
 
@@ -87,6 +101,7 @@ export class AppState {
     this.accessPoints = parts.accessPoints;
     this.lastTick = parts.meta.lastTick;
     this.hostId = parts.meta.hostId;
+    this.sentScanAt = parts.meta.sentScanAt;
     this.processed = { in: parts.processedIn, sent: parts.processedSent };
     this.logMeta = parts.logMeta;
     this.lastLogChunk = parts.lastLogChunk;
@@ -118,8 +133,11 @@ export class AppState {
     const accessPoints = raw[KEY_ACCESS_POINTS] === undefined ? [] : validateAccessPoints(raw[KEY_ACCESS_POINTS]);
 
     let meta: Meta;
+    // Stored before the scan was remembered: a scan that wrote entries is taken as complete, once, so that an
+    // update does not ask for the scan again.
+    const migratedScan = holdsScanEntries(entries) ? now : null;
     if (raw[KEY_META] === undefined) {
-      meta = { lastTick: null, hostId: `urn:uuid:${crypto.randomUUID()}` };
+      meta = { lastTick: null, hostId: `urn:uuid:${crypto.randomUUID()}`, sentScanAt: migratedScan };
       fresh[KEY_META] = meta;
     } else {
       const record = asRecord(raw[KEY_META], KEY_META);
@@ -127,7 +145,14 @@ export class AppState {
       if (lastTick !== null && (typeof lastTick !== "number" || !Number.isFinite(lastTick))) {
         throw new ValidationError("meta.lastTick: expected a number or null");
       }
-      meta = { lastTick, hostId: asString(record.hostId, "meta.hostId") };
+      const sentScanAt = record.sentScanAt === undefined ? migratedScan : record.sentScanAt;
+      if (sentScanAt !== null && (typeof sentScanAt !== "number" || !Number.isFinite(sentScanAt))) {
+        throw new ValidationError("meta.sentScanAt: expected a number or null");
+      }
+      meta = { lastTick, hostId: asString(record.hostId, "meta.hostId"), sentScanAt };
+      if (record.sentScanAt === undefined) {
+        fresh[KEY_META] = meta;
+      }
     }
 
     const buckets: Record<ProcessedKind, Record<string, string[]>> = { in: {}, sent: {} };
@@ -232,7 +257,22 @@ export class AppState {
 
   async setLastTick(time: number): Promise<void> {
     this.lastTick = time;
-    await this.store.set({ [KEY_META]: { lastTick: this.lastTick, hostId: this.hostId } satisfies Meta });
+    await this.saveMeta();
+  }
+
+  /** Remembers a scan of the sent mail that ran to its end, see sentScanAt. Null forgets it. */
+  async setSentScan(time: number | null): Promise<void> {
+    this.sentScanAt = time;
+    await this.saveMeta();
+  }
+
+  /** True when the lists hold entries that a scan of the sent mail wrote. */
+  holdsScanEntries(): boolean {
+    return holdsScanEntries(this.entries);
+  }
+
+  private async saveMeta(): Promise<void> {
+    await this.store.set({ [KEY_META]: { lastTick: this.lastTick, hostId: this.hostId, sentScanAt: this.sentScanAt } satisfies Meta });
   }
 
   isProcessed(kind: ProcessedKind, id: string): boolean {

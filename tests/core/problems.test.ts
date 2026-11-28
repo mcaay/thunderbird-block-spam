@@ -15,7 +15,7 @@ function input(partial: Partial<ProblemInput> = {}): ProblemInput {
     settings: defaultSettings(NOW),
     accessPoints: [],
     accounts: [account("work")],
-    onlyOwnAddresses: false,
+    scanNeeded: false,
     now: NOW,
     ...partial,
   };
@@ -39,29 +39,38 @@ describe("a scan that ran to its end", () => {
 describe("setup step 1, the scan of sent mail", () => {
   const scan = { running: false, cancelled: false, errors: [] as string[], scanned: 12 };
 
-  it("is to do until something was learned, and done when contacts were learned before this session", () => {
-    expect(scanStep(null, false)).toBe("todo");
-    expect(scanStep(null, true)).toBe("done");
+  it("is to do until a scan has run to its end, and done when one did before this session", () => {
+    expect(scanStep(null, false, false)).toBe("todo");
+    expect(scanStep(null, true, true)).toBe("done");
+  });
+
+  it("is not done by contacts learned in other ways: a message sent, the Sent folders watched, a trust by hand", () => {
+    expect(scanStep(null, false, true)).toBe("todo");
   });
 
   it("is not done while a scan runs, also when the scan has learned entries already", () => {
-    expect(scanStep({ ...scan, running: true }, true)).toBe("running");
-    expect(scanStep({ ...scan, running: true }, false)).toBe("running");
+    expect(scanStep({ ...scan, running: true }, false, true)).toBe("running");
+    expect(scanStep({ ...scan, running: true }, true, true)).toBe("running");
   });
 
   it("is incomplete after Cancel and after a folder that could not be read", () => {
-    expect(scanStep({ ...scan, cancelled: true }, true)).toBe("incomplete");
-    expect(scanStep({ ...scan, errors: ["/Sent: could not be read"] }, true)).toBe("incomplete");
+    expect(scanStep({ ...scan, cancelled: true }, true, true)).toBe("incomplete");
+    expect(scanStep({ ...scan, errors: ["/Sent: could not be read"] }, true, true)).toBe("incomplete");
+  });
+
+  it("is incomplete after a scan limited by an end date, which leaves the newest sent mail unread", () => {
+    // The background remembers only a scan with no end date, so the scan of this session did not complete the step.
+    expect(scanStep(scan, false, true)).toBe("incomplete");
   });
 
   it("is done after a scan that ran to its end", () => {
-    expect(scanStep(scan, true)).toBe("done");
+    expect(scanStep(scan, true, true)).toBe("done");
   });
 
   it("is empty, not done, after a scan that found no sent mail at all", () => {
-    expect(scanStep({ ...scan, scanned: 0 }, false)).toBe("empty");
-    // Contacts learned from live sending count, also when the Sent folders are empty.
-    expect(scanStep({ ...scan, scanned: 0 }, true)).toBe("done");
+    expect(scanStep({ ...scan, scanned: 0 }, true, false)).toBe("empty");
+    // Contacts learned from live sending are on the list, also when the Sent folders are empty.
+    expect(scanStep({ ...scan, scanned: 0 }, true, true)).toBe("done");
   });
 });
 
@@ -91,21 +100,21 @@ describe("problems that keep protection from working as set up", () => {
   });
 
   it("warns when an AI service is on before anyone but the user is on the white list", () => {
-    expect(findProblems(input({ accessPoints: [accessPoint()], onlyOwnAddresses: true }))).toEqual([{ kind: "before-scan", sent: true, moved: null }]);
+    expect(findProblems(input({ accessPoints: [accessPoint()], scanNeeded: true }))).toEqual([{ kind: "before-scan", sent: true, moved: null }]);
     // Without a service that is switched on, nothing would be sent, and mail without a verdict stays where it is.
-    expect(findProblems(input({ onlyOwnAddresses: true }))).toEqual([]);
-    expect(findProblems(input({ accessPoints: [accessPoint({ enabled: false })], onlyOwnAddresses: true }))).toEqual([]);
+    expect(findProblems(input({ scanNeeded: true }))).toEqual([]);
+    expect(findProblems(input({ accessPoints: [accessPoint({ enabled: false })], scanNeeded: true }))).toEqual([]);
   });
 
   it("warns as well when mail without a verdict is moved before anyone was learned, with no AI service at all", () => {
     const junk = { ...defaultSettings(NOW), noVerdictAction: "junk" as const };
     const screening = { ...defaultSettings(NOW), noVerdictAction: "screening" as const, screeningFolders: [{ accountId: "work", path: "/Screening" }] };
     // The README's own use without AI: every message from people the user writes to would be moved.
-    expect(findProblems(input({ settings: junk, onlyOwnAddresses: true }))).toEqual([{ kind: "before-scan", sent: false, moved: "junk" }]);
-    expect(findProblems(input({ settings: screening, onlyOwnAddresses: true }))).toEqual([{ kind: "before-scan", sent: false, moved: "screening" }]);
-    expect(findProblems(input({ settings: junk, accessPoints: [accessPoint({ enabled: false })], onlyOwnAddresses: true }))).toEqual([{ kind: "before-scan", sent: false, moved: "junk" }]);
+    expect(findProblems(input({ settings: junk, scanNeeded: true }))).toEqual([{ kind: "before-scan", sent: false, moved: "junk" }]);
+    expect(findProblems(input({ settings: screening, scanNeeded: true }))).toEqual([{ kind: "before-scan", sent: false, moved: "screening" }]);
+    expect(findProblems(input({ settings: junk, accessPoints: [accessPoint({ enabled: false })], scanNeeded: true }))).toEqual([{ kind: "before-scan", sent: false, moved: "junk" }]);
     // One cause is one problem, also when a service is on and all of them can fail: it names both things that happen.
-    expect(findProblems(input({ settings: junk, accessPoints: [accessPoint()], onlyOwnAddresses: true }))).toEqual([{ kind: "before-scan", sent: true, moved: "junk" }]);
+    expect(findProblems(input({ settings: junk, accessPoints: [accessPoint()], scanNeeded: true }))).toEqual([{ kind: "before-scan", sent: true, moved: "junk" }]);
     // Once the sent mail is scanned, the choice is no problem.
     expect(findProblems(input({ settings: junk }))).toEqual([]);
     expect(findProblems(input({ settings: screening }))).toEqual([]);
@@ -199,7 +208,7 @@ describe("problems that keep protection from working as set up", () => {
         settings,
         accounts: [account("work", { hasJunk: false })],
         accessPoints: [accessPoint({ id: "a", needsAttention: true }), accessPoint({ id: "b", cooldownUntil: NOW + 1 })],
-        onlyOwnAddresses: true,
+        scanNeeded: true,
       }),
     );
     expect(problems.map((problem) => problem.kind)).toEqual(["before-scan", "no-junk", "attention", "ai-down", "no-screening"]);

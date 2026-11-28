@@ -2,19 +2,22 @@
 // pane and the category list read them from here, so that they cannot disagree.
 
 import { entriesFromArray, whiteListIsOnlyIdentities } from "../core/lists";
-import { actsOnUnknownSenders, findProblems, protectionState, scanIsComplete, unknownSenderEffects } from "../core/problems";
+import { actsOnUnknownSenders, findProblems, protectionState, unknownSenderEffects } from "../core/problems";
 import type { Problem, ProtectionState, UnknownSenderEffects } from "../core/problems";
 import { hostGranted } from "./aiState";
 import type { Model } from "./model";
 
-/** Somebody but the user is on the white list. */
+/** Somebody but the user is on the white list. It tells an empty mailbox from one whose contacts came some other way, never whether the scan is done. */
 export function learned(model: Model): boolean {
   return !whiteListIsOnlyIdentities(entriesFromArray(model.entries));
 }
 
-/** Nobody but the user is on the white list, and no scan of this session ran to its end and found that there is nobody. */
-export function nothingLearned(model: Model): boolean {
-  return !learned(model) && !scanIsComplete(model.status.scan);
+/**
+ * No scan of the sent mail has run to its end, so the people the user writes to still count as unknown senders.
+ * Contacts learned in other ways (a message sent, the Sent folders watched, a trust by hand) never stand in for it.
+ */
+export function scanNeeded(model: Model): boolean {
+  return !model.status.scanComplete;
 }
 
 /** What acts on unknown senders as the page is set up: an AI service that is switched on, and where mail without a verdict is moved. */
@@ -23,12 +26,12 @@ export function effectsOf(model: Model): UnknownSenderEffects {
 }
 
 /**
- * With nothing learned, mail from existing contacts would be sent to an AI service, moved, or both: what would
- * happen to it. Null when nothing would, so that there is nothing to ask "scan first" about.
+ * Before the scan, mail from existing contacts would be sent to an AI service, moved, or both: what would happen
+ * to it. Null when nothing would, so that there is nothing to ask "scan first" about.
  */
 export function beforeScan(model: Model): UnknownSenderEffects | null {
   const effects = effectsOf(model);
-  return nothingLearned(model) && actsOnUnknownSenders(effects) ? effects : null;
+  return scanNeeded(model) && actsOnUnknownSenders(effects) ? effects : null;
 }
 
 /** The problems the Overview warns about, one per cause. None while stored data is invalid. */
@@ -40,7 +43,7 @@ export function problemsOf(model: Model): Problem[] {
     settings: model.settings,
     accessPoints: model.accessPoints,
     accounts: model.accounts,
-    onlyOwnAddresses: nothingLearned(model),
+    scanNeeded: scanNeeded(model),
     hostGranted,
     now: Date.now(),
   });

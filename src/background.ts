@@ -27,14 +27,14 @@ import { Engine } from "./core/engine";
 import type { CommandOutcome, CommandUndo, LogActionUndo, ScanProgress } from "./core/engine";
 import { applyImport, buildExport } from "./core/exportImport";
 import { KEY_ACCESS_POINTS, KEY_ATTENTION_NOTIFIED, KEY_LAST_COMMAND, KEY_LAST_IMPORT, KEY_PROTECTION_WISH, KEY_SETTINGS } from "./core/keys";
-import { keyOf, whiteListIsOnlyIdentities } from "./core/lists";
+import { keyOf } from "./core/lists";
 import { validateLogEntry } from "./core/log";
 import { isLogAction } from "./core/logAction";
 import { folderKey } from "./core/ports";
 import { findProblems, protectionState, remedyFor, scanIsComplete } from "./core/problems";
 import type { Remedy } from "./core/problems";
 import { isNoWish, NO_WISH, outcomeOfScan, outcomeWithoutService, readWish, withoutService } from "./core/protectionWish";
-import type { MovingAction, ProtectionWish } from "./core/protectionWish";
+import type { MovingAction, ProtectionWish, ScanRange } from "./core/protectionWish";
 import { SerialQueue } from "./core/queue";
 import { asArray, asBoolean, asNumber, asOneOf, asRecord, asString, invalidSettings, isSettingName, validateEntry, ValidationError, withDefaults } from "./core/settings";
 import { AppState } from "./core/state";
@@ -363,7 +363,7 @@ async function updateAttention(mode: AttentionMode): Promise<void> {
           inboxes: inboxes.filter((folder) => folder.accountId === account.id),
           hasJunk: junk.some((folder) => folder.accountId === account.id),
         })),
-        onlyOwnAddresses: whiteListIsOnlyIdentities(state.entries) && !scanIsComplete(scan?.progress ?? null),
+        scanNeeded: state.sentScanAt === null,
         hostGranted: (point) => !refused.has(point.id),
         now: Date.now(),
       })
@@ -486,9 +486,13 @@ async function settingsInFront(): Promise<boolean> {
   return tabs.some((tab) => tab.active === true && tab.url?.startsWith(address) === true);
 }
 
-/** True while people the user writes to still count as unknown senders: nobody was learned and no scan ran to its end, or a scan is still running. */
+/**
+ * True while people the user writes to still count as unknown senders: no scan of the sent mail has run to its end,
+ * or a scan is still running. Contacts learned in other ways (a message sent, the Sent folders watched, a trust by
+ * hand) never stand in for the scan.
+ */
 function scanStillNeeded(state: AppState): boolean {
-  return scan?.progress.running === true || (whiteListIsOnlyIdentities(state.entries) && !scanIsComplete(scan?.progress ?? null));
+  return scan?.progress.running === true || state.sentScanAt === null;
 }
 
 /** The dates of the running scan, for a wish that joins it. */
@@ -602,6 +606,21 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
       );
     } catch (error) {
       current.progress = { ...current.progress, running: false, errors: [...current.progress.errors, errorText(error)] };
+    }
+    // Remembered only for a scan that read everything up to now: one with an end date leaves the newest sent mail
+    // unread. A start date alone is the user's choice of how far back the contacts go.
+    if (scan === current && app?.engine === engine && to === null && scanIsComplete(current.progress)) {
+      await app.state.setSentScan(Date.now()).catch((error: unknown) => console.error("Block Spam: the end of the scan could not be stored", error));
+    }
+    const waits = wish.waiting !== null || wish.services !== null || wish.noVerdict !== null;
+    if (scan === current && waits && to !== null && scanIsComplete(current.progress) && app?.engine === engine && app.state.sentScanAt === null) {
+      // What waits needs the sent mail read up to now: the scan goes on from the same start date, without the end date.
+      const open = <Range extends ScanRange>(range: Range | null): Range | null => (range === null ? null : { ...range, to: null });
+      await saveWish({ ...wish, waiting: open(wish.waiting), services: open(wish.services), noVerdict: open(wish.noVerdict) }).catch((error: unknown) =>
+        console.error("Block Spam: the wish could not be stored", error),
+      );
+      beginScan(engine, from, null);
+      return;
     }
     if (scan === current) {
       await settleWish(current).catch((error: unknown) => console.error("Block Spam: protection could not be switched on after the scan", error));
@@ -1042,6 +1061,7 @@ const handlers: Handlers = {
       fatal,
       repair,
       scan: scan?.progress ?? null,
+      scanComplete: app !== null && app.state.sentScanAt !== null,
       signIn: {
         url: signIn?.url ?? null,
         error: signInError,
@@ -1502,6 +1522,13 @@ const handlers: Handlers = {
     } catch (error) {
       // The page says in the user's language that the file is not valid, and adds the detail.
       throw error instanceof ValidationError && error.code === "" ? new ValidationError(error.message, "import-invalid") : error;
+    }
+    // A file whose entries came from a scan of the sent mail brings that scan along, so that a move to another
+    // computer does not ask for it again. A replacing file without them replaces what the scan learned here too.
+    if (report.scanEntries && state.sentScanAt === null) {
+      await state.setSentScan(Date.now());
+    } else if (!report.scanEntries && report.mode === "replace" && state.sentScanAt !== null) {
+      await state.setSentScan(null);
     }
     let servicesOff = 0;
     let noVerdictKept = false;

@@ -414,6 +414,10 @@ What changed in layout and look, and why:
 - **The lead of Lists is exact:** mail from senders on the white list is "never treated as spam". "Never moved" was not true, because mail of a trusted sender that waits in a screening folder is moved back to the Inbox.
 - **A test waits for what it checks.** The test of the queue after stalled headers (`tests/background.test.ts`) waited a fixed number of rounds for a move that follows a digest, which finishes off the thread; it failed now and then. It now waits for the move itself and checks the same things.
 
+### Security and privacy, 2026-11-28
+
+- **The scan is remembered.** `AppState.sentScanAt` (in `meta`, written by the background only) is set when a scan ends uncancelled, with every folder read and no end date. `scanStillNeeded` in `background.ts`, `scanNeeded` in `options/problems.ts`, the popup and the problem `before-scan` read it, through `Status.scanComplete` on the pages. Before, any white list entry that was not an identity counted as a finished scan, so one sent message or one trust by hand passed setup step 1 and every "scan first" question. `scanStep` takes the marker and, only to tell an empty mailbox apart, whether somebody is on the white list. The marker is migrated once from entries with source `scan`, comes with an import whose entries have that source (`ImportReport.scanEntries`) and goes with a replacing import without them. A wish that waits for a scan with an end date has the scan continue from the same start date without the end date, so that what waits takes effect only after a scan that counts.
+
 ## Known limits
 
 - Moments are compared by whole seconds, the precision of mail Date and Received headers. A message from the very second protection was switched on is handled, which can include one that arrived a fraction of a second before the switch. The practical test had shown that with millisecond precision such a message was skipped by both the event and the tick.
