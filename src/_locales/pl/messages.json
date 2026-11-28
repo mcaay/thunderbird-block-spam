@@ -821,6 +821,15 @@
   "revocationUnconfirmedOf": {
     "message": "OpenAI nie potwierdziło zakończenia sesji tych usług: $1. Ich dane logowania usunięto z tego komputera; aplikację możesz odłączyć w ustawieniach ChatGPT."
   },
+  "importReplaceScanned": {
+    "message": "Plik uznaje wysłaną pocztę za zeskanowaną dla: $1. Skanowanie się nie odbędzie, a osoby, do których piszesz, a których nie ma na białej liście z pliku, będą nieznanymi nadawcami."
+  },
+  "importReplaceScannedNone": {
+    "message": "Plik nie uznaje żadnego konta na tym komputerze za zeskanowane: zeskanuj potem wysłaną pocztę, bo do tego czasu osoby, do których piszesz, są nieznanymi nadawcami."
+  },
+  "importSkippedOwnDomain": {
+    "message": "Pominięto $1 na czarnej liście: to Twoja własna domena, a jej zablokowanie odcięłoby Twoich współpracowników."
+  },
   "warnScanWaiting_one": {
     "message": "Konto $2 nie jest jeszcze chronione: żadne skanowanie nie przeczytało jego wysłanej poczty. Do tego czasu jego nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona."
   },

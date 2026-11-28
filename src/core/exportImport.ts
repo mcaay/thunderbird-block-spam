@@ -2,7 +2,7 @@
 // and the access point definitions without secrets. Account-scoped entries and
 // folder choices are exported with the account's email address.
 
-import { parseSender } from "./address";
+import { ownDomains, parseSender } from "./address";
 import { refusedFolders } from "./folders";
 import type { FolderFacts, ScannedAccount } from "./folders";
 import { addEntry, entriesFromArray, entryKey, keyOf } from "./lists";
@@ -195,6 +195,17 @@ export function buildExport(
   };
 }
 
+/**
+ * The accounts here, by their reference, whose sent mail a replacing import of this file counts as scanned: those
+ * the file's record names, as "Replace everything" takes them. Read leniently, before the file is checked.
+ */
+export function scannedByFile(file: unknown, accounts: readonly AccountInfo[]): string[] {
+  const record = typeof file === "object" && file !== null ? (file as { scanned?: unknown }).scanned : undefined;
+  const here = new Set(accounts.map(accountReference));
+  const named = (Array.isArray(record) ? record : []).map((item: unknown) => (typeof item === "object" && item !== null ? (item as { account?: unknown }).account : undefined));
+  return [...new Set(named.filter((account): account is string => typeof account === "string" && here.has(account)))];
+}
+
 export type ImportMode = "merge" | "replace";
 
 export interface SkippedItem {
@@ -206,6 +217,8 @@ export interface SkippedItem {
   account: string;
   /** True for a folder whose role in Thunderbird rules it out of its list, as on the settings page. */
   refused?: boolean;
+  /** True for a black list entry of the user's own domain, which is never put on the black list. */
+  ownDomain?: boolean;
 }
 
 /** An entry a merge added, as the report names it. */
@@ -295,6 +308,13 @@ export interface ImportContext {
   inboxes: readonly FolderRef[];
   /** The effective public mail providers, so that the report names an entry that trusts or blocks one of them. */
   publicDomains: ReadonlySet<string>;
+  /**
+   * The addresses of every identity here, for the rule that the user's own domain is never put on the black list.
+   * Without them, the address of each account.
+   */
+  identities?: readonly string[];
+  /** The public mail providers that the settings of a replacing file make effective. Without it, `publicDomains`. */
+  publicDomainsOf?: (settings: Pick<Settings, "publicDomainsAdded" | "publicDomainsRemoved">) => ReadonlySet<string>;
   /** The time of the import: the entries a merge adds are dated by it. */
   now: number;
   newId: () => string;
@@ -449,8 +469,18 @@ export function applyImport(
     undo: null,
   };
 
+  // The user's own domain is never put on the black list, as on the settings page: such an entry of the file is
+  // skipped and reported, by the public providers that are in effect once the file is in.
+  const own = ownDomains(
+    context.identities ?? context.accounts.flatMap((account) => (account.email === null ? [] : [account.email])),
+    mode === "replace" ? (context.publicDomainsOf?.(checked.settings) ?? context.publicDomains) : context.publicDomains,
+  );
   const imported: Entry[] = [];
   for (const entry of file.entries) {
+    if (entry.list === "black" && entry.kind === "domain" && own.has(entry.value)) {
+      report.skipped.push({ kind: "entry", item: entry.value, account: "", ownDomain: true });
+      continue;
+    }
     if (entry.scope === "all") {
       imported.push({ ...entry, scope: SCOPE_ALL });
       continue;

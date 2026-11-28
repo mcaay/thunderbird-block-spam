@@ -30,7 +30,7 @@ import {
   saveProblems,
 } from "./ai/presets";
 import type { AccessPointDefinition } from "./ai/presets";
-import { ownDomains } from "./core/address";
+import { buildPublicDomains, ownDomains } from "./core/address";
 import { COMMANDS, isCommandName } from "./core/commands";
 import type { CommandName } from "./core/commands";
 import { errorText } from "./core/decision";
@@ -2129,7 +2129,7 @@ const handlers: Handlers = {
         facts.push({ accountId: account.id, path: folder.path, specialUse: folder.specialUse ?? [] });
       }
     }
-    const [sentDefaults, inboxes] = await Promise.all([mail.specialFolders("sent"), mail.specialFolders("inbox")]);
+    const [sentDefaults, inboxes, identities] = await Promise.all([mail.specialFolders("sent"), mail.specialFolders("inbox"), mail.identities()]);
     // Staged on a copy, taken as the live state only once everything is checked and written.
     const staged = { settings: state.settings, entries: new Map(state.entries), accessPoints: [...state.accessPoints] };
     const previous = [...state.accessPoints];
@@ -2143,6 +2143,8 @@ const handlers: Handlers = {
         sentDefaults,
         inboxes,
         publicDomains: state.publicDomains,
+        identities: identities.map((identity) => identity.email),
+        publicDomainsOf: (settings) => buildPublicDomains(BUNDLED_PUBLIC_DOMAINS, settings.publicDomainsAdded, settings.publicDomainsRemoved),
         now: Date.now(),
         newId: () => crypto.randomUUID(),
         checkAccessPoint: checkImportedDefinition,

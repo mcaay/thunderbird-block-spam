@@ -1,7 +1,7 @@
 // Export and import: one file with the lists, the settings and the AI services
 // without their secrets.
 
-import { ADDED_SHOWN } from "../../core/exportImport";
+import { ADDED_SHOWN, scannedByFile } from "../../core/exportImport";
 import type { AddedEntry, ImportMode } from "../../core/exportImport";
 import { t, tn } from "../../tb/i18n";
 import { RequestError, send } from "../../tb/protocol";
@@ -9,7 +9,7 @@ import type { ImportReply } from "../../tb/protocol";
 import { addressed, bar, button, byId, closeButton, description, dialog, download, errorText, guard, h, inlineStatus, learnMore, named, option, paneLink, replace, tNodes, whileBusy } from "../dom";
 import type { Child } from "../dom";
 import { firstFew } from "../format";
-import type { Model } from "../model";
+import type { AccountView, Model } from "../model";
 import type { Section } from "../section";
 
 /** The largest file the import reads: far above any backup of Block Spam, far below what would strain the computer. */
@@ -27,7 +27,7 @@ function addedText(entry: AddedEntry, list: "white" | "black"): string {
  * One line about a parsed file for the question before "Replace everything": entries per list, the AI services with
  * their hosts, and whether its prompt and cutoff differ from those here. Empty when the file cannot be read so.
  */
-export function replaceSummary(file: unknown, settings: { prompt: string; cutoff: number } | null): string {
+export function replaceSummary(file: unknown, settings: { prompt: string; cutoff: number } | null, accounts: readonly AccountView[] = []): string {
   if (typeof file !== "object" || file === null) {
     return "";
   }
@@ -53,6 +53,13 @@ export function replaceSummary(file: unknown, settings: { prompt: string; cutoff
   if (settings !== null && fileSettings.cutoff !== settings.cutoff) {
     lines.push(t("importReplaceCutoff"));
   }
+  // What the file says about the scan of the sent mail: with it no scan runs, so the people the user writes to who
+  // are not on its white list count as unknown senders; without it the scan is still to be done.
+  const scanned = scannedByFile(
+    file,
+    accounts.map((account) => ({ id: account.id, name: account.name, email: account.emails[0] ?? null })),
+  ).map((reference) => accounts.find((account) => account.emails[0] === reference || `name:${account.name}` === reference)?.name ?? reference);
+  lines.push(scanned.length > 0 ? t("importReplaceScanned", scanned.join(", ")) : t("importReplaceScannedNone"));
   return lines.join(" ");
 }
 
@@ -104,7 +111,15 @@ function reportLines(report: ImportReply): (string | Child[])[] {
     lines.push(tNodes("importNoVerdictKept", pane("incoming", t("catIncoming"))));
   }
   for (const item of report.skipped) {
-    lines.push(item.refused === true ? t("importSkippedRefused", item.item) : item.account === "" ? t("importSkippedFolder", item.item) : t("importSkippedAccount", item.item, item.account));
+    lines.push(
+      item.ownDomain === true
+        ? t("importSkippedOwnDomain", item.item)
+        : item.refused === true
+          ? t("importSkippedRefused", item.item)
+          : item.account === ""
+            ? t("importSkippedFolder", item.item)
+            : t("importSkippedAccount", item.item, item.account),
+    );
   }
   return lines;
 }
@@ -232,7 +247,7 @@ export function backupSection(): Section {
       if (selected === "replace") {
         await dialog({
           title: t("importReplaceTitle"),
-          body: [replaceSummary(parsed, current?.settings ?? null), t("importReplaceText")].filter((line) => line !== ""),
+          body: [replaceSummary(parsed, current?.settings ?? null, current?.accounts ?? []), t("importReplaceText")].filter((line) => line !== ""),
           confirmLabel: t("importReplaceConfirm"),
           danger: true,
           onConfirm: apply,
