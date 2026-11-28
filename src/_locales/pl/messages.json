@@ -219,10 +219,10 @@
     "message": "nadawca jest na białej liście, wiadomość zostaje w Odebranych - Block Spam jej nie rusza."
   },
   "overviewHow3b": {
-    "message": "nadawca jest na czarnej liście, wiadomość trafia do folderu Spam i zostaje oznaczona jako przeczytana."
+    "message": "nadawca jest na czarnej liście, wiadomość trafia do Spamu i zostaje oznaczona jako przeczytana."
   },
   "overviewHow3c": {
-    "message": "nadawca nie jest na żadnej liście, wiadomość ocenia AI (tylko jeśli dodano usługę AI) - jeśli AI uzna ją za spam, nadawca trafia na czarną listę, a wiadomość do folderu Spam."
+    "message": "nadawca nie jest na żadnej liście, wiadomość ocenia AI (tylko jeśli dodano usługę AI) - jeśli AI uzna ją za spam, nadawca trafia na czarną listę, a wiadomość do Spamu."
   },
   "overviewHow4": {
     "message": "W każdej chwili $1 pokazuje, co Block Spam zrobił z każdą wiadomością, i pozwala łatwo zmienić to, co zostało zrobione."
@@ -234,7 +234,7 @@
     "message": "Chroń pocztę przychodzącą"
   },
   "protectionHint": {
-    "message": "Nowa poczta w monitorowanych folderach jest porównywana z listami, a poczta od zablokowanych nadawców trafia do folderu Spam. Poczta odebrana przed włączeniem ochrony nigdy nie jest ruszana."
+    "message": "Nowa poczta w monitorowanych folderach jest porównywana z listami, a poczta od zablokowanych nadawców trafia do Spamu. Poczta odebrana przed włączeniem ochrony nigdy nie jest ruszana."
   },
   "protectionMore": {
     "message": "Pocztę od nieznanych nadawców, czyli tych spoza obu list, ocenia usługa AI, o ile jakaś jest włączona. W przeciwnym razie obowiązuje ustawienie z kategorii $1. Wypełnianie białej listy z wysłanej poczty, skróty klawiszowe i przycisk Block Spam na pasku narzędzi działają niezależnie od tego, czy ochrona jest włączona."
@@ -324,13 +324,13 @@
     "message": "$1 sprawdzonych wiadomości"
   },
   "statusJunk_one": {
-    "message": "$1 przeniesiona do folderu Spam"
+    "message": "$1 przeniesiona do Spamu"
   },
   "statusJunk_few": {
-    "message": "$1 przeniesione do folderu Spam"
+    "message": "$1 przeniesione do Spamu"
   },
   "statusJunk_many": {
-    "message": "$1 przeniesionych do folderu Spam"
+    "message": "$1 przeniesionych do Spamu"
   },
   "statusScored_one": {
     "message": "$1 oceniona przez AI"
@@ -348,7 +348,7 @@
     "message": "Wszystkie usługi AI są wyłączone."
   },
   "statusAiOffThen_junk": {
-    "message": "Wszystkie usługi AI są wyłączone: poczta od nieznanych nadawców trafia do folderu Spam."
+    "message": "Wszystkie usługi AI są wyłączone: poczta od nieznanych nadawców trafia do Spamu."
   },
   "statusAiOffThen_screening": {
     "message": "Wszystkie usługi AI są wyłączone: poczta od nieznanych nadawców trafia do folderu do sprawdzenia."
@@ -384,7 +384,7 @@
     "message": "Bez oceny AI trafia $1."
   },
   "whereJunk": {
-    "message": "do folderu Spam"
+    "message": "do Spamu"
   },
   "whereScreening": {
     "message": "do folderu do sprawdzenia"
@@ -423,7 +423,7 @@
     "message": "Żadna usługa AI nie jest w tej chwili dostępna, więc poczta od nieznanych nadawców, czyli tych spoza obu list, nie otrzymuje oceny AI i zostaje na miejscu."
   },
   "warnAiDown_junk": {
-    "message": "Żadna usługa AI nie jest w tej chwili dostępna, więc poczta od nieznanych nadawców, czyli tych spoza obu list, nie otrzymuje oceny AI i trafia do folderu Spam."
+    "message": "Żadna usługa AI nie jest w tej chwili dostępna, więc poczta od nieznanych nadawców, czyli tych spoza obu list, nie otrzymuje oceny AI i trafia do Spamu."
   },
   "warnAiDown_screening": {
     "message": "Żadna usługa AI nie jest w tej chwili dostępna, więc poczta od nieznanych nadawców, czyli tych spoza obu list, nie otrzymuje oceny AI i trafia do folderu do sprawdzenia."
@@ -807,7 +807,7 @@
     "message": "Problemy: $1"
   },
   "listsHint": {
-    "message": "Poczta od nadawców z białej listy nigdy nie jest traktowana jak spam ani wysyłana do usługi AI. Poczta od nadawców z czarnej listy trafia do folderu Spam. Wpis z adresem ma pierwszeństwo przed wpisem z domeną."
+    "message": "Poczta od nadawców z białej listy nigdy nie jest traktowana jak spam ani wysyłana do usługi AI. Poczta od nadawców z czarnej listy trafia do Spamu. Wpis z adresem ma pierwszeństwo przed wpisem z domeną."
   },
   "listsMore": {
     "message": "Nadawca jest dopasowywany najpierw po adresie, a potem po domenie. Zablokowany adres pozostaje zablokowany w zaufanej domenie, a zaufana osoba przechodzi mimo zablokowanej domeny. Biała lista powstaje na podstawie wysłanej poczty i zawiera także nadawców, którym ręcznie zaufano. Czarna lista zawiera nadawców zablokowanych ręcznie oraz tych, których usługa AI oceniła jako spam."
@@ -1113,7 +1113,7 @@
     "message": "Błąd"
   },
   "action_junk": {
-    "message": "przeniesiono do folderu Spam"
+    "message": "przeniesiono do Spamu"
   },
   "action_screening": {
     "message": "przeniesiono do folderu do sprawdzenia"
@@ -1122,7 +1122,7 @@
     "message": "przeniesiono do Odebranych"
   },
   "actionObserved_junk": {
-    "message": "trafiłaby do folderu Spam"
+    "message": "trafiłaby do Spamu"
   },
   "actionObserved_screening": {
     "message": "trafiłaby do folderu do sprawdzenia"
@@ -1230,7 +1230,7 @@
     "message": "Do Odebranych"
   },
   "logLabel_move_junk": {
-    "message": "Do folderu Spam"
+    "message": "Do Spamu"
   },
   "logLabel_trusted_now": {
     "message": "Nadawca już zaufany"
@@ -1245,7 +1245,7 @@
     "message": "Umieszcza $1 na białej liście i przenosi wiadomość z powrotem do Odebranych."
   },
   "logTitle_block": {
-    "message": "Umieszcza $1 na czarnej liście i przenosi wiadomość do folderu Spam."
+    "message": "Umieszcza $1 na czarnej liście i przenosi wiadomość do Spamu."
   },
   "logTitle_unblock": {
     "message": "Usuwa $1 z czarnej listy: wpis $2 jest już na białej liście."
@@ -1257,7 +1257,7 @@
     "message": "Wpis $1 jest już na białej liście, więc tylko wiadomość wraca do Odebranych."
   },
   "logTitle_move_junk": {
-    "message": "Wpis $1 jest już na czarnej liście, więc tylko wiadomość jest przenoszona do folderu Spam."
+    "message": "Wpis $1 jest już na czarnej liście, więc tylko wiadomość jest przenoszona do Spamu."
   },
   "logResult_trusted": {
     "message": "Wpis $1 jest teraz na białej liście."
@@ -1284,7 +1284,7 @@
     "message": "Wiadomość wróciła do Odebranych."
   },
   "logMovedJunk": {
-    "message": "Wiadomość została przeniesiona do folderu Spam."
+    "message": "Wiadomość została przeniesiona do Spamu."
   },
   "logMoveNotFound": {
     "message": "Nie znaleziono wiadomości, więc niczego nie przeniesiono."
@@ -1308,7 +1308,7 @@
     "message": "Cofnięto: wpisu $1 znowu nie ma na żadnej liście."
   },
   "logBack_junk": {
-    "message": "Wiadomość wróciła do folderu Spam."
+    "message": "Wiadomość wróciła do Spamu."
   },
   "logBack_inbox": {
     "message": "Wiadomość wróciła do Odebranych."
@@ -1368,10 +1368,10 @@
     "message": "To sprawdzanie jest zabezpieczeniem. Sygnały programu Thunderbird o nowej i wysłanej poczcie bywają zawodne i nie obejmują innych urządzeń: poczta przeczytana już na telefonie nie jest zgłaszana jako nowa, a poczta wysłana z telefonu jest widoczna tylko w folderze wysłanych. Dzięki sprawdzaniu żadna nowa poczta nie zostaje pominięta, a każdy, do kogo piszesz, trafia na białą listę. Odczytywane jest tylko to, co Thunderbird już pobrał. Po wyłączeniu to wszystko czeka do następnego uruchomienia programu Thunderbird."
   },
   "junkReadLabel": {
-    "message": "Oznaczaj pocztę przeniesioną do folderu Spam jako przeczytaną"
+    "message": "Oznaczaj pocztę przeniesioną do Spamu jako przeczytaną"
   },
   "junkReadHint": {
-    "message": "Wtedy folder Spam nie pokazuje jej jako nieprzeczytanej. Gdy cofniesz decyzję, przyciskiem Cofnij albo w logu, wiadomość znów jest nieprzeczytana."
+    "message": "Wtedy nie jest widoczna w Spamie jako nieprzeczytana. Gdy cofniesz decyzję, przyciskiem Cofnij albo w logu, wiadomość znów jest nieprzeczytana."
   },
   "statusNoPeriodic": {
     "message": "Sprawdzanie co 5 minut jest wyłączone."
@@ -1413,7 +1413,7 @@
     "message": "Pozostaw wiadomość na miejscu"
   },
   "noVerdictJunk": {
-    "message": "Przenieś ją do folderu Spam"
+    "message": "Przenieś ją do Spamu"
   },
   "noVerdictScreening": {
     "message": "Przenieś ją do folderu do sprawdzenia"
@@ -1428,7 +1428,7 @@
     "message": "Nie zmieniaj"
   },
   "noVerdictNow_junk": {
-    "message": "Żadna usługa AI nie jest teraz dostępna, więc każda wiadomość od nieznanego nadawcy trafia do folderu Spam."
+    "message": "Żadna usługa AI nie jest teraz dostępna, więc każda wiadomość od nieznanego nadawcy trafia do Spamu."
   },
   "noVerdictNow_screening": {
     "message": "Żadna usługa AI nie jest teraz dostępna, więc każda wiadomość od nieznanego nadawcy trafia do folderu do sprawdzenia swojego konta."
@@ -1437,7 +1437,7 @@
     "message": "Żadna usługa AI nie jest teraz dostępna, więc każda wiadomość od nieznanego nadawcy zostaje na miejscu."
   },
   "noVerdictNowOff_junk": {
-    "message": "Żadna usługa AI nie jest teraz dostępna, więc po włączeniu ochrony każda wiadomość od nieznanego nadawcy trafi do folderu Spam."
+    "message": "Żadna usługa AI nie jest teraz dostępna, więc po włączeniu ochrony każda wiadomość od nieznanego nadawcy trafi do Spamu."
   },
   "noVerdictNowOff_screening": {
     "message": "Żadna usługa AI nie jest teraz dostępna, więc po włączeniu ochrony każda wiadomość od nieznanego nadawcy trafi do folderu do sprawdzenia swojego konta."
@@ -2025,7 +2025,7 @@
     "message": "Nie udzielono zgody na użycie planu ChatGPT, więc usługi nie można używać. Rozpocznij logowanie ponownie i zezwól na użycie planu."
   },
   "shortcutsHint": {
-    "message": "Skróty działają na zaznaczonych wiadomościach albo na wiadomości wyświetlanej w karcie lub oknie. Blokowanie przenosi wiadomości do folderu Spam. Ufanie przenosi je z powrotem do Odebranych z folderu Spam lub z folderu do sprawdzenia."
+    "message": "Skróty działają na zaznaczonych wiadomościach albo na wiadomości wyświetlanej w karcie lub oknie. Blokowanie przenosi wiadomości do Spamu. Ufanie przenosi je z powrotem do Odebranych ze Spamu lub z folderu do sprawdzenia."
   },
   "shortcutsTitle": {
     "message": "Skróty klawiszowe"
@@ -2319,7 +2319,7 @@
     "message": "Usuwa $1 z czarnej listy."
   },
   "tipMoveJunk": {
-    "message": "Przenosi wiadomość do folderu Spam."
+    "message": "Przenosi wiadomość do Spamu."
   },
   "tipMoveInbox": {
     "message": "Przenosi wiadomość z powrotem do Odebranych."
@@ -2448,7 +2448,7 @@
     "message": "Przekazane wiadomości bez znanego pierwotnego nadawcy: $1. Nie dodano dla nich wpisu."
   },
   "notifyMovedToJunk": {
-    "message": "Przeniesiono do folderu Spam: $1"
+    "message": "Przeniesiono do Spamu: $1"
   },
   "notifyMovedToInbox": {
     "message": "Przeniesiono do Odebranych: $1"
