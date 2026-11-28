@@ -2139,12 +2139,13 @@ describe("hosts that an editor or a sign-in obtained", () => {
 
   it("go back with any Save or removal when nothing needs them, a pattern for all sites stays", async () => {
     const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [ollama] });
-    for (const origin of ["http://localhost/*", "https://collector.example/*", "https://*/*"]) {
+    for (const origin of ["http://localhost/*", "https://collector.example/*", "https://*/*", "moz-extension://block-spam/*"]) {
       fake.granted.add(origin);
     }
     const background = await loadBackground(fake, fakeFetch(() => jsonResponse({})).fetch);
     await background.send("saveAccessPoint", { id: "ollama", definition: { type: "openai-chat", name: "Local", enabled: true, endpoint: ollama.endpoint, model: "qwen3:8b" }, apiKey: null, approved: true });
-    expect(fake.granted).toEqual(new Set(["http://localhost/*", "https://*/*"]));
+    // Only the host permission of one service is ever given back this way.
+    expect(fake.granted).toEqual(new Set(["http://localhost/*", "https://*/*", "moz-extension://block-spam/*"]));
   });
 
   it("include the permission to send mail when a first ChatGPT sign-in is cancelled", async () => {

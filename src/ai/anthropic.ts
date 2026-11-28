@@ -73,7 +73,8 @@ export async function scoreAnthropic(
   if (body?.stop_reason === "refusal") {
     throw new AccessPointError("transient", DIAGNOSTICS.refused);
   }
-  if (body?.stop_reason === "max_tokens") {
+  // An answer that stopped before its end never counts, also when what came is a number.
+  if (body?.stop_reason === "max_tokens" || body?.stop_reason === "pause_turn" || body?.stop_reason === "model_context_window_exceeded") {
     throw new AccessPointError("transient", DIAGNOSTICS.cutOff);
   }
   const blocks = Array.isArray(body?.content) ? body.content : [];

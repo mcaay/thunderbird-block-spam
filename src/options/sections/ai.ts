@@ -803,6 +803,8 @@ export function aiSection(shell: Shell): Section {
     const granted = new Map<string, boolean>();
     /** The host the user agreed to in this editor, through "Load models". */
     let consented: string | null = null;
+    /** The exact destination named in that consent dialog (its port and path included). */
+    let consentedTo: string | null = null;
     /** The destinations agreed to on this computer, read when the editor opens. Until then none counts. */
     let approvedHere: ReadonlySet<string> = new Set();
     void browser.storage.local
@@ -904,7 +906,7 @@ export function aiSection(shell: Shell): Section {
     function alreadyAllowed(pattern: string, definition: AccessPointDefinition): boolean {
       const stored = existing === null ? null : patternOf(existing.endpoint);
       const destination = destinationOf(definition);
-      const agreed = destination === null || approvedHere.has(destination) || pattern === consented;
+      const agreed = destination === null || approvedHere.has(destination) || destination === consentedTo;
       return granted.get(pattern) === true && (pattern === consented || pattern === stored) && agreed;
     }
 
@@ -947,6 +949,7 @@ export function aiSection(shell: Shell): Section {
           }
           granted.set(pattern, true);
           consented = pattern;
+          consentedTo = destinationOf(definition);
           await run();
           return true;
         },
@@ -1167,6 +1170,7 @@ export function aiSection(shell: Shell): Section {
       // Undo of the closed editor opens it again: it then asks again before anything is sent there.
       granted.delete(origin);
       consented = null;
+      consentedTo = null;
       void send("giveBackHosts", { origins: [origin] }).catch(() => undefined);
     };
     editor = { id: existing?.id ?? null, serial, element, name: existing?.name ?? presetName, focus: () => name.focus(), dirty, release };

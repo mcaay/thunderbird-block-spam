@@ -1165,8 +1165,15 @@ async function releaseHosts(origins: Iterable<string>, points: readonly AccessPo
  */
 async function releaseUnneededHosts(points: readonly AccessPoint[]): Promise<void> {
   const granted = await browser.permissions.getAll().catch(() => null);
-  const origins = (granted?.origins ?? []).filter((origin) => !/^[a-z]+:\/\/\*/.test(origin));
-  await releaseHosts(origins, points);
+  await releaseHosts((granted?.origins ?? []).filter(isServiceHost), points);
+}
+
+/**
+ * True for the host permission of one AI service, as the add-on asks for it: https on one host, or a loopback address.
+ * Nothing else that Thunderbird may list among the granted origins is ever given back by these.
+ */
+function isServiceHost(origin: string): boolean {
+  return /^https:\/\/[^*/]+\/\*$/.test(origin) || origin === "http://localhost/*" || origin === LOOPBACK_ORIGIN;
 }
 
 /**
@@ -1691,8 +1698,7 @@ const handlers: Handlers = {
   async giveBackHosts(args) {
     const { state } = need();
     // An editor closed without saving: the host it obtained for "Load models" goes back unless something needs it.
-    const origins = asArray(args.origins, "origins", asString).filter((origin) => !/^[a-z]+:\/\/\*/.test(origin));
-    await releaseHosts(origins, state.accessPoints);
+    await releaseHosts(asArray(args.origins, "origins", asString).filter(isServiceHost), state.accessPoints);
     return null;
   },
 
@@ -1764,7 +1770,7 @@ const handlers: Handlers = {
     const auth = point?.auth ?? null;
     const { url, pending } = await beginSignIn({
       // Each service has its own host id, made at its first sign-in. One registered before kept the profile's.
-      hostId: auth === null ? newHostId() : (auth.hostId ?? state.hostId),
+      hostId: auth === null ? newHostId() : auth.hostId !== undefined && auth.hostId !== "" ? auth.hostId : state.hostId,
       returning: auth === null ? null : { clientId: auth.clientId, subject: auth.subject, email: auth.email, idToken: auth.idToken },
       accessPointId,
       now: Date.now(),

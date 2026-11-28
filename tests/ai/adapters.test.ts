@@ -470,8 +470,10 @@ describe("Anthropic adapter", () => {
   it("checks the stop reason before reading the content", async () => {
     const refused = deps(message([{ type: "text", text: "0.9" }], "refusal"));
     expect((await failure(scoreAnthropic(point, PROMPT, PAYLOAD, refused.deps))).message).toContain("refused");
-    const cut = deps(message([{ type: "text", text: "0.9" }], "max_tokens"));
-    expect((await failure(scoreAnthropic(point, PROMPT, PAYLOAD, cut.deps))).message).toContain("cut off");
+    for (const reason of ["max_tokens", "pause_turn", "model_context_window_exceeded"]) {
+      const cut = deps(message([{ type: "text", text: "0.9" }], reason));
+      expect((await failure(scoreAnthropic(point, PROMPT, PAYLOAD, cut.deps))).message, reason).toContain("cut off");
+    }
   });
 
   it("fails on output that is not just a number", async () => {
