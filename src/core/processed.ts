@@ -16,10 +16,15 @@ export function dayKey(timestamp: number): string {
   return new Date(timestamp).toISOString().slice(0, 10);
 }
 
-async function hashed(accountId: string, text: string): Promise<string> {
+async function hashed(accountId: string, marker: "#" | "=", text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   const hex = Array.from(new Uint8Array(digest).slice(0, 12), (byte) => byte.toString(16).padStart(2, "0")).join("");
-  return `${accountId} #${hex}`;
+  return `${accountId} ${marker}${hex}`;
+}
+
+/** An id of the identity that versions before the size was part of it recorded: "<account> #<hex>". */
+function isLegacy(id: string): boolean {
+  return id.includes(" #");
 }
 
 /**
@@ -29,13 +34,14 @@ async function hashed(accountId: string, text: string): Promise<string> {
  * differs in its content, and with it in its size, so it cannot hide behind one that was
  * already handled. A message without a Message-ID is identified by its date, author,
  * subject and size. The same value identifies the exact copy in the log and in Undo.
+ * "=" sets it apart from the identity of earlier versions, which has "#".
  */
 export async function processedId(message: MessageInfo): Promise<string> {
   const text =
     message.headerMessageId !== ""
       ? `id\n${message.headerMessageId}\n${message.author}\n${message.date}\n${message.size}`
       : `${message.date}\n${message.author}\n${message.subject}\n${message.size}`;
-  return hashed(message.accountId, `v2\n${text}`);
+  return hashed(message.accountId, "=", text);
 }
 
 /**
@@ -47,7 +53,7 @@ export async function legacyProcessedId(message: MessageInfo): Promise<string> {
     message.headerMessageId !== ""
       ? `id\n${message.headerMessageId}\n${message.author}\n${message.date}`
       : `${message.date}\n${message.author}\n${message.subject}`;
-  return hashed(message.accountId, text);
+  return hashed(message.accountId, "#", text);
 }
 
 /** The storage key suffix of a part: the day for the first part, "day:n" for the others. */
@@ -68,6 +74,8 @@ interface Day {
 
 export class ProcessedSet {
   private readonly byDay = new Map<string, Day>();
+  /** How many ids of the earlier identity are held: while there are none, nothing needs to look for them. */
+  private legacy = 0;
 
   /** Takes the stored parts, keyed by their storage key suffix (see partKey). */
   constructor(parts: Record<string, readonly string[]> = {}) {
@@ -76,6 +84,9 @@ export class ProcessedSet {
       const entry = this.day(day);
       entry.parts.push({ index, ids: [...ids] });
       for (const id of ids) {
+        if (!entry.ids.has(id) && isLegacy(id)) {
+          this.legacy += 1;
+        }
         entry.ids.add(id);
       }
     }
@@ -115,6 +126,9 @@ export class ProcessedSet {
       return null;
     }
     entry.ids.add(id);
+    if (isLegacy(id)) {
+      this.legacy += 1;
+    }
     let part = entry.parts.at(-1);
     if (part === undefined || part.ids.length >= PROCESSED_PART_SIZE) {
       part = { index: part === undefined ? 0 : part.index + 1, ids: [] };
@@ -130,11 +144,17 @@ export class ProcessedSet {
     const removed: string[] = [];
     for (const [day, entry] of this.byDay) {
       if (day < oldest) {
+        this.legacy -= [...entry.ids].filter(isLegacy).length;
         this.byDay.delete(day);
         removed.push(...entry.parts.map((part) => partKey(day, part.index)));
       }
     }
     return removed;
+  }
+
+  /** Whether ids of the identity of earlier versions are still held, see legacyProcessedId. */
+  holdsLegacy(): boolean {
+    return this.legacy > 0;
   }
 
   days(): string[] {

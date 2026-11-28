@@ -419,7 +419,10 @@ export class Engine {
   private async seen(kind: ProcessedKind, message: MessageInfo): Promise<{ id: string; done: boolean }> {
     const { state } = this.deps;
     const id = await processedId(message);
-    return { id, done: state.isProcessed(kind, id) || state.isProcessed(kind, await legacyProcessedId(message)) };
+    if (state.isProcessed(kind, id)) {
+      return { id, done: true };
+    }
+    return { id, done: state.holdsLegacyProcessed(kind) && state.isProcessed(kind, await legacyProcessedId(message)) };
   }
 
   /**

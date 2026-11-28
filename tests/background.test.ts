@@ -302,7 +302,7 @@ describe("block and trust without shortcuts", () => {
           accountId: "account1",
           messageId: "msg-1@test",
           // The identity of the exact copy, by which the popup finds its decision in the log.
-          copy: expect.stringMatching(/^account1 #[0-9a-f]{24}$/),
+          copy: expect.stringMatching(/^account1 =[0-9a-f]{24}$/),
           unchanged: [],
           // What each button would do, for its tooltip: also which deciding entry of the other list it would leave in place.
           effects: {

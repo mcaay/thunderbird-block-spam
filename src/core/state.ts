@@ -296,6 +296,11 @@ export class AppState {
     return this.processed[kind].has(id);
   }
 
+  /** Whether records of the identity used before the size was part of it are still held, see legacyProcessedId. */
+  holdsLegacyProcessed(kind: ProcessedKind): boolean {
+    return this.processed[kind].holdsLegacy();
+  }
+
   /** Records a processed message in memory and adds the part that changed to the writes. */
   private recordProcessed(writes: Record<string, unknown>, kind: ProcessedKind, id: string, now: number): void {
     const part = this.processed[kind].add(id, now);

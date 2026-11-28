@@ -151,7 +151,7 @@ describe("processed set", () => {
   it("identifies a message by account, Message-ID, author, date and size", async () => {
     const base = { accountId: "account1", headerMessageId: "abc@host", author: "A <a@one.example>", date: 1000, size: 2048 };
     const first = await processedId(message(base));
-    expect(first).toMatch(/^account1 #[0-9a-f]{24}$/);
+    expect(first).toMatch(/^account1 =[0-9a-f]{24}$/);
     // A copy of the same message has the same identity, wherever it is and whatever its read state.
     expect(await processedId(message({ ...base, folder: { accountId: "account1", path: "/Junk" }, read: true }))).toBe(first);
     // Another message that reuses the Message-ID does not, also when it copies the author and the date as well.
@@ -170,10 +170,19 @@ describe("processed set", () => {
     expect(await legacyProcessedId(message({ ...base, size: 1 }))).toBe(legacy);
   });
 
+  it("knows whether it still holds ids of the earlier identity, so that it looks for them only then", () => {
+    const set = new ProcessedSet({ "2026-10-21": ["account1 #0123456789abcdef01234567"], "2026-11-21": ["account1 =0123456789abcdef01234567"] });
+    expect(set.holdsLegacy()).toBe(true);
+    set.prune(NOW);
+    expect(set.holdsLegacy()).toBe(false);
+    set.add("account1 #00000000000000000000aaaa", NOW);
+    expect(set.holdsLegacy()).toBe(true);
+  });
+
   it("falls back to a hash of date, author and subject", async () => {
     const base = { accountId: "account1", headerMessageId: "", date: 1000, author: "a@b.example", subject: "Hi" };
     const first = await processedId(message(base));
-    expect(first).toMatch(/^account1 #[0-9a-f]{24}$/);
+    expect(first).toMatch(/^account1 =[0-9a-f]{24}$/);
     expect(await processedId(message(base))).toBe(first);
     expect(await processedId(message({ ...base, subject: "Other" }))).not.toBe(first);
     expect(await processedId(message({ ...base, size: 1 }))).not.toBe(first);
