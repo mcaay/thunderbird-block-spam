@@ -97,7 +97,9 @@ export function learnRecipients(ctx: LearnContext, rawAddresses: readonly string
 
 /**
  * Adds the user's own addresses as smart targets (source identity, scope all)
- * whenever no entry with that key exists yet in either list.
+ * whenever no entry with that key exists yet in either list. The domain of an own address at a domain of its own is
+ * never on the black list: a black entry for it, of any scope (one written before this rule, or imported), is
+ * removed and the identity entry takes its place, so that the user's colleagues and own devices are not cut off.
  */
 export function syncIdentities(
   entries: EntryMap,
@@ -112,6 +114,16 @@ export function syncIdentities(
       continue;
     }
     const target = smartTarget(own, publicDomains);
+    if (target.kind === "domain") {
+      for (const [key, entry] of entries) {
+        if (entry.list === "black" && entry.kind === "domain" && entry.value === target.value) {
+          entries.delete(key);
+          if (key !== entryKey(target.kind, target.value, SCOPE_ALL)) {
+            added += 1;
+          }
+        }
+      }
+    }
     if (entries.has(entryKey(target.kind, target.value, SCOPE_ALL))) {
       continue;
     }

@@ -237,7 +237,8 @@ export function checkSender(values: readonly string[] | undefined, sender: Sende
   const dmarc = dmarcFor(results, sender, fromHeader);
   const differ = new Set(dmarcResults.map((item) => item.result)).size > 1;
   let verified: boolean;
-  if (differ || dmarc.some((item) => item.result !== "pass")) {
+  // DMARC results only about another From domain: the server read another From than Thunderbird did.
+  if (differ || dmarc.some((item) => item.result !== "pass") || (dmarcResults.length > 0 && dmarc.length === 0)) {
     verified = false;
   } else if (dmarc.length > 0) {
     verified = true;

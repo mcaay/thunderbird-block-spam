@@ -43,6 +43,11 @@ describe("the Authentication-Results headers of the account's server", () => {
     expect(checkSender(["mx.mycompany.example; dkim=pass header.d=supplier.example; dmarc=fail header.from=supplier.example"], supplier, true, OWN)).toMatchObject({ kind: "unverified" });
   });
 
+  it("leaves the sender unverified when the DMARC results are only about another From domain", () => {
+    const header = "mx.mycompany.example; dkim=pass header.d=supplier.example; dmarc=pass header.from=other.example";
+    expect(checkSender([header], supplier, true, OWN)).toMatchObject({ kind: "unverified" });
+  });
+
   it("leaves the sender unverified when two DMARC results differ", () => {
     const headers = ["mx.mycompany.example; dmarc=pass header.from=supplier.example", "mx.mycompany.example; dmarc=fail header.from=supplier.example"];
     expect(checkSender(headers, supplier, true, OWN)).toMatchObject({ kind: "unverified" });

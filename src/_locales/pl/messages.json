@@ -1215,7 +1215,7 @@
     "message": "Ocena AI przekracza próg, ale sprawdzenie nadawcy w wiadomości nie pochodzi od serwera tego konta, więc nadawca nie trafia na czarną listę"
   },
   "reason_ai_passed_before": {
-    "message": "Wcześniejsza poczta od tego nadawcy przeszła, więc przeniesiono tylko tę wiadomość"
+    "message": "Wcześniejsza poczta od tego nadawcy została przepuszczona, więc przeniesiono tylko tę wiadomość"
   },
   "reason_ai_relay": {
     "message": "Nadawca to usługa, która przekazuje wiadomości innych osób, więc przeniesiono tylko tę wiadomość"
@@ -1227,7 +1227,7 @@
     "message": "Ocenianie wstrzymane: do oceny trafia najwyżej 300 wiadomości na godzinę"
   },
   "reason_sender_failed": {
-    "message": "Serwer odbiorczy nie potwierdził nadawcy, więc biała lista się nie liczy, a wiadomość nie trafiła do usługi AI"
+    "message": "Nadawca nie przeszedł weryfikacji na serwerze odbiorczym, więc biała lista się nie liczy, a wiadomość nie trafiła do usługi AI"
   },
   "reason_encrypted": {
     "message": "Zaszyfrowana poczta nigdy nie trafia do usługi AI"
