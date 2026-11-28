@@ -1310,6 +1310,33 @@
   "logUnverifiedObserved": {
     "message": "Serwer odbiorczy nie potwierdził nadawcy ($1), więc nic nie trafiłoby na czarną listę"
   },
+  "reason_unreadable": {
+    "message": "Thunderbird nie mógł odczytać wiadomości, więc została na miejscu i nie trafiła do usługi AI"
+  },
+  "reason_several_authors": {
+    "message": "Pole „Od” wymienia kilku nadawców, a jeden z nich jest na którejś z list, więc wiadomość została na miejscu i nie trafiła do usługi AI"
+  },
+  "reason_forward_unresolved": {
+    "message": "Nie udało się ustalić pierwotnego nadawcy przekazanej wiadomości, więc została na miejscu i nie trafiła do usługi AI"
+  },
+  "forwardUnresolvedLabel": {
+    "message": "Gdy nie da się ustalić pierwotnego nadawcy:"
+  },
+  "forwardUnresolved_score": {
+    "message": "Oceniaj jak pocztę od nieznanego nadawcy"
+  },
+  "forwardUnresolved_never": {
+    "message": "Nigdy nie wysyłaj do usługi AI"
+  },
+  "notifyFailedSender": {
+    "message": "Serwer odbiorczy twierdzi, że ta wiadomość nie pochodzi od $1: trafiła do Spamu, a $1 zostaje na białej liście."
+  },
+  "logTitle_move_junk_failed": {
+    "message": "Serwer odbiorczy twierdzi, że ta wiadomość nie pochodzi od $1: tylko ona trafi do Spamu, a $1 zostaje na białej liście."
+  },
+  "logResult_message_only": {
+    "message": "Adres $1 nie trafił na czarną listę."
+  },
   "reason_ai_unread": {
     "message": "Ocena AI przekracza próg, ale nie udało się odczytać nagłówków wiadomości, więc nadawca nie trafia na czarną listę"
   },
@@ -2328,7 +2355,7 @@
     "message": "Jak to rozpoznać: jeśli przekazana wiadomość pokazuje jako nadawcę pierwotnego autora, niczego nie musisz konfigurować. Jeśli pokazuje skrzynkę, która ją przekazała, dodaj tę skrzynkę tutaj, wystarczy raz."
   },
   "forwardingMore": {
-    "message": "Zaufanie do skrzynki przekazującej nigdy nie przechodzi dalej: wiadomość, której pierwotnego nadawcy nie udało się ustalić, jest traktowana jak poczta od nieznanego nadawcy, czyli spoza obu list."
+    "message": "Zaufanie do skrzynki przekazującej nigdy nie przechodzi dalej: wiadomość, której pierwotnego nadawcy nie udało się ustalić, jest traktowana jak poczta od nieznanego nadawcy, czyli spoza obu list, chyba że wybierzesz niżej, by nigdy nie trafiała do usługi AI."
   },
   "forwardingMailboxLabel": {
     "message": "Adres skrzynki:"
@@ -2340,7 +2367,7 @@
     "message": "Gdy pierwotnego nadawcy nie ma w nagłówkach wiadomości, jest on odczytywany z pierwszego wiersza treści, który zaczyna się od jednej z tych etykiet. Etykiety oddziel przecinkami."
   },
   "forwardLabelsMore": {
-    "message": "Dopiero potem sprawdzana jest załączona wiadomość. Dodaj etykietę, którą skrzynka przekazująca umieszcza przed pierwotnym nadawcą."
+    "message": "Dopiero potem, i tylko w wiadomości przekazanej jako załącznik, sprawdzana jest załączona wiadomość. Dodaj etykietę, którą skrzynka przekazująca umieszcza przed pierwotnym nadawcą."
   },
   "forwardLabelsUnused": {
     "message": "Etykiety nie są jeszcze używane: na liście nie ma żadnej skrzynki przekazującej."

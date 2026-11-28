@@ -224,6 +224,7 @@ describe("the action of a log row", () => {
     Passed: { outcome: "passed", action: "none", reason: "ai-below" },
     Trusted: { outcome: "trusted", action: "none", reason: "white-domain" },
     "Released, moved to the Inbox": { outcome: "released", action: "inbox", reason: "whitelisted" },
+    "Sender failed verification, left where it is": { outcome: "no-verdict", action: "none", reason: "sender-failed" },
   };
 
   for (const kind of Object.keys(SENDERS) as SenderKind[]) {
@@ -265,14 +266,15 @@ describe("the action of a log row", () => {
           const said = logLabel(offer, expectsMove(entry, action));
           const outcome = await h.engine.runLogAction(entry, action);
           const changed = diff(before, snapshot(h));
-          // Exactly the entry the label names changes, or nothing.
-          expect(changed.keys, `${rowName} / ${state}`).toEqual(offer.change === "none" ? [] : [entryKey(offer.target.kind, offer.target.value, offer.scope)]);
-          if (offer.change !== "none") {
+          // Exactly the entry the label names changes, or nothing; an action that only moves the message changes nothing.
+          const listsChange = offer.change !== "none" && offer.change !== "message";
+          expect(changed.keys, `${rowName} / ${state}`).toEqual(listsChange ? [entryKey(offer.target.kind, offer.target.value, offer.scope)] : []);
+          if (listsChange) {
             expect(said.label.endsWith(offer.target.kind), `${rowName} / ${state}`).toBe(true);
             expect(said.titleArgs[0]).toBe(offer.target.value);
           }
-          // The action takes effect.
-          expect(logOffer(scoped, entry, action)?.change).toBe("none");
+          // The action takes effect; one that only moves the message stays one.
+          expect(logOffer(scoped, entry, action)?.change).toBe(offer.change === "message" ? "message" : "none");
           const result = logResult(outcome);
           expect(message(`logResult_${result.code.replace(/-/g, "_")}`, result.args)).toContain(offer.target.value);
           await h.engine.undoLogAction(outcome.undo);

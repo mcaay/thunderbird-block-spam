@@ -1310,6 +1310,33 @@
   "logUnverifiedObserved": {
     "message": "The receiving server could not verify the sender ($1), so nothing would be put on the black list"
   },
+  "reason_unreadable": {
+    "message": "Thunderbird could not read the message, so it was left where it is and not sent to an AI service"
+  },
+  "reason_several_authors": {
+    "message": "The “From” field names several senders, one of them on a list, so the message was left where it is and not sent to an AI service"
+  },
+  "reason_forward_unresolved": {
+    "message": "The original sender of a forwarded message could not be found, so it was left where it is and not sent to an AI service"
+  },
+  "forwardUnresolvedLabel": {
+    "message": "When the original sender cannot be found:"
+  },
+  "forwardUnresolved_score": {
+    "message": "Score it like mail from an unknown sender"
+  },
+  "forwardUnresolved_never": {
+    "message": "Never send it to an AI service"
+  },
+  "notifyFailedSender": {
+    "message": "The receiving server says this message was not sent by $1: it was moved to Spam, and $1 stays on the white list."
+  },
+  "logTitle_move_junk_failed": {
+    "message": "The receiving server says this message was not sent by $1: only the message is moved to the Spam folder, and $1 stays on the white list."
+  },
+  "logResult_message_only": {
+    "message": "$1 was not put on the black list."
+  },
   "reason_ai_unread": {
     "message": "The AI score is above the cutoff, but the headers of the message could not be read, so the sender is not put on the black list"
   },
@@ -2328,7 +2355,7 @@
     "message": "How to tell: if a forwarded message shows the original author as its sender, nothing needs to be configured. If it shows the mailbox that forwarded it, add that mailbox here once."
   },
   "forwardingMore": {
-    "message": "The trust of a forwarding mailbox is never passed on: a message whose original sender cannot be found counts as mail from an unknown sender, one on neither list."
+    "message": "The trust of a forwarding mailbox is never passed on: a message whose original sender cannot be found counts as mail from an unknown sender, one on neither list, unless you choose below never to send it to an AI service."
   },
   "forwardingMailboxLabel": {
     "message": "Mailbox address:"
@@ -2340,7 +2367,7 @@
     "message": "When the original sender is not in the message headers, it is read from the first line of the text that starts with one of these labels. Separate the labels with commas."
   },
   "forwardLabelsMore": {
-    "message": "Only after that is an attached message looked at. Add the label your forwarding mailbox writes before the original sender."
+    "message": "Only after that is an attached message looked at, and only in a forward sent as an attachment. Add the label your forwarding mailbox writes before the original sender."
   },
   "forwardLabelsUnused": {
     "message": "The labels are not used yet: no forwarding mailbox is listed."

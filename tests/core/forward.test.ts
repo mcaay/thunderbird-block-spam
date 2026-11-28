@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_FORWARD_LABELS, extractForwardedFrom, FORWARD_LINE_LIMIT, resolveEffectiveSender } from "../../src/core/forward";
+import { bareSubject, DEFAULT_FORWARD_LABELS, extractForwardedFrom, FORWARD_LINE_LIMIT, isForwardWrapper, resolveEffectiveSender } from "../../src/core/forward";
 import type { ForwardSources } from "../../src/core/forward";
 import { fakeParseAddresses } from "../helpers/fakes";
 
@@ -10,13 +10,17 @@ interface Parts {
   attached?: string | null;
   body?: string;
   failHeaders?: boolean;
+  failBody?: boolean;
+  failAttachment?: boolean;
+  /** The mailboxes Thunderbird's parser gives for a value, in place of the fake parser. */
+  parse?: (raw: string) => string[];
 }
 
 function sources(parts: Parts = {}): ForwardSources & { calls: string[] } {
   const calls: string[] = [];
   return {
     calls,
-    parseAddress: async (raw) => fakeParseAddresses(raw)[0] ?? null,
+    parseAddresses: async (raw: string) => (parts.parse ?? fakeParseAddresses)(raw),
     headers: async () => {
       calls.push("headers");
       if (parts.failHeaders) {
@@ -26,10 +30,16 @@ function sources(parts: Parts = {}): ForwardSources & { calls: string[] } {
     },
     attachedMessageFrom: async () => {
       calls.push("attachment");
+      if (parts.failAttachment) {
+        throw new Error("offline");
+      }
       return parts.attached ?? null;
     },
     bodyText: async () => {
       calls.push("body");
+      if (parts.failBody) {
+        throw new Error("offline");
+      }
       return parts.body ?? "";
     },
   };
@@ -116,17 +126,45 @@ describe("effective sender", () => {
     expect(result).toEqual({ sender: null, forwarder: "office@partner.example", source: "none" });
   });
 
-  it("continues with the next source when one cannot be read", async () => {
-    const { result } = await resolve("office@partner.example", {
-      failHeaders: true,
-      attached: "cold@outreach.example",
-    });
-    expect(result.source).toBe("attachment");
+  it("is not known now when a source cannot be read, which is not a source that is absent", async () => {
+    for (const failure of [{ failHeaders: true }, { failBody: true }, { failAttachment: true }]) {
+      const { result } = await resolve("office@partner.example", { ...failure, attached: "cold@outreach.example" });
+      expect(result).toEqual({ sender: null, forwarder: "office@partner.example", source: "unreadable" });
+    }
+  });
+
+  it("is the first mailbox of From that is an address, and names every author when there are several", async () => {
+    const { result } = await resolve("x", { parse: () => ["undisclosed-recipients", "Anna@Customer.example", "jan@other.example", "anna@customer.example"] });
+    expect(result.sender?.address).toBe("anna@customer.example");
+    expect(result.authors?.map((author) => author.address)).toEqual(["anna@customer.example", "jan@other.example"]);
+    expect(result.recovered).toBeUndefined();
+  });
+
+  it("looks up an address found in a From that has no mailbox with an address, and says so", async () => {
+    const { result } = await resolve("Jan <jan@customer.example> (broken", { parse: () => ["Jan"] });
+    expect(result).toMatchObject({ sender: { address: "jan@customer.example" }, forwarder: null, source: "from", recovered: true });
   });
 
   it("matches the forwarding mailbox case-insensitively", async () => {
     const { result } = await resolve("OFFICE@Partner.Example", { headers: { "x-original-from": ["a@b.example"] } });
     expect(result.forwarder).toBe("office@partner.example");
+  });
+});
+
+describe("an attached-forward wrapper", () => {
+  it("has the attached message as its only attachment, with the subject of that message", () => {
+    expect(bareSubject("FW: Re[2]: Offer")).toBe("offer");
+    expect(bareSubject("PD: Odp: Faktura")).toBe("faktura");
+    const started = performance.now();
+    expect(bareSubject("re:".repeat(100000))).toBe("re");
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(isForwardWrapper("FW: Offer", [{ message: true, subject: "Offer" }])).toBe(true);
+    expect(isForwardWrapper("Offer", [{ message: true, subject: "Offer" }])).toBe(true);
+    // An inline forward carries along what the original sender attached.
+    expect(isForwardWrapper("Fwd: Look at this", [{ message: true, subject: "Invoice" }])).toBe(false);
+    expect(isForwardWrapper("FW: Offer", [{ message: true, subject: "Offer" }, { message: false, subject: "" }])).toBe(false);
+    expect(isForwardWrapper("FW: Offer", [{ message: false, subject: "" }])).toBe(false);
+    expect(isForwardWrapper("FW: Offer", [])).toBe(false);
   });
 });
 

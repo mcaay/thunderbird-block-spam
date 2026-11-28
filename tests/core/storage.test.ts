@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { applySettingsPatch } from "../../src/core/edit";
 import { appendLog, EMPTY_LOG_META, LOG_CHUNK_SIZE, LOG_MAX_CHUNKS, LOG_MAX_ENTRIES, logChunkKey, validateLogEntry } from "../../src/core/log";
 import type { LogMeta } from "../../src/core/log";
 import { buildPayload, BODY_LIMIT, truncateBody } from "../../src/core/payload";
@@ -404,6 +405,16 @@ describe("settings and state", () => {
     expect(validateSettings(older).markJunkRead).toBe(true);
     expect(invalidSettings(older)).toEqual([]);
     expect(invalidSettings({ ...older, markJunkRead: 1 })).toEqual(["markJunkRead"]);
+  });
+
+  it("reads settings that were stored before forwards could be kept from AI services: they are scored", () => {
+    const { forwardUnresolved, ...older } = defaultSettings(NOW);
+    expect(forwardUnresolved).toBe("score");
+    expect(validateSettings(older).forwardUnresolved).toBe("score");
+    expect(invalidSettings(older)).toEqual([]);
+    expect(invalidSettings({ ...older, forwardUnresolved: "maybe" })).toEqual(["forwardUnresolved"]);
+    expect(applySettingsPatch(defaultSettings(NOW), { forwardUnresolved: "never" }).settings.forwardUnresolved).toBe("never");
+    expect(() => applySettingsPatch(defaultSettings(NOW), { forwardUnresolved: "maybe" })).toThrow();
   });
 
   it("names the settings whose stored value is not valid, each on its own", () => {

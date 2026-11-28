@@ -210,6 +210,16 @@ export function advancedSection(): Section {
   const addMailboxButton = h("button", { type: "submit", text: t("add"), disabled: true, attrs: { "aria-label": t("forwardingAddOne") } });
   const mailboxError = fieldError(mailbox, "forward-mailbox-error");
   const mailboxes = plainList({ label: t("forwardingTitle") }, redraw);
+  /** A forward whose original sender cannot be found: scored like mail from an unknown sender, or kept from AI services. */
+  const unresolved = h(
+    "select",
+    {
+      id: "forward-unresolved",
+      onchange: () => void guard(() => update({ forwardUnresolved: unresolved.value as Settings["forwardUnresolved"] })),
+    },
+    option("score", t("forwardUnresolved_score")),
+    option("never", t("forwardUnresolved_never")),
+  );
   const labels = h("input", { type: "text", id: "forward-labels", oninput: () => drawLabelsState(), attrs: { spellcheck: "false", autocomplete: "off" } });
   const labelsError = fieldError(labels, "forward-labels-error");
   const labelsStatus = inlineStatus();
@@ -320,6 +330,7 @@ export function advancedSection(): Section {
     ),
     mailboxError.element,
     mailboxes.element,
+    h("div", { class: "row" }, h("label", { for: "forward-unresolved", text: t("forwardUnresolvedLabel") }), unresolved),
     h("h3", { text: t("forwardLabelsTitle") }),
     labelsUnused,
     description(t("forwardLabelsHint"), learnMore(t("forwardLabelsTitle"), t("forwardLabelsMore"))),
@@ -363,6 +374,7 @@ export function advancedSection(): Section {
         lead.textContent = leadText;
       }
       newScope.value = settings.newEntryScope;
+      unresolved.value = settings.forwardUnresolved;
       language.value = settings.language;
       // A removed item stays in its place as a quiet row with Undo. Both apply to the list as it is then, not as it
       // was when the row was drawn, and Undo puts the item back in the place it had.

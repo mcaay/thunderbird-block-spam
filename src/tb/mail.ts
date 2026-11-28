@@ -2,7 +2,8 @@
 // identities APIs.
 
 import { normalizeAddress } from "../core/address";
-import type { MailPort, SpecialUse } from "../core/ports";
+import { isForwardWrapper } from "../core/forward";
+import type { MailPort, MimePart, SpecialUse } from "../core/ports";
 import { folderKey } from "../core/ports";
 import type { AccountInfo, FolderRef, Identity, MessageInfo } from "../core/types";
 
@@ -144,32 +145,38 @@ export class ThunderbirdMail implements MailPort {
   }
 
   async headers(messageId: number): Promise<Record<string, string[]>> {
-    // A chunked IMAP fetch can leave getHeaders pending indefinitely. Let the
-    // existing missing-header fallback run instead of blocking the whole queue.
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const raw = await Promise.race([
-        browser.messages.getHeaders(messageId),
-        new Promise<never>((_resolve, reject) => {
-          timer = setTimeout(() => reject(new Error("Timed out reading message headers")), HEADER_TIMEOUT_MS);
-        }),
-      ]);
-      const headers: Record<string, string[]> = {};
-      for (const [name, values] of Object.entries(raw)) {
-        headers[name.toLowerCase()] = Array.isArray(values) ? values.map(String) : [String(values)];
-      }
-      return headers;
-    } finally {
-      clearTimeout(timer);
+    // A chunked IMAP fetch can leave getHeaders pending indefinitely. The decision then waits for the next check
+    // instead of blocking the whole queue.
+    const raw = await withTimeout(browser.messages.getHeaders(messageId), "Timed out reading message headers");
+    const headers: Record<string, string[]> = {};
+    for (const [name, values] of Object.entries(raw)) {
+      headers[name.toLowerCase()] = Array.isArray(values) ? values.map(String) : [String(values)];
     }
+    return headers;
   }
 
-  async attachedMessageFrom(messageId: number): Promise<string | null> {
+  async structure(messageId: number): Promise<MimePart> {
+    let full: tb.MessagePart;
+    try {
+      // Without decrypting: an encrypted part keeps its type, and inline OpenPGP its armor.
+      full = await withTimeout(browser.messages.getFull(messageId, { decrypt: false }), "Timed out reading the message");
+    } catch (error) {
+      if (!/decrypt/i.test(error instanceof Error ? error.message : String(error))) {
+        throw error;
+      }
+      // A Thunderbird without the option: an encrypted part it decrypted says so in decryptionStatus.
+      full = await withTimeout(browser.messages.getFull(messageId), "Timed out reading the message");
+    }
+    return toMimePart(full, 0);
+  }
+
+  async attachedMessageFrom(messageId: number, subject: string): Promise<string | null> {
     const attachments = await browser.messages.listAttachments(messageId);
-    const attached = attachments.find(
-      (attachment) => attachment.message !== undefined && attachment.contentType.toLowerCase().startsWith("message/rfc822"),
-    );
-    return attached?.message?.author ?? null;
+    const described = attachments.map((attachment) => ({
+      message: attachment.message !== undefined && attachment.contentType.toLowerCase().startsWith("message/rfc822"),
+      subject: attachment.message?.subject ?? "",
+    }));
+    return isForwardWrapper(subject, described) ? (attachments[0]?.message?.author ?? null) : null;
   }
 
   async bodyText(messageId: number): Promise<string> {
@@ -198,6 +205,38 @@ export class ThunderbirdMail implements MailPort {
     const results = await Promise.allSettled(messageIds.map((id) => browser.messages.update(id, { read })));
     return messageIds.filter((_, index) => results[index]?.status === "fulfilled");
   }
+}
+
+/** A native read that can stay pending for ever (a chunked IMAP fetch) rejects after 30 seconds. */
+async function withTimeout<T>(read: Promise<T>, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      read,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), HEADER_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Parts nested deeper than this are not looked at: no real message has them. */
+const MAX_PART_DEPTH = 32;
+
+/** The part as the core reads it: the Content-Type with its parameters, the text of a text part, the parts inside. */
+function toMimePart(part: tb.MessagePart, depth: number): MimePart {
+  const header = Object.entries(part.headers ?? {}).find(([name]) => name.toLowerCase() === "content-type")?.[1]?.[0];
+  const contentType = String(header ?? part.contentType ?? "").toLowerCase();
+  const result: MimePart = { contentType, parts: depth >= MAX_PART_DEPTH ? [] : (part.parts ?? []).map((inner) => toMimePart(inner, depth + 1)) };
+  if (typeof part.body === "string" && contentType.startsWith("text/")) {
+    result.body = part.body;
+  }
+  if (typeof part.decryptionStatus === "string") {
+    result.decryption = part.decryptionStatus;
+  }
+  return result;
 }
 
 /** The messages of a list, across its pages. Stops reading once there are more than the limit. */

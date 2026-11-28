@@ -20,16 +20,32 @@ export interface MailPort {
   parseAddresses(raw: string): Promise<string[]>;
   /** All headers of a message, keyed by lowercase name. */
   headers(messageId: number): Promise<Record<string, string[]>>;
-  /** Raw From value of the first attached message (message/rfc822), or null. */
-  attachedMessageFrom(messageId: number): Promise<string | null>;
+  /**
+   * Raw From value of the attached message (message/rfc822) of an attached-forward wrapper with this subject (see
+   * isForwardWrapper in core/forward.ts), or null when the message is none.
+   */
+  attachedMessageFrom(messageId: number, subject: string): Promise<string | null>;
   /** Plain-text body: plain text preferred, otherwise HTML converted to text. */
   bodyText(messageId: number): Promise<string>;
+  /** The MIME structure of a message as Thunderbird reports it without decrypting anything. Rejects when it cannot be read. */
+  structure(messageId: number): Promise<MimePart>;
   /** The messages of an account with this Message-ID header (without angle brackets), in whatever folders they are. */
   findByMessageId(accountId: string, headerMessageId: string): Promise<MessageInfo[]>;
   /** Moves messages. Rejects when the move fails. */
   move(messageIds: number[], folder: FolderRef): Promise<void>;
   /** Marks messages read or unread. Returns the ids it could change; the others are left out. */
   setRead(messageIds: number[], read: boolean): Promise<number[]>;
+}
+
+/** One part of a message, not decrypted. */
+export interface MimePart {
+  /** The Content-Type with its parameters, lowercased. */
+  contentType: string;
+  /** The text of a text part, as the message carries it. */
+  body?: string;
+  /** Thunderbird's own word that the part was encrypted ("success", "fail" or "skipped"), where it gives one. */
+  decryption?: string;
+  parts: MimePart[];
 }
 
 /** Thrown by the AI layer when `beforeSend` answers false: nothing was sent. */

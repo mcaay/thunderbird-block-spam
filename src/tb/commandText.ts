@@ -38,6 +38,9 @@ export function commandLines(outcome: CommandOutcome): string[] {
   for (const item of plan.ownDomain) {
     lines.push(t("notifyOwnDomain", item.domain, item.address));
   }
+  for (const address of plan.failedSenders) {
+    lines.push(t("notifyFailedSender", address));
+  }
   if (plan.unknownSenders > 0) {
     lines.push(t("notifyUnknownSender", plan.unknownSenders));
   }

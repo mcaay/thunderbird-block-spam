@@ -11,6 +11,7 @@ import {
   asOneOf,
   asRecord,
   asString,
+  FORWARD_UNRESOLVED,
   LANGUAGE_CHOICES,
   normalizeAddressList,
   normalizeDomainList,
@@ -19,7 +20,7 @@ import {
   ValidationError,
 } from "./settings";
 import { SCOPE_ALL } from "./types";
-import type { EntryKind, FolderRef, LanguageChoice, NewEntryScope, NoVerdictAction, Settings } from "./types";
+import type { EntryKind, FolderRef, ForwardUnresolved, LanguageChoice, NewEntryScope, NoVerdictAction, Settings } from "./types";
 
 export const FORWARD_LABEL_LIMIT = 40;
 
@@ -38,6 +39,7 @@ export interface SettingsPatch {
   publicDomainsRemoved?: string[];
   forwardingMailboxes?: string[];
   forwardLabels?: string[];
+  forwardUnresolved?: ForwardUnresolved;
   sentFoldersAdded?: FolderRef[];
   sentFoldersRemoved?: FolderRef[];
   monitoredFoldersAdded?: FolderRef[];
@@ -98,6 +100,9 @@ export function applySettingsPatch(current: Settings, patch: unknown): { setting
         break;
       case "noVerdictAction":
         settings.noVerdictAction = asOneOf<NoVerdictAction>(value, ["leave", "junk", "screening"], key);
+        break;
+      case "forwardUnresolved":
+        settings.forwardUnresolved = asOneOf<ForwardUnresolved>(value, FORWARD_UNRESOLVED, key);
         break;
       case "cutoff":
         settings.cutoff = roundScore(validateCutoff(value, key));

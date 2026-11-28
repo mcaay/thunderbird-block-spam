@@ -8,9 +8,9 @@ import type { LogOffer } from "../core/logAction";
 /** The labels of the buttons, as the codes of their messages ("logLabel_trust_domain"). */
 export const LOG_LABELS = ["trust-address", "trust-domain", "unblock-address", "unblock-domain", "block-address", "block-domain", "move-inbox", "move-junk", "trusted-now"] as const;
 /** The tooltips, as the codes of their messages ("logTitle_trust_move"). */
-export const LOG_TITLES = ["trust", "trust-move", "unblock", "unblock-move", "block", "move-inbox", "move-junk", "trusted-now"] as const;
+export const LOG_TITLES = ["trust", "trust-move", "unblock", "unblock-move", "block", "move-inbox", "move-junk", "move-junk-failed", "trusted-now"] as const;
 /** The lines that report the change on the lists, as the codes of their messages ("logResult_unblocked"). */
-export const LOG_RESULTS = ["trusted", "blocked", "moved-white", "moved-black", "unblocked", "already-trusted", "already-blocked"] as const;
+export const LOG_RESULTS = ["trusted", "blocked", "moved-white", "moved-black", "unblocked", "already-trusted", "already-blocked", "message-only"] as const;
 
 /** The lines that say what is true again after Undo, as the codes of their messages ("logUndone_black_again"). */
 export const LOG_UNDONE = ["black-again", "white-again", "neither-again"] as const;
@@ -41,6 +41,10 @@ export function logLabel(offer: LogOffer, moves: boolean): LogLabel {
     }
     return { label: domain ? "trust-domain" : "trust-address", title: moves ? "trust-move" : "trust", titleArgs: [value], acts: true };
   }
+  if (offer.change === "message") {
+    // The receiving server failed the From of a sender on the white list: only the message moves.
+    return { label: "move-junk", title: "move-junk-failed", titleArgs: [value], acts: true };
+  }
   if (offer.change === "none") {
     return { label: "move-junk", title: "move-junk", titleArgs: [value], acts: true };
   }
@@ -58,6 +62,8 @@ export function logResult(outcome: Pick<LogOffer, "change" | "list" | "target"> 
       return { code: white ? "moved-white" : "moved-black", args: [value] };
     case "remove":
       return { code: "unblocked", args: [value, outcome.behind?.value ?? ""] };
+    case "message":
+      return { code: "message-only", args: [value] };
     default:
       return { code: white ? "already-trusted" : "already-blocked", args: [value] };
   }

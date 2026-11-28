@@ -153,7 +153,7 @@ describe("startup", () => {
 });
 
 describe("incoming mail with unavailable headers", () => {
-  it("scores a large message without the stalled headers and continues the queue", async () => {
+  it("sends nothing for a message whose headers stall, leaves it for the next check and continues the queue", async () => {
     const now = Date.now();
     const settings = { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000 };
     const point = accessPoint({ id: "ai", type: "openai-chat", endpoint: COLLECTOR });
@@ -176,7 +176,8 @@ describe("incoming mail with unavailable headers", () => {
     await vi.advanceTimersByTimeAsync(30_000);
     // The queue goes on after the first message is marked as processed, which takes a digest: wait for the move itself.
     await settleUntil(() => fake.moves.length > 0);
-    expect(http.requests).toHaveLength(1);
+    // Whether the message is encrypted cannot be told without its headers.
+    expect(http.requests).toHaveLength(0);
     expect(fake.moves).toEqual([{ ids: [2], folderId: "f-junk" }]);
   });
 });

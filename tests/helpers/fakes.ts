@@ -1,7 +1,7 @@
 // In-memory fakes of the mail layer and storage for unit tests.
 
 import { BUNDLED_PUBLIC_DOMAINS } from "../../src/data/publicDomains";
-import type { KeyValueStore, MailPort, SpecialUse } from "../../src/core/ports";
+import type { KeyValueStore, MailPort, MimePart, SpecialUse } from "../../src/core/ports";
 import { folderKey } from "../../src/core/ports";
 import { AppState } from "../../src/core/state";
 import type { AccountInfo, FolderRef, Identity, MessageInfo } from "../../src/core/types";
@@ -26,6 +26,8 @@ export interface FakeMessage extends MessageInfo {
   headers?: Record<string, string[]>;
   body?: string;
   attachedFrom?: string | null;
+  /** The structure Thunderbird reports without decrypting; "unreadable" when reading it fails. */
+  structure?: MimePart | "unreadable";
 }
 
 interface FakeFolder {
@@ -179,7 +181,7 @@ export class FakeMail implements MailPort {
     return this.find(messageId).headers ?? {};
   }
 
-  async attachedMessageFrom(messageId: number): Promise<string | null> {
+  async attachedMessageFrom(messageId: number, _subject: string): Promise<string | null> {
     return this.find(messageId).attachedFrom ?? null;
   }
 
@@ -189,6 +191,15 @@ export class FakeMail implements MailPort {
       throw new Error("body unavailable");
     }
     return this.find(messageId).body ?? "Hello";
+  }
+
+  /** The structure of a message: the one it was given, or its Content-Type with its body as one text part. */
+  async structure(messageId: number): Promise<MimePart> {
+    const message = this.find(messageId);
+    if (message.structure === "unreadable") {
+      throw new Error("structure unavailable");
+    }
+    return message.structure ?? { contentType: (message.headers?.["content-type"]?.[0] ?? "text/plain").toLowerCase(), body: message.body ?? "Hello", parts: [] };
   }
 
   async findByMessageId(accountId: string, headerMessageId: string): Promise<MessageInfo[]> {

@@ -36,6 +36,11 @@ export interface CommandPlan {
   /** Messages whose effective sender could not be determined: moved, but no entry added. */
   unknownSenders: number;
   /**
+   * Senders on the white list of messages whose From the account's server failed (see EffectiveSender.failed): a
+   * block command moved those messages to Junk and listed or lifted nothing for them. In order, without duplicates.
+   */
+  failedSenders: string[];
+  /**
    * A domain command on a sender of one of the user's own domains: only the address was blocked, never the domain.
    * In order, without duplicates.
    */
@@ -63,17 +68,22 @@ export interface CommandEffect {
 /**
  * What a command would change on the lists for a sender of an account, without changing anything. The command
  * is the user's newest decision about this sender, so it always takes effect: an older entry of the other list
- * that would still decide the sender is removed.
+ * that would still decide the sender is removed. `failed`: the account's server failed the From of the message
+ * (see EffectiveSender.failed), so a block command changes nothing on the lists and the entry deciding it stays.
  */
 export function commandEffect(
   state: Pick<AppState, "settings" | "publicDomains" | "entries">,
   command: CommandName,
   sender: Sender,
   accountId: string,
+  failed = false,
 ): CommandEffect {
   const list: ListName = command.startsWith("block") ? "black" : "white";
   const target = commandTarget(state, command, sender);
   const scope: Scope = state.settings.newEntryScope === "shared" ? SCOPE_ALL : accountId;
+  if (failed && list === "black") {
+    return { target, scope, change: "none", lifted: [], kept: matchSender(state.entries, sender, accountId) };
+  }
   const key = entryKey(target.kind, target.value, scope);
   const existing = state.entries.get(key);
   const after: EntryMap = new Map(state.entries);
@@ -143,6 +153,7 @@ export function applyCommand(
     moves: [],
     ignoredOwn: 0,
     unknownSenders: 0,
+    failedSenders: [],
     ownDomain: [],
     entriesChanged: false,
     undo: { remove: [], restore: [] },
@@ -164,6 +175,17 @@ export function applyCommand(
     const sender = item.effective.sender;
     if (sender !== null && ownAddresses.has(sender.address)) {
       plan.ignoredOwn += 1;
+      continue;
+    }
+    if (list === "black" && sender !== null && item.effective.failed !== undefined) {
+      // The account's server says that this message was not sent by its sender, whom the user writes to: the message
+      // goes to Junk, and the sender stays on the white list.
+      if (!plan.failedSenders.includes(sender.address)) {
+        plan.failedSenders.push(sender.address);
+      }
+      if (item.location !== "junk") {
+        plan.moves.push(item.message);
+      }
       continue;
     }
     if (sender === null) {
