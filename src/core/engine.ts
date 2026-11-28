@@ -518,12 +518,14 @@ export class Engine {
       const protectedSince = Math.max(wholeSecond(state.settings.protectionOnAt ?? started), wholeSecond(accountProtectedSince(state.settings, folder.accountId)));
       const since = Math.max(sinceAll, protectedSince);
       try {
+        let reading = true;
         for await (const page of mail.messagesSince(folder, since, started + FUTURE_MS)) {
-          if (!(await this.handlePage(context, folder, page, protectedSince, started, false))) {
+          reading = await this.handlePage(context, folder, page, protectedSince, started, false);
+          if (!reading) {
             break;
           }
         }
-        if (newest) {
+        if (newest && reading) {
           const last: MessageInfo[] = [];
           for await (const page of mail.allMessages(folder)) {
             last.push(...page);
