@@ -1292,6 +1292,17 @@ describe("a wrapped forward", () => {
     expect(blackEntries(h).sort()).toEqual(["outreach.example", "rival.example"]);
   });
 
+  it("moves a failed forward that the AI scored as spam back from its Log row without trusting its original sender", async () => {
+    const h = await forwarding();
+    h.ai.replies["*"] = 0.97;
+    h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), headers: { "authentication-results": [`${SERVER}; dmarc=fail header.from=partner.example`], "x-original-from": ["sales@rival.example"] } });
+    await h.engine.tick();
+    const [row] = h.log() as [LogEntry];
+    expect(row).toMatchObject({ sender: "sales@rival.example", outcome: "spam", action: "junk", forged: true });
+    expect([fittingAction(row), secondAction(row)]).toEqual(["inbox", "trust"]);
+    expect(blackEntries(h)).toEqual([]);
+  });
+
   it("keeps every original author it names, so that one on a list keeps it from AI services in either order", async () => {
     const h = await forwarding();
     h.ai.replies["*"] = 0.97;
