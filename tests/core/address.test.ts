@@ -181,6 +181,16 @@ describe("parseSender", () => {
     expect(parseSender(`x${"@a".repeat(9995)}`)).toBeNull();
     expect(normalizeAddress(`a${longest}`)).toBe(`a${longest}`);
   });
+
+  it("refuses a local part with a control or format character, which shows as another address, while stored entries keep loading", () => {
+    for (const hidden of ["\u200b", "\u202e", "\u2066", "\u00ad", "\u0007", "\u0085"]) {
+      expect(parseSender(`ceo${hidden}@bank.example`), JSON.stringify(hidden)).toBeNull();
+      expect(normalizeAddress(`ceo${hidden}@bank.example`), JSON.stringify(hidden)).toBe(`ceo${hidden}@bank.example`);
+    }
+    // A byte order mark counts as whitespace, which no address holds.
+    expect(parseSender("ceo\ufeff@bank.example")).toBeNull();
+    expect(parseSender("Zażółć.Gęślą@bank.example")?.address).toBe("zażółć.gęślą@bank.example");
+  });
 });
 
 describe("smartTarget", () => {
@@ -216,6 +226,13 @@ describe("addressLike", () => {
     expect(addressLike("Jan Kowalski <Jan@Example.COM>")).toBe("jan@example.com");
     expect(addressLike("broken jan@example.com, x")).toBe("jan@example.com");
     expect(addressLike("Jan Kowalski")).toBeNull();
+  });
+
+  it("finds an address that hides a control or format character by what it shows, for the lists alone", () => {
+    expect(addressLike("Bank <ce\u200bo\u202e@bank.example>")).toBe("ceo@bank.example");
+    expect(addressLike("spam\u2060@blocked.example")).toBe("spam@blocked.example");
+    // Whitespace still separates.
+    expect(addressLike("a\tb@example.com")).toBe("b@example.com");
   });
 
   it("searches only the first 998 characters, so a long value without an @ costs no time", () => {

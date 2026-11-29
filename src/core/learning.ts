@@ -120,10 +120,23 @@ export function learnRecipients(ctx: LearnContext, rawAddresses: readonly string
 }
 
 /**
- * The headers a receiving server writes when it delivers a message to a mailbox. The copy a mail program keeps of a
- * message it sent carries none of them; a copy that holds one came in from outside.
+ * The headers a receiving server writes when it delivers a message to a mailbox: the address it was delivered to, the
+ * checks of the sender (also SPF alone and ARC) and the marks of a spam filter. The copy a mail program keeps of a
+ * message it sent carries none of them; a copy that holds one came in from outside. Received lines are not among
+ * them: many servers keep them on mail the user submitted.
  */
-export const DELIVERY_HEADERS = ["delivered-to", "x-original-to", "authentication-results"] as const;
+export const DELIVERY_HEADERS = ["delivered-to", "x-original-to", "authentication-results", "received-spf", "arc-seal", "arc-authentication-results", "x-spam-status", "x-spam-flag"] as const;
+
+/** Exchange's mark of a message it took in from outside without a sign-in, which it writes on delivery only. */
+const EXCHANGE_AUTH_AS = "x-ms-exchange-organization-authas";
+
+/** True when headers show that a receiving server delivered the message (see DELIVERY_HEADERS). */
+export function deliveredBy(headers: Record<string, string[]>): boolean {
+  return (
+    DELIVERY_HEADERS.some((name) => (headers[name] ?? []).some((value) => value.trim() !== "")) ||
+    (headers[EXCHANGE_AUTH_AS] ?? []).some((value) => value.trim().toLowerCase() === "anonymous")
+  );
+}
 
 /** What tells whether a copy in a Sent folder is the user's own. */
 export interface SentCopyContext {
@@ -152,7 +165,7 @@ export async function sentByUser(authors: readonly (Sender | null)[], headers: (
     return false;
   }
   const read = await headers();
-  if (!DELIVERY_HEADERS.some((name) => (read[name] ?? []).some((value) => value.trim() !== ""))) {
+  if (!deliveredBy(read)) {
     return true;
   }
   return authors.every(
@@ -175,9 +188,10 @@ function ownDomainsOf(own: ReadonlySet<string>, publicDomains: ReadonlySet<strin
 
 /**
  * Adds the user's own addresses as smart targets (source identity, scope all)
- * whenever no entry with that key exists yet in either list. The domain of an own address at a domain of its own is
- * never on the black list: a black entry for it, of any scope (one written before this rule, or imported), is
- * removed and the identity entry takes its place, so that the user's colleagues and own devices are not cut off.
+ * whenever no entry with that key exists yet in either list. Neither an own address nor the domain of an own address
+ * at a domain of its own is ever on the black list: a black entry for it, of any scope (one written before this rule,
+ * or imported), is removed and the identity entry takes its place, so that the user's own mail and the user's
+ * colleagues and own devices are not cut off.
  */
 export function syncIdentities(
   entries: EntryMap,
@@ -192,13 +206,12 @@ export function syncIdentities(
       continue;
     }
     const target = smartTarget(own, publicDomains);
-    if (target.kind === "domain") {
-      for (const [key, entry] of entries) {
-        if (entry.list === "black" && entry.kind === "domain" && entry.value === target.value) {
-          entries.delete(key);
-          if (key !== entryKey(target.kind, target.value, SCOPE_ALL)) {
-            added += 1;
-          }
+    for (const [key, entry] of entries) {
+      const blocksOwn = entry.kind === "address" ? entry.value === own.address : target.kind === "domain" && entry.value === target.value;
+      if (entry.list === "black" && blocksOwn) {
+        entries.delete(key);
+        if (key !== entryKey(target.kind, target.value, SCOPE_ALL)) {
+          added += 1;
         }
       }
     }

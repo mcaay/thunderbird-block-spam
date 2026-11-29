@@ -190,13 +190,30 @@ describe("identities", () => {
     expect(entries.get(entryKey("address", "private@gmail.com", "all"))?.source).toBe("identity");
   });
 
-  it("adds nothing when an entry with that key exists in either list", () => {
+  it("adds nothing when an entry with that key exists on the white list", () => {
     const entries: EntryMap = new Map();
-    black(entries, { kind: "address", value: "private@gmail.com" });
+    addEntry(entries, { list: "white", kind: "address", value: "private@gmail.com", scope: "all", source: "manual" }, 1);
     addEntry(entries, { list: "white", kind: "domain", value: "mycompany.example", scope: "all", source: "sent" }, 1);
     expect(syncIdentities(entries, ["me@mycompany.example", "private@gmail.com"], publicDomains, 7)).toBe(0);
-    expect(entries.get(entryKey("address", "private@gmail.com", "all"))?.list).toBe("black");
+    expect(entries.get(entryKey("address", "private@gmail.com", "all"))?.source).toBe("manual");
     expect(entries.get(entryKey("domain", "mycompany.example", "all"))?.source).toBe("sent");
+  });
+
+  it("never keeps one of the user's own addresses on the black list, in any scope", () => {
+    const entries: EntryMap = new Map();
+    black(entries, { kind: "address", value: "private@gmail.com" });
+    addEntry(entries, { list: "black", kind: "address", value: "private@gmail.com", scope: "account2", source: "ai" }, 1);
+    addEntry(entries, { list: "black", kind: "address", value: "me@mycompany.example", scope: "account1", source: "manual" }, 1);
+    addEntry(entries, { list: "black", kind: "address", value: "other@gmail.com", scope: "all", source: "manual" }, 1);
+    // The identity entry takes the place of the one with its key, the others go.
+    expect(syncIdentities(entries, ["me@mycompany.example", "private@gmail.com"], publicDomains, 7)).toBe(4);
+    expect(entries.get(entryKey("address", "private@gmail.com", "all"))).toMatchObject({ list: "white", source: "identity" });
+    expect(entries.has(entryKey("address", "private@gmail.com", "account2"))).toBe(false);
+    expect(entries.has(entryKey("address", "me@mycompany.example", "account1"))).toBe(false);
+    expect(entries.get(entryKey("domain", "mycompany.example", "all"))).toMatchObject({ list: "white", source: "identity" });
+    // Somebody else's address at a public provider stays blocked.
+    expect(entries.get(entryKey("address", "other@gmail.com", "all"))?.list).toBe("black");
+    expect(syncIdentities(entries, ["me@mycompany.example", "private@gmail.com"], publicDomains, 8)).toBe(0);
   });
 
   it("never keeps the user's own domain on the black list, in any scope", () => {

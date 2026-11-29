@@ -12,19 +12,20 @@ const SUMMARY_LIMIT = 200;
 /**
  * - verified: DMARC passed for the very host of the From, or with no DMARC result a DKIM signature of that host or
  *   of a parent of it within the registrable domain passed, in the headers of the account's server: the address
- *   may be listed. `domain` is true when a passing result names the registrable domain itself (a From at it that
- *   DMARC passed, or a signature with d= of it); when the results establish only a host below it (a From, or a
- *   signature, of news.example.com), they say nothing of the rest of the domain, and only the address may be listed.
- *   `domain` is never true for headers that name no server. A signature of a host below or beside the From's (a
- *   delegated service) verifies nothing.
+ *   may be listed. `domain` is true when the newest header shows that the registrable domain itself authenticated
+ *   the message: a DKIM signature with d= of it, or SPF for an envelope sender (smtp.mailfrom) at it. A DMARC pass
+ *   alone does not: relaxed alignment lets a subdomain the domain delegated sign for it. Then, and when the results
+ *   establish only a host below it (news.example.com), only the address may be listed. A signature of a host below
+ *   or beside the From's (a delegated service) verifies nothing.
  * - unverified: the account's server checked the message and shows neither.
  * - unknown: nothing can be said. no-header: the message carries no header of the account's server, or that server
  *   writes none. foreign: the newest header was written by somebody else, or the account's server is not known yet.
+ *   unnamed: the account's server writes headers that name no server, which anybody on the way can write as well.
  */
 type SenderCheck =
   | { kind: "verified"; domain: boolean }
   | { kind: "unverified"; summary: string }
-  | { kind: "unknown"; why: "no-header" | "foreign" };
+  | { kind: "unknown"; why: "no-header" | "foreign" | "unnamed" };
 
 interface AuthResult {
   method: string;
@@ -397,6 +398,10 @@ export function checkSender(values: readonly string[] | undefined, sender: Sende
   if (headers === null) {
     return { kind: "unknown", why: "foreign" };
   }
+  if (usualId === NO_ID) {
+    // A header that names no server is the account's by its shape alone: it never verifies anybody.
+    return { kind: "unknown", why: "unnamed" };
+  }
   const results = headers.flatMap((header) => header.results);
   const newest = headers[0]?.results ?? [];
   const passesBelow = headers
@@ -421,9 +426,11 @@ export function checkSender(values: readonly string[] | undefined, sender: Sende
   if (!verified) {
     return { kind: "unverified", summary: summaryOf(results) };
   }
-  // The registrable domain itself is established by a From at it that DMARC passed, or by a signature of it. A header
-  // that names no server is the account's by its shape alone: it verifies the address, never the whole domain.
-  const domain = usualId !== NO_ID && ((dmarc.length > 0 && sender.host === sender.domain) || signatures.some((item) => hostOf(signer(item)) === sender.domain));
+  // The registrable domain itself is established only by its own authentication in the newest header: a signature
+  // of it, or SPF for an envelope sender at it. A DMARC pass alone can come from a subdomain it delegated.
+  const domain =
+    signatures.some((item) => hostOf(signer(item)) === sender.domain) ||
+    newest.some((item) => item.method === "spf" && item.result === "pass" && hostOf(item.properties.get("smtp.mailfrom")) === sender.domain);
   return { kind: "verified", domain };
 }
 
@@ -516,7 +523,9 @@ function spread(samples: readonly Sample[]): boolean {
  * it come from at least three sender domains on at least three days. An established id changes only when all of the
  * last 20 samples carry the new one, from at least three sender domains on at least three days. The state that the
  * server writes none never changes through samples, so that forged headers in mail that names a client cannot teach
- * a server: it is learned again only after a reset or with "Learn the server again". At most six samples of a day are
+ * a server: it is learned again only after a reset or with "Learn the server again". No id but that one is
+ * established or taken while one of the kept samples carries no header: mixed samples leave the server unknown, and
+ * nothing is listed. At most six samples of a day are
  * kept. A header that names a server gives a sample only when that server is one of the receiving server's own hops
  * (see authSample). It is stored under its own key; data that does not validate is dropped and learned anew.
  */
@@ -591,15 +600,18 @@ export class AuthServMemory {
     } else {
       samples = [...samples, next].slice(-AUTHSERV_SAMPLES);
     }
+    // A server is never learned while a kept sample carries no header: a client's real mail without one says that the
+    // server may write none, and then every header in the others came with the message.
+    const mayTake = (candidate: string): boolean => candidate === NO_HEADER || samples.every((item) => item.id !== NO_HEADER);
     let usual = memory.usual;
     if (usual === null) {
       if (samples.length >= AUTHSERV_MIN_SAMPLES) {
         const candidate = samples.find((item) => samples.filter((other) => other.id === item.id).length * 2 > samples.length)?.id;
-        if (candidate !== undefined && spread(samples.filter((item) => item.id === candidate))) {
+        if (candidate !== undefined && mayTake(candidate) && spread(samples.filter((item) => item.id === candidate))) {
           usual = candidate;
         }
       }
-    } else if (usual !== NO_HEADER && id !== usual && samples.length === AUTHSERV_SAMPLES && samples.every((item) => item.id === id) && spread(samples)) {
+    } else if (usual !== NO_HEADER && id !== usual && mayTake(id) && samples.length === AUTHSERV_SAMPLES && samples.every((item) => item.id === id) && spread(samples)) {
       usual = id;
     }
     const same =

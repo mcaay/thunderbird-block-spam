@@ -79,14 +79,18 @@ export function normalizeDomain(raw: string): string | null {
 /** RFC 5321 allows no longer address. */
 export const MAX_ADDRESS_LENGTH = 254;
 
+/** A control or format character: invisible, or one that turns the text around it (a bidi override, a zero-width space). */
+const INVISIBLE = /[\p{Cc}\p{Cf}]/u;
+
 /**
  * A sender or recipient from mail. Longer addresses than RFC 5321 allows are refused,
- * so that a message cannot put an arbitrarily long value into the log or the lists;
+ * so that a message cannot put an arbitrarily long value into the log or the lists,
+ * and so is a local part with a control or format character, which would show as another address;
  * stored entries are checked with normalizeAddress and keep loading.
  */
 export function parseSender(rawAddress: string): Sender | null {
   const address = normalizeAddress(rawAddress);
-  if (address === null || address.length > MAX_ADDRESS_LENGTH) {
+  if (address === null || address.length > MAX_ADDRESS_LENGTH || INVISIBLE.test(address.slice(0, address.lastIndexOf("@")))) {
     return null;
   }
   const host = address.slice(address.lastIndexOf("@") + 1);
@@ -130,10 +134,12 @@ const ADDRESS_SEARCH_LIMIT = 998;
 /**
  * The address in a value that could not be parsed, for the text sent to an AI service: the part inside "<...>", or
  * a bare local@host, when it is a valid address, within the first 998 characters. Null otherwise: the value itself,
- * with names and comments, is never sent.
+ * with names and comments, is never sent. Control and format characters, which parseSender refuses, are left out
+ * of the search, so that an address that hides one is still looked up on the lists (a blocked domain stays blocked)
+ * by what it shows, and only as recovered.
  */
 export function addressLike(raw: string): string | null {
-  const text = raw.slice(0, ADDRESS_SEARCH_LIMIT);
+  const text = raw.slice(0, ADDRESS_SEARCH_LIMIT).replace(/[\p{Cc}\p{Cf}]/gu, (char) => (/\s/.test(char) ? char : ""));
   for (const pattern of [/<\s*([^<>\s]+@[^<>\s]+)\s*>/, /([^\s<>()[\],;:"]+@[^\s<>()[\],;:"]+)/]) {
     const candidate = pattern.exec(text)?.[1];
     if (candidate !== undefined) {

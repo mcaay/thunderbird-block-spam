@@ -1499,6 +1499,12 @@
   "logUnverifiedObserved": {
     "message": "Serwer odbiorczy nie potwierdził nadawcy ($1), więc nic nie trafiłoby na czarną listę"
   },
+  "reason_ai_unnamed": {
+    "message": "Ocena AI przekracza próg, ale sprawdzenie nadawcy w wiadomości nie podaje serwera, więc nadawca nie trafia na czarną listę"
+  },
+  "reason_ai_below_trusted": {
+    "message": "Ocena AI nie przekracza progu, a serwer tego konta potwierdził nadawcę, więc jego adres trafił na białą listę"
+  },
   "reason_reply_unchecked": {
     "message": "Nie udało się sprawdzić, czy to odpowiedź na Twoją wiadomość, więc została na miejscu i nie trafiła do usługi AI"
   },
