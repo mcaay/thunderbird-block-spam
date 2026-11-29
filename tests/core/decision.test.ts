@@ -25,7 +25,8 @@ const SERVER = "mx.mycompany.example";
 /** The account's server is known, as after a few messages: its headers are read from now on. */
 async function learnServer(h: Harness, accountId = "account1"): Promise<void> {
   for (let index = 0; index < 5; index += 1) {
-    await h.state.authServ.record(accountId, SERVER);
+    // Agreeing samples of clients at five domains on five days, as the memory needs them.
+    await h.state.authServ.record(accountId, { id: SERVER, count: 1, domain: `client${index}.example`, time: index * 24 * 60 * 60 * 1000 });
   }
 }
 

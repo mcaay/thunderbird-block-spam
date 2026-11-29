@@ -1343,6 +1343,18 @@
   "logUnverifiedObserved": {
     "message": "Serwer odbiorczy nie potwierdził nadawcy ($1), więc nic nie trafiłoby na czarną listę"
   },
+  "relearnServerTitle": {
+    "message": "Serwer, który sprawdza nadawców"
+  },
+  "relearnServerHint": {
+    "message": "Block Spam sam rozpoznaje, który serwer sprawdza nadawców Twojej poczty; rozpoznaj go od nowa, gdy przeniesiesz pocztę do innego dostawcy."
+  },
+  "relearnServer": {
+    "message": "Rozpoznaj serwer od nowa"
+  },
+  "relearnServerDone": {
+    "message": "Zostanie rozpoznany od nowa z kolejnych wiadomości"
+  },
   "reason_unreadable": {
     "message": "Thunderbird nie mógł odczytać wiadomości, więc została na miejscu i nie trafiła do usługi AI"
   },

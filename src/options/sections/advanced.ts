@@ -223,6 +223,7 @@ export function advancedSection(): Section {
   const labels = h("input", { type: "text", id: "forward-labels", oninput: () => drawLabelsState(), attrs: { spellcheck: "false", autocomplete: "off" } });
   const labelsError = fieldError(labels, "forward-labels-error");
   const labelsStatus = inlineStatus();
+  const relearnStatus = inlineStatus();
   /** Said while no forwarding mailbox is listed: the labels are read only in mail that such a mailbox forwarded. */
   const labelsUnused = h(
     "div",
@@ -336,6 +337,20 @@ export function advancedSection(): Section {
     description(t("forwardLabelsHint"), learnMore(t("forwardLabelsTitle"), t("forwardLabelsMore"))),
     h("div", { class: "row" }, h("label", { for: "forward-labels", class: "visually-hidden", text: t("forwardLabelsTitle") }), labels, saveLabels, labelsStatus.element),
     labelsError.element,
+    // Which server checks the senders is learned by itself; after a move to another provider it is learned again.
+    h("h2", { text: t("relearnServerTitle") }),
+    description(t("relearnServerHint")),
+    h(
+      "div",
+      { class: "row" },
+      button(t("relearnServer"), () =>
+        void guard(async () => {
+          await send("relearnServer", {});
+          relearnStatus.flash(t("relearnServerDone"));
+        }),
+      ),
+      relearnStatus.element,
+    ),
     // The same reset as for data that cannot be read, also while it is healthy: the user's way to erase everything.
     h("h2", { text: t("resetTitle") }),
     description(t("resetHint")),

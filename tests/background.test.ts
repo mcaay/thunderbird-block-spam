@@ -155,6 +155,17 @@ describe("startup", () => {
   });
 });
 
+describe("learning the server that checks senders again", () => {
+  it("forgets what was learned of every account, also in storage", async () => {
+    const day = 24 * 60 * 60 * 1000;
+    const samples = [0, 1, 2, 3, 4].map((index) => ["mx.mycompany.example", 1, "0000000" + String(index), index * day]);
+    const fake = new FakeBrowser({ authservIds: { account1: { usual: "", samples }, account2: { usual: "mx.other.example", samples: [] } } });
+    const background = await loadBackground(fake, fakeFetch({}).fetch);
+    expect(await background.send("relearnServer", {})).toEqual({ ok: true, result: null });
+    expect(fake.storage.authservIds).toEqual({});
+  });
+});
+
 describe("incoming mail with unavailable headers", () => {
   it("sends nothing for a message whose headers stall, leaves it for the next check and continues the queue", async () => {
     const now = Date.now();

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AccessPointError } from "../../src/core/chain";
+import { NO_HEADER } from "../../src/core/authResults";
 import { parseSender } from "../../src/core/address";
 import { applyCommand, commandEffect } from "../../src/core/commands";
 import { expectsMove, fittingAction, logOffer } from "../../src/core/logAction";
@@ -13,7 +14,7 @@ import { ValidationError } from "../../src/core/settings";
 import type { AccessPoint, LogEntry } from "../../src/core/types";
 import { logLabel, logResult } from "../../src/options/logLabels";
 import { reload } from "../helpers/fakes";
-import { accessPoint, harness, HOUR, INBOX1, JUNK1, SCREEN1 } from "../helpers/harness";
+import { accessPoint, DAY, harness, HOUR, INBOX1, JUNK1, SCREEN1 } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
 
 const SERVER = "mx.mycompany.example";
@@ -24,7 +25,8 @@ async function ready(): Promise<Harness> {
   h.clock.now += HOUR;
   h.state.accessPoints = [accessPoint()];
   for (let index = 0; index < 5; index += 1) {
-    await h.state.authServ.record("account1", SERVER);
+    // Agreeing samples of clients at five domains on five days, as the memory needs them.
+    await h.state.authServ.record("account1", { id: SERVER, count: 1, domain: `client${index}.example`, time: index * 24 * 60 * 60 * 1000 });
   }
   return h;
 }
@@ -148,11 +150,18 @@ describe("an AI verdict lists a sender only with the word of the account's serve
     }
     await h.engine.tick();
     expect(h.state.authServ.usual("account1")).toBeNull();
-    h.state.addEntry({ list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent" }, 1);
-    for (let index = 0; index < 5; index += 1) {
-      h.mail.put(INBOX1, { author: `person${index}@customer.example`, date: arrived(h), headers: verifiedBy("customer.example") });
+    // Clients at three domains, on three days.
+    for (const client of ["customer", "partner", "supplier"]) {
+      h.state.addEntry({ list: "white", kind: "domain", value: `${client}.example`, scope: "all", source: "sent" }, 1);
     }
-    await h.engine.tick();
+    for (let day = 0; day < 3; day += 1) {
+      expect(h.state.authServ.usual("account1")).toBeNull();
+      for (const client of ["customer", "partner", "supplier"]) {
+        h.mail.put(INBOX1, { author: `person${day}@${client}.example`, date: arrived(h), headers: verifiedBy(`${client}.example`) });
+      }
+      await h.engine.tick();
+      h.clock.now += DAY;
+    }
     expect(h.state.authServ.usual("account1")).toBe(SERVER);
     const state = await reload(h.store);
     expect(state.authServ.usual("account1")).toBe(SERVER);
@@ -184,6 +193,51 @@ describe("an AI verdict lists a sender only with the word of the account's serve
     await h.engine.tick();
     expect(blackEntries(h)).toEqual([]);
     expect(h.log().at(-1)).toMatchObject({ outcome: "spam", reason: "ai-foreign" });
+  });
+
+  it("keeps the state that the server writes none against 20 spoofed client messages with a forged header", async () => {
+    const h = await harness();
+    h.protect();
+    h.clock.now += HOUR;
+    h.state.accessPoints = [accessPoint()];
+    h.ai.replies["*"] = 0.97;
+    for (let index = 0; index < 5; index += 1) {
+      await h.state.authServ.record("account1", { id: NO_HEADER, count: 0, domain: `client${index}.example`, time: index * DAY });
+    }
+    expect(h.state.authServ.usual("account1")).toBe(NO_HEADER);
+    const clients = ["alpha", "beta", "gamma", "delta"];
+    for (const client of clients) {
+      h.state.addEntry({ list: "white", kind: "domain", value: `${client}.example`, scope: "all", source: "sent" }, 1);
+    }
+    const forged = (domain: string): Record<string, string[]> => ({ "authentication-results": [`mx.forged.example; dkim=pass header.d=${domain}; dmarc=pass header.from=${domain}`] });
+    for (let day = 0; day < 5; day += 1) {
+      for (const client of clients) {
+        h.mail.put(INBOX1, { author: `boss@${client}.example`, date: arrived(h), headers: forged(`${client}.example`) });
+      }
+      await h.engine.tick();
+      h.clock.now += DAY;
+    }
+    expect(h.log().filter((entry) => entry.reason === "white-domain")).toHaveLength(20);
+    expect(h.state.authServ.usual("account1")).toBe(NO_HEADER);
+    h.mail.put(INBOX1, { author: "billing@victim.example", date: arrived(h), headers: forged("victim.example") });
+    await h.engine.tick();
+    expect(blackEntries(h)).toEqual([]);
+    expect(h.log().at(-1)).toMatchObject({ outcome: "spam", reason: "ai-no-header" });
+  });
+
+  it("learns nothing from a From the server failed or one that names several authors", async () => {
+    const h = await ready();
+    h.state.addEntry({ list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent" }, 1);
+    const samples = (): number => ((h.store.data.authservIds as Record<string, { samples: unknown[] }>).account1?.samples.length ?? 0);
+    const before = samples();
+    h.mail.put(INBOX1, { author: "anna@customer.example", date: arrived(h), headers: { "authentication-results": [`${SERVER}; dkim=none; dmarc=fail header.from=customer.example`] } });
+    h.mail.put(INBOX1, { author: "anna@customer.example, eve@elsewhere.example", date: arrived(h), headers: verifiedBy("customer.example") });
+    await h.engine.tick();
+    expect(h.log().map((entry) => entry.reason)).toEqual(["sender-failed", "white-domain"]);
+    expect(samples()).toBe(before);
+    h.mail.put(INBOX1, { author: "anna@customer.example", date: arrived(h), headers: verifiedBy("customer.example") });
+    await h.engine.tick();
+    expect(samples()).toBe(before + 1);
   });
 
   it("lists nobody for forged headers with the server's id under the server's own", async () => {

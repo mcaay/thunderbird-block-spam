@@ -665,20 +665,21 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
   const match = listed();
   if (match !== null) {
     if (match.list === "white") {
-      // Only direct mail of a sender the user writes to teaches which server writes the account's headers: mail from
-      // unknown senders, which anybody can send in bulk, never does. Nor does mail from the user's own addresses and
-      // domains, which often stays inside the user's own server and carries no such header.
-      const headers = await readHeaders();
-      if (headers !== null && effective.source === "from" && match.source !== "identity") {
-        const sample = authSample(headers["authentication-results"]);
-        await state.authServ.record(message.accountId, sample.id, sample.count);
-      }
       // The white list trusts a From that the account's server explicitly failed no more: it is not sent anywhere.
       // It is left where it is, whatever the setting for mail without a verdict, because a sender the user writes
       // to is never moved to Spam: a real message of a client can fail too, on a mailing list that changes it.
       const failure = await reader.failedVerification(state, effective, usualId);
       if (failure !== null) {
         return finish("no-verdict", "none", REASONS.senderFailed, failure);
+      }
+      // Only direct mail of a sender the user writes to teaches which server writes the account's headers: mail from
+      // unknown senders, which anybody can send in bulk, never does. Nor does mail from the user's own addresses and
+      // domains, which often stays inside the user's own server and carries no such header, nor a From that was
+      // recovered from an unreadable value or names several authors. It is recorded after the failure check.
+      const headers = await readHeaders();
+      if (headers !== null && effective.source === "from" && effective.sender !== null && effective.recovered !== true && effective.authors === undefined && match.source !== "identity") {
+        const sample = authSample(headers["authentication-results"]);
+        await state.authServ.record(message.accountId, { ...sample, domain: effective.sender.domain, time: now() });
       }
     }
     return byList(match);

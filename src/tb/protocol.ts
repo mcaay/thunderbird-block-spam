@@ -120,6 +120,8 @@ export interface Requests {
   cancelSignIn: { request: Record<string, never>; result: null };
   signOut: { request: { id: string }; result: { revocationConfirmed: boolean } };
   clearLog: { request: Record<string, never>; result: null };
+  /** Forgets which server checks the senders of each account, so that it is learned again from the next messages. */
+  relearnServer: { request: Record<string, never>; result: null };
   exportData: { request: Record<string, never>; result: ExportResult };
   importData: { request: { file: unknown; mode: ImportMode }; result: ImportReply };
   /** Takes the last merge back: removes what it added and puts back what it moved, exactly. */
