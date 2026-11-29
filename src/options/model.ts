@@ -2,7 +2,7 @@
 // folder facts from Thunderbird. Every change goes through the background.
 
 import { normalizeAddress } from "../core/address";
-import { accountWaitsForScan, chosenFolders, physicalFolder, resolveMonitoredFolders, resolveSentFolders } from "../core/folders";
+import { chosenFolders, physicalFolder, resolveMonitoredFolders, resolveSentFolders } from "../core/folders";
 import type { ChosenFolders } from "../core/folders";
 import { folderKey } from "../core/ports";
 import { KEY_ACCESS_POINTS, KEY_ENTRIES, KEY_META, KEY_SETTINGS } from "../core/keys";
@@ -154,7 +154,8 @@ export function waitingWithoutSent(model: Model, accountIds: readonly string[]):
   }
   return accountIds.filter((accountId) => {
     const account = model.accounts.find((candidate) => candidate.id === accountId);
-    return account !== undefined && accountWaitsForScan(settings, accountId) && account.inboxes.length > 0 && sentFolders(account, settings).length === 0;
+    // An account without a Sent folder is protected like any other; the scan only says that nobody is learned from it.
+    return account !== undefined && account.inboxes.length > 0 && sentFolders(account, settings).length === 0;
   });
 }
 

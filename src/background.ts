@@ -785,7 +785,7 @@ async function coverAccounts(): Promise<void> {
   }
   // An account with an Inbox and no Sent folder waits like one whose Sent folder gave nothing, until a Sent folder of it
   // is chosen and read, or the user protects it without the scan.
-  const unscanned = unscannedAccounts(accountIds, sent, state.scanned ?? [], noSent);
+  const unscanned = unscannedAccounts(accountIds, sent, state.scanned ?? []);
   if (legacy || (state.scanned ?? []).length > 0) {
     const now = Date.now();
     let switches = state.settings.accountSwitches;
@@ -1082,7 +1082,7 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
       await afterCompleteScan(state, result.read, from, result.whole).catch((error: unknown) => console.error("Block Spam: the end of the scan could not be stored", error));
       // Named only while no scan read it, earlier or now.
       const facts = await sentFacts(state).catch(() => null);
-      const unscanned = facts === null ? null : unscannedAccounts(facts.accountIds, facts.sent, state.scanned ?? [], facts.noSent);
+      const unscanned = facts === null ? null : unscannedAccounts(facts.accountIds, facts.sent, state.scanned ?? []);
       current.empty = unscanned === null ? nothing : nothing.filter((accountId) => unscanned.includes(accountId));
       current.emptyFolders = result.missing.filter((folder) => current.empty.includes(folder.accountId));
     }

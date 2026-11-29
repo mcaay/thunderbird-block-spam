@@ -116,16 +116,16 @@ export function scanResult(
 }
 
 /**
- * The accounts that no complete scan read, or one of whose Sent folders it did not read, and those of `noSent` (see
- * withoutSentFolder) whose record holds no folder: a scan read nothing of them. One whose record holds a Sent folder it
- * had stays read, also while Thunderbird does not give that folder.
+ * The accounts that no complete scan read, or one of whose Sent folders it did not read. An account without a Sent
+ * folder (see withoutSentFolder) counts as read once a complete scan recorded it: it stays protected, and the scan only
+ * says that nobody is learned from it. One whose record holds a Sent folder it had stays read, also while Thunderbird
+ * does not give that folder.
  */
-export function unscannedAccounts(accountIds: readonly string[], sentFolders: readonly FolderRef[], scanned: readonly ScannedAccount[], noSent: readonly string[] = []): string[] {
+export function unscannedAccounts(accountIds: readonly string[], sentFolders: readonly FolderRef[], scanned: readonly ScannedAccount[]): string[] {
   return accountIds.filter((accountId) => {
     const record = scanned.find((item) => item.accountId === accountId);
     return (
       record === undefined ||
-      (noSent.includes(accountId) && record.folders.length === 0) ||
       sentFolders.some((folder) => folder.accountId === accountId && !record.folders.includes(folder.path))
     );
   });

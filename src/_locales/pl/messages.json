@@ -822,13 +822,13 @@
     "message": "Zawiera niewidoczny znak, więc nigdy nie pasuje do poczty. Usuń wpis i dodaj adres ponownie."
   },
   "scanNoSentFolder_one": {
-    "message": "Thunderbird nie zna folderu wysłanej poczty konta $2. Jeśli wysyłasz z niego pocztę, wybierz ten folder w panelu $3, w części $4, i przeskanuj ponownie; jeśli nigdy tego nie robisz, chroń je bez skanowania."
+    "message": "Thunderbird nie zna folderu wysłanej poczty konta $2, więc osoby, do których z niego piszesz, nie są poznane. Jeśli wysyłasz z niego pocztę, wybierz ten folder w panelu $3, w części $4, i przeskanuj ponownie."
   },
   "scanNoSentFolder_few": {
-    "message": "Thunderbird nie zna folderów wysłanej poczty kont $2. Jeśli wysyłasz z nich pocztę, wybierz ich foldery w panelu $3, w części $4, i przeskanuj ponownie; jeśli nigdy tego nie robisz, chroń je bez skanowania."
+    "message": "Thunderbird nie zna folderów wysłanej poczty kont $2, więc osoby, do których z nich piszesz, nie są poznane. Jeśli wysyłasz z nich pocztę, wybierz ich foldery w panelu $3, w części $4, i przeskanuj ponownie."
   },
   "scanNoSentFolder_many": {
-    "message": "Thunderbird nie zna folderów wysłanej poczty kont $2. Jeśli wysyłasz z nich pocztę, wybierz ich foldery w panelu $3, w części $4, i przeskanuj ponownie; jeśli nigdy tego nie robisz, chroń je bez skanowania."
+    "message": "Thunderbird nie zna folderów wysłanej poczty kont $2, więc osoby, do których z nich piszesz, nie są poznane. Jeśli wysyłasz z nich pocztę, wybierz ich foldery w panelu $3, w części $4, i przeskanuj ponownie."
   },
   "newAccountsAiLabel": {
     "message": "Pytaj usługi AI o pocztę kont, które dodam później"

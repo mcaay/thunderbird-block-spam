@@ -260,7 +260,7 @@ describe("what a complete scan read", () => {
     expect(again.missing).toEqual([{ accountId: "a2", path: "/Sent" }]);
   });
 
-  it("never counts an account with an Inbox and no Sent folder as read: a scan reads nothing of it", () => {
+  it("records an account with an Inbox and no Sent folder as read, but never as whole: a scan reads nothing of it", () => {
     const sent = [
       { accountId: "a1", path: "/Sent" },
       { accountId: "a1", path: "/Sent/Clients" },
@@ -275,13 +275,12 @@ describe("what a complete scan read", () => {
     // Recorded, so that a complete scan counts, but not whole: its switch is not turned on by the scan.
     expect(result.read.map((item) => item.accountId)).toEqual(["a1", "a2", "a3", "a4"]);
     expect(result.whole).toEqual(["a1", "a2", "a4"]);
-    // Whatever a record says, also one an earlier version wrote, it is not read until a Sent folder of it is.
-    expect(unscannedAccounts(["a1", "a2", "a3", "a4"], sent, result.read, noSent)).toEqual(["a3"]);
+    // Once recorded it stays protected like the others: the scan only says that nobody is learned from it.
     expect(unscannedAccounts(["a1", "a2", "a3", "a4"], sent, result.read)).toEqual([]);
     // What an earlier complete scan read of a Sent folder it had stays read, also while Thunderbird gives no Sent folder.
     const earlier = [{ accountId: "a3", folders: ["/Sent"] }];
     const again = scanResult([{ accountId: "a3", folders: [] }], () => false, earlier, noSent);
     expect(again).toEqual({ read: [], whole: [], missing: [] });
-    expect(unscannedAccounts(["a3"], sent, earlier, noSent)).toEqual([]);
+    expect(unscannedAccounts(["a3"], sent, earlier)).toEqual([]);
   });
 });
