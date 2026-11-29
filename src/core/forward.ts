@@ -59,9 +59,10 @@ export interface EffectiveSender {
    */
   authors?: readonly Sender[];
   /**
-   * For a wrapped forward: every mailbox that the source naming its original sender gives (X-Original-From,
-   * X-Original-Sender, the labelled line of the forwarded text, the From of the attached message), in order, when it
-   * gives more than one. The first is the sender; one of the others on a list makes whom the message is from unclear.
+   * For a wrapped forward: every mailbox that the source naming its original sender gives (X-Original-From and
+   * X-Original-Sender together, the labelled line of the forwarded text, the From of the attached message), in order,
+   * when it gives more than one. The first is the sender; one of the others on a list makes whom the message is from
+   * unclear.
    */
   originalAuthors?: readonly Sender[];
   /**
@@ -127,9 +128,10 @@ export function isForwardWrapper(subject: string, attachments: readonly { messag
 
 /**
  * The effective sender is the address in From, except when From is a forwarding
- * mailbox. Then it is the first of: X-Original-From, X-Original-Sender, the address
- * on the first body line that starts with a forwarded-header label, the From of the
- * first attached message. The forwarding mailbox itself is never the effective sender.
+ * mailbox. Then it is the first of: X-Original-From, X-Original-Sender (both read
+ * together, as one source), the address on the first body line that starts with a
+ * forwarded-header label, the From of the first attached message. The forwarding
+ * mailbox itself is never the effective sender.
  *
  * The body line comes before the attachment because the forwarding mailbox writes it,
  * while an attached message is whatever the original sender attached: an inline
@@ -168,14 +170,15 @@ export async function resolveEffectiveSender(
    * when it gives several, every mailbox but this message's own forwarding mailbox, the sender first, so that one of
    * them on a list is seen, also one that is a forwarding mailbox too.
    */
-  const found = (values: readonly string[], source: SenderSource): EffectiveSender | null => {
+  const found = (values: readonly string[], source: SenderSource | ((sender: Sender) => SenderSource)): EffectiveSender | null => {
     const mailboxes = distinctSenders(values);
     const sender = mailboxes.find((item) => !forwardingMailboxes.has(item.address));
     if (sender === undefined) {
       return null;
     }
     const others = mailboxes.filter((item) => item !== sender && item.address !== from.address);
-    return { sender, forwarder: from.address, source, ...outer, ...(others.length > 0 ? { originalAuthors: [sender, ...others] } : {}) };
+    const named = typeof source === "string" ? source : source(sender);
+    return { sender, forwarder: from.address, source: named, ...outer, ...(others.length > 0 ? { originalAuthors: [sender, ...others] } : {}) };
   };
 
   /**
@@ -189,20 +192,24 @@ export async function resolveEffectiveSender(
   } catch {
     return unreadable;
   }
+  // Both headers are one source: every mailbox of every value of either is kept, X-Original-From first, so that one
+  // of them on a list is seen when they name different senders.
+  const named: Record<"x-original-from" | "x-original-sender", string[]> = { "x-original-from": [], "x-original-sender": [] };
   for (const name of ["x-original-from", "x-original-sender"] as const) {
-    // Every value of the header is the same source: all its mailboxes are kept.
-    const addresses: string[] = [];
     for (const value of headers[name] ?? []) {
       try {
-        addresses.push(...(await sources.parseAddresses(value)));
+        named[name].push(...(await sources.parseAddresses(value)));
       } catch {
         return unreadable;
       }
     }
-    const result = found(addresses, name);
-    if (result !== null) {
-      return result;
-    }
+  }
+  const originalFrom = new Set(distinctSenders(named["x-original-from"]).map((item) => item.address));
+  const inHeaders = found([...named["x-original-from"], ...named["x-original-sender"]], (sender) =>
+    originalFrom.has(sender.address) ? "x-original-from" : "x-original-sender",
+  );
+  if (inHeaders !== null) {
+    return inHeaders;
   }
 
   let body: string;
