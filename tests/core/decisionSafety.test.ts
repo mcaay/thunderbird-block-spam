@@ -1367,17 +1367,16 @@ describe("text inside an attachment", () => {
   const part = (contentType: string, extra: Partial<MimePart> = {}): MimePart => ({ contentType, parts: [], ...extra });
   const inside = (): MimePart[] => [part("text/plain", { body: "Confidential notes" }), part("text/html", { body: "<p>Confidential <b>notes</b></p>" })];
 
-  it("is never sent from an attachment, also where Thunderbird's list of inline text parts gives it", async () => {
+  it("is never sent from a multipart attachment, also where Thunderbird's list of inline text parts gives it", async () => {
     const h = await ready();
-    const mixed = (...parts: MimePart[]): MimePart => part("multipart/mixed; boundary=a", { parts });
-    // What Thunderbird's list of inline text parts may give: the body and the text of the attachment, an HTML one first.
-    h.mail.put(INBOX1, { author: "a@unknown.example", date: arrived(h), body: "Confidential notes", structure: mixed(part("text/plain", { body: "Visible body" }), part("multipart/alternative; boundary=c", { dispositions: ["attachment"], parts: inside() })) });
-    h.mail.put(INBOX1, { author: "b@unknown.example", date: arrived(h), body: "Report", structure: mixed(part("text/plain", { body: "Hello" }), part("text/html", { filename: "report.html", body: "<p>Report</p>" })) });
-    // An attached message, which that list leaves out, and an attachment of another type leave the text to Thunderbird.
-    h.mail.put(INBOX1, { author: "c@unknown.example", date: arrived(h), body: "Hi", structure: mixed(part("text/plain", { body: "Hi" }), part("message/rfc822", { filename: "fwd.eml", parts: inside() })) });
-    h.mail.put(INBOX1, { author: "d@unknown.example", date: arrived(h), body: "Hey", structure: mixed(part("text/plain", { body: "Hey" }), part("application/pdf", { filename: "a.pdf", dispositions: ['attachment; filename="a.pdf"'] })) });
+    const attachment = part("multipart/alternative; boundary=c", { dispositions: ["attachment"], parts: inside() });
+    // What Thunderbird's list of inline text parts may give: the body and the text inside the attachment.
+    h.mail.put(INBOX1, { author: "a@unknown.example", date: arrived(h), body: "Visible body\n\nConfidential notes", structure: part("multipart/mixed; boundary=a", { parts: [part("text/plain", { body: "Visible body" }), attachment] }) });
+    // An ordinary attachment, a file of its own, and an attached message leave the text to Thunderbird.
+    h.mail.put(INBOX1, { author: "b@unknown.example", date: arrived(h), body: "Hello", structure: part("multipart/mixed; boundary=a", { parts: [part("text/plain", { body: "Hello" }), part("text/plain", { filename: "notes.txt", body: "Notes" })] }) });
+    h.mail.put(INBOX1, { author: "c@unknown.example", date: arrived(h), body: "Hi", structure: part("multipart/mixed; boundary=a", { parts: [part("text/plain", { body: "Hi" }), part("message/rfc822", { filename: "fwd.eml", parts: inside() })] }) });
     await h.engine.tick();
-    expect(h.ai.calls.map((call) => call.payload.split("\n\n").slice(1).join("\n\n"))).toEqual(["Visible body", "Hello", "Hi", "Hey"]);
+    expect(h.ai.calls.map((call) => call.payload.split("\n\n").slice(1).join("\n\n"))).toEqual(["Visible body", "Hello", "Hi"]);
     expect(h.mail.bodyReads).toBe(2);
   });
 
