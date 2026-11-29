@@ -26,7 +26,7 @@ import { beforeScan, effectsOf, learned, problemsOf, stateOf } from "../problems
 import type { Section, Shell } from "../section";
 import { loadShortcutKeys } from "../shortcutKeys";
 import { drawState } from "../state";
-import { scanStatusView } from "./scanStatus";
+import { emptyAccountName, scanStatusView } from "./scanStatus";
 
 function startOfToday(): number {
   return new Date().setHours(0, 0, 0, 0);
@@ -325,7 +325,7 @@ export function overviewSection(shell: Shell): Section {
         // Those whose Sent folders gave the last scan no message are named apart: Thunderbird may not have loaded them yet.
         const found = scanning ? [] : (current.status.scan?.empty ?? []);
         const waiting = problem.accountIds.filter((id) => !found.includes(id)).map((id) => accountName(current, id));
-        const nothing = problem.accountIds.filter((id) => found.includes(id)).map((id) => accountName(current, id));
+        const nothing = problem.accountIds.filter((id) => found.includes(id)).map((id) => emptyAccountName(current, id));
         const text = [
           ...(problem.acting ? [beforeScanText(problem, on)] : []),
           ...(waiting.length === 0

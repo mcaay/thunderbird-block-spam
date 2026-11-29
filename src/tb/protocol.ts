@@ -250,10 +250,10 @@ export interface Status {
    */
   repair: string[] | null;
   /**
-   * The scan of this session, while the background page lives, with its start date (null for none) and the accounts
-   * whose Sent folders gave it no message, which do not count as scanned (see RunningScan.empty).
+   * The scan of this session, while the background page lives, with its start date (null for none), the accounts
+   * with a Sent folder that gave it no message, which do not count as scanned, and those folders (see RunningScan.empty).
    */
-  scan: (ScanProgress & { from: number | null; empty: string[] }) | null;
+  scan: (ScanProgress & { from: number | null; empty: string[]; emptyFolders: FolderRef[] }) | null;
   /** The start date of the last complete scan of the sent mail: mail sent before it was not read. Null for none. */
   scanFrom: number | null;
   /**

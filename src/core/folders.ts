@@ -61,6 +61,37 @@ export function withCoverage(scanned: readonly ScannedAccount[], read: readonly 
   return [...scanned.filter((item) => !ids.has(item.accountId)), ...read.map((item) => ({ accountId: item.accountId, folders: [...item.folders] }))];
 }
 
+/**
+ * What a scan that ran to its end read, folder by folder. `reads` is what it was to read (see coverageOf), `gave`
+ * tells whether a folder gave the scan its contents: messages, or a folder confirmed to hold none. The record of an
+ * account takes the folders read now and those an earlier complete scan read (`scanned`); an account with Sent folders
+ * none of which is read so is not recorded, and one without a Sent folder is. `whole` names the accounts all of whose
+ * Sent folders are read, `missing` the folders whose contents were not there and that no scan read: Thunderbird may not
+ * have loaded them, so their account is not covered.
+ */
+export function scanResult(
+  reads: readonly ScannedAccount[],
+  gave: (folder: FolderRef) => boolean,
+  scanned: readonly ScannedAccount[],
+): { read: ScannedAccount[]; whole: string[]; missing: FolderRef[] } {
+  const read: ScannedAccount[] = [];
+  const whole: string[] = [];
+  const missing: FolderRef[] = [];
+  for (const item of reads) {
+    const before = scanned.find((known) => known.accountId === item.accountId)?.folders ?? [];
+    const folders = item.folders.filter((path) => gave({ accountId: item.accountId, path }) || before.includes(path));
+    missing.push(...item.folders.filter((path) => !folders.includes(path)).map((path) => ({ accountId: item.accountId, path })));
+    if (item.folders.length > 0 && folders.length === 0) {
+      continue;
+    }
+    read.push({ accountId: item.accountId, folders });
+    if (folders.length === item.folders.length) {
+      whole.push(item.accountId);
+    }
+  }
+  return { read, whole, missing };
+}
+
 /** The accounts that no complete scan read, or one of whose Sent folders it did not read. */
 export function unscannedAccounts(accountIds: readonly string[], sentFolders: readonly FolderRef[], scanned: readonly ScannedAccount[]): string[] {
   return accountIds.filter((accountId) => {

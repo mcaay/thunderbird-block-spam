@@ -6,8 +6,20 @@ import { t, tn } from "../../tb/i18n";
 import { diagnosticText } from "../diagnostic";
 import { formatDate } from "../format";
 import { h } from "../dom";
-import { accountName, folderView } from "../model";
+import { accountName, folderView, sentFolders } from "../model";
 import type { Model } from "../model";
+
+/**
+ * An account with a Sent folder that gave the last scan nothing, as "No sent mail was found for ..." names it: with
+ * those folders when other Sent folders of it gave mail.
+ */
+export function emptyAccountName(model: Model, accountId: string): string {
+  const name = accountName(model, accountId);
+  const folders = (model.status.scan?.emptyFolders ?? []).filter((folder) => folder.accountId === accountId);
+  const account = model.accounts.find((candidate) => candidate.id === accountId);
+  const all = account === undefined || model.settings === null ? folders.length : sentFolders(account, model.settings).length;
+  return folders.length === 0 || folders.length >= all ? name : `${name} (${folders.map((folder) => folderView(model, folder).name).join(", ")})`;
+}
 
 export interface ScanText {
   running: boolean;
@@ -38,7 +50,7 @@ export function scanText(model: Model): ScanText {
   // A scan that stopped at an end date says so: it leaves newer sent mail unread, so setup step 1 stays open.
   const untilEndDate = scanIsComplete(scan) && scan.untilEndDate;
   // Accounts whose Sent folders gave nothing do not count as scanned: Thunderbird may not have loaded those folders.
-  const nothing = scanIsComplete(scan) && !untilEndDate ? scan.empty.map((id) => accountName(model, id)) : [];
+  const nothing = scanIsComplete(scan) && !untilEndDate ? scan.empty.map((id) => emptyAccountName(model, id)) : [];
   const nothingText = nothing.length === 0 ? "" : tn("scanNothingFound", nothing.length, nothing.join(", "));
   const empty = scanIsComplete(scan) && !untilEndDate && (scan.scanned === 0 || nothing.length > 0);
   // A start date is the user's choice of how far back the contacts go: the people last written to before it are not learned.

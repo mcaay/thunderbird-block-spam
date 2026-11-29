@@ -9,6 +9,7 @@ import {
   refusedFolders,
   resolveMonitoredFolders,
   resolveProtectedFolders,
+  scanResult,
   screeningFolderPaths,
   withAccountAi,
   withAccountSwitch,
@@ -167,5 +168,26 @@ describe("protection per account", () => {
     expect(accountAsksAi({ accountSwitches: withAccountSwitch(off, ACCOUNT, true, 9) }, ACCOUNT)).toBe(false);
     // Asked again: the switch of protection stays as it was.
     expect(withAccountAi(off, ACCOUNT, true)).toEqual([{ accountId: ACCOUNT, on: false, at: 5, scan: "waiting", since: 3 }]);
+  });
+});
+
+describe("what a complete scan read", () => {
+  const reads = [
+    { accountId: "a1", folders: ["/Sent", "/Sent/Clients"] },
+    { accountId: "a2", folders: ["/Sent"] },
+    { accountId: "a3", folders: [] },
+  ];
+  it("takes each Sent folder by itself, and keeps what an earlier scan read", () => {
+    const gave = new Set(["a1 /Sent"]);
+    const result = scanResult(reads, (folder) => gave.has(`${folder.accountId} ${folder.path}`), []);
+    // /Sent/Clients gave nothing: a1 is recorded with /Sent, and is not whole; a2 gave nothing at all and is not recorded.
+    expect(result.read).toEqual([{ accountId: "a1", folders: ["/Sent"] }, { accountId: "a3", folders: [] }]);
+    expect(result.whole).toEqual(["a3"]);
+    expect(result.missing).toEqual([{ accountId: "a1", path: "/Sent/Clients" }, { accountId: "a2", path: "/Sent" }]);
+    // A folder an earlier complete scan read stays read.
+    const again = scanResult(reads, (folder) => gave.has(`${folder.accountId} ${folder.path}`), [{ accountId: "a1", folders: ["/Sent/Clients"] }]);
+    expect(again.read[0]).toEqual({ accountId: "a1", folders: ["/Sent", "/Sent/Clients"] });
+    expect(again.whole).toEqual(["a1", "a3"]);
+    expect(again.missing).toEqual([{ accountId: "a2", path: "/Sent" }]);
   });
 });
