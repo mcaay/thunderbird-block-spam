@@ -3,8 +3,8 @@
 // folder choices are exported with the account's email address.
 
 import { normalizeAddress, ownDomains, parseSender, smartTarget } from "./address";
-import { accountAsksAi, refusedFolders, resolveSentFolders, withAccountAi } from "./folders";
-import type { FolderFacts, ScannedAccount } from "./folders";
+import { accountAsksAi, newlyMonitored, newScreeningFolders, refusedFolders, resolveSentFolders, withAccountAi } from "./folders";
+import type { FolderFacts, FolderSettings, ScannedAccount } from "./folders";
 import { addEntry, entriesFromArray, entryKey, keyOf } from "./lists";
 import type { EntryMap } from "./lists";
 import { folderKey } from "./ports";
@@ -68,6 +68,8 @@ interface ExportedSettings {
   accountsWithoutAi?: string[];
   /** Replies to the user's own messages are never sent to an AI service. Missing in files of earlier versions. */
   neverSendReplies?: boolean;
+  /** Replies whose original message is not found are not sent either. Missing in files of earlier versions. */
+  keepUnfoundReplies?: boolean;
   /** Senders whose mail an AI service let pass join the white list. Missing in files of earlier versions. */
   trustPassedSenders?: boolean;
 }
@@ -228,6 +230,7 @@ export function buildExport(
           return account === undefined ? [] : [account];
         }),
         neverSendReplies: settings.neverSendReplies,
+        keepUnfoundReplies: settings.keepUnfoundReplies,
         trustPassedSenders: settings.trustPassedSenders,
       },
       accessPoints,
@@ -249,6 +252,8 @@ interface ReplacePreview {
   forwardNever: boolean;
   /** The file keeps replies to the user's own messages on this computer, and here they are sent. */
   repliesNever: boolean;
+  /** The file keeps replies whose original message is not found on this computer, and here they are sent. */
+  unfoundKept: boolean;
   /** The file's choice to trust senders whose mail an AI service let pass, when it differs from the one here. */
   trustPassed: boolean | null;
   /** The file's choice for mail without an AI verdict, when it moves such mail and differs from the choice here. */
@@ -259,6 +264,10 @@ interface ReplacePreview {
   forwarding: ForwardingAdded[];
   /** The Sent folders here that the white list learns from now and no longer with the file. */
   sentRemoved: FolderRef[];
+  /** The folders the file adds to those whose new mail is checked. */
+  monitoredAdded: FolderRef[];
+  /** The screening folders the file sets, each where an account had another one or none. */
+  screeningSet: FolderRef[];
 }
 
 /**
@@ -347,6 +356,76 @@ function sentFoldersRemoved(defaults: readonly FolderRef[], before: Pick<Setting
   return resolveSentFolders(defaults, before).filter((folder) => !kept.has(folderKey(folder)));
 }
 
+/** The folders here an import can take: the accounts, the folders there are with their roles, and the defaults of the lists. */
+interface FoldersHere {
+  accounts: readonly AccountInfo[];
+  exists: (folder: FolderRef) => boolean;
+  folderFacts: readonly FolderFacts[];
+  sentDefaults: readonly FolderRef[];
+  inboxes: readonly FolderRef[];
+}
+
+/**
+ * The folders of a replacing file as the import takes them here, over the folder settings `before`: each for the one
+ * account its reference names, only a folder found here, the first screening folder of each account, and none that
+ * the rules of the settings page refuse (a folder that is no real folder, its role, or a second job). A Sent folder the
+ * file stops learning from is never refused. What is left out is `skipped`, as the report names it. The line before
+ * "Replace everything" takes the folders with this too, so that it names what the import will do.
+ */
+function takenFolders(file: Record<keyof FolderSettings, readonly ExportedFolder[]>, before: FolderSettings, here: FoldersHere): { lists: FolderSettings; skipped: SkippedItem[] } {
+  const resolve = accountResolver(here.accounts);
+  const skipped: SkippedItem[] = [];
+  const folders = (list: readonly ExportedFolder[], kind: string): FolderRef[] => {
+    const result: FolderRef[] = [];
+    for (const folder of list) {
+      const accountId = resolve.one(folder.account);
+      if (accountId === undefined) {
+        skipped.push(resolve.all(folder.account).length > 1 ? { kind, item: folder.path, account: folder.account, ambiguous: true } : { kind, item: folder.path, account: folder.account });
+        continue;
+      }
+      const local = { accountId, path: folder.path };
+      if (!here.exists(local)) {
+        skipped.push({ kind, item: folder.path, account: "" });
+        continue;
+      }
+      result.push(local);
+    }
+    return result;
+  };
+  const screening: FolderRef[] = [];
+  for (const folder of folders(file.screeningFolders, "screeningFolder")) {
+    if (!screening.some((existing) => existing.accountId === folder.accountId)) {
+      screening.push(folder);
+    }
+  }
+  const lists: FolderSettings = {
+    sentFoldersAdded: folders(file.sentFoldersAdded, "sentFolder"),
+    sentFoldersRemoved: folders(file.sentFoldersRemoved, "sentFolder"),
+    monitoredFoldersAdded: folders(file.monitoredFoldersAdded, "monitoredFolder"),
+    screeningFolders: screening,
+  };
+  // The rules of the settings page: an Inbox is never a Sent folder, Trash never a screening folder, a saved search
+  // on no list, and a folder has one job at most. A refused folder is skipped and reported like a missing one.
+  const refused = new Set(refusedFolders(before, lists, here.folderFacts, here.sentDefaults, here.inboxes).map(folderKey));
+  const allowed = (list: FolderRef[], kind: string): FolderRef[] =>
+    list.filter((folder) => {
+      if (!refused.has(folderKey(folder))) {
+        return true;
+      }
+      skipped.push({ kind, item: folder.path, account: "", refused: true });
+      return false;
+    });
+  return {
+    lists: {
+      sentFoldersAdded: allowed(lists.sentFoldersAdded, "sentFolder"),
+      sentFoldersRemoved: lists.sentFoldersRemoved,
+      monitoredFoldersAdded: allowed(lists.monitoredFoldersAdded, "monitoredFolder"),
+      screeningFolders: allowed(lists.screeningFolders, "screeningFolder"),
+    },
+    skipped,
+  };
+}
+
 /**
  * What a replacing import of this file would change here, as `applyImport` and the background then do it, read
  * leniently before the file is checked, for the line before "Replace everything".
@@ -355,11 +434,19 @@ export function replacePreview(
   file: unknown,
   here: {
     settings: Pick<Settings, "noVerdictAction" | "observation" | "protection"> &
-      Partial<Pick<Settings, "neverSendReplies" | "trustPassedSenders" | "forwardingMailboxes" | "sentFoldersAdded" | "sentFoldersRemoved">>;
+      Partial<
+        Pick<
+          Settings,
+          "neverSendReplies" | "keepUnfoundReplies" | "trustPassedSenders" | "forwardingMailboxes" | "sentFoldersAdded" | "sentFoldersRemoved" | "monitoredFoldersAdded" | "screeningFolders"
+        >
+      >;
     accounts: readonly AccountInfo[];
     /** The Sent folders Thunderbird gives the accounts here, and the keys (see folderKey) of the folders there are. */
     sentDefaults?: readonly FolderRef[];
     folders?: ReadonlySet<string>;
+    /** The folders there are with their roles, and the Inboxes: the rules the import applies, and the folders already checked. */
+    folderFacts?: readonly FolderFacts[];
+    inboxes?: readonly FolderRef[];
   },
 ): ReplacePreview {
   const record = (typeof file === "object" && file !== null ? file : {}) as { scanned?: unknown; settings?: unknown; entries?: unknown };
@@ -378,22 +465,43 @@ export function replacePreview(
     return (list === "white" || list === "black") && (kind === "address" || kind === "domain") && typeof value === "string" ? [{ list, kind, value }] : [];
   });
   const mailboxes = references(settings.forwardingMailboxes, (item) => item).flatMap((item) => normalizeAddress(item) ?? []);
-  // The Sent folders of the file, as the import takes them: for the one account a reference names, and only folders found here.
-  const fileFolders = (value: unknown): FolderRef[] =>
+  // The folders of the file, as the import takes them: for the one account a reference names, only folders found
+  // here, and only those the rules of the settings page allow.
+  const fileFolders = (value: unknown): ExportedFolder[] =>
     (Array.isArray(value) ? value : []).flatMap((item) => {
       const folder = (typeof item === "object" && item !== null ? item : {}) as { account?: unknown; path?: unknown };
-      const accountId = typeof folder.account === "string" ? resolve.one(folder.account) : undefined;
-      if (accountId === undefined || typeof folder.path !== "string" || (here.folders !== undefined && !here.folders.has(folderKey({ accountId, path: folder.path })))) {
-        return [];
-      }
-      return [{ accountId, path: folder.path }];
+      return typeof folder.account === "string" && typeof folder.path === "string" ? [{ account: folder.account, path: folder.path }] : [];
     });
+  const known = here.folders;
+  const before: FolderSettings = {
+    sentFoldersAdded: here.settings.sentFoldersAdded ?? [],
+    sentFoldersRemoved: here.settings.sentFoldersRemoved ?? [],
+    monitoredFoldersAdded: here.settings.monitoredFoldersAdded ?? [],
+    screeningFolders: here.settings.screeningFolders ?? [],
+  };
+  const taken = takenFolders(
+    {
+      sentFoldersAdded: fileFolders(settings.sentFoldersAdded),
+      sentFoldersRemoved: fileFolders(settings.sentFoldersRemoved),
+      monitoredFoldersAdded: fileFolders(settings.monitoredFoldersAdded),
+      screeningFolders: fileFolders(settings.screeningFolders),
+    },
+    before,
+    {
+      accounts: here.accounts,
+      exists: (folder) => known === undefined || known.has(folderKey(folder)),
+      folderFacts: here.folderFacts ?? [],
+      sentDefaults: here.sentDefaults ?? [],
+      inboxes: here.inboxes ?? [],
+    },
+  ).lists;
   return {
     scanned,
     withoutAi,
     forwardNever: settings.forwardUnresolved === "never",
     // Said only when it changes something: replies stay on this computer by default.
     repliesNever: settings.neverSendReplies === true && here.settings.neverSendReplies === false,
+    unfoundKept: settings.keepUnfoundReplies === true && here.settings.keepUnfoundReplies === false,
     // Said in both directions: on, the white list grows by AI verdicts; off, the mail of such senders is sent again.
     trustPassed: typeof settings.trustPassedSenders === "boolean" && settings.trustPassedSenders !== (here.settings.trustPassedSenders ?? false) ? settings.trustPassedSenders : null,
     movesMail: (action === "junk" || action === "screening") && action !== here.settings.noVerdictAction && !kept ? action : null,
@@ -402,11 +510,9 @@ export function replacePreview(
     sentRemoved:
       here.sentDefaults === undefined || here.settings.sentFoldersAdded === undefined || here.settings.sentFoldersRemoved === undefined
         ? []
-        : sentFoldersRemoved(
-            here.sentDefaults,
-            { sentFoldersAdded: here.settings.sentFoldersAdded, sentFoldersRemoved: here.settings.sentFoldersRemoved },
-            { sentFoldersAdded: fileFolders(settings.sentFoldersAdded), sentFoldersRemoved: fileFolders(settings.sentFoldersRemoved) },
-          ),
+        : sentFoldersRemoved(here.sentDefaults, before, taken),
+    monitoredAdded: here.inboxes === undefined || here.settings.monitoredFoldersAdded === undefined ? [] : newlyMonitored(here.inboxes, before, taken),
+    screeningSet: here.settings.screeningFolders === undefined ? [] : newScreeningFolders(before, taken),
   };
 }
 
@@ -482,6 +588,8 @@ export interface ImportReport {
   forwardNever: boolean;
   /** Replace only: replies to the user's own messages were sent here, and by the file's choice they are not any more. */
   repliesNever: boolean;
+  /** Replace only: replies whose original message is not found were sent here, and by the file's choice they are not any more. */
+  unfoundKept: boolean;
   /** Replace only: the file's choice to trust senders whose mail an AI service let pass, when it changed the one here. */
   trustPassed: boolean | null;
   /** Replace only: the file's choice for mail without an AI verdict when it moves such mail and differs from the choice here. */
@@ -494,6 +602,10 @@ export interface ImportReport {
   forwarding: ForwardingAdded[];
   /** Replace only: the Sent folders here that the white list learned from and no longer does with the file. */
   sentRemoved: FolderRef[];
+  /** Replace only: the folders whose new mail is checked with the file and was not before. */
+  monitoredAdded: FolderRef[];
+  /** Replace only: the screening folders the file set, each where an account had another one or none. */
+  screeningSet: FolderRef[];
   /**
    * For a merge that changed the lists: how to take it back exactly. The keys of the entries it added, and the
    * entries it replaced (they were on the other list) as they were before.
@@ -624,6 +736,7 @@ function parseFile(value: unknown): ExportFile {
         ? {}
         : { accountsWithoutAi: fileArray(settings.accountsWithoutAi, "file.settings.accountsWithoutAi", IMPORT_LIMITS.scannedAccounts, fileString) }),
       ...(settings.neverSendReplies === undefined ? {} : { neverSendReplies: asBoolean(settings.neverSendReplies, "file.settings.neverSendReplies") }),
+      ...(settings.keepUnfoundReplies === undefined ? {} : { keepUnfoundReplies: asBoolean(settings.keepUnfoundReplies, "file.settings.keepUnfoundReplies") }),
       ...(settings.trustPassedSenders === undefined ? {} : { trustPassedSenders: asBoolean(settings.trustPassedSenders, "file.settings.trustPassedSenders") }),
     },
     scanned:
@@ -723,12 +836,15 @@ export function applyImport(
     withoutAi: [],
     forwardNever: false,
     repliesNever: false,
+    unfoundKept: false,
     trustPassed: null,
     movesMail: null,
     observationOff: false,
     addressMissing: [],
     forwarding: [],
     sentRemoved: [],
+    monitoredAdded: [],
+    screeningSet: [],
     undo: null,
   };
 
@@ -833,57 +949,17 @@ export function applyImport(
     return report;
   }
 
-  const folders = (list: readonly ExportedFolder[], kind: string): FolderRef[] => {
-    const result: FolderRef[] = [];
-    for (const folder of list) {
-      const accountId = accountOf(folder.account, kind, folder.path);
-      if (typeof accountId !== "string") {
-        report.skipped.push(accountId);
-        continue;
-      }
-      const local = { accountId, path: folder.path };
-      if (!context.folders.has(folderKey(local))) {
-        report.skipped.push({ kind, item: folder.path, account: "" });
-        continue;
-      }
-      result.push(local);
-    }
-    return result;
-  };
-
-  const screening: FolderRef[] = [];
-  for (const folder of folders(file.settings.screeningFolders, "screeningFolder")) {
-    if (!screening.some((existing) => existing.accountId === folder.accountId)) {
-      screening.push(folder);
-    }
-  }
-  const lists = {
-    sentFoldersAdded: folders(file.settings.sentFoldersAdded, "sentFolder"),
-    sentFoldersRemoved: folders(file.settings.sentFoldersRemoved, "sentFolder"),
-    monitoredFoldersAdded: folders(file.settings.monitoredFoldersAdded, "monitoredFolder"),
-    screeningFolders: screening,
-  } satisfies SettingsPatch;
-  // The rules of the settings page: an Inbox is never a Sent folder, Trash never a screening folder, and a folder
-  // has one job at most. A refused folder is skipped and reported like a missing one.
-  const refused = new Set(
-    refusedFolders(target.settings, applySettingsPatch(checked.settings, lists).settings, context.folderFacts, context.sentDefaults, context.inboxes).map(folderKey),
-  );
-  const allowed = (list: FolderRef[], kind: string): FolderRef[] =>
-    list.filter((folder) => {
-      if (!refused.has(folderKey(folder))) {
-        return true;
-      }
-      report.skipped.push({ kind, item: folder.path, account: "", refused: true });
-      return false;
-    });
+  const taken = takenFolders(file.settings, target.settings, {
+    accounts: context.accounts,
+    exists: (folder) => context.folders.has(folderKey(folder)),
+    folderFacts: context.folderFacts,
+    sentDefaults: context.sentDefaults,
+    inboxes: context.inboxes,
+  });
+  report.skipped.push(...taken.skipped);
   // Protection, the installation time and other local state are kept: importing never
   // switches protection on.
-  const patched = applySettingsPatch(checked.settings, {
-    sentFoldersAdded: allowed(lists.sentFoldersAdded, "sentFolder"),
-    sentFoldersRemoved: lists.sentFoldersRemoved,
-    monitoredFoldersAdded: allowed(lists.monitoredFoldersAdded, "monitoredFolder"),
-    screeningFolders: allowed(lists.screeningFolders, "screeningFolder"),
-  } satisfies SettingsPatch).settings;
+  const patched = applySettingsPatch(checked.settings, taken.lists satisfies SettingsPatch).settings;
   // The choices to keep mail away from AI services come with the file for the accounts found here, and a choice made
   // here is never taken back by it: a restored backup sends nothing that either computer kept away.
   // A reference that more than one account here has keeps each of them away: a privacy choice is never guessed.
@@ -902,6 +978,7 @@ export function applyImport(
   }
   report.forwardNever = file.settings.forwardUnresolved === "never";
   report.repliesNever = file.settings.neverSendReplies === true && !target.settings.neverSendReplies;
+  report.unfoundKept = file.settings.keepUnfoundReplies === true && !target.settings.keepUnfoundReplies;
   // The choice to trust senders whose mail passed comes with the file, as the other choices of the AI pane do; a file of
   // an earlier version without it leaves the one here.
   const trustPassedSenders = file.settings.trustPassedSenders ?? patched.trustPassedSenders;
@@ -914,11 +991,17 @@ export function applyImport(
   // What the file changes for AI services that its other lines do not say: more mail judged by an original sender, and
   // fewer contacts learned. Both are named.
   report.sentRemoved = sentFoldersRemoved(context.sentDefaults, target.settings, patched);
+  // The folders the file starts to act on are named too: mail checked in more folders, and the screening folders,
+  // whose messages from before stay where they are.
+  report.monitoredAdded = newlyMonitored(context.inboxes, target.settings, patched);
+  report.screeningSet = newScreeningFolders(target.settings, patched);
   const settings: Settings = {
     ...patched,
     accountSwitches,
     forwardUnresolved: report.forwardNever ? "never" : patched.forwardUnresolved,
     neverSendReplies: file.settings.neverSendReplies === true || patched.neverSendReplies,
+    // Like the replies to the user's own messages: kept on this computer when either computer keeps them.
+    keepUnfoundReplies: file.settings.keepUnfoundReplies === true || patched.keepUnfoundReplies,
     trustPassedSenders,
   };
 

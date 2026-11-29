@@ -2,6 +2,7 @@
 // identities APIs.
 
 import { normalizeAddress } from "../core/address";
+import { physicalFolder } from "../core/folders";
 import { isForwardWrapper } from "../core/forward";
 import type { MailPort, MimePart, SpecialUse } from "../core/ports";
 import { FolderNotFound, ReadTimedOut } from "../core/ports";
@@ -113,9 +114,11 @@ export class ThunderbirdMail implements MailPort {
   private async folderId(folder: FolderRef): Promise<string> {
     let ids = this.folderIds.get(folder.accountId);
     if (ids === undefined) {
+      // Only a real folder is found: a stored folder that is a saved search, a unified folder or a tag is not watched,
+      // read or moved into or out of, so that its view never stands for the messages of other folders.
       ids = browser.folders
         .query({ accountId: folder.accountId })
-        .then((folders) => new Map(folders.map((item) => [item.path, item.id])));
+        .then((folders) => new Map(folders.filter(physicalFolder).map((item) => [item.path, item.id])));
       this.folderIds.set(folder.accountId, ids);
     }
     const id = (await ids).get(folder.path);

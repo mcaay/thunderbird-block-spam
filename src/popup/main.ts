@@ -5,6 +5,7 @@
 // the protection switch.
 
 import type { CommandName } from "../core/commandNames";
+import { physicalFolder } from "../core/folders";
 import { processedId } from "../core/processed";
 import type { SenderInfo } from "../core/engine";
 import { KEY_ACCESS_POINTS, KEY_SETTINGS, logEntryKey } from "../core/keys";
@@ -84,12 +85,10 @@ async function accountFacts(): Promise<AccountFacts[]> {
     browser.folders.query({ specialUse: ["inbox"] }),
     browser.folders.query({ specialUse: ["junk"] }),
   ]);
-  const real = (folder: { isRoot?: boolean; isVirtual?: boolean; isUnified?: boolean; isTag?: boolean }): boolean =>
-    folder.isRoot !== true && folder.isVirtual !== true && folder.isUnified !== true && folder.isTag !== true;
   return accounts.map((account) => ({
     id: account.id,
-    inboxes: inboxes.filter((folder) => folder.accountId === account.id && real(folder)).map((folder) => ({ accountId: account.id, path: folder.path })),
-    hasJunk: junk.some((folder) => folder.accountId === account.id && real(folder)),
+    inboxes: inboxes.filter((folder) => folder.accountId === account.id && physicalFolder(folder)).map((folder) => ({ accountId: account.id, path: folder.path })),
+    hasJunk: junk.some((folder) => folder.accountId === account.id && physicalFolder(folder)),
   }));
 }
 
@@ -518,7 +517,7 @@ function showScoreMessage(message: string, isError = false, withLog = false): vo
 }
 
 /** Confirmation: the content of the selected messages, and how many they are, is sent to the services named, in their order. */
-function confirmScoring(tabId: number, count: number, token: string, withoutAi: number, destinations: readonly Destination[] | undefined): void {
+function confirmScoring(tabId: number, count: number, token: string, withoutAi: number, destinations: readonly Destination[] | undefined, repliesKept: boolean): void {
   const send_ = button(t("popupScoreSend"), () => {
     replace(scoreBox, h("p", { class: "description", attrs: { role: "status" } }, h("span", { class: "spinner" }), " ", t("popupScoring")));
     void (async () => {
@@ -546,7 +545,7 @@ function confirmScoring(tabId: number, count: number, token: string, withoutAi: 
   replace(
     scoreBox,
     // Mail of an account kept away from AI services is not sent by the test either.
-    h("p", { text: confirmText(count, withoutAi, destinations) }),
+    h("p", { text: confirmText(count, withoutAi, destinations, repliesKept) }),
     h(
       "div",
       { class: "row" },
@@ -571,8 +570,10 @@ async function askToScore(): Promise<void> {
       showScoreMessage(t("popupNothingSelected"), true);
       return;
     }
-    const selection = await send("selection", { tabId, confirm: true });
+    const [selection, stored] = await Promise.all([send("selection", { tabId, confirm: true }), browser.storage.local.get(KEY_SETTINGS)]);
     const { count, limit, token, withoutAi } = selection;
+    // While replies to the user's own messages are kept from AI services, the test does not send them either.
+    const repliesKept = storedSettings(stored[KEY_SETTINGS])?.neverSendReplies !== false;
     // The services the mail would go to, in the order they are tried. Read leniently: a background without the list names none.
     const destinations = readDestinations((selection as { destinations?: unknown }).destinations);
     if (count === 0) {
@@ -580,7 +581,7 @@ async function askToScore(): Promise<void> {
     } else if (count > limit || token === null) {
       showScoreMessage(t("popupScoreTooMany", limit), true);
     } else {
-      confirmScoring(tabId, count, token, withoutAi, destinations);
+      confirmScoring(tabId, count, token, withoutAi, destinations, repliesKept);
     }
   } catch (error) {
     showScoreMessage(errorText(error), true);

@@ -530,6 +530,42 @@ describe("settings and state", () => {
     expect(() => applySettingsPatch(defaultSettings(NOW), { neverSendReplies: 1 })).toThrow();
   });
 
+  it("scores replies whose original is not found unless the user chose to keep them, also with settings stored before the switch existed", () => {
+    const { keepUnfoundReplies, ...older } = defaultSettings(NOW);
+    expect(keepUnfoundReplies).toBe(false);
+    expect(validateSettings(older).keepUnfoundReplies).toBe(false);
+    expect(validateSettings({ ...older, keepUnfoundReplies: true }).keepUnfoundReplies).toBe(true);
+    expect(invalidSettings(older)).toEqual([]);
+    expect(invalidSettings({ ...older, keepUnfoundReplies: "yes" })).toEqual(["keepUnfoundReplies"]);
+    expect(applySettingsPatch(defaultSettings(NOW), { keepUnfoundReplies: true }).settings.keepUnfoundReplies).toBe(true);
+    expect(() => applySettingsPatch(defaultSettings(NOW), { keepUnfoundReplies: 1 })).toThrow();
+  });
+
+  it("keeps per account when its screening folder was chosen, by a change of the settings and by a commit, and reads older meta without it", async () => {
+    const { state, store } = await makeState();
+    expect(state.meta.screeningSince).toEqual({});
+    const before = state.settings;
+    state.settings = { ...before, screeningFolders: [{ accountId: "a1", path: "/Screening" }] };
+    const saving = state.saveSettingsChanged(before, NOW + 5);
+    // Taken at once, with the settings in force: a sweep that runs while they are stored never sees the folder without its time.
+    expect(state.meta.screeningSince).toEqual({ a1: NOW + 5 });
+    await saving;
+    expect((await reload(store)).meta.screeningSince).toEqual({ a1: NOW + 5 });
+    // Another change keeps the time of a folder that stays; a commit (an import) that sets another folder starts it again.
+    const kept = state.settings;
+    state.settings = { ...kept, cutoff: 0.5 };
+    await state.saveSettingsChanged(kept, NOW + 9);
+    expect(state.meta.screeningSince).toEqual({ a1: NOW + 5 });
+    const next = { ...state.settings, screeningFolders: [{ accountId: "a1", path: "/Screening" }, { accountId: "a2", path: "/Later" }] };
+    await state.commit({ settings: next, entries: new Map(state.entries), accessPoints: state.accessPoints }, NOW + 20);
+    expect(state.meta.screeningSince).toEqual({ a1: NOW + 5, a2: NOW + 20 });
+    expect((await reload(store)).meta.screeningSince).toEqual({ a1: NOW + 5, a2: NOW + 20 });
+    // Meta stored before the time was kept, or with a value that is no time, reads as none: such a folder counts from 0.
+    const { state: older } = await makeState({ meta: { lastTick: 1, hostId: "urn:uuid:host", screeningSince: { a1: "soon", a2: 7 } } });
+    expect(older.meta.screeningSince).toEqual({ a2: 7 });
+    expect(older.meta.screeningSince.a1 ?? 0).toBe(0);
+  });
+
   it("trusts nobody whose mail an AI service let pass unless the user chose it, also with settings stored before the switch existed", () => {
     const { trustPassedSenders, ...older } = defaultSettings(NOW);
     expect(trustPassedSenders).toBe(false);

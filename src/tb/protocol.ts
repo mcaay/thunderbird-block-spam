@@ -71,7 +71,8 @@ export interface Requests {
   noVerdictAfterScan: { request: { action: MovingAction }; result: null };
   /** Calls that choice off, and forgets what the last one came to. */
   clearNoVerdictWish: { request: Record<string, never>; result: null };
-  updateSettings: { request: { patch: SettingsPatch }; result: { invalid: string[] } };
+  /** `screeningHeld`: the screening folders chosen by the change that hold messages already, with how many. */
+  updateSettings: { request: { patch: SettingsPatch }; result: { invalid: string[]; screeningHeld: { accountId: string; path: string; count: number }[] } };
   /**
    * Without a kind, a value with a name before an "@" is an address and anything else a domain. `undo` is what takes
    * the add back exactly: the key to remove, or the entry as it was before it was moved or marked as made by hand.

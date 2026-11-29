@@ -38,7 +38,7 @@ import { COMMAND_LABELS, COMMANDS, isCommandName } from "./core/commandNames";
 import type { CommandName } from "./core/commandNames";
 import { errorText } from "./core/decision";
 import { applySettingsPatch, manualEntry } from "./core/edit";
-import { accountAsksAi, accountProtected, accountProtectedSince, accountWaitsForScan, chosenFolders, coverageOf, mayJoin, refusedFolders, resolveSentFolders, scanResult, screeningFolderPaths, unscannedAccounts, withAccountAi, withAccountSwitch } from "./core/folders";
+import { accountAsksAi, accountProtected, accountProtectedSince, accountWaitsForScan, chosenFolders, coverageOf, folderFactsOf, mayJoin, newScreeningFolders, refusedFolders, resolveSentFolders, scanResult, screeningFolderPaths, unscannedAccounts, withAccountAi, withAccountSwitch } from "./core/folders";
 import type { FolderFacts } from "./core/folders";
 import { Engine, stopsBeforeNow } from "./core/engine";
 import type { CommandOutcome, CommandUndo, LogActionUndo, ScanProgress } from "./core/engine";
@@ -1831,12 +1831,15 @@ function findPoint(state: AppState, id: string): AccessPoint {
   return point;
 }
 
-/** The folders of the given accounts with the roles Thunderbird gives them. An account that is gone has none. */
+/**
+ * The folders of the given accounts with the roles Thunderbird gives them, and whether each is a real folder: a saved
+ * search, a unified folder or a tag joins no list. An account that is gone has none.
+ */
 async function folderFacts(accountIds: ReadonlySet<string>): Promise<FolderFacts[]> {
   const facts: FolderFacts[] = [];
   for (const accountId of accountIds) {
     const folders = await browser.folders.query({ accountId }).catch(() => []);
-    facts.push(...folders.map((folder) => ({ accountId, path: folder.path, specialUse: folder.specialUse })));
+    facts.push(...folders.map((folder) => folderFactsOf(accountId, folder)));
   }
   return facts;
 }
@@ -1922,7 +1925,7 @@ async function createScreeningFolder(accountId: string): Promise<{ path: string 
   if (folder !== undefined && !state.settings.screeningFolders.some((item) => item.accountId === accountId && item.path === folder?.path)) {
     // A folder of that name that has another job already is not made the screening folder behind the user's back.
     const chosen = chosenFolders(await mail.specialFolders("sent"), inboxes, state.settings);
-    if (!mayJoin("screening", { accountId, path: folder.path, specialUse: folder.specialUse }, chosen)) {
+    if (!mayJoin("screening", folderFactsOf(accountId, folder), chosen)) {
       throw new ValidationError(`screening: ${folder.path} has another role`, "folder-role");
     }
   }
@@ -1946,11 +1949,13 @@ async function createScreeningFolder(accountId: string): Promise<{ path: string 
       folder = await create(inbox.id, folderName);
     }
   }
-  state.settings.screeningFolders = [
-    ...state.settings.screeningFolders.filter((item) => item.accountId !== accountId),
-    { accountId, path: folder.path },
-  ];
-  await state.saveSettings();
+  const before = state.settings;
+  state.settings = {
+    ...state.settings,
+    screeningFolders: [...state.settings.screeningFolders.filter((item) => item.accountId !== accountId), { accountId, path: folder.path }],
+  };
+  // The time the folder became the screening folder is kept with it: the sweep releases only mail that arrived since.
+  await state.saveSettingsChanged(before, Date.now());
   mail.resetCache();
   return { path: folder.path };
 }
@@ -2104,7 +2109,16 @@ const handlers: Handlers = {
     const before = state.settings;
     state.settings = settings;
     // A change of the settings of forwarded mail answers the warning about forwards sent without their original sender.
+    // A screening folder chosen now counts from now: the sweep leaves the messages it holds already where they are.
     await state.saveSettingsChanged(before, Date.now());
+    // How many messages a screening folder chosen now holds already, so that the menu can say that they stay there.
+    const screeningHeld: { accountId: string; path: string; count: number }[] = [];
+    for (const folder of newScreeningFolders(before, settings)) {
+      const count = await mail.messageCount(folder).catch(() => null);
+      if (count !== null && count > 0) {
+        screeningHeld.push({ ...folder, count });
+      }
+    }
     if (sentChanged) {
       // A Sent folder that no scan read is scanned before its account is protected again.
       await coverAccounts().catch((error: unknown) => console.warn("Block Spam: the scanned accounts could not be checked", error));
@@ -2126,7 +2140,7 @@ const handlers: Handlers = {
       // Chosen by hand: a choice that waited for the scan is settled by this, and what the last one came to is history.
       await saveWish({ ...wish, noVerdict: null, noVerdictOutcome: null });
     }
-    return { invalid };
+    return { invalid, screeningHeld };
   },
 
   async addEntry(args) {
@@ -2564,7 +2578,8 @@ const handlers: Handlers = {
     for (const account of accounts) {
       for (const folder of await browser.folders.query({ accountId: account.id })) {
         folders.add(folderKey({ accountId: account.id, path: folder.path }));
-        facts.push({ accountId: account.id, path: folder.path, specialUse: folder.specialUse ?? [] });
+        // A folder that is no real folder (a saved search, say) is refused, as the settings page does not offer it.
+        facts.push(folderFactsOf(account.id, folder));
       }
     }
     const [sentDefaults, inboxes, identities] = await Promise.all([mail.specialFolders("sent"), mail.specialFolders("inbox"), mail.identities()]);

@@ -5,12 +5,17 @@ import {
   accountProtectedSince,
   chosenFolders,
   folderCandidates,
+  folderFactsOf,
   mayJoin,
+  newlyMonitored,
+  newScreeningFolders,
+  physicalFolder,
   refusedFolders,
   resolveMonitoredFolders,
   resolveProtectedFolders,
   scanResult,
   screeningFolderPaths,
+  screeningSinceAfter,
   withAccountAi,
   withAccountSwitch,
 } from "../../src/core/folders";
@@ -58,8 +63,9 @@ describe("the folders a menu offers", () => {
     expect(paths(folderCandidates("monitored", ALL, chosen()))).toEqual(["/Archive", "/Newsletters", "/Sent from phone", "/Screening"]);
   });
 
-  it("offers as the screening folder neither the Inbox, nor Sent, nor Junk or Trash", () => {
-    expect(paths(folderCandidates("screening", ALL, chosen()))).toEqual(["/Archive", "/Newsletters", "/Sent from phone", "/Screening"]);
+  it("offers as the screening folder neither the Inbox, nor Sent, nor Junk, Trash or the Archives", () => {
+    // The sweep moves mail out of a screening folder: the mail the user put away in the Archives stays there.
+    expect(paths(folderCandidates("screening", ALL, chosen()))).toEqual(["/Newsletters", "/Sent from phone", "/Screening"]);
   });
 
   it("gives a folder one job at most: what is on one list is offered for no other", () => {
@@ -70,7 +76,22 @@ describe("the folders a menu offers", () => {
     });
     expect(paths(folderCandidates("sent", ALL, now))).toEqual(["/Archive"]);
     expect(paths(folderCandidates("monitored", ALL, now))).toEqual(["/Archive"]);
-    expect(paths(folderCandidates("screening", ALL, now))).toEqual(["/Archive"]);
+    expect(paths(folderCandidates("screening", ALL, now))).toEqual([]);
+  });
+
+  it("puts a folder that is no real folder on no list: a saved search, a unified folder, a tag or the root", () => {
+    for (const kind of [{ isVirtual: true }, { isUnified: true }, { isTag: true }, { isRoot: true }]) {
+      expect(physicalFolder(kind)).toBe(false);
+      const view = folderFactsOf(ACCOUNT, { path: "/Clients", specialUse: [], ...kind });
+      for (const list of ["sent", "monitored", "screening"] as const) {
+        expect(mayJoin(list, view, chosen())).toBe(false);
+      }
+      // The background refuses it too, whatever the page offered.
+      expect(paths(refusedFolders(settings(), settings({ screeningFolders: [ref(view)] }), [...ALL, view], [ref(SENT)], [ref(INBOX)]))).toEqual(["/Clients"]);
+    }
+    expect(physicalFolder({ isRoot: false, isVirtual: false, isUnified: false, isTag: false })).toBe(true);
+    expect(physicalFolder({})).toBe(true);
+    expect(folderFactsOf(ACCOUNT, { path: "/Clients", specialUse: ["archives"] })).toEqual({ accountId: ACCOUNT, path: "/Clients", specialUse: ["archives"], physical: true });
   });
 
   it("offers a Sent folder again that the user took off the list", () => {
@@ -90,6 +111,34 @@ describe("the folders a menu offers", () => {
 
   it("can leave nothing to offer", () => {
     expect(folderCandidates("sent", [INBOX, SENT, JUNK, TRASH], chosen())).toEqual([]);
+  });
+});
+
+describe("the time a screening folder was chosen", () => {
+  const work = (path: string): FolderRef => ({ accountId: "work", path });
+  const home = (path: string): FolderRef => ({ accountId: "home", path });
+
+  it("starts now for a new folder, stays for a folder kept, and goes with the folder", () => {
+    const before = { screeningFolders: [work("/Screening"), home("/Later")] };
+    const since = { work: 100, home: 200 };
+    expect(screeningSinceAfter(since, before, { screeningFolders: [work("/Screening"), home("/Other")] }, 900)).toEqual({ work: 100, home: 900 });
+    expect(screeningSinceAfter(since, before, { screeningFolders: [work("/Screening")] }, 900)).toEqual({ work: 100 });
+    expect(newScreeningFolders(before, { screeningFolders: [work("/Screening"), home("/Other")] })).toEqual([home("/Other")]);
+  });
+
+  it("has no time for a folder chosen before the time was kept: it counts as 0", () => {
+    const before = { screeningFolders: [work("/Screening")] };
+    expect(screeningSinceAfter({}, before, before, 900)).toEqual({});
+    expect(screeningSinceAfter({}, before, { screeningFolders: [work("/Screening"), home("/Later")] }, 900)).toEqual({ home: 900 });
+  });
+});
+
+describe("the folders a change starts to check", () => {
+  it("names the folders added to those monitored, not the Inboxes or what was monitored before", () => {
+    const before = settings({ monitoredFoldersAdded: [ref(NEWSLETTERS)] });
+    const after = settings({ monitoredFoldersAdded: [ref(NEWSLETTERS), ref(INBOX), ref(SENT_PHONE)] });
+    expect(paths(newlyMonitored([ref(INBOX)], before, after))).toEqual(["/Sent from phone"]);
+    expect(newlyMonitored([ref(INBOX)], after, before)).toEqual([]);
   });
 });
 

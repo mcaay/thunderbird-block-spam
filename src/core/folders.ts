@@ -22,8 +22,11 @@ export function resolveSentFolders(defaults: readonly FolderRef[], settings: Pic
   return unique([...defaults, ...settings.sentFoldersAdded]).filter((folder) => !removed.has(folderKey(folder)));
 }
 
+/** The settings that name folders. */
+export type FolderSettings = Pick<Settings, "sentFoldersAdded" | "sentFoldersRemoved" | "monitoredFoldersAdded" | "screeningFolders">;
+
 /** The Inbox of every account, plus folders the user added. */
-export function resolveMonitoredFolders(inboxes: readonly FolderRef[], settings: Settings): FolderRef[] {
+export function resolveMonitoredFolders(inboxes: readonly FolderRef[], settings: Pick<Settings, "monitoredFoldersAdded">): FolderRef[] {
   return unique([...inboxes, ...settings.monitoredFoldersAdded]);
 }
 
@@ -151,9 +154,36 @@ export function resolveProtectedFolders(inboxes: readonly FolderRef[], settings:
 // Which folder can be right in which list. A menu offers only those, and the
 // background refuses the others, so the rule does not live in a page alone.
 
-/** A folder with the roles Thunderbird gives it: "inbox", "sent", "junk", "trash", "drafts", "templates", "outbox", "archives". */
+/** What Thunderbird says a folder is, beyond its roles. */
+export interface FolderKind {
+  isRoot?: boolean;
+  isVirtual?: boolean;
+  isUnified?: boolean;
+  isTag?: boolean;
+}
+
+/**
+ * Whether a folder holds its own messages: not the root of an account, nor a view of other folders (a saved search, a
+ * unified folder, a tag). Only such a folder can be on a list, so that a folder Block Spam watches, learns from or
+ * moves mail out of never shows messages of another folder. The menus, the settings the background takes, the import
+ * and the folders the background looks up for stored settings ask this one check.
+ */
+export function physicalFolder(folder: FolderKind): boolean {
+  return folder.isRoot !== true && folder.isVirtual !== true && folder.isUnified !== true && folder.isTag !== true;
+}
+
+/**
+ * A folder with the roles Thunderbird gives it: "inbox", "sent", "junk", "trash", "drafts", "templates", "outbox",
+ * "archives". `physical` is false for a folder that is no real folder (see physicalFolder): it joins no list.
+ */
 export interface FolderFacts extends FolderRef {
   specialUse: readonly string[];
+  physical?: boolean;
+}
+
+/** The facts of a folder as Thunderbird reports it, in an account. */
+export function folderFactsOf(accountId: string, folder: FolderKind & { path: string; specialUse?: readonly string[] }): FolderFacts {
+  return { accountId, path: folder.path, specialUse: folder.specialUse ?? [], physical: physicalFolder(folder) };
 }
 
 /** The three lists of folders a user chooses. */
@@ -163,11 +193,12 @@ type FolderList = "sent" | "monitored" | "screening";
  * The roles in Thunderbird that rule a folder out. An Inbox on the Sent list would
  * put the recipients of incoming mail on the white list; Junk and Trash hold mail
  * that was dealt with; Drafts, Templates and the Outbox hold mail that was not sent.
+ * The Archives hold mail the user put away: the screening sweep would move it out.
  */
 const RULED_OUT: Record<FolderList, readonly string[]> = {
   sent: ["inbox", "junk", "trash", "drafts", "templates", "outbox"],
   monitored: ["sent", "junk", "trash", "drafts", "templates", "outbox"],
-  screening: ["inbox", "sent", "junk", "trash", "drafts", "templates", "outbox"],
+  screening: ["inbox", "sent", "junk", "trash", "drafts", "templates", "outbox", "archives"],
 };
 
 /** The folders that are on each list now, the defaults included. */
@@ -177,7 +208,7 @@ export interface ChosenFolders {
   screening: readonly FolderRef[];
 }
 
-export function chosenFolders(sentDefaults: readonly FolderRef[], inboxes: readonly FolderRef[], settings: Settings): ChosenFolders {
+export function chosenFolders(sentDefaults: readonly FolderRef[], inboxes: readonly FolderRef[], settings: FolderSettings): ChosenFolders {
   return {
     sent: resolveSentFolders(sentDefaults, settings),
     monitored: resolveMonitoredFolders(inboxes, settings),
@@ -197,11 +228,11 @@ const OTHER_LISTS: Record<FolderList, readonly FolderList[]> = {
 };
 
 /**
- * Whether a folder can be put on a list: its role in Thunderbird does not rule it
- * out, and it is on neither of the other two lists. A folder has one job at most.
+ * Whether a folder can be put on a list: it is a real folder, its role in Thunderbird
+ * does not rule it out, and it is on neither of the other two lists. A folder has one job at most.
  */
 export function mayJoin(list: FolderList, folder: FolderFacts, chosen: ChosenFolders): boolean {
-  return !folder.specialUse.some((use) => RULED_OUT[list].includes(use)) && !OTHER_LISTS[list].some((other) => has(chosen[other], folder));
+  return folder.physical !== false && !folder.specialUse.some((use) => RULED_OUT[list].includes(use)) && !OTHER_LISTS[list].some((other) => has(chosen[other], folder));
 }
 
 /** The folders a menu offers for a list: those that may join it and are not on it yet. */
@@ -216,8 +247,8 @@ export function folderCandidates<Folder extends FolderFacts>(list: FolderList, f
  * (any more) has no role and is refused only when it is on another list.
  */
 export function refusedFolders(
-  before: Settings,
-  after: Settings,
+  before: FolderSettings,
+  after: FolderSettings,
   folders: readonly FolderFacts[],
   sentDefaults: readonly FolderRef[],
   inboxes: readonly FolderRef[],
@@ -242,6 +273,42 @@ export function refusedFolders(
     }
   }
   return refused;
+}
+
+/**
+ * The screening folders of `after` that are new: a folder an account did not have as its screening folder in
+ * `before`. Messages that are in such a folder already stay where they are.
+ */
+export function newScreeningFolders(before: Pick<Settings, "screeningFolders">, after: Pick<Settings, "screeningFolders">): FolderRef[] {
+  return after.screeningFolders.filter((folder) => !has(before.screeningFolders, folder));
+}
+
+/**
+ * Per account, when its screening folder was chosen, after a change of the settings from `before` to `after`: a new
+ * folder takes `now`, an account that keeps its folder keeps its time, and one without a folder has none. An account
+ * whose folder was chosen before the time was kept has none either: it counts as 0.
+ */
+export function screeningSinceAfter(
+  since: Readonly<Record<string, number>>,
+  before: Pick<Settings, "screeningFolders">,
+  after: Pick<Settings, "screeningFolders">,
+  now: number,
+): Record<string, number> {
+  const fresh = new Set(newScreeningFolders(before, after).map((folder) => folder.accountId));
+  const result: Record<string, number> = {};
+  for (const folder of after.screeningFolders) {
+    const time = fresh.has(folder.accountId) ? now : since[folder.accountId];
+    if (time !== undefined) {
+      result[folder.accountId] = time;
+    }
+  }
+  return result;
+}
+
+/** The folders that `after` monitors and `before` does not, by the same Inboxes. */
+export function newlyMonitored(inboxes: readonly FolderRef[], before: Pick<Settings, "monitoredFoldersAdded">, after: Pick<Settings, "monitoredFoldersAdded">): FolderRef[] {
+  const watched = resolveMonitoredFolders(inboxes, before);
+  return resolveMonitoredFolders(inboxes, after).filter((folder) => !has(watched, folder));
 }
 
 /**
