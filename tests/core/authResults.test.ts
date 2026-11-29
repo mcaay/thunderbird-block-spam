@@ -22,7 +22,7 @@ function sender(address: string): Sender {
   return parsed;
 }
 
-const supplier = sender("invoices@mail.supplier.example");
+const supplier = sender("invoices@supplier.example");
 const victim = sender("billing@victim.example");
 /** The id the account's mail usually carries. */
 const OWN = "mx.mycompany.example";
@@ -30,13 +30,13 @@ const OWN = "mx.mycompany.example";
 describe("the Authentication-Results headers of the account's server", () => {
   it("verifies the sender by DMARC for its domain", () => {
     const header = "mx.mycompany.example; spf=pass smtp.mailfrom=supplier.example; dkim=none; dmarc=pass (p=reject dis=none) header.from=supplier.example";
-    expect(checkSender([header], supplier, true, OWN)).toEqual({ kind: "verified" });
+    expect(checkSender([header], supplier, true, OWN)).toEqual({ kind: "verified", domain: true });
   });
 
   it("verifies the sender by a DKIM signature of its registrable domain when there is no DMARC result", () => {
-    expect(checkSender(["mx.mycompany.example; dkim=pass header.d=mail.supplier.example header.s=s1"], supplier, true, OWN)).toEqual({ kind: "verified" });
+    expect(checkSender(["mx.mycompany.example; dkim=pass header.d=mail.supplier.example header.s=s1"], supplier, true, OWN)).toEqual({ kind: "verified", domain: false });
     // An older server writes the identity of the signature instead of its domain.
-    expect(checkSender(["mx.mycompany.example; dkim=pass header.i=@supplier.example"], supplier, true, OWN)).toEqual({ kind: "verified" });
+    expect(checkSender(["mx.mycompany.example; dkim=pass header.i=@supplier.example"], supplier, true, OWN)).toEqual({ kind: "verified", domain: true });
   });
 
   it("decides by DMARC first: a DMARC result that is not pass leaves the sender unverified whatever DKIM says", () => {
@@ -47,6 +47,19 @@ describe("the Authentication-Results headers of the account's server", () => {
   it("leaves the sender unverified when the DMARC results are only about another From domain", () => {
     const header = "mx.mycompany.example; dkim=pass header.d=supplier.example; dmarc=pass header.from=other.example";
     expect(checkSender([header], supplier, true, OWN)).toMatchObject({ kind: "unverified" });
+  });
+
+  it("compares header.from with the very host of the From, and says when only a host below the domain is established", () => {
+    const news = sender("offers@news.supplier.example");
+    // A sibling host, or the parent domain, is another From.
+    expect(checkSender(["mx.mycompany.example; dmarc=pass header.from=shop.supplier.example"], news, true, OWN)).toMatchObject({ kind: "unverified" });
+    expect(checkSender(["mx.mycompany.example; dmarc=pass header.from=supplier.example"], news, true, OWN)).toMatchObject({ kind: "unverified" });
+    expect(explicitFailure(["mx.mycompany.example; dmarc=fail header.from=shop.supplier.example"], news, OWN)).toBeNull();
+    // DMARC passed for the subdomain only: the rest of the domain is not established.
+    expect(checkSender(["mx.mycompany.example; dmarc=pass header.from=News.Supplier.Example."], news, true, OWN)).toEqual({ kind: "verified", domain: false });
+    expect(checkSender(["mx.mycompany.example; dkim=pass header.d=news.supplier.example"], news, true, OWN)).toEqual({ kind: "verified", domain: false });
+    // A signature of the registrable domain itself establishes it.
+    expect(checkSender(["mx.mycompany.example; dkim=pass header.d=supplier.example; dmarc=pass header.from=news.supplier.example"], news, true, OWN)).toEqual({ kind: "verified", domain: true });
   });
 
   it("leaves the sender unverified when two DMARC results differ", () => {
@@ -89,10 +102,10 @@ describe("the Authentication-Results headers of the account's server", () => {
     expect(checkSender([newest, forged], supplier, true, OWN, 2)).toMatchObject({ kind: "unverified" });
     // A server that writes one header per check: the later ones can only make the sender unverified.
     const perCheck = ["mx.mycompany.example; dmarc=pass header.from=supplier.example", "mx.mycompany.example; spf=pass smtp.mailfrom=supplier.example"];
-    expect(checkSender(perCheck, supplier, true, OWN, 2)).toEqual({ kind: "verified" });
+    expect(checkSender(perCheck, supplier, true, OWN, 2)).toEqual({ kind: "verified", domain: true });
     expect(checkSender(perCheck, supplier, true, OWN, 1)).toMatchObject({ kind: "unverified" });
     expect(checkSender([perCheck[0] as string, "mx.mycompany.example; dmarc=fail header.from=supplier.example"], supplier, true, OWN, 2)).toMatchObject({ kind: "unverified" });
-    expect(checkSender([perCheck[0] as string, "mx.other.example; dmarc=fail"], supplier, true, OWN)).toEqual({ kind: "verified" });
+    expect(checkSender([perCheck[0] as string, "mx.other.example; dmarc=fail"], supplier, true, OWN)).toEqual({ kind: "verified", domain: true });
   });
 
   it("counts the headers of the newest server from the top", () => {
@@ -105,11 +118,11 @@ describe("the Authentication-Results headers of the account's server", () => {
     const header = "spf=pass (sender IP is 192.0.2.1) smtp.mailfrom=supplier.example; dkim=pass (signature was verified) header.d=supplier.example;dmarc=pass action=none header.from=supplier.example;compauth=pass reason=100";
     expect(parseAuthenticationResults(header).authservId).toBeNull();
     expect(firstAuthservId([header])).toBe(NO_ID);
-    expect(checkSender([header], supplier, true, NO_ID)).toEqual({ kind: "verified" });
+    expect(checkSender([header], supplier, true, NO_ID)).toEqual({ kind: "verified", domain: true });
   });
 
   it("counts a DMARC result without the domain only for the From of the message itself", () => {
-    expect(checkSender(["mx.mycompany.example; dmarc=pass"], supplier, true, OWN)).toEqual({ kind: "verified" });
+    expect(checkSender(["mx.mycompany.example; dmarc=pass"], supplier, true, OWN)).toEqual({ kind: "verified", domain: true });
     // The sender of a wrapped forward came from the text of the message: the result is about the forwarding mailbox.
     expect(checkSender(["mx.mycompany.example; dmarc=pass"], supplier, false, OWN)).toMatchObject({ kind: "unverified" });
   });

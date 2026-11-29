@@ -11,13 +11,15 @@ const SUMMARY_LIMIT = 200;
 
 /**
  * - verified: DMARC passed for the sender's domain, or with no DMARC result a DKIM signature of the sender's
- *   registrable domain passed, in the headers of the account's server.
+ *   registrable domain passed, in the headers of the account's server. `domain` is true when a passing result names
+ *   the registrable domain itself; when the results establish only a host below it (a From, or a signature, of
+ *   news.example.com), they say nothing of the rest of the domain, and only the address may be listed.
  * - unverified: the account's server checked the message and shows neither.
  * - unknown: nothing can be said. no-header: the message carries no header of the account's server, or that server
  *   writes none. foreign: the newest header was written by somebody else, or the account's server is not known yet.
  */
 export type SenderCheck =
-  | { kind: "verified" }
+  | { kind: "verified"; domain: boolean }
   | { kind: "unverified"; summary: string }
   | { kind: "unknown"; why: "no-header" | "foreign" };
 
@@ -152,13 +154,18 @@ export function parseAuthenticationResults(value: string): AuthHeader {
   return { authservId, results };
 }
 
-/** The registrable domain a property names, or null. An identity such as "@mail.example.com" names its domain. */
-function domainOf(value: string | undefined): string | null {
+/** The host a property names, or null. An identity such as "@mail.example.com" names its host. */
+function hostOf(value: string | undefined): string | null {
   if (value === undefined) {
     return null;
   }
-  const domain = normalizeDomain(value.slice(value.lastIndexOf("@") + 1).replace(/\.$/, ""));
-  return domain === null ? null : registrableDomain(domain);
+  return normalizeDomain(value.slice(value.lastIndexOf("@") + 1).replace(/\.$/, ""));
+}
+
+/** The registrable domain a property names, or null. */
+function domainOf(value: string | undefined): string | null {
+  const host = hostOf(value);
+  return host === null ? null : registrableDomain(host);
 }
 
 /** What a message's first Authentication-Results header says about who wrote it, as the account remembers it. */
@@ -212,14 +219,17 @@ function serverHeaders(values: readonly string[] | undefined, usualId: string): 
   return headers.length === 0 && (values?.length ?? 0) > 0 ? null : headers;
 }
 
-/** The DMARC results about the sender's From domain. `fromHeader`: a result without header.from is about it too. */
+/**
+ * The DMARC results about the sender's From. An explicit header.from counts only when it names the very host of the
+ * From: a sibling host or the parent domain is another From. `fromHeader`: a result without header.from is about it too.
+ */
 function dmarcFor(results: readonly AuthResult[], sender: Sender, fromHeader: boolean): AuthResult[] {
   return results.filter((item) => {
     if (item.method !== "dmarc") {
       return false;
     }
-    const domain = domainOf(item.properties.get("header.from"));
-    return domain === null ? fromHeader && !item.properties.has("header.from") : domain === sender.domain;
+    const host = hostOf(item.properties.get("header.from"));
+    return host === null ? fromHeader && !item.properties.has("header.from") : host === sender.host;
   });
 }
 
@@ -265,17 +275,22 @@ export function checkSender(values: readonly string[] | undefined, sender: Sende
   const dmarc = dmarcFor(results, sender, fromHeader);
   const differ = new Set(dmarcResults.map((item) => item.result)).size > 1;
   let verified: boolean;
-  // DMARC results only about another From domain: the server read another From than Thunderbird did.
+  const signer = (item: AuthResult): string | undefined => item.properties.get("header.d") ?? item.properties.get("header.i");
+  const signatures = newest.filter((item) => item.method === "dkim" && item.result === "pass" && domainOf(signer(item)) === sender.domain);
+  // DMARC results only about another From: the server read another From than Thunderbird did.
   if (headers.length > Math.max(1, usualCount) || passesBelow || differ || dmarc.some((item) => item.result !== "pass") || (dmarcResults.length > 0 && dmarc.length === 0)) {
     verified = false;
   } else if (dmarc.length > 0) {
     verified = true;
   } else {
-    verified = newest.some(
-      (item) => item.method === "dkim" && item.result === "pass" && domainOf(item.properties.get("header.d") ?? item.properties.get("header.i")) === sender.domain,
-    );
+    verified = signatures.length > 0;
   }
-  return verified ? { kind: "verified" } : { kind: "unverified", summary: summaryOf(results) };
+  if (!verified) {
+    return { kind: "unverified", summary: summaryOf(results) };
+  }
+  // The registrable domain itself is established by a From at it that DMARC passed, or by a signature of it.
+  const domain = (dmarc.length > 0 && sender.host === sender.domain) || signatures.some((item) => hostOf(signer(item)) === sender.domain);
+  return { kind: "verified", domain };
 }
 
 /**

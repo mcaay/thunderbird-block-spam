@@ -801,6 +801,11 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
   if (check.kind === "unknown") {
     return finish("spam", "junk", check.why === "no-header" ? REASONS.aiNoHeader : REASONS.aiForeign, "");
   }
+  if (target.kind === "domain" && !check.domain) {
+    // The server established only a host below the registrable domain (news.example.com): the rest of the domain
+    // may be run by others, so only the address is listed.
+    target = { kind: "address", value: sender.address };
+  }
   if (target.kind === "domain" && !isPublic(sender, state.publicDomains)) {
     // The domain of one of the user's own addresses is never put on the black list: only the address is.
     const own = ownDomains((await mail.identities().catch(() => [])).map((identity) => normalizeAddress(identity.email) ?? ""), state.publicDomains);

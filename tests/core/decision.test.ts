@@ -63,7 +63,8 @@ describe("decision for one message", () => {
     h.state.accessPoints = [accessPoint()];
     h.ai.replies["*"] = 0.93;
     await learnServer(h);
-    const company = h.mail.put(INBOX1, { author: "Mike <mike@mail.outreach.example>", date: arrived(h), headers: verifiedBy("outreach.example") });
+    // DMARC names the very host of the From, and the signature the registrable domain, as servers write them.
+    const company = h.mail.put(INBOX1, { author: "Mike <mike@mail.outreach.example>", date: arrived(h), headers: { "authentication-results": [`${SERVER}; dkim=pass header.d=outreach.example; dmarc=pass header.from=mail.outreach.example`] } });
     const personal = h.mail.put(INBOX1, { author: "spammer@gmail.com", date: arrived(h), headers: verifiedBy("gmail.com") });
     await h.engine.tick();
     expect(h.mail.ids(JUNK1).sort()).toEqual([company.id, personal.id].sort());

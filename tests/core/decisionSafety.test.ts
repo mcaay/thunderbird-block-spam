@@ -197,6 +197,17 @@ describe("an AI verdict lists a sender only with the word of the account's serve
     expect(h.log()[0]).toMatchObject({ outcome: "spam", reason: "ai-unverified" });
   });
 
+  it("lists only the address when the server established a host below the registrable domain", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    h.mail.put(INBOX1, { author: "deals@news.store.example", date: arrived(h), headers: verifiedBy("news.store.example") });
+    h.mail.put(INBOX1, { author: "deals@mail.shop.example", date: arrived(h), headers: { "authentication-results": [`${SERVER}; dkim=pass header.d=shop.example; dmarc=pass header.from=mail.shop.example`] } });
+    h.mail.put(INBOX1, { author: "deals@outlet.example", date: arrived(h), headers: { "authentication-results": [`${SERVER}; dmarc=pass header.from=www.outlet.example`] } });
+    await h.engine.tick();
+    expect(blackEntries(h).sort()).toEqual(["deals@news.store.example", "shop.example"]);
+    expect(h.log().map((entry) => entry.reason)).toEqual(["ai-above", "ai-above", "ai-unverified"]);
+  });
+
   it("never puts the user's own domain on the black list, only the address", async () => {
     const h = await ready();
     h.ai.replies["*"] = 0.97;
