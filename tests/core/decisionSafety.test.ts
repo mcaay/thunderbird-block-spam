@@ -1835,6 +1835,22 @@ describe("an address that hides a control or format character", () => {
     expect(blackEntries(h)).toEqual(["blocked.example"]);
     expect(h.state.entries.has(entryKey("domain", "learned.example", "all"))).toBe(false);
   });
+
+  it("keeps a blocked domain blocked behind a quoted local part with whitespace, as Thunderbird gives one it could not decode", async () => {
+    const h = await ready();
+    h.state.addEntry({ list: "black", kind: "domain", value: "blocked.example", scope: "all", source: "manual" }, 1);
+    h.state.addEntry({ list: "white", kind: "domain", value: "client.example", scope: "all", source: "manual" }, 1);
+    const quoted = h.mail.put(INBOX1, { author: '"x "@blocked.example', date: arrived(h), headers: verifiedBy("blocked.example") });
+    // An address of a trusted domain written into the quotes does not make the message trusted.
+    const inside = h.mail.put(INBOX1, { author: '"me@client.example x"@blocked.example', date: arrived(h), headers: verifiedBy("blocked.example") });
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.mail.ids(JUNK1)).toEqual([quoted.id, inside.id]);
+    expect(h.log().map((entry) => [entry.sender, entry.reason])).toEqual([
+      ['"x"@blocked.example', "black-domain"],
+      ['"me@client.examplex"@blocked.example', "black-domain"],
+    ]);
+  });
 });
 
 describe("trusting senders whose mail passed", () => {

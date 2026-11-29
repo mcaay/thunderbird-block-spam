@@ -131,22 +131,36 @@ export function smartTarget(sender: Sender, publicDomains: ReadonlySet<string>):
  */
 const ADDRESS_SEARCH_LIMIT = 998;
 
+/** A quoted string of a header value, with the escapes of RFC 5322. */
+const QUOTED = /"(?:[^"\\]|\\.)*"/g;
+/** A quoted local part and the host after it: "john smith"@example.com. */
+const QUOTED_LOCAL = /"((?:[^"\\]|\\.)*)"\s*@\s*([^\s<>()[\],;:"]+)/;
+
 /**
  * The address in a value that could not be parsed, for the text sent to an AI service: the part inside "<...>", or
  * a bare local@host, when it is a valid address, within the first 998 characters. Null otherwise: the value itself,
  * with names and comments, is never sent. Control and format characters, which parseSender refuses, are left out
  * of the search, so that an address that hides one is still looked up on the lists (a blocked domain stays blocked)
- * by what it shows, and only as recovered.
+ * by what it shows, and only as recovered. So is a quoted local part with whitespace ("x y"@host, which Thunderbird
+ * also gives for a local part with characters it could not decode): it keeps its quotes without the whitespace, so
+ * that it is no other address, and its domain is looked up. A quoted name is no part of the address: an address
+ * written inside it is not the sender's.
  */
 export function addressLike(raw: string): string | null {
-  const text = raw.slice(0, ADDRESS_SEARCH_LIMIT).replace(/[\p{Cc}\p{Cf}]/gu, (char) => (/\s/.test(char) ? char : ""));
-  for (const pattern of [/<\s*([^<>\s]+@[^<>\s]+)\s*>/, /([^\s<>()[\],;:"]+@[^\s<>()[\],;:"]+)/]) {
-    const candidate = pattern.exec(text)?.[1];
-    if (candidate !== undefined) {
-      const sender = parseSender(candidate);
-      if (sender !== null) {
-        return sender.address;
-      }
+  const cleaned = raw.slice(0, ADDRESS_SEARCH_LIMIT).replace(/[\p{Cc}\p{Cf}]/gu, (char) => (/\s/.test(char) ? char : ""));
+  const text = cleaned.replace(QUOTED, (quoted, offset: number) => (/^\s*@/.test(cleaned.slice(offset + quoted.length)) ? quoted : " ".repeat(quoted.length)));
+  const angle = /<([^<>]*@[^<>]*)>/.exec(text)?.[1];
+  const mailbox = angle ?? text;
+  const local = QUOTED_LOCAL.exec(mailbox);
+  const candidates = [
+    ...(angle === undefined ? [] : [angle.trim()]),
+    ...(local === null ? [] : [`"${(local[1] ?? "").replace(/\\(.)/g, "$1").replace(/[\s"\\]/g, "")}"@${local[2] ?? ""}`]),
+    /([^\s<>()[\],;:"]+@[^\s<>()[\],;:"]+)/.exec(mailbox)?.[1],
+  ];
+  for (const candidate of candidates) {
+    const sender = candidate === undefined ? null : parseSender(candidate);
+    if (sender !== null) {
+      return sender.address;
     }
   }
   return null;
