@@ -638,9 +638,13 @@ async function announceJoined(state: AppState, accountIds: readonly string[]): P
   await notify(JOINED_NOTIFICATION, tn("joinedAi", names.length, names.join(", "), t("accountAskAi"), t("catIncoming")));
 }
 
-/** True for an account whose mail no complete scan has read: it was never protected with its contacts known. */
-function neverScanned(state: AppState, accountId: string): boolean {
-  return !(state.scanned ?? []).some((item) => item.accountId === accountId);
+/**
+ * True for an account whose mail could never go to AI services before (see AppState.couldSend): one that waited for
+ * its scan since it came, also after a scan that read only some of its Sent folders. One protected again after an
+ * update waits with its earlier moment (`since`), and the caller leaves it out.
+ */
+function neverSent(state: AppState, accountId: string): boolean {
+  return !state.couldSend.includes(accountId);
 }
 
 async function switchProtection(state: AppState, on: boolean): Promise<void> {
@@ -744,16 +748,24 @@ async function coverAccounts(): Promise<void> {
         switches = withAccountSwitch(switches, accountId, false, now, "waiting", legacy ? accountProtectedSince(state.settings, accountId) : undefined);
       }
     }
-    // An account that waited and is covered now (the Sent folder that was not read is gone) is protected from now on.
+    // An account that waited and is covered now (the Sent folder that was not read is gone) is protected from now on,
+    // and announced when its mail could not go to AI services before (see announceJoined).
+    const joined: string[] = [];
     for (const item of switches) {
       if (item.scan === "waiting" && !item.on && !unscanned.includes(item.accountId)) {
+        if (item.since === undefined && neverSent(state, item.accountId)) {
+          joined.push(item.accountId);
+        }
         switches = withAccountSwitch(switches, item.accountId, true, item.since ?? now);
       }
     }
     if (switches !== state.settings.accountSwitches) {
       state.settings = { ...state.settings, accountSwitches: switches };
       await state.saveSettings();
+      await announceJoined(state, joined).catch((error: unknown) => console.warn("Block Spam: the accounts that joined could not be announced", error));
     }
+    // Every account protected now can send from now on: covered by a scan, or protected by the user without it.
+    await state.recordCouldSend(accountIds.filter((accountId) => accountProtected(state.settings, accountId)));
   }
   unscannedProtected = unscanned.filter((accountId) => accountProtected(state.settings, accountId));
   const waiting = accountIds.filter((accountId) => accountWaitsForScan(state.settings, accountId) && !autoScanned.has(accountId));
@@ -787,8 +799,6 @@ async function coverageChecked(): Promise<boolean> {
  * is read (`whole`).
  */
 async function afterCompleteScan(state: AppState, read: ReturnType<typeof coverageOf>, from: number | null, whole: readonly string[]): Promise<void> {
-  // An account that no scan had read before joins the mail AI services get, and is announced (see announceJoined).
-  const first = new Set(read.filter((item) => neverScanned(state, item.accountId)).map((item) => item.accountId));
   if (read.length > 0) {
     await state.recordScan(read, from);
   }
@@ -798,7 +808,9 @@ async function afterCompleteScan(state: AppState, read: ReturnType<typeof covera
   for (const item of read.filter((candidate) => whole.includes(candidate.accountId))) {
     const current = switches.find((candidate) => candidate.accountId === item.accountId);
     if (current?.scan === "waiting" && !current.on) {
-      if (current.since === undefined && first.has(item.accountId)) {
+      // An account whose mail could not go to AI services before joins them, and is announced (see announceJoined),
+      // also when an earlier scan read some of its Sent folders.
+      if (current.since === undefined && neverSent(state, item.accountId)) {
         joined.push(item.accountId);
       }
       // After an update it is protected again from the moment it was before: mail that arrived meanwhile is handled now.
@@ -2164,7 +2176,7 @@ const handlers: Handlers = {
     const since = waited?.since;
     state.settings.accountSwitches = withAccountSwitch(state.settings.accountSwitches, id, wanted, since ?? Date.now(), skipped ? "skipped" : undefined);
     await state.saveSettings();
-    if (waited !== undefined && since === undefined && neverScanned(state, id)) {
+    if (waited !== undefined && since === undefined && neverSent(state, id)) {
       // Protected without its scan: its mail from unknown senders goes to the AI services from now on.
       await announceJoined(state, [id]).catch((error: unknown) => console.warn("Block Spam: the account that joined could not be announced", error));
     }

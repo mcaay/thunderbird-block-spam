@@ -15,11 +15,13 @@ import {
   resolveProtectedFolders,
   scanResult,
   screeningFolderPaths,
+  monitoredSinceAfter,
   screeningSinceAfter,
   withAccountAi,
   withAccountSwitch,
 } from "../../src/core/folders";
 import type { FolderFacts } from "../../src/core/folders";
+import { folderKey } from "../../src/core/ports";
 import { defaultSettings } from "../../src/core/settings";
 import type { FolderRef, Settings } from "../../src/core/types";
 
@@ -130,6 +132,22 @@ describe("the time a screening folder was chosen", () => {
     const before = { screeningFolders: [work("/Screening")] };
     expect(screeningSinceAfter({}, before, before, 900)).toEqual({});
     expect(screeningSinceAfter({}, before, { screeningFolders: [work("/Screening"), home("/Later")] }, 900)).toEqual({ home: 900 });
+  });
+});
+
+describe("the time a folder was added to the monitored folders", () => {
+  const work = (path: string): FolderRef => ({ accountId: "work", path });
+
+  it("starts now for a folder added or added again, stays for a folder kept, goes with the folder, and is missing for one added before it was kept", () => {
+    const before = { monitoredFoldersAdded: [work("/Clients"), work("/Old")] };
+    const since = { [folderKey(work("/Clients"))]: 100 };
+    expect(monitoredSinceAfter(since, before, { monitoredFoldersAdded: [work("/Clients"), work("/Old"), work("/New")] }, 900)).toEqual({
+      [folderKey(work("/Clients"))]: 100,
+      [folderKey(work("/New"))]: 900,
+    });
+    // Removed, it has no time; added again, it starts anew.
+    expect(monitoredSinceAfter(since, before, { monitoredFoldersAdded: [work("/Old")] }, 900)).toEqual({});
+    expect(monitoredSinceAfter({}, { monitoredFoldersAdded: [work("/Old")] }, before, 950)).toEqual({ [folderKey(work("/Clients"))]: 950 });
   });
 });
 

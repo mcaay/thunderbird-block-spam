@@ -306,6 +306,29 @@ export function screeningSinceAfter(
   return result;
 }
 
+/**
+ * Per folder the user added to the monitored folders (by its key, see folderKey), when it was added, after a change of
+ * the settings from `before` to `after`: a folder added now, or added again after it was removed, takes `now`; one that
+ * stays keeps its time; a removed one has none. A folder added before the time was kept has none either: it counts as 0.
+ * Mail that was in the folder before its time is not new mail of that folder.
+ */
+export function monitoredSinceAfter(
+  since: Readonly<Record<string, number>>,
+  before: Pick<Settings, "monitoredFoldersAdded">,
+  after: Pick<Settings, "monitoredFoldersAdded">,
+  now: number,
+): Record<string, number> {
+  const result: Record<string, number> = {};
+  for (const folder of after.monitoredFoldersAdded) {
+    const key = folderKey(folder);
+    const time = has(before.monitoredFoldersAdded, folder) ? since[key] : now;
+    if (time !== undefined) {
+      result[key] = time;
+    }
+  }
+  return result;
+}
+
 /** The folders that `after` monitors and `before` does not, by the same Inboxes. */
 export function newlyMonitored(inboxes: readonly FolderRef[], before: Pick<Settings, "monitoredFoldersAdded">, after: Pick<Settings, "monitoredFoldersAdded">): FolderRef[] {
   const watched = resolveMonitoredFolders(inboxes, before);

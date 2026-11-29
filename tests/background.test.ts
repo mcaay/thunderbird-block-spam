@@ -1792,6 +1792,31 @@ describe("folders that cannot be right in a list", () => {
     expect((fake.storage[KEY_META] as { screeningSince: Record<string, number> }).screeningSince.account1).toBeGreaterThanOrEqual(imported);
   });
 
+  it("keeps when a folder was added to the monitored folders: on the Incoming pane, again after it was removed, and by an import", async () => {
+    const { fake, background } = await setup();
+    const since = (): Record<string, number> => (fake.storage[KEY_META] as { monitoredSince: Record<string, number> }).monitoredSince;
+    const key = "account1 /Screening";
+    const added = Date.now();
+    expect(await background.send("updateSettings", { patch: { monitoredFoldersAdded: [folder("/Screening")] } })).toMatchObject({ ok: true });
+    const first = since()[key] ?? 0;
+    expect(first).toBeGreaterThanOrEqual(added);
+    // Another change keeps it; removed, it has none.
+    expect(await background.send("updateSettings", { patch: { cutoff: 0.5 } })).toMatchObject({ ok: true });
+    expect(since()).toEqual({ [key]: first });
+    expect(await background.send("updateSettings", { patch: { monitoredFoldersAdded: [] } })).toMatchObject({ ok: true });
+    expect(since()).toEqual({});
+    // "Replace everything" with a file that adds it: it counts from the import.
+    const exported = await background.send("exportData", {});
+    if (!exported.ok) {
+      throw new Error(exported.error);
+    }
+    const file = structuredClone(exported.result.file);
+    file.settings.monitoredFoldersAdded = [{ account: "me@mycompany.example", path: "/Screening" }];
+    const imported = Date.now();
+    expect(await background.send("importData", { file, mode: "replace" })).toMatchObject({ ok: true });
+    expect(since()[key]).toBeGreaterThanOrEqual(imported);
+  });
+
   it("makes an existing folder of that name the screening folder, unless it has another job", async () => {
     // The fake answers a message key with the key itself, so that is the name of the folder.
     const name = "/screeningFolderName";
@@ -2687,6 +2712,9 @@ describe("the scan of the sent mail, remembered", () => {
       joinedNotice: [],
       // No screening folder was chosen since the time is kept.
       screeningSince: {},
+      monitoredSince: {},
+      // Protected again by its scan: its mail can go to AI services, as it could before the update.
+      couldSend: ["account1"],
     });
     // Protected again from the moment it was before, so that mail that came during the scan is handled after it.
     expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toEqual([{ accountId: "account1", on: true, at: 0 }]);
@@ -2757,6 +2785,59 @@ describe("the scan of the sent mail, remembered", () => {
     await background.send("startScan", { from: null, to: null });
     await settle();
     expect(fake.notificationIds.filter((id) => id === "joined-ai")).toHaveLength(1);
+  });
+
+  it("announces an account whose earlier scan read only some of its Sent folders, when it becomes protected after its scan or when the unread folder goes", async () => {
+    const now = Date.now();
+    // An earlier scan read /Sent of the account; its second Sent folder gave nothing, so it waited and never sent.
+    const partial = { lastTick: now - 1000, hostId: "urn:uuid:host", scanned: [{ accountId: "account1", folders: ["/Sent"] }], scanFrom: null, mailConsentSeen: false };
+    for (const how of ["scan", "removed"] as const) {
+      const settings = {
+        ...defaultSettings(now - 1000),
+        protection: true,
+        protectionOnAt: now - 1000,
+        sentFoldersAdded: [{ accountId: "account1", path: "/Screening" }],
+        accountSwitches: [{ accountId: "account1", on: false, at: now - 1000, scan: "waiting" as const }],
+      };
+      const fake = new FakeBrowser({ [KEY_SETTINGS]: settings, [KEY_ACCESS_POINTS]: [accessPoint({ id: "ai", type: "openai-chat", endpoint: COLLECTOR })], [KEY_META]: partial });
+      fake.granted.add("https://collector.example/*");
+      fake.folderMessages.set("f-sent", [{ ...sent(1), recipients: ["anna@client.example"] }]);
+      if (how === "scan") {
+        fake.folderMessages.set("f-screening", [{ ...sent(2), folder: { id: "f-screening", accountId: "account1", path: "/Screening" } as never, recipients: ["ben@client.example"] }]);
+      }
+      const background = await loadBackground(fake, fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.1" } }] })).fetch);
+      await settle();
+      if (how === "removed") {
+        // The second Sent folder gave the scan nothing: the account still waits, and nothing is said.
+        expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toMatchObject([{ accountId: "account1", on: false, scan: "waiting" }]);
+        expect(fake.notificationIds).not.toContain("joined-ai");
+        expect(await background.send("updateSettings", { patch: { sentFoldersAdded: [] } })).toMatchObject({ ok: true });
+        await settle();
+      }
+      expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toMatchObject([{ accountId: "account1", on: true }]);
+      expect(fake.notificationIds.filter((id) => id === "joined-ai")).toHaveLength(1);
+      expect(meta(fake)).toMatchObject({ joinedAi: ["account1"], joinedNotice: ["account1"], couldSend: ["account1"] });
+    }
+  });
+
+  it("does not announce an account that sent before and waited again for a new Sent folder", async () => {
+    const now = Date.now();
+    const settings = { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000 };
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: settings, [KEY_ACCESS_POINTS]: [accessPoint({ id: "ai", type: "openai-chat", endpoint: COLLECTOR })], [KEY_META]: { ...SCANNED_META, lastTick: now - 1000 } });
+    fake.granted.add("https://collector.example/*");
+    fake.folderMessages.set("f-sent", [{ ...sent(1), recipients: ["anna@client.example"] }]);
+    fake.folderMessages.set("f-screening", [{ ...sent(2), folder: { id: "f-screening", accountId: "account1", path: "/Screening" } as never, recipients: ["ben@client.example"] }]);
+    const background = await loadBackground(fake, fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.1" } }] })).fetch);
+    await settle();
+    // Protected and read by a scan: its mail goes to the service, as before this was kept.
+    expect(meta(fake)).toMatchObject({ couldSend: ["account1"] });
+    // A new Sent folder: the account waits for its scan, which protects it again without a word.
+    expect(await background.send("updateSettings", { patch: { sentFoldersAdded: [{ accountId: "account1", path: "/Screening" }] } })).toMatchObject({ ok: true });
+    await settle();
+    expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toMatchObject([{ accountId: "account1", on: true }]);
+    expect(meta(fake).scanned).toEqual([{ accountId: "account1", folders: ["/Sent", "/Screening"] }]);
+    expect(fake.notificationIds).not.toContain("joined-ai");
+    expect(meta(fake)).toMatchObject({ joinedAi: [], joinedNotice: [] });
   });
 
   it("announces nothing when an account is protected by its scan while no AI service is on, or its mail is kept away from them", async () => {
