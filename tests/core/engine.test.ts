@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { NEWEST_COUNT, receivedTime, WINDOW_MS } from "../../src/core/engine";
 import { DIAGNOSTICS } from "../../src/core/diagnostics";
 import type { ScanProgress } from "../../src/core/engine";
+import { withAccountAi } from "../../src/core/folders";
 import { entryKey } from "../../src/core/lists";
 import { legacyProcessedId, processedId } from "../../src/core/processed";
 import { Engine } from "../../src/core/engine";
@@ -960,6 +961,21 @@ describe("test tools", () => {
       { test: true, outcome: "passed", score: 0.1, action: "none", sender: "anna@customer.example", accessPoint: "Primary" },
       { test: true, outcome: "spam", score: 0.95, action: "none", sender: "cold@outreach.example" },
     ]);
+  });
+
+  it("does not send mail of an account kept away from AI services, also in a test, and counts it as not scored", async () => {
+    const h = await harness();
+    h.state.accessPoints = [accessPoint()];
+    h.state.settings.accountSwitches = withAccountAi(h.state.settings.accountSwitches, "account2", false);
+    const kept = h.mail.put(INBOX2, { author: "cold@outreach.example" });
+    const asked = h.mail.put(INBOX1, { author: "other@outreach.example" });
+    h.mail.bodyReads = 0;
+    expect(await h.engine.scoreSelected([kept, asked])).toEqual({ scored: 1, failed: 1 });
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.ai.calls[0]?.payload).toContain("From: other@outreach.example");
+    expect(h.mail.bodyReads).toBe(1);
+    expect(h.log()[0]).toMatchObject({ test: true, outcome: "no-verdict", reason: "ai-off-account", score: null, accountId: "account2", sender: "cold@outreach.example" });
+    expect(h.log()[0]?.sentTo).toBeUndefined();
   });
 
   it("logs a test without a verdict", async () => {

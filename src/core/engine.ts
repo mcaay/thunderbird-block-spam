@@ -8,7 +8,7 @@ import type { CommandMessage, CommandName, CommandPlan, UndoneEntry } from "./co
 import { decideMessage, errorText, isDeferred, MessageReader, REASONS, scorePayload } from "./decision";
 import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
-import { accountProtected, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders } from "./folders";
+import { accountAsksAi, accountProtected, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders } from "./folders";
 import { learnRecipients, syncIdentities } from "./learning";
 import { entryKey, keyOf, matchSender } from "./lists";
 import type { EntryMap } from "./lists";
@@ -1474,7 +1474,6 @@ export class Engine {
       const effective = await reader.effectiveSender(state);
       // The user asked for the test, so every request may go, and each service that gets the mail is on the record.
       const sent: Dispatch[] = [];
-      const payload = await reader.payload(effective);
       const tested = async (fields: Pick<LogEntry, "outcome" | "reason" | "detail">): Promise<LogEntry> => ({
         time: now(),
         accountId: message.accountId,
@@ -1492,6 +1491,14 @@ export class Engine {
         ...copyOf(message, await processedId(message)),
         ...sentFields(sent),
       });
+      if (!accountAsksAi(state.settings, message.accountId)) {
+        // The user keeps this account away from AI services, and a test does not send its mail either: nothing more
+        // of it is read, and it counts as not scored.
+        summary.failed += 1;
+        await state.log(await tested({ outcome: "no-verdict", reason: REASONS.aiOffAccount, detail: "" }));
+        continue;
+      }
+      const payload = await reader.payload(effective);
       let result: Awaited<ReturnType<typeof scorePayload>>;
       try {
         result = await scorePayload({ state, ai: this.notingAi(sent), now }, payload, undefined, async () => true);
