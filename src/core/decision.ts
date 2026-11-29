@@ -229,7 +229,7 @@ function lastUnreadableTry(state: AppState, key: string): boolean {
 }
 
 /** How many of the ids a reply names (In-Reply-To first, then the newest References) are looked up. */
-export const REPLY_LOOKUPS = 10;
+export const REPLY_LOOKUPS = 5;
 
 /** The messages whose replied-to mail was not found once: the next check scores them. In memory, like the tries above. */
 const replyWaits = new WeakMap<AppState, Set<string>>();
