@@ -261,6 +261,19 @@ describe("extractForwardedFrom", () => {
     expect(extractForwardedFrom("Nadawca: jan@firma.example", labels)).toBe("jan@firma.example");
   });
 
+  it("never reads an address inside quotes on the labelled line, and keeps a quoted local part with its host", () => {
+    const line = (from: string): string[] => extractForwardedAddresses(`From: ${from}\nSubject: Hi\n\nText`, DEFAULT_FORWARD_LABELS);
+    // A quoted local part belongs to the host after it: kept as written, to be recovered at that host.
+    expect(line('"<anna@client.example>"@evil.example')).toEqual(['"<anna@client.example>"@evil.example']);
+    expect(line('"x y"@blocked.example')).toEqual(['"x y"@blocked.example']);
+    // A quoted name is no part of the address.
+    expect(line('"Anna <anna@client.example>" <cold@outreach.example>')).toEqual(["cold@outreach.example"]);
+    expect(line('"Anna Kowalska" <anna@customer.example>')).toEqual(["anna@customer.example"]);
+    expect(line('A <a@x.example>, "B" <b@y.example>')).toEqual(["a@x.example", "b@y.example"]);
+    // A name that is the address, with nothing outside the quotes, is read as written.
+    expect(line('"anna@customer.example"')).toEqual(["anna@customer.example"]);
+  });
+
   it("is case-insensitive and tolerates emphasis marks, but never reads quoted text", () => {
     expect(extractForwardedFrom("> from: a@b.example", labels)).toBeNull();
     expect(extractForwardedFrom("*From:* John <a@b.example>", labels)).toBe("a@b.example");

@@ -1,6 +1,6 @@
 // Effective sender resolution, including wrapped forwards.
 
-import { addressLike, normalizeAddress, parseSender } from "./address";
+import { addressLike, normalizeAddress, outsideQuotes, parseSender, quotedLocals } from "./address";
 import type { Sender, Settings } from "./types";
 
 /** The default labels of earlier versions: settings that still hold exactly these get the labels of more languages. */
@@ -372,19 +372,37 @@ const ADDRESS_SHAPES: readonly RegExp[] = [
 
 /**
  * Every address in the text of a labelled line, each once: first the one that names the sender (the first of the
- * first shape found, as Name <address> before a bare address), then every other one in any shape.
+ * first shape found, as Name <address> before a bare address), then every other one in any shape. As in a From (see
+ * addressLike), nothing written inside quotes is read as an address: a quoted name is no part of the address, and a
+ * quoted local part belongs to the host after it and is kept as written, so that its address is recovered at that
+ * host. Only a line whose quotes hold all it has (a name that is the address) is read as written.
  */
 function addressesInText(text: string): string[] {
   const found = new Set<string>();
-  for (const pattern of ADDRESS_SHAPES) {
-    for (const match of text.matchAll(pattern)) {
-      const candidate = match[1] === undefined ? null : match[1].replace(/^mailto:/i, "").replace(/[.*_]+$/, "");
-      // One that is no address is kept as written when addressLike finds one in it: sourceSenders recovers it.
-      const address = candidate === null ? null : (normalizeAddress(candidate) ?? (addressLike(candidate) === null ? null : candidate));
-      if (address !== null) {
-        found.add(address);
-      }
+  /** Adds one that is an address; one that is none is kept as written when addressLike finds one in it: sourceSenders recovers it. */
+  const add = (candidate: string): void => {
+    const address = normalizeAddress(candidate) ?? (addressLike(candidate) === null ? null : candidate);
+    if (address !== null) {
+      found.add(address);
     }
+  };
+  const search = (source: string, locals: readonly string[]): void => {
+    ADDRESS_SHAPES.forEach((pattern, index) => {
+      if (index === 1) {
+        // After the angle addresses, before the others: a quoted local part with its host.
+        locals.forEach(add);
+      }
+      for (const match of source.matchAll(pattern)) {
+        if (match[1] !== undefined) {
+          add(match[1].replace(/^mailto:/i, "").replace(/[.*_]+$/, ""));
+        }
+      }
+    });
+  };
+  const locals = quotedLocals(text);
+  search(outsideQuotes(text), locals);
+  if (found.size === 0 && locals.length === 0) {
+    search(text, []);
   }
   return [...found];
 }

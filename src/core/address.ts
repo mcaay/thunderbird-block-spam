@@ -136,6 +136,16 @@ const QUOTED = /"(?:[^"\\]|\\.)*"/g;
 /** A quoted local part and the host after it: "john smith"@example.com. */
 const QUOTED_LOCAL = /"((?:[^"\\]|\\.)*)"\s*@\s*([^\s<>()[\],;:"]+)/;
 
+/** A text with every quoted string blanked, at the same length: what stands outside quotes. */
+export function outsideQuotes(text: string): string {
+  return text.replace(QUOTED, (quoted) => " ".repeat(quoted.length));
+}
+
+/** The quoted local parts of a text, each with the host after it, as written (`"john smith"@example.com`), in order. */
+export function quotedLocals(text: string): string[] {
+  return [...text.matchAll(new RegExp(QUOTED_LOCAL.source, "g"))].map((match) => match[0]);
+}
+
 /**
  * The address in a value that could not be parsed, for the text sent to an AI service: the part inside "<...>", or
  * a bare local@host, when it is a valid address, within the first 998 characters. Null otherwise: the value itself,
@@ -152,7 +162,7 @@ const QUOTED_LOCAL = /"((?:[^"\\]|\\.)*)"\s*@\s*([^\s<>()[\],;:"]+)/;
 export function addressLike(raw: string): string | null {
   const cleaned = raw.slice(0, ADDRESS_SEARCH_LIMIT).replace(/[\p{Cc}\p{Cf}]/gu, (char) => (/\s/.test(char) ? char : ""));
   /** The value with every quoted string blanked, at the same length: what stands outside quotes. */
-  const outside = cleaned.replace(QUOTED, (quoted) => " ".repeat(quoted.length));
+  const outside = outsideQuotes(cleaned);
   /** The value with only its quoted local parts kept: a quoted string right before an "@". */
   const text = cleaned.replace(QUOTED, (quoted, offset: number) => (/^\s*@/.test(cleaned.slice(offset + quoted.length)) ? quoted : " ".repeat(quoted.length)));
   // The brackets of an angle address stand outside quotes: one inside a quoted local part is no angle address.

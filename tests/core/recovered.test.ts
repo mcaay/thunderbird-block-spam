@@ -71,6 +71,26 @@ describe("an address written inside a quoted local part", () => {
     expect(lists(h)).toEqual(before);
   });
 
+  it("is not read from the header block of a wrapped forward either, nor is an address in a quoted name", async () => {
+    const h = await ready();
+    h.state.settings.forwardingMailboxes = ["office@partner.example"];
+    h.state.refreshDerived();
+    const block = (from: string): string => `---------- Forwarded message ---------\nFrom: ${from}\nSubject: Offer\n\nText`;
+    h.mail.put(INBOX1, { author: "office@partner.example", date: arrived(h), body: block(QUOTED) });
+    h.mail.put(INBOX1, { author: "office@partner.example", date: arrived(h), body: block('"Anna <anna@client.example>" <cold@outreach.example>') });
+    // A name in quotes before the address, and a name that is the address, are read as before.
+    h.mail.put(INBOX1, { author: "office@partner.example", date: arrived(h), body: block('"Anna Kowalska" <anna@client.example>') });
+    h.mail.put(INBOX1, { author: "office@partner.example", date: arrived(h), body: block('"anna@client.example"') });
+    await h.engine.tick();
+    expect(h.ai.calls.map((call) => call.payload.split("\n")[0])).toEqual([`From: ${REAL}`, "From: cold@outreach.example"]);
+    expect(h.log()).toMatchObject([
+      { sender: REAL, via: "office@partner.example", outcome: "passed", recovered: true },
+      { sender: "cold@outreach.example", via: "office@partner.example", outcome: "passed" },
+      { sender: "anna@client.example", via: "office@partner.example", outcome: "trusted" },
+      { sender: "anna@client.example", via: "office@partner.example", outcome: "trusted" },
+    ]);
+  });
+
   it("stays blocked behind a blocked domain", async () => {
     const h = await ready();
     h.state.addEntry({ list: "black", kind: "domain", value: "evil.example", scope: "all", source: "manual" }, 1);
