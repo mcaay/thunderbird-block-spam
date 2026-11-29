@@ -385,7 +385,7 @@ describe("scoring selected messages", () => {
     const { http, background } = await setup(5000);
     expect(await background.send("selection", { tabId: 1, confirm: true })).toEqual({
       ok: true,
-      result: { count: 51, limit: 50, sender: null, token: null, ids: [], withoutAi: 0, destinations: [{ name: "Primary", local: false }] },
+      result: { count: 51, limit: 50, sender: null, token: null, ids: [], withoutAi: 0, destinations: [{ name: "Primary", local: false, host: "api.example.com" }] },
     });
     expect(await background.send("scoreSelected", { tabId: 1, token: "none" })).toMatchObject({ ok: false, code: "selection-changed" });
     expect(http.requests).toHaveLength(0);
@@ -393,16 +393,24 @@ describe("scoring selected messages", () => {
     expect(await background.send("selection", { tabId: 1 })).toMatchObject({ ok: true, result: { count: 5000 } });
   });
 
-  it("names for the question the services that would get the mail, in the order they are tried, and which are on this computer", async () => {
+  it("names for the question the services that would get the mail, in the order they are tried, which are on this computer, and the host of each other one", async () => {
     const remote = accessPoint({ id: "ai", type: "openai-chat", name: "Cloud", endpoint: "https://api.example.com/v1" });
     const local = accessPoint({ id: "local", type: "openai-chat", name: "Local", endpoint: "http://localhost:11434/v1" });
     const off = accessPoint({ id: "off", type: "openai-chat", name: "Off", endpoint: "https://api.example.com/v1", enabled: false });
-    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [local, off, remote] });
+    // A service at another port of a host: the port is part of where the mail goes.
+    const port = accessPoint({ id: "port", type: "systemone", name: "Bridge", endpoint: "https://models.example.net:8443/v1/systemone" });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [local, off, remote, port] });
     fake.selected = [FakeBrowser.header(1, "Sender <s@customer.example>")];
     const background = await loadBackground(fake, fakeFetch(() => jsonResponse({})).fetch);
     expect(await background.send("selection", { tabId: 1, confirm: true })).toMatchObject({
       ok: true,
-      result: { destinations: [{ name: "Local", local: true }, { name: "Cloud", local: false }] },
+      result: {
+        destinations: [
+          { name: "Local", local: true, host: "" },
+          { name: "Cloud", local: false, host: "api.example.com" },
+          { name: "Bridge", local: false, host: "models.example.net:8443" },
+        ],
+      },
     });
   });
 
@@ -420,8 +428,8 @@ describe("scoring selected messages", () => {
       throw new Error("no token");
     }
     expect(reply.result.destinations).toEqual([
-      { name: "First", local: false },
-      { name: "Second", local: false },
+      { name: "First", local: false, host: "api.example.com" },
+      { name: "Second", local: false, host: "api.example.com" },
     ]);
     // After the question, the first service moves to another address of the same host, and a third one is added.
     const moved = { type: "openai-chat" as const, name: "First", enabled: true, endpoint: "https://api.example.com/moved/v1", model: "model-1" };
