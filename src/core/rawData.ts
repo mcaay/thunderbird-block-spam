@@ -20,11 +20,12 @@ const POINT_FIELDS: Record<string, "string" | "boolean" | "number"> = {
   lastError: "string",
 };
 
-/** The fields of a sign-in that do not let anyone use it: the account's name and the expiry stay, for a bug report. */
+/**
+ * The fields of a sign-in that neither let anyone use it nor name the account: the expiry stays, for a bug report.
+ * The account's e-mail address and its subject at OpenAI are left out.
+ */
 const AUTH_FIELDS: Record<string, "string" | "number"> = {
   clientId: "string",
-  subject: "string",
-  email: "string",
   expiresAt: "number",
   earliestRefreshAt: "number",
 };

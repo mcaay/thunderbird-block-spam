@@ -26,7 +26,7 @@ import { beforeScan, effectsOf, learned, problemsOf, stateOf } from "../problems
 import type { Section, Shell } from "../section";
 import { loadShortcutKeys } from "../shortcutKeys";
 import { drawState } from "../state";
-import { scanStatusView } from "./scanStatus";
+import { emptyAccountName, scanStatusView } from "./scanStatus";
 
 function startOfToday(): number {
   return new Date().setHours(0, 0, 0, 0);
@@ -48,6 +48,7 @@ const SETTING_LABELS: Partial<Record<SettingName, () => string>> = {
   publicDomainsRemoved: () => t("publicRemovedTitle"),
   forwardingMailboxes: () => t("forwardingTitle"),
   forwardLabels: () => t("forwardLabelsTitle"),
+  neverSendReplies: () => t("neverSendRepliesLabel"),
   sentFoldersAdded: () => t("sentFoldersTitle"),
   sentFoldersRemoved: () => t("sentFoldersTitle"),
   monitoredFoldersAdded: () => t("monitoredTitle"),
@@ -68,6 +69,7 @@ function settingDefault(name: string): string {
       return t("settingDefaultPrompt");
     case "protection":
     case "observation":
+    case "neverSendReplies":
       return t("settingOff");
     case "smart":
     case "periodicCheck":
@@ -323,7 +325,7 @@ export function overviewSection(shell: Shell): Section {
         // Those whose Sent folders gave the last scan no message are named apart: Thunderbird may not have loaded them yet.
         const found = scanning ? [] : (current.status.scan?.empty ?? []);
         const waiting = problem.accountIds.filter((id) => !found.includes(id)).map((id) => accountName(current, id));
-        const nothing = problem.accountIds.filter((id) => found.includes(id)).map((id) => accountName(current, id));
+        const nothing = problem.accountIds.filter((id) => found.includes(id)).map((id) => emptyAccountName(current, id));
         const text = [
           ...(problem.acting ? [beforeScanText(problem, on)] : []),
           ...(waiting.length === 0

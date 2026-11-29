@@ -56,6 +56,7 @@ export function defaultSettings(now: number): Settings {
     forwardingMailboxes: [],
     forwardLabels: [...DEFAULT_FORWARD_LABELS],
     forwardUnresolved: "score",
+    neverSendReplies: false,
     sentFoldersAdded: [],
     sentFoldersRemoved: [],
     monitoredFoldersAdded: [],
@@ -207,6 +208,8 @@ const SETTINGS_FIELDS: { [Name in keyof Settings]: (value: unknown, path: string
   forwardLabels: (value, path) => asArray(value, path, asString),
   // Settings stored before this option existed score such mail, as they always did.
   forwardUnresolved: (value, path) => (value === undefined ? "score" : asOneOf<ForwardUnresolved>(value, FORWARD_UNRESOLVED, path)),
+  // Settings stored before this option existed send such replies, as they always did.
+  neverSendReplies: (value, path) => (value === undefined ? false : asBoolean(value, path)),
   sentFoldersAdded: (value, path) => asArray(value, path, asFolderRef),
   sentFoldersRemoved: (value, path) => asArray(value, path, asFolderRef),
   monitoredFoldersAdded: (value, path) => asArray(value, path, asFolderRef),
@@ -347,6 +350,41 @@ export function validateAccessPoints(value: unknown): AccessPoint[] {
     fail("accessPoints", "unique ids");
   }
   return points;
+}
+
+/** `live` with what `ours` changed against `base`, field by field of records; any other value is taken whole. */
+function rebased(live: unknown, base: unknown, ours: unknown): unknown {
+  if (JSON.stringify(ours) === JSON.stringify(base)) {
+    return live;
+  }
+  if (isRecord(ours) && isRecord(base) && isRecord(live)) {
+    const result: Record<string, unknown> = { ...live };
+    for (const key of new Set([...Object.keys(base), ...Object.keys(ours)])) {
+      const value = rebased(live[key], base[key], ours[key]);
+      if (value === undefined) {
+        delete result[key];
+      } else {
+        result[key] = value;
+      }
+    }
+    return result;
+  }
+  return ours;
+}
+
+/**
+ * The settings `ours` was made from `base` (by an import, say) applied to `live`, the settings as they are now: what
+ * `ours` changed is taken, field by field, and every other change made since `base` stays. The switches of the
+ * accounts are matched by account, so that an account kept away from AI services or switched off meanwhile stays so.
+ */
+export function rebaseSettings(live: Settings, base: Settings, ours: Settings): Settings {
+  const byAccount = (switches: readonly AccountSwitch[]): Record<string, AccountSwitch> => Object.fromEntries(switches.map((item) => [item.accountId, item]));
+  const { accountSwitches: liveSwitches, ...liveRest } = live;
+  const { accountSwitches: baseSwitches, ...baseRest } = base;
+  const { accountSwitches: ourSwitches, ...ourRest } = ours;
+  const rest = rebased(liveRest, baseRest, ourRest) as Omit<Settings, "accountSwitches">;
+  const switches = rebased(byAccount(liveSwitches), byAccount(baseSwitches), byAccount(ourSwitches)) as Record<string, AccountSwitch>;
+  return { ...rest, accountSwitches: Object.values(switches) };
 }
 
 /** Normalizes a list of addresses typed by the user. Invalid items are dropped and reported. */

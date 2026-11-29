@@ -803,6 +803,33 @@
   "scanDoneUntil": {
     "message": "Skanowanie do daty końcowej zakończone. Przeczytane wiadomości: $1. Dodane wpisy: $2. Poczta wysłana po tej dacie nie została przeczytana: przeskanuj bez daty końcowej, aby wszyscy, do których piszesz, trafili na białą listę."
   },
+  "neverSendRepliesLabel": {
+    "message": "Nigdy nie wysyłaj do usług AI odpowiedzi na moje wiadomości"
+  },
+  "neverSendRepliesHint": {
+    "message": "Odpowiedź nieznanego nadawcy na Twoją wiadomość jest wtedy traktowana jak poczta bez oceny AI."
+  },
+  "importRepliesNever": {
+    "message": "Tak jak w pliku, odpowiedzi na Twoje wiadomości nigdy nie są wysyłane do usługi AI."
+  },
+  "importMovesMail_junk": {
+    "message": "Tak jak w pliku, poczta bez oceny AI jest przenoszona do Spamu."
+  },
+  "importMovesMail_screening": {
+    "message": "Tak jak w pliku, poczta bez oceny AI jest przenoszona do folderu do sprawdzenia."
+  },
+  "importObservationOff": {
+    "message": "Tak jak w pliku, tryb obserwacji jest wyłączony: decyzje przenoszą pocztę i dopisują nadawców do czarnej listy."
+  },
+  "importSkippedAmbiguous": {
+    "message": "Pominięto $1: na tym komputerze więcej niż jedno konto ma adres $2."
+  },
+  "importAddressMissing": {
+    "message": "Plik nie zawiera adresu tych usług AI, bo zapisany adres był nieprawidłowy: $1. Wpisz go ponownie w kategorii $2."
+  },
+  "exportAddressLeftOut": {
+    "message": "Adres tych usług był nieprawidłowy, więc w pliku są bez niego i wyłączone: $1. Po imporcie wpisz go ponownie."
+  },
   "scanNothingFound_one": {
     "message": "Nie znaleziono wysłanej poczty konta $2. Jeśli była z niego wysyłana poczta, otwórz w Thunderbirdzie jego folder wysłanej poczty, poczekaj, aż się wczyta, i uruchom skanowanie ponownie."
   },
@@ -978,7 +1005,7 @@
     "message": "Resetowanie"
   },
   "resetHint": {
-    "message": "Usuwa wszystko, co Block Spam przechowuje na tym komputerze, kończy logowania do ChatGPT i oddaje przyznane uprawnienia. Aby zachować listy i ustawienia, najpierw je wyeksportuj."
+    "message": "Usuwa wszystko, co Block Spam przechowuje na tym komputerze, kończy logowania do ChatGPT i oddaje przyznane uprawnienia. Samo usunięcie dodatku nie kończy logowania do ChatGPT po stronie OpenAI, a resetowanie tak. Aby zachować listy i ustawienia, najpierw je wyeksportuj."
   },
   "resetText": {
     "message": "Zostaną usunięte listy, ustawienia, usługi AI z kluczami oraz log, logowania do ChatGPT zostaną zakończone, a przyznane uprawnienia oddane. Tej czynności nie można cofnąć."
@@ -1257,7 +1284,7 @@
     "message": "Wyczyścić log?"
   },
   "logClearText": {
-    "message": "Wszystkie zapisane decyzje zostaną usunięte i nie da się ich przywrócić. Listy pozostaną bez zmian."
+    "message": "Wszystkie zapisane decyzje zostaną usunięte i nie da się ich przywrócić. Listy pozostaną bez zmian. Block Spam nadal przechowuje skróty adresów i domen nadawców, których poczta przeszła ocenę AI, aby późniejsza ocena nigdy ich nie zablokowała; usuwa je dopiero resetowanie."
   },
   "logClearConfirm": {
     "message": "Wyczyść log"

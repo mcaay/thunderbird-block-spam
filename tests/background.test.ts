@@ -1386,13 +1386,14 @@ describe("import while protection is on and the sent mail was not scanned", () =
     const fake = new FakeBrowser({ [KEY_SETTINGS]: on });
     const background = await loadBackground(fake, fakeFetch({}).fetch);
     const reply = await background.send("importData", { file: moving(await exportOf(background)), mode: "replace" });
-    expect(reply).toMatchObject({ ok: true, result: { mode: "replace", noVerdictKept: true } });
+    // What stays where it is is not said to be moved.
+    expect(reply).toMatchObject({ ok: true, result: { mode: "replace", noVerdictKept: true, movesMail: null } });
     expect((fake.storage[KEY_SETTINGS] as Settings).noVerdictAction).toBe("leave");
 
     // A choice that moves mail already is the user's own: the file may change the folder.
     const already = new FakeBrowser({ [KEY_SETTINGS]: { ...on, noVerdictAction: "screening" } });
     const second = await loadBackground(already, fakeFetch({}).fetch);
-    expect(await second.send("importData", { file: moving(await exportOf(second)), mode: "replace" })).toMatchObject({ ok: true, result: { noVerdictKept: false } });
+    expect(await second.send("importData", { file: moving(await exportOf(second)), mode: "replace" })).toMatchObject({ ok: true, result: { noVerdictKept: false, movesMail: "junk" } });
     expect((already.storage[KEY_SETTINGS] as Settings).noVerdictAction).toBe("junk");
 
     // While protection is off the choice is taken over: the question comes when protection is switched on.
@@ -2373,7 +2374,10 @@ describe("the scan of the sent mail, remembered", () => {
     await background.send("startScan", { from: Date.UTC(2020, 0, 1), to: null });
     await settle();
     expect(meta(fake)).toMatchObject({ scanned: [{ accountId: "account1", folders: ["/Sent"] }], scanFrom: Date.UTC(2020, 0, 1) });
-    fake.extraFolders.push({ id: "f-sent2", accountId: "account1", name: "Sent 2", path: "/Sent2", specialUse: ["sent"], isRoot: false, isVirtual: false, isUnified: false, isTag: false });
+    const second: tb.MailFolder = { id: "f-sent2", accountId: "account1", name: "Sent 2", path: "/Sent2", specialUse: ["sent"], isRoot: false, isVirtual: false, isUnified: false, isTag: false };
+    fake.extraFolders.push(second);
+    // Each Sent folder counts by itself: the new one gives the scan its message.
+    fake.folderMessages.set("f-sent2", [{ ...FakeBrowser.header(3, "Me <me@mycompany.example>", "f-sent2"), folder: second, recipients: ["person3@customer3.example"] }]);
     const before = Date.now();
     const again = await loadBackground(fake, fakeFetch({}).fetch);
     await settle();
@@ -2383,6 +2387,39 @@ describe("the scan of the sent mail, remembered", () => {
     expect(switches).toEqual([{ accountId: "account1", on: true, at: expect.any(Number) }]);
     expect(switches[0]?.at).toBeGreaterThanOrEqual(before);
     expect(await scanComplete(again)).toBe(true);
+  });
+
+  it("counts each Sent folder by itself: one that gave no message keeps its account waiting, also when another gave mail", async () => {
+    // A scan read /Sent. A Sent folder of the server came since that Thunderbird has not loaded yet: it gives nothing.
+    const record = { lastTick: 1, hostId: "urn:uuid:host", scanned: READ_SENT, scanFrom: null, mailConsentSeen: false };
+    const second: tb.MailFolder = { id: "f-sent2", accountId: "account1", name: "Sent 2", path: "/Sent2", specialUse: ["sent"], isRoot: false, isVirtual: false, isUnified: false, isTag: false };
+    const start = async (local: boolean) => {
+      const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_META]: record });
+      fake.folderMessages.set("f-sent", [sent(1), sent(2)]);
+      fake.extraFolders.push(second);
+      if (local) {
+        const accounts = fake.api.accounts.list;
+        fake.api.accounts.list = async (...args) => (await accounts(...args)).map((account) => ({ ...account, type: "none" }));
+      }
+      const background = await loadBackground(fake, fakeFetch({}).fetch);
+      // Each folder is looked at after the scan has read them: that takes a few more rounds.
+      await settle();
+      await settle();
+      return { fake, background };
+    };
+    const server = await start(false);
+    // What the folders gave is recorded, the folder that gave nothing is not, and the account waits, with the folder named.
+    expect(meta(server.fake).scanned).toEqual(READ_SENT);
+    expect((server.fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toMatchObject([{ accountId: "account1", on: false, scan: "waiting" }]);
+    expect(await server.background.send("getStatus", {})).toMatchObject({
+      ok: true,
+      result: { scan: { running: false, folderCount: 2, empty: ["account1"], emptyFolders: [{ accountId: "account1", path: "/Sent2" }] } },
+    });
+    // A folder of this computer holds what Thunderbird lists: one that holds no message is confirmed empty, and counts.
+    const local = await start(true);
+    expect(meta(local.fake).scanned).toEqual([{ accountId: "account1", folders: ["/Sent", "/Sent2"] }]);
+    expect((local.fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toEqual([{ accountId: "account1", on: true, at: expect.any(Number) }]);
+    expect(await local.background.send("getStatus", {})).toMatchObject({ ok: true, result: { scan: { empty: [], emptyFolders: [] } } });
   });
 
   it("keeps an account that waits for its scan unprotected until then, and the user can protect it without the scan", async () => {

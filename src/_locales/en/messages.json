@@ -803,6 +803,33 @@
   "scanDoneUntil": {
     "message": "Scan up to the end date finished. Messages read: $1. Entries added: $2. Mail sent after that date was not read: scan without an end date to put everyone you write to on the white list."
   },
+  "neverSendRepliesLabel": {
+    "message": "Never send replies to my own messages to AI services"
+  },
+  "neverSendRepliesHint": {
+    "message": "A reply from an unknown sender to a message you wrote is then handled like mail without an AI verdict."
+  },
+  "importRepliesNever": {
+    "message": "As in the file, replies to your own messages are never sent to an AI service."
+  },
+  "importMovesMail_junk": {
+    "message": "As in the file, mail without an AI verdict is moved to the Spam folder."
+  },
+  "importMovesMail_screening": {
+    "message": "As in the file, mail without an AI verdict is moved to a screening folder."
+  },
+  "importObservationOff": {
+    "message": "As in the file, observation mode is off: decisions move mail and put senders on the black list."
+  },
+  "importSkippedAmbiguous": {
+    "message": "Skipped $1: more than one account here has the address $2."
+  },
+  "importAddressMissing": {
+    "message": "The file has no address for these AI services, because the one they had was not valid: $1. Enter it again under $2."
+  },
+  "exportAddressLeftOut": {
+    "message": "The address of these services was not valid, so the file has them without it and switched off: $1. After an import, enter it again."
+  },
   "scanNothingFound_one": {
     "message": "No sent mail was found for $2. If you have sent mail from this account, open its Sent folder in Thunderbird, wait until it has loaded, and scan again."
   },
@@ -978,7 +1005,7 @@
     "message": "Reset"
   },
   "resetHint": {
-    "message": "Deletes everything Block Spam keeps on this computer, ends ChatGPT sign\u2011ins and gives back the permissions you granted. To keep your lists and settings, export them first."
+    "message": "Deletes everything Block Spam keeps on this computer, ends ChatGPT sign\u2011ins and gives back the permissions you granted. Removing the add\u2011on alone does not end a ChatGPT sign\u2011in at OpenAI; Reset does. To keep your lists and settings, export them first."
   },
   "resetText": {
     "message": "This deletes the lists, the settings, the AI services with their keys and the log, ends ChatGPT sign\u2011ins and gives back the permissions you granted. It cannot be undone."
@@ -1257,7 +1284,7 @@
     "message": "Clear the log?"
   },
   "logClearText": {
-    "message": "All logged decisions are deleted and cannot be brought back. The lists are not affected."
+    "message": "All logged decisions are deleted and cannot be brought back. The lists are not affected. Block Spam still keeps digests of the senders whose mail passed an AI service, so that a later verdict never blocks them; Reset removes them."
   },
   "logClearConfirm": {
     "message": "Clear log"

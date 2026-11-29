@@ -36,6 +36,7 @@ import {
   asRecord,
   asString,
   defaultSettings,
+  rebaseSettings,
   validateAccessPoints,
   validateEntries,
   validateSettings,
@@ -567,6 +568,10 @@ export class AppState {
   /**
    * Writes the settings, both lists, the services and the record of what scans read in one storage write, and only
    * then takes them as the live state: a write that fails leaves the old state whole. `extra` joins the same write.
+   * `next` is made from the state as it is when this is called; a change made while the write runs (an account kept
+   * away from AI services, protection switched off, a sender trusted by hand) is kept: what the commit changed is
+   * applied to the settings of that moment, the entries changed meanwhile stay as they are then, and so do the
+   * services when the commit keeps them (a merge); what changed so is written again.
    */
   async commit(
     next: { settings: Settings; entries: EntryMap; accessPoints: AccessPoint[]; scanned?: readonly ScannedAccount[] },
@@ -577,6 +582,12 @@ export class AppState {
     const scanned = next.scanned === undefined ? this.scanned : withCoverage([], next.scanned);
     const scanFrom = next.scanned === undefined || (scanned !== null && scanned.length > 0) ? this.scanFrom : null;
     const forwardingChangedAt = forwardingOf(next.settings) === forwardingOf(this.settings) ? this.forwardingChangedAt : now;
+    const base = structuredClone(this.settings);
+    // Entries are replaced, never changed in place: a key that holds another entry after the write was changed meanwhile.
+    const baseEntries = new Map(this.entries);
+    const basePoints = [...this.accessPoints];
+    // A merge keeps the services: `next` holds the very same ones.
+    const keepsPoints = next.accessPoints.length === basePoints.length && next.accessPoints.every((point, index) => point === basePoints[index]);
     await this.put({
       ...extra,
       [KEY_SETTINGS]: next.settings,
@@ -585,13 +596,39 @@ export class AppState {
       [KEY_META]: { lastTick: this.lastTick, hostId: this.hostId, scanned, scanFrom, mailConsentSeen: this.mailConsentSeen, forwardingChangedAt } satisfies Meta,
     });
     this.forwardingChangedAt = forwardingChangedAt;
-    this.settings = next.settings;
+    const changedMeanwhile = JSON.stringify(this.settings) !== JSON.stringify(base);
+    const settings = changedMeanwhile ? rebaseSettings(this.settings, base, next.settings) : next.settings;
+    let entriesMeanwhile = false;
+    for (const key of new Set([...baseEntries.keys(), ...this.entries.keys()])) {
+      const entry = this.entries.get(key);
+      if (entry !== baseEntries.get(key)) {
+        entriesMeanwhile = true;
+        if (entry === undefined) {
+          next.entries.delete(key);
+        } else {
+          next.entries.set(key, entry);
+        }
+      }
+    }
+    // A service added or removed meanwhile (removing one stops its mail) stays so, unless the commit replaced the services.
+    const pointsMeanwhile = keepsPoints && (this.accessPoints.length !== basePoints.length || this.accessPoints.some((point, index) => point !== basePoints[index]));
+    this.settings = settings;
     this.entries = next.entries;
-    this.accessPoints = next.accessPoints;
+    this.accessPoints = pointsMeanwhile ? this.accessPoints : next.accessPoints;
     this.scanned = scanned;
     this.scanFrom = scanFrom;
     this.whiteAdded = true;
     this.refreshDerived();
+    if (changedMeanwhile) {
+      // What was written meanwhile holds the earlier settings with the change: the settings in force replace it.
+      await this.saveSettings();
+    }
+    if (entriesMeanwhile) {
+      await this.saveEntries();
+    }
+    if (pointsMeanwhile) {
+      await this.saveAccessPoints();
+    }
   }
 
   /** Replaces the record of what scans read. Empty forgets every scan (an earlier installation without an account to scan). */

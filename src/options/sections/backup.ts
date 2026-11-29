@@ -1,7 +1,7 @@
 // Export and import: one file with the lists, the settings and the AI services
 // without their secrets.
 
-import { ADDED_SHOWN, scannedByFile } from "../../core/exportImport";
+import { ADDED_SHOWN, replacePreview } from "../../core/exportImport";
 import type { AddedEntry, ImportMode } from "../../core/exportImport";
 import { t, tn } from "../../tb/i18n";
 import { RequestError, send } from "../../tb/protocol";
@@ -9,6 +9,7 @@ import type { ImportReply } from "../../tb/protocol";
 import { addressed, bar, button, byId, closeButton, description, dialog, download, errorText, guard, h, inlineStatus, learnMore, named, option, paneLink, replace, tNodes, whileBusy } from "../dom";
 import type { Child } from "../dom";
 import { firstFew } from "../format";
+import type { Settings } from "../../core/types";
 import type { AccountView, Model } from "../model";
 import type { Section } from "../section";
 
@@ -25,9 +26,14 @@ function addedText(entry: AddedEntry, list: "white" | "black"): string {
 
 /**
  * One line about a parsed file for the question before "Replace everything": entries per list, the AI services with
- * their hosts, and whether its prompt and cutoff differ from those here. Empty when the file cannot be read so.
+ * their hosts, whether its prompt and cutoff differ from those here, and what it changes about the scan, the choices
+ * that keep mail away from AI services and what starts acting on mail. Empty when the file cannot be read so.
  */
-export function replaceSummary(file: unknown, settings: { prompt: string; cutoff: number } | null, accounts: readonly AccountView[] = []): string {
+export function replaceSummary(
+  file: unknown,
+  settings: Pick<Settings, "prompt" | "cutoff" | "noVerdictAction" | "observation" | "protection"> | null,
+  accounts: readonly AccountView[] = [],
+): string {
   if (typeof file !== "object" || file === null) {
     return "";
   }
@@ -48,8 +54,6 @@ export function replaceSummary(file: unknown, settings: { prompt: string; cutoff
   const fileSettings = (typeof record.settings === "object" && record.settings !== null ? record.settings : {}) as {
     prompt?: unknown;
     cutoff?: unknown;
-    forwardUnresolved?: unknown;
-    accountsWithoutAi?: unknown;
   };
   const lines = [t("importReplaceSummary", count("white"), count("black"), services.length === 0 ? t("importReplaceNoServices") : services.join(", "))];
   if (settings !== null && fileSettings.prompt !== settings.prompt) {
@@ -58,21 +62,31 @@ export function replaceSummary(file: unknown, settings: { prompt: string; cutoff
   if (settings !== null && fileSettings.cutoff !== settings.cutoff) {
     lines.push(t("importReplaceCutoff"));
   }
+  // Resolved as the import resolves them, with the accounts named as the background names them.
+  const preview = replacePreview(file, {
+    settings: settings ?? { noVerdictAction: "leave", observation: false, protection: false },
+    accounts: accounts.map((account) => ({ id: account.id, name: account.name, email: account.emails[0] ?? null })),
+  });
+  const names = (ids: readonly string[]): string => ids.map((id) => accounts.find((account) => account.id === id)?.name ?? id).join(", ");
   // What the file says about the scan of the sent mail: with it no scan runs, so the people the user writes to who
   // are not on its white list count as unknown senders; without it the scan is still to be done.
-  const scanned = scannedByFile(
-    file,
-    accounts.map((account) => ({ id: account.id, name: account.name, email: account.emails[0] ?? null })),
-  ).map((reference) => accounts.find((account) => account.emails[0] === reference || `name:${account.name}` === reference)?.name ?? reference);
-  lines.push(scanned.length > 0 ? t("importReplaceScanned", scanned.join(", ")) : t("importReplaceScannedNone"));
+  lines.push(preview.scanned.length > 0 ? t("importReplaceScanned", names(preview.scanned)) : t("importReplaceScannedNone"));
   // The choices of the file that keep mail away from AI services, for the accounts here: they are taken over.
-  const references = Array.isArray(fileSettings.accountsWithoutAi) ? fileSettings.accountsWithoutAi.filter((item): item is string => typeof item === "string") : [];
-  const withoutAi = [...new Set(accounts.filter((account) => references.includes(account.emails[0] ?? `name:${account.name}`)).map((account) => account.name))];
-  if (withoutAi.length > 0) {
-    lines.push(t("importWithoutAi", withoutAi.join(", ")));
+  if (preview.withoutAi.length > 0) {
+    lines.push(t("importWithoutAi", names(preview.withoutAi)));
   }
-  if (fileSettings.forwardUnresolved === "never") {
+  if (preview.forwardNever) {
     lines.push(t("importForwardNever"));
+  }
+  if (preview.repliesNever) {
+    lines.push(t("importRepliesNever"));
+  }
+  // What starts acting on mail with the file.
+  if (preview.movesMail !== null) {
+    lines.push(t(preview.movesMail === "junk" ? "importMovesMail_junk" : "importMovesMail_screening"));
+  }
+  if (preview.observationOff) {
+    lines.push(t("importObservationOff"));
   }
   return lines.join(" ");
 }
@@ -119,6 +133,18 @@ function reportLines(report: ImportReply): (string | Child[])[] {
     if (report.forwardNever) {
       lines.push(t("importForwardNever"));
     }
+    if (report.repliesNever) {
+      lines.push(t("importRepliesNever"));
+    }
+    if (report.movesMail !== null) {
+      lines.push(t(report.movesMail === "junk" ? "importMovesMail_junk" : "importMovesMail_screening"));
+    }
+    if (report.observationOff) {
+      lines.push(t("importObservationOff"));
+    }
+    if (report.addressMissing.length > 0) {
+      lines.push(tNodes("importAddressMissing", report.addressMissing.join(", "), pane("ai", t("catAi"))));
+    }
   }
   if (report.servicesOff > 0) {
     lines.push(tNodes("importServicesOff", String(report.servicesOff), pane("ai", t("catAi"))));
@@ -138,7 +164,9 @@ function reportLines(report: ImportReply): (string | Child[])[] {
           ? t("importSkippedRefused", item.item)
           : item.account === ""
             ? t("importSkippedFolder", item.item)
-            : t("importSkippedAccount", item.item, item.account),
+            : item.ambiguous === true
+              ? t("importSkippedAmbiguous", item.item, item.account)
+              : t("importSkippedAccount", item.item, item.account),
     );
   }
   return lines;
@@ -296,7 +324,12 @@ export function backupSection(): Section {
             const result = await send("exportData", {});
             download(`block-spam-export-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(result.file, null, 2));
             const done = result.skipped > 0 ? t("exportSkipped", result.skipped) : t("exportDone");
-            exportStatus.set(result.shortened > 0 ? `${done} ${t("exportShortened", result.shortened)}` : done, "ok");
+            const notes = [
+              ...(result.shortened > 0 ? [t("exportShortened", result.shortened)] : []),
+              // A stored address that is no address is left out: it could hold a secret.
+              ...(result.invalid.length > 0 ? [t("exportAddressLeftOut", result.invalid.join(", "))] : []),
+            ];
+            exportStatus.set([done, ...notes].join(" "), "ok");
           },
           (message) => exportStatus.set(message, "error"),
         ),

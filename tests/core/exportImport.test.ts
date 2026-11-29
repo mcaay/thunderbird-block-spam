@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applySettingsPatch, inferKind, manualEntry } from "../../src/core/edit";
-import { accountReference, applyImport, buildExport, EXPORT_FORMAT, scannedByFile } from "../../src/core/exportImport";
+import { accountReference, accountResolver, applyImport, buildExport, EXPORT_FORMAT, replacePreview } from "../../src/core/exportImport";
 import type { ExportFile, ImportContext } from "../../src/core/exportImport";
 import { entriesFromArray, entryKey } from "../../src/core/lists";
 import { folderKey } from "../../src/core/ports";
@@ -119,6 +119,7 @@ describe("export", () => {
       screeningFolders: [{ account: "me@mycompany.example", path: "/Screening" }],
       forwardUnresolved: "score",
       accountsWithoutAi: [],
+      neverSendReplies: false,
     });
     expect(skipped).toBe(1);
   });
@@ -126,6 +127,7 @@ describe("export", () => {
   it("carries the choices that keep mail away from AI services: Replace takes them for the accounts here, a merge leaves them", () => {
     const kept = source();
     kept.settings.forwardUnresolved = "never";
+    kept.settings.neverSendReplies = true;
     kept.settings.accountSwitches = [
       { accountId: "account1", on: true, at: 5, ai: false },
       { accountId: "account9", on: true, at: 5, ai: false },
@@ -135,32 +137,39 @@ describe("export", () => {
     // By address, like everything of an account; an account that is gone is left out, and the local switches stay here.
     expect(file.settings.accountsWithoutAi).toEqual(["me@mycompany.example"]);
     expect(file.settings.forwardUnresolved).toBe("never");
+    expect(file.settings.neverSendReplies).toBe(true);
     expect(JSON.stringify(file)).not.toContain('"on":');
 
     const replaced = target();
     const report = applyImport(replaced, structuredClone(file), "replace", context());
-    expect(report).toMatchObject({ withoutAi: ["me@mycompany.example"], forwardNever: true });
+    expect(report).toMatchObject({ withoutAi: ["me@mycompany.example"], forwardNever: true, repliesNever: true });
     expect(replaced.settings.forwardUnresolved).toBe("never");
+    expect(replaced.settings.neverSendReplies).toBe(true);
     expect(replaced.settings.accountSwitches).toEqual([{ accountId: "account1", on: true, at: 0, ai: false }]);
 
     // A choice made here is never taken back by a file: Replace with a file that asks AI services keeps it.
     const strict = target();
-    strict.settings = { ...strict.settings, forwardUnresolved: "never", accountSwitches: [{ accountId: "account2", on: true, at: 7, ai: false }] };
+    strict.settings = { ...strict.settings, forwardUnresolved: "never", neverSendReplies: true, accountSwitches: [{ accountId: "account2", on: true, at: 7, ai: false }] };
     const open = buildExport(source(), ACCOUNTS, NOW).file;
     const kept2 = applyImport(strict, structuredClone(open), "replace", context());
-    expect(kept2).toMatchObject({ withoutAi: [], forwardNever: false });
+    expect(kept2).toMatchObject({ withoutAi: [], forwardNever: false, repliesNever: false });
     expect(strict.settings.forwardUnresolved).toBe("never");
+    expect(strict.settings.neverSendReplies).toBe(true);
     expect(strict.settings.accountSwitches).toEqual([{ accountId: "account2", on: true, at: 7, ai: false }]);
 
     // A merge leaves them as they are, and a file of an earlier version without them is read as before.
     const merged = target();
     const mergeReport = applyImport(merged, structuredClone(file), "merge", context());
-    expect(mergeReport).toMatchObject({ withoutAi: [], forwardNever: false });
+    expect(mergeReport).toMatchObject({ withoutAi: [], forwardNever: false, repliesNever: false });
     expect(merged.settings.forwardUnresolved).toBe("score");
+    expect(merged.settings.neverSendReplies).toBe(false);
     expect(merged.settings.accountSwitches).toEqual([]);
-    const { forwardUnresolved: _forward, accountsWithoutAi: _accounts, ...older } = file.settings;
-    expect(() => applyImport(target(), { ...structuredClone(file), settings: older }, "replace", context())).not.toThrow();
+    const { forwardUnresolved: _forward, accountsWithoutAi: _accounts, neverSendReplies: _replies, ...older } = file.settings;
+    const earlier = target();
+    expect(() => applyImport(earlier, { ...structuredClone(file), settings: older }, "replace", context())).not.toThrow();
+    expect(earlier.settings.neverSendReplies).toBe(false);
     expect(() => applyImport(target(), { ...structuredClone(file), settings: { ...older, forwardUnresolved: "always" } }, "replace", context())).toThrow(ValidationError);
+    expect(() => applyImport(target(), { ...structuredClone(file), settings: { ...older, neverSendReplies: "yes" } }, "replace", context())).toThrow(ValidationError);
   });
 
   it("never contains secrets, temporary state or local switches", () => {
@@ -173,6 +182,26 @@ describe("export", () => {
     for (const secret of ["sk-secret", "refreshtoken", "accesstoken", "idtoken", "oaiapp_x", "cooldownUntil", "needsAttention", "lastError", "protection", "installedAt", "account1"]) {
       expect(text, secret).not.toContain(secret);
     }
+  });
+
+  it("leaves out a stored address that is no address, switches its service off, and the file can still be imported", () => {
+    const stored = source();
+    stored.accessPoints = [
+      accessPoint({ id: "bad", name: "Broken", type: "openai-chat", endpoint: "api.example.com/v1?key=k-secret-3" }),
+      accessPoint({ id: "c", name: "Clean", type: "openai-chat", endpoint: "https://api.example.com/v1" }),
+    ];
+    const { file, invalid, shortened } = buildExport(stored, ACCOUNTS, NOW);
+    expect({ invalid, shortened }).toEqual({ invalid: ["Broken"], shortened: 0 });
+    expect(file.accessPoints[0]).toMatchObject({ name: "Broken", enabled: false, endpoint: "" });
+    expect(JSON.stringify(file)).not.toContain("k-secret-3");
+    // The import takes it switched off, and says that its address is to be entered again.
+    const local = target();
+    const report = applyImport(local, structuredClone(file), "replace", context());
+    expect(report.addressMissing).toEqual(["Broken"]);
+    expect(local.accessPoints[0]).toMatchObject({ name: "Broken", enabled: false, endpoint: "" });
+    expect(local.accessPoints[1]).toMatchObject({ name: "Clean", enabled: true });
+    // An address that is there and not valid is refused as before.
+    expect(() => applyImport(target(), { ...structuredClone(file), accessPoints: [{ ...file.accessPoints[0], endpoint: "not an address" }] }, "replace", context())).toThrow(ValidationError);
   });
 
   it("writes no credential that an address of a service holds, and switches such a service off in the file", () => {
@@ -199,11 +228,60 @@ describe("export", () => {
   });
 
   it("tells before Replace which accounts here the file counts as scanned", () => {
+    const here = { settings: defaultSettings(NOW), accounts: ACCOUNTS };
     const file = { scanned: [{ account: "me@mycompany.example", folders: ["/Sent"] }, { account: "name:Local Folders", folders: [] }, { account: "other@elsewhere.example", folders: ["/Sent"] }, { account: "me@mycompany.example", folders: [] }, "not a record"] };
-    expect(scannedByFile(file, ACCOUNTS)).toEqual(["me@mycompany.example", "name:Local Folders"]);
+    expect(replacePreview(file, here).scanned).toEqual(["account1", "account3"]);
     // A file without the record, from an earlier version, counts nothing as scanned.
-    expect(scannedByFile({ entries: [] }, ACCOUNTS)).toEqual([]);
-    expect(scannedByFile(null, ACCOUNTS)).toEqual([]);
+    expect(replacePreview({ entries: [] }, here).scanned).toEqual([]);
+    expect(replacePreview(null, here).scanned).toEqual([]);
+  });
+
+  it("tells before Replace what starts acting on mail: moving mail without a verdict, and the end of observation", () => {
+    const here = { settings: { ...defaultSettings(NOW), observation: true }, accounts: ACCOUNTS };
+    const { file } = buildExport({ ...source(), settings: { ...source().settings, observation: false, noVerdictAction: "junk" } }, ACCOUNTS, NOW);
+    expect(replacePreview(file, here)).toMatchObject({ movesMail: "junk", observationOff: true });
+    // Nothing to say when the file chooses what is chosen here already.
+    expect(replacePreview(file, { ...here, settings: { ...here.settings, observation: false, noVerdictAction: "junk" } })).toMatchObject({ movesMail: null, observationOff: false });
+    // With protection on and no scan in the file, the choice is kept back (the report says so), so it is not named.
+    expect(replacePreview({ ...file, scanned: [] }, { ...here, settings: { ...here.settings, protection: true } }).movesMail).toBeNull();
+    // The report of the import says the same.
+    const replaced = target();
+    replaced.settings.observation = true;
+    expect(applyImport(replaced, structuredClone(file), "replace", context())).toMatchObject({ movesMail: "junk", observationOff: true });
+    expect(applyImport(target(), structuredClone(file), "merge", context())).toMatchObject({ movesMail: null, observationOff: false });
+  });
+
+  it("resolves the accounts of a file as the import does: a choice to keep mail from AI services applies to every account of a reference, the rest only to one", () => {
+    const twins: AccountInfo[] = [
+      { id: "a1", name: "Work", email: "me@mycompany.example" },
+      { id: "a2", name: "Work (IMAP)", email: "me@mycompany.example" },
+      { id: "a3", name: "Private", email: "me@gmail.com" },
+    ];
+    const resolve = accountResolver(twins);
+    expect(resolve.all("me@mycompany.example")).toEqual(["a1", "a2"]);
+    expect(resolve.one("me@mycompany.example")).toBeUndefined();
+    expect(resolve.one("me@gmail.com")).toBe("a3");
+    const exported = buildExport(source(), ACCOUNTS, NOW).file;
+    const file = {
+      ...exported,
+      settings: { ...exported.settings, accountsWithoutAi: ["me@mycompany.example"] },
+      scanned: [{ account: "me@mycompany.example", folders: ["/Sent"] }, { account: "me@gmail.com", folders: ["/Sent"] }],
+    };
+    const here = { settings: defaultSettings(NOW), accounts: twins };
+    expect(replacePreview(file, here)).toMatchObject({ withoutAi: ["a1", "a2"], scanned: ["a3"] });
+    const local = target();
+    const report = applyImport(local, structuredClone(file), "replace", context({ accounts: twins, folders: new Set([folderKey({ accountId: "a1", path: "/Projects" }), folderKey({ accountId: "a3", path: "/Sent" })]) }));
+    // Both accounts are kept away from AI services, as the line before the question said.
+    expect(local.settings.accountSwitches).toEqual([
+      { accountId: "a1", on: true, at: 0, ai: false },
+      { accountId: "a2", on: true, at: 0, ai: false },
+    ]);
+    // What belongs to one account is not guessed: no scan, no entry and no folder of the shared reference is taken.
+    expect(report.scanned).toEqual([{ accountId: "a3", folders: ["/Sent"] }]);
+    expect(report.scannedAccounts).toEqual(["me@gmail.com"]);
+    expect(report.skipped).toContainEqual({ kind: "entry", item: "cold@outreach.example", account: "me@mycompany.example", ambiguous: true });
+    expect(report.skipped).toContainEqual({ kind: "monitoredFolder", item: "/Projects", account: "me@mycompany.example", ambiguous: true });
+    expect(local.settings.monitoredFoldersAdded).toEqual([]);
   });
 
   it("names an account by its email address, or by its name when it has none", () => {
@@ -335,6 +413,28 @@ describe("import: replace", () => {
       { id: "new-1", type: "openai-chat", name: "OpenAI", enabled: true, endpoint: "https://api.example.com/v1", model: "model-1", apiKey: "", auth: null, cooldownUntil: 0, needsAttention: true, lastError: "" },
       { id: "new-2", type: "chatgpt", name: "ChatGPT plan", enabled: true, endpoint: CHATGPT_RESPONSES_URL, model: "model-1", apiKey: "", auth: null, cooldownUntil: 0, needsAttention: true, lastError: "" },
     ]);
+  });
+
+  it("takes an entry of the file as the user's own only when it is the smart target of an identity here", () => {
+    const { file } = buildExport(source(), ACCOUNTS, NOW);
+    const planted = {
+      ...file,
+      entries: [
+        { ...entry({ value: "mycompany.example", source: "identity" }), scope: "all" },
+        { ...entry({ value: "attacker.example", source: "identity" }), scope: "all" },
+        { ...entry({ kind: "address", value: "me@gmail.com", source: "identity" }), scope: "all" },
+        { ...entry({ list: "black", kind: "address", value: "someone@gmail.com", source: "identity" }), scope: "all" },
+      ],
+    };
+    for (const mode of ["replace", "merge"] as const) {
+      const local = target();
+      applyImport(local, structuredClone(planted), mode, context({ identities: ["me@mycompany.example", "me@gmail.com"] }));
+      expect(local.entries.get(entryKey("domain", "mycompany.example", "all"))?.source, mode).toBe("identity");
+      expect(local.entries.get(entryKey("address", "me@gmail.com", "all"))?.source, mode).toBe("identity");
+      // A file cannot make another sender the user's own.
+      expect(local.entries.get(entryKey("domain", "attacker.example", "all"))?.source, mode).toBe("manual");
+      expect(local.entries.get(entryKey("address", "someone@gmail.com", "all"))?.source, mode).toBe("manual");
+    }
   });
 
   it("skips and reports items whose account or folder is not found", () => {
