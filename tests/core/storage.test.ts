@@ -210,6 +210,8 @@ describe("secrets in the subject and the text", () => {
     expect(withoutSecrets("PIN do karty to 1234. Hasło jednorazowe: 90210")).toBe("PIN do karty to [number]. Hasło jednorazowe: [number]");
     expect(withoutSecrets("4821 is your code")).toBe("[number] is your code");
     expect(withoutSecrets("Ticket #123456, phone +48600123456")).toBe("Ticket #[number], phone +[number]");
+    // A code word reaches only within its sentence: the year of the next one stays.
+    expect(withoutSecrets("Your kod: 4821. Order of 2026, total 1 250,00 PLN.")).toBe("Your kod: [number]. Order of 2026, total 1 250,00 PLN.");
     const untouched = "In 2026 we paid 1 250,00 zł for order 12345 on 29.11.2026, 1250000,00 PLN in all. Call +48 600 123 456. Konstantynopolitańczykowianeczka, internationalization.";
     expect(withoutSecrets(untouched)).toBe(untouched);
   });

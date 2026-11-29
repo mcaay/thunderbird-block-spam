@@ -221,11 +221,14 @@ function inGroupedNumber(text: string, offset: number, length: number): boolean 
   return /\d[.,]$/u.test(before) || /^[.,]\d/u.test(after);
 }
 
-/** True when a code word stands at most a few words before the digits at `offset`, or right after them. */
+/** True when a code word stands at most a few words before the digits at `offset`, or right after them, in the same sentence. */
 function nearCodeWord(text: string, offset: number, length: number): boolean {
   const words = (part: string): string[] => part.split(/[^\p{L}\p{N}]+/u).filter((word) => word !== "");
-  const before = words(text.slice(Math.max(0, offset - 120), offset)).slice(-(CODE_WORD_REACH + 1));
-  const after = words(text.slice(offset + length, offset + length + 120)).slice(0, CODE_WORD_REACH);
+  // A sentence end (".", "!" or "?" before a space or a line end, or a new line) closes the reach, so that a year in the
+  // next sentence is not taken for the code of the one before.
+  const sentences = (part: string): string[] => part.split(/[.!?](?:\s|$)|\n/u);
+  const before = words(sentences(text.slice(Math.max(0, offset - 120), offset)).at(-1) ?? "").slice(-(CODE_WORD_REACH + 1));
+  const after = words(sentences(text.slice(offset + length, offset + length + 120))[0] ?? "").slice(0, CODE_WORD_REACH);
   return [...before, ...after].some((word) => CODE_WORD.test(word));
 }
 
