@@ -304,27 +304,28 @@ function coAuthorsOf(effective: EffectiveSender): Sender[] {
   );
 }
 
-/** True while the screening sweep may release mail: protection is on, since a known moment. */
+/** True while the screening sweep may release mail: protection is on. */
 function sweepsNow(settings: Settings): boolean {
-  return settings.protection && settings.protectionOnAt !== null;
+  return settings.protection;
 }
 
 /**
- * When a folder became the screening folder of its account, as the settings keep it with the folder (`since`), or 0
- * when they do not.
+ * When the folder of an account became its screening folder, as the state keeps it per account
+ * (`meta.screeningSince`), or 0 when that is not known. Read leniently: a state without the record knows no time.
  */
-function screeningSince(settings: Settings, folder: FolderRef): number {
-  const item = settings.screeningFolders.find((candidate) => sameFolder(candidate, folder));
-  const since = item !== undefined && "since" in item ? item.since : undefined;
+export function screeningSince(state: AppState, accountId: string): number {
+  const meta = (state as unknown as { meta?: unknown }).meta;
+  const record = typeof meta === "object" && meta !== null ? (meta as { screeningSince?: unknown }).screeningSince : undefined;
+  const since = typeof record === "object" && record !== null ? (record as Record<string, unknown>)[accountId] : undefined;
   return typeof since === "number" && Number.isFinite(since) ? since : 0;
 }
 
 /**
- * The moment from which mail of a screening folder may be released: the later of the second protection was switched
- * on and the second the folder became the screening folder of its account. Null while protection is off.
+ * The moment from which mail of a screening folder may be released: the second the folder became the screening folder
+ * of its account. Mail that was there before was never put there by Block Spam. Null while protection is off.
  */
-function releasedSince(settings: Settings, folder: FolderRef): number | null {
-  return sweepsNow(settings) ? Math.max(wholeSecond(settings.protectionOnAt ?? 0), wholeSecond(screeningSince(settings, folder))) : null;
+function releasedSince(state: AppState, folder: FolderRef): number | null {
+  return sweepsNow(state.settings) ? wholeSecond(screeningSince(state, folder.accountId)) : null;
 }
 
 /** When a message arrived: by its newest Received header, else by its Date. */
@@ -1055,11 +1056,11 @@ export class Engine {
       const otherAuthorListed = (item: { message: MessageInfo; coAuthors: readonly Sender[] }): boolean =>
         item.coAuthors.some((author) => matchSender(state.entries, author, item.message.accountId) !== null);
       /**
-       * It arrived after protection was switched on and after the folder became the screening folder, as the settings
-       * are now: mail that was there before, or that came while protection was off, was never put there by Block Spam.
+       * It arrived after the folder became the screening folder, and protection is on, as the state is now: mail that
+       * was in the folder before was never put there by Block Spam.
        */
       const arrivedSince = (item: { arrived: number }): boolean => {
-        const since = releasedSince(state.settings, folder);
+        const since = releasedSince(state, folder);
         return since !== null && item.arrived >= since;
       };
       /**

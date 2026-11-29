@@ -964,7 +964,7 @@ describe("a Sent folder taken off the list", () => {
 });
 
 describe("screening sweep", () => {
-  /** Protection is on since before the messages of a test arrived (dated an hour before now): the sweep may release them. */
+  /** Protection is on: the sweep releases nothing while it is off. */
   async function screening(): Promise<Harness> {
     const h = await harness();
     h.mail.addFolder(SCREEN1);
@@ -1144,46 +1144,44 @@ describe("screening sweep", () => {
     expect(h.log().filter((entry) => entry.outcome === "released")).toHaveLength(1);
   });
 
-  it("releases nothing while protection is off, and keeps the reason for the first check after it is switched on", async () => {
+  it("releases nothing while protection is off, and the first check after it is switched on again releases what was screened before", async () => {
     const h = await screening();
-    h.state.settings.protection = false;
-    h.state.settings.protectionOnAt = null;
     const before = h.mail.put(SCREEN1, { author: "anna@customer.example" });
+    // Protection is paused, and the sender is trusted meanwhile.
+    h.state.settings.protection = false;
     await h.engine.learnFromSend("account1", ["anna@customer.example"]);
     await h.engine.tick({ sweep: true });
     expect(h.mail.ids(SCREEN1)).toEqual([before.id]);
     expect(h.log()).toEqual([]);
     expect(h.state.whiteAdded).toBe(true);
-    // Switched on: the first check sweeps, and releases only mail that arrived since.
+    // Switched on again: the first check sweeps, the mail that was screened before the pause included.
     h.protect();
-    const after = h.mail.put(SCREEN1, { author: "anna@customer.example", date: h.clock.now + MINUTE });
     h.clock.now += 5 * MINUTE;
     await h.engine.tick();
-    expect(h.mail.ids(INBOX1)).toEqual([after.id]);
-    expect(h.mail.ids(SCREEN1)).toEqual([before.id]);
+    expect(h.mail.ids(INBOX1)).toEqual([before.id]);
     expect(h.state.whiteAdded).toBe(false);
   });
 
-  it("releases only mail that arrived after protection was switched on and after the folder became the screening folder, by its newest Received header", async () => {
+  it("releases only mail that arrived after the folder became the screening folder, by its newest Received header, else its Date", async () => {
     const h = await screening();
     const received = (time: number): Record<string, string[]> => ({ received: [`from mail.customer.example by mx.mycompany.example; ${new Date(time).toUTCString()}`] });
-    const onAt = h.state.settings.protectionOnAt ?? 0;
-    const early = h.mail.put(SCREEN1, { author: "anna@customer.example", date: onAt - HOUR });
-    const backdated = h.mail.put(SCREEN1, { author: "anna@customer.example", date: onAt - HOUR, headers: received(onAt + HOUR) });
-    const aheadOfArrival = h.mail.put(SCREEN1, { author: "anna@customer.example", date: onAt + HOUR, headers: received(onAt - HOUR) });
-    const atTheSecond = h.mail.put(SCREEN1, { author: "anna@customer.example", date: Math.floor(onAt / 1000) * 1000 });
+    // The state keeps per account when its folder became the screening folder (meta.screeningSince).
+    const chosenAt = h.clock.now - 30 * MINUTE;
+    Object.defineProperty(h.state, "meta", { configurable: true, get: () => ({ screeningSince: { account1: chosenAt } }) });
+    const early = h.mail.put(SCREEN1, { author: "anna@customer.example", date: chosenAt - HOUR });
+    const backdated = h.mail.put(SCREEN1, { author: "anna@customer.example", date: chosenAt - HOUR, headers: received(chosenAt + MINUTE) });
+    const aheadOfArrival = h.mail.put(SCREEN1, { author: "anna@customer.example", date: chosenAt + MINUTE, headers: received(chosenAt - HOUR) });
+    const atTheSecond = h.mail.put(SCREEN1, { author: "anna@customer.example", date: Math.floor(chosenAt / 1000) * 1000 });
+    // Arrived before protection was switched on, after the folder was chosen: released all the same.
+    h.state.settings.protectionOnAt = chosenAt + 10 * MINUTE;
     await h.engine.learnFromSend("account1", ["anna@customer.example"]);
     expect([...h.mail.ids(INBOX1)].sort((a, b) => a - b)).toEqual([backdated.id, atTheSecond.id]);
     expect(h.mail.ids(SCREEN1)).toEqual([early.id, aheadOfArrival.id]);
 
-    // The folder became the screening folder after protection was switched on: what arrived before that stays.
-    const chosenAt = h.clock.now - 30 * MINUTE;
-    h.state.settings.screeningFolders = [{ ...SCREEN1, since: chosenAt } as typeof SCREEN1];
-    const kept = h.mail.put(SCREEN1, { author: "bob@partner.example", date: chosenAt - MINUTE });
-    const fresh = h.mail.put(SCREEN1, { author: "bob@partner.example", date: chosenAt + MINUTE });
-    await h.engine.learnFromSend("account1", ["bob@partner.example"]);
-    expect(h.mail.ids(SCREEN1)).toEqual([early.id, aheadOfArrival.id, kept.id]);
-    expect(h.mail.ids(INBOX1)).toContain(fresh.id);
+    // Without a known time, the sweep releases what the folder holds.
+    Reflect.deleteProperty(h.state, "meta");
+    await h.engine.tick({ sweep: true });
+    expect(h.mail.ids(SCREEN1)).toEqual([]);
   });
 
   it("moves only messages that lie in the screening folder itself, never one a virtual folder shows there", async () => {
@@ -1361,7 +1359,7 @@ describe("manual scan", () => {
     const h = await harness();
     h.mail.addFolder(SCREEN1);
     h.state.settings.screeningFolders = [SCREEN1];
-    // The sweep releases only mail that arrived while protection was on.
+    // The sweep releases nothing while protection is off.
     h.state.settings.protection = true;
     h.state.settings.protectionOnAt = h.clock.now - 2 * HOUR;
     const waiting = h.mail.put(SCREEN1, { author: "a@one.example" });

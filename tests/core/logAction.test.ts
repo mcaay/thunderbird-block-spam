@@ -175,7 +175,7 @@ describe("trust from the log", () => {
     const h = await harness();
     h.mail.addFolder(SCREEN1);
     h.state.settings.screeningFolders = [SCREEN1];
-    // The sweep releases only mail that arrived while protection was on (the messages are dated an hour ago).
+    // The sweep releases nothing while protection is off.
     h.state.settings.protection = true;
     h.state.settings.protectionOnAt = h.clock.now - 2 * HOUR;
     const msg = h.mail.put(SCREEN1, { author: "anna@customer.example" });
