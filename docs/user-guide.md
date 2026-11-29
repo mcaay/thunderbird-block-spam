@@ -197,7 +197,7 @@ Date: <date>
 <plain-text body, first 20,000 characters>
 ```
 
-The address fields go without names, only the addresses. The text goes as the sender wrote it, so within the limit it can hold names, signatures and quoted earlier messages. Attachments, remote content, other headers, other messages of your mailbox and the lists are never sent. Encrypted mail is never sent.
+The address fields go without names, only the addresses. The text is the one Thunderbird shows you: of a message with an HTML version, that version as plain text, never its remote content. It goes as the sender wrote it, so within the limit it can hold names, signatures and quoted earlier messages. Attachments, remote content, other headers, other messages of your mailbox and the lists are never sent. Encrypted mail is never sent.
 
 Unknown senders are everyone you have not written to, also shops, banks and services you use: each of their messages is sent, because a sender whose mail passes is put on no list. To keep a sender's mail on this computer, trust it; the Log offers "Trust address" or "Trust domain" next to "Block" for mail that passed. To keep replies to your own messages on this computer, tick "Never send replies to my own messages to AI services" under Settings, AI, Privacy: such a reply from an unknown sender is then handled like mail without an AI verdict.
 

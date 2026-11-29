@@ -4,9 +4,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function mailWith(messages: Record<string, unknown>) {
+async function mailWith(messages: Record<string, unknown>, others: Record<string, unknown> = {}) {
   vi.resetModules();
-  vi.stubGlobal("browser", { messages });
+  vi.stubGlobal("browser", { messages, ...others });
   const { ThunderbirdMail } = await import("../../src/tb/mail");
   return new ThunderbirdMail();
 }
@@ -79,6 +79,29 @@ describe("the structure of a message as Thunderbird reports it", () => {
     }
     expect(depth).toBe(32);
     expect(part.truncated).toBe(true);
+  });
+});
+
+describe("the text of a message", () => {
+  const text = (contentType: string, content: string) => ({ contentType, content });
+  const converted = { messengerUtilities: { convertToPlainText: async (html: string) => html.replace(/<[^>]+>/g, "") } };
+
+  it("is what Thunderbird shows: the HTML part converted to plain text, not a plain part next to it", async () => {
+    const parts = [text("text/plain; charset=utf-8", "Hi, how are you?"), text("text/html; charset=utf-8", "<p>We sell <b>SEO</b>.</p>")];
+    const mail = await mailWith({ listInlineTextParts: async () => parts }, converted);
+    expect(await mail.bodyText(1)).toBe("We sell SEO.");
+  });
+
+  it("joins every HTML part in order, and takes the plain parts only when there is no HTML part", async () => {
+    let parts = [text("text/plain", "Plain"), text("text/html", "<p>First</p>"), text("text/html", "  "), text("text/html", "<p>Second</p>")];
+    const mail = await mailWith({ listInlineTextParts: async () => parts }, converted);
+    expect(await mail.bodyText(1)).toBe("First\n\nSecond");
+    parts = [text("text/plain", "Body"), text("text/plain", "Footer")];
+    expect(await mail.bodyText(1)).toBe("Body\n\nFooter");
+    parts = [text("text/html", " "), text("text/plain", "Only plain")];
+    expect(await mail.bodyText(1)).toBe("Only plain");
+    parts = [];
+    expect(await mail.bodyText(1)).toBe("");
   });
 });
 

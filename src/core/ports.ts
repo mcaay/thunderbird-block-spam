@@ -25,7 +25,10 @@ export interface MailPort {
    * isForwardWrapper in core/forward.ts), or null when the message is none.
    */
   attachedMessageFrom(messageId: number, subject: string): Promise<string | null>;
-  /** Plain-text body: plain text preferred, otherwise HTML converted to text. */
+  /**
+   * The text the user sees: the HTML parts converted to plain text when the message has one, otherwise its plain parts.
+   * Rejects with ReadTimedOut when Thunderbird does not give it in time.
+   */
   bodyText(messageId: number): Promise<string>;
   /** The MIME structure of a message as Thunderbird reports it without decrypting anything. Rejects when it cannot be read. */
   structure(messageId: number): Promise<MimePart>;

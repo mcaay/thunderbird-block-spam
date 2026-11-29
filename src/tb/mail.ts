@@ -183,16 +183,28 @@ export class ThunderbirdMail implements MailPort {
 
   async bodyText(messageId: number): Promise<string> {
     // Like the headers, the text of a message still being downloaded can stay pending: the decision then waits.
-    const parts = await withTimeout(browser.messages.listInlineTextParts(messageId), "Timed out reading the text of the message");
-    const plain = parts.find((part) => part.contentType.toLowerCase().startsWith("text/plain") && part.content.trim() !== "");
-    if (plain !== undefined) {
-      return plain.content;
+    return withTimeout(this.shownText(messageId), "Timed out reading the text of the message");
+  }
+
+  /**
+   * The text the user sees: the HTML parts converted to plain text, in order, when the message has one, because
+   * Thunderbird shows them, and a plain part next to them can say anything else; the plain parts only when it has
+   * none. Remote content is never loaded: the conversion keeps the text alone.
+   */
+  private async shownText(messageId: number): Promise<string> {
+    const parts = (await browser.messages.listInlineTextParts(messageId)).filter((part) => part.content.trim() !== "");
+    const ofType = (type: string) => parts.filter((part) => part.contentType.toLowerCase().startsWith(type));
+    const html = ofType("text/html");
+    if (html.length > 0) {
+      const texts: string[] = [];
+      for (const part of html) {
+        texts.push(await browser.messengerUtilities.convertToPlainText(part.content));
+      }
+      return texts.join("\n\n");
     }
-    const html = parts.find((part) => part.contentType.toLowerCase().startsWith("text/html") && part.content.trim() !== "");
-    if (html !== undefined) {
-      return browser.messengerUtilities.convertToPlainText(html.content);
-    }
-    return "";
+    return ofType("text/plain")
+      .map((part) => part.content)
+      .join("\n\n");
   }
 
   async *findByMessageId(accountId: string, headerMessageId: string): AsyncIterable<MessageInfo[]> {
