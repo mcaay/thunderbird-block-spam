@@ -850,7 +850,9 @@ export class Engine {
       try {
         for await (const page of mail.allMessages(folder)) {
           for (const message of page) {
-            const effective = await new MessageReader(mail, message).effectiveSender(state);
+            // One reader, so that the headers are read once for the sender and its verification.
+            const reader = new MessageReader(mail, message);
+            const effective = await reader.effectiveSender(state);
             if (effective.sender === null) {
               continue;
             }
@@ -858,7 +860,7 @@ export class Engine {
             if (match === null || match.list !== "white") {
               continue;
             }
-            if ((await new MessageReader(mail, message).failedVerification(state, effective)) !== null) {
+            if ((await reader.failedVerification(state, effective)) !== null) {
               continue; // the receiving server says the sender failed verification: the white list does not release it
             }
             release.push({
