@@ -5,7 +5,7 @@
 import { createAi } from "./ai";
 import type { Ai } from "./ai";
 import { CHATGPT_RESPONSES_URL, settleRefreshes, settleRefreshOf } from "./ai/chatgpt";
-import { AccessPointError, clearFailure, onHold, onToolHold, requestOf, sameRequest } from "./core/chain";
+import { AccessPointError, clearFailure, onAllSpamHold, onHold, onToolHold, requestOf, sameRequest } from "./core/chain";
 import type { RequestFields } from "./core/chain";
 import { DIAGNOSTICS } from "./core/diagnostics";
 import {
@@ -1446,8 +1446,9 @@ async function completeAttempt(pending: StoredSignIn, callbackUrl: string): Prom
     const replacedKept = revocations.some((item) => item.clientId === auth.clientId);
     revocations = revocations.filter((item) => item.clientId !== auth.clientId);
     // A new sign-in clears what a missing or refused sign-in left, a hold after a failure that the sample got too
-    // included, but not the hold after an answer that asked to use a tool: only Save in the editor clears that.
-    clearFailure(point, onToolHold(point));
+    // included, but not the hold after an answer that asked to use a tool: only Save in the editor clears that. Nor
+    // the hold of a service that scored a normal customer email as spam, whose model or prompt is the remedy.
+    clearFailure(point, onToolHold(point) || onAllSpamHold(point));
     point.cooldownUntil = 0;
     await state.saveAccessPoints(replacedKept ? { [KEY_PENDING_REVOCATIONS]: revocations } : {});
     if (waits) {
@@ -2770,10 +2771,11 @@ const handlers: Handlers = {
     if (auth !== null) {
       point.auth = signedOut(auth);
     }
-    // A hold after an answer that asked to use a tool stays until the service is saved, also across a new sign-in.
-    // Any other hold is the sign-in's now: signing in again clears it.
+    // A hold after an answer that asked to use a tool stays until the service is saved, also across a new sign-in, and
+    // so does the hold of a service that scored a normal customer email as spam. Any other hold is the sign-in's now:
+    // signing in again clears it.
     const needsSignIn = (): void => {
-      if (!onToolHold(point)) {
+      if (!onToolHold(point) && !onAllSpamHold(point)) {
         point.lastError = "";
         delete point.hold;
       }

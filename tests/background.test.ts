@@ -3443,14 +3443,18 @@ describe("a service whose requests fail whatever they carry, the built-in sample
     const auth = { clientId: "c", subject: "s", email: "", idToken: "", accessToken: "a", refreshToken: "r", expiresAt: Date.now() + 3_600_000, earliestRefreshAt: 0, scopes: [] };
     const sample = accessPoint({ id: "plan", name: "ChatGPT plan", type: "chatgpt", endpoint: CHATGPT_RESPONSES_URL, model: "gpt-5", apiKey: "", auth, needsAttention: true, hold: "sample", lastError: "HTTP 404" });
     const tool = accessPoint({ ...sample, id: "plan2", name: "ChatGPT plan 2", auth: { ...auth }, hold: "tool", lastError: "the answer asked to use a tool" });
-    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [sample, tool] });
+    // A service that scored a normal customer email as spam: its model or the prompt is the remedy, not the sign-in.
+    const allSpam = accessPoint({ ...sample, id: "plan3", name: "ChatGPT plan 3", auth: { ...auth }, hold: "sample", lastError: "a normal customer email scored above the cutoff" });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [sample, tool, allSpam] });
     const background = await loadBackground(fake, fakeFetch(() => new Response("", { status: 200 })).fetch);
     await settle();
     await background.send("signOut", { id: "plan" });
     await background.send("signOut", { id: "plan2" });
+    await background.send("signOut", { id: "plan3" });
     expect(stored(fake)[0]).toMatchObject({ needsAttention: true, lastError: "" });
     expect(stored(fake)[0]?.hold).toBeUndefined();
     expect(stored(fake)[1]).toMatchObject({ needsAttention: true, hold: "tool", lastError: "the answer asked to use a tool" });
+    expect(stored(fake)[2]).toMatchObject({ needsAttention: true, hold: "sample", lastError: "a normal customer email scored above the cutoff" });
   });
 
   it("is switched off and on as before when it only needs attention without a hold", async () => {
@@ -4084,6 +4088,25 @@ describe("a sign-in and its service", () => {
     expect(fake.storage.pendingRevocations ?? []).toEqual([]);
     expect(openai.revoked()).toEqual(["refresh-kept"]);
     expect(chatgptPoints(fake)[0]?.auth).toMatchObject({ clientId: "oaiapp_old", refreshToken: "refresh-new" });
+  });
+
+  it("keeps the hold of a service that scored a normal customer email as spam across a new sign-in, which clears another sample hold", async () => {
+    for (const [lastError, kept] of [
+      ["a normal customer email scored above the cutoff", true],
+      ["HTTP 404", false],
+    ] as const) {
+      const { fake, openai, background } = await setup([accessPoint({ ...plan, needsAttention: true, hold: "sample", lastError })]);
+      await settle();
+      const started = await background.send("startSignIn", { accessPointId: "plan", openTab: false });
+      if (!started.ok) {
+        throw new Error(started.error);
+      }
+      const params = new URL(started.result.url).searchParams;
+      openai.session.nonce = params.get("nonce") ?? "";
+      openai.release();
+      expect(await background.send("finishSignIn", { url: `http://127.0.0.1:1455/auth/callback?code=code-1&state=${params.get("state") ?? ""}` })).toEqual({ ok: true, result: null });
+      expect(chatgptPoints(fake)[0], lastError).toMatchObject(kept ? { needsAttention: true, hold: "sample", lastError } : { needsAttention: false, lastError: "" });
+    }
   });
 
   it("tries a kept session once more on Reset, names it when OpenAI does not confirm it, and deletes the record", async () => {

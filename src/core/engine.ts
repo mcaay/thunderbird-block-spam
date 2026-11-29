@@ -2,7 +2,7 @@
 // Everything here works against ports, so it runs unchanged under test.
 
 import { addressLike, normalizeAddress, parseSender } from "./address";
-import { AccessPointError, callsAllSpam, capRefused, clearFailure, onToolHold, OUTPUT_CAPS, requestOf, SAMPLE_HOLDS, sameRequest } from "./chain";
+import { AccessPointError, callsAllSpam, capRefused, clearFailure, onAllSpamHold, onToolHold, OUTPUT_CAPS, requestOf, SAMPLE_HOLDS, sameRequest } from "./chain";
 import { COMMANDS } from "./commandNames";
 import type { CommandName } from "./commandNames";
 import { applyCommand, commandEffect, commandTarget, isOwnCopy, undoneEntries } from "./commands";
@@ -1860,7 +1860,7 @@ export class Engine {
       // Read when the answers are there: a hold after a tool call that another request set meanwhile stays too.
       const held = onToolHold(point);
       // Held because ordinary mail scored as spam, and it still does: such a test does not show that it works again.
-      const stillAllSpam = isSpam(notSpam, cutoff) && point.lastError === DIAGNOSTICS.allSpam;
+      const stillAllSpam = isSpam(notSpam, cutoff) && onAllSpamHold(point);
       if (current && !held && callsAllSpam(answer.score, notSpam, cutoff)) {
         point.needsAttention = true;
         point.hold = "sample";

@@ -168,6 +168,15 @@ export function onToolHold(point: Pick<AccessPoint, "needsAttention" | "hold">):
 }
 
 /**
+ * True while a service is held because it scored the built-in sample that is not spam above the cutoff
+ * (DIAGNOSTICS.allSpam): its model or the prompt is the remedy, not its sign-in, so signing out and a new sign-in keep
+ * the hold. Save ends it, and so does a Test whose sample that is not spam scores at or below the cutoff.
+ */
+export function onAllSpamHold(point: Pick<AccessPoint, "needsAttention" | "hold" | "lastError">): boolean {
+  return point.needsAttention && point.hold === "sample" && point.lastError === DIAGNOSTICS.allSpam;
+}
+
+/**
  * True while a service is held for either reason (see HoldKind): the switch of the service keeps it. A "sample" hold
  * also ends with a Test that passes, which shows that the service works again.
  */
