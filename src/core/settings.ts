@@ -64,6 +64,7 @@ export function defaultSettings(now: number): Settings {
     neverSendReplies: true,
     keepUnfoundReplies: false,
     trustPassedSenders: false,
+    newAccountsAi: true,
     sentFoldersAdded: [],
     sentFoldersRemoved: [],
     monitoredFoldersAdded: [],
@@ -223,6 +224,8 @@ const SETTINGS_FIELDS: { [Name in keyof Settings]: (value: unknown, path: string
   keepUnfoundReplies: (value, path) => (value === undefined ? false : asBoolean(value, path)),
   // Nobody is trusted by an AI verdict unless the user chose it: settings stored before this option existed do not.
   trustPassedSenders: (value, path) => (value === undefined ? false : asBoolean(value, path)),
+  // Accounts added later ask AI services, as they always did, unless the user chose otherwise.
+  newAccountsAi: (value, path) => (value === undefined ? true : asBoolean(value, path)),
   sentFoldersAdded: (value, path) => asArray(value, path, asFolderRef),
   sentFoldersRemoved: (value, path) => asArray(value, path, asFolderRef),
   monitoredFoldersAdded: (value, path) => asArray(value, path, asFolderRef),

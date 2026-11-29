@@ -55,7 +55,7 @@ import { formatLogTime, formatScore } from "../format";
 import { icon } from "../icons";
 import { LOOPBACK_ORIGIN, mailConsentMissing, refreshMailConsent, requestAccess } from "../permissions";
 import type { Model } from "../model";
-import { consentAccounts, consentReplies } from "../consent";
+import { consentAccounts, consentForwards, consentReplies } from "../consent";
 import { effectsOf, scanNeeded } from "../problems";
 
 /** The three types whose model reads the text of the mail and answers in words: OpenAI-compatible chat, Claude and the ChatGPT plan. */
@@ -359,6 +359,13 @@ export function aiSection(shell: Shell): Section {
     attrs: { "aria-describedby": "trust-passed-senders-hint" },
     onchange: () => void guard(() => send("updateSettings", { patch: { trustPassedSenders: trustPassed.checked } })),
   });
+  /** On by default: an account added later asks AI services once its own scan protects it; off, it joins with the lists only. */
+  const newAccountsAi: HTMLInputElement = h("input", {
+    type: "checkbox",
+    id: "new-accounts-ai",
+    attrs: { "aria-describedby": "new-accounts-ai-hint" },
+    onchange: () => void guard(() => send("updateSettings", { patch: { newAccountsAi: newAccountsAi.checked } })),
+  });
   /** Off by default: a reply whose original message is not found stays here too, and so does spam posing as a reply. */
   const keepUnfound: HTMLInputElement = h("input", {
     type: "checkbox",
@@ -428,6 +435,8 @@ export function aiSection(shell: Shell): Section {
     ),
     h("div", { class: "check" }, trustPassed, h("label", { for: "trust-passed-senders", text: t("trustPassedLabel") })),
     h("div", { class: "description indent", id: "trust-passed-senders-hint", text: t("trustPassedHint") }),
+    h("div", { class: "check" }, newAccountsAi, h("label", { for: "new-accounts-ai", text: t("newAccountsAiLabel") })),
+    h("div", { class: "description indent", id: "new-accounts-ai-hint", text: t("newAccountsAiHint") }),
   );
 
   function drawPresetHint(): void {
@@ -571,6 +580,7 @@ export function aiSection(shell: Shell): Section {
         ...consentReplies(model),
         t("consentRedacted"),
         t("consentNever"),
+        ...consentForwards(model),
         ...consentAccounts(model),
         t("plainModelHint"),
         // Removing the add-on alone leaves the session at OpenAI open: said where the sign-in is agreed to, and in the
@@ -1047,6 +1057,8 @@ export function aiSection(shell: Shell): Section {
           ...consentReplies(model),
           t("consentRedacted"),
           t("consentNever"),
+          // With forwarding mailboxes: what happens to a forward whose original sender cannot be found.
+          ...consentForwards(model),
           // With more than one protected account: whose mail can go to the service, and how to keep one away.
           ...consentAccounts(model),
           // A chat model reads the text of the mail: one sentence on what to connect. Decision models answer only a probability.
@@ -1821,6 +1833,7 @@ export function aiSection(shell: Shell): Section {
       sayCutoff();
       neverReplies.checked = settings.neverSendReplies;
       trustPassed.checked = settings.trustPassedSenders;
+      newAccountsAi.checked = settings.newAccountsAi;
       keepUnfound.checked = settings.keepUnfoundReplies;
       keepUnfound.disabled = !settings.neverSendReplies;
       maybeWelcome();

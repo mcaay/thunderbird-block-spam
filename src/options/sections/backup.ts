@@ -94,6 +94,7 @@ function replaceSummary(
             | "neverSendReplies"
             | "keepUnfoundReplies"
             | "trustPassedSenders"
+            | "newAccountsAi"
             | "forwardingMailboxes"
             | "sentFoldersAdded"
             | "sentFoldersRemoved"
@@ -144,8 +145,9 @@ function replaceSummary(
     cutoff?: unknown;
   };
   const lines = [t("importReplaceSummary", count("white"), count("black"), services.length === 0 ? t("importReplaceNoServices") : services.join(", "))];
-  if (settings !== null && fileSettings.prompt !== settings.prompt) {
-    lines.push(t("importReplacePrompt"));
+  // The prompt goes with every message an AI service gets: its length is said, which shows a prompt far longer than one written by hand.
+  if (settings !== null && typeof fileSettings.prompt === "string" && fileSettings.prompt !== settings.prompt) {
+    lines.push(t("importReplacePrompt", fileSettings.prompt.length, settings.prompt.length));
   }
   if (settings !== null && fileSettings.cutoff !== settings.cutoff) {
     lines.push(t("importReplaceCutoff"));
@@ -176,7 +178,7 @@ function replaceSummary(
  * to them (mailboxes judged by the original sender, contacts no longer learned), the folders the file starts to act
  * on, and what starts acting on mail.
  */
-function effectLines(effects: Pick<ImportReply, "forwardNever" | "repliesNever" | "unfoundKept" | "trustPassed" | "forwarding" | "sentRemoved" | "monitoredAdded" | "screeningSet" | "movesMail" | "observationOff">, withoutAi: string, accounts: readonly AccountView[]): string[] {
+function effectLines(effects: Pick<ImportReply, "forwardNever" | "repliesNever" | "unfoundKept" | "trustPassed" | "newAccountsOff" | "forwarding" | "sentRemoved" | "monitoredAdded" | "screeningSet" | "movesMail" | "observationOff">, withoutAi: string, accounts: readonly AccountView[]): string[] {
   const lines: string[] = [];
   if (withoutAi !== "") {
     lines.push(t("importWithoutAi", withoutAi));
@@ -192,6 +194,9 @@ function effectLines(effects: Pick<ImportReply, "forwardNever" | "repliesNever" 
   }
   if (effects.trustPassed !== null) {
     lines.push(t(effects.trustPassed ? "importTrustPassedOn" : "importTrustPassedOff"));
+  }
+  if (effects.newAccountsOff) {
+    lines.push(t("importNewAccountsOff", t("accountAskAi"), t("catIncoming")));
   }
   if (effects.forwarding.length > 0) {
     lines.push(forwardingText(effects.forwarding));
@@ -276,7 +281,9 @@ function reportLines(report: ImportReply, accounts: readonly AccountView[]): (st
         ? t("importSkippedOwnDomain", item.item)
         : item.ownAddress === true
           ? t("importSkippedOwnAddress", item.item)
-          : item.refused === true
+          : item.unmatchable !== undefined
+            ? t(item.unmatchable === "hidden" ? "importSkippedHidden" : "importSkippedTooLong", item.item)
+            : item.refused === true
             ? t("importSkippedRefused", item.item)
             : item.account === ""
               ? t("importSkippedFolder", item.item)

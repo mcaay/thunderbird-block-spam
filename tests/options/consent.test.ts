@@ -61,3 +61,18 @@ describe("the replies in the consent dialogs", () => {
     expect(consentReplies(null)).toEqual([]);
   });
 });
+
+describe("the forwarded mail in the consent dialogs", () => {
+  it("says, with forwarding mailboxes, that a forward whose original sender is not found is sent, also from a trusted sender, or that it stays here", async () => {
+    await line();
+    const { consentForwards } = await import("../../src/options/consent");
+    const with_ = (patch: object): Model => ({ settings: { ...defaultSettings(0), ...patch }, accounts: [] }) as unknown as Model;
+    expect(consentForwards(with_({}))).toEqual([]);
+    expect(consentForwards(null)).toEqual([]);
+    const mailboxes = ["boss@company.example", "team@company.example"];
+    expect(consentForwards(with_({ forwardingMailboxes: mailboxes }))).toEqual([
+      "consentForwards(boss@company.example, team@company.example, forwardUnresolved_never, catAdvanced, forwardingTitle)",
+    ]);
+    expect(consentForwards(with_({ forwardingMailboxes: mailboxes, forwardUnresolved: "never" }))).toEqual(["consentForwardsNever(boss@company.example, team@company.example)"]);
+  });
+});

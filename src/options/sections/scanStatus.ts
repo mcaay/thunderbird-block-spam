@@ -6,7 +6,7 @@ import { t, tn } from "../../tb/i18n";
 import { diagnosticText } from "../diagnostic";
 import { formatDate } from "../format";
 import { h, paneLink } from "../dom";
-import { accountName, folderView, sentFolders } from "../model";
+import { accountName, folderView, sentFolders, waitingWithoutSent } from "../model";
 import type { Model } from "../model";
 
 /**
@@ -52,7 +52,10 @@ function scanText(model: Model): ScanText {
   // Accounts whose Sent folders gave nothing do not count as scanned: Thunderbird may not have loaded those folders.
   const nothing = scanIsComplete(scan) && !untilEndDate ? scan.empty.map((id) => emptyAccountName(model, id)) : [];
   const nothingText = nothing.length === 0 ? "" : tn("scanNothingFound", nothing.length, nothing.join(", "));
-  const empty = scanIsComplete(scan) && !untilEndDate && (scan.scanned === 0 || nothing.length > 0);
+  // Accounts with an Inbox and no Sent folder: the scan read nothing of them, and they wait until one is chosen.
+  const noSent = scanIsComplete(scan) && !untilEndDate ? waitingWithoutSent(model, model.accounts.map((account) => account.id)).map((id) => accountName(model, id)) : [];
+  const noSentText = noSent.length === 0 ? "" : ` ${tn("scanNoSentFolder", noSent.length, noSent.join(", "), t("catLearning"), t("sentFoldersTitle"))}`;
+  const empty = scanIsComplete(scan) && !untilEndDate && (scan.scanned === 0 || nothing.length > 0 || noSent.length > 0);
   // A start date is the user's choice of how far back the contacts go: the people last written to before it are not learned.
   const fromNote = scanIsComplete(scan) && !untilEndDate && scan.from !== null ? ` ${t("scanFromNote", formatDate(scan.from))}` : "";
   // Mail in the Sent folders that someone else wrote teaches nothing, and the count says how much there was.
@@ -61,11 +64,11 @@ function scanText(model: Model): ScanText {
     ? `${t("scanDoneUntil", scan.scanned, scan.added)}${skipped}`
     : nothing.length > 0
       ? scan.scanned === 0
-        ? nothingText
-        : `${t("scanDone", scan.scanned, scan.added)}${skipped}${fromNote} ${nothingText}`
-      : empty
-        ? t("scanDoneEmpty")
-        : `${t(scan.cancelled ? "scanCancelled" : "scanDone", scan.scanned, scan.added)}${skipped}${fromNote}`;
+        ? `${nothingText}${noSentText}`
+        : `${t("scanDone", scan.scanned, scan.added)}${skipped}${fromNote} ${nothingText}${noSentText}`
+      : scan.scanned === 0 && empty
+        ? `${t("scanDoneEmpty")}${noSentText}`
+        : `${t(scan.cancelled ? "scanCancelled" : "scanDone", scan.scanned, scan.added)}${skipped}${fromNote}${noSentText}`;
   // A folder that could not be read is named with what went wrong: "/Sent: ...".
   const problems = scan.errors.map((error) => {
     const separator = error.indexOf(": ");

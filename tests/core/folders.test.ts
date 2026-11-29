@@ -17,8 +17,10 @@ import {
   screeningFolderPaths,
   monitoredSinceAfter,
   screeningSinceAfter,
+  unscannedAccounts,
   withAccountAi,
   withAccountSwitch,
+  withoutSentFolder,
 } from "../../src/core/folders";
 import type { FolderFacts } from "../../src/core/folders";
 import { folderKey } from "../../src/core/ports";
@@ -256,5 +258,30 @@ describe("what a complete scan read", () => {
     expect(again.read[0]).toEqual({ accountId: "a1", folders: ["/Sent", "/Sent/Clients"] });
     expect(again.whole).toEqual(["a1", "a3"]);
     expect(again.missing).toEqual([{ accountId: "a2", path: "/Sent" }]);
+  });
+
+  it("never counts an account with an Inbox and no Sent folder as read: a scan reads nothing of it", () => {
+    const sent = [
+      { accountId: "a1", path: "/Sent" },
+      { accountId: "a1", path: "/Sent/Clients" },
+      { accountId: "a2", path: "/Sent" },
+    ];
+    // a3 has an Inbox and no Sent folder; a4 (a feed, say) has neither and is read as before.
+    const inboxes = [{ accountId: "a1", path: "/INBOX" }, { accountId: "a3", path: "/INBOX" }];
+    const noSent = withoutSentFolder(["a1", "a2", "a3", "a4"], sent, inboxes);
+    expect(noSent).toEqual(["a3"]);
+    const gave = new Set(["a1 /Sent", "a1 /Sent/Clients", "a2 /Sent"]);
+    const result = scanResult([...reads, { accountId: "a4", folders: [] }], (folder) => gave.has(`${folder.accountId} ${folder.path}`), [], noSent);
+    // Recorded, so that a complete scan counts, but not whole: its switch is not turned on by the scan.
+    expect(result.read.map((item) => item.accountId)).toEqual(["a1", "a2", "a3", "a4"]);
+    expect(result.whole).toEqual(["a1", "a2", "a4"]);
+    // Whatever a record says, also one an earlier version wrote, it is not read until a Sent folder of it is.
+    expect(unscannedAccounts(["a1", "a2", "a3", "a4"], sent, result.read, noSent)).toEqual(["a3"]);
+    expect(unscannedAccounts(["a1", "a2", "a3", "a4"], sent, result.read)).toEqual([]);
+    // What an earlier complete scan read of a Sent folder it had stays read, also while Thunderbird gives no Sent folder.
+    const earlier = [{ accountId: "a3", folders: ["/Sent"] }];
+    const again = scanResult([{ accountId: "a3", folders: [] }], () => false, earlier, noSent);
+    expect(again).toEqual({ read: [], whole: [], missing: [] });
+    expect(unscannedAccounts(["a3"], sent, earlier, noSent)).toEqual([]);
   });
 });

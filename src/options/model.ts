@@ -2,7 +2,7 @@
 // folder facts from Thunderbird. Every change goes through the background.
 
 import { normalizeAddress } from "../core/address";
-import { chosenFolders, physicalFolder, resolveMonitoredFolders, resolveSentFolders } from "../core/folders";
+import { accountWaitsForScan, chosenFolders, physicalFolder, resolveMonitoredFolders, resolveSentFolders } from "../core/folders";
 import type { ChosenFolders } from "../core/folders";
 import { folderKey } from "../core/ports";
 import { KEY_ACCESS_POINTS, KEY_ENTRIES, KEY_META, KEY_SETTINGS } from "../core/keys";
@@ -141,6 +141,21 @@ export function chosenIn(account: AccountView, settings: Settings): ChosenFolder
 
 export function sentFolders(account: AccountView, settings: Settings): FolderRef[] {
   return resolveSentFolders(account.sentDefaults, settings).filter((folder) => folder.accountId === account.id);
+}
+
+/**
+ * The accounts that wait for a scan and have an Inbox and no Sent folder, after the added and removed lists: a scan
+ * reads nothing of them, so they wait until a Sent folder of theirs is chosen and read, or they are protected without it.
+ */
+export function waitingWithoutSent(model: Model, accountIds: readonly string[]): string[] {
+  const settings = model.settings;
+  if (settings === null) {
+    return [];
+  }
+  return accountIds.filter((accountId) => {
+    const account = model.accounts.find((candidate) => candidate.id === accountId);
+    return account !== undefined && accountWaitsForScan(settings, accountId) && account.inboxes.length > 0 && sentFolders(account, settings).length === 0;
+  });
 }
 
 export function monitoredFolders(account: AccountView, settings: Settings): FolderRef[] {

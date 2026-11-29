@@ -41,7 +41,7 @@ import { COMMAND_LABELS, COMMANDS, isCommandName } from "./core/commandNames";
 import type { CommandName } from "./core/commandNames";
 import { errorText } from "./core/decision";
 import { applySettingsPatch, manualEntry } from "./core/edit";
-import { accountAsksAi, accountProtected, accountProtectedSince, accountWaitsForScan, chosenFolders, coverageOf, folderFactsOf, mayJoin, newScreeningFolders, refusedFolders, resolveSentFolders, scanResult, screeningFolderPaths, unscannedAccounts, withAccountAi, withAccountSwitch } from "./core/folders";
+import { accountAsksAi, accountProtected, accountProtectedSince, accountWaitsForScan, chosenFolders, coverageOf, folderFactsOf, mayJoin, newScreeningFolders, refusedFolders, resolveSentFolders, scanResult, screeningFolderPaths, unscannedAccounts, withAccountAi, withAccountSwitch, withoutSentFolder } from "./core/folders";
 import type { FolderFacts } from "./core/folders";
 import { Engine, stopsBeforeNow } from "./core/engine";
 import type { CommandUndo, LogActionUndo, ScanProgress } from "./core/engine";
@@ -72,7 +72,7 @@ import {
   withDefaults,
 } from "./core/settings";
 import { AppState } from "./core/state";
-import type { AccessPoint, ChatGptAuth, Entry, FolderRef, MessageInfo } from "./core/types";
+import type { AccessPoint, AccountSwitch, ChatGptAuth, Entry, FolderRef, MessageInfo } from "./core/types";
 import { BUNDLED_PUBLIC_DOMAINS } from "./data/publicDomains";
 import { DATA_COLLECTION } from "./tb/dataCollection";
 import { t, tCode, tn, useLanguage } from "./tb/i18n";
@@ -634,20 +634,48 @@ const JOINED_NOTIFICATION = "joined-ai";
  * from unknown senders goes to them from now on: that is said once per account, with a desktop notification (unless
  * the settings page is in front) and a notice on the Overview until it is dismissed. The caller names only accounts
  * whose mail did not go to the services before: not one protected again after an update, nor one whose new Sent
- * folder was read.
+ * folder was read. Those of `listsOnly`, which joined with AI services off because the user does not ask them about
+ * accounts added later (see joinedSwitches), are announced as protected with the lists only, with the way to ask them.
  */
-async function announceJoined(state: AppState, accountIds: readonly string[]): Promise<void> {
+async function announceJoined(state: AppState, accountIds: readonly string[], listsOnly: readonly string[] = []): Promise<void> {
   if (accountIds.length === 0 || !state.settings.protection || !state.accessPoints.some((point) => point.enabled)) {
     return;
   }
   const asking = accountIds.filter((accountId) => accountProtected(state.settings, accountId) && accountAsksAi(state.settings, accountId));
-  const fresh = asking.length === 0 ? [] : await state.announceJoined(asking);
+  const local = accountIds.filter((accountId) => listsOnly.includes(accountId) && accountProtected(state.settings, accountId) && !accountAsksAi(state.settings, accountId));
+  const fresh = asking.length + local.length === 0 ? [] : await state.announceJoined([...asking, ...local]);
   if (fresh.length === 0 || (await settingsInFront())) {
     return;
   }
   const accounts = await mail.accounts();
-  const names = fresh.map((accountId) => accounts.find((account) => account.id === accountId)?.name ?? accountId);
-  await notify(JOINED_NOTIFICATION, tn("joinedAi", names.length, names.join(", "), t("accountAskAi"), t("catIncoming")));
+  const names = (ids: readonly string[]): string[] => ids.map((accountId) => accounts.find((account) => account.id === accountId)?.name ?? accountId);
+  const sending = names(fresh.filter((accountId) => asking.includes(accountId)));
+  const kept = names(fresh.filter((accountId) => local.includes(accountId)));
+  const lines = [
+    ...(sending.length === 0 ? [] : [tn("joinedAi", sending.length, sending.join(", "), t("accountAskAi"), t("catIncoming"))]),
+    ...(kept.length === 0 ? [] : [tn("joinedListsOnly", kept.length, kept.join(", "), t("accountAskAi"), t("catIncoming"))]),
+  ];
+  await notify(JOINED_NOTIFICATION, lines.join(" "));
+}
+
+/**
+ * The switches with AI services off for the accounts that join now (see announceJoined), while the user does not ask
+ * AI services about the mail of accounts added later (Settings.newAccountsAi): they are protected with the lists only.
+ * `listsOnly` names those that asked AI services until now and were switched so.
+ */
+function joinedSwitches(state: AppState, switches: AccountSwitch[], joined: readonly string[]): { switches: AccountSwitch[]; listsOnly: string[] } {
+  if (state.settings.newAccountsAi) {
+    return { switches, listsOnly: [] };
+  }
+  let next = switches;
+  const listsOnly: string[] = [];
+  for (const accountId of joined) {
+    if (accountAsksAi({ accountSwitches: next }, accountId)) {
+      next = withAccountAi(next, accountId, false);
+      listsOnly.push(accountId);
+    }
+  }
+  return { switches: next, listsOnly };
 }
 
 /**
@@ -718,10 +746,15 @@ let unscannedProtected: string[] = [];
 /** Accounts whose automatic scan started in this session: one that failed or was cancelled is not repeated by itself. */
 const autoScanned = new Set<string>();
 
-/** The accounts there are and the Sent folders a scan reads now. */
-async function sentFacts(state: AppState): Promise<{ accountIds: string[]; sent: FolderRef[] }> {
-  const [accounts, sentDefaults] = await Promise.all([mail.accounts(), mail.specialFolders("sent")]);
-  return { accountIds: accounts.map((account) => account.id), sent: resolveSentFolders(sentDefaults, state.settings) };
+/**
+ * The accounts there are, the Sent folders a scan reads now, and the accounts with an Inbox and no Sent folder, of
+ * which a scan reads nothing (see withoutSentFolder).
+ */
+async function sentFacts(state: AppState): Promise<{ accountIds: string[]; sent: FolderRef[]; noSent: string[] }> {
+  const [accounts, sentDefaults, inboxes] = await Promise.all([mail.accounts(), mail.specialFolders("sent"), mail.specialFolders("inbox")]);
+  const accountIds = accounts.map((account) => account.id);
+  const sent = resolveSentFolders(sentDefaults, state.settings);
+  return { accountIds, sent, noSent: withoutSentFolder(accountIds, sent, inboxes) };
 }
 
 /**
@@ -740,7 +773,7 @@ async function coverAccounts(): Promise<void> {
     return;
   }
   const { state, engine } = app;
-  const { accountIds, sent } = await sentFacts(state);
+  const { accountIds, sent, noSent } = await sentFacts(state);
   if (app?.state !== state) {
     return;
   }
@@ -750,7 +783,9 @@ async function coverAccounts(): Promise<void> {
     // No account to scan again: as before, such an installation counts as not scanned.
     await state.setScanned([]);
   }
-  const unscanned = unscannedAccounts(accountIds, sent, state.scanned ?? []);
+  // An account with an Inbox and no Sent folder waits like one whose Sent folder gave nothing, until a Sent folder of it
+  // is chosen and read, or the user protects it without the scan.
+  const unscanned = unscannedAccounts(accountIds, sent, state.scanned ?? [], noSent);
   if (legacy || (state.scanned ?? []).length > 0) {
     const now = Date.now();
     let switches = state.settings.accountSwitches;
@@ -771,16 +806,22 @@ async function coverAccounts(): Promise<void> {
         switches = withAccountSwitch(switches, item.accountId, true, item.since ?? now);
       }
     }
+    const kept = joinedSwitches(state, switches, joined);
+    switches = kept.switches;
     if (switches !== state.settings.accountSwitches) {
       state.settings = { ...state.settings, accountSwitches: switches };
       await state.saveSettings();
-      await announceJoined(state, joined).catch((error: unknown) => console.warn("Block Spam: the accounts that joined could not be announced", error));
+      await announceJoined(state, joined, kept.listsOnly).catch((error: unknown) => console.warn("Block Spam: the accounts that joined could not be announced", error));
     }
     // Every account protected now can send from now on: covered by a scan, or protected by the user without it.
     await state.recordCouldSend(accountIds.filter((accountId) => accountProtected(state.settings, accountId)));
   }
-  unscannedProtected = unscanned.filter((accountId) => accountProtected(state.settings, accountId));
-  const waiting = accountIds.filter((accountId) => accountWaitsForScan(state.settings, accountId) && !autoScanned.has(accountId));
+  // One without a Sent folder that the user protects without the scan has nothing a scan could read: it counts as read.
+  const skippedWithoutSent = (accountId: string): boolean =>
+    noSent.includes(accountId) && state.settings.accountSwitches.some((item) => item.accountId === accountId && item.scan === "skipped");
+  unscannedProtected = unscanned.filter((accountId) => accountProtected(state.settings, accountId) && !skippedWithoutSent(accountId));
+  // A scan reads nothing of an account without a Sent folder: none is started for it.
+  const waiting = accountIds.filter((accountId) => accountWaitsForScan(state.settings, accountId) && !autoScanned.has(accountId) && !noSent.includes(accountId));
   if (waiting.length > 0 && scan?.progress.running !== true) {
     for (const accountId of waiting) {
       autoScanned.add(accountId);
@@ -832,13 +873,15 @@ async function afterCompleteScan(state: AppState, read: ReturnType<typeof covera
       switches = withAccountSwitch(switches, item.accountId, current.on, current.at);
     }
   }
+  const kept = joinedSwitches(state, switches, joined);
+  switches = kept.switches;
   if (switches !== state.settings.accountSwitches) {
     state.settings = { ...state.settings, accountSwitches: switches };
     await state.saveSettings();
     // Mail that arrived while an account waited is handled now, not only at the next check, also the newest messages
     // of its folders that a start of Thunderbird during the scan would have looked at.
     requestTick(true);
-    await announceJoined(state, joined).catch((error: unknown) => console.warn("Block Spam: the accounts that joined could not be announced", error));
+    await announceJoined(state, joined, kept.listsOnly).catch((error: unknown) => console.warn("Block Spam: the accounts that joined could not be announced", error));
   }
   await coverAccounts();
 }
@@ -997,6 +1040,8 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
   scanJob = engineJob(async () => {
     // What the scan reads, taken as it starts: only that counts as scanned when it has run to its end.
     let reads: ReturnType<typeof coverageOf> | null = null;
+    /** The accounts with an Inbox and no Sent folder as the scan starts: it reads nothing of them. */
+    let noSent: string[] = [];
     // How many messages each Sent folder gave (by folderKey): the progress names the folder that is being read.
     const counted = new Map<string, number>();
     let seen = 0;
@@ -1004,6 +1049,7 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
       if (app?.engine === engine) {
         const facts = await sentFacts(app.state);
         reads = coverageOf(facts.accountIds, facts.sent);
+        noSent = facts.noSent;
       }
       current.progress = await engine.scan(
         { from, to },
@@ -1028,7 +1074,7 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
       // loaded it yet, also when another folder of its account gave mail. Its account waits like one that came after the
       // scan, and the automatic scan is not started for it again now.
       const gave = await foldersThatGave(reads, counted, from !== null || to !== null).catch(() => new Set<string>());
-      const result = scanResult(reads, (folder) => gave.has(folderKey(folder)), state.scanned ?? []);
+      const result = scanResult(reads, (folder) => gave.has(folderKey(folder)), state.scanned ?? [], noSent);
       const nothing = [...new Set(result.missing.map((folder) => folder.accountId))];
       for (const accountId of nothing) {
         autoScanned.add(accountId);
@@ -1036,7 +1082,7 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
       await afterCompleteScan(state, result.read, from, result.whole).catch((error: unknown) => console.error("Block Spam: the end of the scan could not be stored", error));
       // Named only while no scan read it, earlier or now.
       const facts = await sentFacts(state).catch(() => null);
-      const unscanned = facts === null ? null : unscannedAccounts(facts.accountIds, facts.sent, state.scanned ?? []);
+      const unscanned = facts === null ? null : unscannedAccounts(facts.accountIds, facts.sent, state.scanned ?? [], facts.noSent);
       current.empty = unscanned === null ? nothing : nothing.filter((accountId) => unscanned.includes(accountId));
       current.emptyFolders = result.missing.filter((folder) => current.empty.includes(folder.accountId));
     }
@@ -2206,11 +2252,15 @@ const handlers: Handlers = {
     // One that waits for the scan after an update is protected again from the moment it was before.
     const waited = skipped ? state.settings.accountSwitches.find((item) => item.accountId === id) : undefined;
     const since = waited?.since;
-    state.settings.accountSwitches = withAccountSwitch(state.settings.accountSwitches, id, wanted, since ?? Date.now(), skipped ? "skipped" : undefined);
+    // Protected without its scan, an account whose mail could not go to AI services before joins them: with AI services
+    // off when the user does not ask them about accounts added later.
+    const joins = waited !== undefined && since === undefined && neverSent(state, id);
+    const kept = joinedSwitches(state, withAccountSwitch(state.settings.accountSwitches, id, wanted, since ?? Date.now(), skipped ? "skipped" : undefined), joins ? [id] : []);
+    state.settings.accountSwitches = kept.switches;
     await state.saveSettings();
-    if (waited !== undefined && since === undefined && neverSent(state, id)) {
-      // Protected without its scan: its mail from unknown senders goes to the AI services from now on.
-      await announceJoined(state, [id]).catch((error: unknown) => console.warn("Block Spam: the account that joined could not be announced", error));
+    if (joins) {
+      // Its mail from unknown senders goes to the AI services from now on, or it is protected with the lists only.
+      await announceJoined(state, [id], kept.listsOnly).catch((error: unknown) => console.warn("Block Spam: the account that joined could not be announced", error));
     }
     await coverAccounts().catch((error: unknown) => console.warn("Block Spam: the scanned accounts could not be checked", error));
     return null;

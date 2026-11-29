@@ -19,7 +19,7 @@ import type { Child, Keyed } from "../dom";
 import { formatDate, formatLogTime, formatScore, formatShortTime } from "../format";
 import { icon } from "../icons";
 import { logReader } from "../logData";
-import { accountName, forgetAccounts } from "../model";
+import { accountName, forgetAccounts, waitingWithoutSent } from "../model";
 import type { Model } from "../model";
 import { requestMailConsent } from "../permissions";
 import { actsOnUnknownSenders } from "../../core/problems";
@@ -52,6 +52,7 @@ const SETTING_LABELS: Partial<Record<SettingName, () => string>> = {
   neverSendReplies: () => t("neverSendRepliesLabel"),
   keepUnfoundReplies: () => t("keepUnfoundRepliesLabel"),
   trustPassedSenders: () => t("trustPassedLabel"),
+  newAccountsAi: () => t("newAccountsAiLabel"),
   sentFoldersAdded: () => t("sentFoldersTitle"),
   sentFoldersRemoved: () => t("sentFoldersTitle"),
   monitoredFoldersAdded: () => t("monitoredTitle"),
@@ -79,6 +80,7 @@ function settingDefault(name: string): string {
     case "periodicCheck":
     case "markJunkRead":
     case "neverSendReplies":
+    case "newAccountsAi":
       return t("settingOn");
     case "newEntryScope":
       return t("scopeShared");
@@ -332,16 +334,20 @@ export function overviewSection(shell: Shell): Section {
         // Accounts that came after the scan are protected once a scan has read their sent mail. Until then nothing of theirs is sent or moved.
         // Those whose Sent folders gave the last scan no message are named apart: Thunderbird may not have loaded them yet.
         const found = scanning ? [] : (current.status.scan?.empty ?? []);
-        const waiting = problem.accountIds.filter((id) => !found.includes(id)).map((id) => isolated(accountName(current, id)));
-        const nothing = problem.accountIds.filter((id) => found.includes(id)).map((id) => emptyAccountName(current, id));
+        // Those with an Inbox and no Sent folder are named apart too: a scan reads nothing of them until a Sent folder is chosen.
+        const noSent = waitingWithoutSent(current, problem.accountIds);
+        const waiting = problem.accountIds.filter((id) => !found.includes(id) && !noSent.includes(id)).map((id) => isolated(accountName(current, id)));
+        const nothing = problem.accountIds.filter((id) => found.includes(id) && !noSent.includes(id)).map((id) => emptyAccountName(current, id));
+        const noSentNames = noSent.map((id) => isolated(accountName(current, id)));
         const text = [
           ...(problem.acting ? [beforeScanText(problem, on)] : []),
           ...(waiting.length === 0
             ? []
             : [scanning ? tn("warnScanWaitingRunning", waiting.length, waiting.join(", ")) : tn("warnScanWaiting", waiting.length, waiting.join(", "))]),
           ...(nothing.length === 0 ? [] : [tn("scanNothingFound", nothing.length, nothing.join(", "))]),
+          ...(noSentNames.length === 0 ? [] : [tn("scanNoSentFolder", noSentNames.length, noSentNames.join(", "), t("catLearning"), t("sentFoldersTitle"))]),
         ].join(" ");
-        const scanButton: HTMLButtonElement = button(t(nothing.length > 0 ? "scanAgain" : "scanStart"), () => void whileBusy(scanButton, () => guard(startFullScan)));
+        const scanButton: HTMLButtonElement = button(t(nothing.length > 0 || noSent.length > 0 ? "scanAgain" : "scanStart"), () => void whileBusy(scanButton, () => guard(startFullScan)));
         scanButton.dataset.focus = "scan-first";
         if (scanning) {
           // The scan is running and has not learned anyone yet: the button has nothing to start, and step 1 below shows its progress.
@@ -498,18 +504,27 @@ export function overviewSection(shell: Shell): Section {
   /**
    * Accounts that waited for the scan of their own sent mail and are protected now, while an AI service is on: their
    * mail from unknown senders goes to it from now on. Said once, with the way to the switch that keeps an account away.
+   * One whose mail does not go to AI services (it joined with them off, or the user switched them off since) is said to
+   * be protected with the lists only, with the way to the switch that asks them.
    */
   function renderJoined(current: Model): void {
     const ids = current.status.joinedAi.filter((id) => current.accounts.some((account) => account.id === id));
-    const names = ids.map((id) => isolated(accountName(current, id)));
+    const settings = current.settings;
+    const asks = (id: string): boolean => settings === null || accountAsksAi(settings, id);
+    const names = (list: readonly string[]): string[] => list.map((id) => isolated(accountName(current, id)));
+    const sending = names(ids.filter(asks));
+    const kept = names(ids.filter((id) => !asks(id)));
     const [first] = ids;
     renderOutcome(
       joinedNotice,
       first === undefined ? null : { kind: "joined", first },
-      JSON.stringify(names),
+      JSON.stringify([sending, kept]),
       (joined) => ({
         kind: "information",
-        text: tn("joinedAi", names.length, names.join(", "), t("accountAskAi"), t("catIncoming")),
+        text: [
+          ...(sending.length === 0 ? [] : [tn("joinedAi", sending.length, sending.join(", "), t("accountAskAi"), t("catIncoming"))]),
+          ...(kept.length === 0 ? [] : [tn("joinedListsOnly", kept.length, kept.join(", "), t("accountAskAi"), t("catIncoming"))]),
+        ].join(" "),
         // The switch of the first account named, on the pane it is set on.
         buttons: [button(t("showSetting"), () => shell.go("incoming", { kind: "account-ai", accountId: joined.first }))],
       }),

@@ -4,7 +4,7 @@
 
 import { normalizeAddress, ownDomains, parseSender, smartTarget } from "./address";
 import { downloadedEndpoint } from "./endpoint";
-import { accountAsksAi, newlyMonitored, newScreeningFolders, refusedFolders, resolveSentFolders, withAccountAi } from "./folders";
+import { accountAsksAi, newlyMonitored, newScreeningFolders, refusedFolders, resolveSentFolders, withAccountAi, withoutSentFolder } from "./folders";
 import type { FolderFacts, FolderSettings, ScannedAccount } from "./folders";
 import { addEntry, entriesFromArray, entryKey, keyOf } from "./lists";
 import type { EntryMap } from "./lists";
@@ -26,7 +26,7 @@ import {
   ValidationError,
 } from "./settings";
 import { onToolHold } from "./chain";
-import { applySettingsPatch } from "./edit";
+import { applySettingsPatch, shownHidden, unmatchableAddress } from "./edit";
 import type { SettingsPatch } from "./edit";
 import { SCOPE_ALL } from "./types";
 import type { AccessPoint, AccessPointType, AccountInfo, Entry, FolderRef, ForwardUnresolved, NoVerdictAction, Settings } from "./types";
@@ -77,6 +77,8 @@ interface ExportedSettings {
   keepUnfoundReplies?: boolean;
   /** Senders whose mail an AI service let pass join the white list. Missing in files of earlier versions. */
   trustPassedSenders?: boolean;
+  /** Accounts added later ask AI services once their scan protects them. Missing in files of earlier versions. */
+  newAccountsAi?: boolean;
 }
 
 /** The Sent folders of one account that complete scans read, the account by its email address. */
@@ -236,6 +238,7 @@ export function buildExport(
         neverSendReplies: settings.neverSendReplies,
         keepUnfoundReplies: settings.keepUnfoundReplies,
         trustPassedSenders: settings.trustPassedSenders,
+        newAccountsAi: settings.newAccountsAi,
       },
       accessPoints,
       // By email address, like everything of an account: another computer takes only what it has itself.
@@ -260,6 +263,8 @@ interface ReplacePreview {
   unfoundKept: boolean;
   /** The file's choice to trust senders whose mail an AI service let pass, when it differs from the one here. */
   trustPassed: boolean | null;
+  /** The file keeps the mail of accounts added later away from AI services, and here it is not. */
+  newAccountsOff: boolean;
   /** The file's choice for mail without an AI verdict, when it moves such mail and differs from the choice here. */
   movesMail: Exclude<NoVerdictAction, "leave"> | null;
   /** Observation mode is on here and off in the file: decisions move mail from then on. */
@@ -379,7 +384,7 @@ function forwardingAdded(file: readonly string[], here: readonly string[], trust
 
 /**
  * Why a file holds more than an import takes, before anything of it is read item by item: the lists it names and how
- * long they are, with the limits `applyImport` checks. Null when every list is within them. The line before "Replace
+ * long they are, and the length of its prompt, with the limits `applyImport` checks. Null when all are within them. The line before "Replace
  * everything" reads the file only after this, so that a file far too large never ties up the page.
  */
 export function importCountProblem(file: unknown): string | null {
@@ -397,6 +402,10 @@ export function importCountProblem(file: unknown): string | null {
     if (Array.isArray(value) && value.length > max) {
       return `${path}: more than ${max} items`;
     }
+  }
+  // The prompt goes with every message an AI service gets: a file is refused before its line is drawn, as the import refuses it.
+  if (typeof settings.prompt === "string" && settings.prompt.length > IMPORT_LIMITS.text) {
+    return `file.settings.prompt: longer than ${IMPORT_LIMITS.text} characters`;
   }
   if (Array.isArray(record.scanned)) {
     for (const [index, item] of record.scanned.entries()) {
@@ -499,6 +508,7 @@ export function replacePreview(
           | "neverSendReplies"
           | "keepUnfoundReplies"
           | "trustPassedSenders"
+          | "newAccountsAi"
           | "forwardingMailboxes"
           | "sentFoldersAdded"
           | "sentFoldersRemoved"
@@ -579,8 +589,22 @@ export function replacePreview(
       inboxes: here.inboxes ?? [],
     },
   ).lists;
+  // An account here with an Inbox and no Sent folder with the file's lists is not read by any record (see
+  // unscannedAccounts): the file does not count it as scanned.
+  const noSent = here.inboxes === undefined || here.sentDefaults === undefined ? [] : withoutSentFolder(scanned, resolveSentFolders(here.sentDefaults, taken), here.inboxes);
+  /** Whether the file's record of an account names a folder found here: then it stays read without a Sent folder. */
+  const namesFolder = (accountId: string): boolean =>
+    (Array.isArray(record.scanned) ? (record.scanned as unknown[]) : []).some((item) => {
+      const { account, folders } = (typeof item === "object" && item !== null ? item : {}) as { account?: unknown; folders?: unknown };
+      return (
+        typeof account === "string" &&
+        resolve.one(account) === accountId &&
+        Array.isArray(folders) &&
+        folders.some((path) => typeof path === "string" && (here.folders === undefined || here.folders.has(folderKey({ accountId, path }))))
+      );
+    });
   return {
-    scanned,
+    scanned: scanned.filter((accountId) => !noSent.includes(accountId) || namesFolder(accountId)),
     withoutAi,
     forwardNever: settings.forwardUnresolved === "never",
     // Said only when it changes something: replies stay on this computer by default.
@@ -589,6 +613,8 @@ export function replacePreview(
     unfoundKept: settings.keepUnfoundReplies === true && here.settings.keepUnfoundReplies === false && (settings.neverSendReplies === true || here.settings.neverSendReplies !== false),
     // Said in both directions: on, the white list grows by AI verdicts; off, the mail of such senders is sent again.
     trustPassed: typeof settings.trustPassedSenders === "boolean" && settings.trustPassedSenders !== (here.settings.trustPassedSenders ?? false) ? settings.trustPassedSenders : null,
+    // Like the other choices that keep mail on this computer: a file can switch it off, never on.
+    newAccountsOff: settings.newAccountsAi === false && here.settings.newAccountsAi !== false,
     movesMail: (action === "junk" || action === "screening") && action !== here.settings.noVerdictAction && !kept ? action : null,
     observationOff: here.settings.observation && settings.observation === false,
     forwarding: forwardingAdded(mailboxes, here.settings.forwardingMailboxes ?? [], whiteListTrusts(entries)),
@@ -619,6 +645,11 @@ interface SkippedItem {
   ownAddress?: boolean;
   /** True when more than one account here has the reference: what belongs to one account is not guessed. */
   ambiguous?: boolean;
+  /**
+   * An address entry that no sender can have (see unmatchableAddress): longer than an address can be, or with an invisible
+   * character, which `item` then shows as its code point.
+   */
+  unmatchable?: "too-long" | "hidden";
 }
 
 /** An entry a merge added, as the report names it. */
@@ -678,6 +709,8 @@ export interface ImportReport {
   unfoundKept: boolean;
   /** Replace only: the file's choice to trust senders whose mail an AI service let pass, when it changed the one here. */
   trustPassed: boolean | null;
+  /** Replace only: accounts added later asked AI services here, and by the file's choice they do not any more. */
+  newAccountsOff: boolean;
   /** Replace only: the file's choice for mail without an AI verdict when it moves such mail and differs from the choice here. */
   movesMail: Exclude<NoVerdictAction, "leave"> | null;
   /** Replace only: observation mode was on here and the file switches it off. */
@@ -813,7 +846,8 @@ function parseFile(value: unknown): ExportFile {
       noVerdictAction: asOneOf(settings.noVerdictAction, NO_VERDICT_ACTIONS, "file.settings.noVerdictAction"),
       smart: asBoolean(settings.smart, "file.settings.smart"),
       cutoff: validateCutoff(settings.cutoff, "file.settings.cutoff"),
-      prompt: validatePrompt(settings.prompt, "file.settings.prompt"),
+      // Bounded like every text of a file: the prompt goes with every message an AI service gets.
+      prompt: validatePrompt(fileString(settings.prompt, "file.settings.prompt"), "file.settings.prompt"),
       publicDomainsAdded: fileArray(settings.publicDomainsAdded, "file.settings.publicDomainsAdded", IMPORT_LIMITS.strings, fileString),
       publicDomainsRemoved: fileArray(settings.publicDomainsRemoved, "file.settings.publicDomainsRemoved", IMPORT_LIMITS.strings, fileString),
       forwardingMailboxes: fileArray(settings.forwardingMailboxes, "file.settings.forwardingMailboxes", IMPORT_LIMITS.strings, fileString),
@@ -831,6 +865,7 @@ function parseFile(value: unknown): ExportFile {
       ...(settings.neverSendReplies === undefined ? {} : { neverSendReplies: asBoolean(settings.neverSendReplies, "file.settings.neverSendReplies") }),
       ...(settings.keepUnfoundReplies === undefined ? {} : { keepUnfoundReplies: asBoolean(settings.keepUnfoundReplies, "file.settings.keepUnfoundReplies") }),
       ...(settings.trustPassedSenders === undefined ? {} : { trustPassedSenders: asBoolean(settings.trustPassedSenders, "file.settings.trustPassedSenders") }),
+      ...(settings.newAccountsAi === undefined ? {} : { newAccountsAi: asBoolean(settings.newAccountsAi, "file.settings.newAccountsAi") }),
     },
     scanned:
       record.scanned === undefined
@@ -931,6 +966,7 @@ export function applyImport(
     repliesNever: false,
     unfoundKept: false,
     trustPassed: null,
+    newAccountsOff: false,
     movesMail: null,
     observationOff: false,
     addressMissing: [],
@@ -979,6 +1015,12 @@ export function applyImport(
     }
     if (entry.list === "black" && entry.kind === "address" && ownAddresses.has(entry.value)) {
       report.skipped.push({ kind: "entry", item: entry.value, account: "", ownAddress: true });
+      continue;
+    }
+    // The checks of incoming mail: an address that no sender can have would look right on the list and never match.
+    const unmatchable = entry.kind === "address" ? unmatchableAddress(entry.value) : null;
+    if (unmatchable !== null) {
+      report.skipped.push({ kind: "entry", item: shownHidden(entry.value), account: "", unmatchable });
       continue;
     }
     if (entry.scope === "all") {
@@ -1077,6 +1119,7 @@ export function applyImport(
   // an earlier version without it leaves the one here.
   const trustPassedSenders = file.settings.trustPassedSenders ?? patched.trustPassedSenders;
   report.trustPassed = trustPassedSenders !== target.settings.trustPassedSenders ? trustPassedSenders : null;
+  report.newAccountsOff = file.settings.newAccountsAi === false && target.settings.newAccountsAi;
   // What starts acting on mail with the file is said: moving mail without a verdict, and the end of observation.
   const action = file.settings.noVerdictAction;
   report.movesMail = action !== "leave" && action !== target.settings.noVerdictAction ? action : null;
@@ -1097,18 +1140,25 @@ export function applyImport(
     // Like the replies to the user's own messages: kept on this computer when either computer keeps them.
     keepUnfoundReplies: file.settings.keepUnfoundReplies === true || patched.keepUnfoundReplies,
     trustPassedSenders,
+    // Kept away from AI services when either computer keeps the mail of accounts added later away: a file never asks them again.
+    newAccountsAi: file.settings.newAccountsAi !== false && patched.newAccountsAi,
   };
 
   // What complete scans read, only for the accounts and folders found here, and only for a reference that names one
   // account: the scan of one account never stands in for another.
   report.scanned = [];
+  // An account here with an Inbox and no Sent folder is read by no record (see unscannedAccounts): not named as scanned.
+  const noSent = withoutSentFolder(context.accounts.map((account) => account.id), resolveSentFolders(context.sentDefaults, patched), context.inboxes);
   for (const item of file.scanned ?? []) {
     const accountId = resolve.one(item.account);
     if (accountId === undefined || report.scanned.some((known) => known.accountId === accountId)) {
       continue;
     }
-    report.scanned.push({ accountId, folders: item.folders.filter((path) => context.folders.has(folderKey({ accountId, path }))) });
-    report.scannedAccounts.push(item.account);
+    const folders = item.folders.filter((path) => context.folders.has(folderKey({ accountId, path })));
+    report.scanned.push({ accountId, folders });
+    if (!noSent.includes(accountId) || folders.length > 0) {
+      report.scannedAccounts.push(item.account);
+    }
   }
 
   const replaced = entriesFromArray([]);

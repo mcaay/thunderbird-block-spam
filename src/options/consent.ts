@@ -1,5 +1,6 @@
 // What the consent dialogs of the AI services say about the accounts (with more than one protected account, whose
-// mail can go to the services, and the switch that keeps the mail of one away) and about replies, as their switches are.
+// mail can go to the services, and the switch that keeps the mail of one away), about forwarded mail and about replies,
+// as their switches are.
 
 import { accountAsksAi, accountProtected, accountWaitsForScan } from "../core/folders";
 import { t, tn } from "../tb/i18n";
@@ -22,6 +23,22 @@ export function consentAccounts(model: Model | null): string[] {
     return [];
   }
   return [tn("consentAccounts", asking.length, asking.map((account) => accountName(model, account.id)).join(", "), t("accountAskAi"), t("catIncoming"))];
+}
+
+/**
+ * The line of a consent dialog about forwarded mail, with forwarding mailboxes, as the choice under Advanced is now: a
+ * forward whose original sender cannot be found is sent like mail from unknown senders, also when that sender is on the
+ * white list, or it stays on this computer. Nothing without forwarding mailboxes, whose mail is judged by its From.
+ */
+export function consentForwards(model: Model | null): string[] {
+  const settings = model?.settings ?? null;
+  if (settings === null || settings.forwardingMailboxes.length === 0) {
+    return [];
+  }
+  const mailboxes = settings.forwardingMailboxes.join(", ");
+  return settings.forwardUnresolved === "never"
+    ? [t("consentForwardsNever", mailboxes)]
+    : [t("consentForwards", mailboxes, t("forwardUnresolved_never"), t("catAdvanced"), t("forwardingTitle"))];
 }
 
 /**

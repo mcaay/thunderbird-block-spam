@@ -122,6 +122,7 @@ describe("export", () => {
       neverSendReplies: true,
       keepUnfoundReplies: false,
       trustPassedSenders: false,
+      newAccountsAi: true,
     });
     expect(skipped).toBe(1);
   });
@@ -218,6 +219,50 @@ describe("export", () => {
     expect(earlierSending.settings.neverSendReplies).toBe(false);
     expect(() => applyImport(target(), { ...structuredClone(file), settings: { ...older, forwardUnresolved: "always" } }, "replace", context())).toThrow(ValidationError);
     expect(() => applyImport(target(), { ...structuredClone(file), settings: { ...older, neverSendReplies: "yes" } }, "replace", context())).toThrow(ValidationError);
+  });
+
+  it("never names an account with an Inbox and no Sent folder as scanned by a file: no record reads it", () => {
+    const { file } = buildExport(source(), ACCOUNTS, NOW);
+    file.scanned = [
+      { account: "me@mycompany.example", folders: ["/Sent"] },
+      { account: "me@gmail.com", folders: [] },
+    ];
+    const here = { sentDefaults: [{ accountId: "account1", path: "/Sent" }], inboxes: [{ accountId: "account1", path: "/INBOX" }, { accountId: "account2", path: "/INBOX" }] };
+    expect(replacePreview(structuredClone(file), { settings: defaultSettings(NOW), accounts: ACCOUNTS, ...here }).scanned).toEqual(["account1"]);
+    expect(replacePreview(structuredClone(file), { settings: defaultSettings(NOW), accounts: ACCOUNTS }).scanned).toEqual(["account1", "account2"]);
+    expect(applyImport(target(), structuredClone(file), "replace", context(here)).scannedAccounts).toEqual(["me@mycompany.example"]);
+    // A record that names a Sent folder found here, which the account had, keeps it read.
+    file.scanned = [{ account: "me@gmail.com", folders: ["/Sent"] }];
+    expect(replacePreview(structuredClone(file), { settings: defaultSettings(NOW), accounts: ACCOUNTS, ...here }).scanned).toEqual(["account2"]);
+    expect(applyImport(target(), structuredClone(file), "replace", context(here)).scannedAccounts).toEqual(["me@gmail.com"]);
+  });
+
+  it("carries the choice to ask AI services about accounts added later: a file can switch it off, never on", () => {
+    const keeping = source();
+    keeping.settings.newAccountsAi = false;
+    const { file } = buildExport(keeping, ACCOUNTS, NOW);
+    expect(file.settings.newAccountsAi).toBe(false);
+    // Said before Replace and in its report only where it changes something here.
+    expect(replacePreview(structuredClone(file), { settings: defaultSettings(NOW), accounts: ACCOUNTS }).newAccountsOff).toBe(true);
+    expect(replacePreview(structuredClone(file), { settings: { ...defaultSettings(NOW), newAccountsAi: false }, accounts: ACCOUNTS }).newAccountsOff).toBe(false);
+    const replaced = target();
+    expect(applyImport(replaced, structuredClone(file), "replace", context()).newAccountsOff).toBe(true);
+    expect(replaced.settings.newAccountsAi).toBe(false);
+    // Off here, a file with it on never switches it on again; a merge and a file of an earlier version leave it as it is.
+    const strict = target();
+    strict.settings.newAccountsAi = false;
+    const open = buildExport(source(), ACCOUNTS, NOW).file;
+    expect(open.settings.newAccountsAi).toBe(true);
+    expect(applyImport(strict, structuredClone(open), "replace", context()).newAccountsOff).toBe(false);
+    expect(strict.settings.newAccountsAi).toBe(false);
+    const merged = target();
+    expect(applyImport(merged, structuredClone(file), "merge", context()).newAccountsOff).toBe(false);
+    expect(merged.settings.newAccountsAi).toBe(true);
+    const { newAccountsAi: _kept, ...older } = file.settings;
+    const earlier = target();
+    applyImport(earlier, { ...structuredClone(file), settings: older }, "replace", context());
+    expect(earlier.settings.newAccountsAi).toBe(true);
+    expect(() => applyImport(target(), { ...structuredClone(file), settings: { ...older, newAccountsAi: "no" } }, "replace", context())).toThrow(ValidationError);
   });
 
   it("carries the choice to keep replies whose original is not found: a file can switch it on, never off", () => {
@@ -460,6 +505,16 @@ describe("export", () => {
     expect(importCountProblem({ ...file, scanned: [{ account: "me@gmail.com", folders: many(1_001) }] })).toBe("file.scanned[0].folders: more than 1000 items");
     // The import refuses the same file for the same reason.
     expect(() => applyImport(target(), { ...file, entries: many(200_001) }, "replace", context())).toThrow("file.entries: more than 200000 items");
+    // The prompt, which goes with every message an AI service gets, is bounded like every other text of a file, before the
+    // line before "Replace everything" and in the import of either mode.
+    const long = { ...file, settings: { ...file.settings, prompt: "x".repeat(100_001) } };
+    expect(importCountProblem(long)).toBe("file.settings.prompt: longer than 100000 characters");
+    expect(importCountProblem({ ...file, settings: { ...file.settings, prompt: "x".repeat(100_000) } })).toBe(null);
+    for (const mode of ["replace", "merge"] as const) {
+      const kept = target();
+      expect(() => applyImport(kept, long, mode, context())).toThrow("file.settings.prompt: longer than 100000 characters");
+      expect(kept.settings.prompt).toBe(defaultSettings(NOW).prompt);
+    }
   });
 
   it("gives the page the first skipped items of an import and counts the rest", () => {
@@ -608,6 +663,29 @@ describe("import: merge", () => {
       // A white entry of the user's own address, and another address at its domain, are taken as they are.
       expect(local.entries.get(entryKey("address", "me@gmail.com", "all"))?.list, mode).toBe("white");
       expect(local.entries.get(entryKey("address", "colleague@side.example", "all"))?.list, mode).toBe("black");
+    }
+  });
+
+  it("skips an address entry that no sender can have, in a merge or a replace, with the invisible character shown", () => {
+    const { file } = buildExport(source(), ACCOUNTS, NOW);
+    const long = `${"a".repeat(250)}@b.example`;
+    const unmatchable = [
+      { list: "white", kind: "address", value: "anna​@client.example", scope: "all", source: "manual", addedAt: 1 },
+      { list: "black", kind: "address", value: "pay‮pal@client.example", scope: "all", source: "manual", addedAt: 1 },
+      { list: "white", kind: "address", value: long, scope: "all", source: "manual", addedAt: 1 },
+      { list: "white", kind: "address", value: "anna@client.example", scope: "all", source: "manual", addedAt: 1 },
+    ];
+    for (const mode of ["merge", "replace"] as const) {
+      const local = target();
+      const report = applyImport(local, { ...structuredClone(file), entries: [...file.entries, ...unmatchable] }, mode, context());
+      expect(report.skipped.filter((item) => item.unmatchable !== undefined), mode).toEqual([
+        { kind: "entry", item: "anna[U+200B]@client.example", account: "", unmatchable: "hidden" },
+        { kind: "entry", item: "pay[U+202E]pal@client.example", account: "", unmatchable: "hidden" },
+        { kind: "entry", item: long, account: "", unmatchable: "too-long" },
+      ]);
+      expect(local.entries.has(entryKey("address", "anna​@client.example", "all")), mode).toBe(false);
+      expect(local.entries.has(entryKey("address", long, "all")), mode).toBe(false);
+      expect(local.entries.get(entryKey("address", "anna@client.example", "all"))?.list, mode).toBe("white");
     }
   });
 
@@ -929,6 +1007,14 @@ describe("edits from the settings page", () => {
     expect(codeOf(() => manualEntry({ list: "black", kind: "address", value: "me@mycompany.example", scope: "account1" }, accounts, new Set(), own))).toBe("own-address");
     expect(manualEntry({ list: "white", value: "me@mycompany.example", scope: "all" }, accounts, new Set(), own)).toMatchObject({ list: "white", kind: "address" });
     expect(manualEntry({ list: "black", value: "colleague@mycompany.example", scope: "all" }, accounts, new Set(), own)).toMatchObject({ list: "black" });
+    // The checks of incoming mail: an address that hides a character, or is longer than an address can be, never matches.
+    for (const hidden of ["anna​@client.example", "an‮na@client.example", "anna­@client.example", "anna\u0007@client.example"]) {
+      expect(codeOf(() => manualEntry({ list: "white", value: hidden, scope: "all" }, accounts)), hidden).toBe("address-hidden");
+    }
+    expect(codeOf(() => manualEntry({ list: "white", value: `${"a".repeat(250)}@b.example`, scope: "all" }, accounts))).toBe("entry-invalid");
+    expect(manualEntry({ list: "white", value: `${"a".repeat(244)}@b.example`, scope: "all" }, accounts)).toMatchObject({ kind: "address" });
+    // A domain never holds one: it is written in ASCII.
+    expect(manualEntry({ list: "white", value: "client.example", scope: "all" }, accounts)).toMatchObject({ kind: "domain", value: "client.example" });
     expect(codeOf(() => applySettingsPatch(base, { cutoff: 1.01 }))).toBe("cutoff-range");
     expect(codeOf(() => applySettingsPatch(base, { prompt: " " }))).toBe("prompt-empty");
     // A wrong type is a programming error, not a mistake of the user: it has no code.
