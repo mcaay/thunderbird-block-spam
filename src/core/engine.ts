@@ -1292,8 +1292,8 @@ export class Engine {
     const screening = new Set(state.settings.screeningFolders.map(folderKey));
     const selected: CommandMessage[] = [];
     for (const message of messages) {
-      // A sender whose From the server failed is listed all the same, and the command says so.
-      const effective = await new MessageReader(mail, message).effectiveSender(state, true);
+      // A sender whose From the server failed is listed all the same by Block, and the command says so: only Block reads it.
+      const effective = await new MessageReader(mail, message).effectiveSender(state, command.startsWith("block"));
       const location = context.isJunk(message.folder)
         ? "junk"
         : message.folder !== null && screening.has(folderKey(message.folder))
