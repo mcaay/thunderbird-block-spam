@@ -1352,6 +1352,12 @@
   "logHint": {
     "message": "Ostatnie 5000 decyzji i ocen testowych Block Spam, bez treści wiadomości."
   },
+  "reason_ai_limit_day": {
+    "message": "Automatyczne ocenianie było wstrzymane, bo do oceny trafia najwyżej 2000 wiadomości w ciągu doby; „Przetestuj AI na zaznaczonych” nadal wysyła wiadomości, które potwierdzisz"
+  },
+  "warnAiLimitDay": {
+    "message": "Do automatycznej oceny trafia najwyżej 2000 wiadomości w ciągu doby i ten limit został osiągnięty. Automatyczne ocenianie jest wstrzymane do $1; do tego czasu poczta od nieznanych nadawców jest traktowana jak poczta bez oceny AI. „Przetestuj AI na zaznaczonych” nadal wysyła wiadomości, które potwierdzisz."
+  },
   "logUnconfirmedTo": {
     "message": "Dostarczenie niepotwierdzone: $1"
   },
@@ -1695,7 +1701,7 @@
     "message": "Nie da się potwierdzić pierwotnego nadawcy przekazanej wiadomości, więc przeniesiono tylko tę wiadomość"
   },
   "reason_ai_limit": {
-    "message": "Ocenianie wstrzymane: do oceny trafia najwyżej 300 wiadomości na godzinę"
+    "message": "Automatyczne ocenianie było wstrzymane, bo do oceny trafia najwyżej 300 wiadomości na godzinę; „Przetestuj AI na zaznaczonych” nadal wysyła wiadomości, które potwierdzisz"
   },
   "reason_sender_failed": {
     "message": "Nadawca nie przeszedł weryfikacji na serwerze odbiorczym: wiadomość została na miejscu i nie trafiła do usługi AI"
@@ -1713,10 +1719,10 @@
     "message": "To domena jednego z Twoich adresów. Zablokuj pojedyncze adresy."
   },
   "cause_ai_limit": {
-    "message": "ocenianie AI jest wstrzymane"
+    "message": "automatyczne ocenianie AI jest wstrzymane do $1"
   },
   "warnAiLimit": {
-    "message": "Do oceny trafia najwyżej 300 wiadomości na godzinę i tyle już wysłano. Ocenianie jest wstrzymane do $1; do tego czasu poczta od nieznanych nadawców jest traktowana jak poczta bez oceny AI."
+    "message": "Do automatycznej oceny trafia najwyżej 300 wiadomości na godzinę i ten limit został osiągnięty. Automatyczne ocenianie jest wstrzymane do $1; do tego czasu poczta od nieznanych nadawców jest traktowana jak poczta bez oceny AI. „Przetestuj AI na zaznaczonych” nadal wysyła wiadomości, które potwierdzisz."
   },
   "logWouldAddScoped": {
     "message": "Do czarnej listy trafiłby wpis: $1 ($2)"

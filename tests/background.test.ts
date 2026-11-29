@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHATGPT_MODELS_URL, CHATGPT_RESPONSES_URL } from "../src/ai/chatgpt";
 import { CHATGPT_ORIGINS, DISCOVERY_URL, ISSUER, JWKS_URL, TOKEN_URL } from "../src/ai/chatgptAuth";
 import { destinationOf } from "../src/ai/presets";
-import { KEY_ACCESS_POINTS, KEY_ATTENTION_NOTIFIED, KEY_ENTRIES, KEY_LAST_COMMAND, KEY_META, KEY_PROTECTION_WISH, KEY_SETTINGS } from "../src/core/keys";
+import { KEY_ACCESS_POINTS, KEY_ATTENTION_NOTIFIED, KEY_ENTRIES, KEY_LAST_COMMAND, KEY_META, KEY_PASSED, KEY_PROTECTION_WISH, KEY_SETTINGS } from "../src/core/keys";
 import { rawDataWithoutSecrets } from "../src/core/rawData";
 import { defaultSettings } from "../src/core/settings";
 import type { AccessPoint, LogEntry } from "../src/core/types";
@@ -374,6 +374,23 @@ describe("reset", () => {
   });
 });
 
+describe("clearing the log", () => {
+  it("removes the last command with every Clear, and the senders whose mail passed only when asked", async () => {
+    const passed = { addresses: ["0123456789abcdef"], domains: ["fedcba9876543210"] };
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_PASSED]: passed, [KEY_LAST_COMMAND]: { id: "c1" } });
+    const background = await loadBackground(fake, fakeFetch({}).fetch);
+    await settle();
+    expect(await background.send("clearLog", {})).toEqual({ ok: true, result: null });
+    expect(fake.storage[KEY_LAST_COMMAND]).toBeUndefined();
+    expect(fake.storage[KEY_PASSED]).toEqual(passed);
+    // Read leniently: only true forgets them.
+    expect(await background.send("clearLog", { passed: "yes" as unknown as boolean })).toEqual({ ok: true, result: null });
+    expect(fake.storage[KEY_PASSED]).toEqual(passed);
+    expect(await background.send("clearLog", { passed: true })).toEqual({ ok: true, result: null });
+    expect(fake.storage[KEY_PASSED]).toEqual({ addresses: [], domains: [] });
+  });
+});
+
 describe("the hourly ceiling of scoring", () => {
   it("tells the settings page and the popup until when scoring is paused", async () => {
     const now = Date.now();
@@ -386,11 +403,11 @@ describe("the hourly ceiling of scoring", () => {
     const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.1" } }] }));
     const background = await loadBackground(fake, http.fetch);
     await settle();
-    expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { scoringPausedUntil: null } });
+    expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { scoringPausedUntil: null, scoringLimit: null } });
     background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, messages[0]?.folder, { id: null, messages });
     await settleUntil(() => http.requests.length >= 300);
     const reply = await background.send("getStatus", {});
-    expect(reply).toMatchObject({ ok: true, result: { scoringPausedUntil: expect.any(Number) } });
+    expect(reply).toMatchObject({ ok: true, result: { scoringPausedUntil: expect.any(Number), scoringLimit: "hour" } });
     expect(reply.ok && (reply.result.scoringPausedUntil ?? 0) > Date.now()).toBe(true);
   });
 });
@@ -494,6 +511,34 @@ describe("scoring selected messages", () => {
     expect(await background.send("saveAccessPoint", { id: null, definition: added, apiKey: "k", approved: destinationOf(added) })).toMatchObject({ ok: true });
     expect(await background.send("scoreSelected", { tabId: 1, token: reply.result.token })).toEqual({ ok: true, result: { selected: 1, scored: 0, failed: 1 } });
     expect(http.requests.map((request) => request.url)).toEqual(["https://api.example.com/second/v1/chat/completions"]);
+  });
+
+  it("asks the services in the order the question named them, also after they were moved, and leaves out one whose model changed", async () => {
+    const first = accessPoint({ id: "first", type: "openai-chat", name: "First", endpoint: "https://api.example.com/first/v1" });
+    const second = accessPoint({ id: "second", type: "openai-chat", name: "Second", endpoint: "https://api.example.com/second/v1" });
+    const third = accessPoint({ id: "third", type: "openai-chat", name: "Third", endpoint: "https://api.example.com/third/v1" });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [first, second, third] });
+    fake.granted.add("https://api.example.com/*");
+    fake.selected = [FakeBrowser.header(1, "Sender <s@customer.example>")];
+    // The first service fails, so that the chain goes on to the next one it was confirmed with.
+    const http = fakeFetch((request) => (request.url.includes("/first/") ? jsonResponse({ error: { code: "server_error" } }, 500) : jsonResponse({ choices: [{ message: { content: "0.2" } }] })));
+    const background = await loadBackground(fake, http.fetch);
+    const reply = await background.send("selection", { tabId: 1, confirm: true });
+    if (!reply.ok || reply.result.token === null) {
+      throw new Error("no token");
+    }
+    expect(reply.result.destinations.map((item) => item.name)).toEqual(["First", "Second", "Third"]);
+    // After the question, the third service moves to the top and the second one gets another model.
+    expect(await background.send("moveAccessPoint", { id: "third", direction: -1 })).toMatchObject({ ok: true });
+    expect(await background.send("moveAccessPoint", { id: "third", direction: -1 })).toMatchObject({ ok: true });
+    expect(stored(fake).map((point) => point.id)).toEqual(["third", "first", "second"]);
+    const changed = { type: "openai-chat" as const, name: "Second", enabled: true, endpoint: "https://api.example.com/second/v1", model: "model-2" };
+    expect(await background.send("saveAccessPoint", { id: "second", definition: changed, apiKey: null, approved: destinationOf(changed), base: baseOf(fake, "second") })).toMatchObject({ ok: true });
+    const tested = http.requests.length;
+    expect(await background.send("scoreSelected", { tabId: 1, token: reply.result.token })).toEqual({ ok: true, result: { selected: 1, scored: 1, failed: 0 } });
+    // The confirmed order: First, then Second (left out, its model changed), then Third.
+    expect(http.requests.slice(tested).map((request) => request.url)).toEqual(["https://api.example.com/first/v1/chat/completions", "https://api.example.com/third/v1/chat/completions"]);
+    expect(fake.storage["log:0"]).toMatchObject([{ test: true, accessPoint: "Third", sentToIds: ["first", "third"] }]);
   });
 
   it("logs a service whose connection failed as one whose delivery is not confirmed, and one that answered as sent to", async () => {

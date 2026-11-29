@@ -10,7 +10,7 @@ import type { AccessPoint, HoldKind, OutputCap } from "./types";
  * while the request was prepared (another address with another key) never pairs the key of one address with another
  * one.
  */
-type RequestFields = Pick<AccessPoint, "type" | "endpoint" | "apiKey" | "model">;
+export type RequestFields = Pick<AccessPoint, "type" | "endpoint" | "apiKey" | "model">;
 
 export function requestOf(point: AccessPoint): RequestFields {
   return { type: point.type, endpoint: point.endpoint, apiKey: point.apiKey, model: point.model };

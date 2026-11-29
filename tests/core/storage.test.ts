@@ -870,6 +870,85 @@ describe("settings and state", () => {
     expect(Object.keys(stuck.data).filter((key) => key.startsWith("log:"))).toEqual([]);
   });
 
+  it("trusts a sender whose mail passed only while the switches allow it at the write, also when a failed write is tried again", async () => {
+    const passed = (): LogEntry => ({ ...logEntry(1), sender: "anna@newclient.example", outcome: "passed", score: 0.1, accessPoint: "Primary", reason: "ai-below-trusted", copy: "account1 =1" });
+    const trusted = (state: AppState): string[] => [...state.entries.values()].filter((entry) => entry.source === "ai").map((entry) => `${entry.list} ${entry.value}`);
+    /** A state that trusts passed senders, whose first write of a decision fails. */
+    const failing = async (): Promise<{ state: AppState; store: MemoryStore; entry: LogEntry }> => {
+      const { state, store } = await makeState({ settings: { ...defaultSettings(NOW), protection: true, protectionOnAt: NOW, trustPassedSenders: true } });
+      const set = store.set.bind(store);
+      let fails = true;
+      store.set = async (items) => {
+        if (fails) {
+          fails = false;
+          throw new Error("disk full");
+        }
+        await set(items);
+      };
+      const entry = passed();
+      await expect(state.log(entry, { kind: "in", ids: ["account1 =1"], now: NOW })).rejects.toThrow("disk full");
+      expect(trusted(state)).toEqual([]);
+      return { state, store, entry };
+    };
+    // Unchanged switches: the write tried again trusts the sender, with its decision.
+    const kept = await failing();
+    await kept.state.writeUnwritten();
+    expect(trusted(kept.state)).toEqual(["white anna@newclient.example"]);
+    expect(kept.store.data[logChunkKey(0)]).toMatchObject([{ reason: "ai-below-trusted" }]);
+    // Trusting switched off, observation mode on, protection off, or the account switched off before the write is
+    // tried again: only the verdict that passed is written.
+    const changes: ((settings: AppState["settings"]) => void)[] = [
+      (settings) => (settings.trustPassedSenders = false),
+      (settings) => (settings.observation = true),
+      (settings) => (settings.protection = false),
+      (settings) => (settings.accountSwitches = withAccountSwitch(settings.accountSwitches, "account1", false, NOW)),
+    ];
+    for (const change of changes) {
+      const { state, store } = await failing();
+      change(state.settings);
+      await state.writeUnwritten();
+      expect(trusted(state)).toEqual([]);
+      expect(store.data[logChunkKey(0)]).toMatchObject([{ outcome: "passed", reason: "ai-below" }]);
+      expect(state.isProcessed("in", "account1 =1")).toBe(true);
+    }
+    // The first write asks the switches too.
+    const { state, store } = await makeState({ settings: { ...defaultSettings(NOW), protection: true, protectionOnAt: NOW, trustPassedSenders: false } });
+    await state.log(passed(), { kind: "in", ids: ["account1 =1"], now: NOW });
+    expect(trusted(state)).toEqual([]);
+    expect(store.data[logChunkKey(0)]).toMatchObject([{ reason: "ai-below" }]);
+  });
+
+  it("removes the last command with every Clear, and forgets the senders whose mail passed only when asked, in the write of the emptied log", async () => {
+    const anna = { kind: "address" as const, value: "anna@newclient.example" };
+    const { state, store } = await makeState({ settings: defaultSettings(NOW), lastCommand: { id: "c1" } });
+    await state.log({ ...logEntry(1), sender: anna.value, outcome: "passed", reason: "ai-below" });
+    expect(state.passed.has(anna)).toBe(true);
+    // A Clear keeps them, and removes the last command.
+    await state.clearLog();
+    expect(store.data.lastCommand).toBeUndefined();
+    expect(state.passed.has(anna)).toBe(true);
+    expect((await reload(store)).passed.has(anna)).toBe(true);
+    // A Clear whose write fails keeps them, in memory too.
+    store.data.lastCommand = { id: "c2" };
+    const set = store.set.bind(store);
+    store.set = async () => {
+      throw new Error("disk full");
+    };
+    await expect(state.clearLog({ passed: true })).rejects.toThrow("disk full");
+    expect(state.passed.has(anna)).toBe(true);
+    // Asked to, it forgets them in the same write as the emptied log, also after a restart.
+    const writes: Record<string, unknown>[] = [];
+    store.set = async (items) => {
+      writes.push(items);
+      await set(items);
+    };
+    await state.clearLog({ passed: true });
+    expect(state.passed.has(anna)).toBe(false);
+    expect(store.data.lastCommand).toBeUndefined();
+    expect(writes).toEqual([{ logMeta: store.data.logMeta, passedSenders: { addresses: [], domains: [] } }]);
+    expect((await reload(store)).passed.has(anna)).toBe(false);
+  });
+
   it("lets an append made while Clear runs wait for it, so that it is never written into a chunk being removed", async () => {
     const { state, store } = await makeState({ settings: defaultSettings(NOW) });
     await state.log(logEntry(1));

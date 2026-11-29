@@ -4,7 +4,7 @@
 import { buildPublicDomains } from "./address";
 import { AuthServMemory } from "./authResults";
 import { isDeferred, trustOnPass } from "./decision";
-import { monitoredSinceAfter, screeningSinceAfter, withCoverage } from "./folders";
+import { accountProtected, monitoredSinceAfter, screeningSinceAfter, withCoverage } from "./folders";
 import { DEFAULT_FORWARD_LABELS, EARLIER_FORWARD_LABELS } from "./forward";
 import type { ScannedAccount } from "./folders";
 import { addEntry, entriesFromArray, keyOf, removeEntry } from "./lists";
@@ -14,6 +14,7 @@ import {
   KEY_ACCESS_POINTS,
   KEY_AUTHSERV,
   KEY_ENTRIES,
+  KEY_LAST_COMMAND,
   KEY_LOG_META,
   KEY_META,
   KEY_PASSED,
@@ -32,6 +33,7 @@ import { UNRESOLVED_FORWARD_DAYS, UnresolvedForwardIndex } from "./problems";
 import type { UnresolvedForwards } from "./problems";
 import type { KeyValueStore } from "./ports";
 import { ProcessedSet } from "./processed";
+import { REASONS } from "./reasons";
 import { PassedIndex, PendingDispatches, ScoringCeiling } from "./recent";
 import type { PendingDispatch } from "./recent";
 import {
@@ -984,7 +986,12 @@ export class AppState {
       await this.clearing.catch(() => undefined);
     }
     // A sender whose mail passed, which the user trusts such senders for, goes on the white list with its decision,
-    // in the same write. Read first: an entry whose sender was listed meanwhile is logged as one that passed.
+    // in the same write. Read first: an entry whose sender was listed meanwhile is logged as one that passed, and so is
+    // one written after the user switched trusting off, observation mode on or protection off, also when this is a
+    // write tried again after it failed.
+    if (entry.reason === REASONS.aiBelowTrusted && !this.trustsPassedNow(entry.accountId)) {
+      entry.reason = REASONS.aiBelow;
+    }
     const trust = trustOnPass(entry, this);
     const held = trust === null ? null : this.entriesAt([keyOf(trust)]);
     const passed = this.passed.added(entry);
@@ -1042,6 +1049,15 @@ export class AppState {
     await this.dropLogKeys(write.removeChunks.map(logChunkKey)).catch(() => undefined);
   }
 
+  /**
+   * Whether the switches as they are now let a decision that passed put its sender on the white list: trusting such
+   * senders is on, observation mode is off, and protection is on, also for the account.
+   */
+  private trustsPassedNow(accountId: string): boolean {
+    const { settings } = this;
+    return settings.trustPassedSenders && !settings.observation && settings.protection && accountProtected(settings, accountId);
+  }
+
   /** Forgets the requests of a copy in memory; `undo` notes them again when the write that settles them fails. Null when there are none. */
   private settle(copy: string, test: boolean): { left: PendingDispatch[]; undo: () => void } | null {
     const before = this.pending.all();
@@ -1055,21 +1071,32 @@ export class AppState {
   }
 
   /**
-   * Empties the log: every chunk in storage goes, also one an earlier Clear or trim could not remove. Clears run one
-   * after the other, and appends wait for them. Until the chunks are removed nothing changes, so that a Clear that
-   * fails leaves the log as it was, in memory and in storage, and can be pressed again.
+   * Empties the log: every chunk in storage goes, also one an earlier Clear or trim could not remove, and with them the
+   * last command, which names what it blocked or trusted and the messages it moved. Clears run one after the other,
+   * and appends wait for them. Until the chunks are removed nothing changes, so that a Clear that fails leaves the log
+   * as it was, in memory and in storage, and can be pressed again. `passed`: the senders whose mail passed are
+   * forgotten too, in the write of the emptied log, so that a later AI verdict can list them.
    */
-  async clearLog(): Promise<void> {
+  async clearLog(options: { passed?: boolean } = {}): Promise<void> {
     const before = this.clearing;
+    const forgetPassed = options.passed === true;
     const run = (async (): Promise<void> => {
       await before?.catch(() => undefined);
-      await this.dropLogKeys([...new Set([...this.logKeys, ...this.logRangeKeys()])]);
+      const chunks = [...new Set([...this.logKeys, ...this.logRangeKeys()])];
+      await this.drop([...chunks, KEY_LAST_COMMAND]);
+      for (const key of chunks) {
+        this.logKeys.delete(key);
+      }
       // Chunk numbers keep growing, so a page that still shows old chunks never mixes them with new ones.
       this.logMeta = { first: this.logMeta.last + 1, last: this.logMeta.last + 1 };
       this.lastLogChunk = [];
-      // The senders whose mail passed stay known: an AI verdict on their later mail still lists nobody.
       this.unresolved.clear();
-      await this.put({ [KEY_LOG_META]: this.logMeta });
+      // Unless the user forgets them, the senders whose mail passed stay known: an AI verdict on their later mail still
+      // lists nobody. Forgotten only once that is stored, so that a write that fails keeps them, in memory too.
+      await this.put(forgetPassed ? { [KEY_LOG_META]: this.logMeta, [KEY_PASSED]: { addresses: [], domains: [] } } : { [KEY_LOG_META]: this.logMeta });
+      if (forgetPassed) {
+        this.passed.clear();
+      }
     })();
     this.clearing = run;
     try {

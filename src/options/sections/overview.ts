@@ -421,7 +421,7 @@ export function overviewSection(shell: Shell): Section {
       } else if (problem.kind === "ai-limit") {
         // Says until when: scoring comes back by itself, so there is nothing to fix.
         const until = formatLogTime(problem.until, Date.now());
-        bars.push(warning("ai-limit", until, [t("warnAiLimit", until)], null));
+        bars.push(warning("ai-limit", until, [t(problem.limit === "day" ? "warnAiLimitDay" : "warnAiLimit", until)], null));
       } else if (problem.kind === "consent-carried") {
         // Mail goes on being sent meanwhile: the button asks Thunderbird for both permissions, so that it records the consent.
         const allow: HTMLButtonElement = button(t("consentCarriedAllow"), () =>

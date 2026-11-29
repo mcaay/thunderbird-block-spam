@@ -1033,22 +1033,23 @@ interface ScoreResult extends ChainResult {
  * Runs the chain with the current prompt and stores changed access point state.
  * The chain ends early when stop() turns true before an access point is asked. `beforeSend` is asked right before
  * every request that carries the payload, with the checks of the AI layer to await after its reservation (see
- * SendGuard); the AI layer of the caller notes where the mail went (Engine.notingAi). `only`, when given, leaves every
- * other service out of the chain. A withheld payload is never sent.
+ * SendGuard); the AI layer of the caller notes where the mail went (Engine.notingAi). `only`, when given, gives the
+ * services of the chain from the services as they are now, in the order to ask them: every other one is left out. A
+ * withheld payload is never sent.
  */
 export async function scorePayload(
   deps: Pick<DecisionDeps, "state" | "ai" | "now">,
   payload: Payload,
   stop: ((point: AccessPoint) => boolean) | undefined,
   beforeSend: (point: AccessPoint, checks: () => Promise<void>) => Promise<boolean>,
-  only?: (point: AccessPoint) => boolean,
+  only?: (points: readonly AccessPoint[]) => AccessPoint[],
 ): Promise<ScoreResult> {
   const { state, ai, now } = deps;
   if (payload.withheld !== null) {
     return { verdict: null, available: state.accessPoints.some((point) => point.enabled), attempts: [], stateChanged: false, cancelled: false, withheld: payload.withheld };
   }
   const asked = (point: AccessPoint): SendGuard => ({ beforeSend: (checks) => beforeSend(point, checks) });
-  const points = only === undefined ? state.accessPoints : state.accessPoints.filter(only);
+  const points = only === undefined ? state.accessPoints : only(state.accessPoints);
   const result = await runChain(points, (point) => ai.score(point, state.settings.prompt, payload.text, asked(point)), now, {
     probe: (point) => ai.score(point, state.settings.prompt, SAMPLE_PAYLOAD),
     stop,
@@ -1444,8 +1445,9 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     return unsafeStop;
   }
   const headers = await readHeaders();
-  if (state.ceiling.pausedUntil(now()) !== null) {
-    return noVerdict(REASONS.aiLimit, "");
+  const pause = state.ceiling.pause(now());
+  if (pause !== null) {
+    return noVerdict(pause.limit === "day" ? REASONS.aiLimitDay : REASONS.aiLimit, "");
   }
 
   let payload = await reader.payload(effective);
@@ -1480,7 +1482,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     !forwardKeptAway(effective, state.settings) &&
     forwardResolution(state.settings) === resolvedWith &&
     state.accessPoints.some((item) => item.id === point.id && item.enabled);
-  // The message counts against the hourly ceiling once, when its first request is reserved: a failure before that
+  // The message counts against the ceilings once, when its first request is reserved: a failure before that
   // costs nothing, and a request called off after it still counts, which errs on the side of sending less.
   let counted = false;
   // Reserved first: the request is on the record, and the message counted at its first request, before anything goes.
