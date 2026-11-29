@@ -2763,8 +2763,10 @@ const handlers: Handlers = {
     return { revocationConfirmed: !revocations.some((item) => item.id === point.id) };
   },
 
-  async clearLog() {
-    await need().state.clearLog();
+  async clearLog({ passed }) {
+    const { state } = need();
+    // The last command goes with every Clear; the senders whose mail passed only when the user asks for it.
+    await state.clearLog({ passed: passed === undefined ? false : asBoolean(passed, "passed") });
     return null;
   },
 

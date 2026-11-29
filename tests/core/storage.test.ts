@@ -918,6 +918,37 @@ describe("settings and state", () => {
     expect(store.data[logChunkKey(0)]).toMatchObject([{ reason: "ai-below" }]);
   });
 
+  it("removes the last command with every Clear, and forgets the senders whose mail passed only when asked, in the write of the emptied log", async () => {
+    const anna = { kind: "address" as const, value: "anna@newclient.example" };
+    const { state, store } = await makeState({ settings: defaultSettings(NOW), lastCommand: { id: "c1" } });
+    await state.log({ ...logEntry(1), sender: anna.value, outcome: "passed", reason: "ai-below" });
+    expect(state.passed.has(anna)).toBe(true);
+    // A Clear keeps them, and removes the last command.
+    await state.clearLog();
+    expect(store.data.lastCommand).toBeUndefined();
+    expect(state.passed.has(anna)).toBe(true);
+    expect((await reload(store)).passed.has(anna)).toBe(true);
+    // A Clear whose write fails keeps them, in memory too.
+    store.data.lastCommand = { id: "c2" };
+    const set = store.set.bind(store);
+    store.set = async () => {
+      throw new Error("disk full");
+    };
+    await expect(state.clearLog({ passed: true })).rejects.toThrow("disk full");
+    expect(state.passed.has(anna)).toBe(true);
+    // Asked to, it forgets them in the same write as the emptied log, also after a restart.
+    const writes: Record<string, unknown>[] = [];
+    store.set = async (items) => {
+      writes.push(items);
+      await set(items);
+    };
+    await state.clearLog({ passed: true });
+    expect(state.passed.has(anna)).toBe(false);
+    expect(store.data.lastCommand).toBeUndefined();
+    expect(writes).toEqual([{ logMeta: store.data.logMeta, passedSenders: { addresses: [], domains: [] } }]);
+    expect((await reload(store)).passed.has(anna)).toBe(false);
+  });
+
   it("lets an append made while Clear runs wait for it, so that it is never written into a chunk being removed", async () => {
     const { state, store } = await makeState({ settings: defaultSettings(NOW) });
     await state.log(logEntry(1));

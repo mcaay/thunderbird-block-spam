@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHATGPT_MODELS_URL, CHATGPT_RESPONSES_URL } from "../src/ai/chatgpt";
 import { CHATGPT_ORIGINS, DISCOVERY_URL, ISSUER, JWKS_URL, TOKEN_URL } from "../src/ai/chatgptAuth";
 import { destinationOf } from "../src/ai/presets";
-import { KEY_ACCESS_POINTS, KEY_ATTENTION_NOTIFIED, KEY_ENTRIES, KEY_LAST_COMMAND, KEY_META, KEY_PROTECTION_WISH, KEY_SETTINGS } from "../src/core/keys";
+import { KEY_ACCESS_POINTS, KEY_ATTENTION_NOTIFIED, KEY_ENTRIES, KEY_LAST_COMMAND, KEY_META, KEY_PASSED, KEY_PROTECTION_WISH, KEY_SETTINGS } from "../src/core/keys";
 import { rawDataWithoutSecrets } from "../src/core/rawData";
 import { defaultSettings } from "../src/core/settings";
 import type { AccessPoint, LogEntry } from "../src/core/types";
@@ -371,6 +371,22 @@ describe("reset", () => {
     expect(fake.notifications).toEqual([]);
     expect(fake.storage[KEY_LAST_COMMAND]).toBeUndefined();
     expect(((fake.storage[KEY_ENTRIES] as { list: string }[] | undefined) ?? []).filter((entry) => entry.list === "black")).toEqual([]);
+  });
+});
+
+describe("clearing the log", () => {
+  it("removes the last command with every Clear, and the senders whose mail passed only when asked", async () => {
+    const passed = { addresses: ["0123456789abcdef"], domains: ["fedcba9876543210"] };
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_PASSED]: passed, [KEY_LAST_COMMAND]: { id: "c1" } });
+    const background = await loadBackground(fake, fakeFetch({}).fetch);
+    await settle();
+    expect(await background.send("clearLog", {})).toEqual({ ok: true, result: null });
+    expect(fake.storage[KEY_LAST_COMMAND]).toBeUndefined();
+    expect(fake.storage[KEY_PASSED]).toEqual(passed);
+    expect(await background.send("clearLog", { passed: "yes" as unknown as boolean })).toMatchObject({ ok: false });
+    expect(fake.storage[KEY_PASSED]).toEqual(passed);
+    expect(await background.send("clearLog", { passed: true })).toEqual({ ok: true, result: null });
+    expect(fake.storage[KEY_PASSED]).toEqual({ addresses: [], domains: [] });
   });
 });
 

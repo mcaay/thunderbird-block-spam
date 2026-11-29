@@ -14,6 +14,7 @@ import {
   KEY_ACCESS_POINTS,
   KEY_AUTHSERV,
   KEY_ENTRIES,
+  KEY_LAST_COMMAND,
   KEY_LOG_META,
   KEY_META,
   KEY_PASSED,
@@ -1011,21 +1012,32 @@ export class AppState {
   }
 
   /**
-   * Empties the log: every chunk in storage goes, also one an earlier Clear or trim could not remove. Clears run one
-   * after the other, and appends wait for them. Until the chunks are removed nothing changes, so that a Clear that
-   * fails leaves the log as it was, in memory and in storage, and can be pressed again.
+   * Empties the log: every chunk in storage goes, also one an earlier Clear or trim could not remove, and with them the
+   * last command, which names what it blocked or trusted and the messages it moved. Clears run one after the other,
+   * and appends wait for them. Until the chunks are removed nothing changes, so that a Clear that fails leaves the log
+   * as it was, in memory and in storage, and can be pressed again. `passed`: the senders whose mail passed are
+   * forgotten too, in the write of the emptied log, so that a later AI verdict can list them.
    */
-  async clearLog(): Promise<void> {
+  async clearLog(options: { passed?: boolean } = {}): Promise<void> {
     const before = this.clearing;
+    const forgetPassed = options.passed === true;
     const run = (async (): Promise<void> => {
       await before?.catch(() => undefined);
-      await this.dropLogKeys([...new Set([...this.logKeys, ...this.logRangeKeys()])]);
+      const chunks = [...new Set([...this.logKeys, ...this.logRangeKeys()])];
+      await this.drop([...chunks, KEY_LAST_COMMAND]);
+      for (const key of chunks) {
+        this.logKeys.delete(key);
+      }
       // Chunk numbers keep growing, so a page that still shows old chunks never mixes them with new ones.
       this.logMeta = { first: this.logMeta.last + 1, last: this.logMeta.last + 1 };
       this.lastLogChunk = [];
-      // The senders whose mail passed stay known: an AI verdict on their later mail still lists nobody.
       this.unresolved.clear();
-      await this.put({ [KEY_LOG_META]: this.logMeta });
+      // Unless the user forgets them, the senders whose mail passed stay known: an AI verdict on their later mail still
+      // lists nobody. Forgotten only once that is stored, so that a write that fails keeps them, in memory too.
+      await this.put(forgetPassed ? { [KEY_LOG_META]: this.logMeta, [KEY_PASSED]: { addresses: [], domains: [] } } : { [KEY_LOG_META]: this.logMeta });
+      if (forgetPassed) {
+        this.passed.clear();
+      }
     })();
     this.clearing = run;
     try {
