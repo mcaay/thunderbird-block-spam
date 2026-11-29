@@ -1260,10 +1260,10 @@
     "message": "Dostarczenie niepotwierdzone: $1"
   },
   "reason_unconfirmed": {
-    "message": "Dostarczenie niepotwierdzone: Block Spam zatrzymał się, zanim usługa odpowiedziała, więc zapisano tylko usługę i czas"
+    "message": "Block Spam zatrzymał się, zanim przyszła odpowiedź, więc zapisano tylko czas i usługę"
   },
   "reason_sent_unreadable": {
-    "message": "Thunderbird nie mógł odczytać adresatów tej wysłanej wiadomości, więc nie trafili na białą listę"
+    "message": "Thunderbird nie mógł odczytać nagłówków ani adresatów tej wysłanej wiadomości, więc jej adresaci nie trafili na białą listę"
   },
   "scanSkipped": {
     "message": "Wiadomości napisane przez kogoś innego: $1. Ich adresaci nie trafili na białą listę."
@@ -2004,7 +2004,7 @@
     "message": "Model decyzyjny firmy Cloudflare, rozliczany przez konto Cloudflare. Wymaga identyfikatora konta i tokenu API."
   },
   "presetHint_local_systemone": {
-    "message": "Model decyzyjny udostępniany na tym komputerze przez basal, na przykład Bielik-One. Poczta nie opuszcza komputera."
+    "message": "Model decyzyjny udostępniany na tym komputerze przez basal, na przykład Bielik-One. Poczta nie opuszcza komputera, dopóki model działa tutaj."
   },
   "presetHint_openai_decisions": {
     "message": "Usługa Decisions firmy OpenAI z modelem gpt-6-luna. Używa klucza API OpenAI."
@@ -2019,10 +2019,10 @@
     "message": "Dowolny model czatu dostępny przez konto OpenRouter. To, który dostawca dostaje pocztę i czy ją przechowuje, zależy od Twoich ustawień prywatności w OpenRouter: dopuść tylko dostawców, którzy nie zapisują promptów i nie trenują na nich modeli."
   },
   "presetHint_ollama": {
-    "message": "Model uruchamiany na tym komputerze przez Ollama. Poczta nie opuszcza komputera."
+    "message": "Model uruchamiany na tym komputerze przez Ollama. Poczta nie opuszcza komputera, dopóki model działa tutaj, a nie w chmurze Ollama."
   },
   "presetHint_lmstudio": {
-    "message": "Model uruchamiany na tym komputerze przez LM Studio. Poczta nie opuszcza komputera."
+    "message": "Model uruchamiany na tym komputerze przez LM Studio. Poczta nie opuszcza komputera, dopóki model działa tutaj."
   },
   "presetHint_custom": {
     "message": "Dostawca spoza tej listy, na przykład Mistral, Groq lub DeepSeek, albo własny serwer. Działa z każdą usługą, która przyjmuje zapytania w formacie API OpenAI, a tak robi większość. Podajesz adres, model i klucz."
@@ -2133,7 +2133,7 @@
     "message": "Adres usługi jest nieprawidłowy."
   },
   "diag_addresses_unreadable": {
-    "message": "Thunderbird nie odczytał adresów jednej z wiadomości, więc skanowanie trzeba uruchomić ponownie."
+    "message": "Thunderbird nie odczytał nagłówków ani adresów jednej z wiadomości, więc skanowanie trzeba uruchomić ponownie."
   },
   "diag_consent_withdrawn": {
     "message": "Thunderbird nie pozwala już Block Spam wysyłać poczty do usług AI. Edytuj usługę i naciśnij „Zapisz”, aby znów zezwolić na udostępnianie komunikacji osobistej i danych umożliwiających identyfikację."

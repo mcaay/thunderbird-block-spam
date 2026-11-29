@@ -22,7 +22,7 @@ const FIXED = {
   notSignedIn: ["not signed in", "not-signed-in"],
   endpointInvalid: ["the endpoint address is not valid", "endpoint-invalid"],
   consentWithdrawn: ["the permission to send mail to AI services was withdrawn in Thunderbird", "consent-withdrawn"],
-  addressesUnreadable: ["Thunderbird could not read the addresses of a message", "addresses-unreadable"],
+  addressesUnreadable: ["Thunderbird could not read the headers or the addresses of a message", "addresses-unreadable"],
 } as const;
 
 type FixedName = keyof typeof FIXED;
