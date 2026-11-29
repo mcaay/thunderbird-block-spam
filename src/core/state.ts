@@ -4,7 +4,7 @@
 import { buildPublicDomains } from "./address";
 import { AuthServMemory } from "./authResults";
 import { isDeferred, trustOnPass } from "./decision";
-import { screeningSinceAfter, withCoverage } from "./folders";
+import { accountProtected, screeningSinceAfter, withCoverage } from "./folders";
 import { DEFAULT_FORWARD_LABELS, EARLIER_FORWARD_LABELS } from "./forward";
 import type { ScannedAccount } from "./folders";
 import { addEntry, entriesFromArray, keyOf, removeEntry } from "./lists";
@@ -32,6 +32,7 @@ import { UNRESOLVED_FORWARD_DAYS, UnresolvedForwardIndex } from "./problems";
 import type { UnresolvedForwards } from "./problems";
 import type { KeyValueStore } from "./ports";
 import { ProcessedSet } from "./processed";
+import { REASONS } from "./reasons";
 import { PassedIndex, PendingDispatches, ScoringCeiling } from "./recent";
 import type { PendingDispatch } from "./recent";
 import {
@@ -925,7 +926,12 @@ export class AppState {
       await this.clearing.catch(() => undefined);
     }
     // A sender whose mail passed, which the user trusts such senders for, goes on the white list with its decision,
-    // in the same write. Read first: an entry whose sender was listed meanwhile is logged as one that passed.
+    // in the same write. Read first: an entry whose sender was listed meanwhile is logged as one that passed, and so is
+    // one written after the user switched trusting off, observation mode on or protection off, also when this is a
+    // write tried again after it failed.
+    if (entry.reason === REASONS.aiBelowTrusted && !this.trustsPassedNow(entry.accountId)) {
+      entry.reason = REASONS.aiBelow;
+    }
     const trust = trustOnPass(entry, this);
     const held = trust === null ? null : this.entriesAt([keyOf(trust)]);
     const passed = this.passed.added(entry);
@@ -981,6 +987,15 @@ export class AppState {
     // The entry is stored: chunks beyond the limit that cannot be removed now stay known, and the next Clear or start
     // removes them.
     await this.dropLogKeys(write.removeChunks.map(logChunkKey)).catch(() => undefined);
+  }
+
+  /**
+   * Whether the switches as they are now let a decision that passed put its sender on the white list: trusting such
+   * senders is on, observation mode is off, and protection is on, also for the account.
+   */
+  private trustsPassedNow(accountId: string): boolean {
+    const { settings } = this;
+    return settings.trustPassedSenders && !settings.observation && settings.protection && accountProtected(settings, accountId);
   }
 
   /** Forgets the requests of a copy in memory; `undo` notes them again when the write that settles them fails. Null when there are none. */

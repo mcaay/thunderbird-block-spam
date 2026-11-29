@@ -870,6 +870,54 @@ describe("settings and state", () => {
     expect(Object.keys(stuck.data).filter((key) => key.startsWith("log:"))).toEqual([]);
   });
 
+  it("trusts a sender whose mail passed only while the switches allow it at the write, also when a failed write is tried again", async () => {
+    const passed = (): LogEntry => ({ ...logEntry(1), sender: "anna@newclient.example", outcome: "passed", score: 0.1, accessPoint: "Primary", reason: "ai-below-trusted", copy: "account1 =1" });
+    const trusted = (state: AppState): string[] => [...state.entries.values()].filter((entry) => entry.source === "ai").map((entry) => `${entry.list} ${entry.value}`);
+    /** A state that trusts passed senders, whose first write of a decision fails. */
+    const failing = async (): Promise<{ state: AppState; store: MemoryStore; entry: LogEntry }> => {
+      const { state, store } = await makeState({ settings: { ...defaultSettings(NOW), protection: true, protectionOnAt: NOW, trustPassedSenders: true } });
+      const set = store.set.bind(store);
+      let fails = true;
+      store.set = async (items) => {
+        if (fails) {
+          fails = false;
+          throw new Error("disk full");
+        }
+        await set(items);
+      };
+      const entry = passed();
+      await expect(state.log(entry, { kind: "in", ids: ["account1 =1"], now: NOW })).rejects.toThrow("disk full");
+      expect(trusted(state)).toEqual([]);
+      return { state, store, entry };
+    };
+    // Unchanged switches: the write tried again trusts the sender, with its decision.
+    const kept = await failing();
+    await kept.state.writeUnwritten();
+    expect(trusted(kept.state)).toEqual(["white anna@newclient.example"]);
+    expect(kept.store.data[logChunkKey(0)]).toMatchObject([{ reason: "ai-below-trusted" }]);
+    // Trusting switched off, observation mode on, protection off, or the account switched off before the write is
+    // tried again: only the verdict that passed is written.
+    const changes: ((settings: AppState["settings"]) => void)[] = [
+      (settings) => (settings.trustPassedSenders = false),
+      (settings) => (settings.observation = true),
+      (settings) => (settings.protection = false),
+      (settings) => (settings.accountSwitches = withAccountSwitch(settings.accountSwitches, "account1", false, NOW)),
+    ];
+    for (const change of changes) {
+      const { state, store } = await failing();
+      change(state.settings);
+      await state.writeUnwritten();
+      expect(trusted(state)).toEqual([]);
+      expect(store.data[logChunkKey(0)]).toMatchObject([{ outcome: "passed", reason: "ai-below" }]);
+      expect(state.isProcessed("in", "account1 =1")).toBe(true);
+    }
+    // The first write asks the switches too.
+    const { state, store } = await makeState({ settings: { ...defaultSettings(NOW), protection: true, protectionOnAt: NOW, trustPassedSenders: false } });
+    await state.log(passed(), { kind: "in", ids: ["account1 =1"], now: NOW });
+    expect(trusted(state)).toEqual([]);
+    expect(store.data[logChunkKey(0)]).toMatchObject([{ reason: "ai-below" }]);
+  });
+
   it("lets an append made while Clear runs wait for it, so that it is never written into a chunk being removed", async () => {
     const { state, store } = await makeState({ settings: defaultSettings(NOW) });
     await state.log(logEntry(1));
