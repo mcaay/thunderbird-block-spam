@@ -1154,21 +1154,24 @@ describe("encrypted mail", () => {
     // Plain and HTML text inside the attachment, which would take the place of the plain body if it counted.
     const inside = (): MimePart[] => [part("text/plain", { body: "Confidential notes" }), part("text/html", { body: "<p>Confidential <b>notes</b></p>" })];
     const attachments = [
-      // A multipart attachment told by its disposition alone, by the name Thunderbird gives it, by the name in its type.
+      // A multipart attachment told by its disposition alone, by a file name in its disposition, by the name in its type.
       part("multipart/alternative; boundary=c", { dispositions: ["attachment"], parts: inside() }),
-      part("multipart/alternative; boundary=c", { filename: "notes.html", parts: inside() }),
+      part("multipart/alternative; boundary=c", { dispositions: ['inline; filename="notes.html"'], parts: inside() }),
       part('multipart/related; boundary=c; name="notes"', { parts: inside() }),
       part("multipart/mixed; boundary=c", { parts: [part("multipart/alternative; boundary=d", { dispositions: ['attachment; filename="notes.zip"'], parts: inside() })] }),
       // An attached message as Thunderbird reports it: the type of its own header first, message/rfc822 next to it.
-      part("multipart/alternative; boundary=c", { otherTypes: ["message/rfc822"], parts: inside() }),
+      part("multipart/alternative; boundary=c", { otherTypes: ["message/rfc822"], filename: "notes.eml", parts: inside() }),
       part("message/rfc822", { parts: [part("multipart/alternative; boundary=c", { parts: inside() })] }),
     ];
     for (const [index, attachment] of attachments.entries()) {
       const structure = part("multipart/mixed; boundary=a", { parts: [part("text/plain", { body: "Visible body" }), part("application/pgp-encrypted"), attachment] });
       h.mail.put(INBOX1, { author: `a${index}@unknown.example`, date: arrived(h), structure });
     }
+    // A part with parts inside is a file by its own headers only: a name that Thunderbird gives the body says nothing.
+    const body = part("multipart/alternative; boundary=c", { filename: "Part 1", parts: [part("text/plain", { body: "Hello" }), part("text/html", { body: "<p>Hello</p>" })] });
+    h.mail.put(INBOX1, { author: "named@unknown.example", date: arrived(h), structure: part("multipart/mixed; boundary=a", { parts: [body, part("application/pgp-encrypted")] }) });
     await h.engine.tick();
-    expect(h.ai.calls.map((call) => call.payload.split("\n\n").slice(1).join("\n\n"))).toEqual(attachments.map(() => "Visible body"));
+    expect(h.ai.calls.map((call) => call.payload.split("\n\n").slice(1).join("\n\n"))).toEqual([...attachments.map(() => "Visible body"), "Hello"]);
     expect(h.mail.bodyReads).toBe(0);
   });
 
@@ -1384,7 +1387,7 @@ describe("text inside an attachment", () => {
     const h = await ready();
     h.ai.replies["*"] = 0.97;
     h.mail.failConversion = true;
-    const attachment = part("multipart/related; boundary=c", { filename: "page.html", parts: inside() });
+    const attachment = part("multipart/related; boundary=c", { dispositions: ['attachment; filename="page.html"'], parts: inside() });
     const msg = h.mail.put(INBOX1, { author: "seo@spam.example", date: arrived(h), headers: verifiedBy("spam.example"), structure: part("multipart/mixed; boundary=a", { parts: [part("text/html", { body: "<p>We sell SEO.</p>" }), attachment] }) });
     for (let tick = 0; tick < 2; tick += 1) {
       await h.engine.tick();

@@ -425,13 +425,21 @@ function holdsSealed(part: MimePart, depth: number): boolean {
 }
 
 /**
- * True when a part is a file: a file name in one of its Content-Type or Content-Disposition values or given by
- * Thunderbird, or an attachment disposition.
+ * True when the headers of a part make it a file: a file name in one of its Content-Type or Content-Disposition
+ * values, or an attachment disposition. This is what tells a multipart attachment, whatever name Thunderbird gives it.
  */
-function filePart(part: MimePart): boolean {
+function filedByHeaders(part: MimePart): boolean {
   const types = [part.contentType, ...(part.otherTypes ?? [])];
-  return partNames(part).length > 0 || types.some((type) => fileNames(type).length > 0) || (part.dispositions ?? []).some((value) => mediaType(value) === "attachment");
+  return types.some((type) => fileNames(type).length > 0) || (part.dispositions ?? []).some((value) => mediaType(value) === "attachment" || fileNames(value).length > 0);
 }
+
+/** True when a part is a file: by its headers (see filedByHeaders), or by the name Thunderbird gives it. */
+function filePart(part: MimePart): boolean {
+  return part.filename !== undefined || filedByHeaders(part);
+}
+
+/** True when a part below the top is a file: a part with parts inside by its headers alone, any other part by its name too. */
+const fileBelowTop = (part: MimePart): boolean => (part.parts.length > 0 ? filedByHeaders(part) : filePart(part));
 
 /**
  * True when one of the types of a part is a message type: below the top, an attached message. Thunderbird can give
@@ -449,7 +457,7 @@ function messagePart(part: MimePart): boolean {
  * attachment never counts as text of the message.
  */
 function shownParts(part: MimePart, depth: number, found: MimePart[]): void {
-  if (sealedPart(part, depth) || (depth > 0 && (filePart(part) || messagePart(part)))) {
+  if (sealedPart(part, depth) || (depth > 0 && (fileBelowTop(part) || messagePart(part)))) {
     return;
   }
   if (part.parts.length > 0) {
@@ -465,8 +473,8 @@ function shownParts(part: MimePart, depth: number, found: MimePart[]): void {
 }
 
 /**
- * True when a multipart file below the top (a multipart attachment, see filePart) holds a plain or HTML part, which
- * Thunderbird's list of the inline text parts of a message may give with the text of the message. An attached
+ * True when a multipart file below the top (a multipart attachment, see filedByHeaders) holds a plain or HTML part,
+ * which Thunderbird's list of the inline text parts of a message may give with the text of the message. An attached
  * message is not looked into: that list leaves it out.
  */
 function holdsFiledText(part: MimePart, depth: number, inFile = false): boolean {
@@ -477,7 +485,7 @@ function holdsFiledText(part: MimePart, depth: number, inFile = false): boolean 
     const media = mediaType(part.contentType);
     return inFile && (media === "text/plain" || media === "text/html");
   }
-  const file = inFile || (depth > 0 && filePart(part));
+  const file = inFile || (depth > 0 && filedByHeaders(part));
   return part.parts.some((inner) => holdsFiledText(inner, depth + 1, file));
 }
 
