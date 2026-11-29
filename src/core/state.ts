@@ -59,6 +59,15 @@ interface Meta {
   mailConsentSeen: boolean;
   /** See AppState.forwardingChangedAt. */
   forwardingChangedAt: number | null;
+  /** See AppState.joinedAi. Missing in meta stored before it. */
+  joinedAi: string[];
+  /** See AppState.joinedNotice. Missing in meta stored before it. */
+  joinedNotice: string[];
+}
+
+/** A list of account ids of the meta, read leniently: what is not one is left out, and a missing list is empty. */
+function accountIdList(value: unknown): string[] {
+  return Array.isArray(value) ? [...new Set(value.filter((item): item is string => typeof item === "string"))] : [];
 }
 
 /** The settings of forwarded mail: the forwarding mailboxes, the labels of their header lines, and the choice for mail without its original sender. */
@@ -138,6 +147,13 @@ export class AppState {
    * decided after it: a change is the user's answer to it. Null before any change.
    */
   forwardingChangedAt: number | null;
+  /**
+   * The accounts that were announced when they joined the mail AI services get: an account that waited for the scan of
+   * its own sent mail and became protected while a service was switched on. Each is announced once.
+   */
+  joinedAi: string[];
+  /** The accounts of joinedAi whose notice the Overview still shows: until the user dismisses it. */
+  joinedNotice: string[];
   /** Set when a white list entry was added. Cleared by the screening sweep. */
   whiteAdded = false;
 
@@ -197,6 +213,8 @@ export class AppState {
     this.scanFrom = parts.meta.scanFrom;
     this.mailConsentSeen = parts.meta.mailConsentSeen;
     this.forwardingChangedAt = parts.meta.forwardingChangedAt;
+    this.joinedAi = parts.meta.joinedAi;
+    this.joinedNotice = parts.meta.joinedNotice;
     this.processed = { in: parts.processedIn, sent: parts.processedSent };
     this.logMeta = parts.logMeta;
     this.lastLogChunk = parts.lastLogChunk;
@@ -257,6 +275,8 @@ export class AppState {
         scanFrom: null,
         mailConsentSeen: false,
         forwardingChangedAt: null,
+        joinedAi: [],
+        joinedNotice: [],
       };
       fresh[KEY_META] = meta;
     } else {
@@ -272,7 +292,16 @@ export class AppState {
       const scanned = record.scanned === undefined ? (sentScanAt === null ? [] : null) : validateScanned(record.scanned);
       const scanFrom = asTimeOrNull(record.scanFrom ?? null, "meta.scanFrom");
       const forwardingChangedAt = asTimeOrNull(record.forwardingChangedAt ?? null, "meta.forwardingChangedAt");
-      meta = { lastTick, hostId: asString(record.hostId, "meta.hostId"), scanned, scanFrom, mailConsentSeen, forwardingChangedAt };
+      meta = {
+        lastTick,
+        hostId: asString(record.hostId, "meta.hostId"),
+        scanned,
+        scanFrom,
+        mailConsentSeen,
+        forwardingChangedAt,
+        joinedAi: accountIdList(record.joinedAi),
+        joinedNotice: accountIdList(record.joinedNotice),
+      };
       if (record.scanned === undefined) {
         fresh[KEY_META] = meta;
       }
@@ -594,7 +623,16 @@ export class AppState {
       [KEY_SETTINGS]: next.settings,
       [KEY_ENTRIES]: [...next.entries.values()],
       [KEY_ACCESS_POINTS]: next.accessPoints,
-      [KEY_META]: { lastTick: this.lastTick, hostId: this.hostId, scanned, scanFrom, mailConsentSeen: this.mailConsentSeen, forwardingChangedAt } satisfies Meta,
+      [KEY_META]: {
+        lastTick: this.lastTick,
+        hostId: this.hostId,
+        scanned,
+        scanFrom,
+        mailConsentSeen: this.mailConsentSeen,
+        forwardingChangedAt,
+        joinedAi: this.joinedAi,
+        joinedNotice: this.joinedNotice,
+      } satisfies Meta,
     });
     this.forwardingChangedAt = forwardingChangedAt;
     const changedMeanwhile = JSON.stringify(this.settings) !== JSON.stringify(base);
@@ -675,8 +713,32 @@ export class AppState {
         scanFrom: this.scanFrom,
         mailConsentSeen: this.mailConsentSeen,
         forwardingChangedAt: this.forwardingChangedAt,
+        joinedAi: this.joinedAi,
+        joinedNotice: this.joinedNotice,
       } satisfies Meta,
     });
+  }
+
+  /**
+   * Remembers that these accounts joined the mail AI services get, and shows their notice on the Overview. Returns
+   * those that were not announced before, in their order: each account is announced once.
+   */
+  async announceJoined(accountIds: readonly string[]): Promise<string[]> {
+    const fresh = [...new Set(accountIds)].filter((accountId) => !this.joinedAi.includes(accountId));
+    if (fresh.length > 0) {
+      this.joinedAi = [...this.joinedAi, ...fresh];
+      this.joinedNotice = [...this.joinedNotice, ...fresh];
+      await this.saveMeta();
+    }
+    return fresh;
+  }
+
+  /** The notice of accounts that joined is dismissed. They are still never announced again. */
+  async clearJoinedNotice(): Promise<void> {
+    if (this.joinedNotice.length > 0) {
+      this.joinedNotice = [];
+      await this.saveMeta();
+    }
   }
 
   isProcessed(kind: ProcessedKind, id: string): boolean {

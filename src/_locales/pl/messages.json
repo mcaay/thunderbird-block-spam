@@ -839,6 +839,18 @@
   "importSkippedMore_many": {
     "message": "Pominięto jeszcze $1 elementów."
   },
+  "consentAccounts": {
+    "message": "Do usługi może trafiać poczta tych kont: $1. Aby poczta jednego z nich nie trafiała do usług AI, odznacz „$2” pod jego nazwą w panelu $3."
+  },
+  "joinedAi_one": {
+    "message": "Block Spam chroni teraz konto $2: jego poczta od nieznanych nadawców trafia do usług AI. Aby tam nie trafiała, odznacz „$3” pod nazwą konta w panelu $4."
+  },
+  "joinedAi_few": {
+    "message": "Block Spam chroni teraz konta $2: ich poczta od nieznanych nadawców trafia do usług AI. Aby poczta jednego z nich tam nie trafiała, odznacz „$3” pod jego nazwą w panelu $4."
+  },
+  "joinedAi_many": {
+    "message": "Block Spam chroni teraz konta $2: ich poczta od nieznanych nadawców trafia do usług AI. Aby poczta jednego z nich tam nie trafiała, odznacz „$3” pod jego nazwą w panelu $4."
+  },
   "neverSendRepliesLabel": {
     "message": "Nigdy nie wysyłaj do usług AI odpowiedzi na moje wiadomości"
   },

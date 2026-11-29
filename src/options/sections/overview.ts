@@ -137,6 +137,8 @@ export function overviewSection(shell: Shell): Section {
   const junkCheckedText = (): string => (junkCheckedAt === null ? "" : t("checkAgainStill", formatLogTime(junkCheckedAt, Date.now())));
   /** What became of protection that waited for the scan: switched on, or why not. It stays until it is dismissed or protection is switched. */
   const wishOutcome = h("div", { class: "notice", tabIndex: -1, attrs: { role: "group" } });
+  /** Accounts whose mail from unknown senders goes to the AI services now that they are protected. It stays until it is dismissed. */
+  const joinedNotice = h("div", { class: "notice", tabIndex: -1, attrs: { role: "group" } });
   // The answer to "is it working": directly under the heading with the state, before the switch and its options.
   const statusLine = h("p", { class: "status-line" });
   const warnings = h("div", { class: "warnings" });
@@ -162,6 +164,7 @@ export function overviewSection(shell: Shell): Section {
     // What needs attention follows the state directly, before the switch and its options: the outcome of something that waited, then the warnings.
     wishOutcome,
     servicesOutcome,
+    joinedNotice,
     repaired.element,
     warnings,
     protection.row,
@@ -482,6 +485,42 @@ export function overviewSection(shell: Shell): Section {
     );
   }
 
+  /**
+   * Accounts that waited for the scan of their own sent mail and are protected now, while an AI service is on: their
+   * mail from unknown senders goes to it from now on. Said once, with the way to the switch that keeps an account away.
+   */
+  function renderJoined(current: Model): void {
+    const ids = (current.status.joinedAi ?? []).filter((id) => current.accounts.some((account) => account.id === id));
+    const names = ids.map((id) => accountName(current, id));
+    const signature = ids.length === 0 ? "" : JSON.stringify(names);
+    if (joinedNotice.dataset.signature === signature) {
+      return;
+    }
+    joinedNotice.dataset.signature = signature;
+    const [first] = ids;
+    if (first === undefined) {
+      joinedNotice.removeAttribute("aria-label");
+      replace(joinedNotice);
+      return;
+    }
+    const text = tn("joinedAi", names.length, names.join(", "), t("accountAskAi"), t("catIncoming"));
+    const box = bar("information", [text], [
+      // The switch of the first account named, on the pane it is set on.
+      button(t("showSetting"), () => shell.go("incoming", { kind: "account-ai", accountId: first })),
+      closeButton(() =>
+        void guard(async () => {
+          // The bar goes away: the keyboard goes back to the switch of the group.
+          protection.input.focus();
+          await send("clearJoinedAi", {});
+          await shell.refresh();
+        }),
+      ),
+    ]);
+    box.setAttribute("role", "status");
+    joinedNotice.setAttribute("aria-label", text);
+    replace(joinedNotice, box);
+  }
+
   /** The choice to move mail without an AI verdict that waited for the scan: what became of it, with the way to the menu. */
   function renderChoiceOutcome(current: Model): void {
     const outcome = current.status.wish.noVerdictOutcome;
@@ -732,6 +771,7 @@ export function overviewSection(shell: Shell): Section {
     renderWish(current);
     renderServicesOutcome(current);
     renderChoiceOutcome(current);
+    renderJoined(current);
     reconcile(warnings, warningBars(current));
     renderStatusLine(current);
     renderSetup(current);

@@ -562,9 +562,10 @@ async function openSettingsAt(target: SettingsTarget): Promise<void> {
   }
 }
 
-// A click on the notification about a service leads to the warning with its fix, and one about protection to its switch.
+// A click on the notification about a service leads to the warning with its fix, one about protection to its switch,
+// and one about accounts that joined the AI services to the notice with the way to their setting.
 browser.notifications.onClicked.addListener((id) => {
-  if (id.startsWith(ATTENTION_NOTIFICATION) || id === WISH_NOTIFICATION) {
+  if (id.startsWith(ATTENTION_NOTIFICATION) || id === WISH_NOTIFICATION || id === JOINED_NOTIFICATION) {
     void openSettingsAt({ pane: "overview", logKey: null }).catch((error: unknown) => console.warn("Block Spam: the settings could not be opened", error));
   }
 });
@@ -573,6 +574,34 @@ browser.notifications.onClicked.addListener((id) => {
 // The scan of the sent mail, and what waits for it: protection, services and the choice for mail without a verdict.
 
 const WISH_NOTIFICATION = "protection-after-scan";
+const JOINED_NOTIFICATION = "joined-ai";
+
+/**
+ * Accounts that waited for the scan of their own sent mail and are protected now, after that scan or by "Protect
+ * without the scan". While protection is on, an AI service is switched on and the account asks AI services, its mail
+ * from unknown senders goes to them from now on: that is said once per account, with a desktop notification (unless
+ * the settings page is in front) and a notice on the Overview until it is dismissed. The caller names only accounts
+ * whose mail did not go to the services before: not one protected again after an update, nor one whose new Sent
+ * folder was read.
+ */
+async function announceJoined(state: AppState, accountIds: readonly string[]): Promise<void> {
+  if (accountIds.length === 0 || !state.settings.protection || !state.accessPoints.some((point) => point.enabled)) {
+    return;
+  }
+  const asking = accountIds.filter((accountId) => accountProtected(state.settings, accountId) && accountAsksAi(state.settings, accountId));
+  const fresh = asking.length === 0 ? [] : await state.announceJoined(asking);
+  if (fresh.length === 0 || (await settingsInFront())) {
+    return;
+  }
+  const accounts = await mail.accounts();
+  const names = fresh.map((accountId) => accounts.find((account) => account.id === accountId)?.name ?? accountId);
+  await notify(JOINED_NOTIFICATION, tn("joinedAi", names.length, names.join(", "), t("accountAskAi"), t("catIncoming")));
+}
+
+/** True for an account whose mail no complete scan has read: it was never protected with its contacts known. */
+function neverScanned(state: AppState, accountId: string): boolean {
+  return !(state.scanned ?? []).some((item) => item.accountId === accountId);
+}
 
 async function switchProtection(state: AppState, on: boolean): Promise<void> {
   state.settings.protection = on;
@@ -718,14 +747,20 @@ async function coverageChecked(): Promise<boolean> {
  * is read (`whole`).
  */
 async function afterCompleteScan(state: AppState, read: ReturnType<typeof coverageOf>, from: number | null, whole: readonly string[]): Promise<void> {
+  // An account that no scan had read before joins the mail AI services get, and is announced (see announceJoined).
+  const first = new Set(read.filter((item) => neverScanned(state, item.accountId)).map((item) => item.accountId));
   if (read.length > 0) {
     await state.recordScan(read, from);
   }
   const now = Date.now();
   let switches = state.settings.accountSwitches;
+  const joined: string[] = [];
   for (const item of read.filter((candidate) => whole.includes(candidate.accountId))) {
     const current = switches.find((candidate) => candidate.accountId === item.accountId);
     if (current?.scan === "waiting" && !current.on) {
+      if (current.since === undefined && first.has(item.accountId)) {
+        joined.push(item.accountId);
+      }
       // After an update it is protected again from the moment it was before: mail that arrived meanwhile is handled now.
       switches = withAccountSwitch(switches, item.accountId, true, current.since ?? now);
     } else if (current?.scan === "skipped") {
@@ -739,6 +774,7 @@ async function afterCompleteScan(state: AppState, read: ReturnType<typeof covera
     // Mail that arrived while an account waited is handled now, not only at the next check, also the newest messages
     // of its folders that a start of Thunderbird during the scan would have looked at.
     requestTick(true);
+    await announceJoined(state, joined).catch((error: unknown) => console.warn("Block Spam: the accounts that joined could not be announced", error));
   }
   await coverAccounts();
 }
@@ -1925,6 +1961,7 @@ const handlers: Handlers = {
       scoringPausedUntil: app === null ? null : app.state.ceiling.pausedUntil(Date.now()),
       unresolvedForwards: app === null ? [] : app.state.unresolvedForwards(Date.now()),
       consentCarried: app === null ? false : await consentCarried(app.state),
+      joinedAi: app?.state.joinedNotice ?? [],
       wish: {
         waiting: wish.waiting !== null,
         outcome: wish.outcome,
@@ -1953,9 +1990,14 @@ const handlers: Handlers = {
     const skipped = wanted && accountWaitsForScan(state.settings, id);
     // The moment is taken here: mail that arrived in an account before it was switched on again is never touched.
     // One that waits for the scan after an update is protected again from the moment it was before.
-    const since = skipped ? state.settings.accountSwitches.find((item) => item.accountId === id)?.since : undefined;
+    const waited = skipped ? state.settings.accountSwitches.find((item) => item.accountId === id) : undefined;
+    const since = waited?.since;
     state.settings.accountSwitches = withAccountSwitch(state.settings.accountSwitches, id, wanted, since ?? Date.now(), skipped ? "skipped" : undefined);
     await state.saveSettings();
+    if (waited !== undefined && since === undefined && neverScanned(state, id)) {
+      // Protected without its scan: its mail from unknown senders goes to the AI services from now on.
+      await announceJoined(state, [id]).catch((error: unknown) => console.warn("Block Spam: the account that joined could not be announced", error));
+    }
     await coverAccounts().catch((error: unknown) => console.warn("Block Spam: the scanned accounts could not be checked", error));
     return null;
   },
@@ -1979,6 +2021,11 @@ const handlers: Handlers = {
 
   async clearProtectionWish() {
     await saveWish({ ...wish, waiting: null, outcome: null });
+    return null;
+  },
+
+  async clearJoinedAi() {
+    await need().state.clearJoinedNotice();
     return null;
   },
 

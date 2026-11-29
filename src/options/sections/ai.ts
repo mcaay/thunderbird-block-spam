@@ -52,6 +52,7 @@ import { formatLogTime, formatScore } from "../format";
 import { icon } from "../icons";
 import { LOOPBACK_ORIGIN, mailConsentMissing, refreshMailConsent, requestAccess } from "../permissions";
 import type { Model } from "../model";
+import { consentAccounts } from "../consent";
 import { effectsOf, scanNeeded } from "../problems";
 
 /** The three types whose model reads the text of the mail and answers in words: OpenAI-compatible chat, Claude and the ChatGPT plan. */
@@ -536,7 +537,7 @@ export function aiSection(shell: Shell): Section {
     void dialog({
       title: t("chatgptConsentTitle"),
       // Removing the add-on alone leaves the session at OpenAI open: said where the sign-in is agreed to, and in the editor.
-      body: [t("chatgptConsentText"), t("consentWhat"), t("consentNever"), t("plainModelHint"), `${t("chatgptConsentManage")} ${t("chatgptRemoveFirst")}`],
+      body: [t("chatgptConsentText"), t("consentWhat"), t("consentNever"), ...consentAccounts(model), t("plainModelHint"), `${t("chatgptConsentManage")} ${t("chatgptRemoveFirst")}`],
       confirmLabel: t("chatgptContinue"),
       onConfirm: async () => {
         // webRequest on the loopback address lets the add-on read the sign-in redirect.
@@ -991,6 +992,8 @@ export function aiSection(shell: Shell): Section {
           h("p", {}, ...withDestination(t("consentText", destinationLabel(definition)), destinationLabel(definition))),
           t("consentWhat"),
           t("consentNever"),
+          // With more than one protected account: whose mail can go to the service, and how to keep one away.
+          ...consentAccounts(model),
           // A chat model reads the text of the mail: one sentence on what to connect. Decision models answer only a probability.
           ...(isChatModel(definition.type) ? [t("plainModelHint")] : []),
         ],

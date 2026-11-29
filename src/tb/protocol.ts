@@ -143,6 +143,8 @@ export interface Requests {
   undoImport: { request: { id: string }; result: { removed: number; restored: number; changedSince: number } };
   /** Forgets what is kept for taking the last merge back. */
   forgetImport: { request: Record<string, never>; result: null };
+  /** Dismisses the notice of the accounts that joined the mail AI services get. They are not announced again. */
+  clearJoinedAi: { request: Record<string, never>; result: null };
   /**
    * `unconfirmed`: the ChatGPT services whose end of session OpenAI did not confirm. `kept`: the optional permissions
    * Thunderbird still grants after they were given back, or null when that could not be read. Everything here is
@@ -291,6 +293,11 @@ export interface Status {
   unresolvedForwards: UnresolvedForwards[];
   /** Mail goes to AI services on consent given before Thunderbird asked for it, and Thunderbird can record it now (the problem `consent-carried`). */
   consentCarried: boolean;
+  /**
+   * The accounts, by id, that joined the mail AI services get (they waited for the scan of their own sent mail and are
+   * protected now), until the user dismisses their notice. Missing from a background that does not keep them.
+   */
+  joinedAi?: string[];
   /** "Switch protection on" that waits for the scan: whether one is waiting, and what the last one came to until the user has seen it. */
   wish: {
     waiting: boolean;

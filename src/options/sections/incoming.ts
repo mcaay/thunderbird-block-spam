@@ -459,6 +459,11 @@ export function incomingSection(shell: Shell): Section {
         // A sentence elsewhere named this setting: the menu takes the focus.
         noVerdict.scrollIntoView({ block: "center" });
         noVerdict.focus();
+      } else if (intent.kind === "account-ai") {
+        // The notice of an account that joined the AI services: the switch that keeps its mail away from them.
+        const check = document.getElementById(`monitored-second-${intent.accountId}`);
+        check?.scrollIntoView({ block: "center" });
+        check?.focus();
       }
     },
     leave() {

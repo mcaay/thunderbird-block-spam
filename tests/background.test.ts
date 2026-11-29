@@ -2361,6 +2361,9 @@ describe("the scan of the sent mail, remembered", () => {
       scanFrom: null,
       mailConsentSeen: false,
       forwardingChangedAt: null,
+      // Protected again, not newly: nothing is announced.
+      joinedAi: [],
+      joinedNotice: [],
     });
     // Protected again from the moment it was before, so that mail that came during the scan is handled after it.
     expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toEqual([{ accountId: "account1", on: true, at: 0 }]);
@@ -2405,6 +2408,51 @@ describe("the scan of the sent mail, remembered", () => {
     await settle();
     expect(http.requests).toHaveLength(0);
     expect(fake.moves).toEqual([]);
+  });
+
+  it("announces once an account whose own scan protects it while an AI service is on: a notification and a notice on the Overview", async () => {
+    const now = Date.now();
+    const settings = { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000 };
+    const point = accessPoint({ id: "ai", type: "openai-chat", endpoint: COLLECTOR });
+    // A complete scan read another account: this one came later, and waits for its own scan, which starts by itself.
+    const later = { lastTick: now - 1000, hostId: "urn:uuid:host", scanned: [{ accountId: "account9", folders: ["/Sent"] }], scanFrom: null, mailConsentSeen: false };
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: settings, [KEY_ACCESS_POINTS]: [point], [KEY_META]: later });
+    fake.granted.add("https://collector.example/*");
+    fake.folderMessages.set("f-sent", [{ ...sent(1), recipients: ["anna@client.example"] }]);
+    const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.1" } }] }));
+    const background = await loadBackground(fake, http.fetch);
+    await settle();
+    expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toMatchObject([{ accountId: "account1", on: true }]);
+    expect(fake.notificationIds.filter((id) => id === "joined-ai")).toHaveLength(1);
+    expect(fake.notifications.at(-1)).toContain("Work");
+    expect(meta(fake)).toMatchObject({ joinedAi: ["account1"], joinedNotice: ["account1"] });
+    expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { joinedAi: ["account1"] } });
+    // Dismissed, the notice goes; the account is never announced again, also when it waits for a scan once more.
+    expect(await background.send("clearJoinedAi", {})).toEqual({ ok: true, result: null });
+    expect(meta(fake)).toMatchObject({ joinedAi: ["account1"], joinedNotice: [] });
+    expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { joinedAi: [] } });
+    await background.send("startScan", { from: null, to: null });
+    await settle();
+    expect(fake.notificationIds.filter((id) => id === "joined-ai")).toHaveLength(1);
+  });
+
+  it("announces nothing when an account is protected by its scan while no AI service is on, or its mail is kept away from them", async () => {
+    const now = Date.now();
+    const later = { lastTick: now - 1000, hostId: "urn:uuid:host", scanned: [{ accountId: "account9", folders: ["/Sent"] }], scanFrom: null, mailConsentSeen: false };
+    for (const [points, switches] of [
+      [[], []],
+      [[accessPoint({ id: "ai", type: "openai-chat", endpoint: COLLECTOR })], [{ accountId: "account1", on: true, at: 0, ai: false }]],
+    ] as const) {
+      const settings = { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000, accountSwitches: [...switches] };
+      const fake = new FakeBrowser({ [KEY_SETTINGS]: settings, [KEY_ACCESS_POINTS]: [...points], [KEY_META]: later });
+      fake.granted.add("https://collector.example/*");
+      fake.folderMessages.set("f-sent", [{ ...sent(1), recipients: ["anna@client.example"] }]);
+      await loadBackground(fake, fakeFetch(() => jsonResponse({})).fetch);
+      await settle();
+      expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toMatchObject([{ accountId: "account1", on: true }]);
+      expect(fake.notificationIds).not.toContain("joined-ai");
+      expect(meta(fake)).toMatchObject({ joinedAi: [], joinedNotice: [] });
+    }
   });
 
   it("handles no new mail while it cannot tell which accounts complete scans read, and handles it once it can", async () => {
