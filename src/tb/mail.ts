@@ -21,9 +21,8 @@ export function toMessageInfo(header: tb.MessageHeader): MessageInfo | null {
     return null;
   }
   const date = header.date instanceof Date ? header.date.getTime() : new Date(header.date).getTime();
-  // The folder the message is in, also when a unified view shows it; the type of earlier versions counts too.
-  const type = (folder as { type?: unknown }).type;
-  const uses = [...(folder.specialUse ?? []), ...(typeof type === "string" ? [type] : [])];
+  // The folder the message is in, also when a unified view shows it.
+  const uses = folder.specialUse ?? [];
   return {
     id: header.id,
     accountId: folder.accountId,
@@ -166,18 +165,8 @@ export class ThunderbirdMail implements MailPort {
   }
 
   async structure(messageId: number): Promise<MimePart> {
-    let full: tb.MessagePart;
-    try {
-      // Without decrypting: an encrypted part keeps its type, and inline OpenPGP its armor.
-      full = await withTimeout(browser.messages.getFull(messageId, { decrypt: false }), "Timed out reading the message");
-    } catch (error) {
-      if (!/decrypt/i.test(error instanceof Error ? error.message : String(error))) {
-        throw error;
-      }
-      // A Thunderbird without the option: an encrypted part it decrypted says so in decryptionStatus.
-      full = await withTimeout(browser.messages.getFull(messageId), "Timed out reading the message");
-    }
-    return toMimePart(full, 0);
+    // Without decrypting: an encrypted part keeps its type, and inline OpenPGP its armor.
+    return toMimePart(await withTimeout(browser.messages.getFull(messageId, { decrypt: false }), "Timed out reading the message"), 0);
   }
 
   async attachedMessageFrom(messageId: number, subject: string): Promise<string | null> {

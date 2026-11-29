@@ -3,7 +3,10 @@ import { defaultSettings } from "../../src/core/settings";
 import { KEY_SETTINGS } from "../../src/core/keys";
 import { AppState } from "../../src/core/state";
 import { MemoryStore } from "../helpers/fakes";
-import { bareSubject, DEFAULT_FORWARD_LABELS, extractForwardedFrom, FORWARD_LINE_LIMIT, isForwardWrapper, resolveEffectiveSender } from "../../src/core/forward";
+import { bareSubject, DEFAULT_FORWARD_LABELS, extractForwardedAddresses, FORWARD_LINE_LIMIT, isForwardWrapper, resolveEffectiveSender } from "../../src/core/forward";
+
+/** The address that names the original sender on the labelled line of the forwarded-header block, or null. */
+const extractForwardedFrom = (body: string, labels: readonly string[]): string | null => extractForwardedAddresses(body, labels)[0] ?? null;
 import type { ForwardSources } from "../../src/core/forward";
 import { fakeParseAddresses } from "../helpers/fakes";
 

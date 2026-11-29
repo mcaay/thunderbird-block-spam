@@ -289,20 +289,13 @@ const HEADER_LINE = /^[\p{L}][\p{L}\p{M} .-]{0,30}[*_]*\s*:\s*\S/u;
 const FORWARD_MARKER = /^(?:-{2,}\s*[^-\s][^-]{0,60}?\s*-{2,}|_{10,}|begin forwarded message\s*:|początek przekazanej wiadomości\s*:|anfang der weitergeleiteten nachricht\s*:|début du message réexpédié\s*:|inicio del mensaje reenviado\s*:|inizio messaggio inoltrato\s*:|begin doorgestuurd bericht\s*:|vidarebefordrat brev\s*:)\s*$/iu;
 
 /**
- * Returns the address on the labelled line of the forwarded-header block, or null. That block is the header block at
- * the top of the forwarded part, or the one right after the first forward marker (see FORWARD_MARKER), below the
- * forwarding mailbox's own note. A labelled line anywhere else, in prose, in quoted text or in the forwarded text
- * itself, was written by somebody else and never names the sender; nor does a block after a later marker.
+ * Every address on the labelled line of the forwarded-header block, the one that names the sender first: a forwarded
+ * message of several authors names them all there. That block is the header block at the top of the forwarded part,
+ * or the one right after the first forward marker (see FORWARD_MARKER), below the forwarding mailbox's own note. A
+ * labelled line anywhere else, in prose, in quoted text or in the forwarded text itself, was written by somebody else
+ * and never names the sender; nor does a block after a later marker.
  */
-export function extractForwardedFrom(body: string, labels: readonly string[]): string | null {
-  return extractForwardedAddresses(body, labels)[0] ?? null;
-}
-
-/**
- * Every address on the labelled line of the forwarded-header block (see extractForwardedFrom), the one that names the
- * sender first: a forwarded message of several authors names them all there.
- */
-function extractForwardedAddresses(body: string, labels: readonly string[]): string[] {
+export function extractForwardedAddresses(body: string, labels: readonly string[]): string[] {
   const wanted = labels.map(normalizeLabel).filter((label) => label !== "");
   if (wanted.length === 0) {
     return [];

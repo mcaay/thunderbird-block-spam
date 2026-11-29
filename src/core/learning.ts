@@ -109,7 +109,7 @@ export function learnRecipients(ctx: LearnContext, rawAddresses: readonly string
  * message it sent carries none of them; a copy that holds one came in from outside. Received lines are not among
  * them: many servers keep them on mail the user submitted.
  */
-export const DELIVERY_HEADERS = ["delivered-to", "x-original-to", "authentication-results", "received-spf", "arc-seal", "arc-authentication-results", "x-spam-status", "x-spam-flag"] as const;
+const DELIVERY_HEADERS = ["delivered-to", "x-original-to", "authentication-results", "received-spf", "arc-seal", "arc-authentication-results", "x-spam-status", "x-spam-flag"] as const;
 
 /** Exchange's mark of a message it took in from outside without a sign-in, which it writes on delivery only. */
 const EXCHANGE_AUTH_AS = "x-ms-exchange-organization-authas";

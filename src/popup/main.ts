@@ -48,7 +48,7 @@ const footer = h("section", { class: "footer" });
 let lastCommand: { record: CommandRecord; own: boolean } | null = null;
 /** What Undo did. Shown in place of the command it took back. */
 let undone: { lines: string[]; failed: boolean } | null = null;
-let shortcuts: ShortcutKeys = { mac: false, keys: new Map() };
+let shortcuts: ShortcutKeys = { keys: new Map() };
 let log: LogEntry[] = [];
 
 async function activeTabId(): Promise<number | null> {
@@ -242,7 +242,7 @@ function commandButton(label: string, name: string, command: CommandName, tabId:
           return;
         }
         undone = null;
-        lastCommand = { record: { id: "", time: Date.now(), source: "popup", lines: [errorText(error)], failed: true, undoable: false }, own: true };
+        lastCommand = { record: { id: "", time: Date.now(), lines: [errorText(error)], failed: true, undoable: false }, own: true };
       }
       drawCommand(tabId);
       log = await logReader.load();

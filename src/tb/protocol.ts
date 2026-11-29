@@ -19,16 +19,12 @@ import type { ExportResult, ImportMode, ImportReport } from "../core/exportImpor
 import type { LogAction } from "../core/logAction";
 import type { UnresolvedForwards } from "../core/problems";
 import type { MovingAction, NoVerdictOutcome, ServicesOutcome, WishOutcome } from "../core/protectionWish";
-import type { Entry, EntryKind, FolderRef, ListName, LogEntry } from "../core/types";
-
-/** Where a block or trust command came from. */
-export type CommandSource = "popup" | "shortcut" | "menu";
+import type { Entry, FolderRef, ListName, LogEntry } from "../core/types";
 
 /** What a block or trust command did. The popup shows it, with Undo while it can be taken back. */
 export interface CommandRecord {
   id: string;
   time: number;
-  source: CommandSource;
   /** What was done, one fact per line, in the language of the interface. */
   lines: string[];
   failed: boolean;
@@ -79,7 +75,7 @@ export interface Requests {
    */
   addEntry: {
     request: { list: string; kind?: string; value: string; scope: string };
-    result: { value: string; kind: EntryKind; list: ListName; result: string; undo: { remove: string[]; restore: Entry[]; wrote: Entry[] } };
+    result: { value: string; list: ListName; result: string; undo: { remove: string[]; restore: Entry[]; wrote: Entry[] } };
   };
   /** With `wrote` (an Undo): a key is removed only while it holds the entry named there. */
   removeEntries: { request: { keys: string[]; wrote?: Entry[] }; result: { removed: number; changedSince: number } };

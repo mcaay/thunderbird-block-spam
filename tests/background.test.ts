@@ -682,7 +682,7 @@ describe("block and trust without shortcuts", () => {
     const { fake, background } = await setup([FakeBrowser.header(1, "mike@outreach.example"), FakeBrowser.header(2, "anna@outreach.example")]);
     expect(await background.send("runCommand", { command: "block-domain", tabId: 1 })).toMatchObject({
       ok: true,
-      result: { source: "popup", lines: ["notifyBlocked(outreach.example)", "notifyMovedToJunk(2)"], failed: false, undoable: true },
+      result: { lines: ["notifyBlocked(outreach.example)", "notifyMovedToJunk(2)"], failed: false, undoable: true },
     });
     expect(fake.moves).toEqual([{ ids: [1, 2], folderId: "f-junk" }]);
     expect(fake.storage[KEY_ENTRIES]).toMatchObject([{ list: "black", kind: "domain", value: "outreach.example", source: "manual" }]);
@@ -796,7 +796,7 @@ describe("undoing a command made by hand", () => {
     // A background page that was suspended keeps nothing in memory.
     const restarted = await loadBackground(fake, fakeFetch({}).fetch);
     const last = await restarted.send("lastCommand", {});
-    expect(last).toMatchObject({ ok: true, result: { command: { source: "shortcut", lines: ["notifyBlocked(outreach.example)", "notifyMovedToJunk(1)"], undoable: true } } });
+    expect(last).toMatchObject({ ok: true, result: { command: { lines: ["notifyBlocked(outreach.example)", "notifyMovedToJunk(1)"], undoable: true } } });
     if (!last.ok || last.result.command === null) {
       throw new Error("no command");
     }
@@ -1825,7 +1825,6 @@ describe("list entries from the settings page", () => {
       // With what takes the add back: the key of the new entry.
       result: {
         value: "outreach.example",
-        kind: "domain",
         list: "black",
         result: "added",
         undo: { remove: ["domain all outreach.example"], restore: [], wrote: [{ list: "black", kind: "domain", value: "outreach.example", scope: "all", source: "manual", addedAt: expect.any(Number) }] },
@@ -1833,7 +1832,7 @@ describe("list entries from the settings page", () => {
     });
     expect(await background.send("addEntry", { list: "white", value: "Anna@Customer.example", scope: "all" })).toMatchObject({
       ok: true,
-      result: { value: "anna@customer.example", kind: "address", list: "white" },
+      result: { value: "anna@customer.example", list: "white", undo: { remove: ["address all anna@customer.example"] } },
     });
     expect(fake.storage[KEY_ENTRIES]).toHaveLength(2);
   });

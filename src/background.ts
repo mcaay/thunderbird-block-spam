@@ -81,7 +81,6 @@ import { commandLines, undoneLines } from "./tb/commandText";
 import { noVerdictOutcomeText, problemNames, servicesOutcomeText, wishOutcomeText } from "./tb/stateText";
 import type {
   CommandRecord,
-  CommandSource,
   Envelope,
   PageEvent,
   Reply,
@@ -911,19 +910,14 @@ async function settleWish(ended: RunningScan): Promise<void> {
   }
 }
 
-/** True when one of these folders holds a message as Thunderbird has loaded it, whatever its date. */
-async function holdsAnyMessage(folders: readonly FolderRef[]): Promise<boolean> {
-  for (const folder of folders) {
-    try {
-      for await (const page of mail.allMessages(folder)) {
-        if (page.length > 0) {
-          return true;
-        }
-        break;
-      }
-    } catch {
-      // A folder that cannot be read proves nothing.
+/** True when a folder holds a message as Thunderbird has loaded it, whatever its date. */
+async function holdsAnyMessage(folder: FolderRef): Promise<boolean> {
+  try {
+    for await (const page of mail.allMessages(folder)) {
+      return page.length > 0;
     }
+  } catch {
+    // A folder that cannot be read proves nothing.
   }
   return false;
 }
@@ -944,7 +938,7 @@ async function foldersThatGave(read: ReturnType<typeof coverageOf>, counted: Rea
       const folder = { accountId: item.accountId, path };
       if (
         (counted.get(folderKey(folder)) ?? 0) > 0 ||
-        (dated && (await holdsAnyMessage([folder]))) ||
+        (dated && (await holdsAnyMessage(folder))) ||
         (local.has(item.accountId) && (await mail.messageCount(folder).catch(() => null)) === 0)
       ) {
         gave.add(folderKey(folder));
@@ -1128,7 +1122,6 @@ async function storedCommand(): Promise<StoredCommand | null> {
     return {
       id: asString(record.id, "lastCommand.id"),
       time: asNumber(record.time, "lastCommand.time"),
-      source: asString(record.source, "lastCommand.source") as CommandSource,
       lines: asArray(record.lines, "lastCommand.lines", asString),
       failed: asBoolean(record.failed, "lastCommand.failed"),
       undoable: true,
@@ -1140,7 +1133,7 @@ async function storedCommand(): Promise<StoredCommand | null> {
 }
 
 function publicRecord(command: StoredCommand): CommandRecord {
-  return { id: command.id, time: command.time, source: command.source, lines: command.lines, failed: command.failed, undoable: command.undoable };
+  return { id: command.id, time: command.time, lines: command.lines, failed: command.failed, undoable: command.undoable };
 }
 
 /** Runs a command on the given messages. Null when there is nothing to act on, and while a reset deletes everything. */
@@ -1159,7 +1152,7 @@ async function executeCommand(command: CommandName, messages: MessageInfo[]): Pr
  * the last command that changed something, until it is undone, dismissed or replaced.
  * A command that changed nothing leaves the one before it in place.
  */
-async function recordCommand(command: CommandName, messages: MessageInfo[], source: CommandSource): Promise<CommandRecord | null> {
+async function recordCommand(command: CommandName, messages: MessageInfo[]): Promise<CommandRecord | null> {
   const era = resets;
   const outcome = await executeCommand(command, messages);
   // A reset that began meanwhile deletes the command too: nothing of it is kept or announced.
@@ -1170,7 +1163,6 @@ async function recordCommand(command: CommandName, messages: MessageInfo[], sour
   const record: CommandRecord = {
     id: crypto.randomUUID(),
     time: Date.now(),
-    source,
     lines: commandLines(outcome),
     failed: outcome.failures.length > 0,
     undoable: undo.remove.length > 0 || undo.restore.length > 0 || undo.moves.length > 0,
@@ -1184,8 +1176,8 @@ async function recordCommand(command: CommandName, messages: MessageInfo[], sour
 }
 
 /** A command from a shortcut or the context menu: a desktop notification confirms it. */
-async function runCommand(command: CommandName, messages: MessageInfo[], source: CommandSource): Promise<void> {
-  const record = await recordCommand(command, messages, source);
+async function runCommand(command: CommandName, messages: MessageInfo[]): Promise<void> {
+  const record = await recordCommand(command, messages);
   if (record !== null) {
     await notifyCommand(record);
   }
@@ -1193,7 +1185,7 @@ async function runCommand(command: CommandName, messages: MessageInfo[], source:
 
 browser.commands.onCommand.addListener((command, tab) => {
   if (isCommandName(command)) {
-    void (async () => runCommand(command, await messagesOfTab(tab), "shortcut"))().catch((error) =>
+    void (async () => runCommand(command, await messagesOfTab(tab)))().catch((error) =>
       console.error("Block Spam: the shortcut failed", error),
     );
   }
@@ -1230,7 +1222,7 @@ browser.menus.onClicked.addListener((info) => {
   if (!isCommandName(command) || selected === undefined) {
     return;
   }
-  void (async () => runCommand(command, await collect(selected), "menu"))().catch((error) =>
+  void (async () => runCommand(command, await collect(selected)))().catch((error) =>
     console.error("Block Spam: the menu command failed", error),
   );
 });
@@ -1698,9 +1690,9 @@ function approvalsWith(points: readonly AccessPoint[], agreed: string | null): S
   return next.size !== approved.size || [...next].some((destination) => !approved.has(destination)) ? next : null;
 }
 
-/** Records the destination the user agreed to with Save, and forgets those no service has any more. */
-async function syncApprovals(points: readonly AccessPoint[], agreed: string | null): Promise<void> {
-  const next = approvalsWith(points, agreed);
+/** Forgets the approved destinations that no service has any more. */
+async function syncApprovals(points: readonly AccessPoint[]): Promise<void> {
+  const next = approvalsWith(points, null);
   if (next !== null) {
     approved = next;
     await store.set({ [KEY_APPROVED_DESTINATIONS]: [...approved] });
@@ -2336,7 +2328,7 @@ const handlers: Handlers = {
     await state.saveEntriesOrPutBack(held);
     mail.resetCache();
     await withKeepAlive(() => engine.sweepIfNeeded());
-    return { value: entry.value, kind: entry.kind, list: entry.list, result, undo };
+    return { value: entry.value, list: entry.list, result, undo };
   },
 
   async removeEntries({ keys: rawKeys, wrote: rawWrote }) {
@@ -2532,7 +2524,7 @@ const handlers: Handlers = {
     // A renewal that ran meanwhile got a session of its own: it is ended and kept the same way (endRenewedSession).
     await settleRefreshOf(id);
     const revocationConfirmed = !revocations.some((item) => item.id === id);
-    await syncApprovals(state.accessPoints, null);
+    await syncApprovals(state.accessPoints);
     await releaseHosts((requiredOrigins(point) ?? []).filter((origin) => !keep.includes(origin)), state.accessPoints);
     await releaseUnneededHosts(state.accessPoints, keep);
     await releaseMailConsent(state);
@@ -2929,7 +2921,7 @@ const handlers: Handlers = {
       // The hosts of the replaced services go back, unless a service of the committed file needs them.
       await afterImport("giving back the hosts", () => releaseHosts(previous.flatMap((point) => requiredOrigins(point) ?? []), state.accessPoints));
       // The agreements to the routes of the replaced services go with them: an imported service at such a route asks again.
-      await afterImport("forgetting the agreements", () => syncApprovals(state.accessPoints, null));
+      await afterImport("forgetting the agreements", () => syncApprovals(state.accessPoints));
       await afterImport("giving back the permission to send mail", () => releaseMailConsent(state));
       await afterImport("checking the scanned accounts", () => coverAccounts());
     }
@@ -3102,8 +3094,8 @@ const handlers: Handlers = {
         throw new ValidationError("selection: the selection changed since it was shown", "selection-changed");
       }
     }
-    const record = await recordCommand(command, messages, "popup");
-    return record ?? { id: "", time: Date.now(), source: "popup", lines: [t("popupNothingSelected")], failed: true, undoable: false };
+    const record = await recordCommand(command, messages);
+    return record ?? { id: "", time: Date.now(), lines: [t("popupNothingSelected")], failed: true, undoable: false };
   },
 
   async lastCommand() {

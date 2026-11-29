@@ -9,7 +9,7 @@ import type { AccessPoint } from "../core/types";
 import { postMail, requestAddress } from "./http";
 import type { FetchLike } from "./http";
 
-export const QUESTION_NAME = "spam";
+const QUESTION_NAME = "spam";
 
 const asRecord = (value: unknown): Record<string, unknown> | null => (isRecord(value) ? value : null);
 

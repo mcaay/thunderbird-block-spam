@@ -75,15 +75,7 @@ describe("the structure of a message as Thunderbird reports it", () => {
     });
   });
 
-  it("is asked for without the option where Thunderbird does not know it, and fails as it fails otherwise", async () => {
-    const getFull = vi.fn(async (_id: number, options?: { decrypt?: boolean }) => {
-      if (options !== undefined) {
-        throw new Error('Type error for parameter options (Property "decrypt" is unsupported by Thunderbird) for messages.getFull.');
-      }
-      return { contentType: "text/plain", body: "Hi" };
-    });
-    const mail = await mailWith({ getFull });
-    expect(await mail.structure(3)).toEqual({ contentType: "text/plain", body: "Hi", parts: [] });
+  it("fails as Thunderbird fails to read it", async () => {
     const broken = await mailWith({ getFull: async () => Promise.reject(new Error("Message not found")) });
     await expect(broken.structure(3)).rejects.toThrow("Message not found");
   });

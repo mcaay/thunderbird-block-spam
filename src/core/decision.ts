@@ -124,7 +124,7 @@ const PGP_ARMOR_END = "-----END PGP MESSAGE-----";
  * The text without the OpenPGP messages it holds: every block from the first line of an armor to its last line, or to
  * the end of the text when the last line is missing. One pass, so that many blocks cost no time.
  */
-export function withoutArmor(text: string): string {
+function withoutArmor(text: string): string {
   const kept: string[] = [];
   let from = 0;
   for (;;) {

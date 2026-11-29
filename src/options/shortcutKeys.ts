@@ -5,7 +5,6 @@ import type { CommandName } from "../core/commandNames";
 import { formatShortcut } from "./format";
 
 export interface ShortcutKeys {
-  mac: boolean;
   /** The key of each command that has one. */
   keys: Map<CommandName, string>;
 }
@@ -29,5 +28,5 @@ export async function loadShortcutKeys(): Promise<ShortcutKeys> {
       keys.set(command.name, formatShortcut(command.shortcut, onMac));
     }
   }
-  return { mac: onMac, keys };
+  return { keys };
 }

@@ -8,14 +8,14 @@ import { onToolHold } from "../../core/chain";
 import type { AccessPointDefinition, DefinitionProblem, Preset } from "../../ai/presets";
 import { DIAGNOSTICS } from "../../core/diagnostics";
 import { KEY_APPROVED_DESTINATIONS } from "../../core/keys";
-import { signedIn } from "../../core/problems";
+import { remedyFor, signedIn } from "../../core/problems";
 import { FIXED_INSTRUCTIONS, isSpam } from "../../core/score";
 import { DEFAULT_PROMPT } from "../../core/settings";
 import type { AccessPoint } from "../../core/types";
 import { stringsLocale, t, tCode } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
 import { beforeScanText } from "../../tb/stateText";
-import { hostGranted, remedyOf } from "../aiState";
+import { hostGranted } from "../aiState";
 import { diagnosticSentence } from "../diagnostic";
 import {
   address,
@@ -1401,7 +1401,8 @@ export function aiSection(shell: Shell): Section {
     if (outcome !== null && outcome.kind === "on" && point.enabled) {
       lines.push(h("div", { class: "service-state ok", text: t(outcome.scanned === 0 ? "serviceRowOnEmpty" : "serviceRowOn"), attrs: { role: "status" } }));
     }
-    const remedy = point.needsAttention ? remedyOf(point) : null;
+    // Why it needs attention, as far as the page knows what this computer allows.
+    const remedy = point.needsAttention ? remedyFor(point, hostGranted(point)) : null;
     // A missing sign-in is said once: by the line that needs attention when there is one, which also says what to do.
     if (point.type === "chatgpt" && remedy !== "sign-in" && !signedIn(point)) {
       lines.push(h("div", { class: "service-state", text: t("chatgptSignedOut") }));

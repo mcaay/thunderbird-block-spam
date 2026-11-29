@@ -19,7 +19,6 @@ declare namespace tb {
     isVirtual: boolean;
     isUnified: boolean;
     isTag: boolean;
-    subFolders?: MailFolder[];
   }
 
   interface MailIdentity {
@@ -148,7 +147,7 @@ declare namespace tb {
     };
     folders: {
       query(queryInfo?: { accountId?: string; specialUse?: string[] }): Promise<MailFolder[]>;
-      getFolderInfo(folderId: string): Promise<{ totalMessageCount?: number; unreadMessageCount?: number }>;
+      getFolderInfo(folderId: string): Promise<{ totalMessageCount?: number }>;
       /** Needs the optional accountsFolders permission. */
       create?(folderId: string, childName: string): Promise<MailFolder>;
     };
@@ -205,7 +204,7 @@ declare namespace tb {
     };
     tabs: {
       create(properties: { url: string; windowId?: number; active?: boolean; linkHandler?: string }): Promise<Tab>;
-      query(queryInfo: { active?: boolean; currentWindow?: boolean; lastFocusedWindow?: boolean; url?: string }): Promise<Tab[]>;
+      query(queryInfo: { active?: boolean; currentWindow?: boolean }): Promise<Tab[]>;
       get(tabId: number): Promise<Tab>;
       update(tabId: number, properties: { active?: boolean }): Promise<Tab>;
       remove(tabIds: number | number[]): Promise<void>;
@@ -245,7 +244,6 @@ declare namespace tb {
       remove(permissions: PermissionSet): Promise<boolean>;
       getAll(): Promise<PermissionSet>;
       onAdded: WebExtEvent<(permissions: PermissionSet) => void>;
-      onRemoved: WebExtEvent<(permissions: PermissionSet) => void>;
     };
     /** Present only after the optional webRequest permission was granted. */
     webRequest?: {
@@ -275,7 +273,6 @@ declare namespace tb {
     };
     i18n: {
       getMessage(name: string, substitutions?: string | string[]): string;
-      getUILanguage(): string;
     };
   }
 }
