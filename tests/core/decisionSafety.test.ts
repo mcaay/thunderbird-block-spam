@@ -1263,6 +1263,35 @@ describe("a wrapped forward", () => {
     ]);
   });
 
+  it("only moves a forward whose forwarding mailbox the server failed while its original sender is on neither list, and lists that sender with Block anyway", async () => {
+    const h = await forwarding();
+    h.ai.replies["*"] = 0.1;
+    const failed = { "authentication-results": [`${SERVER}; dmarc=fail header.from=partner.example`], "x-original-from": ["sales@rival.example"] };
+    const passed = { "authentication-results": [`${SERVER}; dmarc=pass header.from=partner.example`], "x-original-from": ["cold@outreach.example"] };
+    const forged = h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), headers: failed });
+    const real = h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), headers: passed });
+    await h.engine.tick();
+    // The Log says it: the row of the failed forward moves only the message to Spam, and offers "Block anyway".
+    const [row, other] = h.log() as [LogEntry, LogEntry];
+    expect(row).toMatchObject({ sender: "sales@rival.example", via: FORWARDER, outcome: "passed", forged: true });
+    expect(other).toMatchObject({ sender: "cold@outreach.example", via: FORWARDER });
+    expect(other.forged).toBeUndefined();
+    expect([fittingAction(row), secondAction(row), fittingAction(other)]).toEqual(["spam", "block", "block"]);
+    const lists = { entries: h.state.entries, publicDomains: h.state.publicDomains, newEntryScope: () => "all", own: new Set<string>() };
+    expect(logOffer(lists, row, "spam")).toMatchObject({ change: "message", forged: true });
+    expect(logOffer(lists, row, "block")).toMatchObject({ change: "add", target: { kind: "domain", value: "rival.example" } });
+    // The popup: Block only moves the message; the rest of the preview is what "Block anyway" would add.
+    expect((await h.engine.describeSender(forged)).effects["block-domain"]).toMatchObject({ target: { kind: "domain", value: "rival.example" }, change: "added", forged: true });
+    expect((await h.engine.describeSender(real)).effects["block-domain"]?.forged).toBeUndefined();
+    // Block moves both and lists only the original sender of the forward that passed; "Block anyway" lists the other.
+    const outcome = await h.engine.runCommand("block-domain", [forged, real]);
+    expect(outcome.plan).toMatchObject({ forgedSpared: [{ value: "rival.example", moved: true }], forgedTargets: [] });
+    expect(blackEntries(h)).toEqual(["outreach.example"]);
+    expect(h.mail.ids(JUNK1).sort()).toEqual([forged.id, real.id].sort());
+    expect((await h.engine.runCommand("block-domain", [forged], true)).plan).toMatchObject({ forgedTargets: ["rival.example"], entriesChanged: true });
+    expect(blackEntries(h).sort()).toEqual(["outreach.example", "rival.example"]);
+  });
+
   it("keeps every original author it names, so that one on a list keeps it from AI services in either order", async () => {
     const h = await forwarding();
     h.ai.replies["*"] = 0.97;

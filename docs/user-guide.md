@@ -138,7 +138,7 @@ Your own domain (the domain of one of your addresses, when it is not a public pr
 
 When your mail server says that a message was not sent by its sender (DMARC failed) and that sender is on your white list, somebody else used the address. Block then only moves the message to Spam and says so, and the sender stays on your white list; the Log row of such a message offers "Move to Spam", which does the same. Block and the Log row do the same when the headers of a message from a sender on your white list cannot be read.
 
-When your mail server says that a message was not sent by its sender and that sender is on neither list, Block only moves the message to Spam and puts nobody on the black list, because the sender's real mail would then go to Spam too; "Block … anyway" in the popup and in the Log row of the message puts the sender on the black list on purpose.
+When your mail server says that a message was not sent by its sender (for a forward, by the mailbox that forwarded it) and that sender is on neither list, Block only moves the message to Spam and puts nobody on the black list, because the sender's real mail would then go to Spam too; "Block … anyway" in the popup and in the Log row of the message puts the sender on the black list on purpose.
 
 When the AI scored a message as spam and your mail server says that it was not sent by its sender, the Log row of the message offers "Move to Inbox", which moves only the message back and trusts nobody. "Trust domain" stays next to it; its tooltip, like that of the popup's trust buttons for that message, says that trusting the domain also keeps forged mail from it out of Spam.
 
