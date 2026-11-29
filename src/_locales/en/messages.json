@@ -1260,7 +1260,7 @@
     "message": "Delivery not confirmed: $1"
   },
   "reason_unconfirmed": {
-    "message": "Block Spam stopped before an answer came, so only the time and the service were recorded"
+    "message": "Block Spam stopped before an answer came, so the sender and the subject were not recorded"
   },
   "reason_sent_unreadable": {
     "message": "Thunderbird could not read the headers or the recipients of this sent message, so its recipients were not put on the white list"

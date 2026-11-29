@@ -575,7 +575,8 @@ What changed in layout and look, and why:
 - **Replace ends the replaced sign-ins as signing out does.** `importData` in `background.ts` takes the sign-ins of the services it replaces with `takeSignIns` right before `state.commit`, with nothing awaited in between, and puts each back when the commit fails and nothing changed it meanwhile. After the commit `revokeAll` ends the sessions it took and `settleRefreshOf` waits for a renewal of each of those services; one whose new session OpenAI did not confirm as ended is named in `ImportReply.unconfirmed` too, which the report shows with `revocationUnconfirmedOf`.
 - **Local services and their models.** `presetHint_ollama`, `presetHint_lmstudio` and `presetHint_local_systemone` say that no mail leaves the computer as long as the model runs here; the hint of Ollama names its cloud.
 - **Sent mail that cannot be read.** `reason_sent_unreadable`, `diag_addresses_unreadable` and `DIAGNOSTICS.addressesUnreadable` name the headers as well as the recipients, because `writtenByUser` reports headers that cannot be read through the same `unreadable` result of `learnMessage` as `recipientsOf` does for recipients.
-- **A dispatch interrupted by a stop.** `reason_unconfirmed` says why the row holds only the time and the service; the line under it, `logUnconfirmedTo`, carries "Delivery not confirmed:".
+- **A dispatch interrupted by a stop.** `reason_unconfirmed` says why the row names no sender and no subject, for one service or several; the line under it, `logUnconfirmedTo`, carries "Delivery not confirmed:".
+- **The user's own messages, said once.** `commandLines` in `tb/commandText.ts` leaves out `notifyMovedToJunk` when every move of the plan is one of the user's own messages (`plan.moves.length` equals `plan.movedOwn`): `notifyOwnMoved` says it alone.
 
 ## Known limits
 

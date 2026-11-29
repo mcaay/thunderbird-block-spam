@@ -51,7 +51,8 @@ export function commandLines(outcome: CommandOutcome): string[] {
   if (plan.unknownSenders > 0) {
     lines.push(t("notifyUnknownSender", plan.unknownSenders));
   }
-  if (outcome.moved > 0) {
+  // When every message it moved is one of the user's own, the line about them below says it alone.
+  if (outcome.moved > 0 && plan.moves.length > plan.movedOwn) {
     lines.push(t(plan.list === "black" ? "notifyMovedToJunk" : "notifyMovedToInbox", outcome.moved));
   }
   if (plan.movedOwn > 0) {

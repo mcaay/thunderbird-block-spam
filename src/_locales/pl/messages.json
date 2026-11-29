@@ -1260,7 +1260,7 @@
     "message": "Dostarczenie niepotwierdzone: $1"
   },
   "reason_unconfirmed": {
-    "message": "Block Spam zatrzymał się, zanim przyszła odpowiedź, więc zapisano tylko czas i usługę"
+    "message": "Block Spam zatrzymał się, zanim przyszła odpowiedź, więc nie zapisano nadawcy ani tematu"
   },
   "reason_sent_unreadable": {
     "message": "Thunderbird nie mógł odczytać nagłówków ani adresatów tej wysłanej wiadomości, więc jej adresaci nie trafili na białą listę"
