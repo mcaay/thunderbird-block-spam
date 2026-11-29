@@ -366,10 +366,11 @@ interface ScoreSelectedOptions {
   /** True once the test is to stop (a reset began): nothing more is read or sent. */
   stopped?: () => boolean;
   /**
-   * True for a service the user confirmed the test for, as it is now (the same type and route as when the question
-   * named it): the mail goes to no other one. All of them when missing.
+   * Of these services as they are now, those the user confirmed the test for, still as the question named them (the
+   * same type, route, model and fields of the request), in the order it named them: the mail goes to no other one, and
+   * to these in this order. All of them, in their order, when missing.
    */
-  services?: (point: AccessPoint) => boolean;
+  services?: (points: readonly AccessPoint[]) => AccessPoint[];
 }
 
 /** Why a test gave no verdict, when its account and the choice for forwards let it go. */
@@ -1674,7 +1675,7 @@ export class Engine {
     /** Confirmed as one to send, and its account still asks AI services: a change after the question only takes messages away. */
     const allowed = (message: MessageInfo): boolean => (options.eligible?.has(message.id) ?? true) && accountAsksAi(state.settings, message.accountId);
     /** A service the question named, as it was then: a change after the question only takes services away. */
-    const confirmed = (point: AccessPoint): boolean => options.services?.(point) ?? true;
+    const confirmed = (point: AccessPoint): boolean => options.services === undefined || options.services([point]).includes(point);
     for (const message of messages) {
       if (stopped()) {
         // A reset began: nothing more of the test is read or sent.
@@ -1737,8 +1738,9 @@ export class Engine {
         // As for a decision: the request as read, reserved, then consent and the grants, then checked again.
         const reserve = (point: AccessPoint): Promise<() => Promise<void>> =>
           state.reserveDispatch({ accountId: message.accountId, account: context.accountName(message.accountId), copy, service: point.id, name: point.name, time: now(), test: true }, false, now());
-        // A service the user did not confirm is left out of the chain, so that the others are still asked.
-        result = await scorePayload({ state, ai: this.notingAi(sent), now }, payload, undefined, (point, checks) => reserveThenCheck(point, checks, mayGo, reserve, state, this.deps.routeApproved, now), confirmed);
+        // A service the user did not confirm is left out of the chain, so that the others are still asked, in the order
+        // the question named them, whatever order the services have now.
+        result = await scorePayload({ state, ai: this.notingAi(sent), now }, payload, undefined, (point, checks) => reserveThenCheck(point, checks, mayGo, reserve, state, this.deps.routeApproved, now), options.services);
       } catch (error) {
         // The mail may have gone out before the failure: an entry says where, and the failure goes on as before.
         if (sent.length > 0) {

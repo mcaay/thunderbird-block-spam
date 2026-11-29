@@ -5,7 +5,8 @@
 import { createAi } from "./ai";
 import type { Ai } from "./ai";
 import { CHATGPT_RESPONSES_URL, settleRefreshes, settleRefreshOf } from "./ai/chatgpt";
-import { AccessPointError, clearFailure, onHold, onToolHold } from "./core/chain";
+import { AccessPointError, clearFailure, onHold, onToolHold, requestOf, sameRequest } from "./core/chain";
+import type { RequestFields } from "./core/chain";
 import { DIAGNOSTICS } from "./core/diagnostics";
 import {
   beginSignIn,
@@ -147,11 +148,14 @@ let resets = 0;
 
 /** How long the confirmation of "Test AI on selected messages" stays valid. */
 const SCORE_TOKEN_MS = 2 * 60 * 1000;
-/** A service the question before the test names: its id, and the type and route of its request then (routeOf). */
+/**
+ * A service the question before the test names: its id, the fields of its request then (type, address, key and model,
+ * see requestOf) and the route that request takes (routeOf).
+ */
 interface TestDestination {
   id: string;
   name: string;
-  type: AccessPoint["type"];
+  request: RequestFields;
   route: string;
 }
 
@@ -169,13 +173,19 @@ const scoreTokens = new Map<string, { tabId: number; messages: MessageInfo[]; el
 function testDestinations(points: readonly AccessPoint[]): TestDestination[] {
   return points.flatMap((point) => {
     const route = point.enabled ? routeOf(point) : null;
-    return route === null ? [] : [{ id: point.id, name: point.name, type: point.type, route }];
+    return route === null ? [] : [{ id: point.id, name: point.name, request: requestOf(point), route }];
   });
 }
 
-/** True for a service the question named, still of the same type and with the same route. */
-function confirmedDestination(destinations: readonly TestDestination[], point: AccessPoint): boolean {
-  return destinations.some((item) => item.id === point.id && item.type === point.type && item.route === routeOf(point));
+/**
+ * Of these services, those the question named that still make the same request (type, address, key and model) along
+ * the same route, in the order the question named them, whatever their order is now.
+ */
+function confirmedDestinations(destinations: readonly TestDestination[], points: readonly AccessPoint[]): AccessPoint[] {
+  return destinations.flatMap((item) => {
+    const point = points.find((candidate) => candidate.id === item.id);
+    return point !== undefined && sameRequest(point, item.request) && routeOf(point) === item.route ? [point] : [];
+  });
 }
 
 /** A tab id as the pages send it: a whole number. */
@@ -3163,7 +3173,7 @@ const handlers: Handlers = {
       const options = {
         eligible: new Set(claim.eligible),
         stopped: () => resetting || resets !== era,
-        services: (point: AccessPoint) => confirmedDestination(claim.destinations, point),
+        services: (points: readonly AccessPoint[]) => confirmedDestinations(claim.destinations, points),
       };
       return { selected: messages.length, ...(await engineJob(() => engine.scoreSelected(messages, options))) };
     })();

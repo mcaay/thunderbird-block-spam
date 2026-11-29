@@ -496,6 +496,34 @@ describe("scoring selected messages", () => {
     expect(http.requests.map((request) => request.url)).toEqual(["https://api.example.com/second/v1/chat/completions"]);
   });
 
+  it("asks the services in the order the question named them, also after they were moved, and leaves out one whose model changed", async () => {
+    const first = accessPoint({ id: "first", type: "openai-chat", name: "First", endpoint: "https://api.example.com/first/v1" });
+    const second = accessPoint({ id: "second", type: "openai-chat", name: "Second", endpoint: "https://api.example.com/second/v1" });
+    const third = accessPoint({ id: "third", type: "openai-chat", name: "Third", endpoint: "https://api.example.com/third/v1" });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [first, second, third] });
+    fake.granted.add("https://api.example.com/*");
+    fake.selected = [FakeBrowser.header(1, "Sender <s@customer.example>")];
+    // The first service fails, so that the chain goes on to the next one it was confirmed with.
+    const http = fakeFetch((request) => (request.url.includes("/first/") ? jsonResponse({ error: { code: "server_error" } }, 500) : jsonResponse({ choices: [{ message: { content: "0.2" } }] })));
+    const background = await loadBackground(fake, http.fetch);
+    const reply = await background.send("selection", { tabId: 1, confirm: true });
+    if (!reply.ok || reply.result.token === null) {
+      throw new Error("no token");
+    }
+    expect(reply.result.destinations.map((item) => item.name)).toEqual(["First", "Second", "Third"]);
+    // After the question, the third service moves to the top and the second one gets another model.
+    expect(await background.send("moveAccessPoint", { id: "third", direction: -1 })).toMatchObject({ ok: true });
+    expect(await background.send("moveAccessPoint", { id: "third", direction: -1 })).toMatchObject({ ok: true });
+    expect(stored(fake).map((point) => point.id)).toEqual(["third", "first", "second"]);
+    const changed = { type: "openai-chat" as const, name: "Second", enabled: true, endpoint: "https://api.example.com/second/v1", model: "model-2" };
+    expect(await background.send("saveAccessPoint", { id: "second", definition: changed, apiKey: null, approved: destinationOf(changed), base: baseOf(fake, "second") })).toMatchObject({ ok: true });
+    const tested = http.requests.length;
+    expect(await background.send("scoreSelected", { tabId: 1, token: reply.result.token })).toEqual({ ok: true, result: { selected: 1, scored: 1, failed: 0 } });
+    // The confirmed order: First, then Second (left out, its model changed), then Third.
+    expect(http.requests.slice(tested).map((request) => request.url)).toEqual(["https://api.example.com/first/v1/chat/completions", "https://api.example.com/third/v1/chat/completions"]);
+    expect(fake.storage["log:0"]).toMatchObject([{ test: true, accessPoint: "Third", sentToIds: ["first", "third"] }]);
+  });
+
   it("logs a service whose connection failed as one whose delivery is not confirmed, and one that answered as sent to", async () => {
     const first = accessPoint({ id: "first", type: "openai-chat", name: "First", endpoint: "https://api.example.com/first/v1" });
     const second = accessPoint({ id: "second", type: "openai-chat", name: "Second", endpoint: "https://api.example.com/second/v1" });
