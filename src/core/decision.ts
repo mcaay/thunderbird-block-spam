@@ -10,6 +10,7 @@ import { resolveEffectiveSender } from "./forward";
 import type { EffectiveSender } from "./forward";
 import { learnRecipients } from "./learning";
 import { keyOf, matchSender } from "./lists";
+import { processedId } from "./processed";
 import { MoveCancelled, moveMessages } from "./move";
 import { buildPayload, MAX_BODY_MESSAGE_SIZE, SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort, MimePart } from "./ports";
@@ -924,19 +925,25 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
 
 /**
  * Looks up the messages a reply names in its account and learns the recipients of each one that is the user's own:
- * in a Sent folder, or written by one of the user's addresses. True when one was found. A lookup that fails finds
- * nothing.
+ * in a Sent folder, or written by one of the user's addresses. A From is written by whoever sends a message, so a
+ * copy written by one of the user's addresses counts outside a Sent folder only when it was never received: not in a
+ * folder that receives mail (an Inbox, a monitored folder, Spam, a screening folder) and never handled as incoming
+ * mail. True when one was found. A lookup that fails finds nothing.
  */
 async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: readonly string[]): Promise<boolean> {
   const { state, mail, now } = deps;
   let sent: FolderRef[] = [];
+  let receiving: FolderRef[] = [];
   let own = new Set<string>();
   try {
     sent = await mail.specialFolders("sent");
+    receiving = [...(await mail.specialFolders("inbox")), ...(await mail.specialFolders("junk")), ...state.settings.monitoredFoldersAdded, ...state.settings.screeningFolders];
     own = new Set((await mail.identities()).map((identity) => normalizeAddress(identity.email) ?? "").filter((address) => address !== ""));
   } catch {
     return false;
   }
+  const received = async (copy: MessageInfo): Promise<boolean> =>
+    receiving.some((folder) => sameFolder(folder, copy.folder)) || state.isProcessed("in", await processedId(copy));
   let found = false;
   for (const id of ids) {
     let copies: MessageInfo[];
@@ -947,7 +954,7 @@ async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: rea
     }
     for (const copy of copies) {
       const author = parseSender(copy.author) ?? parseSender(addressLike(copy.author) ?? "");
-      const mine = sent.some((folder) => sameFolder(folder, copy.folder)) || (author !== null && own.has(author.address));
+      const mine = sent.some((folder) => sameFolder(folder, copy.folder)) || (author !== null && own.has(author.address) && !(await received(copy)));
       if (!mine) {
         continue;
       }

@@ -338,6 +338,18 @@ describe("a reply from an unknown sender", () => {
     expect(h.state.entries.get(entryKey("domain", "partner.example", "all"))).toMatchObject({ list: "white", source: "sent" });
   });
 
+  it("never takes a message that arrived with one of the user's addresses as its From for the user's own", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.1;
+    // A message forged in the user's name, addressed to the attacker, arrives in the Inbox; the attacker then answers it.
+    const forged = h.mail.put(INBOX1, { author: "me@mycompany.example", recipients: ["attacker@evil.example"], date: h.clock.now - 30 * DAY });
+    h.mail.put(INBOX1, { author: "attacker@evil.example", date: arrived(h), headers: { "in-reply-to": [`<${forged.headerMessageId}>`] } });
+    await h.engine.tick();
+    await h.engine.tick();
+    expect(h.state.entries.get(entryKey("domain", "evil.example", "all"))).toBeUndefined();
+    expect(h.log().find((entry) => entry.sender === "attacker@evil.example")).toMatchObject({ reason: "ai-below" });
+  });
+
   it("waits once when the message it answers is not found, then is scored as before", async () => {
     const h = await ready();
     h.mail.put(INBOX1, { author: "cold@outreach.example", date: arrived(h), headers: { "in-reply-to": ["<never-sent@outreach.example>"] } });
