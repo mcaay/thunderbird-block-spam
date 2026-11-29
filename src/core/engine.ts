@@ -412,8 +412,6 @@ export class Engine {
    * only means more watches.
    */
   private readonly sentFailures = new TryCounter(SENT_UNREADABLE_WATCHES);
-  /** The headers the tick read to tell when a message arrived, so that its decision does not read them again. */
-  private readHeaders: { id: number; headers: Promise<Record<string, string[]>> } | null = null;
 
   constructor(private readonly deps: EngineDeps) {}
 
@@ -827,7 +825,7 @@ export class Engine {
         if (seen.done || tried.has(seen.id)) {
           continue;
         }
-        const arrival = await this.arrival(message);
+        const { time: arrival, headers } = await this.arrival(message);
         if (byArrival && arrival === 0) {
           // Nothing tells when it arrived: the date window decides about it. Only a message the window will never
           // see is recorded, so that it is not read again; one inside the window may have been left for the next
@@ -843,7 +841,7 @@ export class Engine {
           continue;
         }
         tried.add(seen.id);
-        await this.handleIncoming(context, message, seen);
+        await this.handleIncoming(context, message, seen, headers);
       }
       // The next page is read only while the folder is still monitored.
       return this.monitors(context, folder);
@@ -886,10 +884,18 @@ export class Engine {
         if (seen.done || tried.has(seen.id)) {
           continue;
         }
-        if (message.date === 0 || message.date >= protectionOnAt || (await this.arrivedSince(message, protectionOnAt))) {
-          tried.add(seen.id);
-          await this.handleIncoming(context, message, seen);
+        // The Date header is written by the sender, so a message dated before protection was switched on may still have
+        // arrived since: the newest Received header, written by the receiving server, tells.
+        let headers: Promise<Record<string, string[]>> | undefined;
+        if (message.date !== 0 && message.date < protectionOnAt) {
+          const arrival = await this.arrival(message);
+          if (arrival.time === 0 || arrival.time < protectionOnAt) {
+            continue;
+          }
+          headers = arrival.headers;
         }
+        tried.add(seen.id);
+        await this.handleIncoming(context, message, seen, headers);
       }
       if (!this.monitors(context, folder)) {
         return;
@@ -898,29 +904,24 @@ export class Engine {
   }
 
   /**
-   * The Date header is written by the sender, so a message dated before a moment may
-   * still have arrived at or after it. The newest Received header is written by the
-   * receiving server and tells when the message really arrived.
+   * When a message arrived, by its newest Received header (0 when that cannot be told), and the headers read for it,
+   * which its decision takes so that it does not read them again.
    */
-  private async arrivedSince(message: MessageInfo, time: number): Promise<boolean> {
-    const arrival = await this.arrival(message);
-    return arrival !== 0 && arrival >= time;
-  }
-
-  /** When a message arrived, by its newest Received header. 0 when that cannot be told. The headers are kept for its decision. */
-  private async arrival(message: MessageInfo): Promise<number> {
+  private async arrival(message: MessageInfo): Promise<{ time: number; headers: Promise<Record<string, string[]>> }> {
     const headers = this.deps.mail.headers(message.id);
-    this.readHeaders = { id: message.id, headers };
     try {
       const received = (await headers)["received"]?.[0];
-      return received === undefined ? 0 : receivedTime(received);
+      return { time: received === undefined ? 0 : receivedTime(received), headers };
     } catch {
-      return 0;
+      return { time: 0, headers };
     }
   }
 
-  /** `checked`: whether it was handled already, as the tick found right before, with nothing handled since. */
-  private async handleIncoming(context: Context, message: MessageInfo, checked?: { id: string; done: boolean }): Promise<void> {
+  /**
+   * `checked`: whether it was handled already, as the tick found right before, with nothing handled since. `headers`:
+   * the headers read already to tell when it arrived.
+   */
+  private async handleIncoming(context: Context, message: MessageInfo, checked?: { id: string; done: boolean }, headers?: Promise<Record<string, string[]>>): Promise<void> {
     const { state, now } = this.deps;
     const { id, done } = checked ?? (await this.seen("in", message));
     if (done) {
@@ -930,7 +931,7 @@ export class Engine {
     const sent: Dispatch[] = [];
     let entry: LogEntry;
     try {
-      entry = await decideMessage(this.decisionDeps(context, sent), message, this.readHeaders?.id === message.id ? this.readHeaders.headers : undefined);
+      entry = await decideMessage(this.decisionDeps(context, sent), message, headers);
     } catch (error) {
       // Every failure leaves mail where it is. The message is not retried.
       entry = logEntry(message, now(), context.accountName(message.accountId), {
@@ -939,7 +940,6 @@ export class Engine {
         observed: state.settings.observation,
       });
     }
-    this.readHeaders = null;
     if (isDeferred(entry)) {
       if (!listedByVerdict(entry, state.entries)) {
         // The decision was not made (something changed meanwhile): the message is not recorded as processed, so that
