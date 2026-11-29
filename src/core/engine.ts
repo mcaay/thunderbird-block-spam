@@ -1165,7 +1165,7 @@ export class Engine {
             if (!arrivedSince({ arrived })) {
               continue;
             }
-            if ((await reader.failedVerification(state, effective)) !== null) {
+            if ((await reader.failedVerification(state, effective, undefined, true)) !== null) {
               continue; // the receiving server says the sender failed verification: the white list does not release it
             }
             release.push({

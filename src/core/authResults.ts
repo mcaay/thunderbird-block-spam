@@ -544,6 +544,55 @@ export function explicitFailure(values: readonly string[] | undefined, sender: S
   return dmarcFor(results, sender, true).some((item) => item.result === "fail") ? summaryOf(results) : null;
 }
 
+/**
+ * The summary of a failure that DMARC did not judge, for a From the white list would trust: the account's server
+ * gives no DMARC verdict (no DMARC result, or only "none", as for a domain that publishes no policy), says that SPF
+ * failed for an envelope sender at the From's own registrable domain (`spf=fail smtp.mailfrom=...`: the domain's own
+ * word that the sending host may not send for it), and shows neither a passing DKIM signature of that domain nor an
+ * ARC chain it accepted (`arc=pass`, a forwarder the server trusts). Nothing then says that the From's domain sent the
+ * message, and its own policy says that it did not.
+ *
+ * Kept this narrow so that real mail of a sender the user writes to stays trusted: "softfail", "neutral" and "none"
+ * say nothing certain and count as before; a mailing list or a forwarder that sends with an envelope sender of its
+ * own leaves SPF about another domain; a forward that keeps the envelope sender still carries the sender's DKIM
+ * signature; and a message with no authentication at all for the domain is trusted as before. Only the headers the
+ * server usually writes are read, from the top (`usualCount` of them), so that a header in its name further down,
+ * which anybody on the way can write, never clears a message. Before the server is known, the newest header is taken
+ * at its word, as for an explicit failure: a failure only withholds trust. Null otherwise.
+ */
+export function spfFailure(values: readonly string[] | undefined, sender: Sender, usualId: string | null, usualCount = 1): string | null {
+  if (usualId === NO_HEADER) {
+    return null;
+  }
+  const newest = values?.[0];
+  const headers = usualId === null ? (newest === undefined ? null : [parseAuthenticationResults(newest)]) : serverHeaders(values, usualId);
+  if (headers === null) {
+    return null;
+  }
+  const results = headers.slice(0, Math.max(1, usualCount)).flatMap((header) => header.results);
+  if (results.some((item) => item.method === "dmarc" && item.result !== "none")) {
+    // DMARC judged the message: its verdict stands (see explicitFailure).
+    return null;
+  }
+  /** A host at the From's own registrable domain. */
+  const ofDomain = (host: string | null): boolean => host !== null && registrableDomain(host) === sender.domain;
+  const failed = results.some((item) => item.method === "spf" && item.result === "fail" && ofDomain(hostOf(item.properties.get("smtp.mailfrom"))));
+  const vouched = results.some(
+    (item) =>
+      (item.method === "arc" && item.result === "pass") ||
+      (item.method === "dkim" && item.result === "pass" && ofDomain(hostOf(item.properties.get("header.d") ?? item.properties.get("header.i")))),
+  );
+  return failed && !vouched ? summaryOf(results) : null;
+}
+
+/**
+ * What keeps the white list from trusting a From: the account's server explicitly failed it (see explicitFailure), or
+ * its SPF failed while nothing vouched for it and DMARC did not judge (see spfFailure). The summary, or null.
+ */
+export function trustFailure(values: readonly string[] | undefined, sender: Sender, usualId: string | null, usualCount = 1): string | null {
+  return explicitFailure(values, sender, usualId) ?? spfFailure(values, sender, usualId, usualCount);
+}
+
 
 /** How many messages per account the memory keeps. */
 export const AUTHSERV_SAMPLES = 20;

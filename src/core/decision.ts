@@ -2,7 +2,7 @@
 
 import { RELAY_BRANDS, RELAY_SERVICES } from "../data/relayServices";
 import { addressLike, isPublic, normalizeAddress, parseSender, smartTarget } from "./address";
-import { authSample, checkSender, explicitFailure } from "./authResults";
+import { authSample, checkSender, explicitFailure, trustFailure } from "./authResults";
 import { isAvailable, runChain, verdictHolds } from "./chain";
 import type { ChainResult, Verdict } from "./chain";
 import { accountAsksAi, accountProtected, resolveProtectedFolders, resolveSentFolders } from "./folders";
@@ -835,7 +835,7 @@ export class MessageReader {
       }
       return (await this.failedVerification(state, effective))?.kind === "failed" ? { ...effective, forged: true } : effective;
     }
-    const verification = await this.failedVerification(state, effective);
+    const verification = await this.failedVerification(state, effective, undefined, true);
     if (verification === null) {
       return effective;
     }
@@ -869,11 +869,16 @@ export class MessageReader {
    * forwarding mailbox, so its original sender is trusted only while the server does not fail the forwarding mailbox.
    * "unreadable" when the headers cannot be read, so that nothing can be said: the screening sweep does not release
    * such a message, and a block command only moves it. Null otherwise, also while the account's server is not known.
+   * `whiteListed`: asked for a sender the white list would trust. Then an SPF failure that DMARC did not judge and
+   * nothing vouched against counts as failed too (see spfFailure in core/authResults.ts): a From the white list
+   * holds is worth forging, and such a message is only left where it is. For any other sender only the explicit
+   * failure counts, so that Block lists as before.
    */
   async failedVerification(
     state: AppState,
     effective: EffectiveSender,
     usualId = state.authServ.usual(this.message.accountId),
+    whiteListed = false,
   ): Promise<{ kind: "failed"; summary: string } | { kind: "unreadable" } | null> {
     const checked = effective.forwarder !== null ? parseSender(effective.forwarder) : effective.source === "from" ? effective.sender : null;
     if (checked === null) {
@@ -885,7 +890,8 @@ export class MessageReader {
     } catch {
       return { kind: "unreadable" };
     }
-    const summary = explicitFailure(headers["authentication-results"], checked, usualId);
+    const results = headers["authentication-results"];
+    const summary = whiteListed ? trustFailure(results, checked, usualId, state.authServ.usualCount(this.message.accountId)) : explicitFailure(results, checked, usualId);
     return summary === null ? null : { kind: "failed", summary };
   }
 
@@ -1163,7 +1169,19 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     entry.unread = true;
   }
 
-  const coAuthors = coAuthorsOf(effective);
+  /**
+   * The other authors that count. One of the user's own addresses among them never does: anybody can write the address
+   * they send to as a second author, and it must neither keep a stranger's message from being scored nor a blocked
+   * sender's out of Spam. The message is then decided by its sender as any other, and, as for every From of several
+   * authors, a verdict lists nobody, so the user's own address is never listed. When the user's addresses cannot be
+   * read, every other author counts, as before.
+   */
+  const others = coAuthorsOf(effective);
+  const ownAddresses: ReadonlySet<string> | null =
+    others.length === 0
+      ? null
+      : (deps.own ?? (await mail.identities().then((identities) => new Set(identities.map((identity) => normalizeAddress(identity.email) ?? "")), () => null)));
+  const coAuthors = others.filter((author) => ownAddresses?.has(author.address) !== true);
   const coAuthorListed = (): boolean => coAuthors.some((author) => matchSender(state.entries, author, message.accountId) !== null);
   /**
    * True when another author does not agree with the entry that decides the sender (`decided`, null for a sender on
@@ -1396,10 +1414,11 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
       return severalAuthors();
     }
     if (match.list === "white" && effective.recovered !== true) {
-      // The white list trusts a From that the account's server explicitly failed no more: it is not sent anywhere.
+      // The white list trusts a From that the account's server explicitly failed no more, nor one whose SPF failed
+      // while DMARC did not judge and nothing vouched for it (see spfFailure): it is not sent anywhere.
       // It is left where it is, whatever the setting for mail without a verdict, because a sender the user writes
       // to is never moved to Spam: a real message of a client can fail too, on a mailing list that changes it.
-      const failure = await reader.failedVerification(state, effective, usualId);
+      const failure = await reader.failedVerification(state, effective, usualId, true);
       if (failure?.kind === "failed") {
         return finish("no-verdict", "none", REASONS.senderFailed, failure.summary);
       }
@@ -1760,7 +1779,8 @@ async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readon
   /**
    * Whether a copy in the reply's account is a message of senders on the white list: every author of its From header
    * (Thunderbird's author of it, which keeps only the first one, tells without a read that it is not), none of them
-   * explicitly failed by the account's server; "unknown" when its authors or its headers cannot be read.
+   * failed by the account's server as new mail of a sender on the white list is (see trustFailure); "unknown" when
+   * its authors or its headers cannot be read.
    */
   const trustedCopy = async (copy: MessageInfo, headers: () => Promise<Record<string, string[]>>): Promise<boolean | "unknown"> => {
     try {
@@ -1770,7 +1790,8 @@ async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readon
       const read = await headers();
       const authors = await fromAuthors(read, copy.author, parse);
       const usualId = state.authServ.usual(message.accountId);
-      return trustedAll(authors) && authors.every((author) => explicitFailure(read["authentication-results"], author, usualId) === null);
+      const usualCount = state.authServ.usualCount(message.accountId);
+      return trustedAll(authors) && authors.every((author) => trustFailure(read["authentication-results"], author, usualId, usualCount) === null);
     } catch {
       return "unknown";
     }
