@@ -3090,6 +3090,20 @@ describe("a service whose requests fail whatever they carry, the built-in sample
     expect(stored(fake)[0]?.hold).toBeUndefined();
   });
 
+  it("leaves that hold to the sign-in when a ChatGPT plan is signed out, while a tool hold stays", async () => {
+    const auth = { clientId: "c", subject: "s", email: "", idToken: "", accessToken: "a", refreshToken: "r", expiresAt: Date.now() + 3_600_000, earliestRefreshAt: 0, scopes: [] };
+    const sample = accessPoint({ id: "plan", name: "ChatGPT plan", type: "chatgpt", endpoint: CHATGPT_RESPONSES_URL, model: "gpt-5", apiKey: "", auth, needsAttention: true, hold: "sample", lastError: "HTTP 404" });
+    const tool = accessPoint({ ...sample, id: "plan2", name: "ChatGPT plan 2", auth: { ...auth }, hold: "tool", lastError: "the answer asked to use a tool" });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [sample, tool] });
+    const background = await loadBackground(fake, fakeFetch(() => new Response("", { status: 200 })).fetch);
+    await settle();
+    await background.send("signOut", { id: "plan" });
+    await background.send("signOut", { id: "plan2" });
+    expect(stored(fake)[0]).toMatchObject({ needsAttention: true, lastError: "" });
+    expect(stored(fake)[0]?.hold).toBeUndefined();
+    expect(stored(fake)[1]).toMatchObject({ needsAttention: true, hold: "tool", lastError: "the answer asked to use a tool" });
+  });
+
   it("is switched off and on as before when it only needs attention without a hold", async () => {
     const collector = accessPoint({ id: "collector", name: "Collector", type: "openai-chat", endpoint: COLLECTOR, apiKey: "k", model: "model-1", needsAttention: true, lastError: "" });
     const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [collector] });
