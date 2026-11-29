@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AccessPointError, capRefused, DEFAULT_COOLDOWN_MS, isAvailable, MAX_COOLDOWN_MS, onHold, onToolHold, OUTPUT_CAPS, REQUEST_TIMEOUT_MS, runChain, verdictHolds } from "../../src/core/chain";
-import { requestOf } from "../../src/core/recent";
+import { requestOf } from "../../src/core/chain";
 import { validateAccessPoints } from "../../src/core/settings";
 import type { AccessPoint } from "../../src/core/types";
 import { accessPoint, harness, HOUR, INBOX1, quota, transient, unauthorized } from "../helpers/harness";

@@ -2,8 +2,23 @@
 
 import { DIAGNOSTICS } from "./diagnostics";
 import { SendCancelled } from "./ports";
-import { requestOf, sameRequest } from "./recent";
 import type { AccessPoint, HoldKind, OutputCap } from "./types";
+
+/**
+ * The fields a request of a service is made of: its type, address, key and model. A request reads them once, before
+ * anything is awaited, and is sent only while the service still holds them all (sameRequest), so that an edit saved
+ * while the request was prepared (another address with another key) never pairs the key of one address with another
+ * one.
+ */
+type RequestFields = Pick<AccessPoint, "type" | "endpoint" | "apiKey" | "model">;
+
+export function requestOf(point: AccessPoint): RequestFields {
+  return { type: point.type, endpoint: point.endpoint, apiKey: point.apiKey, model: point.model };
+}
+
+export function sameRequest(a: RequestFields, b: RequestFields): boolean {
+  return a.type === b.type && a.endpoint === b.endpoint && a.apiKey === b.apiKey && a.model === b.model;
+}
 
 export const DEFAULT_COOLDOWN_MS = 10 * 60 * 1000;
 /** A cool-down never lasts longer, whatever a server asks for. */

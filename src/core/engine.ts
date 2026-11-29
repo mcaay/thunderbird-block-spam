@@ -2,12 +2,12 @@
 // Everything here works against ports, so it runs unchanged under test.
 
 import { addressLike, normalizeAddress, parseSender } from "./address";
-import { AccessPointError, capRefused, onToolHold, OUTPUT_CAPS } from "./chain";
+import { AccessPointError, capRefused, onToolHold, OUTPUT_CAPS, requestOf, sameRequest } from "./chain";
 import { COMMANDS } from "./commandNames";
 import type { CommandName } from "./commandNames";
 import { applyCommand, commandEffect, commandTarget, isOwnCopy, undoneEntries } from "./commands";
 import type { CommandMessage, CommandPlan, UndoneEntry } from "./commands";
-import { decideMessage, errorText, isDeferred, listedByVerdict, MessageReader, repliesToOwn, scorePayload } from "./decision";
+import { attemptsDetail, decideMessage, entryDetail, errorText, isDeferred, listedByVerdict, MessageReader, repliesToOwn, scorePayload } from "./decision";
 import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders } from "./folders";
@@ -23,7 +23,7 @@ import { SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort } from "./ports";
 import { folderKey, FolderNotFound, sameFolder } from "./ports";
 import { legacyProcessedId, PROCESSED_KEEP_DAYS, processedId } from "./processed";
-import { forwardResolution, requestOf, reserveThenCheck, sameRequest, TryCounter } from "./recent";
+import { forwardResolution, reserveThenCheck, TryCounter } from "./recent";
 import { isSpam } from "./score";
 import type { AppState, ProcessedKind } from "./state";
 import type { AccessPoint, Entry, FolderRef, ListName, LogEntry, MessageInfo, OutputCap, Scope, Sender, Settings, Target } from "./types";
@@ -541,9 +541,7 @@ export class Engine {
       const newest = options.sweep === true || state.lastTick === null || Math.floor(started / DAY_MS) !== Math.floor(state.lastTick / DAY_MS);
       await this.handleMonitoredFolders(context, started, newest);
     }
-    if (state.whiteAdded) {
-      await this.sweepScreening(context);
-    }
+    await this.sweepIfNeeded(context);
     await state.setLastTick(started);
     await state.pruneProcessed(started);
   }
@@ -988,10 +986,10 @@ export class Engine {
     await state.log(entry, { kind: "in", ids: [id], now: now() });
   }
 
-  /** Runs the screening sweep when a white list entry was added since the last one. */
-  async sweepIfNeeded(): Promise<void> {
+  /** Runs the screening sweep when a white list entry was added since the last one, in `context` when given. */
+  async sweepIfNeeded(context?: Context): Promise<void> {
     if (this.deps.state.whiteAdded) {
-      await this.sweepScreening(await this.context());
+      await this.sweepScreening(context ?? (await this.context()));
     }
   }
 
@@ -1086,7 +1084,7 @@ export class Engine {
                 outcome: "released",
                 action: "inbox",
                 reason: REASONS.whitelisted,
-                detail: `${match.value} [${match.scope}]`,
+                detail: entryDetail(match),
                 ...copyOf(message, await processedId(message)),
               }),
             });
@@ -1351,9 +1349,7 @@ export class Engine {
       }
     }
 
-    if (state.whiteAdded) {
-      await this.sweepScreening(context);
-    }
+    await this.sweepIfNeeded(context);
     return outcome;
   }
 
@@ -1430,7 +1426,6 @@ export class Engine {
    * copy matches.
    */
   async undoCommand(undo: CommandUndo): Promise<CommandUndoOutcome> {
-    const { state } = this.deps;
     const context = await this.context();
     const lists = await this.takeBackStored(undo);
     const outcome: CommandUndoOutcome = { moved: 0, notFound: 0, ambiguous: 0, failures: [], back: [], entries: lists.entries, kept: lists.kept };
@@ -1447,9 +1442,7 @@ export class Engine {
         outcome.notFound += 1;
       }
     }
-    if (state.whiteAdded) {
-      await this.sweepScreening(context);
-    }
+    await this.sweepIfNeeded(context);
     return outcome;
   }
 
@@ -1654,9 +1647,7 @@ export class Engine {
     }
     const readBefore = read !== null && moved.changed ? { readBefore: !read } : {};
 
-    if (state.whiteAdded) {
-      await this.sweepScreening(context);
-    }
+    await this.sweepIfNeeded(context);
     return {
       list: plan.list,
       change: plan.change,
@@ -1680,7 +1671,6 @@ export class Engine {
    * came from. `kept` names the entries that were changed since and left as they are.
    */
   async undoLogAction(undo: LogActionUndo): Promise<{ move: MoveResult; failure: string; kept: string[] }> {
-    const { state } = this.deps;
     const context = await this.context();
     const lists = await this.takeBackStored(undo);
     let moved: { move: MoveResult; failure: string } = { move: "none", failure: "" };
@@ -1688,9 +1678,7 @@ export class Engine {
     if (move !== null) {
       moved = await this.moveLogged(undo.accountId, undo.messageId, undo.copy, (folder) => sameFolder(folder, move.to), move.from, move.readBefore ?? null);
     }
-    if (state.whiteAdded) {
-      await this.sweepScreening(context);
-    }
+    await this.sweepIfNeeded(context);
     return { move: moved.move, failure: moved.failure, kept: lists.kept };
   }
 
@@ -1783,7 +1771,7 @@ export class Engine {
       const entry = tested({
         outcome: "no-verdict",
         reason: !allowed(message) ? REASONS.aiOffAccount : forwardKept() ? REASONS.forwardUnresolved : testReason(result),
-        detail: result.attempts.map((attempt) => `${attempt.accessPoint}: ${attempt.error}`).join("; "),
+        detail: attemptsDetail(result),
       });
       if (result.verdict === null) {
         summary.failed += 1;

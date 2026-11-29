@@ -1,10 +1,9 @@
 // The adapter registry: one scoring operation per access point type.
 
 import { DIAGNOSTICS, permissionDiagnostic } from "../core/diagnostics";
-import { AccessPointError } from "../core/chain";
 import { SendCancelled } from "../core/ports";
 import type { AiPort } from "../core/ports";
-import { requestOf, sameRequest } from "../core/recent";
+import { AccessPointError, requestOf, sameRequest } from "../core/chain";
 import type { AccessPoint, ChatGptAuth } from "../core/types";
 import { scoreAnthropic } from "./anthropic";
 import { listChatGptModels, scoreChatGpt } from "./chatgpt";

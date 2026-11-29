@@ -642,10 +642,14 @@ export function isDeferred(entry: LogEntry): boolean {
 }
 
 /** Reads the expensive parts of a message at most once. */
+/** A read that runs at its first call, once: every later call gets the same promise. */
+function once<T>(read: () => Promise<T>): () => Promise<T> {
+  let promise: Promise<T> | null = null;
+  return () => (promise ??= read());
+}
+
 export class MessageReader {
   private headersPromise: Promise<Record<string, string[]>> | null = null;
-  private bodyPromise: Promise<string> | null = null;
-  private forwardPromise: Promise<string> | null = null;
 
   constructor(
     private readonly mail: MailPort,
@@ -673,10 +677,7 @@ export class MessageReader {
    * may be encrypted, because Thunderbird can decrypt for that read, and without a multipart attachment that holds
    * text (see Layout.filed).
    */
-  private inlineText(): Promise<string> {
-    this.bodyPromise ??= this.mail.bodyText(this.message.id);
-    return this.bodyPromise;
-  }
+  private readonly inlineText = once(() => this.mail.bodyText(this.message.id));
 
   /**
    * The text a wrapped forward names its original sender in, whatever the size of the message (only the start of the
@@ -684,10 +685,7 @@ export class MessageReader {
    * attachment that holds text, the first text part outside them as the structure gives it. Rejects when it cannot be
    * read, also when the structure cannot.
    */
-  forwardText(): Promise<string> {
-    this.forwardPromise ??= this.readForwardText();
-    return this.forwardPromise;
-  }
+  readonly forwardText = once(() => this.readForwardText());
 
   private async readForwardText(): Promise<string> {
     const layout = await this.layout();
@@ -705,12 +703,7 @@ export class MessageReader {
    * read. Thunderbird can decrypt such mail for add-ons, so encryption is told from what it reports without decrypting:
    * every Content-Type of the headers, and the structure (see holdsSealed).
    */
-  layout(): Promise<Layout | null> {
-    this.layoutPromise ??= this.readLayout();
-    return this.layoutPromise;
-  }
-
-  private layoutPromise: Promise<Layout | null> | null = null;
+  readonly layout = once(() => this.readLayout());
 
   private async readLayout(): Promise<Layout | null> {
     let top: Encryption;
@@ -775,12 +768,7 @@ export class MessageReader {
   }
 
   /** The text for an AI service, read once, see ShownText. */
-  private shownText(): Promise<ShownText> {
-    this.shownPromise ??= this.readShown();
-    return this.shownPromise;
-  }
-
-  private shownPromise: Promise<ShownText> | null = null;
+  private readonly shownText = once(() => this.readShown());
 
   private async readShown(): Promise<ShownText> {
     const layout = await this.layout();
@@ -1065,8 +1053,14 @@ function matchReason(entry: Entry): string {
   return entry.kind === "address" ? REASONS.blackAddress : REASONS.blackDomain;
 }
 
-function matchDetail(entry: Entry): string {
+/** The detail of a log entry that names a list entry: its value and its scope. */
+export function entryDetail(entry: Pick<Entry, "value" | "scope">): string {
   return `${entry.value} [${entry.scope}]`;
+}
+
+/** The detail of a log entry without a verdict: what each service that was asked failed with. */
+export function attemptsDetail(result: Pick<ChainResult, "attempts">): string {
+  return result.attempts.map((attempt) => `${attempt.accessPoint}: ${attempt.error}`).join("; ");
 }
 
 const RELAYS: ReadonlySet<string> = new Set(RELAY_SERVICES);
@@ -1276,8 +1270,8 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     }
     listedBy = match;
     return match.list === "white"
-      ? finish("trusted", "none", matchReason(match), matchDetail(match))
-      : finish("blocked", "junk", matchReason(match), matchDetail(match));
+      ? finish("trusted", "none", matchReason(match), entryDetail(match))
+      : finish("blocked", "junk", matchReason(match), entryDetail(match));
   };
 
   const noVerdict = (reason: string, detail: string): Promise<LogEntry> => {
@@ -1507,7 +1501,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     return defer();
   }
   if (result.verdict === null) {
-    return noVerdict(REASONS.aiFailed, result.attempts.map((attempt) => `${attempt.accessPoint}: ${attempt.error}`).join("; "));
+    return noVerdict(REASONS.aiFailed, attemptsDetail(result));
   }
   // The answer of a service switched off, edited, removed or held while it answered decides nothing: the message is
   // decided again by a later check. Asked again right before the verdict lists, marks or moves.
@@ -1606,7 +1600,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     target = { kind: "address", value: sender.address };
   }
   const scope = state.newEntryScope(message.accountId);
-  const detail = `${target.value} [${scope}]`;
+  const detail = entryDetail({ value: target.value, scope });
   verdictEntries.set(entry, entryKey(target.kind, target.value, scope));
   if (!observing()) {
     if (!active()) {
