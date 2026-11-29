@@ -366,10 +366,10 @@
     "message": "$1 AI services switch on after the scan."
   },
   "warnAiBeforeScan": {
-    "message": "An AI service is switched on, but the white list holds only your own addresses. Mail from people you already write to would be sent to it."
+    "message": "An AI service is switched on, but the white list does not know all the people you write to yet. Their mail would be sent to it."
   },
   "warnAiBeforeScanOn": {
-    "message": "An AI service is switched on, but the white list holds only your own addresses. Mail from people you already write to is sent to it."
+    "message": "An AI service is switched on, but the white list does not know all the people you write to yet. Their mail is sent to it."
   },
   "warnBeforeScanMoved": {
     "message": "Your sent mail is not scanned yet, so mail from people you already write to would be moved $1."

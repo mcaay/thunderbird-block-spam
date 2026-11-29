@@ -366,10 +366,10 @@
     "message": "$1 usług AI włączy się po skanowaniu."
   },
   "warnAiBeforeScan": {
-    "message": "Usługa AI jest włączona, ale biała lista zawiera tylko Twoje adresy. Poczta od osób, z którymi już korespondujesz, byłaby do niej wysyłana."
+    "message": "Usługa AI jest włączona, ale biała lista nie zna jeszcze wszystkich osób, z którymi korespondujesz. Ich poczta byłaby do niej wysyłana."
   },
   "warnAiBeforeScanOn": {
-    "message": "Usługa AI jest włączona, ale biała lista zawiera tylko Twoje adresy. Poczta od osób, z którymi już korespondujesz, jest do niej wysyłana."
+    "message": "Usługa AI jest włączona, ale biała lista nie zna jeszcze wszystkich osób, z którymi korespondujesz. Ich poczta jest do niej wysyłana."
   },
   "warnBeforeScanMoved": {
     "message": "Wysłana poczta nie jest jeszcze przeskanowana, więc poczta od osób, z którymi już korespondujesz, trafiałaby $1."
