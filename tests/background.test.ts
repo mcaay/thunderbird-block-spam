@@ -383,7 +383,8 @@ describe("clearing the log", () => {
     expect(await background.send("clearLog", {})).toEqual({ ok: true, result: null });
     expect(fake.storage[KEY_LAST_COMMAND]).toBeUndefined();
     expect(fake.storage[KEY_PASSED]).toEqual(passed);
-    expect(await background.send("clearLog", { passed: "yes" as unknown as boolean })).toMatchObject({ ok: false });
+    // Read leniently: only true forgets them.
+    expect(await background.send("clearLog", { passed: "yes" as unknown as boolean })).toEqual({ ok: true, result: null });
     expect(fake.storage[KEY_PASSED]).toEqual(passed);
     expect(await background.send("clearLog", { passed: true })).toEqual({ ok: true, result: null });
     expect(fake.storage[KEY_PASSED]).toEqual({ addresses: [], domains: [] });

@@ -317,7 +317,7 @@ export function monitoredSince(state: AppState, folder: FolderRef): number {
 }
 
 /**
- * The moment from which mail of a monitored folder is handled: the later second of three, when protection was last
+ * The moment from which mail of a monitored folder is handled: the latest second of three, when protection was last
  * switched on, when the folder's account was switched on again by hand, and when the folder became a monitored folder.
  * Mail that arrived before it is never touched. `fallback` stands in for a protection that was never switched on.
  */
@@ -824,9 +824,10 @@ export class Engine {
    * Handles the messages of one page of a monitored folder that were not processed yet. The Date is the sender's:
    * when the newest Received header says that a message arrived before protection was switched on or the folder became
    * a monitored folder (`protectedSince`, see handledSince), or that it was dated far ahead of its arrival and arrived
-   * so long ago that its record may have expired, it is left alone and recorded, so that it is not read again. Found among the newest messages, a message counts only when the server
-   * says when it arrived, and only when that was in the last 28 days; the others are recorded too. A message the check
-   * decided already (`tried`) is not decided again. False when the folder is not to be read on.
+   * so long ago that its record may have expired, it is left alone and recorded, so that it is not read again. Found
+   * among the newest messages, a message counts only when the server says when it arrived, and only when that was in
+   * the last 28 days; the others are recorded too. A message the check decided already (`tried`) is not decided again.
+   * False when the folder is not to be read on.
    */
   private async handlePage(
     context: Context,

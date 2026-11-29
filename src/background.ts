@@ -2765,8 +2765,8 @@ const handlers: Handlers = {
 
   async clearLog({ passed }) {
     const { state } = need();
-    // The last command goes with every Clear; the senders whose mail passed only when the user asks for it.
-    await state.clearLog({ passed: passed === undefined ? false : asBoolean(passed, "passed") });
+    // The last command goes with every Clear; the senders whose mail passed only when the user ticked that in the dialog.
+    await state.clearLog({ passed: passed === true });
     return null;
   },
 
