@@ -792,6 +792,8 @@ export class Engine {
   private async handleMonitoredFolders(context: Context, started: number, newest: boolean): Promise<void> {
     const { state, mail } = this.deps;
     const sinceAll = Math.max(wholeSecond(state.settings.protectionOnAt ?? started), (state.lastTick ?? started) - WINDOW_MS);
+    /** The messages this check decided, by identity: each is decided once in a check at most. */
+    const tried = new Set<string>();
     for (const folder of resolveProtectedFolders(context.inboxes, state.settings)) {
       // A folder that stopped being monitored while the folders before it were handled is not read.
       if (!this.monitors(context, folder)) {
@@ -803,7 +805,7 @@ export class Engine {
       try {
         let reading = true;
         for await (const page of mail.messagesSince(folder, since, started + FUTURE_MS)) {
-          reading = await this.handlePage(context, folder, page, protectedSince, started, false, since);
+          reading = await this.handlePage(context, folder, page, protectedSince, started, false, since, tried);
           if (!reading) {
             break;
           }
@@ -819,7 +821,7 @@ export class Engine {
             last.splice(0, Math.max(0, last.length - NEWEST_COUNT));
           }
           if (reading) {
-            await this.handlePage(context, folder, last, protectedSince, started, true, since);
+            await this.handlePage(context, folder, last, protectedSince, started, true, since, tried);
           }
         }
       } catch (error) {
@@ -836,8 +838,8 @@ export class Engine {
    * when the newest Received header says that a message arrived before protection was switched on, or that it was
    * dated far ahead of its arrival and arrived so long ago that its record may have expired, it is left alone and
    * recorded, so that it is not read again. Found among the newest messages, a message counts only when the server
-   * says when it arrived, and only when that was in the last 28 days; the others are recorded too. False when the
-   * folder is not to be read on.
+   * says when it arrived, and only when that was in the last 28 days; the others are recorded too. A message the check
+   * decided already (`tried`) is not decided again. False when the folder is not to be read on.
    */
   private async handlePage(
     context: Context,
@@ -847,6 +849,7 @@ export class Engine {
     started: number,
     byArrival: boolean,
     windowSince: number,
+    tried: Set<string>,
   ): Promise<boolean> {
     const { state, now } = this.deps;
     const old: string[] = [];
@@ -857,7 +860,9 @@ export class Engine {
           return false;
         }
         const seen = await this.seen("in", message);
-        if (seen.done) {
+        // One whose decision was not made waits for the next check, also when the newest messages or another
+        // monitored folder hold it again: each try of it counts for one check.
+        if (seen.done || tried.has(seen.id)) {
           continue;
         }
         const arrival = await this.arrival(message);
@@ -875,6 +880,7 @@ export class Engine {
           old.push(seen.id);
           continue;
         }
+        tried.add(seen.id);
         await this.handleIncoming(context, message, seen);
       }
       // The next page is read only while the folder is still monitored.
@@ -905,14 +911,21 @@ export class Engine {
     await this.watchSentFolders(context);
     // The later of the two moments: protection as a whole, and this account when it was switched on again by hand.
     const protectionOnAt = Math.max(wholeSecond(state.settings.protectionOnAt ?? 0), wholeSecond(accountProtectedSince(state.settings, folder.accountId)));
+    /** The messages this check decided, by identity: each is decided once in a check at most. */
+    const tried = new Set<string>();
     for await (const page of pages) {
       for (const message of page) {
         // Switched off, or the folder no longer monitored: the rest of its pages is not read.
         if (!this.monitors(context, folder)) {
           return;
         }
+        const seen = await this.seen("in", message);
+        if (seen.done || tried.has(seen.id)) {
+          continue;
+        }
         if (message.date === 0 || message.date >= protectionOnAt || (await this.arrivedSince(message, protectionOnAt))) {
-          await this.handleIncoming(context, message);
+          tried.add(seen.id);
+          await this.handleIncoming(context, message, seen);
         }
       }
       if (!this.monitors(context, folder)) {

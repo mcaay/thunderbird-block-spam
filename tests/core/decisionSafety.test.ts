@@ -1584,6 +1584,9 @@ describe("an answer of a service that changed while it answered", () => {
       await h.engine.tick();
       // The answer decided nothing: its entry says only where the mail went.
       expect(h.log()[0], name).toMatchObject({ outcome: "no-verdict", reason: "undecided", action: "none", sentTo: ["Primary"] });
+      expect(h.log(), name).toHaveLength(1);
+      // The next check decides the message again, with the service as it is then.
+      await h.engine.tick();
       expect(h.log()[1]?.reason, name).toBe(next);
       if (next === "ai-above") {
         // Asked again as it is now, the service decides.

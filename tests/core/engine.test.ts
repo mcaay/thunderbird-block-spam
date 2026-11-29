@@ -553,6 +553,48 @@ describe("fast path for new mail", () => {
   });
 });
 
+describe("one check", () => {
+  it("decides a message at most once, also when it reads the newest messages of the folder too", async () => {
+    const h = await harness();
+    h.state.accessPoints = [accessPoint()];
+    h.protect();
+    const arrived = h.clock.now + MINUTE;
+    h.mail.put(INBOX1, {
+      author: "a@stalled.example",
+      date: arrived,
+      headers: { received: [`from mail.stalled.example by mx.mycompany.example; ${new Date(arrived).toUTCString()}`] },
+    });
+    h.mail.failBody = true;
+    h.clock.now += 5 * MINUTE;
+    // The first check after a start reads the newest messages of each folder too: the message is tried once there.
+    await h.engine.tick({ sweep: true });
+    expect(h.mail.bodyReads).toBe(1);
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.mail.bodyReads).toBe(2);
+    expect(h.ai.calls).toHaveLength(0);
+    // The third check scores it without its text.
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(1);
+  });
+
+  it("decides a message that two monitored folders hold at most once", async () => {
+    const h = await harness();
+    const projects = h.mail.addFolder({ accountId: "account1", path: "/Projects" });
+    h.state.settings.monitoredFoldersAdded = [projects];
+    h.state.accessPoints = [accessPoint()];
+    h.protect();
+    const copy = { author: "a@stalled.example", date: h.clock.now + MINUTE, headerMessageId: "same@stalled.example", size: 2000 };
+    h.mail.put(INBOX1, copy);
+    h.mail.put(projects, copy);
+    h.mail.failBody = true;
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.mail.bodyReads).toBe(1);
+  });
+});
+
 describe("a monitored folder that is removed", () => {
   const PROJECTS: FolderRef = { accountId: "account1", path: "/Projects" };
 
