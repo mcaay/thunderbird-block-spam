@@ -1,7 +1,7 @@
 // Orchestration of learning, the incoming pipeline, sweeps, scans and commands.
 // Everything here works against ports, so it runs unchanged under test.
 
-import { isPublic, normalizeAddress, ownDomains, parseSender } from "./address";
+import { addressLike, isPublic, normalizeAddress, ownDomains, parseSender } from "./address";
 import { AccessPointError } from "./chain";
 import { COMMANDS } from "./commandNames";
 import type { CommandName } from "./commandNames";
@@ -13,7 +13,7 @@ import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtected, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders } from "./folders";
 import { learnRecipients, syncIdentities } from "./learning";
 import { entryKey, keyOf, matchSender, sameEntry, writtenAt } from "./lists";
-import { logEntry, REASON_UNDECIDED } from "./log";
+import { logEntry, REASON_SENT_UNREADABLE, REASON_UNDECIDED } from "./log";
 import { applyLogAction, expectsMove } from "./logAction";
 import type { LogAction, LogChange } from "./logAction";
 import { moveMessages } from "./move";
@@ -49,6 +49,8 @@ const MOVE_BATCH = 100;
 /** How often a scan stores the entries it learned, besides at the end of each folder and at its end. */
 const SCAN_SAVE_MS = 5000;
 const RECIPIENT_CACHE_LIMIT = 5000;
+/** How many watches a sent message whose recipients cannot be read holds back its account's mail from unknown senders. */
+export const SENT_UNREADABLE_WATCHES = 3;
 
 export interface EngineDeps {
   state: AppState;
@@ -351,6 +353,11 @@ export class Engine {
    * which runs before every decision of a job.
    */
   private sentUnread = new Set<string>();
+  /**
+   * Per sent message (its identity), how many watches in a row could not read its recipients. In memory: a restart
+   * only means more watches.
+   */
+  private readonly sentFailures = new Map<string, number>();
   /** The headers the tick read to tell when a message arrived, so that its decision does not read them again. */
   private readHeaders: { id: number; headers: Promise<Record<string, string[]>> } | null = null;
 
@@ -478,12 +485,17 @@ export class Engine {
     const installedAt = state.settings.installedAt;
     const folders = resolveSentFolders(context.sentDefaults, state.settings);
     const unread = new Set<string>();
+    /** Accounts with a sent message whose recipients could not be read: their mail from unknown senders waits. */
+    const held = new Set<string>();
+    /** The moment each account was read from, plus the window: what the account keeps when it was not read in full. */
+    const base = (accountId: string): number => Math.min(state.sentWatched.get(accountId) ?? state.lastTick ?? installedAt, started);
     for (const folder of folders) {
       // A moment ahead of the clock (the clock was set back) counts as now.
-      const since = Math.max(installedAt, Math.min(state.sentWatched.get(folder.accountId) ?? state.lastTick ?? installedAt, started) - WINDOW_MS);
+      const since = Math.max(installedAt, base(folder.accountId) - WINDOW_MS);
       try {
         for await (const page of mail.messagesSince(folder, since)) {
           const fresh: string[] = [];
+          const unreadable: { message: MessageInfo; id: string }[] = [];
           let changed = 0;
           for (const message of page) {
             const seen = await this.seen("sent", message);
@@ -492,17 +504,35 @@ export class Engine {
             }
             const learned = await this.learnMessage(message, context.own, "sent");
             changed += learned.changed;
-            // A message whose recipients the parser could not read is tried again with the next tick. One the user
-            // did not write is recorded: it teaches nothing, now or later.
+            // One the user did not write is recorded: it teaches nothing, now or later.
             if (learned.unreadable === null) {
+              this.sentFailures.delete(seen.id);
               fresh.push(seen.id);
+              continue;
             }
+            // Its recipients could not be read, so someone the user wrote to may not be on the white list: the message
+            // is read again by the next watch, and the account's mail from unknown senders waits meanwhile. The third
+            // watch that cannot read it records it as unreadable, says so in the Log, and the wait ends.
+            const tries = (this.sentFailures.get(seen.id) ?? 0) + 1;
+            if (tries >= SENT_UNREADABLE_WATCHES) {
+              this.sentFailures.delete(seen.id);
+              unreadable.push({ message, id: seen.id });
+              continue;
+            }
+            if (!this.sentFailures.has(seen.id) && this.sentFailures.size >= 1000) {
+              this.sentFailures.delete(this.sentFailures.keys().next().value ?? "");
+            }
+            this.sentFailures.set(seen.id, tries);
+            held.add(folder.accountId);
           }
           if (changed > 0) {
             state.whiteAdded = true;
             await state.saveEntries();
           }
           await state.markProcessedMany("sent", fresh, now());
+          for (const { message, id } of unreadable) {
+            await state.log(this.sentUnreadableEntry(context, message, id), { kind: "sent", ids: [id], now: now() });
+          }
         }
       } catch (error) {
         if (!(error instanceof FolderNotFound)) {
@@ -511,10 +541,28 @@ export class Engine {
         this.warn(`Sent folder ${folder.path} could not be read`, error);
       }
     }
-    this.sentUnread = unread;
-    const read = [...new Set(folders.map((folder) => folder.accountId))].filter((accountId) => !unread.has(accountId));
+    this.sentUnread = new Set([...unread, ...held]);
+    const accounts = [...new Set(folders.map((folder) => folder.accountId))];
+    const read = accounts.filter((accountId) => !unread.has(accountId) && !held.has(accountId));
+    // An account not read in full keeps the moment it was read from, so that the next watch reads the same mail again;
+    // before its first full watch that moment, the previous tick, is kept for it, since the next tick moves on.
+    const behind = accounts.filter((accountId) => (unread.has(accountId) || held.has(accountId)) && !state.sentWatched.has(accountId));
     // A moment that cannot be stored only makes the next watch after a restart read further back.
     await state.recordSentWatch(read, started).catch((error: unknown) => this.warn("The time of the Sent watch could not be stored", error));
+    for (const accountId of behind) {
+      await state.recordSentWatch([accountId], base(accountId)).catch((error: unknown) => this.warn("The time of the Sent watch could not be stored", error));
+    }
+  }
+
+  /** The Log's line about a sent message whose recipients could not be read: nobody was learned from it. */
+  private sentUnreadableEntry(context: Context, message: MessageInfo, id: string): LogEntry {
+    const author = parseSender(message.author) ?? parseSender(addressLike(message.author) ?? "");
+    return logEntry(message, this.deps.now(), context.accountName(message.accountId), {
+      sender: author?.address ?? "",
+      outcome: "error",
+      reason: REASON_SENT_UNREADABLE,
+      ...copyOf(message, id),
+    });
   }
 
   /**

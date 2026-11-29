@@ -4,6 +4,7 @@ import { DIAGNOSTICS } from "../../src/core/diagnostics";
 import type { ScanProgress } from "../../src/core/engine";
 import { withAccountAi } from "../../src/core/folders";
 import { KEY_ENTRIES } from "../../src/core/keys";
+import { REASON_SENT_UNREADABLE } from "../../src/core/log";
 import { entryKey } from "../../src/core/lists";
 import { SendCancelled } from "../../src/core/ports";
 import { legacyProcessedId, processedId } from "../../src/core/processed";
@@ -992,6 +993,93 @@ describe("manual scan", () => {
     h.clock.now += 5 * MINUTE;
     await h.engine.tick();
     expect(h.state.entries.get(entryKey("domain", "one.example", "all"))?.list).toBe("white");
+  });
+});
+
+describe("a sent message whose recipients cannot be read", () => {
+  async function failing(h: Harness): Promise<{ stop(): void }> {
+    const parse = h.mail.parseAddresses.bind(h.mail);
+    let fail = true;
+    h.mail.parseAddresses = async (raw) => {
+      if (fail && raw.includes("broken")) {
+        throw new Error("parser failed");
+      }
+      return parse(raw);
+    };
+    return {
+      stop() {
+        fail = false;
+      },
+    };
+  }
+
+  it("holds the account's mail from unknown senders and its checkpoint for three watches, then records it, says so in the Log and lets the mail go", async () => {
+    const h = await harness();
+    h.protect();
+    h.state.accessPoints = [accessPoint()];
+    await h.engine.tick();
+    const checkpoint = h.state.sentWatched.get("account1");
+    await failing(h);
+    // A client the user wrote to, whose address the parser cannot read, answers on the same tick.
+    const sent = h.mail.put(SENT1, { recipients: ["Anna <broken-anna@client.example>"], subject: "Offer", date: h.clock.now + MINUTE });
+    h.mail.put(INBOX1, { author: "anna@client.example", date: h.clock.now + 2 * MINUTE });
+    const other = h.mail.put(INBOX2, { author: "cold@outreach.example", date: h.clock.now + 2 * MINUTE });
+    for (let watch = 1; watch < 3; watch += 1) {
+      h.clock.now += 5 * MINUTE;
+      await h.engine.tick();
+      // Nothing of the account is sent, its checkpoint stays, and another account is not held up.
+      expect(h.ai.calls.map((call) => call.payload.split("\n")[0])).toEqual(["From: cold@outreach.example"]);
+      expect(h.state.sentWatched.get("account1")).toBe(checkpoint);
+      expect(h.log().map((entry) => entry.accountId)).toEqual(["account2"]);
+    }
+    expect(h.mail.ids(INBOX2)).toEqual([other.id]);
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.log().slice(1)).toMatchObject([
+      { outcome: "error", reason: REASON_SENT_UNREADABLE, sender: "me@mycompany.example", subject: "Offer", copy: await processedId(sent) },
+      { sender: "anna@client.example", outcome: "passed" },
+    ]);
+    expect(h.state.sentWatched.get("account1")).toBe(h.clock.now);
+    // Recorded: it is not read again.
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.log()).toHaveLength(3);
+  });
+
+  it("keeps the moment the account was read from before its first full watch, so that the message stays in reach", async () => {
+    const h = await harness();
+    h.protect();
+    h.state.settings.installedAt = h.clock.now - 10 * DAY;
+    const parser = await failing(h);
+    h.mail.put(SENT1, { recipients: ["broken@client.example"], date: h.clock.now - HOUR });
+    const lastTick = h.clock.now - 2 * HOUR;
+    h.state.lastTick = lastTick;
+    await h.engine.tick();
+    expect(h.state.sentWatched.get("account1")).toBe(lastTick);
+    expect(h.state.sentWatched.get("account2")).toBe(h.clock.now);
+    // Days later the parser reads it: the watch still reaches back to it and learns the client.
+    h.clock.now += 3 * DAY;
+    parser.stop();
+    await h.engine.tick();
+    expect(h.state.entries.get(entryKey("domain", "client.example", "all"))?.list).toBe("white");
+  });
+
+  it("waits when a recipient of the user's message that a reply answers cannot be read, three times at most", async () => {
+    const h = await harness();
+    h.protect();
+    h.state.accessPoints = [accessPoint()];
+    await failing(h);
+    const mine = h.mail.put(SENT1, { recipients: ["broken@client.example"], date: h.clock.now - 30 * DAY });
+    h.mail.put(INBOX1, { author: "anna@client.example", date: h.clock.now + MINUTE, headers: { "in-reply-to": [`<${mine.headerMessageId}>`] } });
+    for (let tick = 1; tick <= 2; tick += 1) {
+      h.clock.now += 5 * MINUTE;
+      await h.engine.tick();
+      expect(h.ai.calls).toHaveLength(0);
+      expect(h.log()).toEqual([]);
+    }
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(1);
   });
 });
 

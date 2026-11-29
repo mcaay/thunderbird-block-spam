@@ -24,6 +24,11 @@ export const REASON_UNDECIDED = "undecided";
  * message was logged: their delivery is not confirmed. It names the services and the time, and nothing of the message.
  */
 export const REASON_UNCONFIRMED = "unconfirmed";
+/**
+ * The reason of an entry about a sent message whose recipients Thunderbird could not read at three watches in a row:
+ * nobody was learned from it, and the mail of its account no longer waits for it.
+ */
+export const REASON_SENT_UNREADABLE = "sent-unreadable";
 
 /**
  * The entries of the Log for dispatches that were interrupted (see PendingDispatches): one per copy and kind, with

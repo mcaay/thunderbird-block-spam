@@ -707,7 +707,13 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   if (listed() === null && effective.sender !== null) {
     const headers = await readHeaders();
     const ids = headers === null ? [] : repliedIds(headers);
-    if (ids.length > 0 && !(await learnRepliedTo(deps, message, ids)) && listed() === null && firstReplyWait(state, `${message.accountId} ${message.id}`)) {
+    const replied = ids.length > 0 ? await learnRepliedTo(deps, message, ids) : true;
+    if (replied === "incomplete" && listed() === null && !lastUnreadableTry(state, `reply ${message.accountId} ${message.id}`)) {
+      // The user's message was found, but a recipient of it could not be read, and it may be this sender: the decision
+      // waits, at most three times, as for a sent message of a Sent folder whose recipients cannot be read.
+      return defer();
+    }
+    if (replied === false && listed() === null && firstReplyWait(state, `${message.accountId} ${message.id}`)) {
       // None of them is the user's own message yet: the decision waits once, then scores as before.
       return defer();
     }
@@ -925,9 +931,9 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
  * in a Sent folder, or written by one of the user's addresses. A From is written by whoever sends a message, so a
  * copy written by one of the user's addresses counts outside a Sent folder only when it was never received: not in a
  * folder that receives mail (an Inbox, a monitored folder, Spam, a screening folder) and never handled as incoming
- * mail. True when one was found. A lookup that fails finds nothing.
+ * mail. True when one was found, "incomplete" when a recipient of it could not be read. A lookup that fails finds nothing.
  */
-async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: readonly string[]): Promise<boolean> {
+async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: readonly string[]): Promise<boolean | "incomplete"> {
   const { state, mail, now } = deps;
   let sent: FolderRef[] = [];
   let receiving: FolderRef[] = [];
@@ -942,6 +948,7 @@ async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: rea
   const received = async (copy: MessageInfo): Promise<boolean> =>
     receiving.some((folder) => sameFolder(folder, copy.folder)) || state.isProcessed("in", await processedId(copy));
   let found = false;
+  let incomplete = false;
   for (const id of ids) {
     const copies: MessageInfo[] = [];
     try {
@@ -971,7 +978,8 @@ async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: rea
         try {
           addresses.push(...(await mail.parseAddresses(raw)));
         } catch {
-          // A recipient that cannot be parsed is learned with the next check of the Sent folders.
+          // A recipient that cannot be parsed is not learned: the lookup is incomplete.
+          incomplete = true;
         }
       }
       const { changed } = learnRecipients(
@@ -984,7 +992,7 @@ async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: rea
       }
     }
     if (found) {
-      return true;
+      return incomplete ? "incomplete" : true;
     }
   }
   return found;

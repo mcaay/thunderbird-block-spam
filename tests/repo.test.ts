@@ -9,7 +9,7 @@ import { PRESET_GROUPS, PRESETS } from "../src/ai/presets";
 import { COMMANDS } from "../src/core/commandNames";
 import { REASONS } from "../src/core/decision";
 import { DIAGNOSTIC_CODES } from "../src/core/diagnostics";
-import { REASON_UNCONFIRMED, REASON_UNDECIDED } from "../src/core/log";
+import { REASON_SENT_UNREADABLE, REASON_UNCONFIRMED, REASON_UNDECIDED } from "../src/core/log";
 import { PROBLEM_KINDS, PROTECTION_STATES } from "../src/core/problems";
 import { ACCESS_POINT_TYPES, DEFAULT_PROMPT } from "../src/core/settings";
 import { LOG_BACK, LOG_LABELS, LOG_RESULTS, LOG_TITLES, LOG_UNDONE } from "../src/options/logLabels";
@@ -107,7 +107,7 @@ describe("strings", () => {
     outcome: ["trusted", "blocked", "spam", "passed", "no-verdict", "released", "error"],
     action: ["junk", "screening", "inbox"],
     actionObserved: ["junk", "screening", "inbox"],
-    reason: [...Object.values(REASONS), "failed", REASON_UNDECIDED, REASON_UNCONFIRMED],
+    reason: [...Object.values(REASONS), "failed", REASON_UNDECIDED, REASON_UNCONFIRMED, REASON_SENT_UNREADABLE],
     preset: PRESETS.map((preset) => preset.id),
     presetHint: PRESETS.map((preset) => preset.id),
     presetGroup: PRESET_GROUPS,

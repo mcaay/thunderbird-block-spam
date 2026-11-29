@@ -1175,6 +1175,9 @@
   "reason_unconfirmed": {
     "message": "Dostarczenie niepotwierdzone: Block Spam zatrzymał się, zanim usługa odpowiedziała, więc zapisano tylko usługę i czas"
   },
+  "reason_sent_unreadable": {
+    "message": "Thunderbird nie odczytał adresatów tej wysłanej wiadomości, więc nie trafili na białą listę"
+  },
   "scanSkipped": {
     "message": "Wiadomości napisane przez kogoś innego: $1. Ich adresaci nie trafili na białą listę."
   },

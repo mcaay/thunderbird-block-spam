@@ -1175,6 +1175,9 @@
   "reason_unconfirmed": {
     "message": "Delivery not confirmed: Block Spam stopped before the service answered, so only the service and the time were recorded"
   },
+  "reason_sent_unreadable": {
+    "message": "Thunderbird could not read the recipients of this sent message, so they were not put on the white list"
+  },
   "scanSkipped": {
     "message": "Messages written by someone else: $1. Their recipients were not put on the white list."
   },
