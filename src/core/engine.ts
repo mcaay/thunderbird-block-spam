@@ -12,7 +12,7 @@ import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders } from "./folders";
 import { coAuthorsOf, forwardKeptAway } from "./forward";
-import { learnRecipients, recipientsOf, sentByUser, syncIdentities } from "./learning";
+import { learnRecipientsOf, recipientsOf, sentCopyByUser, syncIdentities } from "./learning";
 import { entryKey, keyOf, matchSender, sameEntry, writtenAt } from "./lists";
 import { logEntry } from "./log";
 import { REASON_SENT_UNREADABLE, REASON_UNDECIDED, REASONS } from "./reasons";
@@ -695,9 +695,8 @@ export class Engine {
       return { error };
     }
     const { state, mail } = this.deps;
-    const context = { own, publicDomains: state.publicDomains, usualId: state.authServ.usual(message.accountId), usualCount: state.authServ.usualCount(message.accountId) };
     try {
-      return await sentByUser(authors.map(parseSender), () => mail.headers(message.id), context);
+      return await sentCopyByUser(state, own, message.accountId, authors.map(parseSender), () => mail.headers(message.id));
     } catch (error) {
       this.warn("The headers of a sent message could not be read", error);
       return { error };
@@ -705,63 +704,43 @@ export class Engine {
   }
 
   /**
-   * Learns the To, Cc and Bcc recipients of one sent message. A message of a Sent folder (`live` false) teaches only
-   * when the user wrote it, see writtenByUser; `skipped` says that it did not. Returns the number of changed entries,
-   * and the first failure of the address parser (an exception, not a value that holds no address), or null.
+   * Learns the To, Cc and Bcc recipients of one message of a Sent folder, only when the user wrote it, see
+   * writtenByUser; `skipped` says that it did not. Returns the number of changed entries, and the first failure of the
+   * address parser (an exception, not a value that holds no address), or null.
    */
   private async learnMessage(
     message: MessageInfo,
     own: ReadonlySet<string>,
     source: "sent" | "scan",
-    live = false,
   ): Promise<{ changed: number; unreadable: { error: unknown } | null; skipped: boolean }> {
-    const { state, now } = this.deps;
-    if (!live) {
-      const written = await this.writtenByUser(message, own);
-      if (written !== true) {
-        return { changed: 0, unreadable: written === false ? null : written, skipped: written === false };
-      }
+    const written = await this.writtenByUser(message, own);
+    if (written !== true) {
+      return { changed: 0, unreadable: written === false ? null : written, skipped: written === false };
     }
+    return { ...(await this.learnRecipientsOf(message, own, source)), skipped: false };
+  }
+
+  /** Learns the To, Cc and Bcc recipients of a message the user sent, see learnMessage. */
+  private async learnRecipientsOf(
+    message: Pick<MessageInfo, "accountId" | "recipients" | "ccList" | "bccList">,
+    own: ReadonlySet<string>,
+    source: "sent" | "scan",
+  ): Promise<{ changed: number; unreadable: { error: unknown } | null }> {
+    const { state, now } = this.deps;
     const { addresses, unreadable } = await recipientsOf(message, (raw) =>
       this.parsedAddresses(raw).catch((error: unknown) => {
         this.warn("A recipient could not be parsed", error);
         throw error;
       }),
     );
-    const { changed } = learnRecipients(
-      {
-        entries: state.entries,
-        publicDomains: state.publicDomains,
-        ownAddresses: own,
-        accountId: message.accountId,
-        scope: state.newEntryScope(message.accountId),
-        source,
-        now: now(),
-      },
-      addresses,
-    );
-    return { changed, unreadable, skipped: false };
+    return { changed: learnRecipientsOf(state, own, message.accountId, source, now(), addresses).changed, unreadable };
   }
 
-  /** Live send: teaches the recipients immediately. */
+  /** Live send: teaches the recipients immediately. The user just sent the message, so who wrote it is not asked. */
   async learnFromSend(accountId: string, rawRecipients: readonly string[]): Promise<void> {
     const { state } = this.deps;
     const context = await this.context();
-    const message: MessageInfo = {
-      id: 0,
-      accountId,
-      folder: null,
-      headerMessageId: "",
-      author: "",
-      recipients: [...rawRecipients],
-      ccList: [],
-      bccList: [],
-      subject: "",
-      date: 0,
-      size: 0,
-      read: true,
-    };
-    if ((await this.learnMessage(message, context.own, "sent", true)).changed > 0) {
+    if ((await this.learnRecipientsOf({ accountId, recipients: [...rawRecipients], ccList: [], bccList: [] }, context.own, "sent")).changed > 0) {
       state.whiteAdded = true;
       await state.saveEntries();
       await this.sweepScreening(context);

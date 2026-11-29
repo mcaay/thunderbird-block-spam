@@ -4,6 +4,7 @@ import { isPublic, ownDomains, parseSender, smartTarget } from "./address";
 import { checkSender } from "./authResults";
 import { addEntry, entryKey, liftDeciding, senderEntries } from "./lists";
 import type { EntryMap } from "./lists";
+import type { AppState } from "./state";
 import { SCOPE_ALL } from "./types";
 import type { MessageInfo, Scope, Sender } from "./types";
 
@@ -92,6 +93,18 @@ export async function recipientsOf(
   return { addresses, unreadable };
 }
 
+/** learnRecipients for a message the user sent from an account, into the scope of new entries. */
+export function learnRecipientsOf(
+  state: Pick<AppState, "entries" | "publicDomains" | "newEntryScope">,
+  own: ReadonlySet<string>,
+  accountId: string,
+  source: LearnContext["source"],
+  now: number,
+  addresses: readonly string[],
+): LearnSummary {
+  return learnRecipients({ entries: state.entries, publicDomains: state.publicDomains, ownAddresses: own, accountId, scope: state.newEntryScope(accountId), source, now }, addresses);
+}
+
 export function learnRecipients(ctx: LearnContext, rawAddresses: readonly string[]): LearnSummary {
   let changed = 0;
   for (const raw of rawAddresses) {
@@ -155,6 +168,17 @@ export async function sentByUser(authors: readonly (Sender | null)[], headers: (
   return authors.every(
     (author) => author !== null && own.has(author.address) && checkSender(read["authentication-results"], author, true, context.usualId, context.usualCount).kind === "verified",
   );
+}
+
+/** sentByUser for a copy in a Sent folder of an account, with what is known now of the server of that account. */
+export function sentCopyByUser(
+  state: Pick<AppState, "publicDomains" | "authServ">,
+  own: ReadonlySet<string>,
+  accountId: string,
+  authors: readonly (Sender | null)[],
+  headers: () => Promise<Record<string, string[]>>,
+): Promise<boolean> {
+  return sentByUser(authors, headers, { own, publicDomains: state.publicDomains, usualId: state.authServ.usual(accountId), usualCount: state.authServ.usualCount(accountId) });
 }
 
 /** ownDomains, kept per set of the user's addresses while the public domains stay the same: a scan asks for every message. */

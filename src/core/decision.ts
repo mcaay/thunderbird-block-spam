@@ -8,8 +8,7 @@ import type { ChainResult, Verdict } from "./chain";
 import { accountAsksAi, accountProtected, resolveProtectedFolders, resolveSentFolders } from "./folders";
 import { coAuthorsOf, forwardKeptAway, resolveEffectiveSender } from "./forward";
 import type { EffectiveSender } from "./forward";
-import { deliveredBy, learnRecipients, recipientsOf, sentByUser } from "./learning";
-import type { SentCopyContext } from "./learning";
+import { deliveredBy, learnRecipientsOf, recipientsOf, sentCopyByUser } from "./learning";
 import { aiListedAnotherAddress, entryKey, keyOf, matchSender } from "./lists";
 import type { EntryMap, NewEntry } from "./lists";
 import { neverBlockedDomains } from "./commands";
@@ -1711,8 +1710,7 @@ async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readon
       return "unknown";
     }
     if (kept) {
-      const context: SentCopyContext = { own, publicDomains: state.publicDomains, usualId: state.authServ.usual(copy.accountId), usualCount: state.authServ.usualCount(copy.accountId) };
-      return sentByUser(authors, headers, context).catch(() => "unknown" as const);
+      return sentCopyByUser(state, own, copy.accountId, authors, headers).catch(() => "unknown" as const);
     }
     if (authors.length === 0 || !authors.every((author) => author !== null && own.has(author.address)) || state.isProcessed("in", await processedId(copy))) {
       return false;
@@ -1766,10 +1764,7 @@ async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readon
       const { addresses, unreadable } = await recipientsOf(copy, (raw) => mail.parseAddresses(raw));
       // A recipient that cannot be parsed is not learned: the lookup is incomplete.
       incomplete ||= unreadable !== null;
-      const { changed } = learnRecipients(
-        { entries: state.entries, publicDomains: state.publicDomains, ownAddresses: own, accountId: copy.accountId, scope: state.newEntryScope(copy.accountId), source: "sent", now: now() },
-        addresses,
-      );
+      const { changed } = learnRecipientsOf(state, own, copy.accountId, "sent", now(), addresses);
       if (changed > 0) {
         state.whiteAdded = true;
         await state.saveEntries();
