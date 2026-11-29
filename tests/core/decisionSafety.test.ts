@@ -907,6 +907,28 @@ describe("a wrapped forward", () => {
     expect(blackEntries(h)).toEqual([]);
   });
 
+  it("reads X-Original-From and X-Original-Sender together: one of them on a list keeps it local, and nobody is listed", async () => {
+    const h = await forwarding();
+    h.ai.replies["*"] = 0.97;
+    h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), headers: { "x-original-from": ["cold@outreach.example"], "x-original-sender": ["anna@customer.example"] } });
+    h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), headers: { "x-original-from": ["anna@customer.example"], "x-original-sender": ["cold@outreach.example"] } });
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.log().map((entry) => [entry.sender, entry.outcome, entry.reason, entry.action])).toEqual([
+      ["cold@outreach.example", "no-verdict", "several-authors", "none"],
+      ["anna@customer.example", "trusted", "white-domain", "none"],
+    ]);
+    expect(blackEntries(h)).toEqual([]);
+  });
+
+  it("finds its original sender in the text whatever the size of the message, as attachments make it large", async () => {
+    const h = await forwarding();
+    h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), size: 20 * 1024 * 1024, body: "---------- Forwarded message ---------\nFrom: Anna <anna@customer.example>\nSubject: Order" });
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.log()[0]).toMatchObject({ outcome: "trusted", sender: "anna@customer.example", via: FORWARDER });
+  });
+
   it("finds its original sender in the forwarder's own text, while an AI service gets the text the reader sees", async () => {
     const h = await forwarding();
     const port: MailPort = h.mail;
@@ -1011,26 +1033,87 @@ describe("encrypted mail", () => {
     expect(h.log().map((entry) => entry.reason)).toEqual(["encrypted", "encrypted", "encrypted", "ai-below"]);
   });
 
-  it("is found at any depth of the structure, and by its armor anywhere in the text", async () => {
+  it("is found at any depth of the structure, and by its armor anywhere in the text: only the text outside goes", async () => {
     const h = await ready();
     const part = (contentType: string, parts: MimePart[] = [], body?: string): MimePart => ({ contentType, parts, ...(body === undefined ? {} : { body }) });
     const mixed = (...parts: MimePart[]): MimePart => part("multipart/mixed; boundary=a", parts);
     const nested = [
-      mixed(part("text/plain", [], "See below"), part('multipart/encrypted; protocol="application/pgp-encrypted"', [part("application/pgp-encrypted"), part("application/octet-stream")])),
+      mixed(part("text/plain", [], "See below"), part('multipart/encrypted; protocol="application/pgp-encrypted"', [part("application/pgp-encrypted"), part("text/plain", [], "Secret")])),
       mixed(part("application/pgp-encrypted")),
       mixed(part("application/pkcs7-mime; smime-type=enveloped-data")),
-      mixed(part("text/plain", [], "Hello,\n-----BEGIN PGP MESSAGE-----\nhQEMA...")),
-      { ...part("multipart/alternative"), decryption: "success" },
+      mixed(part("text/plain", [], "Hello,\n-----BEGIN PGP MESSAGE-----\nhQEMA...\n-----END PGP MESSAGE-----\nRegards")),
+      { ...part("multipart/alternative", [part("text/plain", [], "Decrypted")]), decryption: "success" },
     ];
     for (const [index, structure] of nested.entries()) {
       h.mail.put(INBOX1, { author: `n${index}@unknown.example`, date: arrived(h), structure });
     }
-    // Thunderbird gave the decrypted text, but the armor stands after a line of text.
+    // The armor stands after a line of text, and its last line is missing: everything from its first line is cut.
     h.mail.put(INBOX1, { author: "late@unknown.example", date: arrived(h), body: "Hi,\nhere it is:\n-----BEGIN PGP MESSAGE-----\nhQEMA..." });
-    h.mail.put(INBOX1, { author: "signed@unknown.example", date: arrived(h), structure: mixed(part("text/plain", [], "Hi"), part("application/pkcs7-mime; smime-type=signed-data")) });
+    h.mail.put(INBOX1, { author: "signed@unknown.example", date: arrived(h), body: "Hi", structure: mixed(part("text/plain", [], "Hi"), part("application/pkcs7-mime; smime-type=signed-data")) });
     await h.engine.tick();
-    expect(h.log().map((entry) => entry.reason)).toEqual(["encrypted", "encrypted", "encrypted", "encrypted", "encrypted", "encrypted", "ai-below"]);
-    expect(h.ai.calls).toHaveLength(1);
+    expect(h.log().map((entry) => [entry.sender, entry.reason])).toEqual([
+      ["n0@unknown.example", "ai-below"],
+      ["n1@unknown.example", "encrypted"],
+      ["n2@unknown.example", "encrypted"],
+      ["n3@unknown.example", "ai-below"],
+      ["n4@unknown.example", "encrypted"],
+      ["late@unknown.example", "ai-below"],
+      ["signed@unknown.example", "ai-below"],
+    ]);
+    const bodies = h.ai.calls.map((call) => call.payload.split("\n\n").slice(1).join("\n\n"));
+    expect(bodies).toEqual(["See below", "Hello,\n\nRegards", "Hi,\nhere it is:\n", "Hi"]);
+    // Text is read from the structure when a part may be encrypted, never through a read that may decrypt: only the
+    // signed message, which has no such part, is read as Thunderbird shows it.
+    expect(h.mail.bodyReads).toBe(1);
+  });
+
+  it("scores spam that carries a dummy encrypted part, an armor line or a part of disagreeing types by the text outside", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    const part = (contentType: string, extra: Partial<MimePart> = {}): MimePart => ({ contentType, parts: [], ...extra });
+    const spam = (dummy: MimePart): MimePart =>
+      part("multipart/mixed; boundary=a", { parts: [part("multipart/alternative; boundary=b", { parts: [part("text/plain", { body: "We sell SEO." }), part("text/html", { body: "<p>We sell <b>SEO</b>.</p>" })] }), dummy] });
+    const dummies = [
+      part("application/octet-stream", { filename: "x.p7m", dispositions: ['attachment; filename="x.p7m"'] }),
+      part("application/pgp-encrypted"),
+      part("text/plain", { body: "-----BEGIN PGP MESSAGE-----" }),
+      part("text/plain", { otherTypes: ["application/zip"], body: "Hidden" }),
+    ];
+    for (const [index, dummy] of dummies.entries()) {
+      h.mail.put(INBOX1, { author: `seo@spam${index}.example`, date: arrived(h), headers: deliveredBy(`spam${index}.example`), structure: spam(dummy) });
+    }
+    await h.engine.tick();
+    expect(h.ai.calls.map((call) => call.payload.split("\n\n").slice(1).join("\n\n"))).toEqual(Array.from({ length: 4 }, () => "We sell SEO."));
+    expect(h.log().map((entry) => [entry.outcome, entry.reason])).toEqual(Array.from({ length: 4 }, () => ["spam", "ai-above"]));
+    expect(h.mail.ids(INBOX1)).toEqual([]);
+    expect(h.mail.bodyReads).toBe(0);
+  });
+
+  it("moves mail with text outside its encrypted parts by the setting for mail without a verdict, and leaves mail that is all encrypted", async () => {
+    const h = await ready();
+    h.state.accessPoints = [];
+    h.state.settings.noVerdictAction = "junk";
+    const part = (contentType: string, extra: Partial<MimePart> = {}): MimePart => ({ contentType, parts: [], ...extra });
+    const partly = h.mail.put(INBOX1, { author: "a@unknown.example", date: arrived(h), structure: part("multipart/mixed; boundary=a", { parts: [part("text/plain", { body: "Hi" }), part("application/pgp-encrypted")] }) });
+    const whole = h.mail.put(INBOX1, { author: "b@unknown.example", date: arrived(h), structure: part("multipart/mixed; boundary=a", { parts: [part("text/plain", { body: " " }), part("application/pgp-encrypted")] }) });
+    await h.engine.tick();
+    expect(h.mail.ids(JUNK1)).toEqual([partly.id]);
+    expect(h.mail.ids(INBOX1)).toEqual([whole.id]);
+    expect(h.log().map((entry) => entry.reason)).toEqual(["no-ai", "encrypted"]);
+  });
+
+  it("waits while the text outside its encrypted parts cannot be converted, and the third time leaves it where it is, not sent", async () => {
+    const h = await ready();
+    h.mail.failConversion = true;
+    const part = (contentType: string, extra: Partial<MimePart> = {}): MimePart => ({ contentType, parts: [], ...extra });
+    h.mail.put(INBOX1, { author: "a@unknown.example", date: arrived(h), structure: part("multipart/mixed; boundary=a", { parts: [part("text/html", { body: "<p>Hi</p>" }), part("application/pgp-encrypted")] }) });
+    for (let tick = 0; tick < 2; tick += 1) {
+      await h.engine.tick();
+      expect(h.log()).toEqual([]);
+    }
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.log()).toMatchObject([{ outcome: "no-verdict", action: "none", reason: "unreadable" }]);
   });
 
   it("stays where it is also when no AI service gives a verdict, and waits while its structure cannot be read", async () => {
@@ -1064,7 +1147,7 @@ describe("encrypted mail", () => {
     expect(h.log().map((entry) => entry.reason)).toEqual(["encrypted", "ai-off-account"]);
   });
 
-  it("counts a structure cut at its depth limit and an S/MIME part of unknown kind as unreadable, and reads the parameters", async () => {
+  it("counts a structure cut at its depth limit and an S/MIME part of unknown kind as parts that may be encrypted, and reads the parameters", async () => {
     const h = await ready();
     const part = (contentType: string, parts: MimePart[] = []): MimePart => ({ contentType, parts });
     const cut: MimePart = { ...part("multipart/mixed; boundary=a", [part("text/plain")]), parts: [part("multipart/mixed", [])], truncated: true };
@@ -1083,11 +1166,12 @@ describe("encrypted mail", () => {
       await h.engine.tick();
     }
     const reasons = Object.fromEntries(h.log().map((entry) => [entry.sender, entry.reason]));
+    // Nothing of them stands outside such a part: they stay where they are, at once.
     expect(reasons).toEqual({
-      "cut@unknown.example": "unreadable",
-      "deep@unknown.example": "unreadable",
-      "odd@unknown.example": "unreadable",
-      "twice@unknown.example": "unreadable",
+      "cut@unknown.example": "encrypted",
+      "deep@unknown.example": "encrypted",
+      "odd@unknown.example": "encrypted",
+      "twice@unknown.example": "encrypted",
       "quoted@unknown.example": "encrypted",
       "signed@unknown.example": "ai-below",
     });
@@ -1104,13 +1188,13 @@ describe("encrypted mail", () => {
     h.mail.put(INBOX1, { author: "top-two@unknown.example", date: arrived(h), headers: { "content-type": ["text/plain; charset=utf-8", "application/pkcs7-mime; smime-type=enveloped-data"] } });
     // Nested, as Thunderbird reports the structure.
     h.mail.put(INBOX1, { author: "nested-name@unknown.example", date: arrived(h), structure: mixed(part("text/plain", { body: "Hi" }), part("application/octet-stream", { filename: "SMIME.P7M" })) });
-    h.mail.put(INBOX1, { author: "nested-file@unknown.example", date: arrived(h), structure: mixed(part("application/octet-stream", { disposition: 'attachment; filename*0="smime"; filename*1=".p7m"' })) });
+    h.mail.put(INBOX1, { author: "nested-file@unknown.example", date: arrived(h), structure: mixed(part("application/octet-stream", { dispositions: ['attachment; filename*0="smime"; filename*1=".p7m"'] })) });
     h.mail.put(INBOX1, { author: "nested-parsed@unknown.example", date: arrived(h), structure: mixed(part("text/plain; charset=utf-8", { otherTypes: ["application/pkcs7-mime"], body: "Hi" })) });
-    // Two types that disagree say nothing certain: the message waits, and the third time it stays where it is.
+    // Two types that disagree may hide an encrypted part: that part is left out, and without other text the message stays.
     h.mail.put(INBOX1, { author: "disagree@unknown.example", date: arrived(h), structure: mixed(part("text/plain", { otherTypes: ["application/zip"], body: "Hi" })) });
     h.mail.put(INBOX1, { author: "top-disagree@unknown.example", date: arrived(h), headers: { "content-type": ["text/plain", "text/html"] } });
     // An ordinary attachment with an encoded name, Thunderbird's type of a message and a type without its detail are plain.
-    const attachment = part("application/octet-stream", { filename: "invoice.pdf", disposition: "attachment; filename*=utf-8''faktura%20pa%c5%badziernik.pdf" });
+    const attachment = part("application/octet-stream", { filename: "invoice.pdf", dispositions: ["attachment; filename*=utf-8''faktura%20pa%c5%badziernik.pdf"] });
     const signed = part("application/pkcs7-mime; smime-type=signed-data", { otherTypes: ["application/pkcs7-mime"] });
     // A program that names the type of an unnamed attachment, or the registered form of an "x-" type, is no disagreement.
     const named = part('application/octet-stream; name="report.pdf"', { otherTypes: ["application/pdf"] });
@@ -1123,14 +1207,42 @@ describe("encrypted mail", () => {
       "top-name@unknown.example": "encrypted",
       "top-file@unknown.example": "encrypted",
       "top-two@unknown.example": "encrypted",
-      "nested-name@unknown.example": "encrypted",
+      // Its text stands outside the .p7m file, and goes.
+      "nested-name@unknown.example": "ai-below",
       "nested-file@unknown.example": "encrypted",
       "nested-parsed@unknown.example": "encrypted",
-      "disagree@unknown.example": "unreadable",
-      "top-disagree@unknown.example": "unreadable",
+      "disagree@unknown.example": "encrypted",
+      "top-disagree@unknown.example": "encrypted",
       "plain@unknown.example": "ai-below",
     });
-    expect(h.ai.calls).toHaveLength(1);
+    expect(h.ai.calls).toHaveLength(2);
+  });
+
+  it("reads every Content-Disposition of a nested part, and counts a file name it cannot read or names that disagree as possibly encrypted", async () => {
+    const h = await ready();
+    const part = (contentType: string, extra: Partial<MimePart> = {}): MimePart => ({ contentType, parts: [], ...extra });
+    const mixed = (...parts: MimePart[]): MimePart => part("multipart/mixed; boundary=a", { parts });
+    const file = (extra: Partial<MimePart>): MimePart => part("application/octet-stream", extra);
+    // Thunderbird's name and the first disposition say PDF; only a later disposition names the S/MIME file.
+    h.mail.put(INBOX1, { author: "second@unknown.example", date: arrived(h), structure: mixed(file({ filename: "a.pdf", dispositions: ['attachment; filename="a.pdf"', 'attachment; filename="smime.p7m"'] })) });
+    h.mail.put(INBOX1, { author: "q-word@unknown.example", date: arrived(h), structure: mixed(file({ dispositions: ['attachment; filename="=?utf-8?q?smime=2ep7m?="'] })) });
+    h.mail.put(INBOX1, { author: "b-word@unknown.example", date: arrived(h), structure: mixed(file({ dispositions: ['attachment; filename="=?utf-8?b?c21pbwuucddt?="'] })) });
+    h.mail.put(INBOX1, { author: "disagree@unknown.example", date: arrived(h), structure: mixed(file({ filename: "a.pdf", dispositions: ['attachment; filename="a.exe"'] })) });
+    // Such a part is left out; the text outside it goes.
+    h.mail.put(INBOX1, { author: "text@unknown.example", date: arrived(h), structure: mixed(part("text/plain", { body: "Hi" }), file({ dispositions: ["inline", 'attachment; filename="smime.p7m"'] })) });
+    // An ordinary attachment, its name given twice alike, is no such part.
+    h.mail.put(INBOX1, { author: "plain@unknown.example", date: arrived(h), body: "Hello", structure: mixed(part("text/plain", { body: "Hello" }), file({ filename: "a.pdf", dispositions: ['attachment; filename="a.pdf"'] })) });
+    await h.engine.tick();
+    expect(Object.fromEntries(h.log().map((entry) => [entry.sender, entry.reason]))).toEqual({
+      "second@unknown.example": "encrypted",
+      "q-word@unknown.example": "encrypted",
+      "b-word@unknown.example": "encrypted",
+      "disagree@unknown.example": "encrypted",
+      "text@unknown.example": "ai-below",
+      "plain@unknown.example": "ai-below",
+    });
+    expect(h.ai.calls.map((call) => call.payload.split("\n\n").slice(1).join("\n\n"))).toEqual(["Hi", "Hello"]);
+    expect(h.mail.bodyReads).toBe(1);
   });
 
   it("counts as not scored in a test", async () => {

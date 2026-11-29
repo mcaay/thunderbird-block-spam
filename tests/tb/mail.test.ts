@@ -34,12 +34,12 @@ describe("the structure of a message as Thunderbird reports it", () => {
     expect(getFull).toHaveBeenCalledWith(7, { decrypt: false });
   });
 
-  it("keeps every Content-Type a part carries, the type Thunderbird parsed when it differs, and the file name", async () => {
+  it("keeps every Content-Type and Content-Disposition a part carries, the type Thunderbird parsed when it differs, and the file name", async () => {
     const getFull = vi.fn(async () => ({
       contentType: "multipart/mixed",
       parts: [
         { contentType: "application/pkcs7-mime", headers: { "Content-Type": ["text/plain; charset=utf-8"], "content-type": ["text/html"] }, body: "Hi" },
-        { contentType: "application/octet-stream", name: "smime.p7m", headers: { "Content-Disposition": ['attachment; filename="SMIME.P7M"'] } },
+        { contentType: "application/octet-stream", name: "smime.p7m", headers: { "Content-Disposition": ['attachment; filename="SMIME.P7M"'], "content-disposition": ['attachment; filename="a.pdf"'] } },
       ],
     }));
     const mail = await mailWith({ getFull });
@@ -47,7 +47,7 @@ describe("the structure of a message as Thunderbird reports it", () => {
       contentType: "multipart/mixed",
       parts: [
         { contentType: "text/plain; charset=utf-8", otherTypes: ["text/html", "application/pkcs7-mime"], body: "Hi", parts: [] },
-        { contentType: "application/octet-stream", filename: "smime.p7m", disposition: 'attachment; filename="smime.p7m"', parts: [] },
+        { contentType: "application/octet-stream", filename: "smime.p7m", dispositions: ['attachment; filename="smime.p7m"', 'attachment; filename="a.pdf"'], parts: [] },
       ],
     });
   });
@@ -144,12 +144,12 @@ describe("a read that Thunderbird does not answer", () => {
     vi.useRealTimers();
   });
 
-  it("gives up after 30 seconds, for the text and the attachments as for the headers and the structure", async () => {
+  it("gives up after 30 seconds, for the text, its conversion and the attachments as for the headers and the structure", async () => {
     vi.useFakeTimers();
     const pending = () => new Promise<never>(() => undefined);
-    const mail = await mailWith({ getHeaders: pending, getFull: pending, listInlineTextParts: pending, listAttachments: pending });
+    const mail = await mailWith({ getHeaders: pending, getFull: pending, listInlineTextParts: pending, listAttachments: pending }, { messengerUtilities: { convertToPlainText: pending } });
     const failed: string[] = [];
-    const reads = [mail.headers(1), mail.structure(1), mail.bodyText(1), mail.forwardText(1), mail.attachedMessageFrom(1, "Offer")];
+    const reads = [mail.headers(1), mail.structure(1), mail.bodyText(1), mail.forwardText(1), mail.attachedMessageFrom(1, "Offer"), mail.plainText("<p>Hi</p>")];
     for (const read of reads) {
       read.catch((error: unknown) => failed.push(error instanceof Error ? error.name : String(error)));
     }
@@ -157,7 +157,7 @@ describe("a read that Thunderbird does not answer", () => {
     expect(failed).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
     // A read that timed out says so, so that the decision waits for the next check instead of sending less.
-    expect(failed).toEqual(["ReadTimedOut", "ReadTimedOut", "ReadTimedOut", "ReadTimedOut", "ReadTimedOut"]);
+    expect(failed).toEqual(["ReadTimedOut", "ReadTimedOut", "ReadTimedOut", "ReadTimedOut", "ReadTimedOut", "ReadTimedOut"]);
   });
 });
 
