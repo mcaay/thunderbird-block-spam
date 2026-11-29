@@ -1829,6 +1829,8 @@ export class Engine {
     // The fields of the request, read before anything is awaited: a cap is kept only for the service as it was tested.
     const request = requestOf(point);
     const caps: readonly (OutputCap | undefined)[] = point.type === "openai-chat" ? OUTPUT_CAPS : [undefined];
+    /** True once the cap the service accepted is set on it: it is stored also when the second sample fails. */
+    let capLearned = false;
     try {
       let tried = 0;
       let answer: { score: number; cap: OutputCap | undefined } | null = null;
@@ -1844,17 +1846,17 @@ export class Engine {
           }
         }
       }
+      // A service edited while it was tested keeps what it has: the test was of a configuration that is gone.
+      if (answer.cap !== undefined && point.outputCap !== answer.cap && sameRequest(point, request)) {
+        point.outputCap = answer.cap;
+        capLearned = true;
+      }
       // A service that calls every email spam would send real mail to Spam: the sample that is not spam tells it, with
       // the form of cap the service just accepted. One request more, never with mail.
       const notSpam = await ai.score(point, state.settings.prompt, NOT_SPAM_SAMPLE_PAYLOAD, undefined, answer.cap);
       const cutoff = state.settings.cutoff;
-      let changed = false;
-      // A service edited while it was tested keeps what it has: the test was of a configuration that is gone.
+      let changed = capLearned;
       const current = sameRequest(point, request);
-      if (answer.cap !== undefined && point.outputCap !== answer.cap && current) {
-        point.outputCap = answer.cap;
-        changed = true;
-      }
       // Read when the answers are there: a hold after a tool call that another request set meanwhile stays too.
       const held = onToolHold(point);
       // Held because ordinary mail scored as spam, and it still does: such a test does not show that it works again.
@@ -1875,13 +1877,14 @@ export class Engine {
       }
       return { ok: true, score: answer.score, notSpam };
     } catch (error) {
+      let changed = capLearned;
       if (error instanceof AccessPointError && error.kind === "tool" && sameRequest(point, request)) {
         // A harmless sample proves nothing about the next message: the service gets no mail until it is edited and
         // saved. A service edited while it was tested was saved since, which is what ends such a hold.
         point.needsAttention = true;
         point.hold = "tool";
         point.lastError = error.message;
-        await state.saveAccessPoints();
+        changed = true;
       } else if (
         error instanceof AccessPointError &&
         SAMPLE_HOLDS.has(error.kind) &&
@@ -1896,6 +1899,9 @@ export class Engine {
         point.needsAttention = true;
         point.hold = "sample";
         point.lastError = error.message;
+        changed = true;
+      }
+      if (changed) {
         await state.saveAccessPoints();
       }
       const message = error instanceof AccessPointError ? error.message : errorText(error);

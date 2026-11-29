@@ -2087,6 +2087,21 @@ describe("test tools", () => {
       }
     });
 
+    it("keeps the form it learned when the sample that is not spam fails afterwards", async () => {
+      const h = await harness();
+      const point = accessPoint();
+      h.state.accessPoints = [point];
+      h.ai.replies["*"] = refusing({ "completion-16000": 400 });
+      h.ai.notSpam = new AccessPointError("transient", "HTTP 500");
+      expect(await h.engine.testAccessPoint(point)).toEqual({ ok: false, error: "HTTP 500" });
+      expect(point).toMatchObject({ outputCap: "tokens-16000", needsAttention: false });
+      expect((h.store.data.accessPoints as AccessPoint[])[0]?.outputCap).toBe("tokens-16000");
+      // A failure of that sample that does not depend on the message holds the service, as one of the first does.
+      h.ai.notSpam = new AccessPointError("setup", DIAGNOSTICS.notNumber);
+      expect(await h.engine.testAccessPoint(point)).toEqual({ ok: false, error: DIAGNOSTICS.notNumber });
+      expect(point).toMatchObject({ needsAttention: true, hold: "sample", lastError: DIAGNOSTICS.notNumber });
+    });
+
     it("learns no cap for other types, nor for a service edited while it was tested", async () => {
       for (const type of ["anthropic", "systemone", "openai-decisions", "chatgpt"] as const) {
         const { point, result, tried } = await tested({}, { type });
