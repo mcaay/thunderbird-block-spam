@@ -293,10 +293,14 @@ export function checkSender(values: readonly string[] | undefined, sender: Sende
  * Null when it says nothing of the kind, also when the header is not the server's or the server is not known yet.
  */
 export function explicitFailure(values: readonly string[] | undefined, sender: Sender, usualId: string | null): string | null {
-  if (usualId === null || usualId === NO_HEADER) {
+  if (usualId === NO_HEADER) {
     return null;
   }
-  const headers = serverHeaders(values, usualId);
+  // Before the account's server is known, the newest header is taken at its word for a failure. A failure only ever
+  // withholds trust (the message stays where it is and is never sent), so a forged one costs nothing, while waiting
+  // until the server is known would trust a forged client in the first days.
+  const newest = values?.[0];
+  const headers = usualId === null ? (newest === undefined ? null : [parseAuthenticationResults(newest)]) : serverHeaders(values, usualId);
   if (headers === null) {
     return null;
   }

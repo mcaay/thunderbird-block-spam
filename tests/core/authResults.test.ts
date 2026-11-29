@@ -153,11 +153,15 @@ describe("the Authentication-Results headers of the account's server", () => {
     expect(checkSender([header], supplier, true, OWN)).toMatchObject({ kind: "unverified" });
   });
 
-  it("finds an explicit DMARC failure for the From domain, only in the server's own header", () => {
+  it("finds an explicit DMARC failure for the From domain in the server's own header, or in the newest one before the server is known", () => {
     expect(explicitFailure(["mx.mycompany.example; dmarc=fail header.from=supplier.example"], supplier, OWN)).toBe("dmarc=fail header.from=supplier.example");
     expect(explicitFailure(["mx.mycompany.example; dmarc=none header.from=supplier.example"], supplier, OWN)).toBeNull();
     expect(explicitFailure(["mx.forged.example; dmarc=fail header.from=supplier.example"], supplier, OWN)).toBeNull();
-    expect(explicitFailure(["mx.mycompany.example; dmarc=fail header.from=supplier.example"], supplier, null)).toBeNull();
+    // Before the server is known, the newest header is taken at its word for a failure: it only withholds trust.
+    expect(explicitFailure(["mx.mycompany.example; dmarc=fail header.from=supplier.example"], supplier, null)).toBe("dmarc=fail header.from=supplier.example");
+    expect(explicitFailure(["mx.mycompany.example; dmarc=pass header.from=supplier.example", "x; dmarc=fail header.from=supplier.example"], supplier, null)).toBeNull();
+    // A server known to write no such header: any header is somebody else's.
+    expect(explicitFailure(["mx.mycompany.example; dmarc=fail header.from=supplier.example"], supplier, NO_HEADER)).toBeNull();
     expect(explicitFailure(undefined, supplier, OWN)).toBeNull();
   });
 });
