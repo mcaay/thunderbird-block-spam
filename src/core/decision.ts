@@ -8,7 +8,7 @@ import type { ChainResult } from "./chain";
 import { accountAsksAi, accountProtected, resolveSentFolders } from "./folders";
 import { forwardKeptAway, resolveEffectiveSender } from "./forward";
 import type { EffectiveSender } from "./forward";
-import { DELIVERY_HEADERS, learnRecipients, sentByUser } from "./learning";
+import { DELIVERY_HEADERS, learnRecipients, recipientsOf, sentByUser } from "./learning";
 import type { SentCopyContext } from "./learning";
 import { aiListedAnotherAddress, entryKey, keyOf, matchSender } from "./lists";
 import { neverBlockedDomains } from "./logAction";
@@ -1228,18 +1228,9 @@ async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: rea
         continue;
       }
       found = true;
-      const addresses: string[] = [];
-      for (const raw of [...copy.recipients, ...copy.ccList, ...copy.bccList]) {
-        if (raw.trim() === "") {
-          continue;
-        }
-        try {
-          addresses.push(...(await mail.parseAddresses(raw)));
-        } catch {
-          // A recipient that cannot be parsed is not learned: the lookup is incomplete.
-          incomplete = true;
-        }
-      }
+      const { addresses, unreadable } = await recipientsOf(copy, (raw) => mail.parseAddresses(raw));
+      // A recipient that cannot be parsed is not learned: the lookup is incomplete.
+      incomplete ||= unreadable !== null;
       const { changed } = learnRecipients(
         { entries: state.entries, publicDomains: state.publicDomains, ownAddresses: own, accountId: copy.accountId, scope: state.newEntryScope(copy.accountId), source: "sent", now: now() },
         addresses,

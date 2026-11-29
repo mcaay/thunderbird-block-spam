@@ -12,7 +12,7 @@ import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtected, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders } from "./folders";
 import { forwardKeptAway } from "./forward";
-import { learnRecipients, sentByUser, syncIdentities } from "./learning";
+import { learnRecipients, recipientsOf, sentByUser, syncIdentities } from "./learning";
 import { entryKey, keyOf, matchSender, sameEntry, writtenAt } from "./lists";
 import { logEntry, REASON_SENT_UNREADABLE, REASON_UNDECIDED } from "./log";
 import { applyLogAction, expectsMove } from "./logAction";
@@ -658,19 +658,12 @@ export class Engine {
         return { changed: 0, unreadable: written === false ? null : written, skipped: written === false };
       }
     }
-    const addresses: string[] = [];
-    let unreadable: { error: unknown } | null = null;
-    for (const raw of [...message.recipients, ...message.ccList, ...message.bccList]) {
-      if (raw.trim() === "") {
-        continue;
-      }
-      try {
-        addresses.push(...(await this.parsedAddresses(raw)));
-      } catch (error) {
+    const { addresses, unreadable } = await recipientsOf(message, (raw) =>
+      this.parsedAddresses(raw).catch((error: unknown) => {
         this.warn("A recipient could not be parsed", error);
-        unreadable ??= { error };
-      }
-    }
+        throw error;
+      }),
+    );
     const { changed } = learnRecipients(
       {
         entries: state.entries,

@@ -5,7 +5,7 @@ import { checkSender } from "./authResults";
 import { addEntry, entryKey, keyOf, matchSender } from "./lists";
 import type { EntryMap } from "./lists";
 import { SCOPE_ALL } from "./types";
-import type { Scope, Sender } from "./types";
+import type { MessageInfo, Scope, Sender } from "./types";
 
 export interface LearnContext {
   entries: EntryMap;
@@ -83,6 +83,29 @@ export function learnRecipient(ctx: LearnContext, rawAddress: string): LearnStat
 export interface LearnSummary {
   /** New or replaced white list entries. */
   changed: number;
+}
+
+/**
+ * The addresses of the To, Cc and Bcc recipients of a sent message, by Thunderbird's parser (`parse`), and the first
+ * failure of the parser (an exception, not a value that holds no address), or null.
+ */
+export async function recipientsOf(
+  message: Pick<MessageInfo, "recipients" | "ccList" | "bccList">,
+  parse: (raw: string) => Promise<string[]>,
+): Promise<{ addresses: string[]; unreadable: { error: unknown } | null }> {
+  const addresses: string[] = [];
+  let unreadable: { error: unknown } | null = null;
+  for (const raw of [...message.recipients, ...message.ccList, ...message.bccList]) {
+    if (raw.trim() === "") {
+      continue;
+    }
+    try {
+      addresses.push(...(await parse(raw)));
+    } catch (error) {
+      unreadable ??= { error };
+    }
+  }
+  return { addresses, unreadable };
 }
 
 export function learnRecipients(ctx: LearnContext, rawAddresses: readonly string[]): LearnSummary {

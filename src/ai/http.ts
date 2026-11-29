@@ -166,7 +166,8 @@ export async function readText(response: Response, limit: number = RESPONSE_LIMI
   }
 }
 
-async function readBody(response: Response): Promise<unknown> {
+/** Reads a response body as JSON, or as the raw text when it is not JSON. */
+export async function readBody(response: Response): Promise<unknown> {
   const text = await readText(response);
   try {
     return JSON.parse(text) as unknown;

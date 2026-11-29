@@ -630,16 +630,7 @@ export class AppState {
       [KEY_SETTINGS]: next.settings,
       [KEY_ENTRIES]: [...next.entries.values()],
       [KEY_ACCESS_POINTS]: next.accessPoints,
-      [KEY_META]: {
-        lastTick: this.lastTick,
-        hostId: this.hostId,
-        scanned,
-        scanFrom,
-        mailConsentSeen: this.mailConsentSeen,
-        forwardingChangedAt,
-        joinedAi: this.joinedAi,
-        joinedNotice: this.joinedNotice,
-      } satisfies Meta,
+      [KEY_META]: this.meta({ scanned, scanFrom, forwardingChangedAt }),
     });
     this.forwardingChangedAt = forwardingChangedAt;
     const changedMeanwhile = JSON.stringify(this.settings) !== JSON.stringify(base);
@@ -711,19 +702,23 @@ export class AppState {
     return this.unresolved.since(Math.max(now - UNRESOLVED_FORWARD_DAYS * 24 * 60 * 60 * 1000, this.forwardingChangedAt ?? 0));
   }
 
+  /** The record of `meta` as it is now, with `changes`. */
+  private meta(changes: Partial<Meta> = {}): Meta {
+    return {
+      lastTick: this.lastTick,
+      hostId: this.hostId,
+      scanned: this.scanned,
+      scanFrom: this.scanFrom,
+      mailConsentSeen: this.mailConsentSeen,
+      forwardingChangedAt: this.forwardingChangedAt,
+      joinedAi: this.joinedAi,
+      joinedNotice: this.joinedNotice,
+      ...changes,
+    };
+  }
+
   private async saveMeta(): Promise<void> {
-    await this.put({
-      [KEY_META]: {
-        lastTick: this.lastTick,
-        hostId: this.hostId,
-        scanned: this.scanned,
-        scanFrom: this.scanFrom,
-        mailConsentSeen: this.mailConsentSeen,
-        forwardingChangedAt: this.forwardingChangedAt,
-        joinedAi: this.joinedAi,
-        joinedNotice: this.joinedNotice,
-      } satisfies Meta,
-    });
+    await this.put({ [KEY_META]: this.meta() });
   }
 
   /**

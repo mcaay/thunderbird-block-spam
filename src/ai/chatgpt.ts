@@ -15,7 +15,7 @@ import {
   NO_REDIRECT,
   parseRetryAfter,
   privateInit,
-  readText,
+  readBody,
   request,
   RESPONSE_LIMIT_BYTES,
   statusError,
@@ -331,14 +331,7 @@ async function requestAnswer(
       return null;
     }
     if (!response.ok) {
-      const raw = await readText(response);
-      let body: unknown = raw;
-      try {
-        body = JSON.parse(raw) as unknown;
-      } catch {
-        body = raw;
-      }
-      throw planError(errorCodeFromBody(body), response.status, response.headers.get("retry-after"), deps.now());
+      throw planError(errorCodeFromBody(await readBody(response)), response.status, response.headers.get("retry-after"), deps.now());
     }
     if (response.body === null) {
       throw new AccessPointError("setup", DIAGNOSTICS.answerEmpty);
