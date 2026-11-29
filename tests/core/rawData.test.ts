@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { rawDataWithoutSecrets } from "../../src/core/rawData";
-import { KEY_PASSED } from "../../src/core/keys";
+import { KEY_AUTHSERV, KEY_PASSED } from "../../src/core/keys";
 
 describe("the raw data offered for download", () => {
   const auth = { clientId: "oaiapp_1", subject: "user-1", email: "user@example.com", idToken: "id-1", accessToken: "access-1", refreshToken: "refresh-1", expiresAt: 5, earliestRefreshAt: 0, scopes: ["openid"] };
@@ -23,12 +23,13 @@ describe("the raw data offered for download", () => {
       "log:0": raw["log:0"],
       accessPoints: [
         { id: "openai", type: "openai-chat", apiKey: "" },
-        { id: "plan", type: "chatgpt", apiKey: "", auth: { clientId: "oaiapp_1", expiresAt: 5, earliestRefreshAt: 0, scopes: ["openid"], idToken: "", accessToken: "", refreshToken: "" } },
+        { id: "plan", type: "chatgpt", apiKey: "", auth: { expiresAt: 5, earliestRefreshAt: 0, scopes: ["openid"], idToken: "", accessToken: "", refreshToken: "" } },
       ],
     });
     const text = JSON.stringify(cleaned);
-    // Neither the tokens nor what names the ChatGPT account (its e-mail address and its subject at OpenAI).
-    for (const secret of ["sk-secret", "id-1", "access-1", "refresh-1", "pkce-verifier", "user@example.com", "user-1"]) {
+    // Neither the tokens nor what names the ChatGPT account (its e-mail address and its subject at OpenAI) or the
+    // client it registered as.
+    for (const secret of ["sk-secret", "id-1", "access-1", "refresh-1", "pkce-verifier", "user@example.com", "user-1", "oaiapp_1"]) {
       expect(text).not.toContain(secret);
     }
     // The stored data itself is not changed.
@@ -41,6 +42,23 @@ describe("the raw data offered for download", () => {
     expect(rawDataWithoutSecrets(raw)).toEqual({ entries: raw.entries });
     // The stored data itself is not changed: there the index keeps a later verdict from blocking those senders.
     expect(raw[KEY_PASSED]).toBe(passed);
+  });
+
+  it("leaves out the installation id and the samples the server of each account is learned from, and keeps the rest", () => {
+    const meta = { lastTick: 7, hostId: "urn:uuid:1234", scanned: [{ accountId: "account1", folders: ["/Sent"] }], scanFrom: null, mailConsentSeen: true, forwardingChangedAt: null, joinedAi: [], joinedNotice: [] };
+    const servers = { account1: { usual: "mx.mycompany.example", samples: [["mx.mycompany.example", 1, "0a1b2c3d", 20400]] }, account2: { usual: null, samples: [] } };
+    const raw = { meta, [KEY_AUTHSERV]: servers, entries: [] };
+    const cleaned = rawDataWithoutSecrets(raw);
+    const { hostId: _hostId, ...rest } = meta;
+    expect(cleaned).toEqual({ meta: rest, [KEY_AUTHSERV]: { account1: { usual: "mx.mycompany.example" }, account2: { usual: null } }, entries: [] });
+    expect(JSON.stringify(cleaned)).not.toContain("0a1b2c3d");
+    expect(JSON.stringify(cleaned)).not.toContain("urn:uuid:1234");
+    // Malformed, it is left out, never copied.
+    expect(rawDataWithoutSecrets({ [KEY_AUTHSERV]: "0a1b2c3d" })).toEqual({});
+    expect(rawDataWithoutSecrets({ [KEY_AUTHSERV]: { account1: "0a1b2c3d", account2: { usual: 5, samples: [] } } })).toEqual({ [KEY_AUTHSERV]: { account2: {} } });
+    // The stored data itself is not changed.
+    expect(meta.hostId).toBe("urn:uuid:1234");
+    expect(servers.account1.samples).toHaveLength(1);
   });
 
   it("reads malformed data leniently, and keeps only fields it knows to be safe, whatever the shape", () => {
