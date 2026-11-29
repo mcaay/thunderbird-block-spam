@@ -934,8 +934,22 @@ export function revocationUnconfirmed(text: string): Promise<DialogResult> {
 }
 
 /**
+ * Says, once a ChatGPT sign-in ended with the removal of its service or Reset, that the login on OpenAI's own page stays
+ * in Thunderbird and how to end it. `unconfirmed`, when OpenAI did not confirm the end of a session, comes first.
+ */
+export function openAiLoginStays(unconfirmed: string | null): Promise<DialogResult> {
+  return dialog({
+    title: unconfirmed === null ? t("chatgptLoginStaysTitle") : t("chatgptRevocationTitle"),
+    body: unconfirmed === null ? [t("chatgptLoginStays")] : [unconfirmed, t("chatgptLoginStays")],
+    confirmLabel: t("ok"),
+    hideCancel: true,
+  });
+}
+
+/**
  * Asks before everything is erased, and erases it: `body` says what goes, `after` is what the page does next. The
- * services whose end of session OpenAI did not confirm are named afterwards, as when one service is removed.
+ * services whose end of session OpenAI did not confirm are named afterwards, as when one service is removed, and once
+ * a sign-in ended, that the login on OpenAI's own page stays in Thunderbird.
  */
 export function resetDialog(body: string, after: () => unknown): void {
   void dialog({
@@ -944,10 +958,10 @@ export function resetDialog(body: string, after: () => unknown): void {
     confirmLabel: t("fatalResetConfirm"),
     danger: true,
     onConfirm: async () => {
-      const { unconfirmed, kept } = await send("resetData", {});
+      const { unconfirmed, kept, signInsEnded } = await send("resetData", {});
       await after();
-      if (unconfirmed.length > 0) {
-        await revocationUnconfirmed(t("revocationUnconfirmedOf", unconfirmed.join(", ")));
+      if (unconfirmed.length > 0 || signInsEnded) {
+        await openAiLoginStays(unconfirmed.length > 0 ? t("revocationUnconfirmedOf", unconfirmed.join(", ")) : null);
       }
       // A permission that Thunderbird did not take back, or could not say about, is named: the reset is not silent about it.
       if (kept === null || kept.length > 0) {

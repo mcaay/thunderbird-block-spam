@@ -20,6 +20,7 @@ import { diagnosticSentence } from "../diagnostic";
 import {
   address,
   addressed,
+  announce,
   bar,
   button,
   byId,
@@ -36,6 +37,7 @@ import {
   learnMore,
   named,
   notice,
+  openAiLoginStays,
   option,
   paneLink,
   reconcile,
@@ -568,11 +570,12 @@ export function aiSection(shell: Shell): Section {
         ...consentAccounts(model),
         t("plainModelHint"),
         // Removing the add-on alone leaves the session at OpenAI open: said where the sign-in is agreed to, and in the
-        // editor. What a sign-in sends besides what the user types on OpenAI's page is in its details.
+        // editor. Signing in on the tab leaves OpenAI's own login in Thunderbird, the browser does not: said with the
+        // label of its button. What a sign-in sends besides what the user types on OpenAI's page is in its details.
         h(
           "p",
           {},
-          ...withDestination(t("chatgptConsentManage", signInHost), signInHost),
+          ...withDestination(t("chatgptConsentManage", signInHost, t("signInOpenBrowser")), signInHost),
           " ",
           ...withMore(t("chatgptRemoveFirst"), learnMore(t("signInTitle"), t("chatgptSignInHints"))),
         ),
@@ -1522,8 +1525,9 @@ export function aiSection(shell: Shell): Section {
               const { revocationConfirmed } = await send("removeAccessPoint", { id: point.id, keep: editor?.held() ?? [] });
               tests.delete(point.id);
               forgetDiscarded();
-              if (!revocationConfirmed) {
-                await revocationUnconfirmed(t("chatgptRevocationUnconfirmed"));
+              // The sign-in ended with the service; the login on OpenAI's own page is Thunderbird's and stays.
+              if (point.type === "chatgpt" || !revocationConfirmed) {
+                await openAiLoginStays(revocationConfirmed ? null : t("chatgptRevocationUnconfirmed"));
               }
             },
           }),
@@ -1591,8 +1595,11 @@ export function aiSection(shell: Shell): Section {
       button(t("chatgptSignOut"), () =>
         void guard(async () => {
           const { revocationConfirmed } = await send("signOut", { id: point.id });
-          // Signed out: the two buttons go, and the keyboard goes on in the editor.
-          group.hidden = true;
+          // Signed out: the two buttons go, and the keyboard goes on in the editor. Where they stood, the editor says that
+          // the login on OpenAI's own page stays in Thunderbird, and how to end it.
+          const said = h("div", { class: "description", attrs: { role: "status" } });
+          replace(group, said);
+          announce(said, t("chatgptLoginStays"));
           back();
           if (!revocationConfirmed) {
             await revocationUnconfirmed(t("chatgptRevocationUnconfirmed"));

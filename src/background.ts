@@ -2957,6 +2957,8 @@ const handlers: Handlers = {
     resets += 1;
     let unconfirmed: string[] = [];
     let kept: string[] | null = [];
+    /** A ChatGPT sign-in was ended: the page then says that the login on OpenAI's own page stays in Thunderbird. */
+    let signInsEnded = false;
     try {
       // The sign-ins end first, before anything is awaited: a renewal still running finds its sign-in gone and ends the
       // session it gets, and a code exchange that completes finds its attempt over and ends the new session too.
@@ -3003,6 +3005,7 @@ const handlers: Handlers = {
         })
         .map((item) => ({ name: item.name, auth: { clientId: item.clientId, refreshToken: item.refreshToken } }));
       unconfirmed = [...new Set([...(await revokeAll([...sessions, ...pending])), ...late])];
+      signInsEnded = sessions.length > 0 || pending.length > 0 || unconfirmed.length > 0;
       await store.clear();
       kept = await releaseEverything();
       app = null;
@@ -3016,7 +3019,7 @@ const handlers: Handlers = {
     }
     await syncAlarm();
     requestTick();
-    return { unconfirmed, kept };
+    return { unconfirmed, kept, signInsEnded };
   },
 
   async selection({ tabId, confirm }) {

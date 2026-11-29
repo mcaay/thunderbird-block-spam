@@ -220,7 +220,7 @@ describe("reset", () => {
     const openai = await fakeOpenAi();
     const background = await loadBackground(fake, openai.http.fetch);
     expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { fatal: expect.stringContaining("cutoff") } });
-    expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: [], kept: [] } });
+    expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: [], kept: [], signInsEnded: true } });
     expect(openai.revoked()).toEqual(["refresh-1"]);
     expect(fake.storage[KEY_ACCESS_POINTS]).toBeUndefined();
     expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { fatal: null } });
@@ -235,7 +235,7 @@ describe("reset", () => {
     openai.handlers[REVOKE_URL] = () => new Response("", { status: 503 });
     const background = await loadBackground(fake, openai.http.fetch);
     await settle();
-    expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: ["Work plan"], kept: [] } });
+    expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: ["Work plan"], kept: [], signInsEnded: true } });
     expect(fake.storage[KEY_ACCESS_POINTS]).toBeUndefined();
   });
 
@@ -257,7 +257,7 @@ describe("reset", () => {
     const reset = background.send("resetData", {});
     await settle();
     openai.release();
-    expect(await reset).toEqual({ ok: true, result: { unconfirmed: ["Work plan"], kept: [] } });
+    expect(await reset).toEqual({ ok: true, result: { unconfirmed: ["Work plan"], kept: [], signInsEnded: true } });
     expect(await test).toMatchObject({ ok: true, result: { ok: false } });
     expect([...openai.revoked()].sort()).toEqual(["refresh-1", "refresh-2"]);
     // Nothing of the renewed sign-in is stored or sent with.
@@ -280,7 +280,7 @@ describe("reset", () => {
     const reset = background.send("resetData", {});
     await settle();
     openai.release();
-    expect(await reset).toEqual({ ok: true, result: { unconfirmed: ["chatgptDefaultName"], kept: [] } });
+    expect(await reset).toEqual({ ok: true, result: { unconfirmed: ["chatgptDefaultName"], kept: [], signInsEnded: true } });
     expect(await finishing).toMatchObject({ ok: false });
     expect(openai.revoked()).toEqual(["refresh-new"]);
     expect(fake.storage[KEY_ACCESS_POINTS]).toBeUndefined();
@@ -343,7 +343,7 @@ describe("reset", () => {
     const background = await loadBackground(fake, fakeFetch({}).fetch);
     await settle();
     await background.send("startScan", { from: null, to: null });
-    expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: [], kept: [] } });
+    expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: [], kept: [], signInsEnded: false } });
     await settle();
     // Only what a fresh start writes: no entry the scan learned, no record of the scan.
     const entries = (fake.storage[KEY_ENTRIES] as { source: string }[] | undefined) ?? [];
@@ -365,7 +365,7 @@ describe("reset", () => {
     const reset = background.send("resetData", {});
     background.fire(fake.api.commands.onCommand as unknown as FakeEvent, "block-domain", { id: 1, type: "mail", active: true });
     background.fire(fake.api.menus.onClicked as unknown as FakeEvent, { menuItemId: "block-address", selectedMessages: { id: null, messages: [message] } });
-    expect(await reset).toEqual({ ok: true, result: { unconfirmed: [], kept: [] } });
+    expect(await reset).toEqual({ ok: true, result: { unconfirmed: [], kept: [], signInsEnded: false } });
     await settle();
     expect(fake.moves).toEqual([]);
     expect(fake.notifications).toEqual([]);
@@ -3026,7 +3026,7 @@ describe("optional permissions, given back when nothing needs them", () => {
     const { fake, background } = await setup([openai], ["https://api.openai.com/*", "moz-extension://block-spam/*"]);
     fake.grantedApis.add("accountsFolders");
     fake.dataCollection = new Set(["personalCommunications", "personallyIdentifyingInfo"]);
-    expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: [], kept: [] } });
+    expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: [], kept: [], signInsEnded: false } });
     // What the add-on can ask for goes back; an origin it never asks for is neither handed to Thunderbird nor named.
     expect(fake.removedPermissions.flatMap((set) => set.origins ?? [])).not.toContain("moz-extension://block-spam/*");
     fake.granted.delete("moz-extension://block-spam/*");
@@ -3040,11 +3040,11 @@ describe("optional permissions, given back when nothing needs them", () => {
     kept.fake.grantedApis.add("accountsFolders");
     const permissions = kept.fake.api.permissions as unknown as { remove: (set: unknown) => Promise<boolean>; getAll: () => Promise<unknown> };
     permissions.remove = async () => false;
-    expect(await kept.background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: [], kept: ["https://api.openai.com/*", "accountsFolders"] } });
+    expect(await kept.background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: [], kept: ["https://api.openai.com/*", "accountsFolders"], signInsEnded: false } });
 
     const unread = await setup([openai], ["https://api.openai.com/*"]);
     (unread.fake.api.permissions as unknown as { getAll: () => Promise<unknown> }).getAll = async () => Promise.reject(new Error("no answer"));
-    expect(await unread.background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: [], kept: null } });
+    expect(await unread.background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: [], kept: null, signInsEnded: false } });
   });
 
   it("gives back the right to create folders once the screening folder is made", async () => {
@@ -3914,7 +3914,7 @@ describe("a sign-in and its service", () => {
     const { fake, openai, background } = await setup([], { pendingRevocations: [{ id: "gone", name: "Old plan", clientId: "oaiapp_old", refreshToken: "refresh-kept" }] });
     openai.handlers[REVOKE_URL] = () => new Response("", { status: 503 });
     await settle();
-    expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: ["Old plan"], kept: [] } });
+    expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: ["Old plan"], kept: [], signInsEnded: true } });
     expect(openai.revoked().filter((token) => token === "refresh-kept").length).toBeGreaterThanOrEqual(2);
     expect(fake.storage.pendingRevocations).toBeUndefined();
   });
