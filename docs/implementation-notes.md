@@ -513,6 +513,7 @@ What changed in layout and look, and why:
 
 - **Addresses only.** `MessageReader.payload` parses the recipients and the first Reply-To value with `mail.parseAddresses` and sends their normalized addresses (`addressesOf`), as it already did for the sender. A value that cannot be parsed is left out. The test of a service sends `SAMPLE_PAYLOAD`, which `buildPayload` builds from addresses too.
 - **Alias services are public.** `src/data/publicDomains.ts` also holds the alias services and the providers its seed lacked (see the specification, section 18); `isPublic` matches the host or the registrable domain, so an alias on a subdomain the service gives each user (`someone.anonaddy.com`) counts too. `PROVIDERS_AND_ALIASES` in `tests/core/address.test.ts` names those that must stay in the list.
+- **Passed senders stay out of the raw data.** `rawDataWithoutSecrets` also drops `KEY_PASSED` (`core/recent.ts`); the index in storage is not touched.
 
 - **The raw data holds no secret.** `rawDataWithoutSecrets` in `core/rawData.ts` copies what `storage.local.get(null)` returns, empties `apiKey` and the `idToken`, `accessToken` and `refreshToken` of `auth` in every access point (an array or, in malformed data, an object of them) and drops `pendingSignIn`. The page still never writes storage. The export, the log and the diagnostics already carried no secret: provider messages pass `safeMessage` with the key or token of the request.
 
