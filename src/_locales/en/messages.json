@@ -2549,6 +2549,9 @@
   "cmdTrustDomain": {
     "message": "Trust the sender’s domain"
   },
+  "reason_ai_text_unread": {
+    "message": "The AI score is above the cutoff, but Thunderbird could not read the text of the message, so it was scored without it and the sender is not put on the black list"
+  },
   "notifyOwnMoved": {
     "message": "Moved your own messages to Spam: $1. Your own address is never blocked."
   },

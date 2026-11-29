@@ -1,9 +1,12 @@
 // The raw data the settings page offers to download when stored data is not valid. It
 // is there to rescue the lists, the settings and the log, which need no secret, and it
 // is the kind of file people attach to a bug report: API keys and sign-ins are left out,
-// and so is the index of senders whose mail passed, which rescues nothing.
+// and so is what rescues nothing and could link the file to this installation or to
+// past contacts: the index of senders whose mail passed, the installation id, the id a
+// ChatGPT sign-in registered with, and the samples the server of each account is
+// learned from.
 
-import { KEY_ACCESS_POINTS, KEY_PASSED, KEY_PENDING_SIGN_IN } from "./keys";
+import { KEY_ACCESS_POINTS, KEY_AUTHSERV, KEY_META, KEY_PASSED, KEY_PENDING_SIGN_IN } from "./keys";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -22,11 +25,11 @@ const POINT_FIELDS: Record<string, "string" | "boolean" | "number"> = {
 };
 
 /**
- * The fields of a sign-in that neither let anyone use it nor name the account: the expiry stays, for a bug report.
- * The account's e-mail address and its subject at OpenAI are left out.
+ * The fields of a sign-in that neither let anyone use it nor name the account or the installation: the expiry stays,
+ * for a bug report. The account's e-mail address, its subject at OpenAI and the client id the sign-in registered with
+ * are left out.
  */
 const AUTH_FIELDS: Record<string, "string" | "number"> = {
-  clientId: "string",
   expiresAt: "number",
   earliestRefreshAt: "number",
 };
@@ -111,15 +114,53 @@ function safeServices(value: unknown): unknown {
   );
 }
 
+/** The record of `meta` without the installation id (`hostId`), which names this installation at OpenAI and rescues nothing. */
+function safeMeta(meta: unknown): unknown {
+  if (!isRecord(meta)) {
+    return meta;
+  }
+  const copy = { ...meta };
+  delete copy.hostId;
+  return copy;
+}
+
+/**
+ * The server learned for each account, without the samples it is learned from: their digests of sender domains can be
+ * checked against guessed contacts, and they rescue nothing. Anything else in its place is left out.
+ */
+function safeServers(value: unknown): unknown {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter((entry): entry is [string, Record<string, unknown>] => isRecord(entry[1]))
+      .map(([accountId, server]) => [accountId, typeof server.usual === "string" || server.usual === null ? { usual: server.usual } : {}]),
+  );
+}
+
 /**
  * A copy of everything in storage with the API keys, the sign-in tokens and a pending sign-in left out, and the index
  * of senders whose mail passed (`passedSenders`): its digests of addresses and domains can be checked against guessed
  * contacts, and it outlasts Clear of the log. It stays in storage, where it keeps a later verdict from blocking them.
+ * The installation id, the client id of every ChatGPT sign-in and the samples the server of each account is learned
+ * from are left out as well; the settings, the lists and the log stay as stored.
  */
 export function rawDataWithoutSecrets(raw: Record<string, unknown>): Record<string, unknown> {
   const copy: Record<string, unknown> = { ...raw };
   delete copy[KEY_PENDING_SIGN_IN];
   delete copy[KEY_PASSED];
+  if (KEY_META in raw) {
+    copy[KEY_META] = safeMeta(raw[KEY_META]);
+  }
+  if (KEY_AUTHSERV in raw) {
+    const servers = safeServers(raw[KEY_AUTHSERV]);
+    if (servers === undefined) {
+      delete copy[KEY_AUTHSERV];
+    } else {
+      copy[KEY_AUTHSERV] = servers;
+    }
+  }
   if (KEY_ACCESS_POINTS in raw) {
     const services = safeServices(raw[KEY_ACCESS_POINTS]);
     if (services === undefined) {

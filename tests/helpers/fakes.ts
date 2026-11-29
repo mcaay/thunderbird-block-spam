@@ -196,6 +196,17 @@ export class FakeMail implements MailPort {
     return this.find(messageId).body ?? "Hello";
   }
 
+  /** Set for a Thunderbird that fails to convert HTML to plain text. */
+  failConversion = false;
+
+  /** HTML as plain text: the tags left out. */
+  async plainText(html: string): Promise<string> {
+    if (this.failConversion) {
+      throw new Error("conversion failed");
+    }
+    return html.replace(/<[^>]*>/g, "");
+  }
+
   /** The structure of a message: the one it was given, or its Content-Type with its body as one text part. */
   async structure(messageId: number): Promise<MimePart> {
     const message = this.find(messageId);

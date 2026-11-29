@@ -193,51 +193,67 @@ describe("decision for one message", () => {
     );
   });
 
-  it("scores from headers with an empty body when the body is unavailable or the message is over 5 MB", async () => {
+  it("scores from headers with an empty body when the message is over 5 MB", async () => {
     const h = await protectedHarness();
     h.state.accessPoints = [accessPoint()];
     h.mail.put(INBOX1, { author: "a@big.example", date: arrived(h), size: MAX_BODY_MESSAGE_SIZE + 1, body: "huge" });
     await h.engine.tick();
     expect(h.mail.bodyReads).toBe(0);
     expect(h.ai.calls[0]?.payload.endsWith("\n\n")).toBe(true);
-
-    h.mail.failBody = true;
-    h.mail.put(INBOX1, { author: "b@broken.example", date: arrived(h) });
-    await h.engine.tick();
-    expect(h.ai.calls).toHaveLength(2);
-    expect(h.ai.calls[1]?.payload.endsWith("\n\n")).toBe(true);
   });
 
-  it("sends nothing while the text of a message does not come in time, and the third time leaves it where it is", async () => {
+  for (const [what, failure] of [
+    ["a read error", () => new Error("body unavailable")],
+    ["a read that does not come in time", () => new ReadTimedOut("Timed out reading the text of the message")],
+  ] as const) {
+    it(`waits on ${what} of the text, and the third time scores the message without it and lists nobody`, async () => {
+      const h = await protectedHarness();
+      h.state.accessPoints = [accessPoint()];
+      await learnServer(h);
+      h.ai.replies["*"] = 0.97;
+      const read = h.mail.bodyText.bind(h.mail);
+      let failing = true;
+      h.mail.bodyText = async (id) => {
+        if (failing) {
+          throw failure();
+        }
+        return read(id);
+      };
+      const waiting = h.mail.put(INBOX1, { author: "a@stalled.example", date: arrived(h), headers: verifiedBy("stalled.example") });
+      await h.engine.tick();
+      // Not scored from its headers alone yet: it waits for the next check, neither sent nor moved nor logged.
+      expect(h.ai.calls).toHaveLength(0);
+      expect(h.log()).toEqual([]);
+      failing = false;
+      await h.engine.tick();
+      expect(h.ai.calls[0]?.payload.endsWith("Hello")).toBe(true);
+      expect(h.state.entries.get(entryKey("address", "a@stalled.example", "all"))?.list).toBe("black");
+
+      failing = true;
+      const stuck = h.mail.put(INBOX1, { author: "b@stalled.example", date: arrived(h), headers: verifiedBy("stalled.example") });
+      for (let check = 0; check < 2; check += 1) {
+        await h.engine.tick();
+      }
+      expect(h.ai.calls).toHaveLength(1);
+      await h.engine.tick();
+      // The third time it is scored from its headers: the verdict moves it, and nobody is put on the black list.
+      expect(h.ai.calls).toHaveLength(2);
+      expect(h.ai.calls[1]?.payload.endsWith("\n\n")).toBe(true);
+      expect(h.log().filter((entry) => entry.sender === "b@stalled.example")).toMatchObject([{ outcome: "spam", reason: "ai-text-unread", action: "junk", detail: "" }]);
+      expect(h.mail.ids(JUNK1)).toEqual([waiting.id, stuck.id]);
+      expect(h.state.entries.has(entryKey("address", "b@stalled.example", "all"))).toBe(false);
+      expect(h.state.entries.has(entryKey("domain", "stalled.example", "all"))).toBe(false);
+    });
+  }
+
+  it("counts a message whose text cannot be read as not scored in a test", async () => {
     const h = await protectedHarness();
     h.state.accessPoints = [accessPoint()];
-    h.state.settings.noVerdictAction = "junk";
-    const read = h.mail.bodyText.bind(h.mail);
-    let stalled = true;
-    h.mail.bodyText = async (id) => {
-      if (stalled) {
-        throw new ReadTimedOut("Timed out reading the text of the message");
-      }
-      return read(id);
-    };
-    const waiting = h.mail.put(INBOX1, { author: "a@stalled.example", date: arrived(h) });
-    await h.engine.tick();
-    // Not scored from its headers alone: it waits for the next check, neither sent nor moved nor logged.
+    h.mail.failBody = true;
+    const msg = h.mail.put(INBOX1, { author: "a@broken.example", date: arrived(h) });
+    expect(await h.engine.scoreSelected([msg])).toEqual({ scored: 0, failed: 1 });
     expect(h.ai.calls).toHaveLength(0);
-    expect(h.log()).toEqual([]);
-    stalled = false;
-    await h.engine.tick();
-    expect(h.ai.calls[0]?.payload.endsWith("Hello")).toBe(true);
-
-    stalled = true;
-    const stuck = h.mail.put(INBOX1, { author: "b@stalled.example", date: arrived(h) });
-    for (let check = 0; check < 3; check += 1) {
-      await h.engine.tick();
-    }
-    expect(h.ai.calls).toHaveLength(1);
-    expect(h.log().filter((entry) => entry.sender === "b@stalled.example")).toMatchObject([{ outcome: "no-verdict", reason: "unreadable", action: "none" }]);
-    expect(h.mail.ids(INBOX1)).toContain(stuck.id);
-    expect(h.mail.ids(INBOX1)).toContain(waiting.id);
+    expect(h.log()[0]).toMatchObject({ test: true, reason: "unreadable" });
   });
 
   it("truncates the body to 20,000 characters", async () => {

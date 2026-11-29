@@ -18,7 +18,7 @@ import { processedId } from "./processed";
 import { MoveCancelled, moveMessages } from "./move";
 import { buildPayload, MAX_BODY_MESSAGE_SIZE, SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort, MimePart, SendGuard } from "./ports";
-import { ReadTimedOut, sameFolder } from "./ports";
+import { sameFolder } from "./ports";
 import { forwardResolution, reserveThenCheck, TryCounter } from "./recent";
 import { isSpam } from "./score";
 import type { AppState } from "./state";
@@ -35,6 +35,8 @@ export const REASONS = {
   aiUnverified: "ai-unverified",
   /** Scored as spam, but the headers could not be read: nothing is put on the black list. */
   aiUnread: "ai-unread",
+  /** Scored as spam without the text, which Thunderbird did not give three times: nothing is put on the black list. */
+  aiTextUnread: "ai-text-unread",
   /** Scored as spam, but no header of the account's server verifies senders: nothing is put on the black list. */
   aiNoHeader: "ai-no-header",
   /** Scored as spam, but the verification does not come from the account's server: nothing is put on the black list. */
@@ -60,10 +62,7 @@ export const REASONS = {
   senderFailed: "sender-failed",
   /** Encrypted mail is never sent to an AI service. */
   encrypted: "encrypted",
-  /**
-   * Whether the message is encrypted, or who sent it, could not be told three times, or its text could not be read in
-   * time three times: it is left where it is and never sent.
-   */
+  /** Whether the message is encrypted, or who sent it, could not be told three times: it is left where it is and never sent. */
   unreadable: "unreadable",
   /** From names several authors, one of them on a list: the message is not sent, stays where it is, and nobody is listed. */
   severalAuthors: "several-authors",
@@ -87,14 +86,44 @@ const NO_READABLE_ADDRESS = "(no readable address)";
 interface Payload {
   text: string;
   /**
-   * Null: the text may be sent. "encrypted": the message is encrypted, and nothing is sent. "unreadable": whether it
-   * is encrypted cannot be told, or Thunderbird did not give its text in time, and nothing is sent either.
+   * Null: the text may be sent. "encrypted": all of the text of the message is encrypted, and nothing is sent.
+   * "unreadable": whether it is encrypted cannot be told, or Thunderbird did not give its text, and nothing is sent
+   * either.
    */
   withheld: "encrypted" | "unreadable" | null;
+  /**
+   * True when Thunderbird did not give the text of a message without encrypted parts (an error, or not in time):
+   * withheld, it waits; on the last try the text is left out, and a verdict on it lists nobody.
+   */
+  textUnread?: true;
 }
 
-/** The first line of an OpenPGP message in ASCII armor. */
+/** The first line of an OpenPGP message in ASCII armor, and its last line. */
 const PGP_ARMOR = "-----BEGIN PGP MESSAGE-----";
+const PGP_ARMOR_END = "-----END PGP MESSAGE-----";
+
+/**
+ * The text without the OpenPGP messages it holds: every block from the first line of an armor to its last line, or to
+ * the end of the text when the last line is missing. One pass, so that many blocks cost no time.
+ */
+export function withoutArmor(text: string): string {
+  const kept: string[] = [];
+  let from = 0;
+  for (;;) {
+    const start = text.indexOf(PGP_ARMOR, from);
+    if (start < 0) {
+      kept.push(text.slice(from));
+      break;
+    }
+    kept.push(text.slice(from, start));
+    const end = text.indexOf(PGP_ARMOR_END, start + PGP_ARMOR.length);
+    if (end < 0) {
+      break;
+    }
+    from = end + PGP_ARMOR_END.length;
+  }
+  return kept.join("");
+}
 
 type Encryption = "encrypted" | "plain" | "unreadable";
 
@@ -218,16 +247,50 @@ function fileNames(value: string): string[] {
   return [...names.values()].map((parts) => [...parts].sort(([a], [b]) => a - b).map(([, text]) => text).join("").trim().toLowerCase());
 }
 
-/** A file of S/MIME enveloped data, as some programs send it: application/octet-stream named "smime.p7m". */
-function namesP7m(names: readonly string[]): boolean {
-  return names.some((name) => name.replace(/["'\s.]+$/, "").endsWith(".p7m"));
+/**
+ * A file name with its RFC 2047 encoded words of the Q form decoded, byte by byte, which is enough to read its ending;
+ * null when it holds one that is not read here (the B form, which a lowercased value no longer gives right).
+ */
+function decodedName(name: string): string | null {
+  const decoded = name.replace(/=\?[^?\s]*\?q\?([^?\s]*)\?=/gi, (_all, text: string) =>
+    text.replace(/_/g, " ").replace(/=([0-9a-f]{2})/gi, (_match, hex: string) => String.fromCharCode(Number.parseInt(hex, 16))),
+  );
+  return decoded.includes("=?") ? null : decoded;
+}
+
+/** The name without the quotes, spaces and dots a sender can put after it. */
+function nameEnd(name: string): string {
+  return name.replace(/["'\s.]+$/, "");
+}
+
+/**
+ * What the file names of an application/octet-stream part say: "encrypted" when one of them ends in ".p7m" (S/MIME
+ * enveloped data, as some programs send it, "smime.p7m"); "unreadable" when one cannot be read or they give different
+ * extensions, so that the name Thunderbird goes by may be another one; "plain" otherwise. Every name counts: the
+ * name Thunderbird gives the part and those of every Content-Type and Content-Disposition value.
+ */
+function octetEncryption(names: readonly string[]): Encryption {
+  const decoded = names.map(decodedName);
+  if (decoded.some((name) => name !== null && nameEnd(name).endsWith(".p7m"))) {
+    return "encrypted";
+  }
+  const extensions = new Set<string>();
+  for (const name of decoded) {
+    if (name === null) {
+      return "unreadable";
+    }
+    const end = nameEnd(name);
+    const dot = end.lastIndexOf(".");
+    extensions.add(dot < 0 ? "" : end.slice(dot + 1).trim());
+  }
+  return extensions.size > 1 ? "unreadable" : "plain";
 }
 
 /**
  * What a Content-Type says: OpenPGP/MIME and S/MIME with enveloped data (or no smime-type) are encrypted, signed-only
  * S/MIME says so in its parsed parameters. An S/MIME part whose kind cannot be told (an unknown, repeated or
  * unreadable smime-type, or compressed data, which can hold anything) is unreadable. `names`: the file names of the
- * part, of which one ending in ".p7m" makes application/octet-stream encrypted.
+ * part, which decide for application/octet-stream (see octetEncryption).
  */
 function typeEncryption(type: string, names: readonly string[] = []): Encryption {
   const media = mediaType(type);
@@ -235,7 +298,7 @@ function typeEncryption(type: string, names: readonly string[] = []): Encryption
     return "encrypted";
   }
   if (media === "application/octet-stream") {
-    return namesP7m([...names, ...fileNames(type)]) ? "encrypted" : "plain";
+    return octetEncryption([...names, ...fileNames(type)]);
   }
   if (media !== "application/pkcs7-mime" && media !== "application/x-pkcs7-mime") {
     return "plain";
@@ -292,39 +355,74 @@ function typesEncryption(types: readonly string[], names: readonly string[]): En
   return media.size > 1 ? "unreadable" : result;
 }
 
-/** The file names a part gives: Thunderbird's name of the part and the names of its Content-Disposition. */
-function partNames(part: Pick<MimePart, "filename" | "disposition">): string[] {
-  return [...(part.filename === undefined ? [] : [part.filename.toLowerCase()]), ...fileNames(part.disposition ?? "")];
+/** The file names a part gives: Thunderbird's name of the part and the names of every Content-Disposition value. */
+function partNames(part: Pick<MimePart, "filename" | "dispositions">): string[] {
+  return [...(part.filename === undefined ? [] : [part.filename.toLowerCase()]), ...(part.dispositions ?? []).flatMap(fileNames)];
 }
 
-/** Parts nested deeper than this are not looked at: the structure counts as unreadable. */
+/** Parts nested deeper than this are not looked at: they count as parts that may be encrypted. */
 const MAX_STRUCTURE_DEPTH = 64;
 
 /**
- * An encrypted part at any depth, a part Thunderbird says it decrypted, or the armor of an OpenPGP message in a text
- * part: "encrypted". A structure that was cut at its depth limit, an S/MIME part whose kind cannot be told, or a part
- * whose Content-Types disagree: "unreadable", unless an encrypted part was found.
+ * Whether a part may be encrypted, by what it says of itself: an encrypted type, a .p7m file, types or file names
+ * that disagree or cannot be read, a part Thunderbird says it decrypted, or a part where the structure was cut at its
+ * depth limit. Neither its text nor that of a part inside it is ever read for an AI service.
  */
-function structureEncryption(part: MimePart, depth: number): Encryption {
-  const own = typesEncryption([part.contentType, ...(part.otherTypes ?? [])], partNames(part));
-  if (own === "encrypted" || (part.decryption !== undefined && part.decryption !== "none")) {
-    return "encrypted";
+function sealedPart(part: MimePart, depth: number): boolean {
+  if (depth >= MAX_STRUCTURE_DEPTH || part.truncated === true || (part.decryption !== undefined && part.decryption !== "none")) {
+    return true;
   }
-  if (part.body !== undefined && part.body.includes(PGP_ARMOR)) {
-    return "encrypted";
-  }
-  let found: Encryption = own === "unreadable" || part.truncated === true ? "unreadable" : "plain";
-  for (const inner of part.parts) {
-    const result = depth + 1 >= MAX_STRUCTURE_DEPTH ? "unreadable" : structureEncryption(inner, depth + 1);
-    if (result === "encrypted") {
-      return "encrypted";
-    }
-    if (result === "unreadable") {
-      found = "unreadable";
-    }
-  }
-  return found;
+  return typesEncryption([part.contentType, ...(part.otherTypes ?? [])], partNames(part)) !== "plain";
 }
+
+/** True when a part at any depth may be encrypted (see sealedPart) or a text part holds the armor of an OpenPGP message. */
+function holdsSealed(part: MimePart, depth: number): boolean {
+  if (sealedPart(part, depth) || (part.body !== undefined && part.body.includes(PGP_ARMOR))) {
+    return true;
+  }
+  return part.parts.some((inner) => holdsSealed(inner, depth + 1));
+}
+
+/**
+ * The text parts Thunderbird shows of a message, in order, outside every part that may be encrypted: text/plain and
+ * text/html parts that are no file (no attachment disposition, no file name), never inside an attached message.
+ */
+function shownParts(part: MimePart, depth: number, found: MimePart[]): void {
+  if (sealedPart(part, depth) || (depth > 0 && mediaType(part.contentType) === "message/rfc822")) {
+    return;
+  }
+  if (part.parts.length > 0) {
+    for (const inner of part.parts) {
+      shownParts(inner, depth + 1, found);
+    }
+    return;
+  }
+  const media = mediaType(part.contentType);
+  const types = [part.contentType, ...(part.otherTypes ?? [])];
+  const file = partNames(part).length > 0 || types.some((type) => fileNames(type).length > 0) || (part.dispositions ?? []).some((value) => mediaType(value) === "attachment");
+  if ((media === "text/plain" || media === "text/html") && part.body !== undefined && !file) {
+    found.push(part);
+  }
+}
+
+/** What the structure says before any text of the message is read, see MessageReader.layout. */
+interface Layout {
+  /**
+   * True when a part may be encrypted or a text holds an OpenPGP armor (see holdsSealed): the text is then read from
+   * the structure, outside every such part and without the armor, and never through a read that may decrypt.
+   */
+  sealed: boolean;
+  /** The structure, or null when the headers of the message already say that the message as a whole may be encrypted. */
+  structure: MimePart | null;
+}
+
+/**
+ * The text of a message as read for an AI service: the text (empty for a message over 5 MB); "encrypted" when all of
+ * it is encrypted; "unreadable" when the headers or the structure cannot be read, or the text outside the parts that
+ * may be encrypted, so that whether it is all encrypted cannot be told; "unread" when Thunderbird did not give the text
+ * of a message without such parts.
+ */
+type ShownText = { kind: "text"; text: string } | { kind: "encrypted" } | { kind: "unreadable" } | { kind: "unread" };
 
 /** How often the decision waits for a message whose encryption, sender or text cannot be read: the third time it decides. */
 const UNREADABLE_TRIES = 3;
@@ -466,22 +564,142 @@ export class MessageReader {
     return this.headersPromise;
   }
 
-  /** The text the user sees, see MailPort.bodyText. Empty for messages over 5 MB. */
-  bodyText(): Promise<string> {
-    this.bodyPromise ??=
-      this.message.size > MAX_BODY_MESSAGE_SIZE ? Promise.resolve("") : this.mail.bodyText(this.message.id);
+  /**
+   * The text the user sees as Thunderbird gives it, see MailPort.bodyText: read only for a message without a part that
+   * may be encrypted, because Thunderbird can decrypt for that read.
+   */
+  private inlineText(): Promise<string> {
+    this.bodyPromise ??= this.mail.bodyText(this.message.id);
     return this.bodyPromise;
   }
 
-  /** The text a wrapped forward names its original sender in, see MailPort.forwardText. Empty for messages over 5 MB. */
+  /**
+   * The text a wrapped forward names its original sender in, whatever the size of the message (only the start of the
+   * text is searched): see MailPort.forwardText, or, for a message with a part that may be encrypted, the first text
+   * part outside them as the structure gives it. Rejects when it cannot be read, also when the structure cannot.
+   */
   forwardText(): Promise<string> {
-    this.forwardPromise ??=
-      this.mail.forwardText === undefined
-        ? this.bodyText()
-        : this.message.size > MAX_BODY_MESSAGE_SIZE
-          ? Promise.resolve("")
-          : this.mail.forwardText(this.message.id);
+    this.forwardPromise ??= this.readForwardText();
     return this.forwardPromise;
+  }
+
+  private async readForwardText(): Promise<string> {
+    const layout = await this.layout();
+    if (layout === null) {
+      throw new Error("The structure of the message could not be read");
+    }
+    if (layout.sealed) {
+      return layout.structure === null ? "" : this.textOutside(layout.structure, true);
+    }
+    return this.mail.forwardText === undefined ? this.inlineText() : this.mail.forwardText(this.message.id);
+  }
+
+  /**
+   * What the structure says before any text is read, read once: null when the headers or the structure cannot be
+   * read. Thunderbird can decrypt such mail for add-ons, so encryption is told from what it reports without decrypting:
+   * every Content-Type of the headers, and the structure (see holdsSealed).
+   */
+  layout(): Promise<Layout | null> {
+    this.layoutPromise ??= this.readLayout();
+    return this.layoutPromise;
+  }
+
+  private layoutPromise: Promise<Layout | null> | null = null;
+
+  private async readLayout(): Promise<Layout | null> {
+    let top: Encryption;
+    try {
+      // Every Content-Type of the message, not only the first one.
+      const headers = await this.headers();
+      top = typesEncryption(headers["content-type"] ?? [], (headers["content-disposition"] ?? []).flatMap(fileNames));
+    } catch {
+      return null;
+    }
+    if (top !== "plain") {
+      // The message as a whole may be encrypted: nothing of it stands outside.
+      return { sealed: true, structure: null };
+    }
+    let structure: MimePart;
+    try {
+      structure = await this.mail.structure(this.message.id);
+    } catch {
+      return null;
+    }
+    return { sealed: holdsSealed(structure, 0), structure };
+  }
+
+  /**
+   * The text of the parts outside every part that may be encrypted, as Thunderbird shows them (see shownParts), each
+   * without its OpenPGP armor: the HTML parts converted to plain text when one of them gives text, otherwise the plain
+   * parts, joined with a blank line. `forward`: only the first plain part that gives text, otherwise the first HTML part
+   * that does, as MailPort.forwardText reads it. Rejects when a conversion fails.
+   */
+  private async textOutside(structure: MimePart, forward = false): Promise<string> {
+    const parts: MimePart[] = [];
+    shownParts(structure, 0, parts);
+    const plain: string[] = [];
+    const html: string[] = [];
+    for (const part of parts) {
+      const text = withoutArmor(part.body ?? "");
+      if (text.trim() === "") {
+        continue;
+      }
+      (mediaType(part.contentType) === "text/html" ? html : plain).push(text);
+    }
+    if (forward && plain[0] !== undefined) {
+      return plain[0];
+    }
+    const converted: string[] = [];
+    for (const text of forward ? html.slice(0, 1) : html) {
+      const shown = withoutArmor(await this.mail.plainText(text));
+      if (shown.trim() !== "") {
+        converted.push(shown);
+      }
+    }
+    return converted.length > 0 ? converted.join("\n\n") : forward ? "" : plain.join("\n\n");
+  }
+
+  /** The text for an AI service, read once, see ShownText. */
+  private shownText(): Promise<ShownText> {
+    this.shownPromise ??= this.readShown();
+    return this.shownPromise;
+  }
+
+  private shownPromise: Promise<ShownText> | null = null;
+
+  private async readShown(): Promise<ShownText> {
+    const layout = await this.layout();
+    if (layout === null) {
+      return { kind: "unreadable" };
+    }
+    if (layout.sealed) {
+      if (layout.structure === null) {
+        return { kind: "encrypted" };
+      }
+      let text: string;
+      try {
+        text = await this.textOutside(layout.structure);
+      } catch {
+        // Whether any text stands outside the encrypted parts cannot be told.
+        return { kind: "unreadable" };
+      }
+      if (text.trim() === "") {
+        return { kind: "encrypted" };
+      }
+      return { kind: "text", text: this.message.size > MAX_BODY_MESSAGE_SIZE ? "" : text };
+    }
+    if (this.message.size > MAX_BODY_MESSAGE_SIZE) {
+      return { kind: "text", text: "" };
+    }
+    let text: string;
+    try {
+      text = await this.inlineText();
+    } catch {
+      return { kind: "unread" };
+    }
+    // An armor the structure did not show stands in the text: it is cut as well, and without other text nothing goes.
+    const cut = withoutArmor(text);
+    return cut !== text && cut.trim() === "" ? { kind: "encrypted" } : { kind: "text", text: cut };
   }
 
   /**
@@ -515,38 +733,21 @@ export class MessageReader {
   }
 
   /**
-   * Whether the message is OpenPGP or S/MIME encrypted: "encrypted", "plain", or "unreadable" when the headers or the
-   * structure cannot be read, so that nothing can be said. Thunderbird can decrypt such mail for add-ons, so it is
-   * recognized from what Thunderbird reports without decrypting: an encrypted part at any depth (multipart/encrypted,
-   * application/pgp-encrypted, enveloped application/pkcs7-mime) or the armor of an OpenPGP message anywhere in a text.
+   * Whether the message is OpenPGP or S/MIME encrypted as a whole: "encrypted" when no text stands outside the parts
+   * that may be encrypted (an encrypted part at any depth, see sealedPart) and the armor of OpenPGP messages; "plain"
+   * when there is no such part, or text stands outside them, which goes as other text does; "unreadable" when the
+   * headers or the structure cannot be read, or the text outside such parts, so that nothing can be said.
    */
-  async encryption(): Promise<"encrypted" | "plain" | "unreadable"> {
-    this.encryptionPromise ??= this.readEncryption();
-    return this.encryptionPromise;
-  }
-
-  private encryptionPromise: Promise<"encrypted" | "plain" | "unreadable"> | null = null;
-
-  private async readEncryption(): Promise<"encrypted" | "plain" | "unreadable"> {
-    let top: Encryption;
-    try {
-      // Every Content-Type of the message, not only the first one.
-      const headers = await this.headers();
-      top = typesEncryption(headers["content-type"] ?? [], (headers["content-disposition"] ?? []).flatMap(fileNames));
-    } catch {
+  async encryption(): Promise<Encryption> {
+    const layout = await this.layout();
+    if (layout === null) {
       return "unreadable";
     }
-    if (top === "encrypted") {
-      return "encrypted";
+    if (!layout.sealed) {
+      return "plain";
     }
-    let structure: MimePart;
-    try {
-      structure = await this.mail.structure(this.message.id);
-    } catch {
-      return "unreadable";
-    }
-    const inside = structureEncryption(structure, 0);
-    return inside === "plain" ? top : inside;
+    const shown = await this.shownText();
+    return shown.kind === "text" ? "plain" : shown.kind === "encrypted" ? "encrypted" : "unreadable";
   }
 
   /**
@@ -637,14 +838,19 @@ export class MessageReader {
   }
 
   /**
-   * The text sent to the AI. A missing body or Reply-To never stops scoring. Encrypted mail is withheld, and so is
-   * mail whose encryption cannot be told or whose text Thunderbird did not give in time (a message still being
-   * downloaded), so that it is not sent without its text.
+   * The text sent to the AI. A missing Reply-To never stops scoring. The text of a message with parts that may be
+   * encrypted is the text outside them, without the armor of OpenPGP messages; mail whose text is all encrypted is
+   * withheld, and so is mail whose encryption cannot be told. A text that Thunderbird did not give (an error, or not
+   * in time: a message still being downloaded) is withheld too, so that the message waits for it; `lastTry` leaves it
+   * out instead, and the payload says so (`textUnread`).
    */
-  async payload(effective: EffectiveSender): Promise<Payload> {
-    const encryption = await this.encryption();
-    if (encryption !== "plain") {
-      return { text: "", withheld: encryption };
+  async payload(effective: EffectiveSender, lastTry = false): Promise<Payload> {
+    const shown = await this.shownText();
+    if (shown.kind === "encrypted" || shown.kind === "unreadable") {
+      return { text: "", withheld: shown.kind };
+    }
+    if (shown.kind === "unread" && !lastTry) {
+      return { text: "", withheld: "unreadable", textUnread: true };
     }
     let replyTo: string[] = [];
     try {
@@ -653,19 +859,7 @@ export class MessageReader {
     } catch {
       replyTo = [];
     }
-    let body = "";
-    try {
-      body = await this.bodyText();
-    } catch (error) {
-      if (error instanceof ReadTimedOut) {
-        return { text: "", withheld: "unreadable" };
-      }
-      body = "";
-    }
-    if (body.includes(PGP_ARMOR)) {
-      // The text to be sent holds an OpenPGP message, wherever it stands.
-      return { text: "", withheld: "encrypted" };
-    }
+    const body = shown.kind === "text" ? shown.text : "";
     const text = buildPayload({
       // The sender found for the lists, also one found in a From that could not be parsed (see resolveEffectiveSender).
       from: effective.sender?.address ?? effective.forwarder ?? NO_READABLE_ADDRESS,
@@ -675,7 +869,7 @@ export class MessageReader {
       date: this.message.date,
       body,
     });
-    return { text, withheld: null };
+    return shown.kind === "text" ? { text, withheld: null } : { text, withheld: null, textUnread: true };
   }
 }
 
@@ -1037,8 +1231,9 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     return defer();
   }
   /**
-   * Encrypted mail stays where it is and is never sent. Mail whose encryption cannot be told (its headers or its
-   * structure cannot be read) waits for the next check; the third time it is left where it is, not sent.
+   * Mail whose text is all encrypted stays where it is and is never sent; text outside its encrypted parts goes as
+   * other text does. Mail whose encryption cannot be told (its headers, its structure, or the text outside its encrypted
+   * parts cannot be read) waits for the next check; the third time it is left where it is, not sent.
    */
   const unsafe = async (): Promise<LogEntry | null> => {
     const encryption = await reader.encryption();
@@ -1082,11 +1277,19 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     return noVerdict(REASONS.aiLimit, "");
   }
 
-  const payload = await reader.payload(effective);
+  let payload = await reader.payload(effective);
   if (payload.withheld === "unreadable") {
-    // Its text did not come in time: the message waits for the next check, and the third time it is left where it
-    // is, not sent, as when its encryption cannot be told.
-    return lastUnreadableTry(state, `${message.accountId} ${message.id}`) ? finish("no-verdict", "none", REASONS.unreadable, "") : defer();
+    // Its encryption cannot be told, or Thunderbird did not give its text: the message waits for the next check.
+    if (!lastUnreadableTry(state, `${message.accountId} ${message.id}`)) {
+      return defer();
+    }
+    if (payload.textUnread !== true) {
+      // The third time its encryption still cannot be told: it is left where it is, not sent.
+      return finish("no-verdict", "none", REASONS.unreadable, "");
+    }
+    // The third time its text still cannot be read: it is scored without it, so that broken text never lets a message
+    // skip the filter, and a verdict lists nobody.
+    payload = await reader.payload(effective, true);
   }
   if (payload.withheld !== null) {
     return finish("no-verdict", "none", REASONS.encrypted, "");
@@ -1165,6 +1368,10 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
       !(await reader.carriedForOthers(sender)) &&
       checkSender(headers["authentication-results"], sender, true, usualId, state.authServ.usualCount(message.accountId)).kind === "verified";
     return finish("passed", "none", direct ? REASONS.aiBelowTrusted : REASONS.aiBelow, "");
+  }
+  if (payload.textUnread === true) {
+    // Scored without its text, which Thunderbird did not give: the message goes to Spam, and nobody is listed.
+    return finish("spam", "junk", REASONS.aiTextUnread, "");
   }
 
   const sender = effective.sender;

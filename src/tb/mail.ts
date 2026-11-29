@@ -196,6 +196,10 @@ export class ThunderbirdMail implements MailPort {
     return withTimeout(this.forwarderText(messageId), "Timed out reading the text of the message");
   }
 
+  async plainText(html: string): Promise<string> {
+    return withTimeout(browser.messengerUtilities.convertToPlainText(html), "Timed out reading the text of the message");
+  }
+
   /**
    * The plain part the forwarding mailbox wrote, otherwise its HTML part converted. Its header block stands there as
    * written, while the conversion of the HTML can quote it (Apple Mail puts it in a cited block).
@@ -277,8 +281,8 @@ function headerValues(part: tb.MessagePart, wanted: string): string[] {
 
 /**
  * The part as the core reads it: every Content-Type with its parameters (the values of its header and the type
- * Thunderbird parsed, so that the core can tell when they disagree), its file name, the text of a text part, the
- * parts inside.
+ * Thunderbird parsed, so that the core can tell when they disagree), its file name and every Content-Disposition, the
+ * text of a text part as the message carries it, not decrypted, the parts inside.
  */
 function toMimePart(part: tb.MessagePart, depth = 0): MimePart {
   const declared = headerValues(part, "content-type").map((value) => value.toLowerCase());
@@ -296,9 +300,10 @@ function toMimePart(part: tb.MessagePart, depth = 0): MimePart {
   if (typeof part.name === "string" && part.name !== "") {
     result.filename = part.name;
   }
-  const [disposition] = headerValues(part, "content-disposition");
-  if (disposition !== undefined) {
-    result.disposition = disposition.toLowerCase();
+  // Every value: a later one can give the only name that says what the part is.
+  const dispositions = headerValues(part, "content-disposition").map((value) => value.toLowerCase());
+  if (dispositions.length > 0) {
+    result.dispositions = dispositions;
   }
   if (cut) {
     result.truncated = true;

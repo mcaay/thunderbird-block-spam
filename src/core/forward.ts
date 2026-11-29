@@ -59,14 +59,16 @@ export interface EffectiveSender {
    */
   authors?: readonly Sender[];
   /**
-   * For a wrapped forward: every mailbox that the source naming its original sender gives (X-Original-From,
-   * X-Original-Sender, the labelled line of the forwarded text, the From of the attached message), in order, when it
-   * gives more than one. The first is the sender; one of the others on a list makes whom the message is from unclear.
+   * For a wrapped forward: every mailbox that the source naming its original sender gives (X-Original-From and
+   * X-Original-Sender together, the labelled line of the forwarded text, the From of the attached message), in order,
+   * when it gives more than one. The first is the sender; one of the others on a list makes whom the message is from
+   * unclear.
    */
   originalAuthors?: readonly Sender[];
   /**
-   * True when no mailbox of From could be parsed and the sender is only an address found in its raw value: it is
-   * looked up on the lists, and an AI verdict never lists it.
+   * True when no mailbox of From could be parsed and the sender is only an address found in its raw value, or, for a
+   * wrapped forward, when the original sender was found that way in the source that names it: it is looked up on the
+   * lists, and an AI verdict never lists it.
    */
   recovered?: boolean;
   /**
@@ -127,9 +129,10 @@ export function isForwardWrapper(subject: string, attachments: readonly { messag
 
 /**
  * The effective sender is the address in From, except when From is a forwarding
- * mailbox. Then it is the first of: X-Original-From, X-Original-Sender, the address
- * on the first body line that starts with a forwarded-header label, the From of the
- * first attached message. The forwarding mailbox itself is never the effective sender.
+ * mailbox. Then it is the first of: X-Original-From, X-Original-Sender (both read
+ * together, as one source), the address on the first body line that starts with a
+ * forwarded-header label, the From of the first attached message. The forwarding
+ * mailbox itself is never the effective sender.
  *
  * The body line comes before the attachment because the forwarding mailbox writes it,
  * while an attached message is whatever the original sender attached: an inline
@@ -168,14 +171,22 @@ export async function resolveEffectiveSender(
    * when it gives several, every mailbox but this message's own forwarding mailbox, the sender first, so that one of
    * them on a list is seen, also one that is a forwarding mailbox too.
    */
-  const found = (values: readonly string[], source: SenderSource): EffectiveSender | null => {
-    const mailboxes = distinctSenders(values);
+  const found = (values: readonly string[], source: SenderSource | ((sender: Sender) => SenderSource)): EffectiveSender | null => {
+    const { senders: mailboxes, recovered } = sourceSenders(values);
     const sender = mailboxes.find((item) => !forwardingMailboxes.has(item.address));
     if (sender === undefined) {
       return null;
     }
     const others = mailboxes.filter((item) => item !== sender && item.address !== from.address);
-    return { sender, forwarder: from.address, source, ...outer, ...(others.length > 0 ? { originalAuthors: [sender, ...others] } : {}) };
+    const named = typeof source === "string" ? source : source(sender);
+    return {
+      sender,
+      forwarder: from.address,
+      source: named,
+      ...outer,
+      ...(others.length > 0 ? { originalAuthors: [sender, ...others] } : {}),
+      ...(recovered.has(sender.address) ? { recovered: true } : {}),
+    };
   };
 
   /**
@@ -189,20 +200,26 @@ export async function resolveEffectiveSender(
   } catch {
     return unreadable;
   }
+  // Both headers are one source: every mailbox of every value of either is kept, X-Original-From first, so that one
+  // of them on a list is seen when they name different senders.
+  const named: Record<"x-original-from" | "x-original-sender", string[]> = { "x-original-from": [], "x-original-sender": [] };
   for (const name of ["x-original-from", "x-original-sender"] as const) {
-    // Every value of the header is the same source: all its mailboxes are kept.
-    const addresses: string[] = [];
     for (const value of headers[name] ?? []) {
       try {
-        addresses.push(...(await sources.parseAddresses(value)));
+        // A value the parser finds no mailbox in is kept as it is, for the address it may still hold.
+        const mailboxes = await sources.parseAddresses(value);
+        named[name].push(...(mailboxes.length > 0 ? mailboxes : [value]));
       } catch {
         return unreadable;
       }
     }
-    const result = found(addresses, name);
-    if (result !== null) {
-      return result;
-    }
+  }
+  const originalFrom = new Set(sourceSenders(named["x-original-from"]).senders.map((item) => item.address));
+  const inHeaders = found([...named["x-original-from"], ...named["x-original-sender"]], (sender) =>
+    originalFrom.has(sender.address) ? "x-original-from" : "x-original-sender",
+  );
+  if (inHeaders !== null) {
+    return inHeaders;
   }
 
   let body: string;
@@ -226,6 +243,7 @@ export async function resolveEffectiveSender(
     let addresses: string[];
     try {
       addresses = await sources.parseAddresses(attachedFrom);
+      addresses = addresses.length > 0 ? addresses : [attachedFrom];
     } catch {
       return unreadable;
     }
@@ -236,6 +254,33 @@ export async function resolveEffectiveSender(
   }
 
   return { sender: null, forwarder: from.address, source: "none", ...outer };
+}
+
+/**
+ * The senders a source that names the original sender of a wrapped forward gives, in order, each once. A value that
+ * is no address gives the address addressLike finds in it, as for a From without a readable mailbox, and that sender
+ * is `recovered`: it is looked up on the lists, so that one the parser refuses is still seen.
+ */
+function sourceSenders(values: readonly string[]): { senders: Sender[]; recovered: Set<string> } {
+  const seen = new Set<string>();
+  const senders: Sender[] = [];
+  const recovered = new Set<string>();
+  for (const raw of values) {
+    let sender = parseSender(raw);
+    const fallback = sender === null;
+    if (fallback) {
+      const address = addressLike(raw);
+      sender = address === null ? null : parseSender(address);
+    }
+    if (sender !== null && !seen.has(sender.address)) {
+      seen.add(sender.address);
+      senders.push(sender);
+      if (fallback) {
+        recovered.add(sender.address);
+      }
+    }
+  }
+  return { senders, recovered };
 }
 
 /** The senders of mailbox values that are addresses, in order, each once (a Set keeps a long From linear). */
@@ -350,7 +395,9 @@ function addressesInText(text: string): string[] {
   const found = new Set<string>();
   for (const pattern of ADDRESS_SHAPES) {
     for (const match of text.matchAll(pattern)) {
-      const address = match[1] === undefined ? null : normalizeAddress(match[1].replace(/^mailto:/i, "").replace(/[.*_]+$/, ""));
+      const candidate = match[1] === undefined ? null : match[1].replace(/^mailto:/i, "").replace(/[.*_]+$/, "");
+      // One that is no address is kept as written when addressLike finds one in it: sourceSenders recovers it.
+      const address = candidate === null ? null : (normalizeAddress(candidate) ?? (addressLike(candidate) === null ? null : candidate));
       if (address !== null) {
         found.add(address);
       }

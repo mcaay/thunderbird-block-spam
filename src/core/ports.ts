@@ -27,7 +27,8 @@ export interface MailPort {
   attachedMessageFrom(messageId: number, subject: string): Promise<string | null>;
   /**
    * The text the user sees: the HTML parts converted to plain text when the message has one, otherwise its plain parts.
-   * Rejects with ReadTimedOut when Thunderbird does not give it in time.
+   * Thunderbird may decrypt for it: it is read only for a message without a part that may be encrypted. Rejects with
+   * ReadTimedOut when Thunderbird does not give it in time.
    */
   bodyText(messageId: number): Promise<string>;
   /**
@@ -35,6 +36,8 @@ export interface MailPort {
    * header block stands as written, otherwise its HTML part converted. Without it, bodyText is read. Rejects as bodyText.
    */
   forwardText?(messageId: number): Promise<string>;
+  /** An HTML text as plain text, without loading anything, as bodyText converts it. Rejects as bodyText. */
+  plainText(html: string): Promise<string>;
   /** The MIME structure of a message as Thunderbird reports it without decrypting anything. Rejects when it cannot be read. */
   structure(messageId: number): Promise<MimePart>;
   /**
@@ -56,8 +59,8 @@ export interface MimePart {
   otherTypes?: string[];
   /** The name Thunderbird gives the part when it is a file. */
   filename?: string;
-  /** The Content-Disposition of the part as it carries it, lowercased, for the file name it gives. */
-  disposition?: string;
+  /** Every Content-Disposition value of the part as it carries them, lowercased, for the file names they give. */
+  dispositions?: string[];
   /** The text of a text part, as the message carries it. */
   body?: string;
   /** Thunderbird's own word that the part was encrypted ("success", "fail" or "skipped"), where it gives one. */
