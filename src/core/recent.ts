@@ -227,11 +227,20 @@ function sameDispatch(a: PendingDispatch, b: PendingDispatch): boolean {
   return a.copy === b.copy && a.service === b.service && a.test === b.test;
 }
 
-/** The fields a request of a service is made of, as the AI layer reads them once before it sends (see createAi). */
+/**
+ * The fields a request of a service is made of: its type, address, key and model. A request reads them once, before
+ * anything is awaited, and is sent only while the service still holds them all (sameRequest), so that an edit saved
+ * while the request was prepared (another address with another key) never pairs the key of one address with another
+ * one.
+ */
 export type RequestFields = Pick<AccessPoint, "type" | "endpoint" | "apiKey" | "model">;
 
 export function requestOf(point: AccessPoint): RequestFields {
   return { type: point.type, endpoint: point.endpoint, apiKey: point.apiKey, model: point.model };
+}
+
+export function sameRequest(a: RequestFields, b: RequestFields): boolean {
+  return a.type === b.type && a.endpoint === b.endpoint && a.apiKey === b.apiKey && a.model === b.model;
 }
 
 /**
@@ -268,9 +277,7 @@ export function sendsAsChecked(
   if (live === undefined || !live.enabled) {
     return false;
   }
-  const now = requestOf(live);
-  const same = now.type === request.type && now.endpoint === request.endpoint && now.apiKey === request.apiKey && now.model === request.model;
-  return same && (routeApproved?.(live) ?? true);
+  return sameRequest(live, request) && (routeApproved?.(live) ?? true);
 }
 
 /**

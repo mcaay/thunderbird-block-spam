@@ -4,6 +4,7 @@ import { DIAGNOSTICS, permissionDiagnostic } from "../core/diagnostics";
 import { AccessPointError } from "../core/chain";
 import { SendCancelled } from "../core/ports";
 import type { AiPort } from "../core/ports";
+import { requestOf, sameRequest } from "../core/recent";
 import type { AccessPoint } from "../core/types";
 import { scoreAnthropic } from "./anthropic";
 import { listChatGptModels, scoreChatGpt } from "./chatgpt";
@@ -39,19 +40,6 @@ export interface AiDeps {
 export interface Ai extends AiPort {
   /** Models an access point offers. Empty for types without a model list. */
   listModels(point: AccessPoint): Promise<ModelOption[]>;
-}
-
-/**
- * The fields a request of an access point is made of: its type, address, key and model. A request reads them once,
- * before anything is awaited, and is sent only while the service still holds them all, so that an edit saved while
- * the request was prepared (another address with another key) never pairs the key of one address with another one.
- */
-function requestFields(point: AccessPoint): Pick<AccessPoint, "type" | "endpoint" | "apiKey" | "model"> {
-  return { type: point.type, endpoint: point.endpoint, apiKey: point.apiKey, model: point.model };
-}
-
-function sameFields(a: Pick<AccessPoint, "type" | "endpoint" | "apiKey" | "model">, b: Pick<AccessPoint, "type" | "endpoint" | "apiKey" | "model">): boolean {
-  return a.type === b.type && a.endpoint === b.endpoint && a.apiKey === b.apiKey && a.model === b.model;
 }
 
 export function createAi(deps: AiDeps): Ai {
@@ -101,9 +89,9 @@ export function createAi(deps: AiDeps): Ai {
     async score(point, prompt, payload, guard) {
       // The request is read before anything is awaited: the checks below are about it, and it is what is sent. The
       // ChatGPT plan renews its sign-in in the service itself, so it gets the service, with the same check.
-      const fields = requestFields(point);
+      const fields = requestOf(point);
       const fixed: AccessPoint = { ...point, ...fields };
-      const changed = (): boolean => !sameFields(point, fields);
+      const changed = (): boolean => !sameRequest(point, fields);
       // Asked first, so that nothing is prepared for a request that may not go, a renewed sign-in for example.
       await checkConsent();
       await checkAccess(fixed, true);
@@ -176,7 +164,7 @@ export function createAi(deps: AiDeps): Ai {
       }
       if (point.type === "openai-chat" && validateEndpoint(point.endpoint).ok) {
         // The address and the key are read together: the key goes only to the host that was checked.
-        const fixed: AccessPoint = { ...point, ...requestFields(point) };
+        const fixed: AccessPoint = { ...point, ...requestOf(point) };
         await checkAccess(fixed, false);
         return listOpenAiChatModels(fixed, deps);
       }
