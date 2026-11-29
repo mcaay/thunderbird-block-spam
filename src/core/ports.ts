@@ -25,8 +25,16 @@ export interface MailPort {
    * isForwardWrapper in core/forward.ts), or null when the message is none.
    */
   attachedMessageFrom(messageId: number, subject: string): Promise<string | null>;
-  /** Plain-text body: plain text preferred, otherwise HTML converted to text. */
+  /**
+   * The text the user sees: the HTML parts converted to plain text when the message has one, otherwise its plain parts.
+   * Rejects with ReadTimedOut when Thunderbird does not give it in time.
+   */
   bodyText(messageId: number): Promise<string>;
+  /**
+   * The text a wrapped forward names its original sender in: the plain part the forwarding mailbox wrote, where its
+   * header block stands as written, otherwise its HTML part converted. Without it, bodyText is read. Rejects as bodyText.
+   */
+  forwardText?(messageId: number): Promise<string>;
   /** The MIME structure of a message as Thunderbird reports it without decrypting anything. Rejects when it cannot be read. */
   structure(messageId: number): Promise<MimePart>;
   /**
@@ -64,6 +72,17 @@ export class FolderNotFound extends Error {
   constructor(folder: FolderRef) {
     super(`folder not found: ${folderKey(folder)}`);
     this.name = "FolderNotFound";
+  }
+}
+
+/**
+ * Thrown by the mail layer for a read of a message that Thunderbird did not answer in time (a message still being
+ * downloaded): the message cannot be read now, and may be later.
+ */
+export class ReadTimedOut extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ReadTimedOut";
   }
 }
 

@@ -329,14 +329,27 @@ describe("block from the log", () => {
 });
 
 describe("log actions that are refused", () => {
-  it("never acts on one of the user's own addresses", async () => {
+  it("never lists one of the user's own addresses: Block only moves the message, which Undo takes back, and Trust is refused", async () => {
     const h = await harness();
     const msg = h.mail.put(INBOX1, { author: "me@mycompany.example" });
-    const attempt = h.engine.runLogAction(logged(msg, { outcome: "trusted", action: "none" }), "block");
+    const row = logged(msg, { outcome: "trusted", action: "none", reason: "white-address" });
+    const lists = { entries: h.state.entries, publicDomains: h.state.publicDomains, newEntryScope: () => "all", own: new Set(["me@mycompany.example"]) };
+    const offer = logOffer(lists, row, "block");
+    expect(offer).toMatchObject({ change: "message", own: true, target: { kind: "address", value: "me@mycompany.example" } });
+    expect(offer && logLabel(offer, expectsMove(row, "block"))).toMatchObject({ label: "move-junk", title: "move-junk-own", acts: true });
+    expect(logOffer(lists, logged(msg, {}), "trust")).toBeNull();
+
+    const outcome = await h.engine.runLogAction(row, "block");
+    expect(outcome).toMatchObject({ change: "message", move: "moved" });
+    expect(h.state.entries.size).toBe(0);
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+    await h.engine.undoLogAction(outcome.undo);
+    expect(h.mail.ids(INBOX1)).toEqual([msg.id]);
+
+    const attempt = h.engine.runLogAction(logged(msg, {}), "trust");
     await expect(attempt).rejects.toBeInstanceOf(ValidationError);
     await expect(attempt).rejects.toMatchObject({ code: "own-address" });
     expect(h.state.entries.size).toBe(0);
-    expect(h.mail.moves).toEqual([]);
   });
 
   it("needs a sender", async () => {

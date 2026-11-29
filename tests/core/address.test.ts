@@ -18,6 +18,48 @@ const APPENDIX_A =
     ", ",
   );
 
+/**
+ * Providers the seed of the list lacks, and alias services: every address there stands for another person, so a
+ * verdict on one of them must never list or trust the whole domain. Kept here so that none of them goes missing.
+ */
+const PROVIDERS_AND_ALIASES = [
+  // Providers.
+  "mailbox.org",
+  "tuta.io",
+  "tutamail.com",
+  "tutanota.de",
+  "keemail.me",
+  "zohomail.eu",
+  "gmx.fr",
+  "gmx.es",
+  "gmx.co.uk",
+  "gmx.us",
+  "startmail.com",
+  "disroot.org",
+  "riseup.net",
+  "sfr.fr",
+  "aol.de",
+  "aol.fr",
+  "aol.co.uk",
+  "daum.net",
+  "atlas.cz",
+  "volny.cz",
+  "azet.sk",
+  // Alias services.
+  "mozmail.com",
+  "relay.firefox.com",
+  "simplelogin.com",
+  "simplelogin.fr",
+  "aleeas.com",
+  "slmail.me",
+  "anonaddy.me",
+  "anonaddy.com",
+  "addy.io",
+  "passmail.net",
+  "privaterelay.appleid.com",
+  "duck.com",
+];
+
 const publicDomains = buildPublicDomains(BUNDLED_PUBLIC_DOMAINS, [], []);
 
 describe("normalizeAddress", () => {
@@ -99,6 +141,16 @@ describe("public domains", () => {
   it("contains at least the providers of appendix A", () => {
     const bundled = new Set(BUNDLED_PUBLIC_DOMAINS);
     expect(APPENDIX_A.filter((domain) => !bundled.has(domain))).toEqual([]);
+  });
+
+  it("contains the providers the seed lacks and the alias services, so that one alias is never its whole service", () => {
+    const bundled = new Set(BUNDLED_PUBLIC_DOMAINS);
+    expect(PROVIDERS_AND_ALIASES.filter((domain) => !bundled.has(domain))).toEqual([]);
+    // An alias on a host of its own service, or on the subdomain a service gives each user, is handled by address.
+    for (const raw of ["x1y2@privaterelay.appleid.com", "shop.abc@mozmail.com", "news@someone.anonaddy.com", "a.b@aleeas.com"]) {
+      const sender = parseSender(raw);
+      expect(sender && smartTarget(sender, publicDomains), raw).toEqual({ kind: "address", value: raw });
+    }
   });
 
   it("holds only normalized, unique domains", () => {

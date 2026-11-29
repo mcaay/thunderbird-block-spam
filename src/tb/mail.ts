@@ -4,11 +4,14 @@
 import { normalizeAddress } from "../core/address";
 import { isForwardWrapper } from "../core/forward";
 import type { MailPort, MimePart, SpecialUse } from "../core/ports";
-import { FolderNotFound } from "../core/ports";
+import { FolderNotFound, ReadTimedOut } from "../core/ports";
 import type { AccountInfo, FolderRef, Identity, MessageInfo } from "../core/types";
 
 const PAGE_SIZE = 100;
-const HEADER_TIMEOUT_MS = 30 * 1000;
+/** The special uses of the folders that hold the user's own outgoing mail: what was sent or is still to be sent. */
+const OUTGOING_USES: readonly string[] = ["sent", "drafts", "templates", "outbox"];
+/** How long a read of a message may take: its headers, its structure, its text or its attachments. */
+const READ_TIMEOUT_MS = 30 * 1000;
 
 /** Converts a message header. Returns null for messages that are not in a folder (opened from a file). */
 export function toMessageInfo(header: tb.MessageHeader): MessageInfo | null {
@@ -17,6 +20,9 @@ export function toMessageInfo(header: tb.MessageHeader): MessageInfo | null {
     return null;
   }
   const date = header.date instanceof Date ? header.date.getTime() : new Date(header.date).getTime();
+  // The folder the message is in, also when a unified view shows it; the type of earlier versions counts too.
+  const type = (folder as { type?: unknown }).type;
+  const uses = [...(folder.specialUse ?? []), ...(typeof type === "string" ? [type] : [])];
   return {
     id: header.id,
     accountId: folder.accountId,
@@ -30,6 +36,7 @@ export function toMessageInfo(header: tb.MessageHeader): MessageInfo | null {
     date: Number.isFinite(date) ? date : 0,
     size: header.size ?? 0,
     read: header.read === true,
+    ...(uses.some((use) => OUTGOING_USES.includes(use)) ? { outgoing: true as const } : {}),
   };
 }
 
@@ -171,7 +178,8 @@ export class ThunderbirdMail implements MailPort {
   }
 
   async attachedMessageFrom(messageId: number, subject: string): Promise<string | null> {
-    const attachments = await browser.messages.listAttachments(messageId);
+    // Read on the same queue as every other message: a read that stalls must not hold the mail after it.
+    const attachments = await withTimeout(browser.messages.listAttachments(messageId), "Timed out reading the attachments");
     const described = attachments.map((attachment) => ({
       message: attachment.message !== undefined && attachment.contentType.toLowerCase().startsWith("message/rfc822"),
       subject: attachment.message?.subject ?? "",
@@ -180,16 +188,47 @@ export class ThunderbirdMail implements MailPort {
   }
 
   async bodyText(messageId: number): Promise<string> {
-    const parts = await browser.messages.listInlineTextParts(messageId);
-    const plain = parts.find((part) => part.contentType.toLowerCase().startsWith("text/plain") && part.content.trim() !== "");
+    // Like the headers, the text of a message still being downloaded can stay pending: the decision then waits.
+    return withTimeout(this.shownText(messageId), "Timed out reading the text of the message");
+  }
+
+  async forwardText(messageId: number): Promise<string> {
+    return withTimeout(this.forwarderText(messageId), "Timed out reading the text of the message");
+  }
+
+  /**
+   * The plain part the forwarding mailbox wrote, otherwise its HTML part converted. Its header block stands there as
+   * written, while the conversion of the HTML can quote it (Apple Mail puts it in a cited block).
+   */
+  private async forwarderText(messageId: number): Promise<string> {
+    const parts = (await browser.messages.listInlineTextParts(messageId)).filter((part) => part.content.trim() !== "");
+    const plain = parts.find((part) => part.contentType.toLowerCase().startsWith("text/plain"));
     if (plain !== undefined) {
       return plain.content;
     }
-    const html = parts.find((part) => part.contentType.toLowerCase().startsWith("text/html") && part.content.trim() !== "");
-    if (html !== undefined) {
-      return browser.messengerUtilities.convertToPlainText(html.content);
+    const html = parts.find((part) => part.contentType.toLowerCase().startsWith("text/html"));
+    return html === undefined ? "" : browser.messengerUtilities.convertToPlainText(html.content);
+  }
+
+  /**
+   * The text the user sees: the HTML parts converted to plain text, in order, when the message has one, because
+   * Thunderbird shows them, and a plain part next to them can say anything else; the plain parts only when it has
+   * none. Remote content is never loaded: the conversion keeps the text alone.
+   */
+  private async shownText(messageId: number): Promise<string> {
+    const parts = (await browser.messages.listInlineTextParts(messageId)).filter((part) => part.content.trim() !== "");
+    const ofType = (type: string) => parts.filter((part) => part.contentType.toLowerCase().startsWith(type));
+    const html = ofType("text/html");
+    if (html.length > 0) {
+      const texts: string[] = [];
+      for (const part of html) {
+        texts.push(await browser.messengerUtilities.convertToPlainText(part.content));
+      }
+      return texts.join("\n\n");
     }
-    return "";
+    return ofType("text/plain")
+      .map((part) => part.content)
+      .join("\n\n");
   }
 
   async *findByMessageId(accountId: string, headerMessageId: string): AsyncIterable<MessageInfo[]> {
@@ -208,14 +247,17 @@ export class ThunderbirdMail implements MailPort {
   }
 }
 
-/** A native read that can stay pending for ever (a chunked IMAP fetch) rejects after 30 seconds. */
+/**
+ * A native read that can stay pending for ever (a chunked IMAP fetch) rejects after 30 seconds with ReadTimedOut. The
+ * native request cannot be cancelled; what it gives later is dropped.
+ */
 async function withTimeout<T>(read: Promise<T>, message: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       read,
       new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error(message)), HEADER_TIMEOUT_MS);
+        timer = setTimeout(() => reject(new ReadTimedOut(message)), READ_TIMEOUT_MS);
       }),
     ]);
   } finally {

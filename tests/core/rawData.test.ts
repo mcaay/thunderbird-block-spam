@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { rawDataWithoutSecrets } from "../../src/core/rawData";
+import { KEY_PASSED } from "../../src/core/recent";
 
 describe("the raw data offered for download", () => {
   const auth = { clientId: "oaiapp_1", subject: "user-1", email: "user@example.com", idToken: "id-1", accessToken: "access-1", refreshToken: "refresh-1", expiresAt: 5, earliestRefreshAt: 0, scopes: ["openid"] };
@@ -32,6 +33,14 @@ describe("the raw data offered for download", () => {
     }
     // The stored data itself is not changed.
     expect(raw.accessPoints[0]?.apiKey).toBe("sk-secret");
+  });
+
+  it("leaves out the index of senders whose mail passed, whose digests can be matched against guessed contacts", () => {
+    const passed = { addresses: ["0123456789abcdef"], domains: ["fedcba9876543210"] };
+    const raw = { entries: [{ list: "white", value: "customer.example" }], [KEY_PASSED]: passed };
+    expect(rawDataWithoutSecrets(raw)).toEqual({ entries: raw.entries });
+    // The stored data itself is not changed: there the index keeps a later verdict from blocking those senders.
+    expect(raw[KEY_PASSED]).toBe(passed);
   });
 
   it("reads malformed data leniently, and keeps only fields it knows to be safe, whatever the shape", () => {

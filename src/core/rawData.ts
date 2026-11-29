@@ -1,8 +1,10 @@
 // The raw data the settings page offers to download when stored data is not valid. It
 // is there to rescue the lists, the settings and the log, which need no secret, and it
-// is the kind of file people attach to a bug report: API keys and sign-ins are left out.
+// is the kind of file people attach to a bug report: API keys and sign-ins are left out,
+// and so is the index of senders whose mail passed, which rescues nothing.
 
 import { KEY_ACCESS_POINTS, KEY_PENDING_SIGN_IN } from "./keys";
+import { KEY_PASSED } from "./recent";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -110,10 +112,15 @@ function safeServices(value: unknown): unknown {
   );
 }
 
-/** A copy of everything in storage with the API keys, the sign-in tokens and a pending sign-in left out. */
+/**
+ * A copy of everything in storage with the API keys, the sign-in tokens and a pending sign-in left out, and the index
+ * of senders whose mail passed (`passedSenders`): its digests of addresses and domains can be checked against guessed
+ * contacts, and it outlasts Clear of the log. It stays in storage, where it keeps a later verdict from blocking them.
+ */
 export function rawDataWithoutSecrets(raw: Record<string, unknown>): Record<string, unknown> {
   const copy: Record<string, unknown> = { ...raw };
   delete copy[KEY_PENDING_SIGN_IN];
+  delete copy[KEY_PASSED];
   if (KEY_ACCESS_POINTS in raw) {
     const services = safeServices(raw[KEY_ACCESS_POINTS]);
     if (services === undefined) {

@@ -17,7 +17,7 @@ import { processedId } from "./processed";
 import { MoveCancelled, moveMessages } from "./move";
 import { buildPayload, MAX_BODY_MESSAGE_SIZE, SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort, MimePart, SendGuard } from "./ports";
-import { sameFolder } from "./ports";
+import { ReadTimedOut, sameFolder } from "./ports";
 import { afterReservation, forwardResolution, requestOf, sendsAsChecked } from "./recent";
 import { isSpam } from "./score";
 import type { AppState } from "./state";
@@ -55,7 +55,10 @@ export const REASONS = {
   senderFailed: "sender-failed",
   /** Encrypted mail is never sent to an AI service. */
   encrypted: "encrypted",
-  /** Whether the message is encrypted, or who sent it, could not be told three times: it is left where it is and never sent. */
+  /**
+   * Whether the message is encrypted, or who sent it, could not be told three times, or its text could not be read in
+   * time three times: it is left where it is and never sent.
+   */
   unreadable: "unreadable",
   /** From names several authors, one of them on a list: the message is not sent, stays where it is, and nobody is listed. */
   severalAuthors: "several-authors",
@@ -80,7 +83,7 @@ export interface Payload {
   text: string;
   /**
    * Null: the text may be sent. "encrypted": the message is encrypted, and nothing is sent. "unreadable": whether it
-   * is encrypted cannot be told, and nothing is sent either.
+   * is encrypted cannot be told, or Thunderbird did not give its text in time, and nothing is sent either.
    */
   withheld: "encrypted" | "unreadable" | null;
 }
@@ -318,7 +321,7 @@ function structureEncryption(part: MimePart, depth: number): Encryption {
   return found;
 }
 
-/** How often the decision waits for a message whose encryption or sender cannot be told: the third time it decides. */
+/** How often the decision waits for a message whose encryption, sender or text cannot be read: the third time it decides. */
 export const UNREADABLE_TRIES = 3;
 
 /** The tries so far, per state and message, in memory: a restart only means more tries. */
@@ -438,6 +441,7 @@ export function isDeferred(entry: LogEntry): boolean {
 export class MessageReader {
   private headersPromise: Promise<Record<string, string[]>> | null = null;
   private bodyPromise: Promise<string> | null = null;
+  private forwardPromise: Promise<string> | null = null;
 
   constructor(
     private readonly mail: MailPort,
@@ -458,11 +462,22 @@ export class MessageReader {
     return this.headersPromise;
   }
 
-  /** Empty for messages over 5 MB. */
+  /** The text the user sees, see MailPort.bodyText. Empty for messages over 5 MB. */
   bodyText(): Promise<string> {
     this.bodyPromise ??=
       this.message.size > MAX_BODY_MESSAGE_SIZE ? Promise.resolve("") : this.mail.bodyText(this.message.id);
     return this.bodyPromise;
+  }
+
+  /** The text a wrapped forward names its original sender in, see MailPort.forwardText. Empty for messages over 5 MB. */
+  forwardText(): Promise<string> {
+    this.forwardPromise ??=
+      this.mail.forwardText === undefined
+        ? this.bodyText()
+        : this.message.size > MAX_BODY_MESSAGE_SIZE
+          ? Promise.resolve("")
+          : this.mail.forwardText(this.message.id);
+    return this.forwardPromise;
   }
 
   /**
@@ -476,7 +491,7 @@ export class MessageReader {
       parseAddresses: (raw) => this.mail.parseAddresses(raw),
       headers: () => this.headers(),
       attachedMessageFrom: () => this.mail.attachedMessageFrom(this.message.id, this.message.subject),
-      bodyText: () => this.bodyText(),
+      bodyText: () => this.forwardText(),
     });
     if (effective.sender === null) {
       return effective;
@@ -616,7 +631,8 @@ export class MessageReader {
 
   /**
    * The text sent to the AI. A missing body or Reply-To never stops scoring. Encrypted mail is withheld, and so is
-   * mail whose encryption cannot be told.
+   * mail whose encryption cannot be told or whose text Thunderbird did not give in time (a message still being
+   * downloaded), so that it is not sent without its text.
    */
   async payload(effective: EffectiveSender): Promise<Payload> {
     const encryption = await this.encryption();
@@ -633,7 +649,10 @@ export class MessageReader {
     let body = "";
     try {
       body = await this.bodyText();
-    } catch {
+    } catch (error) {
+      if (error instanceof ReadTimedOut) {
+        return { text: "", withheld: "unreadable" };
+      }
       body = "";
     }
     if (body.includes(PGP_ARMOR)) {
@@ -1029,8 +1048,13 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   }
 
   const payload = await reader.payload(effective);
+  if (payload.withheld === "unreadable") {
+    // Its text did not come in time: the message waits for the next check, and the third time it is left where it
+    // is, not sent, as when its encryption cannot be told.
+    return lastUnreadableTry(state, `${message.accountId} ${message.id}`) ? finish("no-verdict", "none", REASONS.unreadable, "") : defer();
+  }
   if (payload.withheld !== null) {
-    return finish("no-verdict", "none", payload.withheld === "encrypted" ? REASONS.encrypted : REASONS.unreadable, "");
+    return finish("no-verdict", "none", REASONS.encrypted, "");
   }
   /**
    * Still to be scored by this service: nothing changed that would decide the message otherwise. Protection, the

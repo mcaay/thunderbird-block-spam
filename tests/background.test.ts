@@ -1929,7 +1929,8 @@ describe("undoing a decision from the log", () => {
 
   it("answers an action on one of the user's own addresses with a code", async () => {
     const { background } = await setup();
-    expect(await background.send("logAction", { entry: { ...spam, outcome: "trusted", action: "none", sender: "me@mycompany.example" }, action: "block" })).toMatchObject({
+    // Block only moves such a message; trusting it is refused.
+    expect(await background.send("logAction", { entry: { ...spam, sender: "me@mycompany.example" }, action: "trust" })).toMatchObject({
       ok: false,
       code: "own-address",
     });

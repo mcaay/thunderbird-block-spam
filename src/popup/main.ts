@@ -373,7 +373,11 @@ async function drawSelection(tabId: number | null, quiet = false): Promise<void>
       ),
     );
     if (sender.own) {
-      replace(selectionBox, ...parts, h("p", { class: "description", text: t("popupOwnAddress") }));
+      // Mail in the user's own name can be forged: Block moves it to Spam and lists nobody. It is offered only where it
+      // moves the message: not in Spam, and not for the user's own copy in Sent, Drafts and the like. Trust does nothing.
+      const moves = sender.effects["block-address"]?.moves === true;
+      const block = moves ? h("div", { class: "commands" }, commandButton(t("popupBlock"), t("labelNamed", t("popupBlock"), sender.address), "block-address", tabId, t("tipOwnBlock"))) : null;
+      replace(selectionBox, ...parts, h("p", { class: "description", text: t("popupOwnAddress") }), block);
       return;
     }
     if (sender.address !== "") {

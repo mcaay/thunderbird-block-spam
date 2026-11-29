@@ -7,7 +7,7 @@ import { applyCommand, commandEffect } from "../../src/core/commands";
 import { applyLogAction, expectsMove, fittingAction, logOffer, offersAction, secondAction } from "../../src/core/logAction";
 import { manualEntry } from "../../src/core/edit";
 import { entryKey } from "../../src/core/lists";
-import type { AiPort, MimePart } from "../../src/core/ports";
+import type { AiPort, MailPort, MimePart } from "../../src/core/ports";
 import { findProblems } from "../../src/core/problems";
 import { PASSED_LIMIT, PassedIndex, SCORING_PER_HOUR, ScoringCeiling } from "../../src/core/recent";
 import { ValidationError } from "../../src/core/settings";
@@ -903,6 +903,23 @@ describe("a wrapped forward", () => {
       ]).flat(),
     );
     expect(blackEntries(h)).toEqual([]);
+  });
+
+  it("finds its original sender in the forwarder's own text, while an AI service gets the text the reader sees", async () => {
+    const h = await forwarding();
+    const port: MailPort = h.mail;
+    // The plain part the forwarding mailbox wrote names the client; the HTML version as converted quotes its block.
+    port.forwardText = async () => "From: anna@customer.example";
+    h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), body: "> From: anna@customer.example" });
+    await h.engine.tick();
+    expect(h.log()[0]).toMatchObject({ outcome: "trusted", sender: "anna@customer.example" });
+    expect(h.ai.calls).toHaveLength(0);
+
+    port.forwardText = async () => "From: cold@outreach.example";
+    h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), body: "We sell SEO." });
+    await h.engine.tick();
+    expect(h.log()[1]).toMatchObject({ sender: "cold@outreach.example" });
+    expect(h.ai.calls[0]?.payload.endsWith("We sell SEO.")).toBe(true);
   });
 
   it("waits while a part that names the original sender cannot be read", async () => {

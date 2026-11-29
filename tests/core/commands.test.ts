@@ -4,7 +4,7 @@ import { entryKey } from "../../src/core/lists";
 import { KEY_ENTRIES } from "../../src/core/keys";
 import type { Entry } from "../../src/core/types";
 import { reload } from "../helpers/fakes";
-import { harness, INBOX1, INBOX2, JUNK1, JUNK2, SCREEN1 } from "../helpers/harness";
+import { harness, INBOX1, INBOX2, JUNK1, JUNK2, SCREEN1, SENT1 } from "../helpers/harness";
 
 describe("command names", () => {
   it("accepts exactly the four commands", () => {
@@ -66,14 +66,45 @@ describe("block", () => {
     expect(outcome.moved).toBe(3);
   });
 
-  it("ignores messages sent by one of the user's own addresses", async () => {
+  it("only moves a message from one of the user's own addresses to Spam, which Undo takes back, and Trust ignores it", async () => {
     const h = await harness();
     const own = h.mail.put(INBOX1, { author: "Me <me@mycompany.example>" });
+    // Mail can be forged in the user's name: Block moves it, and the user's own address is never blocked.
     const outcome = await h.engine.runCommand("block-domain", [own]);
     expect(h.state.entries.size).toBe(0);
+    expect(h.mail.ids(JUNK1)).toEqual([own.id]);
+    expect(outcome.plan).toMatchObject({ targets: [], movedOwn: 1, ignoredOwn: 0, entriesChanged: false });
+    expect(outcome.moved).toBe(1);
+    expect((await h.engine.undoCommand(outcome.undo)).moved).toBe(1);
     expect(h.mail.ids(INBOX1)).toEqual([own.id]);
-    expect(outcome.plan.ignoredOwn).toBe(1);
-    expect(outcome.moved).toBe(0);
+    // Once in Spam, Block has nothing more to do.
+    await h.engine.runCommand("block-address", [own]);
+    expect((await h.engine.runCommand("block-address", [own])).plan).toMatchObject({ movedOwn: 0, moves: [] });
+    const trusted = await h.engine.runCommand("trust-address", [own]);
+    expect(trusted.plan).toMatchObject({ ignoredOwn: 1, movedOwn: 0, moves: [] });
+    expect(h.state.entries.size).toBe(0);
+    expect(h.mail.ids(JUNK1)).toEqual([own.id]);
+  });
+
+  it("leaves the user's own copies alone: a message of the user's own in Sent, Drafts and the like, or in a Sent folder chosen for learning", async () => {
+    const h = await harness();
+    const drafts = h.mail.addFolder({ accountId: "account1", path: "/Drafts" });
+    const chosen = h.mail.addFolder({ accountId: "account1", path: "/Sent by phone" });
+    h.state.settings.sentFoldersAdded = [chosen];
+    // The mail layer marks a message in a folder whose special use is Sent, Drafts, Templates or Outbox.
+    const sent = h.mail.put(SENT1, { author: "Me <me@mycompany.example>", outgoing: true });
+    const draft = h.mail.put(drafts, { author: "Me <me@mycompany.example>", outgoing: true });
+    const learned = h.mail.put(chosen, { author: "Me <me@mycompany.example>" });
+    const forged = h.mail.put(INBOX1, { author: "Me <me@mycompany.example>" });
+    const outcome = await h.engine.runCommand("block-address", [sent, draft, learned, forged]);
+    expect(outcome.plan).toMatchObject({ ignoredOwn: 3, movedOwn: 1, targets: [] });
+    expect([h.mail.ids(SENT1), h.mail.ids(drafts), h.mail.ids(chosen), h.mail.ids(JUNK1)]).toEqual([[sent.id], [draft.id], [learned.id], [forged.id]]);
+    expect(h.state.entries.size).toBe(0);
+    // The popup offers Block only where it moves the message.
+    expect((await h.engine.describeSender(sent)).effects["block-address"]?.moves).toBe(false);
+    expect((await h.engine.describeSender(learned)).effects["block-address"]?.moves).toBe(false);
+    const other = h.mail.put(INBOX1, { author: "Me <me@mycompany.example>" });
+    expect((await h.engine.describeSender(other)).effects["block-address"]?.moves).toBe(true);
   });
 
   it("uses the account as scope when new entries are per account", async () => {

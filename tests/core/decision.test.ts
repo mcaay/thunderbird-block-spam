@@ -3,6 +3,7 @@ import { withAccountAi } from "../../src/core/folders";
 import { entryKey } from "../../src/core/lists";
 import { BODY_LIMIT, MAX_BODY_MESSAGE_SIZE } from "../../src/core/payload";
 import { KEY_ENTRIES } from "../../src/core/keys";
+import { ReadTimedOut } from "../../src/core/ports";
 import type { Entry } from "../../src/core/types";
 import { accessPoint, harness, HOUR, INBOX1, INBOX2, JUNK1, quota, SCREEN1, transient } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
@@ -205,6 +206,38 @@ describe("decision for one message", () => {
     await h.engine.tick();
     expect(h.ai.calls).toHaveLength(2);
     expect(h.ai.calls[1]?.payload.endsWith("\n\n")).toBe(true);
+  });
+
+  it("sends nothing while the text of a message does not come in time, and the third time leaves it where it is", async () => {
+    const h = await protectedHarness();
+    h.state.accessPoints = [accessPoint()];
+    h.state.settings.noVerdictAction = "junk";
+    const read = h.mail.bodyText.bind(h.mail);
+    let stalled = true;
+    h.mail.bodyText = async (id) => {
+      if (stalled) {
+        throw new ReadTimedOut("Timed out reading the text of the message");
+      }
+      return read(id);
+    };
+    const waiting = h.mail.put(INBOX1, { author: "a@stalled.example", date: arrived(h) });
+    await h.engine.tick();
+    // Not scored from its headers alone: it waits for the next check, neither sent nor moved nor logged.
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.log()).toEqual([]);
+    stalled = false;
+    await h.engine.tick();
+    expect(h.ai.calls[0]?.payload.endsWith("Hello")).toBe(true);
+
+    stalled = true;
+    const stuck = h.mail.put(INBOX1, { author: "b@stalled.example", date: arrived(h) });
+    for (let check = 0; check < 3; check += 1) {
+      await h.engine.tick();
+    }
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.log().filter((entry) => entry.sender === "b@stalled.example")).toMatchObject([{ outcome: "no-verdict", reason: "unreadable", action: "none" }]);
+    expect(h.mail.ids(INBOX1)).toContain(stuck.id);
+    expect(h.mail.ids(INBOX1)).toContain(waiting.id);
   });
 
   it("truncates the body to 20,000 characters", async () => {

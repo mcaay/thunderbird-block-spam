@@ -4,9 +4,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function mailWith(messages: Record<string, unknown>) {
+async function mailWith(messages: Record<string, unknown>, others: Record<string, unknown> = {}) {
   vi.resetModules();
-  vi.stubGlobal("browser", { messages });
+  vi.stubGlobal("browser", { messages, ...others });
   const { ThunderbirdMail } = await import("../../src/tb/mail");
   return new ThunderbirdMail();
 }
@@ -79,6 +79,85 @@ describe("the structure of a message as Thunderbird reports it", () => {
     }
     expect(depth).toBe(32);
     expect(part.truncated).toBe(true);
+  });
+});
+
+describe("a message as the core reads it", () => {
+  it("says when it is in a folder of the user's own outgoing mail, by the folder it is in, also in a unified view", async () => {
+    const { toMessageInfo } = await import("../../src/tb/mail");
+    const header = (specialUse: string[]) => ({
+      id: 1,
+      author: "Me <me@mycompany.example>",
+      recipients: [],
+      ccList: [],
+      bccList: [],
+      subject: "S",
+      date: new Date(0),
+      headerMessageId: "m@test",
+      size: 1,
+      external: false,
+      // A unified view lists the message with the folder it is in.
+      folder: { id: "f", accountId: "account1", name: "F", path: "/F", specialUse, isRoot: false, isVirtual: false, isUnified: false, isTag: false },
+    });
+    for (const use of ["sent", "drafts", "templates", "outbox"]) {
+      expect(toMessageInfo(header([use]))?.outgoing, use).toBe(true);
+    }
+    for (const uses of [["inbox"], ["junk"], ["archives"], ["trash"], []]) {
+      expect(toMessageInfo(header(uses))).not.toHaveProperty("outgoing");
+    }
+  });
+});
+
+describe("the text of a message", () => {
+  const text = (contentType: string, content: string) => ({ contentType, content });
+  const converted = { messengerUtilities: { convertToPlainText: async (html: string) => html.replace(/<[^>]+>/g, "") } };
+
+  it("is what Thunderbird shows: the HTML part converted to plain text, not a plain part next to it", async () => {
+    const parts = [text("text/plain; charset=utf-8", "Hi, how are you?"), text("text/html; charset=utf-8", "<p>We sell <b>SEO</b>.</p>")];
+    const mail = await mailWith({ listInlineTextParts: async () => parts }, converted);
+    expect(await mail.bodyText(1)).toBe("We sell SEO.");
+  });
+
+  it("joins every HTML part in order, and takes the plain parts only when there is no HTML part", async () => {
+    let parts = [text("text/plain", "Plain"), text("text/html", "<p>First</p>"), text("text/html", "  "), text("text/html", "<p>Second</p>")];
+    const mail = await mailWith({ listInlineTextParts: async () => parts }, converted);
+    expect(await mail.bodyText(1)).toBe("First\n\nSecond");
+    parts = [text("text/plain", "Body"), text("text/plain", "Footer")];
+    expect(await mail.bodyText(1)).toBe("Body\n\nFooter");
+    parts = [text("text/html", " "), text("text/plain", "Only plain")];
+    expect(await mail.bodyText(1)).toBe("Only plain");
+    parts = [];
+    expect(await mail.bodyText(1)).toBe("");
+  });
+
+  it("of a wrapped forward is looked for in the plain part the forwarding mailbox wrote, and in its HTML part only without one", async () => {
+    let parts = [text("text/plain", "From: anna@customer.example"), text("text/html", "<blockquote>From: anna@customer.example</blockquote>")];
+    const mail = await mailWith({ listInlineTextParts: async () => parts }, converted);
+    expect(await mail.forwardText(1)).toBe("From: anna@customer.example");
+    parts = [text("text/plain", " "), text("text/html", "<p>From: anna@customer.example</p>")];
+    expect(await mail.forwardText(1)).toBe("From: anna@customer.example");
+  });
+});
+
+describe("a read that Thunderbird does not answer", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("gives up after 30 seconds, for the text and the attachments as for the headers and the structure", async () => {
+    vi.useFakeTimers();
+    const pending = () => new Promise<never>(() => undefined);
+    const mail = await mailWith({ getHeaders: pending, getFull: pending, listInlineTextParts: pending, listAttachments: pending });
+    const failed: string[] = [];
+    const reads = [mail.headers(1), mail.structure(1), mail.bodyText(1), mail.forwardText(1), mail.attachedMessageFrom(1, "Offer")];
+    for (const read of reads) {
+      read.catch((error: unknown) => failed.push(error instanceof Error ? error.name : String(error)));
+    }
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(failed).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    // A read that timed out says so, so that the decision waits for the next check instead of sending less.
+    expect(failed).toEqual(["ReadTimedOut", "ReadTimedOut", "ReadTimedOut", "ReadTimedOut", "ReadTimedOut"]);
   });
 });
 

@@ -5,7 +5,7 @@ import { addressLike, normalizeAddress, parseSender } from "./address";
 import { AccessPointError, onToolHold } from "./chain";
 import { COMMANDS } from "./commandNames";
 import type { CommandName } from "./commandNames";
-import { applyCommand, commandEffect, commandTarget, undoneEntries } from "./commands";
+import { applyCommand, commandEffect, commandTarget, isOwnCopy, undoneEntries } from "./commands";
 import type { CommandMessage, CommandPlan, UndoneEntry } from "./commands";
 import { decideMessage, errorText, isDeferred, MessageReader, REASONS, scorePayload } from "./decision";
 import { DIAGNOSTICS } from "./diagnostics";
@@ -178,7 +178,10 @@ export interface SenderInfo {
   address: string;
   /** Forwarding mailbox of a wrapped forward, otherwise empty. */
   via: string;
-  /** The sender is one of the user's own addresses: commands ignore the message. */
+  /**
+   * The sender is one of the user's own addresses: Block only moves the message to Junk, and leaves the user's own copy
+   * (see isOwnCopy) alone; Trust ignores it.
+   */
   own: boolean;
   /** What the domain commands would add: the domain, or with Smart on the address of a sender at a public provider. */
   domainTarget: Target | null;
@@ -1352,6 +1355,8 @@ export class Engine {
     }
     const deciding = matchSender(state.entries, sender, message.accountId);
     const inJunk = context.isJunk(message.folder);
+    // Block leaves the user's own copy of the user's own message where it is (Sent, Drafts and the like).
+    const ownCopy = context.own.has(sender.address) && isOwnCopy(state, message);
     const held = inJunk || (message.folder !== null && state.settings.screeningFolders.some((folder) => sameFolder(folder, message.folder)));
     const scope = state.newEntryScope(message.accountId);
     const unchanged = COMMANDS.filter((command) => {
@@ -1375,7 +1380,7 @@ export class Engine {
         target: effect.target,
         change: effect.change,
         lifted: effect.lifted.map((entry) => ({ kind: entry.kind, value: entry.value })),
-        moves: command.startsWith("block") ? !inJunk : held,
+        moves: command.startsWith("block") ? !inJunk && !ownCopy : held,
         kept: effect.kept === null ? null : { value: effect.kept.value, list: effect.kept.list },
         // The server says the message was not sent by its sender, whom Block lists all the same: the tooltip says so.
         ...(effective.forged === true && command.startsWith("block") ? { forged: true } : {}),
