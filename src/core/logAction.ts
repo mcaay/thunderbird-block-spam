@@ -17,6 +17,15 @@ export function isLogAction(value: unknown): value is LogAction {
 }
 
 /**
+ * A decision whose Log row only moves the message to Junk and never lists anybody: the server failed the From of a
+ * sender on the white list (REASONS.senderFailed of core/decision.ts, which the pages do not load), or the headers of
+ * such a message could not be read, so that it is not known to be the sender's either. Block does the same.
+ */
+function onlyMovesMessage(entry: { outcome: LogEntry["outcome"]; reason?: string; unread?: boolean }): boolean {
+  return entry.reason === "sender-failed" || (entry.unread === true && entry.outcome === "trusted");
+}
+
+/**
  * The action that undoes a logged decision, or null when the entry offers none: a
  * test score decides nothing, and without a sender or a Message-ID there is nothing
  * to act on (entries logged by older versions have no Message-ID).
@@ -26,12 +35,11 @@ export function isLogAction(value: unknown): value is LogAction {
  * server failed although its sender is on the white list is only moved to Junk: blocking would put the real sender,
  * whom the user writes to, on the black list.
  */
-export function fittingAction(entry: Pick<LogEntry, "outcome" | "action" | "test" | "sender" | "messageId"> & { reason?: string; forged?: boolean; observed?: boolean }): LogAction | null {
+export function fittingAction(entry: Pick<LogEntry, "outcome" | "action" | "test" | "sender" | "messageId"> & { reason?: string; forged?: boolean; observed?: boolean; unread?: boolean }): LogAction | null {
   if (entry.test || entry.sender === "" || entry.messageId === "" || entry.outcome === "error") {
     return null;
   }
-  // REASONS.senderFailed of core/decision.ts, which the pages do not load.
-  if (entry.reason === "sender-failed") {
+  if (onlyMovesMessage(entry)) {
     return "spam";
   }
   // The account's server said the From was forged: the message goes back to the Inbox, and nobody is trusted for it.
@@ -52,12 +60,14 @@ export function fittingAction(entry: Pick<LogEntry, "outcome" | "action" | "test
  * A second action a row offers, next to the fitting one: a sender whose mail passed the AI service is not
  * remembered, so each of its messages is sent again. Trusting it keeps its mail on this computer. Null otherwise.
  */
-export function secondAction(entry: Pick<LogEntry, "outcome" | "action" | "test" | "sender" | "messageId"> & { reason?: string; forged?: boolean }): LogAction | null {
+export function secondAction(entry: Pick<LogEntry, "outcome" | "action" | "test" | "sender" | "messageId"> & { reason?: string; forged?: boolean; unread?: boolean }): LogAction | null {
   if (fittingAction(entry) === "inbox") {
     // Trusting the sender of a forged message stays possible, quietly: it also keeps forged mail from it out of Spam.
     return "trust";
   }
-  return entry.outcome === "passed" && fittingAction(entry) === "block" ? "trust" : null;
+  // REASONS.replyToOwn of core/decision.ts: a reply to the user's own message that was kept from AI services is
+  // decided by the user, with Block or Trust.
+  return (entry.outcome === "passed" || entry.reason === "reply-to-own") && fittingAction(entry) === "block" ? "trust" : null;
 }
 
 /**
@@ -91,6 +101,16 @@ export interface LogOffer {
   scope: Scope;
   /** For "remove": the white entry that decides once the black one is gone. */
   behind: Entry | null;
+  /** For "message": the headers of the message could not be read (LogEntry.unread), rather than failed by the server. */
+  unread?: boolean;
+}
+
+/**
+ * Whether a row offers this action: its fitting action or its second one. The background takes no other, so that a
+ * row whose message only moves never lists anybody, whatever a page sends.
+ */
+export function offersAction(entry: Parameters<typeof fittingAction>[0], action: LogAction): boolean {
+  return action === fittingAction(entry) || action === secondAction(entry);
 }
 
 /** The entry that decides the sender when the given entry is left out. */
@@ -124,7 +144,7 @@ export function neverBlockedDomains(own: Iterable<string>, publicDomains: Readon
 /** `ownDomains`: neverBlockedDomains of `own`, for a caller that asks about many rows of the same lists; read here otherwise. */
 export function logOffer(
   state: { entries: EntryMap; publicDomains: ReadonlySet<string>; newEntryScope: (accountId: string) => Scope; own?: ReadonlySet<string>; ownDomains?: ReadonlySet<string> },
-  entry: Pick<LogEntry, "accountId" | "sender" | "outcome">,
+  entry: Pick<LogEntry, "accountId" | "sender" | "outcome"> & { unread?: boolean },
   action: LogAction,
 ): LogOffer | null {
   const sender = parseSender(entry.sender);
@@ -134,7 +154,8 @@ export function logOffer(
   const list: ListName = action === "trust" || action === "inbox" ? "white" : "black";
   if (action === "spam" || action === "inbox") {
     // Only the message moves: the sender keeps whatever the lists say about it.
-    return { action, change: "message", list, target: { kind: "address", value: sender.address }, scope: state.newEntryScope(entry.accountId), behind: null };
+    const offer: LogOffer = { action, change: "message", list, target: { kind: "address", value: sender.address }, scope: state.newEntryScope(entry.accountId), behind: null };
+    return entry.unread === true && action === "spam" ? { ...offer, unread: true } : offer;
   }
   const deciding = matchSender(state.entries, sender, entry.accountId);
   const of = (found: Entry): Target => ({ kind: found.kind, value: found.value });
@@ -177,11 +198,15 @@ export interface LogActionPlan extends LogOffer {
  */
 export function applyLogAction(
   state: AppState,
-  entry: Pick<LogEntry, "accountId" | "sender" | "outcome">,
+  entry: Pick<LogEntry, "accountId" | "sender" | "outcome"> & { reason?: string; unread?: boolean },
   action: LogAction,
   ownAddresses: ReadonlySet<string>,
   now: number,
 ): LogActionPlan {
+  if (onlyMovesMessage(entry) && action !== "spam") {
+    // Such a row only moves the message: nothing is listed for it, whatever is asked.
+    throw new ValidationError("action: this decision only moves its message");
+  }
   const sender = parseSender(entry.sender);
   const offer = logOffer(
     { entries: state.entries, publicDomains: state.publicDomains, newEntryScope: (accountId) => state.newEntryScope(accountId), own: ownAddresses },

@@ -23,13 +23,33 @@ describe("the structure of a message as Thunderbird reports it", () => {
     }));
     const mail = await mailWith({ getFull });
     expect(await mail.structure(7)).toEqual({
+      // Thunderbird's type of the message itself stands next to the type its header gives.
       contentType: 'multipart/mixed; boundary="a"',
+      otherTypes: ["message/rfc822"],
       parts: [
         { contentType: "text/plain; charset=utf-8", body: "Hello", parts: [] },
         { contentType: "application/pkcs7-mime; smime-type=enveloped-data", decryption: "skipped", parts: [] },
       ],
     });
     expect(getFull).toHaveBeenCalledWith(7, { decrypt: false });
+  });
+
+  it("keeps every Content-Type a part carries, the type Thunderbird parsed when it differs, and the file name", async () => {
+    const getFull = vi.fn(async () => ({
+      contentType: "multipart/mixed",
+      parts: [
+        { contentType: "application/pkcs7-mime", headers: { "Content-Type": ["text/plain; charset=utf-8"], "content-type": ["text/html"] }, body: "Hi" },
+        { contentType: "application/octet-stream", name: "smime.p7m", headers: { "Content-Disposition": ['attachment; filename="SMIME.P7M"'] } },
+      ],
+    }));
+    const mail = await mailWith({ getFull });
+    expect(await mail.structure(2)).toEqual({
+      contentType: "multipart/mixed",
+      parts: [
+        { contentType: "text/plain; charset=utf-8", otherTypes: ["text/html", "application/pkcs7-mime"], body: "Hi", parts: [] },
+        { contentType: "application/octet-stream", filename: "smime.p7m", disposition: 'attachment; filename="smime.p7m"', parts: [] },
+      ],
+    });
   });
 
   it("is asked for without the option where Thunderbird does not know it, and fails as it fails otherwise", async () => {

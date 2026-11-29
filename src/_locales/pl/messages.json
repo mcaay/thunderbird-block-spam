@@ -1439,6 +1439,18 @@
   "logUnverifiedObserved": {
     "message": "Serwer odbiorczy nie potwierdził nadawcy ($1), więc nic nie trafiłoby na czarną listę"
   },
+  "reason_reply_to_own": {
+    "message": "To odpowiedź na Twoją wiadomość, więc została na miejscu i nie trafiła do usługi AI"
+  },
+  "tipForgedBlock": {
+    "message": "Serwer odbiorczy twierdzi, że ta wiadomość nie pochodzi od $1. Gdy $1 znajdzie się na czarnej liście, prawdziwa poczta od $1 też trafi do Spamu."
+  },
+  "notifyForgedBlocked": {
+    "message": "Serwer odbiorczy twierdzi, że ta wiadomość nie pochodzi od $1. $1 jest teraz na czarnej liście, więc prawdziwa poczta od $1 też trafia do Spamu."
+  },
+  "logTitle_move_junk_unread": {
+    "message": "Nie udało się odczytać nagłówków tej wiadomości: tylko ona trafi do Spamu, a $1 zostaje na białej liście."
+  },
   "relearnServerTitle": {
     "message": "Serwer, który sprawdza nadawców"
   },

@@ -1,7 +1,7 @@
 // The decision for one incoming message (design section 5.2).
 
 import { RELAY_BRANDS, RELAY_SERVICES } from "../data/relayServices";
-import { addressLike, isPublic, normalizeAddress, ownDomains, parseSender, smartTarget } from "./address";
+import { addressLike, isPublic, normalizeAddress, parseSender, smartTarget } from "./address";
 import { authSample, checkSender, explicitFailure } from "./authResults";
 import { isAvailable, runChain } from "./chain";
 import type { ChainResult } from "./chain";
@@ -10,6 +10,7 @@ import { resolveEffectiveSender } from "./forward";
 import type { EffectiveSender } from "./forward";
 import { learnRecipients } from "./learning";
 import { entryKey, keyOf, matchSender } from "./lists";
+import { neverBlockedDomains } from "./logAction";
 import { logEntry } from "./log";
 import { processedId } from "./processed";
 import { MoveCancelled, moveMessages } from "./move";
@@ -59,6 +60,8 @@ export const REASONS = {
   severalAuthors: "several-authors",
   /** The original sender of a wrapped forward cannot be found, and the user keeps such mail from AI services. */
   forwardUnresolved: "forward-unresolved",
+  /** A reply to a message of the user's own from a sender on neither list, and the user keeps such replies from AI services. */
+  replyToOwn: "reply-to-own",
   senderUnparsed: "sender-unparsed",
   noJunkFolder: "no-junk-folder",
   noScreeningFolder: "no-screening-folder",
@@ -85,71 +88,143 @@ const PGP_ARMOR = "-----BEGIN PGP MESSAGE-----";
 type Encryption = "encrypted" | "plain" | "unreadable";
 
 /**
- * The values of the parameters of a Content-Type value, by lowercased name, unquoted. Null when they cannot be read:
- * an unterminated quote, a comment, or a parameter in the split or encoded form of RFC 2231 ("smime-type*0=").
+ * The values of the parameters of a Content-Type value, by lowercased name, unquoted, read left to right in one pass.
+ * Null when they cannot be read: an unterminated quote, a comment, text after a quoted value, or a parameter in the
+ * split or encoded form of RFC 2231 ("smime-type*0=").
  */
 function contentTypeParameters(type: string): Map<string, string[]> | null {
   const parameters = new Map<string, string[]>();
+  const length = type.length;
   let index = type.indexOf(";");
-  while (index >= 0 && index < type.length) {
-    index += 1;
-    const equals = type.indexOf("=", index);
-    const next = type.indexOf(";", index);
-    if (equals < 0 || (next >= 0 && next < equals)) {
-      if (/[("]/.test(type.slice(index, next < 0 ? type.length : next))) {
+  if (index < 0) {
+    return parameters;
+  }
+  index += 1;
+  while (index < length) {
+    let name = "";
+    while (index < length && type.charAt(index) !== "=" && type.charAt(index) !== ";") {
+      const char = type.charAt(index);
+      if (char === "(" || char === '"') {
         return null;
       }
-      index = next;
+      name += char;
+      index += 1;
+    }
+    if (index >= length || type.charAt(index) === ";") {
+      // A part without a value says nothing.
+      index += 1;
       continue;
     }
-    const name = type.slice(index, equals).trim().toLowerCase();
-    if (name.includes("*") || name.includes("(") || name.includes('"')) {
+    index += 1;
+    name = name.trim().toLowerCase();
+    if (name.includes("*")) {
       return null;
     }
-    let position = equals + 1;
-    while (position < type.length && /\s/.test(type.charAt(position))) {
-      position += 1;
+    while (index < length && /\s/.test(type.charAt(index))) {
+      index += 1;
     }
     let value = "";
-    if (type.charAt(position) === '"') {
-      position += 1;
-      while (position < type.length && type.charAt(position) !== '"') {
-        if (type.charAt(position) === "\\" && position + 1 < type.length) {
-          position += 1;
+    if (type.charAt(index) === '"') {
+      index += 1;
+      let closed = false;
+      while (index < length) {
+        const char = type.charAt(index);
+        if (char === "\\" && index + 1 < length) {
+          value += type.charAt(index + 1);
+          index += 2;
+        } else if (char === '"') {
+          closed = true;
+          index += 1;
+          break;
+        } else {
+          value += char;
+          index += 1;
         }
-        value += type.charAt(position);
-        position += 1;
       }
-      if (position >= type.length) {
+      if (!closed) {
         return null;
       }
-      position += 1;
+      for (; index < length && type.charAt(index) !== ";"; index += 1) {
+        if (!/\s/.test(type.charAt(index))) {
+          return null;
+        }
+      }
     } else {
-      while (position < type.length && type.charAt(position) !== ";") {
-        value += type.charAt(position);
-        position += 1;
+      for (; index < length && type.charAt(index) !== ";"; index += 1) {
+        const char = type.charAt(index);
+        if (char === "(" || char === '"') {
+          return null;
+        }
+        value += char;
       }
     }
-    const rest = type.indexOf(";", position);
-    const between = type.slice(position, rest < 0 ? type.length : rest);
-    if (/[("]/.test(value) || between.trim() !== "") {
-      return null;
+    index += 1;
+    const clean = value.trim().toLowerCase();
+    const values = parameters.get(name);
+    if (values === undefined) {
+      parameters.set(name, [clean]);
+    } else {
+      values.push(clean);
     }
-    parameters.set(name, [...(parameters.get(name) ?? []), value.trim().toLowerCase()]);
-    index = rest;
   }
   return parameters;
+}
+
+/** The media type of a Content-Type value, lowercased: "text/plain" of "text/plain; charset=utf-8". */
+function mediaType(type: string): string {
+  return (/^\s*([^;\s(]*)/.exec(type)?.[1] ?? "").toLowerCase();
+}
+
+/** The parameter of a file name, plain or in the forms of RFC 2231 (split with "*0=", encoded with "*="). */
+const FILE_NAME_PARAMETER = /(?:^|;)\s*((?:file)?name)(?:\*(\d{1,3}))?(\*)?\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;]*))/gi;
+
+/**
+ * The file names a Content-Type ("name") or Content-Disposition ("filename") value gives, lowercased, read
+ * leniently: quoted or not, split and encoded as RFC 2231 allows. Nothing is refused, so that an ordinary attachment
+ * with an encoded name is never taken for one that cannot be read.
+ */
+export function fileNames(value: string): string[] {
+  const names = new Map<string, Map<number, string>>();
+  for (const match of value.slice(0, 20000).matchAll(FILE_NAME_PARAMETER)) {
+    const base = (match[1] ?? "").toLowerCase();
+    const part = match[2] === undefined ? -1 : Number(match[2]);
+    let text = match[4] === undefined ? (match[5] ?? "").trim() : match[4].replace(/\\(.)/g, "$1");
+    if (match[3] !== undefined) {
+      // charset'language'percent-encoded, the charset and the language only on the first part.
+      if (part <= 0) {
+        text = text.replace(/^[^']*'[^']*'/, "");
+      }
+      text = text.replace(/%([0-9a-f]{2})/gi, (_all, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
+    }
+    // "filename*=" stands next to a plain "filename=" as a name of its own; the parts of a split name join.
+    const key = part < 0 && match[3] !== undefined ? `${base}*` : base;
+    const parts = names.get(key) ?? new Map<number, string>();
+    if (!parts.has(part)) {
+      parts.set(part, text);
+    }
+    names.set(key, parts);
+  }
+  return [...names.values()].map((parts) => [...parts].sort(([a], [b]) => a - b).map(([, text]) => text).join("").trim().toLowerCase());
+}
+
+/** A file of S/MIME enveloped data, as some programs send it: application/octet-stream named "smime.p7m". */
+function namesP7m(names: readonly string[]): boolean {
+  return names.some((name) => name.replace(/["'\s.]+$/, "").endsWith(".p7m"));
 }
 
 /**
  * What a Content-Type says: OpenPGP/MIME and S/MIME with enveloped data (or no smime-type) are encrypted, signed-only
  * S/MIME says so in its parsed parameters. An S/MIME part whose kind cannot be told (an unknown, repeated or
- * unreadable smime-type, or compressed data, which can hold anything) is unreadable.
+ * unreadable smime-type, or compressed data, which can hold anything) is unreadable. `names`: the file names of the
+ * part, of which one ending in ".p7m" makes application/octet-stream encrypted.
  */
-function typeEncryption(type: string): Encryption {
-  const media = /^\s*([^;\s(]*)/.exec(type)?.[1] ?? "";
+function typeEncryption(type: string, names: readonly string[] = []): Encryption {
+  const media = mediaType(type);
   if (media === "multipart/encrypted" || media === "application/pgp-encrypted") {
     return "encrypted";
+  }
+  if (media === "application/octet-stream") {
+    return namesP7m([...names, ...fileNames(type)]) ? "encrypted" : "plain";
   }
   if (media !== "application/pkcs7-mime" && media !== "application/x-pkcs7-mime") {
     return "plain";
@@ -173,16 +248,54 @@ function typeEncryption(type: string): Encryption {
   return kind === "signed-data" || kind === "certs-only" ? "plain" : "unreadable";
 }
 
+/**
+ * What every Content-Type of one part says together (the values of its headers and the type Thunderbird parsed),
+ * with its file names: "encrypted" when one of them says so; "unreadable" when one cannot be read or they name
+ * different media types, so that a plain first value never hides an encrypted one; "plain" otherwise. A value
+ * without parameters next to one of the same media type with parameters is that value without its detail, as
+ * Thunderbird reports a type, and adds nothing; message/rfc822 next to another type is the envelope of a message
+ * whose own header gives the other, and application/octet-stream next to another type is that type unnamed (each is
+ * still read, so that a .p7m file counts). An "x-" type is its registered one ("application/x-pkcs7-mime").
+ */
+function typesEncryption(types: readonly string[], names: readonly string[]): Encryption {
+  const values = types.map((type) => type.trim().toLowerCase()).filter((type) => type !== "");
+  const kind = (type: string): string => mediaType(type).replace("/x-", "/");
+  const detailed = new Set(values.filter((type) => type.includes(";")).map(kind));
+  const telling = values.filter((type) => type.includes(";") || !detailed.has(kind(type)));
+  let result: Encryption = "plain";
+  for (const type of telling) {
+    const said = typeEncryption(type, names);
+    if (said === "encrypted") {
+      return "encrypted";
+    }
+    if (said === "unreadable") {
+      result = "unreadable";
+    }
+  }
+  const media = new Set(telling.map(kind));
+  for (const generic of ["message/rfc822", "application/octet-stream"]) {
+    if (media.size > 1) {
+      media.delete(generic);
+    }
+  }
+  return media.size > 1 ? "unreadable" : result;
+}
+
+/** The file names a part gives: Thunderbird's name of the part and the names of its Content-Disposition. */
+function partNames(part: Pick<MimePart, "filename" | "disposition">): string[] {
+  return [...(part.filename === undefined ? [] : [part.filename.toLowerCase()]), ...fileNames(part.disposition ?? "")];
+}
+
 /** Parts nested deeper than this are not looked at: the structure counts as unreadable. */
 const MAX_STRUCTURE_DEPTH = 64;
 
 /**
  * An encrypted part at any depth, a part Thunderbird says it decrypted, or the armor of an OpenPGP message in a text
- * part: "encrypted". A structure that was cut at its depth limit, or an S/MIME part whose kind cannot be told:
- * "unreadable", unless an encrypted part was found.
+ * part: "encrypted". A structure that was cut at its depth limit, an S/MIME part whose kind cannot be told, or a part
+ * whose Content-Types disagree: "unreadable", unless an encrypted part was found.
  */
 function structureEncryption(part: MimePart, depth: number): Encryption {
-  const own = typeEncryption(part.contentType);
+  const own = typesEncryption([part.contentType, ...(part.otherTypes ?? [])], partNames(part));
   if (own === "encrypted" || (part.decryption !== undefined && part.decryption !== "none")) {
     return "encrypted";
   }
@@ -257,6 +370,14 @@ function firstReplyWait(state: AppState, key: string): boolean {
   return true;
 }
 
+/**
+ * The setting "Never send replies to my own messages to AI services" (`neverSendReplies`, off by default). Read
+ * leniently: only an explicit true counts, so settings stored before it existed keep scoring such replies.
+ */
+function neverSendsReplies(state: AppState): boolean {
+  return (state.settings as { neverSendReplies?: unknown }).neverSendReplies === true;
+}
+
 /** The Message-IDs a reply names, without angle brackets: In-Reply-To first, then References from the newest. */
 export function repliedIds(headers: Record<string, string[]>): string[] {
   const ids = (values: readonly string[] | undefined): string[] =>
@@ -297,6 +418,11 @@ export class MessageReader {
     return this.headersPromise;
   }
 
+  /** The headers when they were read already (or are being read), or null: nothing is read for this. */
+  headersIfRead(): Promise<Record<string, string[]>> | null {
+    return this.headersPromise;
+  }
+
   /** Empty for messages over 5 MB. */
   bodyText(): Promise<string> {
     this.bodyPromise ??=
@@ -307,17 +433,24 @@ export class MessageReader {
   /**
    * The sender the lists decide about. For a sender on the white list it also says whether the account's server
    * failed the message (see failedVerification), so that a block command never lists a sender the user writes to
-   * because somebody forged its address.
+   * because somebody forged its address. `forgedToo`, for the commands: for any other sender too, so that a block
+   * command says that it lists a sender whose From the server failed (`forged`).
    */
-  async effectiveSender(state: AppState): Promise<EffectiveSender> {
+  async effectiveSender(state: AppState, forgedToo = false): Promise<EffectiveSender> {
     const effective = await resolveEffectiveSender(this.message.author, state.forwardingMailboxes, state.settings.forwardLabels, {
       parseAddresses: (raw) => this.mail.parseAddresses(raw),
       headers: () => this.headers(),
       attachedMessageFrom: () => this.mail.attachedMessageFrom(this.message.id, this.message.subject),
       bodyText: () => this.bodyText(),
     });
-    if (effective.sender === null || matchSender(state.entries, effective.sender, this.message.accountId)?.list !== "white") {
+    if (effective.sender === null) {
       return effective;
+    }
+    if (matchSender(state.entries, effective.sender, this.message.accountId)?.list !== "white") {
+      if (!forgedToo || effective.forwarder !== null) {
+        return effective;
+      }
+      return (await this.failedVerification(state, effective))?.kind === "failed" ? { ...effective, forged: true } : effective;
     }
     const verification = await this.failedVerification(state, effective);
     if (verification === null) {
@@ -341,13 +474,14 @@ export class MessageReader {
   private encryptionPromise: Promise<"encrypted" | "plain" | "unreadable"> | null = null;
 
   private async readEncryption(): Promise<"encrypted" | "plain" | "unreadable"> {
-    let type: string;
+    let top: Encryption;
     try {
-      type = ((await this.headers())["content-type"]?.[0] ?? "").toLowerCase();
+      // Every Content-Type of the message, not only the first one.
+      const headers = await this.headers();
+      top = typesEncryption(headers["content-type"] ?? [], (headers["content-disposition"] ?? []).flatMap(fileNames));
     } catch {
       return "unreadable";
     }
-    const top = typeEncryption(type);
     if (top === "encrypted") {
       return "encrypted";
     }
@@ -495,6 +629,11 @@ export interface DecisionDeps {
   junkFolder(accountId: string): Promise<FolderRef | null>;
   /** True when the last watch could not read every Sent folder of the account: its mail from unknown senders waits. */
   sentUnread?(accountId: string): boolean;
+  /**
+   * The user's own addresses, normalized, as the engine read them for this check. Without them they are looked up;
+   * when that fails, whose domain is the user's own is not known, and an AI verdict lists the address only.
+   */
+  own?: ReadonlySet<string>;
 }
 
 /** What scoring gave. `withheld`: the payload was never sent, see Payload. */
@@ -595,6 +734,33 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     }
   };
 
+  /**
+   * Whatever the outcome, the entry says when the account's server explicitly failed the From of the message, so that
+   * the Log's Block says what listing the sender does. Mail of a sender on the black list is decided without its
+   * headers, and its row offers no Block: nothing more is read for it.
+   */
+  const markForged = async (): Promise<void> => {
+    if (entry.forged === true || effective.source !== "from" || effective.sender === null) {
+      return;
+    }
+    const read = reader.headersIfRead() ?? (listed()?.list === "black" ? null : reader.headers());
+    if (read === null) {
+      return;
+    }
+    try {
+      if (explicitFailure((await read)["authentication-results"], effective.sender, usualId) !== null) {
+        entry.forged = true;
+      }
+    } catch {
+      // Headers that cannot be read say nothing.
+    }
+  };
+  if (effective.unread === true) {
+    // The headers of a message from a sender on the white list cannot be read: whether its From is forged is not
+    // known, so its Log row only moves the message, as Block does.
+    entry.unread = true;
+  }
+
   /** The decision is about a sender on neither list: one that is listed by the time of the move is decided by the list. */
   let unlisted = false;
   /** The folder a decision moves the message to, as the settings say now. */
@@ -608,6 +774,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     entry.detail = detail;
     entry.action = action;
     entry.observed = observing();
+    await markForged();
     if (!active()) {
       return defer();
     }
@@ -694,9 +861,12 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
 
   /**
    * The other authors From names: every outer author but the sender and the forwarding mailboxes, also of a wrapped
-   * forward. One of them on a list makes whom the message is from unclear.
+   * forward, and every other mailbox of the source that names the original sender of a wrapped forward. One of them
+   * on a list makes whom the message is from unclear.
    */
-  const coAuthors = (effective.authors ?? []).filter((author) => author.address !== effective.sender?.address && !state.forwardingMailboxes.has(author.address));
+  const coAuthors = [...(effective.authors ?? []), ...(effective.originalAuthors ?? [])].filter(
+    (author) => author.address !== effective.sender?.address && !state.forwardingMailboxes.has(author.address),
+  );
   const coAuthorListed = (): boolean => coAuthors.some((author) => matchSender(state.entries, author, message.accountId) !== null);
   // Several authors in From, one of them on a list although the sender is not: whom the message is from is not clear,
   // so it is not sent anywhere, stays where it is, and nobody is listed.
@@ -709,15 +879,20 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   if (listed() === null && effective.sender !== null) {
     const headers = await readHeaders();
     const ids = headers === null ? [] : repliedIds(headers);
-    const replied = ids.length > 0 ? await learnRepliedTo(deps, message, ids) : true;
+    const replied = ids.length > 0 ? await learnRepliedTo(deps, message, ids) : false;
     if (replied === "incomplete" && listed() === null && !lastUnreadableTry(state, `reply ${message.accountId} ${message.id}`)) {
       // The user's message was found, but a recipient of it could not be read, and it may be this sender: the decision
       // waits, at most three times, as for a sent message of a Sent folder whose recipients cannot be read.
       return defer();
     }
-    if (replied === false && listed() === null && firstReplyWait(state, `${message.accountId} ${message.id}`)) {
+    const answersOwn = replied === true;
+    if (ids.length > 0 && replied === false && listed() === null && firstReplyWait(state, `${message.accountId} ${message.id}`)) {
       // None of them is the user's own message yet: the decision waits once, then scores as before.
       return defer();
+    }
+    if (answersOwn && listed() === null && neverSendsReplies(state)) {
+      // The user keeps replies to their own messages away from AI services: nothing is sent, and the message stays.
+      return finish("no-verdict", "none", REASONS.replyToOwn, "");
     }
   }
 
@@ -739,8 +914,11 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
       // recovered from an unreadable value or names several authors. It is recorded after the failure check.
       const headers = await readHeaders();
       if (headers !== null && effective.source === "from" && effective.sender !== null && effective.recovered !== true && effective.authors === undefined && match.source !== "identity") {
-        const sample = authSample(headers["authentication-results"]);
-        await state.authServ.record(message.accountId, { ...sample, domain: effective.sender.domain, time: now() });
+        // A header that names a server teaches only when one of the receiving server's own hops names it.
+        const sample = authSample(headers["authentication-results"], headers["received"]);
+        if (sample !== null) {
+          await state.authServ.record(message.accountId, { ...sample, domain: effective.sender.domain, time: now() });
+        }
       }
     }
     return byList(match);
@@ -905,9 +1083,11 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     target = { kind: "address", value: sender.address };
   }
   if (target.kind === "domain" && !isPublic(sender, state.publicDomains)) {
-    // The domain of one of the user's own addresses is never put on the black list: only the address is.
-    const own = ownDomains((await mail.identities().catch(() => [])).map((identity) => normalizeAddress(identity.email) ?? ""), state.publicDomains);
-    if (own.has(target.value)) {
+    // The domain of one of the user's own addresses is never put on the black list: only the address is. The engine
+    // hands the addresses it read for this check; when they cannot be read, whose domain this is is not known, and
+    // only the address is listed too.
+    const own = deps.own ?? (await mail.identities().then((identities) => identities.map((identity) => normalizeAddress(identity.email) ?? ""), () => null));
+    if (own === null || neverBlockedDomains(own, state.publicDomains, state.entries).has(target.value)) {
       target = { kind: "address", value: sender.address };
     }
   }
@@ -931,11 +1111,20 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
 }
 
 /**
+ * The headers a server writes when it receives a message. A copy of the user's own message outside a Sent folder
+ * holds none of them: one that holds one, or whose headers cannot be read, arrived from somebody else.
+ */
+const RECEIVED_HEADERS = ["received", "authentication-results", "delivered-to"] as const;
+
+/**
  * Looks up the messages a reply names in its account and learns the recipients of each one that is the user's own:
  * in a Sent folder, or written by one of the user's addresses. A From is written by whoever sends a message, so a
  * copy written by one of the user's addresses counts outside a Sent folder only when it was never received: not in a
- * folder that receives mail (an Inbox, a monitored folder, Spam, a screening folder) and never handled as incoming
- * mail. True when one was found, "incomplete" when a recipient of it could not be read. A lookup that fails finds nothing.
+ * folder that receives mail (an Inbox, a monitored folder, Spam, a screening folder), never handled as incoming mail,
+ * and with headers that can be read and carry nothing a receiving server writes (Received, Authentication-Results,
+ * Delivered-To): a forged message filed in an archive, in the trash or by a server rule, also one older than the
+ * record of handled mail, arrived like any other. True when one was found, "incomplete" when a recipient of it could
+ * not be read. A lookup that fails finds nothing.
  */
 async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: readonly string[]): Promise<boolean | "incomplete"> {
   const { state, mail, now } = deps;
@@ -949,8 +1138,17 @@ async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: rea
   } catch {
     return false;
   }
+  const stamped = async (copy: MessageInfo): Promise<boolean> => {
+    try {
+      const headers = await mail.headers(copy.id);
+      return RECEIVED_HEADERS.some((name) => (headers[name] ?? []).some((value) => value.trim() !== ""));
+    } catch {
+      // Headers that cannot be read say nothing of where the copy came from.
+      return true;
+    }
+  };
   const received = async (copy: MessageInfo): Promise<boolean> =>
-    receiving.some((folder) => sameFolder(folder, copy.folder)) || state.isProcessed("in", await processedId(copy));
+    receiving.some((folder) => sameFolder(folder, copy.folder)) || state.isProcessed("in", await processedId(copy)) || (await stamped(copy));
   let found = false;
   let incomplete = false;
   for (const id of ids) {
@@ -968,7 +1166,7 @@ async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: rea
     }
     for (const copy of copies) {
       const author = parseSender(copy.author) ?? parseSender(addressLike(copy.author) ?? "");
-      // Written by the user, as the Sent watch requires, and either kept in a Sent folder or never received.
+      // Written by the user, as the Sent watch requires, and either kept in a Sent folder or never received by a server.
       const mine = author !== null && own.has(author.address) && (sent.some((folder) => sameFolder(folder, copy.folder)) || !(await received(copy)));
       if (!mine) {
         continue;

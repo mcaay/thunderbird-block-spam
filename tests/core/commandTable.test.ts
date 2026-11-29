@@ -372,3 +372,17 @@ describe("the add row, the remove button and the merge of an import", () => {
     );
   });
 });
+
+describe("a block of a sender whose From the receiving server failed", () => {
+  it("says before and after that the sender's real mail goes to Spam too", async () => {
+    const { commandLines, commandTitle } = await import("../../src/tb/commandText");
+    const target = { kind: "domain", value: "supplier.example" } as const;
+    // The texts tie their last word with a no-break space.
+    const tip = commandTitle("block-domain", { target, change: "added", lifted: [], moves: true, kept: null, forged: true }).replace(/\u00a0/g, " ");
+    expect(tip).toContain(message("tipForgedBlock", ["supplier.example"]));
+    expect(commandTitle("block-domain", { target, change: "added", lifted: [], moves: true, kept: null })).not.toContain(message("tipForgedBlock", ["supplier.example"]));
+    const plan = { list: "black", targets: [target], lifted: [], moves: [], ignoredOwn: 0, unknownSenders: 0, failedSenders: [], unreadSenders: [], forgedTargets: ["supplier.example"], ownDomain: [], entriesChanged: true, undo: { remove: [], restore: [], written: [] } } as const;
+    const lines = commandLines({ plan: { ...plan, targets: [...plan.targets], forgedTargets: [...plan.forgedTargets] } as never, moved: 1, failures: [], undo: { remove: [], restore: [], written: [], moves: [] } } as never);
+    expect(lines.map((line) => line.replace(/\u00a0/g, " "))).toContain(message("notifyForgedBlocked", ["supplier.example"]));
+  });
+});

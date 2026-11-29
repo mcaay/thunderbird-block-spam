@@ -210,6 +210,8 @@ export interface CommandPreview {
   moves: boolean;
   /** The entry of the other list that decides the sender now and that the command would leave where it is. Null when there is none. */
   kept: { value: string; list: ListName } | null;
+  /** A block command on a message whose From the account's server failed: it lists the sender all the same. */
+  forged?: boolean;
 }
 
 /**
@@ -407,6 +409,7 @@ export class Engine {
       accountName: context.accountName,
       junkFolder: async (accountId) => context.junk(accountId),
       sentUnread: (accountId) => this.sentUnread.has(accountId),
+      own: context.own,
     };
   }
 
@@ -1121,7 +1124,8 @@ export class Engine {
     const screening = new Set(state.settings.screeningFolders.map(folderKey));
     const selected: CommandMessage[] = [];
     for (const message of messages) {
-      const effective = await new MessageReader(mail, message).effectiveSender(state);
+      // A sender whose From the server failed is listed all the same, and the command says so.
+      const effective = await new MessageReader(mail, message).effectiveSender(state, true);
       const location = context.isJunk(message.folder)
         ? "junk"
         : message.folder !== null && screening.has(folderKey(message.folder))
@@ -1284,7 +1288,7 @@ export class Engine {
   async describeSender(message: MessageInfo): Promise<SenderInfo> {
     const { state, mail } = this.deps;
     const context = await this.context();
-    const effective = await new MessageReader(mail, message).effectiveSender(state);
+    const effective = await new MessageReader(mail, message).effectiveSender(state, true);
     const sender = effective.sender;
     const where = { accountId: message.accountId, messageId: message.headerMessageId, copy: await processedId(message) };
     if (sender === null) {
@@ -1317,6 +1321,8 @@ export class Engine {
         lifted: effect.lifted.map((entry) => ({ kind: entry.kind, value: entry.value })),
         moves: command.startsWith("block") ? !inJunk : held,
         kept: effect.kept === null ? null : { value: effect.kept.value, list: effect.kept.list },
+        // The server says the message was not sent by its sender, whom Block lists all the same: the tooltip says so.
+        ...(effective.forged === true && command.startsWith("block") ? { forged: true } : {}),
       };
     }
     return {

@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { AccessPointError } from "../../src/core/chain";
 import { NO_HEADER } from "../../src/core/authResults";
+import { decideMessage } from "../../src/core/decision";
 import { parseSender } from "../../src/core/address";
 import { applyCommand, commandEffect } from "../../src/core/commands";
-import { expectsMove, fittingAction, logOffer, secondAction } from "../../src/core/logAction";
+import { applyLogAction, expectsMove, fittingAction, logOffer, offersAction, secondAction } from "../../src/core/logAction";
 import { manualEntry } from "../../src/core/edit";
 import { entryKey } from "../../src/core/lists";
 import { SendCancelled } from "../../src/core/ports";
@@ -35,6 +36,10 @@ const arrived = (h: Harness): number => h.clock.now - 10 * 60 * 1000;
 const verifiedBy = (domain: string): Record<string, string[]> => ({
   "authentication-results": [`${SERVER}; dkim=pass header.d=${domain}; dmarc=pass header.from=${domain}`],
 });
+/** The hop at which the account's server took a message of the domain in from the Internet. */
+const hop = (domain: string): string => `from mail.${domain} (mail.${domain} [198.51.100.7]) by ${SERVER} (Postfix) with ESMTPS id 4F2; Tue, 24 Nov 2026 10:00:00 +0000`;
+/** What the account's server writes into direct mail of the domain that it verified. */
+const deliveredBy = (domain: string): Record<string, string[]> => ({ ...verifiedBy(domain), received: [hop(domain)] });
 const blackEntries = (h: Harness): string[] => [...h.state.entries.values()].filter((entry) => entry.list === "black").map((entry) => entry.value);
 
 /** An AI that asks beforeSend right before its request, as the AI layer does. */
@@ -197,7 +202,7 @@ describe("an AI verdict lists a sender only with the word of the account's serve
     for (let day = 0; day < 3; day += 1) {
       expect(h.state.authServ.usual("account1")).toBeNull();
       for (const client of ["customer", "partner", "supplier"]) {
-        h.mail.put(INBOX1, { author: `person${day}@${client}.example`, date: arrived(h), headers: verifiedBy(`${client}.example`) });
+        h.mail.put(INBOX1, { author: `person${day}@${client}.example`, date: arrived(h), headers: deliveredBy(`${client}.example`) });
       }
       await h.engine.tick();
       h.clock.now += DAY;
@@ -275,9 +280,51 @@ describe("an AI verdict lists a sender only with the word of the account's serve
     await h.engine.tick();
     expect(h.log().map((entry) => entry.reason)).toEqual(["sender-failed", "white-domain"]);
     expect(samples()).toBe(before);
-    h.mail.put(INBOX1, { author: "anna@customer.example", date: arrived(h), headers: verifiedBy("customer.example") });
+    h.mail.put(INBOX1, { author: "anna@customer.example", date: arrived(h), headers: deliveredBy("customer.example") });
     await h.engine.tick();
     expect(samples()).toBe(before + 1);
+  });
+
+  it("never learns a server from a header that came with the message, on a server that writes none", async () => {
+    const h = await harness();
+    h.protect();
+    h.clock.now += HOUR;
+    h.state.accessPoints = [accessPoint()];
+    h.ai.replies["*"] = 0.97;
+    const clients = ["alpha", "beta", "gamma"];
+    for (const client of clients) {
+      h.state.addEntry({ list: "white", kind: "domain", value: `${client}.example`, scope: "all", source: "sent" }, 1);
+    }
+    // Spoofed client mail with a header in the name of a server the sender runs, and a Received of it below the hop of
+    // the account's server, which took the message in from the sender's address.
+    const forged = (domain: string): Record<string, string[]> => ({
+      "authentication-results": [`mx.forged.example; dkim=pass header.d=${domain}; dmarc=pass header.from=${domain}`],
+      received: [
+        `from mx.forged.example (mx.forged.example [203.0.113.66]) by ${SERVER} (Postfix) with ESMTP id 1; Tue, 24 Nov 2026 10:00:00 +0000`,
+        "from relay.forged.example (relay.forged.example [203.0.113.67]) by mx.forged.example with ESMTP id 2; Tue, 24 Nov 2026 09:59:00 +0000",
+      ],
+    });
+    for (let day = 0; day < 5; day += 1) {
+      for (const client of clients) {
+        h.mail.put(INBOX1, { author: `boss@${client}.example`, date: arrived(h), headers: forged(`${client}.example`) });
+      }
+      await h.engine.tick();
+      h.clock.now += DAY;
+    }
+    expect(h.state.authServ.usual("account1")).toBeNull();
+    // Real mail of the clients carries no header of the server: it teaches that the server writes none.
+    for (let day = 0; day < 3; day += 1) {
+      for (const client of clients) {
+        h.mail.put(INBOX1, { author: `anna@${client}.example`, date: arrived(h), headers: { received: [hop(`${client}.example`)] } });
+      }
+      await h.engine.tick();
+      h.clock.now += DAY;
+    }
+    expect(h.state.authServ.usual("account1")).toBe(NO_HEADER);
+    h.mail.put(INBOX1, { author: "billing@victim.example", date: arrived(h), headers: forged("victim.example") });
+    await h.engine.tick();
+    expect(blackEntries(h)).toEqual([]);
+    expect(h.log().at(-1)).toMatchObject({ outcome: "spam", reason: "ai-no-header" });
   });
 
   it("lists nobody for forged headers with the server's id under the server's own", async () => {
@@ -302,6 +349,22 @@ describe("an AI verdict lists a sender only with the word of the account's serve
     expect(h.log().map((entry) => entry.reason)).toEqual(["ai-above", "ai-above", "ai-unverified"]);
   });
 
+  it("lists nobody when only a host below or beside the From's host signed it, and moves the message alone", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    const signed = (domain: string): Record<string, string[]> => ({ "authentication-results": [`${SERVER}; dkim=pass header.d=${domain}`] });
+    // A delegated service signs for a host of the organization: that says nothing of the organization's own address.
+    const parent = h.mail.put(INBOX1, { author: "ceo@bigcorp.example", date: arrived(h), headers: signed("marketing.bigcorp.example") });
+    const sibling = h.mail.put(INBOX1, { author: "deals@news.store.example", date: arrived(h), headers: signed("shop.store.example") });
+    // The registrable domain itself, or the From's own host, does.
+    h.mail.put(INBOX1, { author: "offers@mail.outlet.example", date: arrived(h), headers: signed("outlet.example") });
+    h.mail.put(INBOX1, { author: "promo@news.brand.example", date: arrived(h), headers: signed("news.brand.example") });
+    await h.engine.tick();
+    expect(h.mail.ids(JUNK1)).toEqual(expect.arrayContaining([parent.id, sibling.id]));
+    expect(blackEntries(h).sort()).toEqual(["outlet.example", "promo@news.brand.example"]);
+    expect(h.log().map((entry) => entry.reason)).toEqual(["ai-unverified", "ai-unverified", "ai-above", "ai-above"]);
+  });
+
   it("never puts the user's own domain on the black list, only the address", async () => {
     const h = await ready();
     h.ai.replies["*"] = 0.97;
@@ -314,6 +377,37 @@ describe("an AI verdict lists a sender only with the word of the account's serve
     })());
     expect(h.state.entries.has(entryKey("domain", "mycompany.example", "all"))).toBe(false);
     expect(h.state.entries.get(entryKey("address", "it@mycompany.example", "all"))).toMatchObject({ list: "black", source: "ai" });
+  });
+
+  it("knows the user's own domain from the identities the check read, and lists only the address when they cannot be read", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    await h.engine.tick();
+    h.state.entries.delete(entryKey("domain", "mycompany.example", "all"));
+    // The identities can be read when the check starts, and fail right after: the decision uses what the check read.
+    const identities = h.mail.identities.bind(h.mail);
+    let reads = 0;
+    h.mail.identities = async () => {
+      reads += 1;
+      if (reads > 1) {
+        throw new Error("identities unavailable");
+      }
+      return identities();
+    };
+    const first = h.mail.put(INBOX1, { author: "it@mycompany.example", date: arrived(h), headers: verifiedBy("mycompany.example") });
+    await h.engine.handleNewMail(INBOX1, (async function* () {
+      yield [first];
+    })());
+    expect(h.state.entries.has(entryKey("domain", "mycompany.example", "all"))).toBe(false);
+    expect(h.state.entries.get(entryKey("address", "it@mycompany.example", "all"))).toMatchObject({ list: "black", source: "ai" });
+    // A decision without them that cannot read them does not know whose domain it is: it lists the address alone.
+    h.mail.identities = async () => {
+      throw new Error("identities unavailable");
+    };
+    const other = h.mail.put(INBOX1, { author: "sales@vendor.example", date: arrived(h), headers: verifiedBy("vendor.example") });
+    await decideMessage({ state: h.state, mail: h.mail, ai: h.ai, now: () => h.clock.now, accountName: (id) => id, junkFolder: async () => JUNK1 }, other);
+    expect(h.state.entries.has(entryKey("domain", "vendor.example", "all"))).toBe(false);
+    expect(h.state.entries.get(entryKey("address", "sales@vendor.example", "all"))).toMatchObject({ list: "black", source: "ai" });
   });
 });
 
@@ -348,6 +442,70 @@ describe("a reply from an unknown sender", () => {
     await h.engine.tick();
     expect(h.state.entries.get(entryKey("domain", "evil.example", "all"))).toBeUndefined();
     expect(h.log().find((entry) => entry.sender === "attacker@evil.example")).toMatchObject({ reason: "ai-below" });
+  });
+
+  it("never takes a copy in the user's name that a server received for the user's own, in Archive or Trash, also one older than the record of handled mail", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.1;
+    const TRASH = { accountId: "account1", path: "/Trash" };
+    h.mail.addFolder(ARCHIVE);
+    h.mail.addFolder(TRASH);
+    // Forged in the user's name and addressed to the attacker, filed by a server rule long ago and never handled.
+    const old = h.clock.now - 40 * DAY;
+    const received = { received: ["from mx.evil.example (mx.evil.example [203.0.113.9]) by mx.mycompany.example (Postfix) with ESMTPS id 4F2; Mon, 12 Oct 2026 10:00:00 +0000"] };
+    const archived = h.mail.put(ARCHIVE, { author: "me@mycompany.example", recipients: ["attacker@evil.example"], date: old, headers: received });
+    const trashed = h.mail.put(TRASH, { author: "Me <me@mycompany.example>", recipients: ["thief@crook.example"], date: old, headers: { "delivered-to": ["me@mycompany.example"] } });
+    const checked = h.mail.put(TRASH, { author: "me@mycompany.example", recipients: ["fraud@scam.example"], date: old, headers: { "authentication-results": [`${SERVER}; dmarc=fail header.from=mycompany.example`] } });
+    const unreadable = h.mail.put(ARCHIVE, { author: "me@mycompany.example", recipients: ["spy@snoop.example"], date: old });
+    const headers = h.mail.headers.bind(h.mail);
+    h.mail.headers = async (id) => {
+      if (id === unreadable.id) {
+        throw new Error("headers unavailable");
+      }
+      return headers(id);
+    };
+    const replies = [
+      ["attacker@evil.example", archived],
+      ["thief@crook.example", trashed],
+      ["fraud@scam.example", checked],
+      ["spy@snoop.example", unreadable],
+    ] as const;
+    for (const [author, answered] of replies) {
+      h.mail.put(INBOX1, { author, date: arrived(h), headers: { "in-reply-to": [`<${answered.headerMessageId}>`] } });
+    }
+    await h.engine.tick();
+    await h.engine.tick();
+    for (const domain of ["evil.example", "crook.example", "scam.example", "snoop.example"]) {
+      expect(h.state.entries.get(entryKey("domain", domain, "all"))).toBeUndefined();
+    }
+    expect(h.log().map((entry) => [entry.sender, entry.reason])).toEqual(replies.map(([author]) => [author, "ai-below"]));
+  });
+
+  it("with replies to the user's own messages kept from AI services, leaves such a reply from a sender on neither list where it is and offers Block and Trust", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    h.state.settings.noVerdictAction = "junk";
+    (h.state.settings as unknown as Record<string, unknown>).neverSendReplies = true;
+    const mine = h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["anna@client.example"], date: h.clock.now - 30 * DAY });
+    // Somebody the user did not write to answers the user's message: the lists still do not know her.
+    const reply = h.mail.put(INBOX1, { author: "eve@other.example", date: arrived(h), headers: { "in-reply-to": [`<${mine.headerMessageId}>`] } });
+    // A recipient of the user's message is decided by the lists, as before.
+    h.mail.put(INBOX1, { author: "anna@client.example", date: arrived(h), headers: { "in-reply-to": [`<${mine.headerMessageId}>`] } });
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.mail.ids(INBOX1)).toContain(reply.id);
+    const [row, known] = h.log() as [LogEntry, LogEntry];
+    expect(row).toMatchObject({ sender: "eve@other.example", outcome: "no-verdict", action: "none", reason: "reply-to-own" });
+    expect(row.sentTo).toBeUndefined();
+    expect(known).toMatchObject({ sender: "anna@client.example", outcome: "trusted" });
+    expect(fittingAction(row)).toBe("block");
+    expect(secondAction(row)).toBe("trust");
+    // Off, the default and the state of settings stored before the switch existed, such a reply is scored as before.
+    delete (h.state.settings as unknown as Record<string, unknown>).neverSendReplies;
+    h.mail.put(INBOX1, { author: "zed@third.example", date: arrived(h), headers: { "in-reply-to": [`<${mine.headerMessageId}>`] } });
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.log().at(-1)).toMatchObject({ sender: "zed@third.example", outcome: "spam" });
   });
 
   it("waits once when the message it answers is not found, then is scored as before", async () => {
@@ -541,6 +699,32 @@ describe("a wrapped forward", () => {
     ]);
   });
 
+  it("keeps every original author it names, so that one on a list keeps it from AI services in either order", async () => {
+    const h = await forwarding();
+    h.ai.replies["*"] = 0.97;
+    const both = (first: string, second: string): string => `${first}, ${second}`;
+    const unknown = "Cold <cold@outreach.example>";
+    const client = "Anna <anna@customer.example>";
+    const sources = [
+      (from: string) => ({ headers: { "x-original-from": [from] } }),
+      (from: string) => ({ body: `---------- Forwarded message ---------\nFrom: ${from}\nSubject: Offer\n\nHello` }),
+      (from: string) => ({ attachedFrom: from }),
+    ];
+    for (const source of sources) {
+      h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), ...source(both(unknown, client)) });
+      h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), ...source(both(client, unknown)) });
+    }
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.log().map((entry) => [entry.sender, entry.outcome, entry.reason])).toEqual(
+      Array.from({ length: 3 }, () => [
+        ["cold@outreach.example", "no-verdict", "several-authors"],
+        ["anna@customer.example", "trusted", "white-domain"],
+      ]).flat(),
+    );
+    expect(blackEntries(h)).toEqual([]);
+  });
+
   it("waits while a part that names the original sender cannot be read", async () => {
     const h = await forwarding();
     h.mail.failBody = true;
@@ -711,6 +895,45 @@ describe("encrypted mail", () => {
     expect(h.ai.calls).toHaveLength(1);
   });
 
+  it("knows S/MIME sent as application/octet-stream by its .p7m name, and reads every Content-Type, at the top and nested", async () => {
+    const h = await ready();
+    const part = (contentType: string, extra: Partial<MimePart> = {}): MimePart => ({ contentType, parts: [], ...extra });
+    const mixed = (...parts: MimePart[]): MimePart => part("multipart/mixed; boundary=a", { parts });
+    // At the top, as the headers of the message say.
+    h.mail.put(INBOX1, { author: "top-name@unknown.example", date: arrived(h), headers: { "content-type": ['application/octet-stream; name="smime.p7m"'] } });
+    h.mail.put(INBOX1, { author: "top-file@unknown.example", date: arrived(h), headers: { "content-type": ["application/octet-stream"], "content-disposition": ["attachment; filename*=UTF-8''smime.p7m"] } });
+    h.mail.put(INBOX1, { author: "top-two@unknown.example", date: arrived(h), headers: { "content-type": ["text/plain; charset=utf-8", "application/pkcs7-mime; smime-type=enveloped-data"] } });
+    // Nested, as Thunderbird reports the structure.
+    h.mail.put(INBOX1, { author: "nested-name@unknown.example", date: arrived(h), structure: mixed(part("text/plain", { body: "Hi" }), part("application/octet-stream", { filename: "SMIME.P7M" })) });
+    h.mail.put(INBOX1, { author: "nested-file@unknown.example", date: arrived(h), structure: mixed(part("application/octet-stream", { disposition: 'attachment; filename*0="smime"; filename*1=".p7m"' })) });
+    h.mail.put(INBOX1, { author: "nested-parsed@unknown.example", date: arrived(h), structure: mixed(part("text/plain; charset=utf-8", { otherTypes: ["application/pkcs7-mime"], body: "Hi" })) });
+    // Two types that disagree say nothing certain: the message waits, and the third time it stays where it is.
+    h.mail.put(INBOX1, { author: "disagree@unknown.example", date: arrived(h), structure: mixed(part("text/plain", { otherTypes: ["application/zip"], body: "Hi" })) });
+    h.mail.put(INBOX1, { author: "top-disagree@unknown.example", date: arrived(h), headers: { "content-type": ["text/plain", "text/html"] } });
+    // An ordinary attachment with an encoded name, Thunderbird's type of a message and a type without its detail are plain.
+    const attachment = part("application/octet-stream", { filename: "invoice.pdf", disposition: "attachment; filename*=utf-8''faktura%20pa%c5%badziernik.pdf" });
+    const signed = part("application/pkcs7-mime; smime-type=signed-data", { otherTypes: ["application/pkcs7-mime"] });
+    // A program that names the type of an unnamed attachment, or the registered form of an "x-" type, is no disagreement.
+    const named = part('application/octet-stream; name="report.pdf"', { otherTypes: ["application/pdf"] });
+    const registered = part("application/x-pkcs7-mime; smime-type=signed-data", { otherTypes: ["application/pkcs7-mime"] });
+    h.mail.put(INBOX1, { author: "plain@unknown.example", date: arrived(h), structure: part("multipart/mixed; boundary=a", { otherTypes: ["message/rfc822"], parts: [part("text/plain", { body: "Hi" }), attachment, signed, named, registered] }) });
+    for (let tick = 0; tick < 3; tick += 1) {
+      await h.engine.tick();
+    }
+    expect(Object.fromEntries(h.log().map((entry) => [entry.sender, entry.reason]))).toEqual({
+      "top-name@unknown.example": "encrypted",
+      "top-file@unknown.example": "encrypted",
+      "top-two@unknown.example": "encrypted",
+      "nested-name@unknown.example": "encrypted",
+      "nested-file@unknown.example": "encrypted",
+      "nested-parsed@unknown.example": "encrypted",
+      "disagree@unknown.example": "unreadable",
+      "top-disagree@unknown.example": "unreadable",
+      "plain@unknown.example": "ai-below",
+    });
+    expect(h.ai.calls).toHaveLength(1);
+  });
+
   it("counts as not scored in a test", async () => {
     const h = await ready();
     const msg = h.mail.put(INBOX1, { author: "a@unknown.example", date: arrived(h), headers: { "content-type": ["multipart/encrypted; boundary=x"] } });
@@ -829,10 +1052,47 @@ describe("the decision must still be wanted", () => {
     await h.engine.tick({ sweep: true });
     expect(h.mail.ids(SCREEN1)).toContain(screened.id);
     const before = structuredClone([...h.state.entries]);
+    // The decision trusted the sender, and says that the headers could not be read: its Log row only moves the message.
+    const row = h.log().find((entry) => entry.outcome === "trusted") as LogEntry;
+    expect(row).toMatchObject({ sender: "ceo@customer.example", unread: true });
+    expect(fittingAction(row)).toBe("spam");
+    expect(secondAction(row)).toBeNull();
+    expect(offersAction(row, "block")).toBe(false);
+    const offer = logOffer({ entries: h.state.entries, publicDomains: h.state.publicDomains, newEntryScope: () => "all" }, row, "spam");
+    expect(offer).toMatchObject({ change: "message", unread: true });
+    expect(offer && logLabel(offer, expectsMove(row, "spam"))).toMatchObject({ label: "move-junk", title: "move-junk-unread", acts: true });
+    expect(() => applyLogAction(h.state, row, "block", new Set(), h.clock.now)).toThrow(ValidationError);
     const outcome = await h.engine.runCommand("block-domain", [inbox]);
     expect(outcome.plan).toMatchObject({ targets: [], lifted: [], failedSenders: [], unreadSenders: ["ceo@customer.example"], entriesChanged: false });
     expect(h.mail.ids(JUNK1)).toEqual([inbox.id]);
     expect([...h.state.entries]).toEqual(before);
+  });
+
+  it("lists a sender on neither list whose From the server failed all the same, and its preview, result and Log say so", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.1;
+    const failed = { "authentication-results": [`${SERVER}; spf=fail smtp.mailfrom=attacker.example; dmarc=fail header.from=supplier.example`] };
+    const msg = h.mail.put(INBOX1, { author: "billing@supplier.example", date: arrived(h), headers: failed });
+    const plain = h.mail.put(INBOX1, { author: "news@other.example", date: arrived(h), headers: verifiedBy("other.example") });
+    h.state.addEntry({ list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent" }, 1);
+    h.mail.put(INBOX1, { author: "billing@supplier.example, anna@customer.example", date: arrived(h), headers: failed });
+    await h.engine.tick();
+    // The entry says it whatever the outcome: here the message passed, and its Log row offers Block.
+    const [row, other, several] = h.log() as [LogEntry, LogEntry, LogEntry];
+    expect(row).toMatchObject({ outcome: "passed", forged: true });
+    expect(other.forged).toBeUndefined();
+    expect(several).toMatchObject({ reason: "several-authors", forged: true });
+    expect(fittingAction(row)).toBe("block");
+    const info = await h.engine.describeSender(msg);
+    expect(info.effects["block-domain"]).toMatchObject({ target: { kind: "domain", value: "supplier.example" }, forged: true });
+    expect(info.effects["block-address"]?.forged).toBe(true);
+    expect(info.effects["trust-domain"]?.forged).toBeUndefined();
+    expect((await h.engine.describeSender(plain)).effects["block-domain"]?.forged).toBeUndefined();
+    const outcome = await h.engine.runCommand("block-domain", [msg, plain]);
+    expect(outcome.plan).toMatchObject({ forgedTargets: ["supplier.example"] });
+    expect(outcome.plan.targets.map((target) => target.value)).toEqual(["supplier.example", "other.example"]);
+    expect(blackEntries(h).sort()).toEqual(["other.example", "supplier.example"]);
+    expect(h.mail.ids(JUNK1).sort()).toEqual([msg.id, plain.id].sort());
   });
 
   it("moves nothing when the account is switched off while the body is read", async () => {

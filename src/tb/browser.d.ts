@@ -65,6 +65,8 @@ declare namespace tb {
   /** A part of messages.getFull. */
   interface MessagePart {
     contentType?: string;
+    /** The name of the part, when it is a file. */
+    name?: string;
     headers?: Record<string, string[]>;
     body?: string;
     /** Only for encrypted parts: "none", "skipped", "success" or "fail". */

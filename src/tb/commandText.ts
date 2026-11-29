@@ -41,6 +41,10 @@ export function commandLines(outcome: CommandOutcome): string[] {
   for (const address of plan.failedSenders) {
     lines.push(t("notifyFailedSender", address));
   }
+  // Listed although the server says the message was not sent by them: their real mail goes to Spam too.
+  for (const value of plan.forgedTargets ?? []) {
+    lines.push(t("notifyForgedBlocked", value));
+  }
   for (const address of plan.unreadSenders) {
     lines.push(t("notifyUnreadSender", address));
   }
@@ -91,6 +95,10 @@ export function commandTitle(command: CommandName, preview: CommandPreview | und
   if (preview.kept !== null) {
     // The entry that decides the sender now is not changed: the sentence says so, so that the next sender it decides is no surprise.
     parts.push(t(preview.kept.list === "black" ? "tipKeptBlack" : "tipKeptWhite", preview.kept.value));
+  }
+  if (block && preview.forged === true && preview.change !== "none") {
+    // The server says the message was not sent by its sender, whom Block lists all the same.
+    parts.push(t("tipForgedBlock", preview.target.value));
   }
   return parts.join(" ");
 }

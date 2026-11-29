@@ -234,11 +234,14 @@ export function logSection(): Section {
     return [only === null ? t(white ? "logWhiteEntry" : "logBlackEntry", listed.value) : t(white ? "logWhiteEntryScoped" : "logBlackEntryScoped", listed.value, only)];
   }
 
-  function outcomeText(outcome: LogActionOutcome): string {
+  function outcomeText(outcome: LogActionOutcome, forged = false): string {
     const white = outcome.list === "white";
-    // The line names exactly what changed on the lists: the entry that was added, moved or removed.
+    // The line names exactly what changed on the lists: the entry that was added, moved or removed. A sender listed
+    // although the receiving server says the message was not sent by it: the line says that its real mail goes to
+    // Spam too.
     const said = logResult(outcome);
-    const parts = [tCode("logResult", said.code, ...said.args)];
+    const listedForged = forged && !white && (outcome.change === "add" || outcome.change === "move");
+    const parts = [listedForged ? t("notifyForgedBlocked", outcome.target.value) : tCode("logResult", said.code, ...said.args)];
     if (outcome.move === "moved") {
       parts.push(t(white ? "logMovedInbox" : "logMovedJunk"));
     } else if (outcome.move === "not-found") {
@@ -260,7 +263,7 @@ export function logSection(): Section {
       try {
         const outcome = await send("logAction", { entry, action });
         const undoable = outcome.undo.remove.length > 0 || outcome.undo.restore.length > 0 || outcome.undo.move !== null;
-        results.set(key, { text: outcomeText(outcome), kind: outcome.move === "failed" ? "error" : "ok", undo: undoable ? outcome.undo : null, back: logUndone(outcome) });
+        results.set(key, { text: outcomeText(outcome, entry.forged === true), kind: outcome.move === "failed" ? "error" : "ok", undo: undoable ? outcome.undo : null, back: logUndone(outcome) });
       } catch (error) {
         results.set(key, { text: errorText(error), kind: "error", undo: null, back: null });
       }
@@ -337,10 +340,14 @@ export function logSection(): Section {
     // An action that changes the lists is named by the entry it changes, one that only moves the message by the message.
     const object = offered.change === "none" ? (entry.subject === "" ? t("logNoSubject") : entry.subject) : offered.target.value;
     // Trusting the sender of a message the receiving server says was forged: the tooltip says what that also lets in.
-    const forgedTrust = action === "trust" && fittingAction(entry) === "inbox" && offered.change === "add";
-    const title = forgedTrust
-      ? t(offered.target.kind === "domain" ? "logTitleForgedTrustDomain" : "logTitleForgedTrustAddress", offered.target.value)
-      : tCode("logTitle", said.title, ...said.titleArgs);
+    // Blocking it lists the sender all the same, and its tooltip says that its real mail goes to Spam too.
+    const forged = entry.forged === true && (offered.change === "add" || offered.change === "move");
+    const title =
+      forged && action === "trust"
+        ? t(offered.target.kind === "domain" ? "logTitleForgedTrustDomain" : "logTitleForgedTrustAddress", offered.target.value)
+        : forged && action === "block"
+          ? `${tCode("logTitle", said.title, ...said.titleArgs)} ${t("tipForgedBlock", offered.target.value)}`
+          : tCode("logTitle", said.title, ...said.titleArgs);
     return { label, title, name: t("labelNamed", label, object), action: said.acts ? action : null };
   }
 

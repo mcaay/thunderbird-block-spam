@@ -226,13 +226,38 @@ async function withTimeout<T>(read: Promise<T>, message: string): Promise<T> {
 /** Parts nested deeper than this are not looked at: no real message has them, and one that does counts as unreadable. */
 const MAX_PART_DEPTH = 32;
 
-/** The part as the core reads it: the Content-Type with its parameters, the text of a text part, the parts inside. */
+/** Every value of a header of a part, whatever case its name is written in. */
+function headerValues(part: tb.MessagePart, wanted: string): string[] {
+  return Object.entries(part.headers ?? {})
+    .filter(([name]) => name.toLowerCase() === wanted)
+    .flatMap(([, values]) => (Array.isArray(values) ? values.map(String) : [String(values)]));
+}
+
+/**
+ * The part as the core reads it: every Content-Type with its parameters (the values of its header and the type
+ * Thunderbird parsed, so that the core can tell when they disagree), its file name, the text of a text part, the
+ * parts inside.
+ */
 export function toMimePart(part: tb.MessagePart, depth = 0): MimePart {
-  const header = Object.entries(part.headers ?? {}).find(([name]) => name.toLowerCase() === "content-type")?.[1]?.[0];
-  const contentType = String(header ?? part.contentType ?? "").toLowerCase();
+  const declared = headerValues(part, "content-type").map((value) => value.toLowerCase());
+  const parsed = typeof part.contentType === "string" ? part.contentType.toLowerCase() : null;
+  const contentType = declared[0] ?? parsed ?? "";
+  // Thunderbird's type adds something only when it is not the declared one or its media type.
+  const adds = parsed !== null && declared.length > 0 && parsed !== contentType && parsed !== (contentType.split(";")[0] ?? "").trim();
+  const others = [...declared.slice(1), ...(adds && parsed !== null ? [parsed] : [])];
   const inner = part.parts ?? [];
   const cut = depth >= MAX_PART_DEPTH && inner.length > 0;
   const result: MimePart = { contentType, parts: cut ? [] : inner.map((item) => toMimePart(item, depth + 1)) };
+  if (others.length > 0) {
+    result.otherTypes = others;
+  }
+  if (typeof part.name === "string" && part.name !== "") {
+    result.filename = part.name;
+  }
+  const [disposition] = headerValues(part, "content-disposition");
+  if (disposition !== undefined) {
+    result.disposition = disposition.toLowerCase();
+  }
   if (cut) {
     result.truncated = true;
   }

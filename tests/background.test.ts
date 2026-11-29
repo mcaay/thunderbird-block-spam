@@ -6,7 +6,7 @@ import { CHATGPT_MODELS_URL } from "../src/ai/chatgpt";
 import { CHATGPT_ORIGINS, DISCOVERY_URL, ISSUER, JWKS_URL, TOKEN_URL } from "../src/ai/chatgptAuth";
 import { KEY_ACCESS_POINTS, KEY_ATTENTION_NOTIFIED, KEY_ENTRIES, KEY_LAST_COMMAND, KEY_META, KEY_PROTECTION_WISH, KEY_SETTINGS } from "../src/core/keys";
 import { defaultSettings } from "../src/core/settings";
-import type { AccessPoint } from "../src/core/types";
+import type { AccessPoint, LogEntry } from "../src/core/types";
 import { FakeBrowser, FakeEvent, loadBackground } from "./helpers/browser";
 import type { Background } from "./helpers/browser";
 import { accessPoint } from "./helpers/harness";
@@ -1790,6 +1790,20 @@ describe("undoing a decision from the log", () => {
     expect(await background.send("logAction", { entry: spam, action: "delete" as never })).toMatchObject({ ok: false });
     expect(await background.send("logAction", { entry: { ...spam, outcome: "deleted" } as never, action: "trust" })).toMatchObject({ ok: false });
     expect(await background.send("undoLogAction", { undo: { accountId: "account1", messageId: "m", remove: [], restore: [{ list: "white" }], move: null } as never })).toMatchObject({ ok: false });
+    expect(fake.storage[KEY_ENTRIES]).toEqual([blocked]);
+    expect(fake.moves).toEqual([]);
+  });
+
+  it("takes only an action the row offers: a decision whose message only moves never lists anybody", async () => {
+    const { fake, background, blocked } = await setup();
+    const trusted = { ...spam, outcome: "trusted", action: "none", reason: "white-domain", detail: "", sender: "ceo@customer.example" } as const;
+    const unread: LogEntry = { ...trusted, unread: true };
+    const failed: LogEntry = { ...trusted, outcome: "no-verdict", reason: "sender-failed" };
+    for (const entry of [unread, failed]) {
+      expect(await background.send("logAction", { entry, action: "block" })).toMatchObject({ ok: false });
+      expect(await background.send("logAction", { entry, action: "trust" })).toMatchObject({ ok: false });
+    }
+    expect(await background.send("logAction", { entry: spam, action: "block" })).toMatchObject({ ok: false });
     expect(fake.storage[KEY_ENTRIES]).toEqual([blocked]);
     expect(fake.moves).toEqual([]);
   });
