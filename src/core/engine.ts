@@ -587,15 +587,25 @@ export class Engine {
     const held = new Set<string>();
     /** The moment each account was read from, plus the window: what the account keeps when it was not read in full. */
     const base = (accountId: string): number => Math.min(state.sentWatched.get(accountId) ?? state.lastTick ?? installedAt, started);
+    /** Still one of the Sent folders, as the settings are now: a folder taken off the list while it is read teaches no more. */
+    const watched = (folder: FolderRef): boolean => resolveSentFolders(context.sentDefaults, state.settings).some((item) => sameFolder(item, folder));
     for (const folder of folders) {
+      if (!watched(folder)) {
+        continue;
+      }
       // A moment ahead of the clock (the clock was set back) counts as now.
       const since = Math.max(installedAt, base(folder.accountId) - WINDOW_MS);
       try {
+        let reading = true;
         for await (const page of mail.messagesSince(folder, since)) {
           const fresh: string[] = [];
           const unreadable: { message: MessageInfo; id: string }[] = [];
           let changed = 0;
           for (const message of page) {
+            reading = watched(folder);
+            if (!reading) {
+              break;
+            }
             const seen = await this.seen("sent", message);
             if (seen.done) {
               continue;
@@ -624,6 +634,9 @@ export class Engine {
           await state.markProcessedMany("sent", fresh, now());
           for (const { message, id } of unreadable) {
             await state.log(this.sentUnreadableEntry(context, message, id), { kind: "sent", ids: [id], now: now() });
+          }
+          if (!reading || !watched(folder)) {
+            break;
           }
         }
       } catch (error) {
@@ -1108,8 +1121,9 @@ export class Engine {
           for (const item of batch) {
             const copy = item.entry.copy ?? "";
             if (!this.observedReleases.has(copy)) {
-              this.observedReleases.add(copy);
+              // Remembered once it is stored: a release whose entry could not be stored is logged by a later sweep.
               await state.log({ ...item.entry, observed: true });
+              this.observedReleases.add(copy);
             }
           }
           continue;

@@ -898,6 +898,29 @@ describe("learning from sent mail", () => {
   });
 });
 
+describe("a Sent folder taken off the list", () => {
+  it("teaches nothing more once it is taken off the list while it is read", async () => {
+    const h = await harness();
+    const shared = h.mail.addFolder({ accountId: "account1", path: "/Shared sent" });
+    h.state.settings.sentFoldersAdded = [shared];
+    for (const recipient of ["a@one.example", "b@two.example", "c@three.example"]) {
+      h.mail.put(shared, { author: "Me <me@mycompany.example>", recipients: [recipient], date: h.clock.now + MINUTE });
+    }
+    const parse = h.mail.parseAddresses.bind(h.mail);
+    h.mail.parseAddresses = async (raw) => {
+      if (raw === "a@one.example") {
+        h.state.settings.sentFoldersAdded = [];
+      }
+      return parse(raw);
+    };
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.state.entries.get(entryKey("domain", "one.example", "all"))).toMatchObject({ list: "white", source: "sent" });
+    expect(h.state.entries.has(entryKey("domain", "two.example", "all"))).toBe(false);
+    expect(h.state.entries.has(entryKey("domain", "three.example", "all"))).toBe(false);
+  });
+});
+
 describe("screening sweep", () => {
   /** Protection is on since before the messages of a test arrived (dated an hour before now): the sweep may release them. */
   async function screening(): Promise<Harness> {
