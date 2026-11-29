@@ -1102,7 +1102,7 @@ export function aiSection(shell: Shell): Section {
           () =>
             whileBusy(loadButton, async () => {
               modelStatus.busy(t("loadModelsBusy"));
-              showModels(await send("listModels", { id: existing.id }));
+              showModels(await send("listModelsFor", { id: existing.id, definition, apiKey: null }));
             }),
           (message) => modelStatus.set(message, "error"),
         );

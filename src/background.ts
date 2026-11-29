@@ -1610,20 +1610,12 @@ async function releaseHosts(origins: Iterable<string>, points: readonly AccessPo
  */
 async function releaseUnneededHosts(points: readonly AccessPoint[], keep: readonly string[]): Promise<void> {
   const granted = await browser.permissions.getAll().catch(() => null);
-  await releaseHosts((granted?.origins ?? []).filter((origin) => isServiceHost(origin) && !keep.includes(origin)), points);
+  await releaseHosts((granted?.origins ?? []).filter((origin) => isServicePattern(origin) && !keep.includes(origin)), points);
 }
 
 /** The hosts an open editor obtained and still holds, as a page sends them. */
 function asKept(value: unknown): string[] {
   return value === undefined ? [] : asArray(value, "keep", asString);
-}
-
-/**
- * True for the host permission of one AI service, as the add-on asks for it: https on one host, or a loopback address.
- * Nothing else that Thunderbird may list among the granted origins is ever given back by these.
- */
-function isServiceHost(origin: string): boolean {
-  return isServicePattern(origin);
 }
 
 /**
@@ -2349,7 +2341,7 @@ const handlers: Handlers = {
 
   async giveBackHosts(args) {
     const { state } = need();
-    const origins = asArray(args.origins, "origins", asString).filter(isServiceHost);
+    const origins = asArray(args.origins, "origins", asString).filter(isServicePattern);
     const editor = args.editor === undefined ? null : asString(args.editor, "editor");
     if (editor !== null) {
       editorHolds.delete(editor);
@@ -2369,7 +2361,7 @@ const handlers: Handlers = {
   async holdHosts(args) {
     need();
     const editor = asString(args.editor, "editor");
-    const origins = asArray(args.origins, "origins", asString).filter(isServiceHost);
+    const origins = asArray(args.origins, "origins", asString).filter(isServicePattern);
     editorHolds.delete(editor);
     editorHolds.set(editor, new Set(origins));
     for (const oldest of [...editorHolds.keys()].slice(0, Math.max(0, editorHolds.size - EDITOR_HOLDS_LIMIT))) {
@@ -2430,12 +2422,6 @@ const handlers: Handlers = {
     const { state, engine } = need();
     const point = findPoint(state, asId(args.id, "id"));
     return withKeepAlive(() => engine.testAccessPoint(point));
-  },
-
-  async listModels(args) {
-    const { state, ai } = need();
-    const point = findPoint(state, asId(args.id, "id"));
-    return withKeepAlive(() => ai.listModels(point));
   },
 
   async listModelsFor(args) {
@@ -2947,7 +2933,7 @@ const handlers: Handlers = {
 const ALWAYS_ALLOWED: readonly RequestName[] = ["getStatus", "resetData", "repairSetting"];
 
 /** Requests that only read: nothing they do can change what the toolbar button has to show. */
-const READ_ONLY: readonly RequestName[] = ["getStatus", "selection", "lastCommand", "takeSettingsTarget", "showInSettings", "showMessage", "listModels", "listModelsFor"];
+const READ_ONLY: readonly RequestName[] = ["getStatus", "selection", "lastCommand", "takeSettingsTarget", "showInSettings", "showMessage", "listModelsFor"];
 
 function isEnvelope(message: unknown): message is Envelope {
   return (

@@ -408,14 +408,6 @@ function answersOwnMessage(state: AppState, key: string, found: boolean): boolea
   return true;
 }
 
-/**
- * The setting "Never send replies to my own messages to AI services" (`neverSendReplies`, on by default). Read
- * leniently: only an explicit false sends such replies, so settings stored before it existed keep them local.
- */
-function neverSendsReplies(state: AppState): boolean {
-  return (state.settings as { neverSendReplies?: unknown }).neverSendReplies !== false;
-}
-
 /** The Message-IDs a reply names, without angle brackets: In-Reply-To first, then References from the newest. */
 export function repliedIds(headers: Record<string, string[]>): string[] {
   const ids = (values: readonly string[] | undefined): string[] =>
@@ -950,7 +942,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
       // message answers the user's own all the same.
       return defer();
     }
-    if (listed() === null && neverSendsReplies(state)) {
+    if (listed() === null && state.settings.neverSendReplies) {
       if (answersOwn) {
         // The user keeps replies to their own messages away from AI services: nothing is sent, and the message stays.
         return finish("no-verdict", "none", REASONS.replyToOwn, "");
@@ -966,7 +958,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     }
   }
   /** The user keeps replies to their own messages away from AI services, and this one is such a reply or may be. */
-  const keptAsReply = (): boolean => (answersOwn || replyUnchecked) && neverSendsReplies(state);
+  const keptAsReply = (): boolean => (answersOwn || replyUnchecked) && state.settings.neverSendReplies;
 
   // For a wrapped forward whose original sender is unknown, the forwarding
   // mailbox's own list status is never used: the sender is simply unknown.

@@ -10,7 +10,7 @@ import { entryKey } from "../../src/core/lists";
 import type { AiPort, MailPort, MimePart } from "../../src/core/ports";
 import { findProblems } from "../../src/core/problems";
 import { PASSED_LIMIT, PassedIndex, SCORING_PER_HOUR, ScoringCeiling } from "../../src/core/recent";
-import { ValidationError } from "../../src/core/settings";
+import { validateSettings, ValidationError } from "../../src/core/settings";
 import type { AccessPoint, LogEntry } from "../../src/core/types";
 import { logLabel, logResult } from "../../src/options/logLabels";
 import { reload } from "../helpers/fakes";
@@ -558,8 +558,10 @@ describe("a reply from an unknown sender", () => {
     const h = await ready();
     h.ai.replies["*"] = 0.97;
     h.state.settings.noVerdictAction = "junk";
-    // On by default, and so for settings stored before the switch existed.
-    delete (h.state.settings as unknown as Record<string, unknown>).neverSendReplies;
+    // On by default, and so for settings stored before the switch existed, as they are read.
+    const stored: Record<string, unknown> = { ...h.state.settings };
+    delete stored.neverSendReplies;
+    h.state.settings = validateSettings(stored);
     const mine = h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["anna@client.example"], date: h.clock.now - 30 * DAY });
     // Somebody the user did not write to answers the user's message: the lists still do not know her.
     const reply = h.mail.put(INBOX1, { author: "eve@other.example", date: arrived(h), headers: { "in-reply-to": [`<${mine.headerMessageId}>`] } });

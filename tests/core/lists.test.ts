@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseSender } from "../../src/core/address";
-import { addEntry, entriesFromArray, entryKey, matchSender, removeEntry, whiteListIsOnlyIdentities } from "../../src/core/lists";
+import { addEntry, entriesFromArray, entryKey, matchSender, removeEntry } from "../../src/core/lists";
 import type { EntryMap, NewEntry } from "../../src/core/lists";
 import type { Sender } from "../../src/core/types";
 
@@ -131,17 +131,5 @@ describe("matching", () => {
     addEntry(map, entry({ value: "friend@example.co.uk", list: "white" }), 2);
     expect(matchSender(map, sender("friend@example.co.uk"), "account1")?.list).toBe("white");
     expect(matchSender(map, who, "account1")?.list).toBe("black");
-  });
-});
-
-describe("whiteListIsOnlyIdentities", () => {
-  it("is true for an empty list and for identity entries only", () => {
-    const map: EntryMap = new Map();
-    expect(whiteListIsOnlyIdentities(map)).toBe(true);
-    addEntry(map, entry({ source: "identity" }), 1);
-    addEntry(map, entry({ list: "black", value: "spam@x.example", source: "ai" }), 1);
-    expect(whiteListIsOnlyIdentities(map)).toBe(true);
-    addEntry(map, entry({ value: "contact@x.example", source: "scan" }), 1);
-    expect(whiteListIsOnlyIdentities(map)).toBe(false);
   });
 });
