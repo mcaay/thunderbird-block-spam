@@ -237,6 +237,10 @@ describe("secrets in the subject and the text", () => {
     expect(withoutSecrets("123-456 is your code")).toBe("[number] is your code");
     expect(withoutSecrets("Your code: 123 456")).toBe("Your code: [number]");
     expect(withoutSecrets("Your code: 4 8 3 9 2 0")).toBe("Your code: [number]");
+    // Longer: a key of groups joined by hyphens is one code, groups joined by spaces are looked at one by one.
+    expect(withoutSecrets("Your recovery code: ABCD-EFGH-IJKL-MNOP")).toBe("Your recovery code: [removed]");
+    expect(withoutSecrets("code: AB12CD34EF56GH78")).toBe("code: [removed]");
+    expect(withoutSecrets("Backup codes: AB12 CD34 EF56 GH78")).toBe("Backup codes: [removed] [removed] [removed] [removed]");
     // Capitals alone are a code right next to their label, not a word in capitals elsewhere near a code word.
     expect(withoutSecrets("Your Steam Guard code: QXKRT")).toBe("Your Steam Guard code: [removed]");
     expect(withoutSecrets("Login Code\nQXKRT\nThanks")).toBe("Login Code\n[removed]\nThanks");

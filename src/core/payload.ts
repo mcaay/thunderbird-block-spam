@@ -162,8 +162,9 @@ function codeLike(atom: string): boolean {
  * The codes in a phrase (see PHRASE) that stand close to a code word. Parts that can be part of a code form one code
  * when a hyphen joins them, or a space joins two parts of at most 6 characters of which one holds a digit (QXZ-4ML,
  * QXZ 4ML, 483 920, 4 8 3 9 2 0). Digits in groups (6 or more in all) and 4 or more single digits set apart become
- * [number]; 4 to 12 letters and digits with a digit become [removed], and so do 4 to 12 capitals right next to their
- * label (see labelled). A part alone that is only digits is left to DIGITS.
+ * [number]; 4 or more letters and digits with a digit become [removed], and so do 4 or more capitals right next to
+ * their label (see labelled), up to 12 when a space joins parts (a longer such run is looked at part by part). A part
+ * alone that is only digits is left to DIGITS.
  */
 function codesIn(phrase: string, offset: number, whole: string): string {
   let result = "";
@@ -219,11 +220,9 @@ function codeOf(run: readonly Atom[], whole: string): string | null {
     const enough = run.every((atom) => atom.text.length === 1) ? run.length >= 4 : characters >= 6;
     return enough && !inGroupedNumber(whole, start, length) && nearCodeWord(whole, start, length) ? NUMBER : null;
   }
-  if (characters > 12) {
-    // Too long for one code: each part is looked at alone.
-    if (run.length === 1) {
-      return null;
-    }
+  if (characters > 12 && run.some((atom) => whole.charAt(atom.start - 1) === " " && atom !== first)) {
+    // Too long for one code with a space in it, so possibly words: each part is looked at alone. Parts joined by
+    // hyphens alone stay one code however long, as a key (ABCD-EFGH-IJKL-MNOP).
     let text = "";
     let at = start;
     for (const atom of run) {
