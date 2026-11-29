@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildPublicDomains, parseSender } from "../../src/core/address";
 import { NO_ID } from "../../src/core/authResults";
-import { deliveredBy, learnRecipient, learnRecipients, sentByUser, syncIdentities } from "../../src/core/learning";
+import { deliveredBy, learnRecipient, learnRecipients, PENDING_SENT_LIMIT, PendingSentCopies, pendingTargets, sentByUser, syncIdentities } from "../../src/core/learning";
 import type { LearnContext } from "../../src/core/learning";
 import { addEntry, entryKey } from "../../src/core/lists";
 import type { EntryMap, NewEntry } from "../../src/core/lists";
@@ -266,5 +266,36 @@ describe("a copy in a Sent folder", () => {
     const colleague = parseSender("anna@mycompany.example");
     await expect(sentByUser([colleague], async () => ({ "delivered-to": ["x"] }), { own, publicDomains, usualId: null, usualCount: 1 })).resolves.toBe(false);
     await expect(copy({ "delivered-to": ["x"], "auto-submitted": ["auto-replied"] }, null)).resolves.toBe(false);
+  });
+});
+
+describe("the Sent copies that wait for the server of their account", () => {
+  const own = new Set(["me@mycompany.example"]);
+  const copy = (index: number) => ({ accountId: "account1", messageId: `m${index}@mycompany.example`, copy: `account1 =${index}`, folder: null });
+
+  it("holds the smart targets of the recipients as digests, keeps every change of a scan and a watch at once, and stays bounded", async () => {
+    const data: Record<string, unknown> = {};
+    const store = { set: async (items: Record<string, unknown>) => void Object.assign(data, structuredClone(items)), remove: async () => undefined };
+    const record = new PendingSentCopies(store, "pendingSentCopies", undefined);
+    const targets = pendingTargets(["anna@client.example", "b@gmail.com", "me@mycompany.example", "not an address"], own, publicDomains);
+    expect(targets).toEqual([{ kind: "domain", value: "client.example" }, { kind: "address", value: "b@gmail.com" }]);
+    await Promise.all([record.add(copy(1), targets), record.add(copy(2), [{ kind: "address", value: "c@gmail.com" }])]);
+    expect((data.pendingSentCopies as unknown[]).length).toBe(2);
+    expect(JSON.stringify(data)).not.toContain("client");
+    for (const [address, held] of [["bob@client.example", true], ["b@gmail.com", true], ["c@gmail.com", true], ["d@gmail.com", false], ["e@other.example", false]] as const) {
+      expect(record.holds(parseSender(address) as NonNullable<ReturnType<typeof parseSender>>), address).toBe(held);
+    }
+    // Read back, with what does not validate left out.
+    const restored = new PendingSentCopies(null, "pendingSentCopies", [...(data.pendingSentCopies as unknown[]), { accountId: 1 }, "x"]);
+    expect(restored.all().map((item) => item.copy)).toEqual(["account1 =1", "account1 =2"]);
+    await record.remove(["account1 =1"]);
+    expect(record.holds(parseSender("bob@client.example") as NonNullable<ReturnType<typeof parseSender>>)).toBe(false);
+    for (let index = 0; index < PENDING_SENT_LIMIT + 5; index += 1) {
+      await record.add(copy(100 + index), [{ kind: "address", value: `p${index}@gmail.com` }]);
+    }
+    expect(record.all()).toHaveLength(PENDING_SENT_LIMIT);
+    expect(record.all()[0]?.copy).toBe("account1 =105");
+    await record.clear();
+    expect(data.pendingSentCopies).toEqual([]);
   });
 });

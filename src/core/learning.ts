@@ -400,11 +400,15 @@ export class PendingSentCopies {
     }
   }
 
-  /** Stores the copies, and takes them in memory only once that is done. */
+  /**
+   * Takes the copies in memory at once, then stores them: a scan and a watch can change the record at the same time,
+   * and each write then carries every change made before it. A write that fails leaves the copies held in memory,
+   * and the next change stores them.
+   */
   private async save(copies: PendingSentCopy[]): Promise<void> {
-    await this.store?.set({ [this.key]: copies });
     this.copies = copies;
     this.refresh();
+    await this.store?.set({ [this.key]: copies });
   }
 
   private refresh(): void {
