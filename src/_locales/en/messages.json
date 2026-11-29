@@ -978,7 +978,7 @@
     "message": "Reset"
   },
   "resetHint": {
-    "message": "Deletes everything Block Spam keeps on this computer, ends ChatGPT sign\u2011ins and gives back the permissions you granted. To keep your lists and settings, export them first."
+    "message": "Deletes everything Block Spam keeps on this computer, ends ChatGPT sign\u2011ins and gives back the permissions you granted. Removing the add\u2011on alone does not end a ChatGPT sign\u2011in at OpenAI; Reset does. To keep your lists and settings, export them first."
   },
   "resetText": {
     "message": "This deletes the lists, the settings, the AI services with their keys and the log, ends ChatGPT sign\u2011ins and gives back the permissions you granted. It cannot be undone."
@@ -1251,7 +1251,7 @@
     "message": "Clear the log?"
   },
   "logClearText": {
-    "message": "All logged decisions are deleted and cannot be brought back. The lists are not affected."
+    "message": "All logged decisions are deleted and cannot be brought back. The lists are not affected. Block Spam still keeps digests of the senders whose mail passed an AI service, so that a later verdict never blocks them; Reset removes them."
   },
   "logClearConfirm": {
     "message": "Clear log"

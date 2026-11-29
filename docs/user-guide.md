@@ -33,7 +33,7 @@ The rule everything else follows from: **the AI is consulted only when the sende
 - **WHITE LIST.** Everyone you write to goes on the white list: the whole domain for a company (`betis.eu`), the single address at a public mail provider (`someone@gmail.com`). The list is learned from your sent mail, without AI.
 - **BLACK LIST.** Senders you block, and senders the AI scored as spam. Their mail goes to the account's Spam folder.
 - The folder that Thunderbird 153 calls **Spam** in English (Niechciane in Polish, Junk in older versions) is the one meant by "the Spam folder" here and in the add-on.
-- **Unknown senders** (on neither list) are scored by the AI. A score above the cutoff blacklists the sender and moves the message to the Spam folder. Any other score leaves the message alone, and nothing is remembered about the sender.
+- **Unknown senders** (on neither list) are scored by the AI. A score above the cutoff blacklists the sender and moves the message to the Spam folder. Any other score leaves the message alone, and the sender is put on no list; only a digest of its address and domain is kept, so that a later verdict never blocks it.
 - An address entry always beats a domain entry: a blocked newsletter address stays blocked inside a trusted company domain, and a trusted person passes inside a blocked domain.
 
 Nothing is ever deleted. Every failure leaves mail where it is.
@@ -197,7 +197,7 @@ Date: <date>
 
 The address fields go without names, only the addresses. The text goes as the sender wrote it, so within the limit it can hold names, signatures and quoted earlier messages. Attachments, remote content, other headers, other messages of your mailbox and the lists are never sent. Encrypted mail is never sent.
 
-Unknown senders are everyone you have not written to, also shops, banks and services you use: each of their messages is sent, because a sender whose mail passes is not remembered. To keep a sender's mail on this computer, trust it; the Log offers "Trust address" or "Trust domain" next to "Block" for mail that passed.
+Unknown senders are everyone you have not written to, also shops, banks and services you use: each of their messages is sent, because a sender whose mail passes is put on no list. To keep a sender's mail on this computer, trust it; the Log offers "Trust address" or "Trust domain" next to "Block" for mail that passed.
 
 
 ## Forwarded mail

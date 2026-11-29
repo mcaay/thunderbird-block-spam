@@ -22,11 +22,12 @@ describe("the raw data offered for download", () => {
       "log:0": raw["log:0"],
       accessPoints: [
         { id: "openai", type: "openai-chat", apiKey: "" },
-        { id: "plan", type: "chatgpt", apiKey: "", auth: { ...auth, idToken: "", accessToken: "", refreshToken: "" } },
+        { id: "plan", type: "chatgpt", apiKey: "", auth: { clientId: "oaiapp_1", expiresAt: 5, earliestRefreshAt: 0, scopes: ["openid"], idToken: "", accessToken: "", refreshToken: "" } },
       ],
     });
     const text = JSON.stringify(cleaned);
-    for (const secret of ["sk-secret", "id-1", "access-1", "refresh-1", "pkce-verifier"]) {
+    // Neither the tokens nor what names the ChatGPT account (its e-mail address and its subject at OpenAI).
+    for (const secret of ["sk-secret", "id-1", "access-1", "refresh-1", "pkce-verifier", "user@example.com", "user-1"]) {
       expect(text).not.toContain(secret);
     }
     // The stored data itself is not changed.

@@ -978,7 +978,7 @@
     "message": "Resetowanie"
   },
   "resetHint": {
-    "message": "Usuwa wszystko, co Block Spam przechowuje na tym komputerze, kończy logowania do ChatGPT i oddaje przyznane uprawnienia. Aby zachować listy i ustawienia, najpierw je wyeksportuj."
+    "message": "Usuwa wszystko, co Block Spam przechowuje na tym komputerze, kończy logowania do ChatGPT i oddaje przyznane uprawnienia. Samo usunięcie dodatku nie kończy logowania do ChatGPT po stronie OpenAI, a resetowanie tak. Aby zachować listy i ustawienia, najpierw je wyeksportuj."
   },
   "resetText": {
     "message": "Zostaną usunięte listy, ustawienia, usługi AI z kluczami oraz log, logowania do ChatGPT zostaną zakończone, a przyznane uprawnienia oddane. Tej czynności nie można cofnąć."
@@ -1251,7 +1251,7 @@
     "message": "Wyczyścić log?"
   },
   "logClearText": {
-    "message": "Wszystkie zapisane decyzje zostaną usunięte i nie da się ich przywrócić. Listy pozostaną bez zmian."
+    "message": "Wszystkie zapisane decyzje zostaną usunięte i nie da się ich przywrócić. Listy pozostaną bez zmian. Block Spam nadal przechowuje skróty adresów i domen nadawców, których poczta przeszła ocenę AI, aby późniejsza ocena nigdy ich nie zablokowała; usuwa je dopiero resetowanie."
   },
   "logClearConfirm": {
     "message": "Wyczyść log"
