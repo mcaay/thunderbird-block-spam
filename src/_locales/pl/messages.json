@@ -830,6 +830,24 @@
   "scanNoSentFolder_many": {
     "message": "Thunderbird nie zna folderów wysłanej poczty kont $2. Jeśli wysyłasz z nich pocztę, wybierz ich foldery w panelu $3, w części $4, i przeskanuj ponownie; jeśli nigdy tego nie robisz, chroń je bez skanowania."
   },
+  "newAccountsAiLabel": {
+    "message": "Pytaj usługi AI o pocztę kont, które dodam później"
+  },
+  "newAccountsAiHint": {
+    "message": "Wyłączone: konto dodane później jest chronione tylko Twoimi listami, a Block Spam mówi, jak pytać usługi AI o jego pocztę."
+  },
+  "joinedListsOnly_one": {
+    "message": "Block Spam chroni teraz konto $2 tylko Twoimi listami. Aby pytać usługi AI o jego pocztę, zaznacz „$3” pod nazwą konta w panelu $4."
+  },
+  "joinedListsOnly_few": {
+    "message": "Block Spam chroni teraz konta $2 tylko Twoimi listami. Aby pytać usługi AI o pocztę jednego z nich, zaznacz „$3” pod jego nazwą w panelu $4."
+  },
+  "joinedListsOnly_many": {
+    "message": "Block Spam chroni teraz konta $2 tylko Twoimi listami. Aby pytać usługi AI o pocztę jednego z nich, zaznacz „$3” pod jego nazwą w panelu $4."
+  },
+  "importNewAccountsOff": {
+    "message": "Tak jak w pliku, poczta kont dodanych później nie trafia do usług AI, dopóki nie zaznaczysz „$1” pod nazwą konta w panelu $2."
+  },
   "importPublicRemoved": {
     "message": "Plik traktuje $1 jako domeny firmowe: każdy nadawca z takiej domeny jest wtedy zaufany lub blokowany razem z całą domeną, a Twój adres w niej sprawia, że zaufany jest cały dostawca."
   },

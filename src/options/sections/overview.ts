@@ -52,6 +52,7 @@ const SETTING_LABELS: Partial<Record<SettingName, () => string>> = {
   neverSendReplies: () => t("neverSendRepliesLabel"),
   keepUnfoundReplies: () => t("keepUnfoundRepliesLabel"),
   trustPassedSenders: () => t("trustPassedLabel"),
+  newAccountsAi: () => t("newAccountsAiLabel"),
   sentFoldersAdded: () => t("sentFoldersTitle"),
   sentFoldersRemoved: () => t("sentFoldersTitle"),
   monitoredFoldersAdded: () => t("monitoredTitle"),
@@ -79,6 +80,7 @@ function settingDefault(name: string): string {
     case "periodicCheck":
     case "markJunkRead":
     case "neverSendReplies":
+    case "newAccountsAi":
       return t("settingOn");
     case "newEntryScope":
       return t("scopeShared");
@@ -502,18 +504,27 @@ export function overviewSection(shell: Shell): Section {
   /**
    * Accounts that waited for the scan of their own sent mail and are protected now, while an AI service is on: their
    * mail from unknown senders goes to it from now on. Said once, with the way to the switch that keeps an account away.
+   * One whose mail does not go to AI services (it joined with them off, or the user switched them off since) is said to
+   * be protected with the lists only, with the way to the switch that asks them.
    */
   function renderJoined(current: Model): void {
     const ids = current.status.joinedAi.filter((id) => current.accounts.some((account) => account.id === id));
-    const names = ids.map((id) => isolated(accountName(current, id)));
+    const settings = current.settings;
+    const asks = (id: string): boolean => settings === null || accountAsksAi(settings, id);
+    const names = (list: readonly string[]): string[] => list.map((id) => isolated(accountName(current, id)));
+    const sending = names(ids.filter(asks));
+    const kept = names(ids.filter((id) => !asks(id)));
     const [first] = ids;
     renderOutcome(
       joinedNotice,
       first === undefined ? null : { kind: "joined", first },
-      JSON.stringify(names),
+      JSON.stringify([sending, kept]),
       (joined) => ({
         kind: "information",
-        text: tn("joinedAi", names.length, names.join(", "), t("accountAskAi"), t("catIncoming")),
+        text: [
+          ...(sending.length === 0 ? [] : [tn("joinedAi", sending.length, sending.join(", "), t("accountAskAi"), t("catIncoming"))]),
+          ...(kept.length === 0 ? [] : [tn("joinedListsOnly", kept.length, kept.join(", "), t("accountAskAi"), t("catIncoming"))]),
+        ].join(" "),
         // The switch of the first account named, on the pane it is set on.
         buttons: [button(t("showSetting"), () => shell.go("incoming", { kind: "account-ai", accountId: joined.first }))],
       }),

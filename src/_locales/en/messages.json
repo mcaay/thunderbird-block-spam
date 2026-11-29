@@ -830,6 +830,24 @@
   "scanNoSentFolder_many": {
     "message": "Thunderbird knows no Sent folder of $2. If you send mail from them, choose their Sent folders under $3, $4, and scan again; if you never do, protect them without the scan."
   },
+  "newAccountsAiLabel": {
+    "message": "Ask AI services about mail of accounts I add later"
+  },
+  "newAccountsAiHint": {
+    "message": "Off: an account you add later is protected with your lists only, and Block Spam says how to ask AI services about its mail."
+  },
+  "joinedListsOnly_one": {
+    "message": "Block Spam now protects $2 with your lists only. To ask AI services about its mail, tick “$3” under its name on $4."
+  },
+  "joinedListsOnly_few": {
+    "message": "Block Spam now protects $2 with your lists only. To ask AI services about the mail of one of them, tick “$3” under its name on $4."
+  },
+  "joinedListsOnly_many": {
+    "message": "Block Spam now protects $2 with your lists only. To ask AI services about the mail of one of them, tick “$3” under its name on $4."
+  },
+  "importNewAccountsOff": {
+    "message": "As in the file, the mail of accounts you add later goes to no AI service until you tick “$1” under the account’s name on $2."
+  },
   "importPublicRemoved": {
     "message": "The file treats $1 as company domains: every sender there is then trusted or blocked as one domain, and your own address there makes the whole provider trusted."
   },

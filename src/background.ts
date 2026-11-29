@@ -72,7 +72,7 @@ import {
   withDefaults,
 } from "./core/settings";
 import { AppState } from "./core/state";
-import type { AccessPoint, ChatGptAuth, Entry, FolderRef, MessageInfo } from "./core/types";
+import type { AccessPoint, AccountSwitch, ChatGptAuth, Entry, FolderRef, MessageInfo } from "./core/types";
 import { BUNDLED_PUBLIC_DOMAINS } from "./data/publicDomains";
 import { DATA_COLLECTION } from "./tb/dataCollection";
 import { t, tCode, tn, useLanguage } from "./tb/i18n";
@@ -634,20 +634,48 @@ const JOINED_NOTIFICATION = "joined-ai";
  * from unknown senders goes to them from now on: that is said once per account, with a desktop notification (unless
  * the settings page is in front) and a notice on the Overview until it is dismissed. The caller names only accounts
  * whose mail did not go to the services before: not one protected again after an update, nor one whose new Sent
- * folder was read.
+ * folder was read. Those of `listsOnly`, which joined with AI services off because the user does not ask them about
+ * accounts added later (see joinedSwitches), are announced as protected with the lists only, with the way to ask them.
  */
-async function announceJoined(state: AppState, accountIds: readonly string[]): Promise<void> {
+async function announceJoined(state: AppState, accountIds: readonly string[], listsOnly: readonly string[] = []): Promise<void> {
   if (accountIds.length === 0 || !state.settings.protection || !state.accessPoints.some((point) => point.enabled)) {
     return;
   }
   const asking = accountIds.filter((accountId) => accountProtected(state.settings, accountId) && accountAsksAi(state.settings, accountId));
-  const fresh = asking.length === 0 ? [] : await state.announceJoined(asking);
+  const local = accountIds.filter((accountId) => listsOnly.includes(accountId) && accountProtected(state.settings, accountId) && !accountAsksAi(state.settings, accountId));
+  const fresh = asking.length + local.length === 0 ? [] : await state.announceJoined([...asking, ...local]);
   if (fresh.length === 0 || (await settingsInFront())) {
     return;
   }
   const accounts = await mail.accounts();
-  const names = fresh.map((accountId) => accounts.find((account) => account.id === accountId)?.name ?? accountId);
-  await notify(JOINED_NOTIFICATION, tn("joinedAi", names.length, names.join(", "), t("accountAskAi"), t("catIncoming")));
+  const names = (ids: readonly string[]): string[] => ids.map((accountId) => accounts.find((account) => account.id === accountId)?.name ?? accountId);
+  const sending = names(fresh.filter((accountId) => asking.includes(accountId)));
+  const kept = names(fresh.filter((accountId) => local.includes(accountId)));
+  const lines = [
+    ...(sending.length === 0 ? [] : [tn("joinedAi", sending.length, sending.join(", "), t("accountAskAi"), t("catIncoming"))]),
+    ...(kept.length === 0 ? [] : [tn("joinedListsOnly", kept.length, kept.join(", "), t("accountAskAi"), t("catIncoming"))]),
+  ];
+  await notify(JOINED_NOTIFICATION, lines.join(" "));
+}
+
+/**
+ * The switches with AI services off for the accounts that join now (see announceJoined), while the user does not ask
+ * AI services about the mail of accounts added later (Settings.newAccountsAi): they are protected with the lists only.
+ * `listsOnly` names those that asked AI services until now and were switched so.
+ */
+function joinedSwitches(state: AppState, switches: AccountSwitch[], joined: readonly string[]): { switches: AccountSwitch[]; listsOnly: string[] } {
+  if (state.settings.newAccountsAi) {
+    return { switches, listsOnly: [] };
+  }
+  let next = switches;
+  const listsOnly: string[] = [];
+  for (const accountId of joined) {
+    if (accountAsksAi({ accountSwitches: next }, accountId)) {
+      next = withAccountAi(next, accountId, false);
+      listsOnly.push(accountId);
+    }
+  }
+  return { switches: next, listsOnly };
 }
 
 /**
@@ -778,10 +806,12 @@ async function coverAccounts(): Promise<void> {
         switches = withAccountSwitch(switches, item.accountId, true, item.since ?? now);
       }
     }
+    const kept = joinedSwitches(state, switches, joined);
+    switches = kept.switches;
     if (switches !== state.settings.accountSwitches) {
       state.settings = { ...state.settings, accountSwitches: switches };
       await state.saveSettings();
-      await announceJoined(state, joined).catch((error: unknown) => console.warn("Block Spam: the accounts that joined could not be announced", error));
+      await announceJoined(state, joined, kept.listsOnly).catch((error: unknown) => console.warn("Block Spam: the accounts that joined could not be announced", error));
     }
     // Every account protected now can send from now on: covered by a scan, or protected by the user without it.
     await state.recordCouldSend(accountIds.filter((accountId) => accountProtected(state.settings, accountId)));
@@ -843,13 +873,15 @@ async function afterCompleteScan(state: AppState, read: ReturnType<typeof covera
       switches = withAccountSwitch(switches, item.accountId, current.on, current.at);
     }
   }
+  const kept = joinedSwitches(state, switches, joined);
+  switches = kept.switches;
   if (switches !== state.settings.accountSwitches) {
     state.settings = { ...state.settings, accountSwitches: switches };
     await state.saveSettings();
     // Mail that arrived while an account waited is handled now, not only at the next check, also the newest messages
     // of its folders that a start of Thunderbird during the scan would have looked at.
     requestTick(true);
-    await announceJoined(state, joined).catch((error: unknown) => console.warn("Block Spam: the accounts that joined could not be announced", error));
+    await announceJoined(state, joined, kept.listsOnly).catch((error: unknown) => console.warn("Block Spam: the accounts that joined could not be announced", error));
   }
   await coverAccounts();
 }
@@ -2204,11 +2236,15 @@ const handlers: Handlers = {
     // One that waits for the scan after an update is protected again from the moment it was before.
     const waited = skipped ? state.settings.accountSwitches.find((item) => item.accountId === id) : undefined;
     const since = waited?.since;
-    state.settings.accountSwitches = withAccountSwitch(state.settings.accountSwitches, id, wanted, since ?? Date.now(), skipped ? "skipped" : undefined);
+    // Protected without its scan, an account whose mail could not go to AI services before joins them: with AI services
+    // off when the user does not ask them about accounts added later.
+    const joins = waited !== undefined && since === undefined && neverSent(state, id);
+    const kept = joinedSwitches(state, withAccountSwitch(state.settings.accountSwitches, id, wanted, since ?? Date.now(), skipped ? "skipped" : undefined), joins ? [id] : []);
+    state.settings.accountSwitches = kept.switches;
     await state.saveSettings();
-    if (waited !== undefined && since === undefined && neverSent(state, id)) {
-      // Protected without its scan: its mail from unknown senders goes to the AI services from now on.
-      await announceJoined(state, [id]).catch((error: unknown) => console.warn("Block Spam: the account that joined could not be announced", error));
+    if (joins) {
+      // Its mail from unknown senders goes to the AI services from now on, or it is protected with the lists only.
+      await announceJoined(state, [id], kept.listsOnly).catch((error: unknown) => console.warn("Block Spam: the account that joined could not be announced", error));
     }
     await coverAccounts().catch((error: unknown) => console.warn("Block Spam: the scanned accounts could not be checked", error));
     return null;

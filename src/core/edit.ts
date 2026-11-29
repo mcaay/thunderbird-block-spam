@@ -48,6 +48,7 @@ export interface SettingsPatch {
   neverSendReplies?: boolean;
   keepUnfoundReplies?: boolean;
   trustPassedSenders?: boolean;
+  newAccountsAi?: boolean;
   sentFoldersAdded?: FolderRef[];
   sentFoldersRemoved?: FolderRef[];
   monitoredFoldersAdded?: FolderRef[];
@@ -85,6 +86,7 @@ export function applySettingsPatch(current: Settings, patch: unknown): { setting
       case "neverSendReplies":
       case "keepUnfoundReplies":
       case "trustPassedSenders":
+      case "newAccountsAi":
         settings[key] = asBoolean(value, key);
         break;
       case "language":

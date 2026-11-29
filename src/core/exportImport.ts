@@ -77,6 +77,8 @@ interface ExportedSettings {
   keepUnfoundReplies?: boolean;
   /** Senders whose mail an AI service let pass join the white list. Missing in files of earlier versions. */
   trustPassedSenders?: boolean;
+  /** Accounts added later ask AI services once their scan protects them. Missing in files of earlier versions. */
+  newAccountsAi?: boolean;
 }
 
 /** The Sent folders of one account that complete scans read, the account by its email address. */
@@ -236,6 +238,7 @@ export function buildExport(
         neverSendReplies: settings.neverSendReplies,
         keepUnfoundReplies: settings.keepUnfoundReplies,
         trustPassedSenders: settings.trustPassedSenders,
+        newAccountsAi: settings.newAccountsAi,
       },
       accessPoints,
       // By email address, like everything of an account: another computer takes only what it has itself.
@@ -260,6 +263,8 @@ interface ReplacePreview {
   unfoundKept: boolean;
   /** The file's choice to trust senders whose mail an AI service let pass, when it differs from the one here. */
   trustPassed: boolean | null;
+  /** The file keeps the mail of accounts added later away from AI services, and here it is not. */
+  newAccountsOff: boolean;
   /** The file's choice for mail without an AI verdict, when it moves such mail and differs from the choice here. */
   movesMail: Exclude<NoVerdictAction, "leave"> | null;
   /** Observation mode is on here and off in the file: decisions move mail from then on. */
@@ -503,6 +508,7 @@ export function replacePreview(
           | "neverSendReplies"
           | "keepUnfoundReplies"
           | "trustPassedSenders"
+          | "newAccountsAi"
           | "forwardingMailboxes"
           | "sentFoldersAdded"
           | "sentFoldersRemoved"
@@ -593,6 +599,8 @@ export function replacePreview(
     unfoundKept: settings.keepUnfoundReplies === true && here.settings.keepUnfoundReplies === false && (settings.neverSendReplies === true || here.settings.neverSendReplies !== false),
     // Said in both directions: on, the white list grows by AI verdicts; off, the mail of such senders is sent again.
     trustPassed: typeof settings.trustPassedSenders === "boolean" && settings.trustPassedSenders !== (here.settings.trustPassedSenders ?? false) ? settings.trustPassedSenders : null,
+    // Like the other choices that keep mail on this computer: a file can switch it off, never on.
+    newAccountsOff: settings.newAccountsAi === false && here.settings.newAccountsAi !== false,
     movesMail: (action === "junk" || action === "screening") && action !== here.settings.noVerdictAction && !kept ? action : null,
     observationOff: here.settings.observation && settings.observation === false,
     forwarding: forwardingAdded(mailboxes, here.settings.forwardingMailboxes ?? [], whiteListTrusts(entries)),
@@ -687,6 +695,8 @@ export interface ImportReport {
   unfoundKept: boolean;
   /** Replace only: the file's choice to trust senders whose mail an AI service let pass, when it changed the one here. */
   trustPassed: boolean | null;
+  /** Replace only: accounts added later asked AI services here, and by the file's choice they do not any more. */
+  newAccountsOff: boolean;
   /** Replace only: the file's choice for mail without an AI verdict when it moves such mail and differs from the choice here. */
   movesMail: Exclude<NoVerdictAction, "leave"> | null;
   /** Replace only: observation mode was on here and the file switches it off. */
@@ -841,6 +851,7 @@ function parseFile(value: unknown): ExportFile {
       ...(settings.neverSendReplies === undefined ? {} : { neverSendReplies: asBoolean(settings.neverSendReplies, "file.settings.neverSendReplies") }),
       ...(settings.keepUnfoundReplies === undefined ? {} : { keepUnfoundReplies: asBoolean(settings.keepUnfoundReplies, "file.settings.keepUnfoundReplies") }),
       ...(settings.trustPassedSenders === undefined ? {} : { trustPassedSenders: asBoolean(settings.trustPassedSenders, "file.settings.trustPassedSenders") }),
+      ...(settings.newAccountsAi === undefined ? {} : { newAccountsAi: asBoolean(settings.newAccountsAi, "file.settings.newAccountsAi") }),
     },
     scanned:
       record.scanned === undefined
@@ -941,6 +952,7 @@ export function applyImport(
     repliesNever: false,
     unfoundKept: false,
     trustPassed: null,
+    newAccountsOff: false,
     movesMail: null,
     observationOff: false,
     addressMissing: [],
@@ -1093,6 +1105,7 @@ export function applyImport(
   // an earlier version without it leaves the one here.
   const trustPassedSenders = file.settings.trustPassedSenders ?? patched.trustPassedSenders;
   report.trustPassed = trustPassedSenders !== target.settings.trustPassedSenders ? trustPassedSenders : null;
+  report.newAccountsOff = file.settings.newAccountsAi === false && target.settings.newAccountsAi;
   // What starts acting on mail with the file is said: moving mail without a verdict, and the end of observation.
   const action = file.settings.noVerdictAction;
   report.movesMail = action !== "leave" && action !== target.settings.noVerdictAction ? action : null;
@@ -1113,6 +1126,8 @@ export function applyImport(
     // Like the replies to the user's own messages: kept on this computer when either computer keeps them.
     keepUnfoundReplies: file.settings.keepUnfoundReplies === true || patched.keepUnfoundReplies,
     trustPassedSenders,
+    // Kept away from AI services when either computer keeps the mail of accounts added later away: a file never asks them again.
+    newAccountsAi: file.settings.newAccountsAi !== false && patched.newAccountsAi,
   };
 
   // What complete scans read, only for the accounts and folders found here, and only for a reference that names one

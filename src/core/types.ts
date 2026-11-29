@@ -94,6 +94,12 @@ export interface Settings {
    * settings stored before it existed.
    */
   trustPassedSenders: boolean;
+  /**
+   * False: an account that joins after the scan of its own sent mail (see AppState.couldSend) gets its switch with AI
+   * services off (AccountSwitch.ai), so that it is protected with the lists only until the user asks AI services about
+   * it. True by default, also for settings stored before it existed.
+   */
+  newAccountsAi: boolean;
   sentFoldersAdded: FolderRef[];
   sentFoldersRemoved: FolderRef[];
   monitoredFoldersAdded: FolderRef[];

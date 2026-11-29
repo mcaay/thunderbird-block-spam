@@ -122,6 +122,7 @@ describe("export", () => {
       neverSendReplies: true,
       keepUnfoundReplies: false,
       trustPassedSenders: false,
+      newAccountsAi: true,
     });
     expect(skipped).toBe(1);
   });
@@ -218,6 +219,34 @@ describe("export", () => {
     expect(earlierSending.settings.neverSendReplies).toBe(false);
     expect(() => applyImport(target(), { ...structuredClone(file), settings: { ...older, forwardUnresolved: "always" } }, "replace", context())).toThrow(ValidationError);
     expect(() => applyImport(target(), { ...structuredClone(file), settings: { ...older, neverSendReplies: "yes" } }, "replace", context())).toThrow(ValidationError);
+  });
+
+  it("carries the choice to ask AI services about accounts added later: a file can switch it off, never on", () => {
+    const keeping = source();
+    keeping.settings.newAccountsAi = false;
+    const { file } = buildExport(keeping, ACCOUNTS, NOW);
+    expect(file.settings.newAccountsAi).toBe(false);
+    // Said before Replace and in its report only where it changes something here.
+    expect(replacePreview(structuredClone(file), { settings: defaultSettings(NOW), accounts: ACCOUNTS }).newAccountsOff).toBe(true);
+    expect(replacePreview(structuredClone(file), { settings: { ...defaultSettings(NOW), newAccountsAi: false }, accounts: ACCOUNTS }).newAccountsOff).toBe(false);
+    const replaced = target();
+    expect(applyImport(replaced, structuredClone(file), "replace", context()).newAccountsOff).toBe(true);
+    expect(replaced.settings.newAccountsAi).toBe(false);
+    // Off here, a file with it on never switches it on again; a merge and a file of an earlier version leave it as it is.
+    const strict = target();
+    strict.settings.newAccountsAi = false;
+    const open = buildExport(source(), ACCOUNTS, NOW).file;
+    expect(open.settings.newAccountsAi).toBe(true);
+    expect(applyImport(strict, structuredClone(open), "replace", context()).newAccountsOff).toBe(false);
+    expect(strict.settings.newAccountsAi).toBe(false);
+    const merged = target();
+    expect(applyImport(merged, structuredClone(file), "merge", context()).newAccountsOff).toBe(false);
+    expect(merged.settings.newAccountsAi).toBe(true);
+    const { newAccountsAi: _kept, ...older } = file.settings;
+    const earlier = target();
+    applyImport(earlier, { ...structuredClone(file), settings: older }, "replace", context());
+    expect(earlier.settings.newAccountsAi).toBe(true);
+    expect(() => applyImport(target(), { ...structuredClone(file), settings: { ...older, newAccountsAi: "no" } }, "replace", context())).toThrow(ValidationError);
   });
 
   it("carries the choice to keep replies whose original is not found: a file can switch it on, never off", () => {

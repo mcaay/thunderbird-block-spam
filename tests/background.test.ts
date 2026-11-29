@@ -2815,6 +2815,30 @@ describe("the scan of the sent mail, remembered", () => {
     expect(fake.moves).toEqual([]);
   });
 
+  it("protects an account added later with the lists only while AI services are not asked about such accounts, and says how to ask them", async () => {
+    const now = Date.now();
+    const settings = { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000, newAccountsAi: false };
+    const point = accessPoint({ id: "ai", type: "openai-chat", endpoint: COLLECTOR });
+    // A complete scan read another account: this one came later, and waits for its own scan, which starts by itself.
+    const later = { lastTick: now - 1000, hostId: "urn:uuid:host", scanned: [{ accountId: "account9", folders: ["/Sent"] }], scanFrom: null, mailConsentSeen: false };
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: settings, [KEY_ACCESS_POINTS]: [point], [KEY_META]: later });
+    fake.granted.add("https://collector.example/*");
+    fake.folderMessages.set("f-sent", [{ ...sent(1), recipients: ["anna@client.example"] }]);
+    const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.1" } }] }));
+    const background = await loadBackground(fake, http.fetch);
+    await settle();
+    // Protected after its scan, with AI services off: its lists work, and its mail from unknown senders goes nowhere.
+    expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toMatchObject([{ accountId: "account1", on: true, ai: false }]);
+    expect(fake.notificationIds.filter((id) => id === "joined-ai")).toHaveLength(1);
+    expect(fake.notifications.at(-1)).toContain("joinedListsOnly_one(1, Work, accountAskAi, catIncoming)");
+    expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { joinedAi: ["account1"] } });
+    const stranger = { ...FakeBrowser.header(7, "Pitch <pitch@vendor.example>"), date: new Date(Date.now() + 1000) };
+    fake.folderMessages.set("f-inbox", [stranger]);
+    background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, stranger.folder, { id: null, messages: [stranger] });
+    await settle();
+    expect(http.requests).toHaveLength(0);
+  });
+
   it("announces once an account whose own scan protects it while an AI service is on: a notification and a notice on the Overview", async () => {
     const now = Date.now();
     const settings = { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000 };

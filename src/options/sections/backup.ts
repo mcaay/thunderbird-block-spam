@@ -94,6 +94,7 @@ function replaceSummary(
             | "neverSendReplies"
             | "keepUnfoundReplies"
             | "trustPassedSenders"
+            | "newAccountsAi"
             | "forwardingMailboxes"
             | "sentFoldersAdded"
             | "sentFoldersRemoved"
@@ -177,7 +178,7 @@ function replaceSummary(
  * to them (mailboxes judged by the original sender, contacts no longer learned), the folders the file starts to act
  * on, and what starts acting on mail.
  */
-function effectLines(effects: Pick<ImportReply, "forwardNever" | "repliesNever" | "unfoundKept" | "trustPassed" | "forwarding" | "sentRemoved" | "monitoredAdded" | "screeningSet" | "movesMail" | "observationOff">, withoutAi: string, accounts: readonly AccountView[]): string[] {
+function effectLines(effects: Pick<ImportReply, "forwardNever" | "repliesNever" | "unfoundKept" | "trustPassed" | "newAccountsOff" | "forwarding" | "sentRemoved" | "monitoredAdded" | "screeningSet" | "movesMail" | "observationOff">, withoutAi: string, accounts: readonly AccountView[]): string[] {
   const lines: string[] = [];
   if (withoutAi !== "") {
     lines.push(t("importWithoutAi", withoutAi));
@@ -193,6 +194,9 @@ function effectLines(effects: Pick<ImportReply, "forwardNever" | "repliesNever" 
   }
   if (effects.trustPassed !== null) {
     lines.push(t(effects.trustPassed ? "importTrustPassedOn" : "importTrustPassedOff"));
+  }
+  if (effects.newAccountsOff) {
+    lines.push(t("importNewAccountsOff", t("accountAskAi"), t("catIncoming")));
   }
   if (effects.forwarding.length > 0) {
     lines.push(forwardingText(effects.forwarding));

@@ -658,6 +658,17 @@ describe("settings and state", () => {
     expect(() => applySettingsPatch(defaultSettings(NOW), { keepUnfoundReplies: 1 })).toThrow();
   });
 
+  it("asks AI services about accounts added later unless the user chose otherwise, also with settings stored before the switch existed", () => {
+    const { newAccountsAi, ...older } = defaultSettings(NOW);
+    expect(newAccountsAi).toBe(true);
+    expect(validateSettings(older).newAccountsAi).toBe(true);
+    expect(validateSettings({ ...older, newAccountsAi: false }).newAccountsAi).toBe(false);
+    expect(invalidSettings(older)).toEqual([]);
+    expect(invalidSettings({ ...older, newAccountsAi: "no" })).toEqual(["newAccountsAi"]);
+    expect(applySettingsPatch(defaultSettings(NOW), { newAccountsAi: false }).settings.newAccountsAi).toBe(false);
+    expect(() => applySettingsPatch(defaultSettings(NOW), { newAccountsAi: 0 })).toThrow();
+  });
+
   it("keeps per account when its screening folder was chosen, by a change of the settings and by a commit, and reads older meta without it", async () => {
     const { state, store } = await makeState();
     expect(state.meta.screeningSince).toEqual({});
