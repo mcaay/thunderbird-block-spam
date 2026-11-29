@@ -1435,6 +1435,13 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     // white list yet. Mail from unknown senders waits, neither sent nor moved, until the Sent folders are read.
     return defer();
   }
+  /** The user may have written to the sender: a copy in a Sent folder that waits for the server of its account names it. */
+  const heldBySentCopy = (): boolean => effective.sender !== null && state.pendingSent.holds(effective.sender);
+  if (heldBySentCopy()) {
+    // Its recipients go on the white list only once the account's server verifies the copy: until then their mail is
+    // sent nowhere and stays where it is, whatever the setting for mail without a verdict; the Log offers Block and Trust.
+    return finish("no-verdict", "none", REASONS.sentCopyPending, "");
+  }
   /**
    * Mail whose text is all encrypted stays where it is and is never sent; text outside its encrypted parts goes as
    * other text does. Mail whose encryption cannot be told (its headers, its structure, or the text outside its encrypted
@@ -1512,6 +1519,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     listed() === null &&
     !coAuthorListed() &&
     !keptAsReply() &&
+    !heldBySentCopy() &&
     !forwardKeptAway(effective, state.settings) &&
     forwardResolution(state.settings) === resolvedWith &&
     state.accessPoints.some((item) => item.id === point.id && item.enabled);
@@ -1790,7 +1798,11 @@ async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readon
       return false;
     }
     if (kept) {
-      return sentCopyByUser(state, own, copy.accountId, copy.author, headers, parse).catch(() => "unknown" as const);
+      // A copy that waits for the server of its account (see PendingSentCopies) is not the user's own yet.
+      return sentCopyByUser(state, own, copy.accountId, copy.author, headers, parse).then(
+        (mine) => mine === true,
+        () => "unknown" as const,
+      );
     }
     const ownAuthors = (authors: readonly (Sender | null)[]): boolean => authors.length > 0 && authors.every((author) => author !== null && own.has(author.address));
     try {

@@ -6,6 +6,7 @@ import { AuthServMemory } from "./authResults";
 import { isDeferred, trustOnPass } from "./decision";
 import { accountProtected, monitoredSinceAfter, screeningSinceAfter, withCoverage } from "./folders";
 import { DEFAULT_FORWARD_LABELS, EARLIER_FORWARD_LABELS } from "./forward";
+import { PendingSentCopies } from "./learning";
 import type { ScannedAccount } from "./folders";
 import { addEntry, entriesFromArray, keyOf, removeEntry } from "./lists";
 import type { AddResult, EntryMap, NewEntry } from "./lists";
@@ -19,6 +20,7 @@ import {
   KEY_META,
   KEY_PASSED,
   KEY_PENDING_DISPATCHES,
+  KEY_PENDING_SENT,
   KEY_SCORING_LEDGER,
   KEY_SENT_WATCHED,
   KEY_SETTINGS,
@@ -233,6 +235,8 @@ export class AppState {
   forwardingMailboxes: Set<string> = new Set();
   /** Which server writes the Authentication-Results headers of each account. */
   readonly authServ: AuthServMemory;
+  /** The Sent copies that wait for the server of their account, and whose recipients' mail waits with them. */
+  readonly pendingSent: PendingSentCopies;
   /** The senders whose mail passed in a real decision of the log. */
   readonly passed = new PassedIndex();
   /**
@@ -289,6 +293,7 @@ export class AppState {
       sentWatched: unknown;
       passed: unknown;
       trustPasses: unknown;
+      pendingSent: unknown;
     },
   ) {
     this.settings = parts.settings;
@@ -312,6 +317,7 @@ export class AppState {
     // Its writes go through put, so that a state a reset retired writes nothing of what it learned either.
     this.authServ = new AuthServMemory({ set: (items) => this.put(items), remove: (keys) => this.drop(keys) }, KEY_AUTHSERV, parts.authServ);
     this.sentWatched = sentWatchedFrom(parts.sentWatched);
+    this.pendingSent = new PendingSentCopies({ set: (items) => this.put(items), remove: (keys) => this.drop(keys) }, KEY_PENDING_SENT, parts.pendingSent);
     // The senders whose mail passed are kept under their own key; an installation from before is built from the log.
     if (!this.passed.restore(parts.passed)) {
       for (const entry of parts.logEntries) {
@@ -455,6 +461,7 @@ export class AppState {
       sentWatched: raw[KEY_SENT_WATCHED],
       passed: raw[KEY_PASSED],
       trustPasses: raw[KEY_TRUST_PASSES],
+      pendingSent: raw[KEY_PENDING_SENT],
     });
     if (!PassedIndex.valid(raw[KEY_PASSED])) {
       // Built from the log: stored, so that clearing the log keeps it.

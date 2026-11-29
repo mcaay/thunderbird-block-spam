@@ -2787,7 +2787,10 @@ const handlers: Handlers = {
   },
 
   async relearnServer() {
-    await need().state.authServ.forget();
+    const { state } = need();
+    await state.authServ.forget();
+    // The Sent copies that waited for the server are forgotten with it.
+    await state.pendingSent.clear();
     return null;
   },
 

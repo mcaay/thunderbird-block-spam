@@ -1601,6 +1601,9 @@
   "logUnverifiedObserved": {
     "message": "The receiving server could not verify the sender ($1), so nothing would be put on the black list"
   },
+  "reason_sent_copy_pending": {
+    "message": "This sender may be a recipient of your sent mail that waits until Block Spam has learned the server of this account, so the message was left where it is and not sent to an AI service"
+  },
   "reason_reply_in_trusted_thread": {
     "message": "The message answers one from a sender on your white list, so it was left where it is and not sent to an AI service"
   },

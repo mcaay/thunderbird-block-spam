@@ -258,4 +258,13 @@ describe("a copy in a Sent folder", () => {
     await expect(copy({ "received-spf": ["Pass"] })).resolves.toBe(false);
     await expect(copy({ "authentication-results": ["dkim=pass header.d=mycompany.example; dmarc=pass header.from=mycompany.example"] }, NO_ID)).resolves.toBe(false);
   });
+
+  it("waits for the account's server when delivered while that server is not known, and only for the user's own addresses", async () => {
+    await expect(copy({ "delivered-to": ["me@mycompany.example"] }, null)).resolves.toBe("pending");
+    await expect(copy({ received: ["by smtp.mycompany.example; x"] }, null)).resolves.toBe(true);
+    // A colleague at the user's own domain, or an automatic reply, never waits: it is not the user's.
+    const colleague = parseSender("anna@mycompany.example");
+    await expect(sentByUser([colleague], async () => ({ "delivered-to": ["x"] }), { own, publicDomains, usualId: null, usualCount: 1 })).resolves.toBe(false);
+    await expect(copy({ "delivered-to": ["x"], "auto-submitted": ["auto-replied"] }, null)).resolves.toBe(false);
+  });
 });
