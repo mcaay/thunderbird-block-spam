@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { buildPublicDomains } from "../../src/core/address";
-import { learnRecipient, learnRecipients, syncIdentities } from "../../src/core/learning";
+import { buildPublicDomains, parseSender } from "../../src/core/address";
+import { NO_ID } from "../../src/core/authResults";
+import { deliveredBy, learnRecipient, learnRecipients, sentByUser, syncIdentities } from "../../src/core/learning";
 import type { LearnContext } from "../../src/core/learning";
 import { addEntry, entryKey } from "../../src/core/lists";
 import type { EntryMap, NewEntry } from "../../src/core/lists";
@@ -233,5 +234,28 @@ describe("identities", () => {
     syncIdentities(entries, ["me@mycompany.example"], publicDomains, 1);
     entries.clear();
     expect(syncIdentities(entries, ["me@mycompany.example"], publicDomains, 2)).toBe(1);
+  });
+});
+
+describe("a copy in a Sent folder", () => {
+  const own = new Set(["me@mycompany.example"]);
+  const me = parseSender("me@mycompany.example");
+  const copy = (headers: Record<string, string[]>, usualId: string | null = "mx.mycompany.example") =>
+    sentByUser([me], async () => headers, { own, publicDomains, usualId, usualCount: 1 });
+
+  it("counts as delivered by the headers of delivery, also SPF, ARC, the marks of a spam filter and Exchange's anonymous mark", () => {
+    for (const name of ["delivered-to", "x-original-to", "authentication-results", "received-spf", "arc-seal", "arc-authentication-results", "x-spam-status", "x-spam-flag"]) {
+      expect(deliveredBy({ [name]: ["x"] }), name).toBe(true);
+    }
+    expect(deliveredBy({ "x-ms-exchange-organization-authas": [" anonymous "] })).toBe(true);
+    expect(deliveredBy({ "x-ms-exchange-organization-authas": ["Internal"], received: ["by smtp.mycompany.example; x"] })).toBe(false);
+    expect(deliveredBy({ "x-spam-flag": ["  "] })).toBe(false);
+  });
+
+  it("is the user's own when delivered only while the account's server verified the user's From, never by a header that names no server", async () => {
+    await expect(copy({ received: ["by smtp.mycompany.example; x"] })).resolves.toBe(true);
+    await expect(copy({ "received-spf": ["Pass"], "authentication-results": ["mx.mycompany.example; dkim=pass header.d=mycompany.example; dmarc=pass header.from=mycompany.example"] })).resolves.toBe(true);
+    await expect(copy({ "received-spf": ["Pass"] })).resolves.toBe(false);
+    await expect(copy({ "authentication-results": ["dkim=pass header.d=mycompany.example; dmarc=pass header.from=mycompany.example"] }, NO_ID)).resolves.toBe(false);
   });
 });
