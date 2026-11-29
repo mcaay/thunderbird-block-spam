@@ -25,7 +25,9 @@ interface PayloadInput {
 /**
  * The text sent to the AI. A hostile message cannot make it much larger than its body: the subject is cut at 998
  * characters, and To and Reply-To name their first 20 addresses and how many more there are. The subject and the text
- * go without what can be a secret (see withoutSecrets), removed before they are cut; the address lines go as they are.
+ * go without what can be a secret (see withoutSecrets): the limit is set on them as written (see beginning), and only
+ * what it keeps loses its secrets, so that the room a removed secret frees is never filled with later text. A marker
+ * longer than what it replaces never makes them longer than the limit either. The address lines go as they are.
  */
 export function buildPayload(input: PayloadInput): string {
   const lines = [`From: ${oneLine(input.from)}`];
@@ -33,37 +35,43 @@ export function buildPayload(input: PayloadInput): string {
     lines.push(`Reply-To: ${addressLine(oneLine(input.replyTo).split(",").map((address) => address.trim()))}`);
   }
   lines.push(`To: ${addressLine(input.to.map((address) => oneLine(address)))}`);
-  lines.push(`Subject: ${cut(withoutSecrets(beginning(oneLine(input.subject), SUBJECT_LIMIT * SOURCE_FACTOR)), SUBJECT_LIMIT)}`);
+  lines.push(`Subject: ${cut(withoutSecrets(beginning(oneLine(input.subject), SUBJECT_LIMIT)), SUBJECT_LIMIT)}`);
   lines.push(`Date: ${input.date > 0 ? new Date(input.date).toISOString() : ""}`);
-  return `${lines.join("\n")}\n\n${truncateBody(withoutSecrets(beginning(input.body, BODY_LIMIT * SOURCE_FACTOR)))}`;
+  return `${lines.join("\n")}\n\n${truncateBody(withoutSecrets(beginning(input.body, BODY_LIMIT)))}`;
 }
 
 // ---------------------------------------------------------------------------
-// Secrets in the subject and the text: one-time codes, the tokens of reset and sign-in links, and strings that look
-// random. They are removed here, locally and always the same way, so that they never leave this computer; what is left
-// is what tells spam from mail.
+// Secrets in the subject and the text: one-time codes, passwords after their label, the tokens of reset and sign-in
+// links, and strings that look random. They are removed here, locally and always the same way, so that they never leave
+// this computer; what is left is what tells spam from mail.
 
 /** What stands in place of a removed secret, and of a removed number. */
 const REMOVED = "[removed]";
 const NUMBER = "[number]";
-/**
- * How much more of a text than is sent is read for secrets, because removing them makes it shorter or longer. Read up
- * to a white space, so that nothing that is a secret is cut into a shorter part that passes.
- */
-const SOURCE_FACTOR = 4;
 
-/** The first characters of a text, ending before the last white space when it is cut, so that no word is cut in half. */
+/**
+ * The first characters of a text as written. When the limit falls inside a run of characters that a link, a code or a
+ * token can hold (printable ASCII), that run is left out whole, so that no secret is cut into a shorter part that
+ * passes; a word of other letters may be cut. A text that is one such run is cut: what is left is far longer than any
+ * secret the rules look for, and they see it whole.
+ */
 function beginning(text: string, limit: number): string {
   if (text.length <= limit) {
     return text;
   }
   const part = cut(text, limit);
-  const space = part.search(/\s\S*$/u);
-  return space > 0 ? part.slice(0, space) : part;
+  if (!/\S/u.test(text.charAt(part.length))) {
+    return part;
+  }
+  const kept = part.replace(/[\x21-\x7e]+$/u, "");
+  return kept.trim() === "" ? part : kept;
 }
 
-/** A link in the text: http or https, up to white space, angle brackets or quotes. */
-const LINK = /\bhttps?:\/\/[^\s<>"'`\u201c\u201d\u201e\u2018\u2019\u00ab\u00bb]+/giu;
+/**
+ * A link in the text: of any scheme (https, also an app's own such as myapp://), or a host that starts with www.
+ * without one, up to white space, angle brackets or quotes.
+ */
+const LINK = /(?:\b[a-z][a-z0-9+.-]{0,30}:\/\/|(?<![\p{L}\p{N}\p{M}@.\/\\-])www\.)[^\s<>"'`\u201c\u201d\u201e\u2018\u2019\u00ab\u00bb]+/giu;
 /**
  * A link stands in the text as these private characters while the text around it is looked at: HOLD, its number
  * written with the 26 characters after HOLD, and HOLD again. They are neither letters nor digits, so that a held link
@@ -82,16 +90,34 @@ const DIGITS = /(?<![\p{L}\p{N}])\d{4,}(?![\p{L}\p{N}])/gu;
  */
 const CODE_WORD =
   /^(?:\p{L}*code[sn]?|\p{L}*kode[rn]?|pins?|otp|tokens?|passwor[dt]s?|kennwort|verif\p{L}*|kod|kodu|kodem|kody|kodów|kodzie|has[łl]\p{L}*|weryfik\p{L}*|jednorazow\p{L}*|autoryz\p{L}*|uwierzyteln\p{L}*|c[oó]digo|codice|contrase[ñn]a|senha)$/iu;
-/** How many words may stand between a code word and the number of 4 or 5 digits it names. */
+/** How many words may stand between a code word and the code it names. */
 const CODE_WORD_REACH = 4;
+/** "is" and its words in the languages of CODE_WORD, as in "Your password is ..." or "Twoje hasło to ...". */
+const COPULA = "(?:is|jest|ist|to|est|es|é)(?![\\p{L}\\p{N}])";
+const COPULA_WORD = new RegExp(`^${COPULA}$`, "iu");
+const COPULA_NEXT = new RegExp(`^\\s+${COPULA}`, "iu");
+/** A word at the end of a text, and what stands between it and the text that follows. */
+const LABEL_BEFORE = new RegExp(`([\\p{L}\\p{N}]+)(\\s*[:=]\\s*|\\s+(?:${COPULA}\\s+)?)$`, "iu");
+/**
+ * A password after its label: password, Passwort, Kennwort, hasło, contraseña, senha or mot de passe, then ":" or "="
+ * or "is" (or one of its words in those languages), then the next 4 to 64 characters that are no white space.
+ */
+const PASSWORD = new RegExp(
+  `(?<![\\p{L}\\p{N}])((?:passwor[dt]s?|kennw[öo]rt(?:e[rs]?)?|has[łl]\\p{L}*|contrase[ñn]as?|senhas?|mot\\s+de\\s+passe)(?:\\s*[:=]|\\s+${COPULA}(?:\\s*[:=])?)\\s*)([^\\s\\ue000-\\ue01a]{4,64})(?![^\\s\\ue000-\\ue01a])`,
+  "giu",
+);
+/** Words of letters and digits joined by one hyphen or one space, set apart from addresses, hosts, paths and tokens. */
+const PHRASE = /(?<![\p{L}\p{N}\p{M}_@.\/\\+=-])[A-Za-z0-9]+(?:[- ][A-Za-z0-9]+)*(?![\p{L}\p{N}\p{M}_@\/\\+=-]|\.[\p{L}\p{N}])/gu;
 
 /**
  * The subject or the text of a message without what can be a secret. Every link keeps its scheme, host and path; a
  * user name and password before its host, a path segment that looks random and everything from ? or # are removed, and
- * the marker names the host of a link that the removed part leads on to (an open redirect). A run of 6 or more digits,
- * or of 4 or 5 close to a word such as "code" or "kod", becomes [number], unless it is part of a number written with
- * separators (an amount, a date, a phone number in groups). A string of 20 or more letters, digits and -_.=+/ with a
- * letter and a digit becomes [removed]. Deterministic: the same text always gives the same result.
+ * the marker names the host of a link that the removed part leads on to (an open redirect). A password after its label
+ * becomes [removed]. A run of 6 or more digits, or of 4 or 5 close to a word such as "code" or "kod", becomes
+ * [number], unless it is part of a number written with separators (an amount, a date, a phone number in groups); close
+ * to such a word, so do digits in groups and single digits set apart, and a code of letters and digits becomes
+ * [removed] (see codesIn). A string of 20 or more letters, digits and -_.=+/ with a letter and a digit becomes
+ * [removed]. Deterministic: the same text always gives the same result.
  */
 export function withoutSecrets(text: string): string {
   const links: string[] = [];
@@ -102,11 +128,161 @@ export function withoutSecrets(text: string): string {
       links.push(linkWithoutSecrets(link));
       return `${String.fromCharCode(HOLD)}${heldNumber(links.length - 1)}${String.fromCharCode(HOLD)}${after}`;
     });
-  const tokensOut = held.replace(TOKEN_RUN, (run) => (/[A-Za-z]/u.test(run) && /\d/u.test(run) ? REMOVED : run));
-  const numbersOut = tokensOut.replace(DIGITS, (digits, offset: number, whole: string) =>
+  // After ":" or "=" whatever follows goes; after "is" and the like an ordinary word in small letters stays, as in
+  // "Your password is about to expire".
+  const passwordsOut = held.replace(PASSWORD, (match, label: string, token: string) =>
+    !/[:=]/u.test(label) && /^\p{Ll}+[.,;:!?]*$/u.test(token) ? match : `${label}${REMOVED}`,
+  );
+  const tokensOut = passwordsOut.replace(TOKEN_RUN, (run) => (/[A-Za-z]/u.test(run) && /\d/u.test(run) ? REMOVED : run));
+  const codesOut = tokensOut.replace(PHRASE, (phrase, offset: number, whole: string) => codesIn(phrase, offset, whole));
+  const numbersOut = codesOut.replace(DIGITS, (digits, offset: number, whole: string) =>
     inGroupedNumber(whole, offset, digits.length) || (digits.length < 6 && !nearCodeWord(whole, offset, digits.length)) ? digits : NUMBER,
   );
   return numbersOut.replace(HELD, (_match, index: string) => links[[...index].reduce((total, char) => total * 26 + char.charCodeAt(0) - HOLD - 1, 0)] ?? "");
+}
+
+interface Atom {
+  text: string;
+  /** Where it starts in the whole text. */
+  start: number;
+}
+
+/** True for a part of a phrase that can be part of a code: digits, letters with a digit, or two or more capitals. */
+function codeLike(atom: string): boolean {
+  if (/^\d+$/u.test(atom)) {
+    return true;
+  }
+  if (CODE_WORD.test(atom) || COPULA_WORD.test(atom)) {
+    return false;
+  }
+  return /\d/u.test(atom) || (atom.length >= 2 && !/[a-z]/u.test(atom));
+}
+
+/**
+ * The codes in a phrase (see PHRASE) that stand close to a code word. Parts that can be part of a code form one code
+ * when a hyphen joins them, or a space joins two parts of at most 6 characters of which one holds a digit (QXZ-4ML,
+ * QXZ 4ML, 483 920, 4 8 3 9 2 0). Digits in groups (6 or more in all) and 4 or more single digits set apart become
+ * [number]; 4 to 12 letters and digits with a digit become [removed], and so do 4 to 12 capitals right next to their
+ * label (see labelled). A part alone that is only digits is left to DIGITS.
+ */
+function codesIn(phrase: string, offset: number, whole: string): string {
+  let result = "";
+  let done = offset;
+  let run: Atom[] = [];
+  const flush = (): void => {
+    const first = run[0];
+    const last = run.at(-1);
+    if (first !== undefined && last !== undefined) {
+      const end = last.start + last.text.length;
+      const replaced = codeOf(run, whole);
+      if (replaced !== null) {
+        result += whole.slice(done, first.start) + replaced;
+        done = end;
+      }
+    }
+    run = [];
+  };
+  for (const match of phrase.matchAll(/[A-Za-z0-9]+/gu)) {
+    const atom = { text: match[0], start: offset + match.index };
+    const previous = run.at(-1);
+    if (!codeLike(atom.text)) {
+      flush();
+      continue;
+    }
+    if (previous !== undefined) {
+      const between = whole.slice(previous.start + previous.text.length, atom.start);
+      const joined = between === "-" || (previous.text.length <= 6 && atom.text.length <= 6 && /\d/u.test(previous.text + atom.text));
+      if (!joined) {
+        flush();
+      }
+    }
+    run.push(atom);
+  }
+  flush();
+  return result + whole.slice(done, offset + phrase.length);
+}
+
+/** What a run of parts of a code becomes (see codesIn), or null when it stays. */
+function codeOf(run: readonly Atom[], whole: string): string | null {
+  const first = run[0];
+  const last = run.at(-1);
+  if (first === undefined || last === undefined) {
+    return null;
+  }
+  const start = first.start;
+  const length = last.start + last.text.length - start;
+  const characters = run.reduce((total, atom) => total + atom.text.length, 0);
+  if (run.every((atom) => /^\d+$/u.test(atom.text))) {
+    if (run.length === 1) {
+      return null;
+    }
+    const enough = run.every((atom) => atom.text.length === 1) ? run.length >= 4 : characters >= 6;
+    return enough && !inGroupedNumber(whole, start, length) && nearCodeWord(whole, start, length) ? NUMBER : null;
+  }
+  if (characters > 12) {
+    // Too long for one code: each part is looked at alone.
+    if (run.length === 1) {
+      return null;
+    }
+    let text = "";
+    let at = start;
+    for (const atom of run) {
+      text += whole.slice(at, atom.start) + (codeOf([atom], whole) ?? atom.text);
+      at = atom.start + atom.text.length;
+    }
+    return text;
+  }
+  if (characters < 4) {
+    return null;
+  }
+  if (run.some((atom) => /\d/u.test(atom.text))) {
+    return nearCodeWord(whole, start, length) ? REMOVED : null;
+  }
+  return labelled(whole, start, length) ? REMOVED : null;
+}
+
+/** The words of a text: runs of letters and digits. */
+function words(part: string): string[] {
+  return part.split(/[^\p{L}\p{N}]+/u).filter((word) => word !== "");
+}
+
+/**
+ * A text in sentences: a sentence ends with ".", "!" or "?" before a white space or the end, so also a line that ends
+ * with one of them. A line break alone ends none, so that a label line ("Your PIN:", a heading) reaches the next line.
+ */
+function sentences(part: string): string[] {
+  return part.split(/[.!?](?:\s|$)/u);
+}
+
+/** The words of the sentence before `offset` (up to 120 characters) and of the sentence after the `length` characters there. */
+function around(text: string, offset: number, length: number): { before: string; after: string } {
+  return {
+    before: sentences(text.slice(Math.max(0, offset - 120), offset)).at(-1) ?? "",
+    after: sentences(text.slice(offset + length, offset + length + 120))[0] ?? "",
+  };
+}
+
+/**
+ * True for capitals that stand right next to their label: right after a code word with ":" or "=" between them
+ * ("code: QXZML"); right after it with only white space or "is" (or one of its words) between them, at the end of a
+ * sentence or a line ("Your code is QXZML."); or before "is" and a code word ("QXZML is your code"). The last two only
+ * in a text not written in capitals, so that a word in capitals near a code word ("VERIFY YOUR ACCOUNT") stays.
+ */
+function labelled(text: string, offset: number, length: number): boolean {
+  const before = text.slice(Math.max(0, offset - 120), offset);
+  const after = text.slice(offset + length, offset + length + 120);
+  const label = LABEL_BEFORE.exec(before);
+  if (label !== null && CODE_WORD.test(label[1] ?? "") && /[:=]/u.test(label[2] ?? "")) {
+    return true;
+  }
+  const sentence = around(text, offset, length);
+  if (!/\p{Ll}/u.test(sentence.before + sentence.after)) {
+    return false;
+  }
+  if (label !== null && CODE_WORD.test(label[1] ?? "") && /^(?:[ \t]*(?:[\r\n]|$)|[.,;!?)\]])/u.test(after)) {
+    return true;
+  }
+  return COPULA_NEXT.test(after) && words(sentence.after).slice(0, CODE_WORD_REACH + 1).some((word) => CODE_WORD.test(word));
 }
 
 /**
@@ -148,7 +324,7 @@ function heldNumber(index: number): string {
 
 /** See withoutSecrets: scheme, host and path stay, with a random-looking segment removed. */
 function linkWithoutSecrets(link: string): string {
-  const scheme = /^https?:\/\//iu.exec(link)?.[0] ?? "";
+  const scheme = /^[a-z][a-z0-9+.-]*:\/\//iu.exec(link)?.[0] ?? "";
   const rest = link.slice(scheme.length);
   const end = rest.search(/[?#]/u);
   const before = end === -1 ? rest : rest.slice(0, end);
@@ -221,14 +397,15 @@ function inGroupedNumber(text: string, offset: number, length: number): boolean 
   return /\d[.,]$/u.test(before) || /^[.,]\d/u.test(after);
 }
 
-/** True when a code word stands at most a few words before the digits at `offset`, or right after them, in the same sentence. */
+/**
+ * True when a code word stands at most a few words before the characters at `offset`, or right after them, in the same
+ * sentence (see sentences): a year in the next sentence is not taken for the code of the one before, while a code on the
+ * line under its label is.
+ */
 function nearCodeWord(text: string, offset: number, length: number): boolean {
-  const words = (part: string): string[] => part.split(/[^\p{L}\p{N}]+/u).filter((word) => word !== "");
-  // A sentence end (".", "!" or "?" before a space or a line end, or a new line) closes the reach, so that a year in the
-  // next sentence is not taken for the code of the one before.
-  const sentences = (part: string): string[] => part.split(/[.!?](?:\s|$)|\n/u);
-  const before = words(sentences(text.slice(Math.max(0, offset - 120), offset)).at(-1) ?? "").slice(-(CODE_WORD_REACH + 1));
-  const after = words(sentences(text.slice(offset + length, offset + length + 120))[0] ?? "").slice(0, CODE_WORD_REACH);
+  const sentence = around(text, offset, length);
+  const before = words(sentence.before).slice(-(CODE_WORD_REACH + 1));
+  const after = words(sentence.after).slice(0, CODE_WORD_REACH);
   return [...before, ...after].some((word) => CODE_WORD.test(word));
 }
 

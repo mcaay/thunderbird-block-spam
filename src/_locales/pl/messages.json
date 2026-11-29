@@ -2421,7 +2421,7 @@
     "message": "Twoje logowanie na stronie OpenAI zostaje w Thunderbirdzie. Aby je zakończyć, usuń ciasteczka openai.com i chatgpt.com w Thunderbirdzie (Ustawienia, Prywatność i bezpieczeństwo, Treści z sieci)."
   },
   "consentRedacted": {
-    "message": "Linki są wysyłane bez tego, co następuje po ? lub #, a kody, długie numery i ciągi podobne do tokenów są zastępowane, aby jednorazowe kody i linki do resetowania haseł zostawały na tym komputerze."
+    "message": "Linki są wysyłane bez tego, co następuje po ? lub #, a kody, hasła, długie numery i ciągi podobne do tokenów są zastępowane, aby jednorazowe kody, hasła tymczasowe i linki do resetowania haseł zostawały na tym komputerze."
   },
   "chatgptNumberedName": {
     "message": "Plan ChatGPT $1"

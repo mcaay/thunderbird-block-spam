@@ -2421,7 +2421,7 @@
     "message": "Your login on OpenAI’s own page stays in Thunderbird. To end it, remove the cookies of openai.com and chatgpt.com under Thunderbird Settings, Privacy & Security, Web Content."
   },
   "consentRedacted": {
-    "message": "Links are sent without what follows ? or #, and codes, long numbers and token-like strings are replaced, so that one-time codes and reset links stay on this computer."
+    "message": "Links are sent without what follows ? or #, and codes, passwords, long numbers and token-like strings are replaced, so that one-time codes, temporary passwords and reset links stay on this computer."
   },
   "chatgptNumberedName": {
     "message": "ChatGPT plan $1"

@@ -191,6 +191,13 @@ describe("secrets in the subject and the text", () => {
     // A user name and a password go too; the punctuation after a link stays.
     expect(withoutSecrets("(see https://user:secret@example.com/a?b=c)")).toBe("(see https://[removed]@example.com/a?[removed])");
     expect(withoutSecrets("„https://x.example/reset?token=abc123”")).toBe("„https://x.example/reset?[removed]”");
+    // A link of any scheme, also an app's own, and a host that starts with www. without one.
+    expect(withoutSecrets("Open myapp://login?token=AbC123xyz now")).toBe("Open myapp://login?[removed] now");
+    expect(withoutSecrets("otpauth://totp/Example?secret=JBSWY3DPEHPK3PXP&issuer=Example")).toBe("otpauth://totp/Example?[removed]");
+    expect(withoutSecrets("Go to www.shop.example/reset?token=Ab3dE9x.")).toBe("Go to www.shop.example/reset?[removed].");
+    expect(withoutSecrets("www.shop.example/r?t=Ab3x9Kq and www.shop.example/about")).toBe("www.shop.example/r?[removed] and www.shop.example/about");
+    // A mail address at a www host is no link.
+    expect(withoutSecrets("Write to info@www.shop.example")).toBe("Write to info@www.shop.example");
   });
 
   it("removes a path segment that looks random, and keeps the words of an address", () => {
@@ -212,8 +219,53 @@ describe("secrets in the subject and the text", () => {
     expect(withoutSecrets("Ticket #123456, phone +48600123456")).toBe("Ticket #[number], phone +[number]");
     // A code word reaches only within its sentence: the year of the next one stays.
     expect(withoutSecrets("Your kod: 4821. Order of 2026, total 1 250,00 PLN.")).toBe("Your kod: [number]. Order of 2026, total 1 250,00 PLN.");
+    // A line break alone ends no sentence: a label line reaches the code under it.
+    expect(withoutSecrets("Your PIN:\n\n4821\n\nIt expires in 10 minutes.")).toBe("Your PIN:\n\n[number]\n\nIt expires in 10 minutes.");
+    expect(withoutSecrets("Twój kod weryfikacyjny\n48213")).toBe("Twój kod weryfikacyjny\n[number]");
+    expect(withoutSecrets("Your code is 4821.\n2026 was a good year.")).toBe("Your code is [number].\n2026 was a good year.");
     const untouched = "In 2026 we paid 1 250,00 zł for order 12345 on 29.11.2026, 1250000,00 PLN in all. Call +48 600 123 456. Konstantynopolitańczykowianeczka, internationalization.";
     expect(withoutSecrets(untouched)).toBe(untouched);
+  });
+
+  it("replaces codes with letters, in groups and in single digits close to a code word, and keeps them elsewhere", () => {
+    expect(withoutSecrets("Your confirmation code: QXZ-4ML")).toBe("Your confirmation code: [removed]");
+    expect(withoutSecrets("code: F7K2Q")).toBe("code: [removed]");
+    expect(withoutSecrets("F7K2Q is your code")).toBe("[removed] is your code");
+    expect(withoutSecrets("Your code is QXZ 4ML now")).toBe("Your code is [removed] now");
+    expect(withoutSecrets("Kod weryfikacyjny: 483 920")).toBe("Kod weryfikacyjny: [number]");
+    expect(withoutSecrets("kod: 482-913")).toBe("kod: [number]");
+    expect(withoutSecrets("123-456 is your code")).toBe("[number] is your code");
+    expect(withoutSecrets("Your code: 123 456")).toBe("Your code: [number]");
+    expect(withoutSecrets("Your code: 4 8 3 9 2 0")).toBe("Your code: [number]");
+    // Capitals alone are a code right next to their label, not a word in capitals elsewhere near a code word.
+    expect(withoutSecrets("Your Steam Guard code: QXKRT")).toBe("Your Steam Guard code: [removed]");
+    expect(withoutSecrets("Login Code\nQXKRT\nThanks")).toBe("Login Code\n[removed]\nThanks");
+    expect(withoutSecrets("Your code is QXKRT.")).toBe("Your code is [removed].");
+    expect(withoutSecrets("QXKRT is your code")).toBe("[removed] is your code");
+    for (const kept of ["VERIFY YOUR PAYPAL ACCOUNT NOW", "ACCOUNT VERIFICATION REQUIRED: CLICK HERE", "Please verify your PAYPAL account", "Your PAYPAL verification code arrived"]) {
+      expect(withoutSecrets(kept), kept).toBe(kept);
+    }
+    // Without a code word in the sentence, phone numbers, amounts and order numbers stay, also in groups.
+    for (const kept of ["Call 600 123 456 or +48 600-123-456.", "Total 125 000 PLN, order A12345, model QXZ-4ML."]) {
+      expect(withoutSecrets(kept), kept).toBe(kept);
+    }
+    expect(withoutSecrets("Your code is 4821. Call 600 123 456 for help.")).toBe("Your code is [number]. Call 600 123 456 for help.");
+    // A part of an address, a host or a file name is no code.
+    expect(withoutSecrets("Your code went to support2026@example.com, see report2026.pdf")).toBe("Your code went to support2026@example.com, see report2026.pdf");
+  });
+
+  it("replaces a password after its label, whatever it holds", () => {
+    expect(withoutSecrets("Password: Summer2026!")).toBe("Password: [removed]");
+    expect(withoutSecrets("Your temporary password is Tr7kQ2mX")).toBe("Your temporary password is [removed]");
+    expect(withoutSecrets("Temporary password: Kx7!pQ2m, change it.")).toBe("Temporary password: [removed] change it.");
+    expect(withoutSecrets("Twoje hasło to Kot2026! Zmień je.")).toBe("Twoje hasło to [removed] Zmień je.");
+    expect(withoutSecrets("Ihr Kennwort ist Geheim123, Passwort=abcd")).toBe("Ihr Kennwort ist [removed] Passwort=[removed]");
+    expect(withoutSecrets("Votre mot de passe : Abc12345")).toBe("Votre mot de passe : [removed]");
+    expect(withoutSecrets("contraseña: hola1234 senha: tchau")).toBe("contraseña: [removed] senha: [removed]");
+    // After "is" and the like, an ordinary word in small letters stays: it tells what the mail is about.
+    for (const kept of ["Your password is about to expire", "Your password is expired.", "Twoje hasło jest nieprawidłowe", "Password reset requested", "password island"]) {
+      expect(withoutSecrets(kept), kept).toBe(kept);
+    }
   });
 
   it("replaces long strings that look like tokens, also a JWT", () => {
@@ -242,17 +294,23 @@ describe("secrets in the subject and the text", () => {
       "",
       "Use code [number] or https://accounts.example/verify?[removed]",
     ]);
-    // A token on the cut is removed whole, never sent as a shorter part of it.
-    const body = `${"a ".repeat(BODY_LIMIT / 2 - 5)}${"a1".repeat(30)} end`;
-    const text = buildPayload({ from: "a@b.example", replyTo: null, to: [], subject: "S", date: 0, body }).split("\n\n")[1] ?? "";
-    expect(text).not.toMatch(/a1a1/);
-    // A text that gets much shorter is read further, up to a white space: a token there is not cut into a short part.
+    const textOf = (body: string, subject = "S"): string => buildPayload({ from: "a@b.example", replyTo: null, to: [], subject, date: 0, body }).split("\n\n")[1] ?? "";
+    // A token on the limit is left out whole, never sent as a shorter part of it.
+    expect(textOf(`${"a ".repeat(BODY_LIMIT / 2 - 5)}${"a1".repeat(30)} end`)).not.toMatch(/a1a1/);
+    expect(textOf(`${"a ".repeat(BODY_LIMIT / 2 - 5)}code ${"4".repeat(30)} end`).endsWith("code ")).toBe(true);
+    // The limit is set on the text as written: what removing a secret frees is never filled with later text.
     const links = `https://x.example/?q=${"a".repeat(2000)} `.repeat(39);
-    const long = `${links}${"b ".repeat((BODY_LIMIT * 4 - 6 - links.length) / 2)}Zq7Wx2${"Lp9".repeat(30)} end`;
-    const read = buildPayload({ from: "a@b.example", replyTo: null, to: [], subject: "S", date: 0, body: long }).split("\n\n")[1] ?? "";
-    expect(read.length).toBeLessThan(BODY_LIMIT);
-    expect(read).not.toContain("Zq7Wx2");
-    expect(read.endsWith("b b")).toBe(true);
+    const shrunk = textOf(`${links}${"b ".repeat(BODY_LIMIT)}later text`);
+    expect(shrunk).toBe("https://x.example/?[removed] ".repeat(9));
+    expect(shrunk).not.toContain("b b");
+    // A marker longer than what it replaces never makes it longer than the limit.
+    const grown = textOf(`${"123456 ".repeat(BODY_LIMIT / 7)}later`);
+    expect(grown.length).toBe(BODY_LIMIT);
+    expect(grown).not.toMatch(/\d|later/);
+    // The subject in the same way: the limit of 998 characters is set on the subject as written.
+    const subject = buildPayload({ from: "a@b.example", replyTo: null, to: [], subject: `${"https://x.example/?q=abc ".repeat(40)}later`, date: 0, body: "" }).split("\n")[2] ?? "";
+    expect(subject).toBe(`Subject: ${"https://x.example/?[removed] ".repeat(39).slice(0, 998)}`);
+    expect(subject).not.toContain("later");
     // A hostile text costs no more than reading it: long runs of brackets, digits and links.
     const started = Date.now();
     withoutSecrets(`https://x.example/a${")".repeat(BODY_LIMIT * 4)}`);
