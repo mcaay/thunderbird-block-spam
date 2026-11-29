@@ -12,7 +12,7 @@ import type { AccessPoint, LogEntry } from "../src/core/types";
 import { FakeBrowser, FakeEvent, loadBackground } from "./helpers/browser";
 import type { Background } from "./helpers/browser";
 import { accessPoint } from "./helpers/harness";
-import { fakeFetch, jsonResponse, tokenFactory } from "./helpers/http";
+import { carriesNotSpamSample, fakeFetch, jsonResponse, tokenFactory, workingModel } from "./helpers/http";
 import type { Handler, RecordedRequest } from "./helpers/http";
 
 const COLLECTOR = "https://collector.example/v1";
@@ -123,7 +123,7 @@ describe("host permissions", () => {
     // An access point as a Replace import leaves it: enabled, needing attention, no host permission.
     const imported = accessPoint({ id: "imported", type: "openai-chat", endpoint: COLLECTOR, apiKey: "", needsAttention: true });
     const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [imported] });
-    const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.97" } }] }));
+    const http = fakeFetch(workingModel(() => jsonResponse({ choices: [{ message: { content: "0.97" } }] })));
     const background = await loadBackground(fake, http.fetch);
 
     const test = await background.send("testAccessPoint", { id: "imported" });
@@ -138,8 +138,9 @@ describe("host permissions", () => {
 
     // Saving in the editor after the consent dialog grants the host.
     fake.granted.add("https://collector.example/*");
-    expect(await background.send("testAccessPoint", { id: "imported" })).toEqual({ ok: true, result: { ok: true, score: 0.97 } });
-    expect(http.requests.map((request) => request.url)).toEqual([`${COLLECTOR}/chat/completions`]);
+    expect(await background.send("testAccessPoint", { id: "imported" })).toEqual({ ok: true, result: { ok: true, score: 0.97, notSpam: 0.05 } });
+    // The sample spam email, then the sample that is not spam.
+    expect(http.requests.map((request) => request.url)).toEqual([`${COLLECTOR}/chat/completions`, `${COLLECTOR}/chat/completions`]);
   });
 });
 
@@ -1002,6 +1003,13 @@ describe("problems on the toolbar button", () => {
     expect(fake.notifications).toEqual(["warnNeedsAttentionMany(OpenAI, Gemini) remedyMany_key_rejected", "warnNeedsAttention(Local) remedy_key_missing"]);
     expect(fake.notificationIds).toEqual(["attention:openai,gemini", "attention:local"]);
     expect(fake.storage[KEY_ATTENTION_NOTIFIED]).toEqual(["openai", "gemini", "local"]);
+  });
+
+  it("announces a service that scored a normal customer email as spam, with what to check", async () => {
+    const { fake, background } = await setup({ protection: true, protectionOnAt: 1 }, [rejected({ hold: "sample", lastError: "a normal customer email scored above the cutoff" })]);
+    background.fire(fake.api.alarms.onAlarm as unknown as FakeEvent, { name: "tick" });
+    await settle();
+    expect(fake.notifications).toEqual(["warnNeedsAttention(OpenAI) remedy_all_spam"]);
   });
 
   it("announces a service once when it first needs attention, and again only after it has worked", async () => {
@@ -3207,7 +3215,7 @@ describe("the permission to send mail, withdrawn in Thunderbird", () => {
     const fake = new FakeBrowser({ [KEY_SETTINGS]: { ...defaultSettings(Date.now()), protection: true, protectionOnAt: 1 }, [KEY_ACCESS_POINTS]: [collector], ...extra });
     fake.granted.add("https://collector.example/*");
     fake.dataCollection = dataCollection;
-    const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.97" } }] }));
+    const http = fakeFetch(workingModel(() => jsonResponse({ choices: [{ message: { content: "0.97" } }] })));
     const background = await loadBackground(fake, http.fetch);
     await settle();
     return { fake, background, http };
@@ -3216,12 +3224,12 @@ describe("the permission to send mail, withdrawn in Thunderbird", () => {
     for (const withdrawn of ["personalCommunications", "personallyIdentifyingInfo"]) {
       const { fake, background, http } = await setup(new Set(["personalCommunications", "personallyIdentifyingInfo"]));
       expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: true } });
-      expect(http.requests).toHaveLength(1);
+      expect(http.requests).toHaveLength(2);
       // Withdrawn in the Add-ons Manager.
       fake.dataCollection?.delete(withdrawn);
       const reply = await background.send("testAccessPoint", { id: "collector" });
       expect(reply, withdrawn).toMatchObject({ ok: true, result: { ok: false, error: "the permission to send mail to AI services was withdrawn in Thunderbird" } });
-      expect(http.requests).toHaveLength(1);
+      expect(http.requests).toHaveLength(2);
     }
   });
 
@@ -3243,7 +3251,7 @@ describe("the permission to send mail, withdrawn in Thunderbird", () => {
       const { fake, background, http } = await setup(dataCollection);
       expect(fake.storage.consentBeforePrompt).toBe(true);
       expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: true } });
-      expect(http.requests).toHaveLength(1);
+      expect(http.requests).toHaveLength(2);
     }
   });
 
@@ -3275,7 +3283,7 @@ describe("the permission to send mail, withdrawn in Thunderbird", () => {
     expect(fake.storage.consentBeforePrompt).toBe(true);
     fake.dataCollection = new Set();
     expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: true } });
-    expect(http.requests).toHaveLength(2);
+    expect(http.requests).toHaveLength(4);
   });
 
   it("warns about consent given before Thunderbird asked until Thunderbird records it, and sends meanwhile", async () => {
@@ -3285,7 +3293,7 @@ describe("the permission to send mail, withdrawn in Thunderbird", () => {
     // One problem like the others: the toolbar button counts it.
     expect(fake.badge.title).toContain("cause_consent_carried");
     expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: true } });
-    expect(http.requests).toHaveLength(1);
+    expect(http.requests).toHaveLength(2);
     // The button of the warning asks Thunderbird for both permissions; once they are granted, both are needed.
     fake.dataCollection?.add("personalCommunications");
     fake.dataCollection?.add("personallyIdentifyingInfo");
@@ -3294,7 +3302,7 @@ describe("the permission to send mail, withdrawn in Thunderbird", () => {
     expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { consentCarried: false } });
     fake.dataCollection?.delete("personallyIdentifyingInfo");
     expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: false } });
-    expect(http.requests).toHaveLength(1);
+    expect(http.requests).toHaveLength(2);
     // Where Thunderbird has no data collection permissions, or on a new installation, there is nothing to record.
     for (const [dataCollection, extra] of [
       [null, {}],
@@ -3387,7 +3395,7 @@ describe("a service whose requests fail whatever they carry, the built-in sample
     const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [collector] });
     fake.granted.add("https://collector.example/*");
     let works = false;
-    const http = fakeFetch(() => (works ? jsonResponse({ choices: [{ message: { content: "0.97" }, finish_reason: "stop" }] }) : jsonResponse({ error: { message: "no such model" } }, 404)));
+    const http = fakeFetch(workingModel(() => (works ? jsonResponse({ choices: [{ message: { content: "0.97" }, finish_reason: "stop" }] }) : jsonResponse({ error: { message: "no such model" } }, 404))));
     const background = await loadBackground(fake, http.fetch);
     await settle();
     const held = { needsAttention: true, hold: "sample", lastError: "HTTP 404" };
@@ -3438,16 +3446,19 @@ describe("the output cap of an OpenAI-compatible chat service", () => {
       const body = request.json as Record<string, unknown>;
       return "max_completion_tokens" in body || (typeof body.max_tokens === "number" && body.max_tokens > 8192)
         ? jsonResponse({ error: { message: "max_tokens is too large" } }, 400)
-        : jsonResponse({ choices: [{ message: { content: "0.97" }, finish_reason: "stop" }] });
+        : jsonResponse({ choices: [{ message: { content: carriesNotSpamSample(request) ? "0.05" : "0.97" }, finish_reason: "stop" }] });
     });
     const background = await loadBackground(fake, http.fetch);
     await settle();
-    expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: true, score: 0.97 } });
+    expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: true, score: 0.97, notSpam: 0.05 } });
+    // The ladder of the sample spam email, then the sample that is not spam with the form the service accepted.
     expect(http.requests.map((request) => [(request.json as Record<string, unknown>).max_completion_tokens, (request.json as Record<string, unknown>).max_tokens])).toEqual([
       [16000, undefined],
       [undefined, 16000],
       [undefined, 8192],
+      [undefined, 8192],
     ]);
+    expect(http.requests.map(carriesNotSpamSample)).toEqual([false, false, false, true]);
     expect(stored(fake)[0]).toMatchObject({ outputCap: "tokens-8192", needsAttention: false });
     const exported = await background.send("exportData", {});
     if (!exported.ok) {
@@ -3549,7 +3560,7 @@ describe("a stored key and the host it was entered for", () => {
 
 describe("the destinations agreed to", () => {
   const ollama = accessPoint({ id: "ollama", name: "Ollama", type: "openai-chat", endpoint: "http://localhost:11434/v1", model: "qwen3:8b", apiKey: "" });
-  const answer = (): Response => jsonResponse({ choices: [{ message: { content: "0.97" } }] });
+  const answer = workingModel(() => jsonResponse({ choices: [{ message: { content: "0.97" } }] }));
 
   it("count for the services there are when the add-on is updated", async () => {
     const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [ollama] });
@@ -3559,8 +3570,9 @@ describe("the destinations agreed to", () => {
     await settle();
     expect(fake.storage.approvedDestinations).toEqual(["openai-chat http://localhost:11434/v1/chat/completions"]);
     expect(await background.send("testAccessPoint", { id: "ollama" })).toMatchObject({ ok: true, result: { ok: true } });
-    // Without cookies, the list of languages or the operating system of this computer.
+    // Both samples of the Test, each without cookies, the list of languages or the operating system of this computer.
     expect(http.requests.map((request) => [request.credentials, request.headers["accept-language"], request.headers["user-agent"]])).toEqual([
+      ["omit", "en", expect.stringMatching(/^Mozilla\/5\.0 Thunderbird(\/\d+)?$/)],
       ["omit", "en", expect.stringMatching(/^Mozilla\/5\.0 Thunderbird(\/\d+)?$/)],
     ]);
     // Done once, in one write with its marker: a record that goes missing since approves nothing.
@@ -3571,7 +3583,8 @@ describe("the destinations agreed to", () => {
     const again = await loadBackground(restored, http.fetch);
     await settle();
     expect(await again.send("testAccessPoint", { id: "ollama" })).toMatchObject({ ok: true, result: { ok: false } });
-    expect(http.requests).toHaveLength(1);
+    // Only the two samples of the first Test went out.
+    expect(http.requests).toHaveLength(2);
     expect(restored.storage.approvedDestinations).toBeUndefined();
   });
 
@@ -3591,7 +3604,7 @@ describe("the destinations agreed to", () => {
       const definition = { type: "openai-chat", name: "Ollama", enabled: true, endpoint: ollama.endpoint, model: ollama.model } as const;
       expect(await background.send("saveAccessPoint", { id: "ollama", definition, apiKey: null, base: baseOf(fake, "ollama"), approved: destinationOf(ollama) }), name).toMatchObject({ ok: true });
       expect(await background.send("testAccessPoint", { id: "ollama" }), name).toMatchObject({ ok: true, result: { ok: true } });
-      expect(http.requests, name).toHaveLength(1);
+      expect(http.requests, name).toHaveLength(2);
     }
     // Consent given before Thunderbird asked is not carried over either: where Thunderbird asks, both permissions are needed.
     const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [ollama], approvedDestinations: [destinationOf(ollama)] });
@@ -3625,7 +3638,7 @@ describe("the destinations agreed to", () => {
     const edited = { type: "openai-chat", name: "Ollama", enabled: true, endpoint: imported.endpoint, model: "qwen3:8b" } as const;
     await background.send("saveAccessPoint", { id: "imported", definition: edited, apiKey: null, approved: destinationOf(edited), base: baseOf(fake, "imported") });
     expect(await background.send("testAccessPoint", { id: "imported" })).toMatchObject({ ok: true, result: { ok: true } });
-    expect(http.requests.map((request) => request.url)).toEqual(["http://localhost:9999/v1/chat/completions"]);
+    expect(http.requests.map((request) => request.url)).toEqual(["http://localhost:9999/v1/chat/completions", "http://localhost:9999/v1/chat/completions"]);
     // A destination no service has any more is forgotten.
     await background.send("removeAccessPoint", { id: "imported" });
     expect(fake.storage.approvedDestinations).toEqual(["openai-chat http://localhost:11434/v1/chat/completions"]);
@@ -3796,7 +3809,7 @@ describe("the destinations agreed to", () => {
     ] as const) {
       const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [...points] });
       fake.granted.add("http://localhost/*");
-      const http = fakeFetch((request) => (request.url.endsWith("/chat/completions") && imported.type === "openai-chat" ? answer() : jsonResponse({ answers: { spam: { type: "noul", noul: 0.9 } } })));
+      const http = fakeFetch((request) => (request.url.endsWith("/chat/completions") && imported.type === "openai-chat" ? answer(request) : jsonResponse({ answers: { spam: { type: "noul", noul: 0.9 } } })));
       const background = await loadBackground(fake, http.fetch);
       await settle();
       expect(fake.storage.approvedDestinations).toHaveLength(1);

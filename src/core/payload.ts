@@ -258,7 +258,7 @@ function oneLine(text: string): string {
   return text.replace(/[\r\n]+/g, " ").trim();
 }
 
-/** Built-in sample email scored by the Test button of an access point. */
+/** Built-in sample spam email scored by the Test button of an access point, and after a failure of a message. */
 export const SAMPLE_PAYLOAD = buildPayload({
   from: "growth@rankboost-agency.example",
   replyTo: null,
@@ -278,5 +278,30 @@ export const SAMPLE_PAYLOAD = buildPayload({
     "Best regards,",
     "Mike",
     "Senior Growth Consultant",
+  ].join("\n"),
+});
+
+/**
+ * Built-in sample email that is not spam under the default prompt: a customer asks about an order and its invoice.
+ * The Test button scores it after the sample spam email, and so does the check of a service whose answers were all
+ * above the cutoff for a while: a service that scores it above the cutoff too would send real mail to Spam.
+ */
+export const NOT_SPAM_SAMPLE_PAYLOAD = buildPayload({
+  from: "anna.nowak@example.net",
+  replyTo: null,
+  to: ["office@example.org"],
+  subject: "Invoice for my order from last week",
+  date: Date.UTC(2026, 0, 15, 10, 5),
+  body: [
+    "Hello,",
+    "",
+    "last week I ordered two office chairs in your online shop and they arrived yesterday, thank you.",
+    "Could you send me the invoice for this order, made out to my company? The company details are",
+    "the same as on the order.",
+    "",
+    "Also, could you tell me whether the chairs come with a warranty, and for how long?",
+    "",
+    "Kind regards,",
+    "Anna Nowak",
   ].join("\n"),
 });

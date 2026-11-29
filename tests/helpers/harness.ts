@@ -3,6 +3,7 @@
 import { AccessPointError } from "../../src/core/chain";
 import { Engine } from "../../src/core/engine";
 import { logChunkKey } from "../../src/core/keys";
+import { NOT_SPAM_SAMPLE_PAYLOAD } from "../../src/core/payload";
 import { SendCancelled } from "../../src/core/ports";
 import type { AiPort, SendGuard } from "../../src/core/ports";
 import type { AppState } from "../../src/core/state";
@@ -27,10 +28,15 @@ export class FakeAi implements AiPort {
   calls: { point: string; prompt: string; payload: string; cap?: OutputCap }[] = [];
   /** Reply per access point id. "*" is the default. */
   replies: Record<string, Reply> = { "*": 0.5 };
+  /**
+   * Reply to the built-in sample that is not spam, which a service that works scores low; null answers it with
+   * `replies`, as any other payload.
+   */
+  notSpam: Reply | null = 0.05;
 
   async score(point: AccessPoint, prompt: string, payload: string, _guard?: SendGuard, cap?: OutputCap): Promise<number> {
     this.calls.push({ point: point.id, prompt, payload, ...(cap === undefined ? {} : { cap }) });
-    const reply = this.replies[point.id] ?? this.replies["*"] ?? 0.5;
+    const reply = (payload === NOT_SPAM_SAMPLE_PAYLOAD ? this.notSpam : null) ?? this.replies[point.id] ?? this.replies["*"] ?? 0.5;
     if (reply instanceof Error) {
       throw reply;
     }

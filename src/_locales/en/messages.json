@@ -2411,6 +2411,18 @@
   "diag_answer_error": {
     "message": "The service ended its answer with an error."
   },
+  "apTestNotSpamHigh": {
+    "message": "The service answers, but a normal customer email scored $1, above the cutoff of $2: real mail would go to Spam. Check the model or the prompt."
+  },
+  "diag_all_spam": {
+    "message": "A normal customer email scored above the cutoff, so real mail would go to Spam."
+  },
+  "remedy_all_spam": {
+    "message": "It scored a normal customer email above the cutoff, so real mail would go to Spam. Check its model and the prompt, then edit it and press “Save”."
+  },
+  "remedyMany_all_spam": {
+    "message": "They scored a normal customer email above the cutoff, so real mail would go to Spam. Check their models and the prompt, then edit each of them and press “Save”."
+  },
   "reason_ai_cut_off": {
     "message": "An AI service’s answer was cut off or far too long, so the message was sent to no other service"
   },

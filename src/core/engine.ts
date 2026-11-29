@@ -2,7 +2,7 @@
 // Everything here works against ports, so it runs unchanged under test.
 
 import { addressLike, normalizeAddress, parseSender } from "./address";
-import { AccessPointError, capRefused, clearFailure, onToolHold, OUTPUT_CAPS, requestOf, sameRequest } from "./chain";
+import { AccessPointError, callsAllSpam, capRefused, clearFailure, onToolHold, OUTPUT_CAPS, requestOf, SAMPLE_HOLDS, sameRequest } from "./chain";
 import { COMMANDS } from "./commandNames";
 import type { CommandName } from "./commandNames";
 import { applyCommand, commandEffect, commandTarget, isOwnCopy, undoneEntries } from "./commands";
@@ -19,7 +19,7 @@ import { REASON_SENT_UNREADABLE, REASON_UNDECIDED, REASONS } from "./reasons";
 import { applyLogAction, expectsMove } from "./logAction";
 import type { LogAction, LogChange } from "./logAction";
 import { moveMessages } from "./move";
-import { SAMPLE_PAYLOAD } from "./payload";
+import { NOT_SPAM_SAMPLE_PAYLOAD, SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort } from "./ports";
 import { folderKey, FolderNotFound, sameFolder } from "./ports";
 import { legacyProcessedId, PROCESSED_KEEP_DAYS, processedId } from "./processed";
@@ -170,7 +170,8 @@ export interface TestScoreSummary {
   failed: number;
 }
 
-export type AccessPointTestResult = { ok: true; score: number } | { ok: false; error: string };
+/** A test that got answers: the score of the sample spam email, and of the sample that is not spam. */
+export type AccessPointTestResult = { ok: true; score: number; notSpam: number } | { ok: false; error: string };
 
 /** The sender a command would act on, for the toolbar popup. */
 export interface SenderInfo {
@@ -1810,13 +1811,17 @@ export class Engine {
   }
 
   /**
-   * The Test button, and the test right after Save: scores the built-in sample email with one access point. An
-   * OpenAI-compatible chat service is tried with each output cap of OUTPUT_CAPS in turn, the next one after an HTTP 400
-   * or 422, and keeps the first one it accepted (`outputCap`) for the requests that carry mail, which never try one;
-   * a service edited meanwhile keeps none, and its own test learns it. An answer that asks to use a tool holds the
-   * service, as it does with real mail. A test that passes clears what the service showed before, a hold after a
-   * failure that the sample got too included, because the service works again; a hold after a tool call stays, also
-   * one that another request set while the test ran, only Save of the service clears it. A test of a service that was
+   * The Test button, and the test right after Save: scores the built-in sample spam email with one access point, then
+   * the built-in sample that is not spam. An OpenAI-compatible chat service is tried with each output cap of
+   * OUTPUT_CAPS in turn, the next one after an HTTP 400 or 422, and keeps the first one it accepted (`outputCap`) for
+   * the requests that carry mail, which never try one; the sample that is not spam goes with that one. A service edited
+   * meanwhile keeps none, and its own test learns it. An answer that asks to use a tool holds the service, as it does
+   * with real mail, and so does a failure of a sample that does not depend on the message (SAMPLE_HOLDS), except a
+   * missing sign-in, whose remedy is to sign in. A test that passes clears what the service showed before, a hold after
+   * a failure that the sample got too included, because the service works again; a hold after a tool call stays, also
+   * one that another request set while the test ran, only Save of the service clears it. A service that gave both
+   * samples the same score above the cutoff calls every email spam: it is held (callsAllSpam), and a hold for that
+   * ends only with a test whose sample that is not spam scores at or below the cutoff. A test of a service that was
    * edited while it ran changes nothing of it: its result is about a configuration that is gone.
    */
   async testAccessPoint(point: AccessPoint): Promise<AccessPointTestResult> {
@@ -1839,6 +1844,10 @@ export class Engine {
           }
         }
       }
+      // A service that calls every email spam would send real mail to Spam: the sample that is not spam tells it, with
+      // the form of cap the service just accepted. One request more, never with mail.
+      const notSpam = await ai.score(point, state.settings.prompt, NOT_SPAM_SAMPLE_PAYLOAD, undefined, answer.cap);
+      const cutoff = state.settings.cutoff;
       let changed = false;
       // A service edited while it was tested keeps what it has: the test was of a configuration that is gone.
       const current = sameRequest(point, request);
@@ -1846,9 +1855,17 @@ export class Engine {
         point.outputCap = answer.cap;
         changed = true;
       }
-      // Read when the answer is there: a hold after a tool call that another request set meanwhile stays too.
+      // Read when the answers are there: a hold after a tool call that another request set meanwhile stays too.
       const held = onToolHold(point);
-      if (current && ((point.needsAttention && !held) || point.cooldownUntil !== 0 || (point.lastError !== "" && !held))) {
+      // Held because ordinary mail scored as spam, and it still does: such a test does not show that it works again.
+      const stillAllSpam = isSpam(notSpam, cutoff) && point.lastError === DIAGNOSTICS.allSpam;
+      if (current && !held && callsAllSpam(answer.score, notSpam, cutoff)) {
+        point.needsAttention = true;
+        point.hold = "sample";
+        point.lastError = DIAGNOSTICS.allSpam;
+        point.cooldownUntil = 0;
+        changed = true;
+      } else if (current && !stillAllSpam && ((point.needsAttention && !held) || point.cooldownUntil !== 0 || (point.lastError !== "" && !held))) {
         clearFailure(point, held);
         point.cooldownUntil = 0;
         changed = true;
@@ -1856,13 +1873,28 @@ export class Engine {
       if (changed) {
         await state.saveAccessPoints();
       }
-      return { ok: true, score: answer.score };
+      return { ok: true, score: answer.score, notSpam };
     } catch (error) {
       if (error instanceof AccessPointError && error.kind === "tool" && sameRequest(point, request)) {
         // A harmless sample proves nothing about the next message: the service gets no mail until it is edited and
         // saved. A service edited while it was tested was saved since, which is what ends such a hold.
         point.needsAttention = true;
         point.hold = "tool";
+        point.lastError = error.message;
+        await state.saveAccessPoints();
+      } else if (
+        error instanceof AccessPointError &&
+        SAMPLE_HOLDS.has(error.kind) &&
+        error.message !== DIAGNOSTICS.notSignedIn &&
+        sameRequest(point, request) &&
+        !onToolHold(point)
+      ) {
+        // The sample itself failed in a way that does not depend on the message (a refused key or address, a missing
+        // model, an answer without a score or cut off): every message would fail the same way, after it went out.
+        // Held until Save or a Test that passes, as when a message and its sample failed so; a tool hold stays as it is.
+        // A service without a sign-in needs one already, and signing in is its remedy, so nothing is held for that.
+        point.needsAttention = true;
+        point.hold = "sample";
         point.lastError = error.message;
         await state.saveAccessPoints();
       }

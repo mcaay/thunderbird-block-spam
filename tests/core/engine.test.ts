@@ -11,8 +11,9 @@ import { entryKey } from "../../src/core/lists";
 import type { SendGuard } from "../../src/core/ports";
 import { legacyProcessedId, processedId } from "../../src/core/processed";
 import { Engine } from "../../src/core/engine";
+import { NOT_SPAM_SAMPLE_PAYLOAD, SAMPLE_PAYLOAD } from "../../src/core/payload";
 import { message, reload } from "../helpers/fakes";
-import { accessPoint, DAY, harness, HOUR, INBOX1, INBOX2, JUNK1, JUNK2, SCREEN1, SENT1, SENT2, sendThrough, unauthorized } from "../helpers/harness";
+import { accessPoint, DAY, harness, HOUR, INBOX1, INBOX2, JUNK1, JUNK2, quota, SCREEN1, SENT1, SENT2, sendThrough, unauthorized } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
 import type { AccessPoint, FolderRef, OutputCap } from "../../src/core/types";
 
@@ -1865,12 +1866,111 @@ describe("test tools", () => {
     const point = accessPoint({ needsAttention: true, cooldownUntil: 99, lastError: "HTTP 401" });
     h.state.accessPoints = [point];
     h.ai.replies["*"] = 0.97;
-    expect(await h.engine.testAccessPoint(point)).toEqual({ ok: true, score: 0.97 });
+    expect(await h.engine.testAccessPoint(point)).toEqual({ ok: true, score: 0.97, notSpam: 0.05 });
     expect(h.ai.calls[0]?.payload).toContain("Subject: Quick question about your website traffic");
     expect(point).toMatchObject({ needsAttention: false, cooldownUntil: 0, lastError: "" });
 
     h.ai.replies["*"] = unauthorized();
     expect(await h.engine.testAccessPoint(point)).toEqual({ ok: false, error: "HTTP 401" });
+  });
+
+  it("scores the sample that is not spam too, and holds a service that gives both samples the same score above the cutoff", async () => {
+    const h = await harness();
+    const point = accessPoint({ type: "anthropic" });
+    h.state.accessPoints = [point];
+    // A service that answers 0.97 to every email.
+    h.ai.replies["*"] = 0.97;
+    h.ai.notSpam = null;
+    expect(await h.engine.testAccessPoint(point)).toEqual({ ok: true, score: 0.97, notSpam: 0.97 });
+    expect(h.ai.calls.map((call) => call.payload)).toEqual([SAMPLE_PAYLOAD, NOT_SPAM_SAMPLE_PAYLOAD]);
+    expect(point).toMatchObject({ needsAttention: true, hold: "sample", lastError: DIAGNOSTICS.allSpam });
+    expect(h.store.data.accessPoints).toEqual([point]);
+    // A test whose sample that is not spam still scores above the cutoff keeps that hold, also with another score.
+    h.ai.notSpam = 0.9;
+    expect(await h.engine.testAccessPoint(point)).toEqual({ ok: true, score: 0.97, notSpam: 0.9 });
+    expect(point).toMatchObject({ needsAttention: true, hold: "sample", lastError: DIAGNOSTICS.allSpam });
+    // One that scores it at or below the cutoff shows that the service works again.
+    h.ai.notSpam = 0.85;
+    expect(await h.engine.testAccessPoint(point)).toEqual({ ok: true, score: 0.97, notSpam: 0.85 });
+    expect(point).toMatchObject({ needsAttention: false, lastError: "" });
+    expect(point.hold).toBeUndefined();
+    // Scores that differ hold nothing, also above the cutoff: the page says that real mail would go to Spam.
+    const other = accessPoint({ id: "ap2", type: "anthropic" });
+    h.state.accessPoints = [other];
+    h.ai.notSpam = 0.9;
+    await h.engine.testAccessPoint(other);
+    expect(other).toMatchObject({ needsAttention: false, lastError: "" });
+    // The same score at or below the cutoff lets the sample spam email pass, which the page says: nothing is held.
+    h.ai.replies["*"] = 0.2;
+    h.ai.notSpam = null;
+    await h.engine.testAccessPoint(other);
+    expect(other).toMatchObject({ needsAttention: false, lastError: "" });
+    // A tool hold stays as it is, and a service edited while it was tested keeps what it has.
+    const held = accessPoint({ id: "ap3", type: "anthropic", needsAttention: true, hold: "tool", lastError: DIAGNOSTICS.toolCall });
+    h.state.accessPoints = [held];
+    h.ai.replies["*"] = 0.97;
+    await h.engine.testAccessPoint(held);
+    expect(held).toMatchObject({ needsAttention: true, hold: "tool", lastError: DIAGNOSTICS.toolCall });
+    const edited = accessPoint({ id: "ap4", type: "anthropic" });
+    h.state.accessPoints = [edited];
+    h.ai.notSpam = () => {
+      edited.model = "model-2";
+      return 0.97;
+    };
+    await h.engine.testAccessPoint(edited);
+    expect(edited).toMatchObject({ needsAttention: false, lastError: "" });
+  });
+
+  it("holds a service whose Test fails whatever it carries, so that the next decision sends it nothing", async () => {
+    const h = await harness();
+    const point = accessPoint();
+    h.state.accessPoints = [point];
+    h.protect();
+    await h.engine.tick();
+    h.ai.replies["*"] = unauthorized();
+    expect(await h.engine.testAccessPoint(point)).toEqual({ ok: false, error: "HTTP 401" });
+    expect(point).toMatchObject({ needsAttention: true, hold: "sample", lastError: "HTTP 401" });
+    expect(h.store.data.accessPoints).toEqual([point]);
+    const tested = h.ai.calls.length;
+    h.ai.replies["*"] = 0.97;
+    h.mail.put(INBOX1, { author: "cold@outreach.example", date: h.clock.now + MINUTE });
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(tested);
+    expect(h.log().at(-1)).toMatchObject({ outcome: "no-verdict" });
+
+    // A failure that does not depend on the message holds; one that may pass by itself does not.
+    const cases: [AccessPointError, boolean][] = [
+      [new AccessPointError("setup", "HTTP 404: model_not_found", null, 404), true],
+      [new AccessPointError("cut-off", DIAGNOSTICS.cutOff), true],
+      // A missing sign-in already needs the user, and signing in is its remedy.
+      [new AccessPointError("auth", DIAGNOSTICS.notSignedIn), false],
+      [new AccessPointError("transient", "HTTP 500"), false],
+      [quota(), false],
+    ];
+    for (const [failure, holds] of cases) {
+      const other = await harness();
+      const service = accessPoint({ type: "anthropic" });
+      other.state.accessPoints = [service];
+      other.ai.replies["*"] = failure;
+      expect(await other.engine.testAccessPoint(service), failure.message).toEqual({ ok: false, error: failure.message });
+      expect(service, failure.message).toMatchObject(holds ? { needsAttention: true, hold: "sample", lastError: failure.message } : { needsAttention: false, lastError: "" });
+    }
+    // A tool hold stays as it is, and a service edited while it was tested keeps what it has.
+    const held = accessPoint({ needsAttention: true, hold: "tool", lastError: DIAGNOSTICS.toolCall });
+    h.state.accessPoints = [held];
+    h.ai.replies["*"] = unauthorized();
+    await h.engine.testAccessPoint(held);
+    expect(held).toMatchObject({ needsAttention: true, hold: "tool", lastError: DIAGNOSTICS.toolCall });
+    const edited = accessPoint();
+    h.state.accessPoints = [edited];
+    h.ai.replies["*"] = () => {
+      edited.model = "model-2";
+      throw unauthorized();
+    };
+    await h.engine.testAccessPoint(edited);
+    expect(edited).toMatchObject({ needsAttention: false, lastError: "" });
+    expect(edited.hold).toBeUndefined();
   });
 
   it("holds a service whose answer to the sample asks to use a tool, and keeps that hold after a sample that passes", async () => {
@@ -1882,7 +1982,7 @@ describe("test tools", () => {
     expect(point).toMatchObject({ needsAttention: true, hold: "tool", lastError: DIAGNOSTICS.toolCall });
     point.cooldownUntil = 99;
     h.ai.replies["*"] = 0.97;
-    expect(await h.engine.testAccessPoint(point)).toEqual({ ok: true, score: 0.97 });
+    expect(await h.engine.testAccessPoint(point)).toEqual({ ok: true, score: 0.97, notSpam: 0.05 });
     expect(point).toMatchObject({ needsAttention: true, hold: "tool", lastError: DIAGNOSTICS.toolCall, cooldownUntil: 0 });
   });
 
@@ -1895,7 +1995,7 @@ describe("test tools", () => {
       Object.assign(point, { needsAttention: true, hold: "tool", lastError: DIAGNOSTICS.toolCall });
       return 0.97;
     };
-    expect(await h.engine.testAccessPoint(point)).toEqual({ ok: true, score: 0.97 });
+    expect(await h.engine.testAccessPoint(point)).toEqual({ ok: true, score: 0.97, notSpam: 0.05 });
     expect(point).toMatchObject({ needsAttention: true, hold: "tool", lastError: DIAGNOSTICS.toolCall });
     // Saved with another model while the sample was on its way, and held since for a failure of the new one: the Test
     // of the old one ends nothing; and a tool call of the old one holds nothing, because Save ended such a hold.
@@ -1924,7 +2024,7 @@ describe("test tools", () => {
     expect(await h.engine.testAccessPoint(point)).toEqual({ ok: false, error: "HTTP 404: model_not_found" });
     expect(point).toMatchObject({ needsAttention: true, hold: "sample" });
     h.ai.replies["*"] = 0.97;
-    expect(await h.engine.testAccessPoint(point)).toEqual({ ok: true, score: 0.97 });
+    expect(await h.engine.testAccessPoint(point)).toEqual({ ok: true, score: 0.97, notSpam: 0.05 });
     expect(point).toMatchObject({ needsAttention: false, lastError: "" });
     expect(point.hold).toBeUndefined();
     expect(h.store.data.accessPoints).toEqual([point]);
@@ -1948,7 +2048,9 @@ describe("test tools", () => {
       h.state.accessPoints = [point];
       h.ai.replies["*"] = refusing(refused);
       const result = await h.engine.testAccessPoint(point);
-      return { h, point, result, tried: h.ai.calls.map((call) => call.cap) };
+      // The ladder is of the sample spam email; the sample that is not spam follows once, with the form it found.
+      const caps = (sample: string) => h.ai.calls.filter((call) => call.payload === sample).map((call) => call.cap);
+      return { h, point, result, tried: caps(SAMPLE_PAYLOAD), notSpam: caps(NOT_SPAM_SAMPLE_PAYLOAD) };
     }
 
     it("keeps the first form the service accepts, trying the next one after HTTP 400 or 422 only", async () => {
@@ -1959,11 +2061,12 @@ describe("test tools", () => {
         [{ "completion-16000": 422, "tokens-16000": 400, "tokens-8192": 400 }, ["completion-16000", "tokens-16000", "tokens-8192", "none"], "none"],
       ];
       for (const [refused, order, kept] of cases) {
-        const { h, point, result, tried } = await tested(refused);
-        expect(result, kept).toEqual({ ok: true, score: 0.97 });
+        const { h, point, result, tried, notSpam } = await tested(refused);
+        expect(result, kept).toEqual({ ok: true, score: 0.97, notSpam: 0.05 });
         expect(tried, kept).toEqual(order);
-        // Every request of the ladder is the built-in sample, never mail.
-        expect(h.ai.calls.every((call) => call.payload.includes("Subject: Quick question about your website traffic")), kept).toBe(true);
+        expect(notSpam, kept).toEqual([kept]);
+        // Every request of the test is one of the built-in samples, never mail.
+        expect(h.ai.calls.every((call) => call.payload === SAMPLE_PAYLOAD || call.payload === NOT_SPAM_SAMPLE_PAYLOAD), kept).toBe(true);
         expect(point.outputCap, kept).toBe(kept);
         expect((h.store.data.accessPoints as AccessPoint[])[0]?.outputCap, kept).toBe(kept);
       }
@@ -1973,6 +2076,7 @@ describe("test tools", () => {
       const all = await tested({ "completion-16000": 400, "tokens-16000": 400, "tokens-8192": 400, none: 400 }, { outputCap: "tokens-16000" });
       expect(all.result).toEqual({ ok: false, error: "HTTP 400" });
       expect(all.tried).toEqual(["completion-16000", "tokens-16000", "tokens-8192", "none"]);
+      expect(all.notSpam).toEqual([]);
       expect(all.point.outputCap).toBe("tokens-16000");
       // A model that does not exist, or a key that is refused: one request, and nothing learned.
       for (const status of [404, 401]) {
@@ -1986,7 +2090,7 @@ describe("test tools", () => {
     it("learns no cap for other types, nor for a service edited while it was tested", async () => {
       for (const type of ["anthropic", "systemone", "openai-decisions", "chatgpt"] as const) {
         const { point, result, tried } = await tested({}, { type });
-        expect(result, type).toEqual({ ok: true, score: 0.97 });
+        expect(result, type).toEqual({ ok: true, score: 0.97, notSpam: 0.05 });
         expect(tried, type).toEqual([undefined]);
         expect(point.outputCap, type).toBeUndefined();
       }
@@ -1998,7 +2102,7 @@ describe("test tools", () => {
         point.model = "model-2";
         return 0.97;
       };
-      expect(await h.engine.testAccessPoint(point)).toEqual({ ok: true, score: 0.97 });
+      expect(await h.engine.testAccessPoint(point)).toEqual({ ok: true, score: 0.97, notSpam: 0.05 });
       expect(point.outputCap).toBeUndefined();
     });
 

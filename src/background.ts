@@ -2480,6 +2480,9 @@ const handlers: Handlers = {
         const cleared = (point: AccessPoint): void => {
           Object.assign(point, definition, { enabled: existing.enabled, apiKey, needsAttention: false, cooldownUntil: 0, lastError: "" });
           delete point.hold;
+          // The answers counted for the check of a service that calls every email spam were of the service before: the
+          // test right after this Save scores both samples anyway.
+          delete point.spamStreak;
           if (!capKept) {
             delete point.outputCap;
           }

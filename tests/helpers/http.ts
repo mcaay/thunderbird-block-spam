@@ -26,6 +26,22 @@ export function sseResponse(events: unknown[], status = 200): Response {
   return new Response(text, { status, headers: { "content-type": "text/event-stream" } });
 }
 
+/** The subject of the built-in sample that is not spam, as a request that carries it holds it. */
+const NOT_SPAM_SUBJECT = "Subject: Invoice for my order from last week";
+
+/** True when a request carries the built-in sample that is not spam, which a Test sends after the sample spam email. */
+export function carriesNotSpamSample(request: RecordedRequest): boolean {
+  return request.body.includes(NOT_SPAM_SUBJECT);
+}
+
+/**
+ * A chat service that works: the handler answers every request, except the built-in sample that is not spam, which
+ * gets a low score. A service that gives both samples the same score above the cutoff is held by its Test.
+ */
+export function workingModel(handler: Handler): Handler {
+  return (request) => (carriesNotSpamSample(request) ? jsonResponse({ choices: [{ message: { content: "0.05" }, finish_reason: "stop" }] }) : handler(request));
+}
+
 /** A fetch that records every request and answers with the handler registered for the URL. */
 /** The token of an LLM request, read from the first marker of its payload. */
 export function tokenOf(markedPayload: string): string {

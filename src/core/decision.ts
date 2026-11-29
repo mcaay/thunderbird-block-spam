@@ -16,7 +16,7 @@ import { logEntry } from "./log";
 import { processedId } from "./processed";
 import { REASONS } from "./reasons";
 import { MoveCancelled, moveMessages } from "./move";
-import { buildPayload, MAX_BODY_MESSAGE_SIZE, SAMPLE_PAYLOAD } from "./payload";
+import { buildPayload, MAX_BODY_MESSAGE_SIZE, NOT_SPAM_SAMPLE_PAYLOAD, SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort, MimePart, SendGuard } from "./ports";
 import { sameFolder } from "./ports";
 import { forwardResolution, reserveThenCheck, TryCounter } from "./recent";
@@ -1064,6 +1064,8 @@ export async function scorePayload(
   const points = only === undefined ? state.accessPoints : only(state.accessPoints);
   const result = await runChain(points, (point) => ai.score(point, state.settings.prompt, payload.text, asked(point)), now, {
     probe: (point) => ai.score(point, state.settings.prompt, SAMPLE_PAYLOAD),
+    // A service whose answers were all above the cutoff for a while is checked with the sample that is not spam.
+    notSpam: { cutoff: state.settings.cutoff, probe: (point) => ai.score(point, state.settings.prompt, NOT_SPAM_SAMPLE_PAYLOAD) },
     stop,
   });
   if (result.stateChanged) {

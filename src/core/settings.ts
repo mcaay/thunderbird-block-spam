@@ -1,7 +1,7 @@
 // Settings: defaults, the default prompt and validation of stored data.
 
 import { normalizeAddress, normalizeDomain } from "./address";
-import { HOLD_KINDS, OUTPUT_CAPS } from "./chain";
+import { HOLD_KINDS, OUTPUT_CAPS, SPAM_STREAK } from "./chain";
 import { DEFAULT_FORWARD_LABELS } from "./forward";
 import { DEFAULT_CUTOFF } from "./score";
 import type { AccessPoint, AccessPointType, AccountSwitch, ChatGptAuth, Entry, EntryKind, FolderRef, ForwardUnresolved, LanguageChoice, ListName, NewEntryScope, NoVerdictAction, Settings } from "./types";
@@ -356,6 +356,8 @@ function validateAccessPoint(value: unknown, path: string): AccessPoint {
     ...(record.hold === undefined ? {} : { hold: asOneOf(record.hold, HOLD_KINDS, `${path}.hold`) }),
     lastError: asString(record.lastError, `${path}.lastError`),
     ...(record.outputCap === undefined ? {} : { outputCap: asOneOf(record.outputCap, OUTPUT_CAPS, `${path}.outputCap`) }),
+    // Only a count: one that is not a whole number below the streak counts as none, and the service is counted again.
+    ...(Number.isInteger(record.spamStreak) && (record.spamStreak as number) > 0 && (record.spamStreak as number) < SPAM_STREAK ? { spamStreak: record.spamStreak as number } : {}),
   };
 }
 
