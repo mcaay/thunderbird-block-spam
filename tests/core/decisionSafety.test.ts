@@ -532,6 +532,29 @@ describe("a reply from an unknown sender", () => {
     ]);
   });
 
+  it("follows the user's Sent folder choices, as the Sent watch does", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.1;
+    const CLIENTS = h.mail.addFolder({ accountId: "account1", path: "/Sent/Clients" });
+    h.state.settings.sentFoldersAdded = [CLIENTS];
+    h.state.settings.sentFoldersRemoved = [SENT1];
+    const old = h.clock.now - 30 * DAY;
+    // What the server wrote when the user sent it: a Sent folder takes it, a folder outside them does not.
+    const submitted = { received: ["from laptop (laptop [192.0.2.4]) by smtp.mycompany.example; Mon, 12 Oct 2026 10:00:00 +0000"] };
+    const added = h.mail.put(CLIENTS, { author: "me@mycompany.example", recipients: ["anna@added.example"], date: old, headers: submitted });
+    const removed = h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["bob@removed.example"], date: old, headers: submitted });
+    h.mail.put(INBOX1, { author: "anna@added.example", date: arrived(h), headers: { "in-reply-to": [`<${added.headerMessageId}>`] } });
+    h.mail.put(INBOX1, { author: "bob@removed.example", date: arrived(h), headers: { "in-reply-to": [`<${removed.headerMessageId}>`] } });
+    await h.engine.tick();
+    await h.engine.tick();
+    expect(h.state.entries.has(entryKey("domain", "added.example", "all"))).toBe(true);
+    expect(h.state.entries.has(entryKey("domain", "removed.example", "all"))).toBe(false);
+    expect(h.log().map((entry) => [entry.sender, entry.outcome])).toEqual([
+      ["anna@added.example", "trusted"],
+      ["bob@removed.example", "passed"],
+    ]);
+  });
+
   it("with replies to the user's own messages kept from AI services, leaves such a reply from a sender on neither list where it is and offers Block and Trust", async () => {
     const h = await ready();
     h.ai.replies["*"] = 0.97;

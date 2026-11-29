@@ -5,7 +5,7 @@ import { addressLike, isPublic, normalizeAddress, parseSender, smartTarget } fro
 import { authSample, checkSender, explicitFailure } from "./authResults";
 import { isAvailable, runChain } from "./chain";
 import type { ChainResult } from "./chain";
-import { accountAsksAi, accountProtected } from "./folders";
+import { accountAsksAi, accountProtected, resolveSentFolders } from "./folders";
 import { resolveEffectiveSender } from "./forward";
 import type { EffectiveSender } from "./forward";
 import { DELIVERY_HEADERS, learnRecipients, sentByUser } from "./learning";
@@ -1174,9 +1174,9 @@ const RECEIVED_HEADERS = ["received", ...DELIVERY_HEADERS] as const;
 
 /**
  * Looks up the messages a reply names in its account and learns the recipients of each one that is the user's own:
- * written by one of the user's addresses, and kept in a Sent folder or never received. A copy in a Sent folder counts
- * as the Sent watch counts it (see sentByUser in core/learning.ts): one that a receiving server delivered counts only
- * when the account's server verified its From. A From is written by whoever sends a message, so a copy outside a Sent
+ * written by one of the user's addresses, and kept in a Sent folder or never received. A copy in a Sent folder (one
+ * that the Sent watch reads) counts as the Sent watch counts it (see sentByUser in core/learning.ts): one that a
+ * receiving server delivered counts only when the account's server verified its From. A From is written by whoever sends a message, so a copy outside a Sent
  * folder counts only when it was never received: not in a folder that receives mail (an Inbox, a monitored folder,
  * Spam, a screening folder), never handled as incoming mail, and with headers that can be read and carry nothing a
  * receiving server writes (Received, Authentication-Results, Delivered-To, X-Original-To): a forged message filed in
@@ -1192,7 +1192,8 @@ async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: rea
   let receiving: FolderRef[] = [];
   let own = new Set<string>();
   try {
-    sent = await mail.specialFolders("sent");
+    // The Sent folders as the Sent watch and the scan read them: with the folders the user added, without those removed.
+    sent = resolveSentFolders(await mail.specialFolders("sent"), state.settings);
     receiving = [...(await mail.specialFolders("inbox")), ...(await mail.specialFolders("junk")), ...state.settings.monitoredFoldersAdded, ...state.settings.screeningFolders];
     own = new Set((await mail.identities()).map((identity) => normalizeAddress(identity.email) ?? "").filter((address) => address !== ""));
   } catch {
