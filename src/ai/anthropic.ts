@@ -83,7 +83,7 @@ export async function scoreAnthropic(
     return typeof type === "string" && type.endsWith("tool_use");
   });
   if (body?.stop_reason === "tool_use" || usesTool) {
-    throw new AccessPointError("transient", DIAGNOSTICS.toolCall);
+    throw new AccessPointError("tool", DIAGNOSTICS.toolCall);
   }
   const text = blocks
     .map((block) =>
@@ -94,7 +94,7 @@ export async function scoreAnthropic(
     .join("");
   const score = parseLlmScore(text);
   if (score === null) {
-    throw new AccessPointError("transient", DIAGNOSTICS.notNumber);
+    throw new AccessPointError("setup", DIAGNOSTICS.notNumber);
   }
   return score;
 }

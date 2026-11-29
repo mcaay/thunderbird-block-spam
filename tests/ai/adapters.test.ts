@@ -75,7 +75,11 @@ describe("HTTP helpers", () => {
     expect(statusError(429, {}, null, NOW)).toMatchObject({ kind: "quota", retryAfterMs: null });
     expect(statusError(429, {}, "120", NOW)).toMatchObject({ kind: "quota", retryAfterMs: 120_000 });
     expect(statusError(402, {}, null, NOW).kind).toBe("quota");
-    for (const status of [400, 404, 408, 422, 500, 502, 503, 529]) {
+    // A request that is wrong whatever it carries: probed with the sample, and the service needs attention when it fails too.
+    for (const status of [400, 404, 422]) {
+      expect(statusError(status, {}, null, NOW).kind, String(status)).toBe("setup");
+    }
+    for (const status of [408, 413, 500, 502, 503, 529]) {
       expect(statusError(status, {}, null, NOW).kind, String(status)).toBe("transient");
     }
   });
@@ -279,8 +283,10 @@ describe("System One adapter", () => {
   });
 
   it("fails on a refusal, a missing value and a value that is not a probability", async () => {
+    // A refusal depends on the message; an answer without a probability does not.
+    const refusal = deps(() => jsonResponse({ answers: { spam: { type: "refusal" } } }));
+    expect(await failure(scoreSystemOne(point, PROMPT, PAYLOAD, refusal.deps))).toMatchObject({ kind: "transient", message: "the model refused to answer" });
     const cases: unknown[] = [
-      { answers: { spam: { type: "refusal" } } },
       { answers: {} },
       { answers: { other: { type: "noul", noul: 0.5 } } },
       { answers: { spam: { type: "noul" } } },
@@ -291,7 +297,7 @@ describe("System One adapter", () => {
     ];
     for (const body of cases) {
       const { deps: d } = deps(() => jsonResponse(body));
-      expect((await failure(scoreSystemOne(point, PROMPT, PAYLOAD, d))).kind).toBe("transient");
+      expect((await failure(scoreSystemOne(point, PROMPT, PAYLOAD, d))).kind, JSON.stringify(body)).toBe("setup");
     }
   });
 
@@ -302,6 +308,8 @@ describe("System One adapter", () => {
     expect(await failure(scoreSystemOne(point, PROMPT, PAYLOAD, limited.deps))).toMatchObject({ kind: "quota", retryAfterMs: 7000 });
     const overloaded = deps(() => jsonResponse({ detail: "overloaded" }, 529));
     expect((await failure(scoreSystemOne(point, PROMPT, PAYLOAD, overloaded.deps))).kind).toBe("transient");
+    const missing = deps(() => jsonResponse({ detail: "Not Found" }, 404));
+    expect(await failure(scoreSystemOne(point, PROMPT, PAYLOAD, missing.deps))).toMatchObject({ kind: "setup", message: "HTTP 404" });
     const forbiddenOrigin = deps(() => new Response("Forbidden", { status: 403 }));
     expect(await failure(scoreSystemOne(point, PROMPT, PAYLOAD, forbiddenOrigin.deps))).toMatchObject({ kind: "auth", message: "HTTP 403" });
   });
@@ -313,7 +321,7 @@ describe("System One adapter", () => {
       { result: { answers: { spam: { type: "noul", noul: 0.5 } } }, success: false, errors: [] },
     ]) {
       const { deps: d } = deps(() => jsonResponse(body));
-      expect((await failure(scoreSystemOne(point, PROMPT, PAYLOAD, d))).kind, JSON.stringify(body)).toBe("transient");
+      expect((await failure(scoreSystemOne(point, PROMPT, PAYLOAD, d))).kind, JSON.stringify(body)).toBe("setup");
     }
   });
 });
@@ -334,10 +342,15 @@ describe("OpenAI Decisions adapter", () => {
   });
 
   it("fails on a refusal, a missing answer and an invalid probability", async () => {
-    for (const body of [{ answers: [{ type: "refusal", name: "spam" }] }, { answers: [] }, {}, { answers: [{ type: "predicate", probability: 2 }] }, { answers: [{ type: "predicate" }] }]) {
+    // A refusal depends on the message; an answer without a probability does not.
+    const refusal = deps(() => jsonResponse({ answers: [{ type: "refusal", name: "spam" }] }));
+    expect((await failure(scoreOpenAiDecisions(point, PROMPT, PAYLOAD, refusal.deps))).kind).toBe("transient");
+    for (const body of [{ answers: [] }, {}, { answers: [{ type: "predicate", probability: 2 }] }, { answers: [{ type: "predicate" }] }]) {
       const { deps: d } = deps(() => jsonResponse(body));
-      expect((await failure(scoreOpenAiDecisions(point, PROMPT, PAYLOAD, d))).kind).toBe("transient");
+      expect((await failure(scoreOpenAiDecisions(point, PROMPT, PAYLOAD, d))).kind, JSON.stringify(body)).toBe("setup");
     }
+    const invalid = deps(() => jsonResponse({ error: { code: "model_not_found" } }, 404));
+    expect(await failure(scoreOpenAiDecisions(point, PROMPT, PAYLOAD, invalid.deps))).toMatchObject({ kind: "setup", message: "HTTP 404: model_not_found" });
   });
 
   it("takes only the answer to the question that was asked, as the type it was asked as", async () => {
@@ -348,7 +361,7 @@ describe("OpenAI Decisions adapter", () => {
       { answers: [{ type: "classification", name: "spam", probability: 0.01 }] },
       { answers: [{ type: "predicate", probability: 0.01 }] },
     ]) {
-      expect((await failure(scoreOpenAiDecisions(point, PROMPT, PAYLOAD, deps(() => jsonResponse(body)).deps))).kind, JSON.stringify(body)).toBe("transient");
+      expect((await failure(scoreOpenAiDecisions(point, PROMPT, PAYLOAD, deps(() => jsonResponse(body)).deps))).kind, JSON.stringify(body)).toBe("setup");
     }
   });
 
@@ -403,7 +416,7 @@ describe("OpenAI-compatible chat adapter", () => {
   it("fails on anything that is not just a number", async () => {
     for (const content of ["The probability is 0.9", "0.853", "", "1.2", "<think>hm</think>0.9", null]) {
       const { deps: d } = deps(reply(content));
-      expect((await failure(scoreOpenAiChat(point, PROMPT, PAYLOAD, d))).kind).toBe("transient");
+      expect(await failure(scoreOpenAiChat(point, PROMPT, PAYLOAD, d))).toMatchObject({ kind: "setup", message: "the answer is not a number from 0.00 to 1.00" });
     }
   });
 
@@ -412,8 +425,10 @@ describe("OpenAI-compatible chat adapter", () => {
     expect((await failure(scoreOpenAiChat(point, PROMPT, PAYLOAD, refused.deps))).message).toContain("refused");
     const filtered = deps(() => jsonResponse({ choices: [{ message: { content: "0.9" }, finish_reason: "content_filter" }] }));
     expect((await failure(scoreOpenAiChat(point, PROMPT, PAYLOAD, filtered.deps))).message).toContain("refused");
+    // A refusal depends on the message; an answer without a message does not.
+    expect((await failure(scoreOpenAiChat(point, PROMPT, PAYLOAD, refused.deps))).kind).toBe("transient");
     const empty = deps(() => jsonResponse({ choices: [] }));
-    expect((await failure(scoreOpenAiChat(point, PROMPT, PAYLOAD, empty.deps))).kind).toBe("transient");
+    expect(await failure(scoreOpenAiChat(point, PROMPT, PAYLOAD, empty.deps))).toMatchObject({ kind: "setup", message: "the answer is missing" });
     // A number the server says it cut off never counts.
     const cut = deps(() => jsonResponse({ choices: [{ message: { content: "0" }, finish_reason: "length" }] }));
     expect(await failure(scoreOpenAiChat(point, PROMPT, PAYLOAD, cut.deps))).toMatchObject({ kind: "transient", message: "the answer was cut off" });
@@ -426,8 +441,9 @@ describe("OpenAI-compatible chat adapter", () => {
       reply(null, { function_call: { name: "send_mail", arguments: "{}" } }),
       () => jsonResponse({ choices: [{ message: { role: "assistant", content: "0.10" }, finish_reason: "tool_calls" }] }),
     ]) {
+      // A failure of its own kind: the service needs attention at once.
       const error = await failure(scoreOpenAiChat(point, PROMPT, PAYLOAD, deps(handler).deps));
-      expect(error).toMatchObject({ kind: "transient", message: "the answer asked to use a tool" });
+      expect(error).toMatchObject({ kind: "tool", message: "the answer asked to use a tool" });
     }
     // No request offers tools, and none sends tool_choice: some compatible servers refuse it without tools.
     const { http, deps: d } = deps(reply("0.5", { tool_calls: [] }));
@@ -544,8 +560,9 @@ describe("Anthropic adapter", () => {
       message([{ type: "server_tool_use", id: "srvtoolu_1", name: "web_search", input: {} }, { type: "text", text: "0.10" }]),
       message([{ type: "mcp_tool_use", id: "mcptoolu_1", name: "read_inbox", server_name: "mail", input: {} }, { type: "text", text: "0.10" }]),
     ]) {
+      // A failure of its own kind: the service needs attention at once.
       const error = await failure(scoreAnthropic(point, PROMPT, PAYLOAD, deps(handler).deps));
-      expect(error).toMatchObject({ kind: "transient", message: "the answer asked to use a tool" });
+      expect(error).toMatchObject({ kind: "tool", message: "the answer asked to use a tool" });
     }
     const { http, deps: d } = deps(message([{ type: "text", text: "0.5" }]));
     expect(await scoreAnthropic(point, PROMPT, PAYLOAD, d)).toBe(0.5);
@@ -565,7 +582,7 @@ describe("Anthropic adapter", () => {
   it("fails on output that is not just a number", async () => {
     for (const content of [[{ type: "text", text: "Probably spam: 0.9" }], [], [{ type: "thinking", thinking: "0.9" }]]) {
       const { deps: d } = deps(message(content));
-      expect((await failure(scoreAnthropic(point, PROMPT, PAYLOAD, d))).kind).toBe("transient");
+      expect(await failure(scoreAnthropic(point, PROMPT, PAYLOAD, d))).toMatchObject({ kind: "setup", message: "the answer is not a number from 0.00 to 1.00" });
     }
   });
 
@@ -580,7 +597,10 @@ describe("Anthropic adapter", () => {
     });
     expect((await failure(scoreAnthropic(point, PROMPT, PAYLOAD, deps(error("billing_error", 402)).deps))).kind).toBe("quota");
     expect((await failure(scoreAnthropic(point, PROMPT, PAYLOAD, deps(error("overloaded_error", 529)).deps))).kind).toBe("transient");
-    expect((await failure(scoreAnthropic(point, PROMPT, PAYLOAD, deps(error("invalid_request_error", 400)).deps))).kind).toBe("transient");
+    // A request that is wrong whatever it carries, a model that does not exist for example.
+    expect((await failure(scoreAnthropic(point, PROMPT, PAYLOAD, deps(error("invalid_request_error", 400)).deps))).kind).toBe("setup");
+    expect((await failure(scoreAnthropic(point, PROMPT, PAYLOAD, deps(error("not_found_error", 404)).deps))).kind).toBe("setup");
+    expect((await failure(scoreAnthropic(point, PROMPT, PAYLOAD, deps(error("request_too_large", 413)).deps))).kind).toBe("transient");
   });
 });
 

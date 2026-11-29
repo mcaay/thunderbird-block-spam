@@ -2,7 +2,8 @@
 // that follows from it. The settings page shows one warning with a fix per problem, and
 // the popup and the toolbar button count and name them.
 
-import { DIAGNOSTICS } from "./diagnostics";
+import { SETUP_DIAGNOSTICS, SETUP_STATUSES } from "./chain";
+import { DIAGNOSTICS, parseDiagnostic } from "./diagnostics";
 import { accountWaitsForScan, resolveProtectedFolders } from "./folders";
 import { aiHealth } from "./stats";
 import type { AccessPoint, FolderRef, LogEntry, Settings } from "./types";
@@ -160,12 +161,34 @@ export function scanStep(
   return scan.scanned === 0 && !learned ? "empty" : "done";
 }
 
-/** Why a service needs attention, as the code of the sentence that says what to do about it. */
-export type Remedy = "sign-in" | "permission" | "consent" | "key-missing" | "key-rejected" | "plan-refused";
+/**
+ * Why a service needs attention, as the code of the sentence that says what to do about it. `tool-call`: its model
+ * asked to use a tool, so a plain model is to be connected; `edit`: it failed in a way that does not depend on the
+ * message, also with the built-in sample, so its settings are to be checked.
+ */
+export type Remedy = "sign-in" | "permission" | "consent" | "key-missing" | "key-rejected" | "plan-refused" | "tool-call" | "edit";
 
 /** Whether a ChatGPT plan service holds a sign-in. */
 export function signedIn(point: Pick<AccessPoint, "type" | "auth">): boolean {
   return point.type === "chatgpt" && point.auth !== null && point.auth.refreshToken !== "";
+}
+
+/**
+ * True for a last error that does not depend on the message: the failures of the kind `setup` in core/chain.ts. For
+ * the ChatGPT plan an HTTP error counts only with a code the add-on knows (a model the plan does not offer, for
+ * example): a code it does not know is kept as the status alone and is taken as a refusal of the plan, whose remedy is
+ * the plan's own.
+ */
+function failsWhateverTheMessage(point: Pick<AccessPoint, "type" | "lastError">): boolean {
+  if (SETUP_DIAGNOSTICS.includes(point.lastError)) {
+    return true;
+  }
+  const diagnostic = parseDiagnostic(point.lastError);
+  return (
+    diagnostic?.code === "http" &&
+    SETUP_STATUSES.includes(Number(diagnostic.args[0])) &&
+    (point.type !== "chatgpt" || diagnostic.detail !== "")
+  );
 }
 
 /**
@@ -177,11 +200,20 @@ export function remedyFor(point: Pick<AccessPoint, "type" | "auth" | "apiKey" | 
     // The user withdrew the permission to send mail in Thunderbird: saving the service asks for it again.
     return "consent";
   }
-  if (point.type === "chatgpt") {
-    return signedIn(point) ? (hostGranted ? "plan-refused" : "permission") : "sign-in";
+  if (point.type === "chatgpt" && !signedIn(point)) {
+    return "sign-in";
   }
   if (!hostGranted) {
     return "permission";
+  }
+  if (point.lastError === DIAGNOSTICS.toolCall) {
+    return "tool-call";
+  }
+  if (failsWhateverTheMessage(point)) {
+    return "edit";
+  }
+  if (point.type === "chatgpt") {
+    return "plan-refused";
   }
   // An imported service arrives without its key and is marked until the key is entered.
   return point.apiKey === "" && point.lastError === "" ? "key-missing" : "key-rejected";

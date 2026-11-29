@@ -229,7 +229,7 @@ export async function scoreChatGpt(point: AccessPoint, prompt: string, payload: 
   }
   const score = text === null ? null : parseLlmScore(text);
   if (score === null) {
-    throw new AccessPointError("transient", DIAGNOSTICS.notNumber);
+    throw new AccessPointError("setup", DIAGNOSTICS.notNumber);
   }
   return score;
 }
@@ -284,8 +284,14 @@ async function requestAnswer(
     let failure: AccessPointError | null = null;
     await readEventStream(response.body, (event) => {
       if (usesTool(event)) {
-        // No request offers tools. An answer that uses one never counts, whatever else it says.
-        failure = new AccessPointError("transient", DIAGNOSTICS.toolCall);
+        // No request offers tools. An answer that uses one never counts, whatever else it says, and the service needs
+        // attention: its model is steered by the mail or runs with tools of its own.
+        failure = new AccessPointError("tool", DIAGNOSTICS.toolCall);
+        return true;
+      }
+      if (typeof event.type === "string" && event.type.startsWith("response.refusal.")) {
+        // A refusal is about this one message: the next service is tried, and this one stays in use.
+        failure = new AccessPointError("transient", DIAGNOSTICS.refused);
         return true;
       }
       if (event.type === "response.output_text.delta" && typeof event.delta === "string") {

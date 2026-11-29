@@ -36,14 +36,14 @@ export async function scoreOpenAiDecisions(
         | undefined)
     : undefined;
   if (typeof answer !== "object" || answer === null) {
-    throw new AccessPointError("transient", DIAGNOSTICS.answerMissing);
+    throw new AccessPointError("setup", DIAGNOSTICS.answerMissing);
   }
   if (answer.type === "refusal") {
     throw new AccessPointError("transient", DIAGNOSTICS.refused);
   }
   const score = answer.type === "predicate" ? parseProbability(answer.probability) : null;
   if (score === null) {
-    throw new AccessPointError("transient", DIAGNOSTICS.notProbability);
+    throw new AccessPointError("setup", DIAGNOSTICS.notProbability);
   }
   return score;
 }
