@@ -1607,6 +1607,14 @@ describe("trusting senders whose mail passed", () => {
     const [row] = h.log() as [LogEntry];
     expect(row).toMatchObject({ outcome: "passed", reason: "ai-below-trusted" });
     expect(writes.some((items) => Object.keys(items).some((key) => key.startsWith("log")) && "entries" in items)).toBe(true);
+    // Its later mail is trusted and sent nowhere, and teaches nothing about the account's server: the user never wrote to it.
+    const samples = (): number => ((h.store.data.authservIds as Record<string, { samples: unknown[] }>).account1?.samples.length ?? 0);
+    const before = samples();
+    h.mail.put(INBOX1, { author: "anna@newclient.example", date: arrived(h), headers: deliveredBy("newclient.example") });
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.log().at(-1)).toMatchObject({ outcome: "trusted", reason: "white-address" });
+    expect(samples()).toBe(before);
     // Block on its row takes it back: the address moves to the black list.
     expect(fittingAction(row)).toBe("block");
     const plan = applyLogAction(h.state, row, "block", new Set(), h.clock.now);

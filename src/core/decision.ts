@@ -991,15 +991,19 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
         return finish("no-verdict", "none", REASONS.senderFailed, failure.summary);
       }
       // Only direct mail of a sender the user writes to teaches which server writes the account's headers: mail from
-      // unknown senders, which anybody can send in bulk, never does. Nor does mail from the user's own addresses and
-      // domains, whatever entry decides it, which often stays inside the user's own server and carries no such
-      // header (one such sample would keep the server from being learned), nor a From that was recovered from an
-      // unreadable value or names several authors. It is recorded after the failure check.
+      // unknown senders, which anybody can send in bulk, never does, nor does mail of a sender that went on the white
+      // list because its mail passed. Nor does mail from the user's own addresses and domains, whatever entry decides
+      // it, which often stays inside the user's own server and carries no such header (one such sample would keep the
+      // server from being learned), nor a From that was recovered from an unreadable value or names several authors.
+      // It is recorded after the failure check.
       const headers = await readHeaders();
       const sender = effective.sender;
-      const internal = (from: Sender): boolean =>
-        match.source === "identity" || deps.own?.has(from.address) === true || (!isPublic(from, state.publicDomains) && neverBlockedDomains(deps.own ?? [], state.publicDomains, state.entries).has(from.domain));
-      if (headers !== null && effective.source === "from" && sender !== null && effective.recovered !== true && effective.authors === undefined && !internal(sender)) {
+      const teaches = (from: Sender): boolean =>
+        match.source !== "identity" &&
+        match.source !== "ai" &&
+        deps.own?.has(from.address) !== true &&
+        (isPublic(from, state.publicDomains) || !neverBlockedDomains(deps.own ?? [], state.publicDomains, state.entries).has(from.domain));
+      if (headers !== null && effective.source === "from" && sender !== null && effective.recovered !== true && effective.authors === undefined && teaches(sender)) {
         // A header that names a server teaches only when one of the receiving server's own hops names it.
         const sample = authSample(headers["authentication-results"], headers["received"]);
         if (sample !== null) {

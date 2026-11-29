@@ -379,7 +379,8 @@ function summaryOf(results: readonly AuthResult[]): string {
 
 /**
  * Checks the sender against the headers that the account's server wrote. `usualId` is the id the account's mail
- * usually carries (see AuthServMemory): NO_HEADER when its server writes none, null while that is not known.
+ * usually carries (see AuthServMemory): NO_HEADER when its server writes none, NO_ID when its headers name no server
+ * (they verify nobody), null while that is not known.
  * `usualCount` is how many headers with that id its mail usually carries from the top.
  * Thunderbird lists the values of a header from the top of the message, the newest first. Only the newest header can
  * verify: anybody on the way can write a header with the server's id below it, so more such headers than the account
@@ -525,9 +526,9 @@ function spread(samples: readonly Sample[]): boolean {
  * server writes none never changes through samples, so that forged headers in mail that names a client cannot teach
  * a server: it is learned again only after a reset or with "Learn the server again". No id but that one is
  * established or taken while one of the kept samples carries no header: mixed samples leave the server unknown, and
- * nothing is listed. At most six samples of a day are
- * kept. A header that names a server gives a sample only when that server is one of the receiving server's own hops
- * (see authSample). It is stored under its own key; data that does not validate is dropped and learned anew.
+ * nothing is listed. At most six samples of a day are kept. A header that names a server gives a sample only when
+ * that server is one of the receiving server's own hops (see authSample). It is stored under its own key; data that
+ * does not validate is dropped and learned anew.
  */
 export class AuthServMemory {
   private readonly accounts: Map<string, AccountServer>;
