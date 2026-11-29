@@ -954,7 +954,7 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
   const current: RunningScan = {
     cancelled: false,
     range: { from, to },
-    progress: { running: true, cancelled: false, folderIndex: 0, folderCount: 0, folder: null, scanned: 0, added: 0, errors: [], total: null, untilEndDate },
+    progress: { running: true, cancelled: false, folderIndex: 0, folderCount: 0, folder: null, scanned: 0, added: 0, skipped: 0, errors: [], total: null, untilEndDate },
     empty: [],
     emptyFolders: [],
   };

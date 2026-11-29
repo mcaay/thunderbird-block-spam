@@ -56,7 +56,7 @@ function scanText(model: Model): ScanText {
   // A start date is the user's choice of how far back the contacts go: the people last written to before it are not learned.
   const fromNote = scanIsComplete(scan) && !untilEndDate && scan.from !== null ? ` ${t("scanFromNote", formatDate(scan.from))}` : "";
   // Mail in the Sent folders that someone else wrote teaches nothing, and the count says how much there was.
-  const skipped = (scan.skipped ?? 0) > 0 ? ` ${t("scanSkipped", scan.skipped ?? 0)}` : "";
+  const skipped = scan.skipped > 0 ? ` ${t("scanSkipped", scan.skipped)}` : "";
   const summary = untilEndDate
     ? `${t("scanDoneUntil", scan.scanned, scan.added)}${skipped}`
     : nothing.length > 0

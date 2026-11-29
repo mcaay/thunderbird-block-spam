@@ -2528,6 +2528,7 @@ describe("forwarded mail sent without its original sender", () => {
       test: false,
       messageId: `m-${time}@test`,
       sentTo: ["OpenAI"],
+      sentToIds: ["openai"],
       ...partial,
     });
     const log = [entry(now - 8 * 24 * 3_600_000), entry(now - 3_600_000), entry(now - 60_000), entry(now - 30_000, { test: true }), entry(now - 20_000, { sender: "client@customer.example" })];

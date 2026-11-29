@@ -169,13 +169,16 @@ export function validateLogEntry(value: unknown, path: string): LogEntry {
 }
 
 /**
- * The ids of the services in sentTo: one for each of them, or none in entries logged before they were kept. Those that
- * gave no answer are some of them.
+ * The ids of the services in sentTo, one for each of them, none when the mail was sent nowhere. Those that gave no
+ * answer are some of them.
  */
 function sentToIds(record: Record<string, unknown>, path: string): Pick<LogEntry, "sentToIds" | "unanswered"> {
   if (record.sentToIds === undefined) {
     if (record.unanswered !== undefined) {
       throw new ValidationError(`${path}.unanswered: expected the ids of the services in sentTo`);
+    }
+    if (record.sentTo !== undefined) {
+      throw new ValidationError(`${path}.sentToIds: expected one id for each service in sentTo`);
     }
     return {};
   }

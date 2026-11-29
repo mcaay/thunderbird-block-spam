@@ -1581,7 +1581,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   if (!isSpam(result.verdict.score, state.settings.cutoff)) {
     // With "Trust senders whose mail passed" on, a direct sender that the account's server verified on its newest
     // header goes on the white list by its address, never by its domain, with the log entry (see trustOnPass).
-    const trusting = (state.settings as { trustPassedSenders?: boolean }).trustPassedSenders === true;
+    const trusting = state.settings.trustPassedSenders;
     const sender = effective.sender;
     const direct =
       trusting &&

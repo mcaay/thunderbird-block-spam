@@ -299,9 +299,9 @@ export interface Status {
   consentCarried: boolean;
   /**
    * The accounts, by id, that joined the mail AI services get (they waited for the scan of their own sent mail and are
-   * protected now), until the user dismisses their notice. Missing from a background that does not keep them.
+   * protected now), until the user dismisses their notice.
    */
-  joinedAi?: string[];
+  joinedAi: string[];
   /** "Switch protection on" that waits for the scan: whether one is waiting, and what the last one came to until the user has seen it. */
   wish: {
     waiting: boolean;

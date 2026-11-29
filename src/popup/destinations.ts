@@ -4,25 +4,13 @@
 import { t, tn } from "../tb/i18n";
 
 /**
- * A service the test would send the mail to, as the background names it: whether it runs on this computer, and the
- * host its requests go to. A background that names no host gives "".
+ * A service the test would send the mail to, as the background names it: whether it runs on this computer, and else
+ * the host its requests go to.
  */
 export interface Destination {
   name: string;
   local: boolean;
   host: string;
-}
-
-/** The services of the background's answer, read leniently: undefined when it names none in this form. */
-export function readDestinations(value: unknown): Destination[] | undefined {
-  if (!Array.isArray(value)) {
-    return undefined;
-  }
-  const destinations = value.flatMap((item): Destination[] => {
-    const { name, local, host } = (typeof item === "object" && item !== null ? item : {}) as { name?: unknown; local?: unknown; host?: unknown };
-    return typeof name === "string" && typeof local === "boolean" && (host === undefined || typeof host === "string") ? [{ name, local, host: host ?? "" }] : [];
-  });
-  return destinations.length === value.length ? destinations : undefined;
 }
 
 /** One service as the question names it: its name with where its requests go, this computer or the host. */
@@ -36,8 +24,8 @@ function destinationName(destination: Destination): string {
  * go, because any of them can get the mail. Without the list, "your AI services". When every one of them runs on this
  * computer, a sentence says that the mail stays here only if the models behind them do too.
  */
-function destinationsText(destinations: readonly Destination[] | undefined): { to: string; local: string } {
-  if (destinations === undefined || destinations.length === 0) {
+function destinationsText(destinations: readonly Destination[]): { to: string; local: string } {
+  if (destinations.length === 0) {
     return { to: t("popupScoreYourServices"), local: "" };
   }
   const names = destinations.map(destinationName).join(", ");
@@ -52,7 +40,7 @@ function destinationsText(destinations: readonly Destination[] | undefined): { t
  * kept away from AI services, and while `repliesKept` (the switch "Never send replies to my own messages to AI
  * services" is on) the replies to the user's own messages.
  */
-export function confirmText(count: number, withoutAi: number, destinations: readonly Destination[] | undefined, repliesKept = false): string {
+export function confirmText(count: number, withoutAi: number, destinations: readonly Destination[], repliesKept = false): string {
   const { to, local } = destinationsText(destinations);
   return [
     t("popupScoreConfirm", count, to),

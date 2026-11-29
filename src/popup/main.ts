@@ -24,7 +24,7 @@ import type { ShortcutKeys } from "../options/shortcutKeys";
 import { drawState } from "../options/state";
 import { localizePage, stringsLocale, t, tCode, tn } from "../tb/i18n";
 import { commandTitle } from "../tb/commandText";
-import { confirmText, readDestinations } from "./destinations";
+import { confirmText } from "./destinations";
 import type { Destination } from "./destinations";
 import { messagePages } from "../tb/mail";
 import { problemLines } from "../tb/stateText";
@@ -517,7 +517,7 @@ function showScoreMessage(message: string, isError = false, withLog = false): vo
 }
 
 /** Confirmation: the content of the selected messages, and how many they are, is sent to the services named, in their order. */
-function confirmScoring(tabId: number, count: number, token: string, withoutAi: number, destinations: readonly Destination[] | undefined, repliesKept: boolean): void {
+function confirmScoring(tabId: number, count: number, token: string, withoutAi: number, destinations: readonly Destination[], repliesKept: boolean): void {
   const send_ = button(t("popupScoreSend"), () => {
     replace(scoreBox, h("p", { class: "description", attrs: { role: "status" } }, h("span", { class: "spinner" }), " ", t("popupScoring")));
     void (async () => {
@@ -571,11 +571,10 @@ async function askToScore(): Promise<void> {
       return;
     }
     const [selection, stored] = await Promise.all([send("selection", { tabId, confirm: true }), browser.storage.local.get(KEY_SETTINGS)]);
-    const { count, limit, token, withoutAi } = selection;
+    // The services the mail would go to, in the order they are tried.
+    const { count, limit, token, withoutAi, destinations } = selection;
     // While replies to the user's own messages are kept from AI services, the test does not send them either.
     const repliesKept = storedSettings(stored[KEY_SETTINGS])?.neverSendReplies !== false;
-    // The services the mail would go to, in the order they are tried. Read leniently: a background without the list names none.
-    const destinations = readDestinations((selection as { destinations?: unknown }).destinations);
     if (count === 0) {
       showScoreMessage(t("popupNothingSelected"), true);
     } else if (count > limit || token === null) {

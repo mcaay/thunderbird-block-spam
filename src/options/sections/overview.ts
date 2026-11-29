@@ -500,7 +500,7 @@ export function overviewSection(shell: Shell): Section {
    * mail from unknown senders goes to it from now on. Said once, with the way to the switch that keeps an account away.
    */
   function renderJoined(current: Model): void {
-    const ids = (current.status.joinedAi ?? []).filter((id) => current.accounts.some((account) => account.id === id));
+    const ids = current.status.joinedAi.filter((id) => current.accounts.some((account) => account.id === id));
     const names = ids.map((id) => isolated(accountName(current, id)));
     const signature = ids.length === 0 ? "" : JSON.stringify(names);
     if (joinedNotice.dataset.signature === signature) {

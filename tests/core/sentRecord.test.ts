@@ -285,7 +285,7 @@ describe("the record of where the mail went", () => {
       test: false,
       messageId: "m1",
     };
-    expect(validateLogEntry({ ...entry, sentTo: ["A"] }, "entry")).toEqual({ ...entry, sentTo: ["A"] });
+    expect(() => validateLogEntry({ ...entry, sentTo: ["A"] }, "entry")).toThrow(ValidationError);
     expect(validateLogEntry({ ...entry, sentTo: ["A", "A"], sentToIds: ["a", "b"] }, "entry")).toEqual({ ...entry, sentTo: ["A", "A"], sentToIds: ["a", "b"] });
     expect(() => validateLogEntry({ ...entry, sentTo: ["A"], sentToIds: ["a", "b"] }, "entry")).toThrow(ValidationError);
     expect(() => validateLogEntry({ ...entry, sentToIds: ["a"] }, "entry")).toThrow(ValidationError);

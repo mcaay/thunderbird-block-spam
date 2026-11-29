@@ -99,11 +99,8 @@ export interface ScanProgress {
   folder: FolderRef | null;
   scanned: number;
   added: number;
-  /**
-   * Messages read that the user did not write (see Engine.writtenByUser), so that nobody was learned from them. Missing
-   * before the scan reports for the first time.
-   */
-  skipped?: number;
+  /** Messages read that the user did not write (see Engine.writtenByUser), so that nobody was learned from them. */
+  skipped: number;
   errors: string[];
   /**
    * How many messages the scan will read, when that is known: the Sent folders say how
@@ -232,7 +229,7 @@ export type MoveResult = "none" | "moved" | "not-found" | "ambiguous" | "no-fold
 export interface LogActionUndo {
   accountId: string;
   messageId: string;
-  /** The exact copy the action moved, see CommandMove.copy. Missing when it moved nothing, and in older records. */
+  /** The exact copy the action moved, see CommandMove.copy. Missing when it moved nothing. */
   copy?: string;
   /** Keys of entries to remove. */
   remove: string[];
@@ -1239,7 +1236,7 @@ export class Engine {
             const learned = await this.learnMessage(message, context.own, "scan");
             changed += learned.changed;
             if (learned.skipped) {
-              progress.skipped = (progress.skipped ?? 0) + 1;
+              progress.skipped += 1;
             }
             if (learned.unreadable !== null && !unreadable) {
               unreadable = true;
