@@ -464,19 +464,19 @@ function shownParts(part: MimePart, depth: number, found: MimePart[]): void {
 }
 
 /**
- * True when a multipart file below the top (a multipart attachment, see filePart) holds a plain or HTML part, which
- * Thunderbird's list of the inline text parts of a message may give with the text of the message. An attached
+ * True when a plain or HTML part below the top is a file or stands inside one (see filePart): an attachment whose
+ * text Thunderbird's list of the inline text parts of a message may give with the text of the message. An attached
  * message is not looked into: that list leaves it out.
  */
 function holdsFiledText(part: MimePart, depth: number, inFile = false): boolean {
   if (depth > 0 && messagePart(part)) {
     return false;
   }
+  const file = inFile || (depth > 0 && filePart(part));
   if (part.parts.length === 0) {
     const media = mediaType(part.contentType);
-    return inFile && (media === "text/plain" || media === "text/html");
+    return file && (media === "text/plain" || media === "text/html");
   }
-  const file = inFile || (depth > 0 && filePart(part));
   return part.parts.some((inner) => holdsFiledText(inner, depth + 1, file));
 }
 
@@ -488,8 +488,8 @@ interface Layout {
    */
   sealed: boolean;
   /**
-   * True when a multipart attachment holds a plain or HTML part (see holdsFiledText): the text of a message without a
-   * part that may be encrypted is then read from the structure too, outside the attachment.
+   * True when a plain or HTML part is an attachment or stands inside one (see holdsFiledText): the text of a message
+   * without a part that may be encrypted is then read from the structure too, outside every attachment.
    */
   filed?: true;
   /** The structure, or null when the headers of the message already say that the message as a whole may be encrypted. */
@@ -653,8 +653,8 @@ export class MessageReader {
 
   /**
    * The text the user sees as Thunderbird gives it, see MailPort.bodyText: read only for a message without a part that
-   * may be encrypted, because Thunderbird can decrypt for that read, and without a multipart attachment that holds
-   * text (see Layout.filed).
+   * may be encrypted, because Thunderbird can decrypt for that read, and without an attachment that is or holds a plain
+   * or HTML part (see Layout.filed).
    */
   private inlineText(): Promise<string> {
     this.bodyPromise ??= this.mail.bodyText(this.message.id);
@@ -663,9 +663,9 @@ export class MessageReader {
 
   /**
    * The text a wrapped forward names its original sender in, whatever the size of the message (only the start of the
-   * text is searched): see MailPort.forwardText, or, for a message with a part that may be encrypted or a multipart
-   * attachment that holds text, the first text part outside them as the structure gives it. Rejects when it cannot be
-   * read, also when the structure cannot.
+   * text is searched): see MailPort.forwardText, or, for a message with a part that may be encrypted or an attachment
+   * that is or holds a plain or HTML part, the first text part outside them as the structure gives it. Rejects when it
+   * cannot be read, also when the structure cannot.
    */
   forwardText(): Promise<string> {
     this.forwardPromise ??= this.readForwardText();
@@ -795,7 +795,7 @@ export class MessageReader {
     }
     let text: string;
     try {
-      // Thunderbird's list of inline text parts may give the text inside a multipart attachment with that of the message.
+      // Thunderbird's list of inline text parts may give the text of an attachment with that of the message.
       text = layout.filed === true && layout.structure !== null ? await this.textOutside(layout.structure) : await this.inlineText();
     } catch {
       return { kind: "unread" };
