@@ -44,11 +44,6 @@ export interface ChainResult {
   stateChanged: boolean;
   /** The chain ended because the message was no longer to be scored (see ChainOptions.stop and SendCancelled). */
   cancelled: boolean;
-  /**
-   * The names of the access points the mail was sent to, in order: those that `beforeSend` let send, and the one
-   * that answered. A local failure before a request, and the sample a probe sends, do not count.
-   */
-  sentTo: string[];
 }
 
 export function isAvailable(point: AccessPoint, now: number): boolean {
@@ -98,7 +93,6 @@ export async function runChain(
     attempts: [],
     stateChanged: false,
     cancelled: false,
-    sentTo: [],
   };
   for (const point of points) {
     if (!isAvailable(point, now())) {
@@ -119,9 +113,6 @@ export async function runChain(
         result.stateChanged = true;
       }
       result.verdict = { score: value, accessPoint: point.name };
-      if (!result.sentTo.includes(point.name)) {
-        result.sentTo.push(point.name);
-      }
       return result;
     } catch (error) {
       if (error instanceof SendCancelled) {

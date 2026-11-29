@@ -498,7 +498,7 @@ export interface ScoreResult extends ChainResult {
 /**
  * Runs the chain with the current prompt and stores changed access point state.
  * The chain ends early when stop() turns true before an access point is asked. `beforeSend` is asked right before
- * every request that carries the payload, and a service it lets send counts as one the mail was sent to.
+ * every request that carries the payload; the AI layer of the caller notes where the mail went (Engine.notingAi).
  * A withheld payload is never sent.
  */
 export async function scorePayload(
@@ -509,29 +509,13 @@ export async function scorePayload(
 ): Promise<ScoreResult> {
   const { state, ai, now } = deps;
   if (payload.withheld !== null) {
-    return { verdict: null, available: state.accessPoints.some((point) => point.enabled), attempts: [], stateChanged: false, cancelled: false, sentTo: [], withheld: payload.withheld };
+    return { verdict: null, available: state.accessPoints.some((point) => point.enabled), attempts: [], stateChanged: false, cancelled: false, withheld: payload.withheld };
   }
-  const sent: string[] = [];
-  const asked = (point: AccessPoint): (() => Promise<boolean>) | undefined =>
-    beforeSend === undefined
-      ? undefined
-      : async () => {
-          const go = await beforeSend(point);
-          if (go && !sent.includes(point.name)) {
-            sent.push(point.name);
-          }
-          return go;
-        };
+  const asked = (point: AccessPoint): (() => Promise<boolean>) | undefined => (beforeSend === undefined ? undefined : () => beforeSend(point));
   const result = await runChain(state.accessPoints, (point) => ai.score(point, state.settings.prompt, payload.text, asked(point)), now, {
     probe: (point) => ai.score(point, state.settings.prompt, SAMPLE_PAYLOAD),
     stop,
   });
-  for (const name of result.sentTo) {
-    if (!sent.includes(name)) {
-      sent.push(name);
-    }
-  }
-  result.sentTo = sent;
   if (result.stateChanged) {
     await state.saveAccessPoints();
   }
@@ -824,9 +808,6 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
     }
     return go;
   });
-  if (result.sentTo.length > 0) {
-    entry.sentTo = result.sentTo;
-  }
   if (result.verdict !== null) {
     entry.score = result.verdict.score;
     entry.accessPoint = result.verdict.accessPoint;

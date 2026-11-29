@@ -805,10 +805,9 @@ export class Engine {
       // decision it is, with the message left where it is, so that the Log names the entry and Trust takes it back.
       entry = { ...entry, action: "none" };
     }
-    // Where the mail went, as noted while it was sent, in place of the names the decision gathered. The exact copy,
-    // so that the log's actions and "Show message" act on this message and on no other.
-    const { sentTo: _names, sentToIds: _ids, ...decided } = entry;
-    entry = { ...decided, ...sentFields(sent), ...copyOf(message, id) };
+    // Where the mail went, as noted while it was sent. The exact copy, so that the log's actions and "Show message"
+    // act on this message and on no other.
+    entry = { ...entry, ...sentFields(sent), ...copyOf(message, id) };
     // One write: the decision is logged and the message recorded as processed together.
     await state.log(entry, { kind: "in", ids: [id], now: now() });
   }
