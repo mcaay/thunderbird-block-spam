@@ -1982,6 +1982,22 @@ describe("the lookup of the message a reply answers", () => {
     expect(h.state.entries.get(entryKey("domain", "direct.example", "all"))).toMatchObject({ list: "white", source: "sent" });
   });
 
+  it("is not kept from AI services by many messages of the id it names in folders that receive mail, which anybody can send", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    // Twelve messages that carry one Message-ID, in the Inbox and in Spam: none of them can be the user's own.
+    for (let index = 0; index < 12; index += 1) {
+      h.mail.put(index % 2 === 0 ? INBOX1 : JUNK1, { author: `flood${index}@spam.example`, date: h.clock.now - DAY, headerMessageId: "same@spam.example" });
+    }
+    const reply = h.mail.put(INBOX1, { author: "cold@outreach.example", date: arrived(h), headers: { "in-reply-to": ["<same@spam.example>"], ...deliveredBy("outreach.example") } });
+    for (let tick = 0; tick < 3; tick += 1) {
+      await h.engine.tick();
+    }
+    expect(h.ai.calls.map((call) => call.payload.split("\n")[0])).toContain("From: cold@outreach.example");
+    expect(h.mail.ids(JUNK1)).toContain(reply.id);
+    expect(h.log().find((entry) => entry.sender === "cold@outreach.example")).toMatchObject({ outcome: "spam", reason: "ai-above" });
+  });
+
   it("looks up the message also when From gives no sender, and keeps such a reply to the user's own message local", async () => {
     const h = await ready();
     const mine = h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["anna@client.example"], date: h.clock.now - 30 * DAY });

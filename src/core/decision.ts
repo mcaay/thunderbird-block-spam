@@ -494,8 +494,13 @@ const lastUnreadableTry = (state: AppState, key: string): boolean => unreadableT
  * as not checked would let any message with many references skip the filter.
  */
 const REPLY_REFERENCES = 30;
-/** How many copies of one id are looked at: more are not read, and the lookup counts as not checked. */
+/**
+ * How many copies of one id that may be the user's own (see learnRepliedTo) are looked at: more are not read, and the
+ * lookup counts as not checked.
+ */
 const REPLY_COPIES = 10;
+/** How many copies of one id are gone through at most, candidates or not: the rest is not read, and nothing counts as unchecked for it. */
+const REPLY_SCANNED = 1000;
 
 /** What the lookup of the messages a reply names found, see learnRepliedTo. */
 interface ReplyLookup {
@@ -1691,9 +1696,15 @@ async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readon
    * Whether a copy is the user's own; "unknown" when its authors or the headers that decide cannot be read. `headers`
    * reads them once.
    */
+  /**
+   * Whether the folder of a copy lets it be the user's own: a Sent folder, or in the reply's account a folder that
+   * receives no mail. Any other copy is no candidate, and nothing of it is read.
+   */
+  const candidate = (copy: MessageInfo): boolean =>
+    inSent(copy) || (copy.accountId === message.accountId && !receiving.some((folder) => sameFolder(folder, copy.folder)));
   const usersCopy = async (copy: MessageInfo, headers: () => Promise<Record<string, string[]>>): Promise<boolean | "unknown"> => {
     const kept = inSent(copy);
-    if (!kept && (copy.accountId !== message.accountId || receiving.some((folder) => sameFolder(folder, copy.folder)))) {
+    if (!candidate(copy)) {
       return false;
     }
     let authors: (Sender | null)[];
@@ -1720,13 +1731,20 @@ async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readon
   /** Looks up one id in one account and learns from the user's own copies there. */
   const lookUp = async (accountId: string, id: string): Promise<{ found: boolean; incomplete: boolean }> => {
     const copies: MessageInfo[] = [];
+    let scanned = 0;
     try {
-      // The lookup pages; a handful of copies is enough to find the user's own one.
+      // The lookup pages; a handful of candidates is enough to find the user's own copy. Copies in folders that receive
+      // mail, which anybody can fill with messages of that id, cost nothing and never make the lookup unchecked.
       for await (const page of mail.findByMessageId(accountId, id)) {
-        copies.push(...page);
+        copies.push(...page.filter(candidate));
+        scanned += page.length;
         if (copies.length >= REPLY_COPIES) {
           // Pages left unread may hold the user's own copy.
           unchecked = true;
+          break;
+        }
+        if (scanned >= REPLY_SCANNED) {
+          // So many copies that nobody's own would be among the next: the rest is not read, as older references are not.
           break;
         }
       }
