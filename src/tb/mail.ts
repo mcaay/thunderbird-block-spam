@@ -4,7 +4,7 @@
 import { normalizeAddress } from "../core/address";
 import { isForwardWrapper } from "../core/forward";
 import type { MailPort, MimePart, SpecialUse } from "../core/ports";
-import { folderKey } from "../core/ports";
+import { FolderNotFound } from "../core/ports";
 import type { AccountInfo, FolderRef, Identity, MessageInfo } from "../core/types";
 
 const PAGE_SIZE = 100;
@@ -114,7 +114,7 @@ export class ThunderbirdMail implements MailPort {
     const id = (await ids).get(folder.path);
     if (id === undefined) {
       this.folderIds.delete(folder.accountId);
-      throw new Error(`folder not found: ${folderKey(folder)}`);
+      throw new FolderNotFound(folder);
     }
     return id;
   }
@@ -192,9 +192,10 @@ export class ThunderbirdMail implements MailPort {
     return "";
   }
 
-  async findByMessageId(accountId: string, headerMessageId: string): Promise<MessageInfo[]> {
-    // A message exists once per folder it was copied to, so the first page is plenty.
-    return collect(await browser.messages.query({ accountId, headerMessageId, messagesPerPage: PAGE_SIZE }), PAGE_SIZE);
+  async *findByMessageId(accountId: string, headerMessageId: string): AsyncIterable<MessageInfo[]> {
+    // Every page: the sender writes the Message-ID, so any number of messages can carry it. The caller stops reading
+    // once it knows enough, and the list is then stopped on the server.
+    yield* messagePages(await browser.messages.query({ accountId, headerMessageId, messagesPerPage: PAGE_SIZE }));
   }
 
   async move(messageIds: number[], folder: FolderRef): Promise<void> {

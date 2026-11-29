@@ -1112,6 +1112,9 @@
   "logHint": {
     "message": "Ostatnie 5000 decyzji i ocen testowych Block Spam, bez treści wiadomości."
   },
+  "scanSkipped": {
+    "message": "Wiadomości napisane przez kogoś innego: $1. Ich adresaci nie trafili na białą listę."
+  },
   "reason_undecided": {
     "message": "Nie rozstrzygnięto: w trakcie oceny coś się zmieniło, na przykład wyłączono ochronę"
   },

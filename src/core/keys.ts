@@ -20,6 +20,10 @@ export const KEY_PENDING_SIGN_IN = "pendingSignIn";
 export const KEY_CONSENT_BEFORE_PROMPT = "consentBeforePrompt";
 /** The exact destinations of AI services (scheme, host, port and path) the user agreed to in the consent dialog. */
 export const KEY_APPROVED_DESTINATIONS = "approvedDestinations";
+/** Per account, when a watch last read every Sent folder of it. See AppState.sentWatched. */
+export const KEY_SENT_WATCHED = "sentWatched";
+/** When messages were sent for scoring in the last hour, see ScoringCeiling. */
+export const KEY_SCORING_LEDGER = "scoringLedger";
 export const PREFIX_PROCESSED_IN = "processed:in:";
 export const PREFIX_PROCESSED_SENT = "processed:sent:";
 export const PREFIX_LOG = "log:";

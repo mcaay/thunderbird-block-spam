@@ -2,7 +2,7 @@
 
 import { BUNDLED_PUBLIC_DOMAINS } from "../../src/data/publicDomains";
 import type { KeyValueStore, MailPort, MimePart, SpecialUse } from "../../src/core/ports";
-import { folderKey } from "../../src/core/ports";
+import { folderKey, FolderNotFound } from "../../src/core/ports";
 import { AppState } from "../../src/core/state";
 import type { AccountInfo, FolderRef, Identity, MessageInfo } from "../../src/core/types";
 
@@ -107,7 +107,10 @@ export class FakeMail implements MailPort {
 
   put(ref: FolderRef, partial: Partial<FakeMessage> = {}): FakeMessage {
     const folder = this.folder(ref);
-    const created = message({ accountId: ref.accountId, ...partial, folder: ref });
+    // A message in a Sent folder is the user's own, unless the test says who wrote it.
+    const identity = this.identityList.find((item) => item.accountId === ref.accountId);
+    const author = folder.use === "sent" && identity !== undefined ? { author: `Me <${identity.email}>` } : {};
+    const created = message({ accountId: ref.accountId, ...author, ...partial, folder: ref });
     folder.messages.push(created);
     return created;
   }
@@ -115,7 +118,7 @@ export class FakeMail implements MailPort {
   folder(ref: FolderRef): FakeFolder {
     const folder = this.folders.get(folderKey(ref));
     if (folder === undefined) {
-      throw new Error(`no folder ${folderKey(ref)}`);
+      throw new FolderNotFound(ref);
     }
     return folder;
   }
@@ -202,12 +205,22 @@ export class FakeMail implements MailPort {
     return message.structure ?? { contentType: (message.headers?.["content-type"]?.[0] ?? "text/plain").toLowerCase(), body: message.body ?? "Hello", parts: [] };
   }
 
-  async findByMessageId(accountId: string, headerMessageId: string): Promise<MessageInfo[]> {
-    const found: MessageInfo[] = [];
+  /** Pages of the Message-ID lookup that were read, see findByMessageId. */
+  idPagesRead = 0;
+
+  findByMessageId(accountId: string, headerMessageId: string): AsyncIterable<MessageInfo[]> {
+    const found: FakeMessage[] = [];
     for (const folder of this.folders.values()) {
       found.push(...folder.messages.filter((item) => item.accountId === accountId && item.headerMessageId === headerMessageId));
     }
-    return found;
+    const pages = this.pages(found);
+    const counted = async function* (this: FakeMail): AsyncIterable<MessageInfo[]> {
+      for await (const page of pages) {
+        this.idPagesRead += 1;
+        yield page;
+      }
+    };
+    return counted.call(this);
   }
 
   async move(messageIds: number[], target: FolderRef): Promise<void> {

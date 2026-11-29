@@ -57,3 +57,29 @@ describe("the attached message of a forward", () => {
     expect(await mail.attachedMessageFrom(1, "FW: Offer")).toBeNull();
   });
 });
+
+describe("the messages of a Message-ID", () => {
+  it("are read page by page to the end, and the list is stopped when the reader stops early", async () => {
+    const header = (id: number) => ({ id, headerMessageId: "same@example", author: "a@example", folder: { accountId: "account1", path: "/INBOX" }, date: new Date(0), size: 1 });
+    const pages = new Map<string, { id: string | null; messages: unknown[] }>([
+      ["l2", { id: "l3", messages: Array.from({ length: 100 }, (_, index) => header(101 + index)) }],
+      ["l3", { id: null, messages: [header(201)] }],
+    ]);
+    const abortList = vi.fn(async () => undefined);
+    const mail = await mailWith({
+      query: async () => ({ id: "l2", messages: Array.from({ length: 100 }, (_, index) => header(1 + index)) }),
+      continueList: async (id: string) => pages.get(id),
+      abortList,
+    });
+    const ids: number[] = [];
+    for await (const page of mail.findByMessageId("account1", "same@example")) {
+      ids.push(...page.map((message) => message.id));
+    }
+    expect(ids).toHaveLength(201);
+    expect(abortList).not.toHaveBeenCalled();
+    for await (const _page of mail.findByMessageId("account1", "same@example")) {
+      break;
+    }
+    expect(abortList).toHaveBeenCalledWith("l2");
+  });
+});

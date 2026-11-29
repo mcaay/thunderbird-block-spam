@@ -40,11 +40,13 @@ export function scanText(model: Model): ScanText {
   const empty = scanIsComplete(scan) && !untilEndDate && scan.scanned === 0;
   // A start date is the user's choice of how far back the contacts go: the people last written to before it are not learned.
   const fromNote = scanIsComplete(scan) && !untilEndDate && scan.from !== null ? ` ${t("scanFromNote", formatDate(scan.from))}` : "";
+  // Mail in the Sent folders that someone else wrote teaches nothing, and the count says how much there was.
+  const skipped = (scan.skipped ?? 0) > 0 ? ` ${t("scanSkipped", scan.skipped ?? 0)}` : "";
   const summary = untilEndDate
-    ? t("scanDoneUntil", scan.scanned, scan.added)
+    ? `${t("scanDoneUntil", scan.scanned, scan.added)}${skipped}`
     : empty
       ? t("scanDoneEmpty")
-      : `${t(scan.cancelled ? "scanCancelled" : "scanDone", scan.scanned, scan.added)}${fromNote}`;
+      : `${t(scan.cancelled ? "scanCancelled" : "scanDone", scan.scanned, scan.added)}${skipped}${fromNote}`;
   // A folder that could not be read is named with what went wrong: "/Sent: ...".
   const problems = scan.errors.map((error) => {
     const separator = error.indexOf(": ");

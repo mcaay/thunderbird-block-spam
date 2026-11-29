@@ -378,3 +378,58 @@ describe("undo that moves only the exact copy", () => {
     expect(await h.engine.undoCommand(older)).toMatchObject({ moved: 0, ambiguous: 1 });
   });
 });
+
+describe("a command that cannot be stored", () => {
+  it("puts the lists back and moves nothing, so that it can be tried again", async () => {
+    const h = await harness();
+    h.state.addEntry({ list: "white", kind: "domain", value: "outreach.example", scope: "all", source: "sent" }, 5);
+    const before = entries(h);
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example" });
+    const set = h.store.set.bind(h.store);
+    h.store.set = async (items) => {
+      if (KEY_ENTRIES in items) {
+        throw new Error("disk full");
+      }
+      await set(items);
+    };
+    await expect(h.engine.runCommand("block-domain", [msg])).rejects.toThrow("disk full");
+    expect(entries(h)).toEqual(before);
+    expect(h.mail.moves).toEqual([]);
+    h.store.set = set;
+    expect(await h.engine.runCommand("block-domain", [msg])).toMatchObject({ moved: 1 });
+    expect(h.state.entries.get(entryKey("domain", "outreach.example", "all"))).toMatchObject({ list: "black", source: "manual" });
+  });
+});
+
+describe("finding the copy that Undo moves back", () => {
+  it("reads every page of the Message-ID, so that a second matching copy behind other messages makes Undo ambiguous", async () => {
+    const h = await harness();
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example", headerMessageId: "same@outreach.example" });
+    const outcome = await h.engine.runCommand("block-address", [msg]);
+    // Other messages that carry the Message-ID, and behind them a copy that matches the moved one in every way.
+    for (let index = 0; index < 7; index += 1) {
+      h.mail.put(JUNK1, { author: `x${index}@else.example`, headerMessageId: "same@outreach.example" });
+    }
+    const twin = h.mail.put(JUNK1, { author: msg.author, headerMessageId: msg.headerMessageId, date: msg.date, size: msg.size });
+    expect(await h.engine.undoCommand(outcome.undo)).toMatchObject({ moved: 0, ambiguous: 1 });
+    expect(h.mail.ids(JUNK1)).toContain(twin.id);
+
+    // Without the second copy, the one copy is found behind them all and moved back.
+    h.mail.folder(JUNK1).messages = h.mail.folder(JUNK1).messages.filter((item) => item.id !== twin.id);
+    expect(await h.engine.undoCommand(outcome.undo)).toMatchObject({ moved: 1, ambiguous: 0 });
+    expect(h.mail.ids(INBOX1)).toEqual([msg.id]);
+  });
+
+  it("stops reading at the second matching copy", async () => {
+    const h = await harness();
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example", headerMessageId: "same@outreach.example" });
+    const outcome = await h.engine.runCommand("block-address", [msg]);
+    h.mail.put(JUNK1, { author: msg.author, headerMessageId: msg.headerMessageId, date: msg.date, size: msg.size });
+    for (let index = 0; index < 20; index += 1) {
+      h.mail.put(JUNK1, { author: `x${index}@else.example`, headerMessageId: "same@outreach.example" });
+    }
+    h.mail.idPagesRead = 0;
+    expect(await h.engine.undoCommand(outcome.undo)).toMatchObject({ moved: 0, ambiguous: 1 });
+    expect(h.mail.idPagesRead).toBe(1);
+  });
+});

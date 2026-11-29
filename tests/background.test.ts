@@ -1381,6 +1381,30 @@ describe("undoing a merge of an import", () => {
     expect(await background.send("undoImport", { id: added.result.undoId })).toMatchObject({ ok: false, code: "undo-gone" });
     expect((fake.storage[KEY_ENTRIES] as unknown[]).length).toBe(2);
   });
+
+  it("keeps the Undo of a merge whose lists cannot be stored, and the lists as they were, so that it can be pressed again", async () => {
+    const mine = [white("kept.example", 8)];
+    const { fake, background, file } = await setup(mine);
+    const added = await background.send("importData", { file: { ...file, entries: [{ list: "white", kind: "domain", value: "more.example", scope: "all", source: "sent", addedAt: 9 }] }, mode: "merge" });
+    if (!added.ok || added.result.undoId === null) {
+      throw new Error("the merge offered no Undo");
+    }
+    const local = fake.api.storage.local as { set: (items: Record<string, unknown>) => Promise<void> };
+    const set = local.set;
+    local.set = async (items) => {
+      if (KEY_ENTRIES in items) {
+        throw new Error("disk full");
+      }
+      await set(items);
+    };
+    expect(await background.send("undoImport", { id: added.result.undoId })).toMatchObject({ ok: false });
+    local.set = set;
+    expect((fake.storage[KEY_ENTRIES] as { value: string }[]).map((entry) => entry.value)).toEqual(["kept.example", "more.example"]);
+    // The lists in use are as they were too: the Undo works when it is tried again, and once only.
+    expect(await background.send("undoImport", { id: added.result.undoId })).toEqual({ ok: true, result: { removed: 1, restored: 0, changedSince: 0 } });
+    expect(fake.storage[KEY_ENTRIES]).toEqual(mine);
+    expect(await background.send("undoImport", { id: added.result.undoId })).toMatchObject({ ok: false, code: "undo-gone" });
+  });
 });
 
 describe("showing the message of a log entry", () => {
