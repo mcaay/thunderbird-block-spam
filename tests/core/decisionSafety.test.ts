@@ -35,6 +35,10 @@ const arrived = (h: Harness): number => h.clock.now - 10 * 60 * 1000;
 const verifiedBy = (domain: string): Record<string, string[]> => ({
   "authentication-results": [`${SERVER}; dkim=pass header.d=${domain}; dmarc=pass header.from=${domain}`],
 });
+/** The hop at which the account's server took a message of the domain in from the Internet. */
+const hop = (domain: string): string => `from mail.${domain} (mail.${domain} [198.51.100.7]) by ${SERVER} (Postfix) with ESMTPS id 4F2; Tue, 24 Nov 2026 10:00:00 +0000`;
+/** What the account's server writes into direct mail of the domain that it verified. */
+const deliveredBy = (domain: string): Record<string, string[]> => ({ ...verifiedBy(domain), received: [hop(domain)] });
 const blackEntries = (h: Harness): string[] => [...h.state.entries.values()].filter((entry) => entry.list === "black").map((entry) => entry.value);
 
 /** An AI that asks beforeSend right before its request, as the AI layer does. */
@@ -197,7 +201,7 @@ describe("an AI verdict lists a sender only with the word of the account's serve
     for (let day = 0; day < 3; day += 1) {
       expect(h.state.authServ.usual("account1")).toBeNull();
       for (const client of ["customer", "partner", "supplier"]) {
-        h.mail.put(INBOX1, { author: `person${day}@${client}.example`, date: arrived(h), headers: verifiedBy(`${client}.example`) });
+        h.mail.put(INBOX1, { author: `person${day}@${client}.example`, date: arrived(h), headers: deliveredBy(`${client}.example`) });
       }
       await h.engine.tick();
       h.clock.now += DAY;
@@ -275,9 +279,51 @@ describe("an AI verdict lists a sender only with the word of the account's serve
     await h.engine.tick();
     expect(h.log().map((entry) => entry.reason)).toEqual(["sender-failed", "white-domain"]);
     expect(samples()).toBe(before);
-    h.mail.put(INBOX1, { author: "anna@customer.example", date: arrived(h), headers: verifiedBy("customer.example") });
+    h.mail.put(INBOX1, { author: "anna@customer.example", date: arrived(h), headers: deliveredBy("customer.example") });
     await h.engine.tick();
     expect(samples()).toBe(before + 1);
+  });
+
+  it("never learns a server from a header that came with the message, on a server that writes none", async () => {
+    const h = await harness();
+    h.protect();
+    h.clock.now += HOUR;
+    h.state.accessPoints = [accessPoint()];
+    h.ai.replies["*"] = 0.97;
+    const clients = ["alpha", "beta", "gamma"];
+    for (const client of clients) {
+      h.state.addEntry({ list: "white", kind: "domain", value: `${client}.example`, scope: "all", source: "sent" }, 1);
+    }
+    // Spoofed client mail with a header in the name of a server the sender runs, and a Received of it below the hop of
+    // the account's server, which took the message in from the sender's address.
+    const forged = (domain: string): Record<string, string[]> => ({
+      "authentication-results": [`mx.forged.example; dkim=pass header.d=${domain}; dmarc=pass header.from=${domain}`],
+      received: [
+        `from mx.forged.example (mx.forged.example [203.0.113.66]) by ${SERVER} (Postfix) with ESMTP id 1; Tue, 24 Nov 2026 10:00:00 +0000`,
+        "from relay.forged.example (relay.forged.example [203.0.113.67]) by mx.forged.example with ESMTP id 2; Tue, 24 Nov 2026 09:59:00 +0000",
+      ],
+    });
+    for (let day = 0; day < 5; day += 1) {
+      for (const client of clients) {
+        h.mail.put(INBOX1, { author: `boss@${client}.example`, date: arrived(h), headers: forged(`${client}.example`) });
+      }
+      await h.engine.tick();
+      h.clock.now += DAY;
+    }
+    expect(h.state.authServ.usual("account1")).toBeNull();
+    // Real mail of the clients carries no header of the server: it teaches that the server writes none.
+    for (let day = 0; day < 3; day += 1) {
+      for (const client of clients) {
+        h.mail.put(INBOX1, { author: `anna@${client}.example`, date: arrived(h), headers: { received: [hop(`${client}.example`)] } });
+      }
+      await h.engine.tick();
+      h.clock.now += DAY;
+    }
+    expect(h.state.authServ.usual("account1")).toBe(NO_HEADER);
+    h.mail.put(INBOX1, { author: "billing@victim.example", date: arrived(h), headers: forged("victim.example") });
+    await h.engine.tick();
+    expect(blackEntries(h)).toEqual([]);
+    expect(h.log().at(-1)).toMatchObject({ outcome: "spam", reason: "ai-no-header" });
   });
 
   it("lists nobody for forged headers with the server's id under the server's own", async () => {

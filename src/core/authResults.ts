@@ -2,7 +2,7 @@
 // that the server of the account wrote. From is written by whoever sends the message, and so can any header, so an
 // AI verdict puts a sender on the black list only when the server's own header shows that the address was verified.
 
-import { normalizeDomain, registrableDomain } from "./address";
+import { isIpLiteral, normalizeDomain, registrableDomain } from "./address";
 import type { KeyValueStore } from "./ports";
 import type { Sender } from "./types";
 
@@ -184,14 +184,127 @@ export interface AuthSample {
   count: number;
 }
 
-/** The sample a message gives for learning which server writes the headers of its account. */
-export function authSample(values: readonly string[] | undefined): AuthSample {
+/** How many Received headers from the top are read for the hops of the receiving server. */
+export const RECEIVED_HOPS = 5;
+/** The longest part of one Received header that is read. */
+const RECEIVED_LIMIT = 2000;
+/** Names that only a network of its own resolves: a hop named so is the receiving server's, but names nobody. */
+const INTERNAL_SUFFIXES: ReadonlySet<string> = new Set(["internal", "local", "localdomain", "localhost", "lan", "home", "corp", "intranet", "private", "arpa"]);
+
+/** The words of a header value outside comments, each with where it starts, up to the first ";" (the date of a Received). */
+function wordsOf(value: string): { text: string; at: number }[] {
+  const words: { text: string; at: number }[] = [];
+  let word = "";
+  let start = 0;
+  let depth = 0;
+  const end = (): void => {
+    if (word !== "") {
+      words.push({ text: word, at: start });
+      word = "";
+    }
+  };
+  for (let index = 0; index < value.length; index += 1) {
+    const char = value.charAt(index);
+    if (depth > 0) {
+      if (char === "\\") {
+        index += 1;
+      } else if (char === "(") {
+        depth += 1;
+      } else if (char === ")") {
+        depth -= 1;
+      }
+      continue;
+    }
+    if (char === "(") {
+      end();
+      depth = 1;
+    } else if (char === ";") {
+      break;
+    } else if (/\s/.test(char)) {
+      end();
+    } else {
+      if (word === "") {
+        start = index;
+      }
+      word += char;
+    }
+  }
+  end();
+  return words;
+}
+
+/** A host name a hop gives, lowercased, or null for an address, a single label or a name of an internal network. */
+function namedHost(value: string | undefined): string | null {
+  const host = value === undefined ? null : normalizeDomain(value.replace(/^\[|\]$/g, "").replace(/\.$/, ""));
+  if (host === null || isIpLiteral(host) || !host.includes(".")) {
+    return null;
+  }
+  return INTERNAL_SUFFIXES.has(host.slice(host.lastIndexOf(".") + 1)) ? null : host;
+}
+
+/** True when a text names an IP address of the Internet: not a private, loopback or link-local one. */
+function holdsPublicAddress(text: string): boolean {
+  for (const match of text.matchAll(/(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\d.])/g)) {
+    const [a, b] = [Number(match[1]), Number(match[2])];
+    const internal = a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+    if (!internal && a <= 255) {
+      return true;
+    }
+  }
+  for (const match of text.matchAll(/(?<![0-9a-f:])((?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4})(?![0-9a-f:])/gi)) {
+    const address = (match[1] ?? "").toLowerCase();
+    if (/[0-9a-f]/.test(address) && address !== "::1" && !/^(?:fe[89ab]|f[cd])/.test(address) && !address.startsWith("::ffff:")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * The registrable domains of the hosts that the receiving server's own hops name in their "by" part: the newest
+ * Received headers, at most RECEIVED_HOPS of them, down to the hop at which the message came in from an address of
+ * the Internet. Everything below that hop was written before the message reached the account's server, by anybody.
+ */
+export function receivingDomains(received: readonly string[] | undefined): Set<string> {
+  const domains = new Set<string>();
+  for (const value of (received ?? []).slice(0, RECEIVED_HOPS)) {
+    const text = value.slice(0, RECEIVED_LIMIT);
+    const words = wordsOf(text);
+    const from = words[0]?.text.toLowerCase() === "from";
+    let index = from ? 2 : 0;
+    while (index < words.length && words[index]?.text.toLowerCase() !== "by") {
+      index += 1;
+    }
+    const by = words[index];
+    const host = by === undefined ? null : namedHost(words[index + 1]?.text);
+    if (host !== null) {
+      domains.add(registrableDomain(host));
+    }
+    if (from && holdsPublicAddress(text.slice(0, by?.at ?? text.length))) {
+      break;
+    }
+  }
+  return domains;
+}
+
+/**
+ * The sample a message gives for learning which server writes the headers of its account. A header that names a
+ * server counts only when that server is one of the receiving server's own hops (see receivingDomains): a header that
+ * came with the message gives no sample (null). Headers that name no server are taken as they are.
+ */
+export function authSample(values: readonly string[] | undefined, received: readonly string[] | undefined): AuthSample | null {
   const list = values ?? [];
   const newest = list[0];
   if (newest === undefined) {
     return { id: NO_HEADER, count: 0 };
   }
   const id = parseAuthenticationResults(newest).authservId ?? NO_ID;
+  if (id !== NO_ID) {
+    const host = normalizeDomain(id.replace(/\.$/, ""));
+    if (host === null || !receivingDomains(received).has(registrableDomain(host))) {
+      return null;
+    }
+  }
   let count = 0;
   for (const value of list) {
     if ((parseAuthenticationResults(value).authservId ?? NO_ID) !== id) {
@@ -362,11 +475,6 @@ function isStoredSample(value: unknown): value is StoredSample {
   );
 }
 
-/** A sample stored by the earlier version: [id, count]. */
-function isEarlierSample(value: unknown): boolean {
-  return Array.isArray(value) && value.length === 2 && typeof value[0] === "string" && value[0].length <= 255 && Number.isInteger(value[1]);
-}
-
 /** A short digest of a domain (FNV-1a, 32 bits): only whether two samples come from the same domain is needed. */
 function domainDigest(domain: string): string {
   let hash = 0x811c9dc5;
@@ -391,8 +499,10 @@ function spread(samples: readonly Sample[]): boolean {
  * last 20 samples carry the new one, from at least three sender domains on at least three days. The state that the
  * server writes none never changes through samples, so that forged headers in mail that names a client cannot teach
  * a server: it is learned again only after a reset or with "Learn the server again". At most six samples of a day are
- * kept. It is stored under its own key; data that does not validate is dropped, and samples of earlier versions,
- * which did not say where and when they came from, are dropped while the id they established is kept.
+ * kept. A header that names a server gives a sample only when that server is one of the receiving server's own hops
+ * (see authSample). It is stored under its own key, each account marked `received` for that rule; data that does not
+ * validate, and an account stored without the mark (learned before the rule, or in an earlier form), is dropped and
+ * learned anew.
  */
 export class AuthServMemory {
   private readonly accounts: Map<string, AccountServer>;
@@ -408,14 +518,9 @@ export class AuthServMemory {
         if (value === null || typeof value !== "object" || Array.isArray(value)) {
           continue;
         }
-        const { usual, samples } = value as { usual?: unknown; samples?: unknown };
-        if ((usual === null || (typeof usual === "string" && usual.length <= 255)) && Array.isArray(samples)) {
-          if (samples.every(isStoredSample)) {
-            this.accounts.set(accountId, { usual, samples: samples.slice(-AUTHSERV_SAMPLES).map(([id, count, domain, day]) => ({ id, count, domain, day })) });
-          } else if (samples.every(isEarlierSample)) {
-            // Samples of the earlier version say nothing of where and when they came from: the id they established stays.
-            this.accounts.set(accountId, { usual, samples: [] });
-          }
+        const { usual, samples, received } = value as { usual?: unknown; samples?: unknown; received?: unknown };
+        if (received === true && (usual === null || (typeof usual === "string" && usual.length <= 255)) && Array.isArray(samples) && samples.every(isStoredSample)) {
+          this.accounts.set(accountId, { usual, samples: samples.slice(-AUTHSERV_SAMPLES).map(([id, count, domain, day]) => ({ id, count, domain, day })) });
         }
       }
     }
@@ -504,7 +609,7 @@ export class AuthServMemory {
   private async save(): Promise<void> {
     await this.store?.set({
       [this.key]: Object.fromEntries(
-        [...this.accounts].map(([key, value]) => [key, { usual: value.usual, samples: value.samples.map((item): StoredSample => [item.id, item.count, item.domain, item.day]) }]),
+        [...this.accounts].map(([key, value]) => [key, { usual: value.usual, samples: value.samples.map((item): StoredSample => [item.id, item.count, item.domain, item.day]), received: true }]),
       ),
     });
   }

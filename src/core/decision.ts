@@ -853,8 +853,11 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
       // recovered from an unreadable value or names several authors. It is recorded after the failure check.
       const headers = await readHeaders();
       if (headers !== null && effective.source === "from" && effective.sender !== null && effective.recovered !== true && effective.authors === undefined && match.source !== "identity") {
-        const sample = authSample(headers["authentication-results"]);
-        await state.authServ.record(message.accountId, { ...sample, domain: effective.sender.domain, time: now() });
+        // A header that names a server teaches only when one of the receiving server's own hops names it.
+        const sample = authSample(headers["authentication-results"], headers["received"]);
+        if (sample !== null) {
+          await state.authServ.record(message.accountId, { ...sample, domain: effective.sender.domain, time: now() });
+        }
       }
     }
     return byList(match);
