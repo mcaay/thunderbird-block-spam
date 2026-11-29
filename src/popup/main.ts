@@ -669,14 +669,18 @@ async function draw(): Promise<void> {
     return;
   }
   const hasAi = accessPoints.some((point) => point.enabled);
-  const tabId = await activeTabId();
-  scoreState = { ...scoreState, scoring: status.scoring };
   // A command made with a shortcut or from the context menu since the popup was last open is shown with Undo.
-  if (lastCommand === null || !lastCommand.own) {
-    const { command } = await send("lastCommand", {}).catch(() => ({ command: null }));
+  const readCommand = lastCommand === null || !lastCommand.own;
+  const [tabId, command, entries] = await Promise.all([
+    activeTabId(),
+    readCommand ? send("lastCommand", {}).then((reply) => reply.command).catch(() => null) : null,
+    logReader.load(),
+  ]);
+  scoreState = { ...scoreState, scoring: status.scoring };
+  if (readCommand) {
     lastCommand = command === null ? null : { record: command, own: false };
   }
-  log = await logReader.load();
+  log = entries;
   drawCommand(tabId);
 
   if (!setupDone) {

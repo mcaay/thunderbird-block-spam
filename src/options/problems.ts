@@ -1,7 +1,6 @@
 // What the settings page knows about problems and about the state of protection. Every
 // pane and the category list read them from here, so that they cannot disagree.
 
-import { entriesFromArray, whiteListIsOnlyIdentities } from "../core/lists";
 import { actsOnUnknownSenders, findProblems, protectionState, unknownSenderEffects } from "../core/problems";
 import type { Problem, ProtectionState, UnknownSenderEffects } from "../core/problems";
 import { hostGranted } from "./aiState";
@@ -9,7 +8,7 @@ import type { Model } from "./model";
 
 /** Somebody but the user is on the white list. It tells an empty mailbox from one whose contacts came some other way, never whether the scan is done. */
 export function learned(model: Model): boolean {
-  return !whiteListIsOnlyIdentities(entriesFromArray(model.entries));
+  return model.entries.some((entry) => entry.list === "white" && entry.source !== "identity");
 }
 
 /**
