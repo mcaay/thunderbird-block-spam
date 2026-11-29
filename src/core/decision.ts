@@ -1814,7 +1814,8 @@ async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readon
     let scanned = 0;
     try {
       // The lookup pages; a handful of candidates is enough to find the user's own copy. Copies in folders that receive
-      // mail, which anybody can fill with messages of that id, cost nothing and never make the lookup unchecked.
+      // mail, which anybody can fill with messages of that id, cost nothing and never make the lookup unchecked by their
+      // number; while a trusted conversation is looked for, the first of them are read for it (see trustedCopy).
       for await (const page of mail.findByMessageId(accountId, id)) {
         copies.push(...page.filter(candidate));
         if (inThread) {
