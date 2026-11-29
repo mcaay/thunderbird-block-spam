@@ -12,8 +12,11 @@ export const LOG_MAX_ENTRIES = 5000;
 export const LOG_MAX_CHUNKS = LOG_MAX_ENTRIES / LOG_CHUNK_SIZE;
 const LOG_SUBJECT_LIMIT = 200;
 const LOG_DETAIL_LIMIT = 300;
-/** A longer Message-ID is not stored: it could not be looked up when cut. */
-const LOG_MESSAGE_ID_LIMIT = 300;
+/**
+ * A longer Message-ID is not stored: it could not be looked up when cut. The entry keeps the identity of its copy, by
+ * which the message is found again where the decision left it.
+ */
+export const LOG_MESSAGE_ID_LIMIT = 300;
 /**
  * The entries of the Log for dispatches that were interrupted (see PendingDispatches): one per copy and kind, with
  * every service its mail went to, in the order they were asked. No sender, subject or Message-ID: the record keeps none.

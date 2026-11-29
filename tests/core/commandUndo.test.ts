@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import { undoneEntries } from "../../src/core/commands";
+import { fittingAction } from "../../src/core/logAction";
 import { KEY_ENTRIES } from "../../src/core/keys";
 import { entryKey } from "../../src/core/lists";
 import { processedId } from "../../src/core/processed";
@@ -495,5 +496,56 @@ describe("finding the copy that Undo moves back", () => {
     h.mail.idPagesRead = 0;
     expect(await h.engine.undoCommand(outcome.undo)).toMatchObject({ moved: 0, ambiguous: 1 });
     expect(h.mail.idPagesRead).toBe(1);
+  });
+});
+
+describe("undo of a message without a usable Message-ID", () => {
+  const MINUTE = 60 * 1000;
+
+  it("finds a message without a Message-ID by its copy where the command put it, and moves it back", async () => {
+    const h = await harness();
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example", headerMessageId: "" });
+    const outcome = await h.engine.runCommand("block-address", [msg]);
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+    // Another message without a Message-ID there, and one with a Message-ID, are not the message.
+    h.mail.put(JUNK1, { author: msg.author, headerMessageId: "", subject: "Another", date: msg.date, size: msg.size });
+    h.mail.put(JUNK1, { author: msg.author, subject: msg.subject, date: msg.date, size: msg.size });
+    expect(await h.engine.undoCommand(outcome.undo)).toMatchObject({ moved: 1, notFound: 0, ambiguous: 0, back: [{ place: "inbox", folder: INBOX1 }] });
+    expect(h.mail.ids(INBOX1)).toEqual([msg.id]);
+    expect(h.state.entries.get(entryKey("address", "cold@outreach.example", "all"))).toBeUndefined();
+  });
+
+  it("moves nothing when another message there has the same copy, and says so", async () => {
+    const h = await harness();
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example", headerMessageId: "" });
+    const outcome = await h.engine.runCommand("block-address", [msg]);
+    const twin = h.mail.put(JUNK1, { author: msg.author, headerMessageId: "", subject: msg.subject, date: msg.date, size: msg.size });
+    expect(await h.engine.undoCommand(outcome.undo)).toMatchObject({ moved: 0, notFound: 0, ambiguous: 1 });
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id, twin.id]);
+    // A message moved on since is not found, and a folder that is gone holds none.
+    await h.mail.move([msg.id, twin.id], INBOX1);
+    expect(await h.engine.undoCommand(outcome.undo)).toMatchObject({ moved: 0, notFound: 1, ambiguous: 0, failures: [] });
+    h.mail.removeFolder(JUNK1);
+    expect(await h.engine.undoCommand(outcome.undo)).toMatchObject({ moved: 0, notFound: 1, failures: [] });
+  });
+
+  it("offers the action of a decision whose Message-ID was too long to keep, and finds the message by its copy where the decision left it", async () => {
+    const h = await harness();
+    h.protect();
+    h.state.addEntry({ list: "black", kind: "address", value: "cold@outreach.example", scope: "all", source: "manual" }, 1);
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example", headerMessageId: `${"x".repeat(400)}@test`, date: h.clock.now + MINUTE });
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    const logged = h.log().find((item) => item.outcome === "blocked");
+    expect(logged).toMatchObject({ action: "junk", messageId: "", copy: await processedId(msg) });
+    if (logged === undefined) {
+      return;
+    }
+    expect(fittingAction(logged)).toBe("trust");
+    const outcome = await h.engine.runLogAction(logged, "trust");
+    expect(outcome).toMatchObject({ change: "move", move: "moved" });
+    expect(h.mail.ids(INBOX1)).toEqual([msg.id]);
+    expect(await h.engine.undoLogAction(outcome.undo)).toMatchObject({ move: "moved" });
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
   });
 });

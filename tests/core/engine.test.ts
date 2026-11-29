@@ -557,6 +557,32 @@ describe("fast path for new mail", () => {
     expect(h.log()).toMatchObject([{ outcome: "blocked", sender: "a@blocked.example" }]);
   });
 
+  it("goes by the arrival the server wrote, as the periodic check does: mail that arrived before protection is never sent", async () => {
+    const h = await harness();
+    h.state.accessPoints = [accessPoint()];
+    const received = (time: number): Record<string, string[]> => ({ received: [`from mail.prospect.example by mx.mycompany.example; ${new Date(time).toUTCString()}`] });
+    // Arrived an hour before protection was switched on, dated (by a sender's clock that runs fast) after it.
+    const early = h.mail.put(INBOX1, { author: "x@prospect.example", date: h.clock.now + 2 * HOUR, headers: received(h.clock.now - HOUR) });
+    h.protect();
+    const fresh = h.mail.put(INBOX1, { author: "y@prospect.example", date: h.clock.now + HOUR, headers: received(h.clock.now + MINUTE) });
+    h.clock.now += 5 * MINUTE;
+    // The new mail event comes before any periodic check has looked at the folder.
+    expect(h.state.lastTick).toBeNull();
+    await h.engine.handleNewMail(INBOX1, await pages([early, fresh]));
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.ai.calls[0]?.payload).toContain("y@prospect.example");
+    expect(h.ai.calls[0]?.payload).not.toContain("x@prospect.example");
+    expect(h.log()).toMatchObject([{ sender: "y@prospect.example" }]);
+    // The decision used the headers read for the arrival: one read per message.
+    expect(h.mail.headerReads).toBe(2);
+    // The message left alone is recorded: neither the next event nor the periodic check reads it again.
+    await h.engine.handleNewMail(INBOX1, await pages([early]));
+    await h.engine.tick();
+    expect(h.mail.headerReads).toBe(2);
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.mail.ids(INBOX1)).toEqual([early.id, fresh.id]);
+  });
+
   it("handles new mail from the very second protection was switched on", async () => {
     const h = await ready();
     const second = Math.floor(h.clock.now / 1000) * 1000;
@@ -1306,6 +1332,58 @@ describe("screening sweep", () => {
     expect(h.mail.ids(SCREEN1)).toEqual([anna.id]);
     expect(h.log()).toEqual([]);
     expect(h.state.whiteAdded).toBe(true);
+  });
+
+  it("leaves the screening folder of an account whose protection is off unread, and sweeps it once at the first check after it is on again", async () => {
+    const h = await screening();
+    await h.engine.tick();
+    const anna = h.mail.put(SCREEN1, { author: "anna@customer.example" });
+    h.state.settings.accountSwitches = [{ accountId: "account1", on: false, at: h.clock.now }];
+    const read = h.mail.allMessages.bind(h.mail);
+    let screeningReads = 0;
+    h.mail.allMessages = (folder) => {
+      screeningReads += folder.path === SCREEN1.path ? 1 : 0;
+      return read(folder);
+    };
+    // The sender is trusted from the other account, and a check sweeps: nothing of the account that is off is read or moved.
+    await h.engine.learnFromSend("account2", ["anna@customer.example"]);
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick({ sweep: true });
+    expect(screeningReads).toBe(0);
+    expect(h.mail.ids(SCREEN1)).toEqual([anna.id]);
+    expect(h.log()).toEqual([]);
+    // Switched on again by hand: the first check after it sweeps, and the next one does not again.
+    h.clock.now += MINUTE;
+    h.state.settings.accountSwitches = [{ accountId: "account1", on: true, at: h.clock.now }];
+    h.clock.now += 4 * MINUTE;
+    await h.engine.tick();
+    expect(h.mail.ids(INBOX1)).toEqual([anna.id]);
+    expect(h.log()).toMatchObject([{ outcome: "released", sender: "anna@customer.example" }]);
+    const reads = screeningReads;
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(screeningReads).toBe(reads);
+  });
+
+  it("moves nothing when the account's protection is switched off while its folder is read, and sweeps once it is on again", async () => {
+    const h = await screening();
+    await h.engine.tick();
+    const anna = h.mail.put(SCREEN1, { author: "anna@customer.example" });
+    const read = h.mail.allMessages.bind(h.mail);
+    h.mail.allMessages = async function* (folder) {
+      yield* read(folder);
+      h.state.settings.accountSwitches = [{ accountId: "account1", on: false, at: h.clock.now }];
+    };
+    await h.engine.learnFromSend("account1", ["anna@customer.example"]);
+    expect(h.mail.ids(SCREEN1)).toEqual([anna.id]);
+    expect(h.mail.moves).toEqual([]);
+    expect(h.log()).toEqual([]);
+    h.mail.allMessages = read;
+    h.clock.now += MINUTE;
+    h.state.settings.accountSwitches = [{ accountId: "account1", on: true, at: h.clock.now }];
+    h.clock.now += 4 * MINUTE;
+    await h.engine.tick();
+    expect(h.mail.ids(INBOX1)).toEqual([anna.id]);
   });
 });
 
