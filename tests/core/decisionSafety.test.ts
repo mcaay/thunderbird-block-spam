@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AccessPointError } from "../../src/core/chain";
 import { NO_HEADER, NO_ID } from "../../src/core/authResults";
-import { decideMessage } from "../../src/core/decision";
+import { decideMessage, trustOnPass } from "../../src/core/decision";
 import { parseSender } from "../../src/core/address";
 import { applyCommand, commandEffect } from "../../src/core/commands";
 import { applyLogAction, expectsMove, fittingAction, logOffer, offersAction, secondAction } from "../../src/core/logAction";
@@ -2228,7 +2228,7 @@ describe("trusting senders whose mail passed", () => {
   const whiteBy = (h: Harness, source: string): string[] =>
     [...h.state.entries.values()].filter((entry) => entry.list === "white" && entry.source === source).map((entry) => `${entry.kind} ${entry.scope} ${entry.value}`);
 
-  it("puts a direct sender the account's server verified on the white list by its address, with its log entry in one write", async () => {
+  it("puts a direct sender the account's server verified on the white list by its address on its second passed message, with its log entry in one write", async () => {
     const h = await trusting();
     const writes: Record<string, unknown>[] = [];
     const set = h.store.set.bind(h.store);
@@ -2238,8 +2238,13 @@ describe("trusting senders whose mail passed", () => {
     };
     h.mail.put(INBOX1, { author: "Anna <anna@newclient.example>", date: arrived(h), headers: deliveredBy("newclient.example") });
     await h.engine.tick();
+    // The first message that passed trusts nobody.
+    expect(whiteBy(h, "ai")).toEqual([]);
+    expect(h.log()).toMatchObject([{ outcome: "passed", reason: "ai-below" }]);
+    h.mail.put(INBOX1, { author: "Anna <anna@newclient.example>", date: arrived(h), headers: deliveredBy("newclient.example") });
+    await h.engine.tick();
     expect(whiteBy(h, "ai")).toEqual(["address all anna@newclient.example"]);
-    const [row] = h.log() as [LogEntry];
+    const row = h.log().at(-1) as LogEntry;
     expect(row).toMatchObject({ outcome: "passed", reason: "ai-below-trusted" });
     expect(writes.some((items) => Object.keys(items).some((key) => key.startsWith("log")) && "entries" in items)).toBe(true);
     // Its later mail is trusted and sent nowhere, and teaches nothing about the account's server: the user never wrote to it.
@@ -2247,7 +2252,7 @@ describe("trusting senders whose mail passed", () => {
     const before = samples();
     h.mail.put(INBOX1, { author: "anna@newclient.example", date: arrived(h), headers: deliveredBy("newclient.example") });
     await h.engine.tick();
-    expect(h.ai.calls).toHaveLength(1);
+    expect(h.ai.calls).toHaveLength(2);
     expect(h.log().at(-1)).toMatchObject({ outcome: "trusted", reason: "white-address" });
     expect(samples()).toBe(before);
     // Block on its row takes it back: the address moves to the black list.
@@ -2260,11 +2265,17 @@ describe("trusting senders whose mail passed", () => {
     g.state.settings.newEntryScope = "account";
     g.mail.put(INBOX1, { author: "bob@vendor.example", date: arrived(g), headers: deliveredBy("vendor.example") });
     await g.engine.tick();
+    g.mail.put(INBOX1, { author: "bob@vendor.example", date: arrived(g), headers: deliveredBy("vendor.example") });
+    await g.engine.tick();
     expect(whiteBy(g, "ai")).toEqual(["address account1 bob@vendor.example"]);
   });
 
   it("trusts nobody who is not a direct, verified sender, nor anybody while it is off, in observation mode or for a spam verdict", async () => {
     const h = await trusting();
+    // Earlier mail of every one of them passed, so that only what this test is about keeps them off the white list.
+    for (const sender of ["a@unverified.example", "b@noheader.example", "c@list.example", "service@paypal.com", "d@two.example", "f@four.example", "g@one.example", "j@delegated.example", "orig@client5.example", "h@observed.example", "i@off.example"]) {
+      h.state.passed.add({ outcome: "passed", test: false, sender });
+    }
     const nameless = { "authentication-results": ["dkim=pass header.d=one.example; dmarc=pass header.from=one.example"] };
     h.mail.put(INBOX1, { author: "a@unverified.example", date: arrived(h), headers: { "authentication-results": [`${SERVER}; dkim=none; dmarc=none`] } });
     h.mail.put(INBOX1, { author: "b@noheader.example", date: arrived(h) });
@@ -2298,6 +2309,7 @@ describe("trusting senders whose mail passed", () => {
 
   it("trusts nobody whose message was scored without its text, which Thunderbird did not give", async () => {
     const h = await trusting();
+    h.state.passed.add({ outcome: "passed", test: false, sender: "anna@newclient.example" });
     h.mail.failBody = true;
     h.mail.put(INBOX1, { author: "anna@newclient.example", date: arrived(h), headers: verifiedBy("newclient.example") });
     for (let tick = 0; tick < 3; tick += 1) {
@@ -2310,6 +2322,8 @@ describe("trusting senders whose mail passed", () => {
 
   it("stores the white list entry with the log entry or not at all", async () => {
     const h = await trusting();
+    h.mail.put(INBOX1, { author: "anna@newclient.example", date: arrived(h), headers: deliveredBy("newclient.example") });
+    await h.engine.tick();
     const set = h.store.set.bind(h.store);
     h.store.set = async (items) => {
       if ("entries" in items && Object.keys(items).some((key) => key.startsWith("log"))) {
@@ -2320,7 +2334,39 @@ describe("trusting senders whose mail passed", () => {
     h.mail.put(INBOX1, { author: "anna@newclient.example", date: arrived(h), headers: deliveredBy("newclient.example") });
     await h.engine.tick().catch(() => undefined);
     expect(whiteBy(h, "ai")).toEqual([]);
-    expect(h.log()).toEqual([]);
+    expect(h.log().map((entry) => entry.reason)).toEqual(["ai-below"]);
+  });
+
+  it("trusts an address only on its second passed message, never on the first, and never on one of a test", async () => {
+    const h = await trusting();
+    // A test of selected messages passes the sender: that is no real message.
+    const tested = h.mail.put(h.mail.addFolder({ accountId: "account1", path: "/Archive" }), { author: "anna@newclient.example", date: arrived(h), headers: deliveredBy("newclient.example") });
+    await h.engine.scoreSelected([tested]);
+    h.mail.put(INBOX1, { author: "anna@newclient.example", date: arrived(h), headers: deliveredBy("newclient.example") });
+    // Another address of the domain passed before: it is not this one.
+    h.mail.put(INBOX1, { author: "bob@newclient.example", date: arrived(h), headers: deliveredBy("newclient.example") });
+    await h.engine.tick();
+    expect(whiteBy(h, "ai")).toEqual([]);
+    expect(h.log().map((entry) => [entry.sender, entry.test, entry.reason])).toEqual([
+      ["anna@newclient.example", true, "ai-below"],
+      ["anna@newclient.example", false, "ai-below"],
+      ["bob@newclient.example", false, "ai-below"],
+    ]);
+    // The second real message of the address that passed puts it on the white list.
+    h.mail.put(INBOX1, { author: "Anna <anna@newclient.example>", date: arrived(h), headers: deliveredBy("newclient.example") });
+    h.mail.put(INBOX1, { author: "carl@newclient.example", date: arrived(h), headers: deliveredBy("newclient.example") });
+    await h.engine.tick();
+    expect(whiteBy(h, "ai")).toEqual(["address all anna@newclient.example"]);
+    expect(h.log().slice(-2).map((entry) => [entry.sender, entry.reason])).toEqual([
+      ["anna@newclient.example", "ai-below-trusted"],
+      ["carl@newclient.example", "ai-below"],
+    ]);
+    // When the entry is stored, the index of passed senders must still hold the address: otherwise nobody is trusted.
+    const later = { ...(h.log().at(-1) as LogEntry), sender: "dan@vendor.example", reason: "ai-below-trusted" };
+    expect(trustOnPass(later, h.state)).toBeNull();
+    expect(later.reason).toBe("ai-below");
+    const again = { ...(h.log().at(-1) as LogEntry), sender: "carl@newclient.example", reason: "ai-below-trusted" };
+    expect(trustOnPass(again, h.state)).toMatchObject({ list: "white", kind: "address", value: "carl@newclient.example", source: "ai" });
   });
 });
 

@@ -218,13 +218,19 @@ describe("decision for one message", () => {
     expect(h.mail.ids(JUNK1)).toEqual([big.id, sealed.id, small.id]);
     expect([...h.state.entries.values()].filter((entry) => entry.source === "ai").map((entry) => entry.value)).toEqual(["c@small.example"]);
 
-    // A verified sender whose large message passed is not trusted, also with the switch on; one of a smaller message is.
+    // A verified sender whose large message passed is not trusted, also with the switch on and after an earlier message
+    // of it passed; one of a smaller message is.
     (h.state.settings as unknown as Record<string, unknown>).trustPassedSenders = true;
     h.ai.replies["*"] = 0.1;
+    h.mail.put(INBOX1, { author: "anna@newclient.example", date: arrived(h), headers: verifiedBy("newclient.example") });
+    h.mail.put(INBOX1, { author: "bob@otherclient.example", date: arrived(h), headers: verifiedBy("otherclient.example") });
+    await h.engine.tick();
     h.mail.put(INBOX1, { author: "anna@newclient.example", date: arrived(h), size: large, headers: verifiedBy("newclient.example") });
     h.mail.put(INBOX1, { author: "bob@otherclient.example", date: arrived(h), headers: verifiedBy("otherclient.example") });
     await h.engine.tick();
-    expect(h.log().slice(-2).map((entry) => [entry.sender, entry.outcome, entry.reason])).toEqual([
+    expect(h.log().slice(-4).map((entry) => [entry.sender, entry.outcome, entry.reason])).toEqual([
+      ["anna@newclient.example", "passed", "ai-below"],
+      ["bob@otherclient.example", "passed", "ai-below"],
       ["anna@newclient.example", "passed", "ai-below"],
       ["bob@otherclient.example", "passed", "ai-below-trusted"],
     ]);
