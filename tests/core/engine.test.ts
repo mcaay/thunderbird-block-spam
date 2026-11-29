@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AccessPointError } from "../../src/core/chain";
+import { AccessPointError, onToolHold } from "../../src/core/chain";
 import { NEWEST_COUNT, receivedTime, WINDOW_MS } from "../../src/core/engine";
 import { DIAGNOSTICS } from "../../src/core/diagnostics";
 import type { ScanProgress } from "../../src/core/engine";
@@ -1370,6 +1370,35 @@ describe("test tools", () => {
     h.ai.replies["*"] = 0.97;
     expect(await h.engine.testAccessPoint(point)).toEqual({ ok: true, score: 0.97 });
     expect(point).toMatchObject({ needsAttention: true, hold: "tool", lastError: DIAGNOSTICS.toolCall, cooldownUntil: 0 });
+  });
+
+  it("keeps a hold that came while the Test ran, and changes nothing of a service edited meanwhile", async () => {
+    // Another request held the service after a tool call while the sample was on its way: the passing Test keeps it.
+    const h = await harness();
+    const point = accessPoint();
+    h.state.accessPoints = [point];
+    h.ai.replies["*"] = () => {
+      Object.assign(point, { needsAttention: true, hold: "tool", lastError: DIAGNOSTICS.toolCall });
+      return 0.97;
+    };
+    expect(await h.engine.testAccessPoint(point)).toEqual({ ok: true, score: 0.97 });
+    expect(point).toMatchObject({ needsAttention: true, hold: "tool", lastError: DIAGNOSTICS.toolCall });
+    // Saved with another model while the sample was on its way, and held since for a failure of the new one: the Test
+    // of the old one ends nothing; and a tool call of the old one holds nothing, because Save ended such a hold.
+    for (const reply of [0.97, new AccessPointError("tool", DIAGNOSTICS.toolCall)]) {
+      const edited = accessPoint();
+      h.state.accessPoints = [edited];
+      h.ai.replies["*"] = () => {
+        Object.assign(edited, { model: "model-2", needsAttention: reply === 0.97, hold: reply === 0.97 ? "sample" : undefined, lastError: reply === 0.97 ? "HTTP 404" : "" });
+        if (reply instanceof Error) {
+          throw reply;
+        }
+        return reply;
+      };
+      await h.engine.testAccessPoint(edited);
+      expect(edited, String(reply)).toMatchObject(reply === 0.97 ? { needsAttention: true, hold: "sample", lastError: "HTTP 404" } : { needsAttention: false, lastError: "" });
+      expect(onToolHold(edited)).toBe(false);
+    }
   });
 
   it("ends a hold for a failure that the sample got too when a Test passes, because the service works again", async () => {

@@ -1677,8 +1677,9 @@ export class Engine {
    * or 422, and keeps the first one it accepted (`outputCap`) for the requests that carry mail, which never try one;
    * a service edited meanwhile keeps none, and its own test learns it. An answer that asks to use a tool holds the
    * service, as it does with real mail. A test that passes clears what the service showed before, a hold after a
-   * failure that the sample got too included, because the service works again; a hold after a tool call stays, only
-   * Save of the service clears it.
+   * failure that the sample got too included, because the service works again; a hold after a tool call stays, also
+   * one that another request set while the test ran, only Save of the service clears it. A test of a service that was
+   * edited while it ran changes nothing of it: its result is about a configuration that is gone.
    */
   async testAccessPoint(point: AccessPoint): Promise<AccessPointTestResult> {
     const { state, ai } = this.deps;
@@ -1701,12 +1702,15 @@ export class Engine {
         }
       }
       let changed = false;
-      if (answer.cap !== undefined && point.outputCap !== answer.cap && sameRequest(point, request)) {
+      // A service edited while it was tested keeps what it has: the test was of a configuration that is gone.
+      const current = sameRequest(point, request);
+      if (answer.cap !== undefined && point.outputCap !== answer.cap && current) {
         point.outputCap = answer.cap;
         changed = true;
       }
+      // Read when the answer is there: a hold after a tool call that another request set meanwhile stays too.
       const held = onToolHold(point);
-      if ((point.needsAttention && !held) || point.cooldownUntil !== 0 || (point.lastError !== "" && !held)) {
+      if (current && ((point.needsAttention && !held) || point.cooldownUntil !== 0 || (point.lastError !== "" && !held))) {
         point.needsAttention = held;
         if (!held) {
           delete point.hold;
@@ -1720,8 +1724,9 @@ export class Engine {
       }
       return { ok: true, score: answer.score };
     } catch (error) {
-      if (error instanceof AccessPointError && error.kind === "tool") {
-        // A harmless sample proves nothing about the next message: the service gets no mail until it is edited and saved.
+      if (error instanceof AccessPointError && error.kind === "tool" && sameRequest(point, request)) {
+        // A harmless sample proves nothing about the next message: the service gets no mail until it is edited and
+        // saved. A service edited while it was tested was saved since, which is what ends such a hold.
         point.needsAttention = true;
         point.hold = "tool";
         point.lastError = error.message;
