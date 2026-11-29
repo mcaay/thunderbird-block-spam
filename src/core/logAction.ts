@@ -122,9 +122,16 @@ function decidingWithout(entries: EntryMap, sender: Sender, accountId: string, w
   return matchSender(rest, sender, accountId);
 }
 
+/** The domains never put on the black list as a whole: those of the user's own addresses and of the identity entries of the lists. */
+export function neverBlockedDomains(own: Iterable<string>, publicDomains: ReadonlySet<string>, entries: EntryMap): Set<string> {
+  return new Set([...ownDomains(own, publicDomains), ...identityDomains(entries)]);
+}
+
 /**
  * What an action of a log row would change, given the lists as they are now. A command never changes more than its
  * label says, so the action works on the entry that decided:
+ * - Mail in the user's own name: Block and "spam" only move the message to Junk, and nothing else is offered.
+ * - "spam" and "inbox" only move the message: the sender keeps whatever the lists say about it.
  * - The lists already say it (trust while a white entry decides, block while a black one does): nothing changes.
  * - trust while a black entry decides: that entry moves to the white list, as an address or as a domain, whichever it
  *   is. A block of one address is undone for that address, not by trusting its whole domain. When a white entry
@@ -134,16 +141,11 @@ function decidingWithout(entries: EntryMap, sender: Sender, accountId: string, w
  * - block while a white domain entry decides, or after a decision that trusted the sender: only the address is added
  *   to the black list. A blocked address stays blocked inside a trusted domain, and the domain keeps its trust.
  * - No entry decides (an observed AI verdict, a move without a verdict, a sender that passed): the smart target is
- *   added, the exact inverse of what the AI does when it blocks. A company goes on the list as a whole, an address
- *   at a public provider alone.
- * Null when the entry has no sender to act on.
+ *   added. A company goes on the list as a whole, an address at a public provider alone; a block never lists a domain
+ *   of neverBlockedDomains as a whole, only the address.
+ * Null when the entry has no sender to act on. `ownDomains`: neverBlockedDomains of `own`, for a caller that asks about
+ * many rows of the same lists; read here otherwise.
  */
-/** The domains never put on the black list as a whole: those of the user's own addresses and of the identity entries of the lists. */
-export function neverBlockedDomains(own: Iterable<string>, publicDomains: ReadonlySet<string>, entries: EntryMap): Set<string> {
-  return new Set([...ownDomains(own, publicDomains), ...identityDomains(entries)]);
-}
-
-/** `ownDomains`: neverBlockedDomains of `own`, for a caller that asks about many rows of the same lists; read here otherwise. */
 export function logOffer(
   state: { entries: EntryMap; publicDomains: ReadonlySet<string>; newEntryScope: (accountId: string) => Scope; own?: ReadonlySet<string>; ownDomains?: ReadonlySet<string> },
   entry: Pick<LogEntry, "accountId" | "sender" | "outcome"> & { unread?: boolean },

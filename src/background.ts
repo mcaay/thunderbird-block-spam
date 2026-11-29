@@ -677,7 +677,7 @@ function scanStillNeeded(state: AppState): boolean {
  * protected, so it does not count.
  */
 function scanCovers(state: AppState): boolean {
-  // Null: an installation that counted as scanned, whose record coverAccounts has not filled yet.
+  // Null: an installation from before the record, which counts as scanned until a complete scan replaces it.
   return (state.scanned === null || state.scanned.length > 0) && unscannedProtected.length === 0;
 }
 

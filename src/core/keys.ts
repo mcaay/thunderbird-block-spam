@@ -24,6 +24,12 @@ export const KEY_APPROVED_DESTINATIONS = "approvedDestinations";
 export const KEY_SENT_WATCHED = "sentWatched";
 /** When messages were sent for scoring in the last hour, see ScoringCeiling. */
 export const KEY_SCORING_LEDGER = "scoringLedger";
+/** The senders whose mail passed, as digests, see PassedIndex. */
+export const KEY_PASSED = "passedSenders";
+/** The requests whose message is not logged yet, see PendingDispatches. */
+export const KEY_PENDING_DISPATCHES = "pendingDispatches";
+/** Which server writes the Authentication-Results headers of each account, see AuthServMemory. */
+export const KEY_AUTHSERV = "authservIds";
 export const PREFIX_PROCESSED_IN = "processed:in:";
 export const PREFIX_PROCESSED_SENT = "processed:sent:";
 export const PREFIX_LOG = "log:";

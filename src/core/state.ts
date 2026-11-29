@@ -2,7 +2,7 @@
 // writer; nothing depends on this object surviving, it is rebuilt from storage.
 
 import { buildPublicDomains } from "./address";
-import { AuthServMemory, KEY_AUTHSERV } from "./authResults";
+import { AuthServMemory } from "./authResults";
 import { isDeferred } from "./decision";
 import { withCoverage } from "./folders";
 import { DEFAULT_FORWARD_LABELS, EARLIER_FORWARD_LABELS } from "./forward";
@@ -12,9 +12,12 @@ import type { AddResult, EntryMap, NewEntry } from "./lists";
 import {
   EMPTY_LOG_META,
   KEY_ACCESS_POINTS,
+  KEY_AUTHSERV,
   KEY_ENTRIES,
   KEY_LOG_META,
   KEY_META,
+  KEY_PASSED,
+  KEY_PENDING_DISPATCHES,
   KEY_SCORING_LEDGER,
   KEY_SENT_WATCHED,
   KEY_SETTINGS,
@@ -29,7 +32,7 @@ import { UNRESOLVED_FORWARD_DAYS, UnresolvedForwardIndex } from "./problems";
 import type { UnresolvedForwards } from "./problems";
 import type { KeyValueStore } from "./ports";
 import { ProcessedSet } from "./processed";
-import { KEY_PASSED, KEY_PENDING_DISPATCHES, PassedIndex, PendingDispatches, ScoringCeiling } from "./recent";
+import { PassedIndex, PendingDispatches, ScoringCeiling } from "./recent";
 import type { PendingDispatch } from "./recent";
 import {
   asArray,
@@ -125,15 +128,16 @@ export class AppState {
    * had passed): per account, its Sent folders. An account, or a Sent folder of it, that is not in it was never
    * scanned, and the people the user writes to from there count as unknown senders. Contacts learned in other ways
    * (a message sent, the Sent folders watched, a trust by hand) never stand in for it.
-   * Null for an installation from before this that counts as scanned: the background fills it with every account
-   * and Sent folder there is, once.
+   * Null for an installation from before this whose scan wrote entries: it counts as scanned while each of its
+   * accounts waits for a scan of its own (see coverAccounts in the background), until a complete scan replaces it.
    */
   scanned: ScannedAccount[] | null;
   /** The start date of the last complete scan, the user's choice of how far back the contacts go. Null for none. */
   scanFrom: number | null;
   /**
-   * Thunderbird was seen to grant the permission to send personal communications. Where it has data collection
-   * permissions, that permission missing after this means the user withdrew it, and nothing is sent.
+   * Thunderbird was seen to grant one of the permissions to send mail (personal communications, personally
+   * identifying information). Where it has data collection permissions, both are needed after this: one missing
+   * means the user withdrew it, and nothing is sent.
    */
   mailConsentSeen: boolean;
   /**
@@ -263,8 +267,8 @@ export class AppState {
     const accessPoints = raw[KEY_ACCESS_POINTS] === undefined ? [] : validateAccessPoints(raw[KEY_ACCESS_POINTS]);
 
     let meta: Meta;
-    // Stored before the scan was remembered: a scan that wrote entries is taken as complete, once, so that an
-    // update does not ask for the scan again (null: the background fills it with every account and Sent folder).
+    // Stored before the scan was remembered: a scan that wrote entries is taken as complete (null, see scanned), so
+    // that an update does not ask for the scan again.
     const migratedScan = holdsScanEntries(entries) ? null : [];
     if (raw[KEY_META] === undefined) {
       meta = {

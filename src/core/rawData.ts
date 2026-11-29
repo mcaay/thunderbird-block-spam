@@ -3,8 +3,7 @@
 // is the kind of file people attach to a bug report: API keys and sign-ins are left out,
 // and so is the index of senders whose mail passed, which rescues nothing.
 
-import { KEY_ACCESS_POINTS, KEY_PENDING_SIGN_IN } from "./keys";
-import { KEY_PASSED } from "./recent";
+import { KEY_ACCESS_POINTS, KEY_PASSED, KEY_PENDING_SIGN_IN } from "./keys";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

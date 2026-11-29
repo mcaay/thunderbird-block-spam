@@ -1,5 +1,5 @@
-// Processed sets: which messages were already handled. The only pipeline state.
-// Stored in per-day buckets and pruned after 30 days.
+// Processed sets: which messages were already handled, by the identity of the exact copy. Stored per day, in parts of
+// at most 100 ids, and pruned after 30 days.
 
 import type { MessageInfo } from "./types";
 

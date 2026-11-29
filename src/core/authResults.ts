@@ -447,8 +447,6 @@ export function explicitFailure(values: readonly string[] | undefined, sender: S
   return dmarcFor(results, sender, true).some((item) => item.result === "fail") ? summaryOf(results) : null;
 }
 
-/** The storage key of AuthServMemory. */
-export const KEY_AUTHSERV = "authservIds";
 
 /** How many messages per account the memory keeps. */
 export const AUTHSERV_SAMPLES = 20;

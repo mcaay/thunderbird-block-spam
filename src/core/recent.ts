@@ -1,11 +1,10 @@
-// What recent decisions say, kept in memory: the senders whose mail passed, and how many messages were sent for
-// scoring in the last hour.
+// What recent decisions and requests leave behind: the senders whose mail passed, the tries of messages that could not
+// be read, how many messages were sent for scoring in the last hour and the requests whose message is not logged yet,
+// and the check right before a request goes.
 
 import { parseSender, registrableDomain } from "./address";
 import type { AccessPoint, LogEntry, Settings, Target } from "./types";
 
-/** The storage key of the PassedIndex. */
-export const KEY_PASSED = "passedSenders";
 /** How many addresses, and how many domains, the index keeps: the oldest go first. */
 export const PASSED_LIMIT = 5000;
 
@@ -175,8 +174,6 @@ export class ScoringCeiling {
   }
 }
 
-/** The storage key of the PendingDispatches. */
-export const KEY_PENDING_DISPATCHES = "pendingDispatches";
 /** How many pending dispatches are kept at most: a decision or a test has a few at a time, the newest are kept. */
 export const PENDING_LIMIT = 100;
 
