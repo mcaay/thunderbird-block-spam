@@ -1172,6 +1172,12 @@
   "logHint": {
     "message": "Ostatnie 5000 decyzji i ocen testowych Block Spam, bez treści wiadomości."
   },
+  "reason_unconfirmed": {
+    "message": "Dostarczenie niepotwierdzone: Block Spam zatrzymał się, zanim usługa odpowiedziała, więc zapisano tylko usługę i czas"
+  },
+  "reason_sent_unreadable": {
+    "message": "Thunderbird nie mógł odczytać adresatów tej wysłanej wiadomości, więc nie trafili na białą listę"
+  },
   "scanSkipped": {
     "message": "Wiadomości napisane przez kogoś innego: $1. Ich adresaci nie trafili na białą listę."
   },

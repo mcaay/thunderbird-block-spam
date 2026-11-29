@@ -1,6 +1,7 @@
 // The decision log: stored in chunks and capped at 5000 entries. Message bodies are never stored.
 
 import type { LogMeta } from "./keys";
+import type { PendingDispatch } from "./recent";
 import { asArray, asBoolean, asFolderRef, asNumber, asOneOf, asRecord, asString, ValidationError } from "./settings";
 import type { Action, LogEntry, MessageInfo, Outcome } from "./types";
 
@@ -18,6 +19,51 @@ export const LOG_MESSAGE_ID_LIMIT = 300;
  * decides nothing, and the message is not recorded as processed.
  */
 export const REASON_UNDECIDED = "undecided";
+/**
+ * The reason of an entry about requests that went out, or were about to, when the background stopped before their
+ * message was logged: their delivery is not confirmed. It names the services and the time, and nothing of the message.
+ */
+export const REASON_UNCONFIRMED = "unconfirmed";
+/**
+ * The reason of an entry about a sent message whose recipients Thunderbird could not read at three watches in a row:
+ * nobody was learned from it, and the mail of its account no longer waits for it.
+ */
+export const REASON_SENT_UNREADABLE = "sent-unreadable";
+
+/**
+ * The entries of the Log for dispatches that were interrupted (see PendingDispatches): one per copy and kind, with
+ * every service its mail went to, in the order they were asked. No sender, subject or Message-ID: the record keeps none.
+ */
+export function unconfirmedEntries(dispatches: readonly PendingDispatch[]): LogEntry[] {
+  const groups = new Map<string, PendingDispatch[]>();
+  for (const dispatch of [...dispatches].sort((a, b) => a.time - b.time)) {
+    const key = `${dispatch.test ? "test" : "in"} ${dispatch.copy}`;
+    groups.set(key, [...(groups.get(key) ?? []), dispatch]);
+  }
+  return [...groups.values()].map((group) => {
+    const first = group[0] as PendingDispatch;
+    return {
+      time: first.time,
+      accountId: first.accountId,
+      account: first.account,
+      sender: "",
+      via: "",
+      subject: "",
+      outcome: "no-verdict",
+      action: "none",
+      score: null,
+      accessPoint: "",
+      reason: REASON_UNCONFIRMED,
+      detail: "",
+      observed: false,
+      test: first.test,
+      messageId: "",
+      copy: first.copy,
+      sentTo: group.map((item) => item.name),
+      sentToIds: group.map((item) => item.service),
+    };
+  });
+}
 
 /** The entry about a message in an account of this name, with nothing decided: `fields` on top of the empty values. */
 export function logEntry(message: MessageInfo, time: number, account: string, fields: Partial<LogEntry> = {}): LogEntry {

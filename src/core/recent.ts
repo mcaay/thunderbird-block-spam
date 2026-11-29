@@ -2,7 +2,7 @@
 // scoring in the last hour.
 
 import { parseSender, registrableDomain } from "./address";
-import type { LogEntry, Target } from "./types";
+import type { AccessPoint, LogEntry, Settings, Target } from "./types";
 
 /** The storage key of the PassedIndex. */
 export const KEY_PASSED = "passedSenders";
@@ -132,13 +132,18 @@ export class ScoringCeiling {
 
   /** One message, when the first service gets its mail. Resolves when the ledger is stored. */
   async record(now: number): Promise<void> {
+    await this.persist(this.note(now)).catch(() => undefined);
+  }
+
+  /** Counts one message in memory and returns the ledger to store, for a caller that stores it with other data. */
+  note(now: number): number[] {
     this.times.push(now);
     if (this.times.length > 1 && now < (this.times.at(-2) as number)) {
       // The clock went back: the times stay in order, oldest first.
       this.times.sort((a, b) => a - b);
     }
     this.prune(now);
-    await this.persist([...this.times]).catch(() => undefined);
+    return [...this.times];
   }
 
   /** The stored ledger, read leniently: what is not a time of the last hour is left out. */
@@ -159,4 +164,114 @@ export class ScoringCeiling {
     this.times = [...this.times, ...sent.map((entry) => entry.time)].sort((a, b) => a - b);
     this.prune(now);
   }
+}
+
+/** The storage key of the PendingDispatches. */
+export const KEY_PENDING_DISPATCHES = "pendingDispatches";
+/** How many pending dispatches are kept at most: a decision or a test has a few at a time, the newest are kept. */
+export const PENDING_LIMIT = 100;
+
+/**
+ * A request that carries the mail of a message, noted before it goes and settled when the message is logged: the
+ * identity of the exact copy as a digest (see processedId), the account, the service and the time. No sender, subject
+ * or other text of the message.
+ */
+export interface PendingDispatch {
+  accountId: string;
+  /** The name of the account then, for the Log. */
+  account: string;
+  /** The identity of the copy, see processedId: its account and a hash. */
+  copy: string;
+  /** The id of the service, and its name then. */
+  service: string;
+  name: string;
+  time: number;
+  /** A test of selected messages, not a decision. */
+  test: boolean;
+}
+
+function isPendingDispatch(value: unknown): value is PendingDispatch {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const item = value as Record<string, unknown>;
+  return (
+    ["accountId", "account", "copy", "service", "name"].every((field) => typeof item[field] === "string") &&
+    typeof item.time === "number" &&
+    Number.isFinite(item.time) &&
+    typeof item.test === "boolean"
+  );
+}
+
+/**
+ * The requests whose mail went out, or was about to, while their message was not logged yet. One that is still here
+ * when the state loads was interrupted (Thunderbird closed or the background stopped before the decision was logged):
+ * the Log shows it as a dispatch whose delivery is not confirmed.
+ */
+export class PendingDispatches {
+  private items: PendingDispatch[] = [];
+
+  /** The stored list, read leniently: what is not a dispatch is left out. */
+  static read(value: unknown): PendingDispatch[] {
+    return Array.isArray(value) ? value.filter(isPendingDispatch).slice(-PENDING_LIMIT) : [];
+  }
+
+  all(): PendingDispatch[] {
+    return [...this.items];
+  }
+
+  set(items: readonly PendingDispatch[]): void {
+    this.items = [...items];
+  }
+
+  /** The list with this dispatch, in place of one to the same service for the same copy. */
+  with(dispatch: PendingDispatch): PendingDispatch[] {
+    const others = this.items.filter((item) => !sameDispatch(item, dispatch));
+    return [...others, { ...dispatch }].slice(-PENDING_LIMIT);
+  }
+
+  /** The list without the dispatches of this copy, or null when it holds none. */
+  without(copy: string, test: boolean): PendingDispatch[] | null {
+    const left = this.items.filter((item) => item.copy !== copy || item.test !== test);
+    return left.length === this.items.length ? null : left;
+  }
+}
+
+function sameDispatch(a: PendingDispatch, b: PendingDispatch): boolean {
+  return a.copy === b.copy && a.service === b.service && a.test === b.test;
+}
+
+/** The fields a request of a service is made of, as the AI layer reads them once before it sends (see createAi). */
+export type RequestFields = Pick<AccessPoint, "type" | "endpoint" | "apiKey" | "model">;
+
+export function requestOf(point: AccessPoint): RequestFields {
+  return { type: point.type, endpoint: point.endpoint, apiKey: point.apiKey, model: point.model };
+}
+
+/**
+ * Asked last before a request goes, after its reservation was stored: the service is still there, switched on and
+ * holds the request that was checked, and the user's agreement still covers its route. A service saved or replaced
+ * while the reservation was stored sends nothing.
+ */
+export function sendsAsChecked(
+  points: readonly AccessPoint[],
+  point: AccessPoint,
+  request: RequestFields,
+  routeApproved?: (point: AccessPoint) => boolean,
+): boolean {
+  const live = points.find((item) => item.id === point.id);
+  if (live === undefined || !live.enabled) {
+    return false;
+  }
+  const now = requestOf(live);
+  const same = now.type === request.type && now.endpoint === request.endpoint && now.apiKey === request.apiKey && now.model === request.model;
+  return same && (routeApproved?.(live) ?? true);
+}
+
+/**
+ * The settings that tell who sent a forwarded message: the forwarding mailboxes and the labels of their header lines.
+ * A request whose sender was resolved with others is not sent.
+ */
+export function forwardResolution(settings: Pick<Settings, "forwardingMailboxes" | "forwardLabels">): string {
+  return JSON.stringify([settings.forwardingMailboxes, settings.forwardLabels]);
 }

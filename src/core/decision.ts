@@ -16,6 +16,7 @@ import { MoveCancelled, moveMessages } from "./move";
 import { buildPayload, MAX_BODY_MESSAGE_SIZE, SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort, MimePart } from "./ports";
 import { sameFolder } from "./ports";
+import { forwardResolution, requestOf, sendsAsChecked } from "./recent";
 import { isSpam } from "./score";
 import type { AppState } from "./state";
 import type { AccessPoint, Action, Entry, FolderRef, LogEntry, MessageInfo, Outcome, Sender, Target } from "./types";
@@ -487,6 +488,8 @@ export interface DecisionDeps {
   state: AppState;
   mail: MailPort;
   ai: AiPort;
+  /** True while the user's agreement covers the route a request of this service takes, see sendsAsChecked. */
+  routeApproved?(point: AccessPoint): boolean;
   now: () => number;
   accountName(accountId: string): string;
   junkFolder(accountId: string): Promise<FolderRef | null>;
@@ -565,6 +568,8 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   const reader = new MessageReader(mail, message, readAlready);
   // The server the account's mail usually comes from, as known before this message.
   const usualId = state.authServ.usual(message.accountId);
+  // What tells who sent a forwarded message, as the sender is resolved: a request goes only while it holds.
+  const resolvedWith = forwardResolution(state.settings);
   const effective = await reader.effectiveSender(state);
   const observing = (): boolean => state.settings.observation;
   /** Protection is on and the account still protected. */
@@ -704,7 +709,13 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   if (listed() === null && effective.sender !== null) {
     const headers = await readHeaders();
     const ids = headers === null ? [] : repliedIds(headers);
-    if (ids.length > 0 && !(await learnRepliedTo(deps, message, ids)) && listed() === null && firstReplyWait(state, `${message.accountId} ${message.id}`)) {
+    const replied = ids.length > 0 ? await learnRepliedTo(deps, message, ids) : true;
+    if (replied === "incomplete" && listed() === null && !lastUnreadableTry(state, `reply ${message.accountId} ${message.id}`)) {
+      // The user's message was found, but a recipient of it could not be read, and it may be this sender: the decision
+      // waits, at most three times, as for a sent message of a Sent folder whose recipients cannot be read.
+      return defer();
+    }
+    if (replied === false && listed() === null && firstReplyWait(state, `${message.accountId} ${message.id}`)) {
       // None of them is the user's own message yet: the decision waits once, then scores as before.
       return defer();
     }
@@ -792,25 +803,39 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   }
   /**
    * Still to be scored by this service: nothing changed that would decide the message otherwise. Protection, the
-   * account's switch for AI services, the sender and every other author, and the service are checked right before
-   * every request.
+   * account's switch for AI services, the sender and every other author, the forwarding mailboxes with their labels
+   * and the choice for forwards whose original sender cannot be found, and the service are checked right before every
+   * request.
    */
   const wanted = (point: AccessPoint): boolean =>
     active() &&
     accountAsksAi(state.settings, message.accountId) &&
     listed() === null &&
     !coAuthorListed() &&
+    !(effective.sender === null && effective.forwarder !== null && state.settings.forwardUnresolved === "never") &&
+    forwardResolution(state.settings) === resolvedWith &&
     state.accessPoints.some((item) => item.id === point.id && item.enabled);
   // The message counts against the hourly ceiling once, when the first service gets its mail: a failure before any
   // request costs nothing.
   let counted = false;
   const result = await scorePayload(deps, payload, (point) => !wanted(point), async (point) => {
-    const go = wanted(point);
-    if (go && !counted) {
-      counted = true;
-      await state.ceiling.record(now());
+    // The request as the AI layer checked it, read before anything here is awaited.
+    const request = requestOf(point);
+    if (!wanted(point)) {
+      return false;
     }
-    return go;
+    // Reserved first: the request is on the record, and the message counted at its first request, before anything
+    // goes. A reservation that cannot be stored sends nothing.
+    try {
+      const dispatch = { accountId: message.accountId, account: deps.accountName(message.accountId), copy: await processedId(message), service: point.id, name: point.name, time: now(), test: false };
+      await state.reserveDispatch(dispatch, !counted, now());
+    } catch {
+      return false;
+    }
+    counted = true;
+    // Then checked again, with nothing awaited before the request goes: a change cancels, and the message is decided
+    // again by a later check.
+    return wanted(point) && sendsAsChecked(state.accessPoints, point, request, deps.routeApproved);
   });
   if (result.verdict !== null) {
     entry.score = result.verdict.score;
@@ -910,9 +935,9 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
  * in a Sent folder, or written by one of the user's addresses. A From is written by whoever sends a message, so a
  * copy written by one of the user's addresses counts outside a Sent folder only when it was never received: not in a
  * folder that receives mail (an Inbox, a monitored folder, Spam, a screening folder) and never handled as incoming
- * mail. True when one was found. A lookup that fails finds nothing.
+ * mail. True when one was found, "incomplete" when a recipient of it could not be read. A lookup that fails finds nothing.
  */
-async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: readonly string[]): Promise<boolean> {
+async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: readonly string[]): Promise<boolean | "incomplete"> {
   const { state, mail, now } = deps;
   let sent: FolderRef[] = [];
   let receiving: FolderRef[] = [];
@@ -927,6 +952,7 @@ async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: rea
   const received = async (copy: MessageInfo): Promise<boolean> =>
     receiving.some((folder) => sameFolder(folder, copy.folder)) || state.isProcessed("in", await processedId(copy));
   let found = false;
+  let incomplete = false;
   for (const id of ids) {
     const copies: MessageInfo[] = [];
     try {
@@ -956,7 +982,8 @@ async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: rea
         try {
           addresses.push(...(await mail.parseAddresses(raw)));
         } catch {
-          // A recipient that cannot be parsed is learned with the next check of the Sent folders.
+          // A recipient that cannot be parsed is not learned: the lookup is incomplete.
+          incomplete = true;
         }
       }
       const { changed } = learnRecipients(
@@ -969,7 +996,7 @@ async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: rea
       }
     }
     if (found) {
-      return true;
+      return incomplete ? "incomplete" : true;
     }
   }
   return found;

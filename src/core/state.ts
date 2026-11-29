@@ -19,16 +19,18 @@ import {
   KEY_SENT_WATCHED,
   KEY_SETTINGS,
   logChunkKey,
+  PREFIX_LOG,
   PREFIX_PROCESSED_IN,
   PREFIX_PROCESSED_SENT,
 } from "./keys";
 import type { LogMeta } from "./keys";
-import { appendLog, validateLogEntry, validateLogMeta } from "./log";
+import { appendLog, unconfirmedEntries, validateLogEntry, validateLogMeta } from "./log";
 import { UNRESOLVED_FORWARD_DAYS, UnresolvedForwardIndex } from "./problems";
 import type { UnresolvedForwards } from "./problems";
 import type { KeyValueStore } from "./ports";
 import { ProcessedSet } from "./processed";
-import { KEY_PASSED, PassedIndex, ScoringCeiling } from "./recent";
+import { KEY_PASSED, KEY_PENDING_DISPATCHES, PassedIndex, PendingDispatches, ScoringCeiling } from "./recent";
+import type { PendingDispatch } from "./recent";
 import {
   asArray,
   asRecord,
@@ -146,12 +148,22 @@ export class AppState {
   readonly passed = new PassedIndex();
   /** How many messages were sent for scoring in the last hour, kept under its own key, apart from the log. */
   readonly ceiling: ScoringCeiling;
+  /** The requests whose message is not logged yet, kept under their own key, see PendingDispatches. */
+  private readonly pending = new PendingDispatches();
   /** Forwarded mail without its original sender that went to AI services, by the log. */
   private readonly unresolved = new UnresolvedForwardIndex();
 
   private readonly processed: Record<ProcessedKind, ProcessedSet>;
   private logMeta: LogMeta;
   private lastLogChunk: LogEntry[];
+  /**
+   * Every log chunk that may be in storage: those found when the state loaded, also outside the range of the log meta
+   * (left by a Clear or a trim whose removal failed), and every chunk written since. A key leaves it only once its
+   * removal succeeded, so that Clear removes everything that is really there.
+   */
+  private readonly logKeys: Set<string>;
+  /** The Clear that runs: an append waits for it, so that nothing is written into a chunk it is removing. */
+  private clearing: Promise<void> | null = null;
   private entriesSave: Promise<void> | null = null;
   /** Set by a reset: this state is gone, and nothing it still holds is written any more. */
   private retired = false;
@@ -169,6 +181,7 @@ export class AppState {
       logMeta: LogMeta;
       lastLogChunk: LogEntry[];
       logEntries: LogEntry[];
+      logKeys: string[];
       authServ: unknown;
       sentWatched: unknown;
       passed: unknown;
@@ -186,6 +199,7 @@ export class AppState {
     this.processed = { in: parts.processedIn, sent: parts.processedSent };
     this.logMeta = parts.logMeta;
     this.lastLogChunk = parts.lastLogChunk;
+    this.logKeys = new Set(parts.logKeys);
     this.authServ = new AuthServMemory(store, KEY_AUTHSERV, parts.authServ);
     this.sentWatched = sentWatchedFrom(parts.sentWatched);
     this.ceiling = new ScoringCeiling((times) => this.put({ [KEY_SCORING_LEDGER]: times }));
@@ -291,6 +305,9 @@ export class AppState {
       }
     }
 
+    // Every log chunk in storage, also one outside the range of the meta that a failed removal left behind.
+    const logKeys = Object.keys(raw).filter((key) => key.startsWith(PREFIX_LOG));
+
     if (Object.keys(fresh).length > 0) {
       await store.set(fresh);
     }
@@ -304,6 +321,7 @@ export class AppState {
       logMeta,
       lastLogChunk,
       logEntries,
+      logKeys,
       authServ: raw[KEY_AUTHSERV],
       sentWatched: raw[KEY_SENT_WATCHED],
       passed: raw[KEY_PASSED],
@@ -319,7 +337,99 @@ export class AppState {
     } else {
       state.ceiling.load(raw[KEY_SCORING_LEDGER], now);
     }
+    // Chunks outside the range of the log are no part of it: what a Clear or a trim could not remove goes now. One
+    // that cannot be removed now stays known, and the next Clear removes it.
+    await state.dropLogKeys(state.unusedLogKeys()).catch(() => undefined);
+    // Requests whose message was never logged: the background stopped after they went, or right before. The Log says
+    // where the mail may have gone. When that cannot be stored now, they stay for the next start.
+    const interrupted = PendingDispatches.read(raw[KEY_PENDING_DISPATCHES]);
+    if (interrupted.length > 0) {
+      await state.logInterrupted(interrupted).catch(() => state.pending.set(interrupted));
+    } else if (raw[KEY_PENDING_DISPATCHES] !== undefined && (!Array.isArray(raw[KEY_PENDING_DISPATCHES]) || raw[KEY_PENDING_DISPATCHES].length > 0)) {
+      await store.remove([KEY_PENDING_DISPATCHES]).catch(() => undefined);
+    }
     return state;
+  }
+
+  /** Logs dispatches that were interrupted as not confirmed, and forgets them, in one write. */
+  private async logInterrupted(dispatches: readonly PendingDispatch[]): Promise<void> {
+    let meta = this.logMeta;
+    let chunk = this.lastLogChunk;
+    const writes: Record<string, unknown> = { [KEY_PENDING_DISPATCHES]: [] };
+    const removed: string[] = [];
+    for (const entry of unconfirmedEntries(dispatches)) {
+      const write = appendLog(meta, chunk, entry);
+      meta = write.meta;
+      chunk = write.chunk;
+      writes[logChunkKey(write.chunkIndex)] = write.chunk;
+      removed.push(...write.removeChunks.map(logChunkKey));
+    }
+    writes[KEY_LOG_META] = meta;
+    for (const key of Object.keys(writes).filter((name) => name.startsWith(PREFIX_LOG))) {
+      this.logKeys.add(key);
+    }
+    await this.put(writes);
+    this.logMeta = meta;
+    this.lastLogChunk = chunk;
+    await this.dropLogKeys(removed.filter((key) => writes[key] === undefined)).catch(() => undefined);
+  }
+
+  /**
+   * Notes a request before it carries the mail of a message (see PendingDispatches) and, with `count`, the message in
+   * the hourly ledger, in one write. Rejects when that cannot be stored: the request is not to go then.
+   */
+  async reserveDispatch(dispatch: PendingDispatch, count: boolean, now: number): Promise<void> {
+    const items = this.pending.with(dispatch);
+    this.pending.set(items);
+    const writes: Record<string, unknown> = { [KEY_PENDING_DISPATCHES]: items };
+    if (count) {
+      writes[KEY_SCORING_LEDGER] = this.ceiling.note(now);
+    }
+    try {
+      await this.put(writes);
+    } catch (error) {
+      // Not stored, so not sent: the note goes again, unless another one changed the list meanwhile.
+      const back = this.pending.all().filter((item) => item !== items.at(-1));
+      this.pending.set(back);
+      throw error;
+    }
+  }
+
+  /** Forgets the dispatches of a copy whose handling ended without an entry in the log: no request of it went. */
+  async settleDispatches(copy: string, test: boolean): Promise<void> {
+    const settled = this.settle(copy, test);
+    if (settled !== null) {
+      await this.put({ [KEY_PENDING_DISPATCHES]: settled.left }).catch((error: unknown) => {
+        settled.undo();
+        throw error;
+      });
+    }
+  }
+
+  /** The keys of every chunk of the log, oldest first. */
+  private logRangeKeys(): string[] {
+    const keys: string[] = [];
+    for (let index = this.logMeta.first; index <= this.logMeta.last; index += 1) {
+      keys.push(logChunkKey(index));
+    }
+    return keys;
+  }
+
+  /** Chunks in storage that the log does not use. */
+  private unusedLogKeys(): string[] {
+    const used = new Set(this.logRangeKeys());
+    return [...this.logKeys].filter((key) => !used.has(key));
+  }
+
+  /** Removes log chunks from storage; they leave logKeys only once that succeeded. */
+  private async dropLogKeys(keys: readonly string[]): Promise<void> {
+    if (keys.length === 0) {
+      return;
+    }
+    await this.drop([...keys]);
+    for (const key of keys) {
+      this.logKeys.delete(key);
+    }
   }
 
   /**
@@ -559,14 +669,17 @@ export class AppState {
     }
   }
 
+  /** Removes the records older than 30 days; memory forgets them only once they are removed, so a failure is tried again. */
   async pruneProcessed(now: number): Promise<void> {
     const keys = [
-      ...this.processed.in.prune(now).map((day) => PREFIX_PROCESSED_IN + day),
-      ...this.processed.sent.prune(now).map((day) => PREFIX_PROCESSED_SENT + day),
+      ...this.processed.in.expired(now).map((day) => PREFIX_PROCESSED_IN + day),
+      ...this.processed.sent.expired(now).map((day) => PREFIX_PROCESSED_SENT + day),
     ];
     if (keys.length > 0) {
       await this.drop(keys);
     }
+    this.processed.in.prune(now);
+    this.processed.sent.prune(now);
   }
 
   /**
@@ -581,11 +694,16 @@ export class AppState {
       // The decision was not made: the message is left for the next check.
       return;
     }
+    // An append waits for a Clear that runs, and goes to the log as the Clear leaves it.
+    while (this.clearing !== null) {
+      await this.clearing.catch(() => undefined);
+    }
     const passed = this.passed.add(entry);
     this.unresolved.add(entry);
     const write = appendLog(this.logMeta, this.lastLogChunk, entry);
     this.logMeta = write.meta;
     this.lastLogChunk = write.chunk;
+    this.logKeys.add(logChunkKey(write.chunkIndex));
     const writes: Record<string, unknown> = { [logChunkKey(write.chunkIndex)]: write.chunk, [KEY_LOG_META]: write.meta };
     if (passed) {
       // In the same write as the decision: the index outlives the log, which keeps only its last 5000 decisions.
@@ -596,23 +714,56 @@ export class AppState {
         this.recordProcessed(writes, processed.kind, id, processed.now);
       }
     }
-    await this.put(writes);
-    if (write.removeChunks.length > 0) {
-      await this.drop(write.removeChunks.map(logChunkKey));
+    // The requests of this copy are on the record now: in the same write, they are settled.
+    const settled = entry.copy === undefined ? null : this.settle(entry.copy, entry.test);
+    if (settled !== null) {
+      writes[KEY_PENDING_DISPATCHES] = settled.left;
     }
+    try {
+      await this.put(writes);
+    } catch (error) {
+      settled?.undo();
+      throw error;
+    }
+    await this.dropLogKeys(write.removeChunks.map(logChunkKey));
   }
 
-  async clearLog(): Promise<void> {
-    const keys: string[] = [];
-    for (let index = this.logMeta.first; index <= this.logMeta.last; index += 1) {
-      keys.push(logChunkKey(index));
+  /** Forgets the requests of a copy in memory; `undo` notes them again when the write that settles them fails. Null when there are none. */
+  private settle(copy: string, test: boolean): { left: PendingDispatch[]; undo: () => void } | null {
+    const before = this.pending.all();
+    const left = this.pending.without(copy, test);
+    if (left === null) {
+      return null;
     }
-    // Chunk numbers keep growing, so a page that still shows old chunks never mixes them with new ones.
-    this.logMeta = { first: this.logMeta.last + 1, last: this.logMeta.last + 1 };
-    this.lastLogChunk = [];
-    // The senders whose mail passed stay known: an AI verdict on their later mail still lists nobody.
-    this.unresolved.clear();
-    await this.drop(keys);
-    await this.put({ [KEY_LOG_META]: this.logMeta });
+    this.pending.set(left);
+    const gone = before.filter((item) => !left.includes(item));
+    return { left, undo: () => this.pending.set([...gone, ...this.pending.all()]) };
+  }
+
+  /**
+   * Empties the log: every chunk in storage goes, also one an earlier Clear or trim could not remove. Clears run one
+   * after the other, and appends wait for them. Until the chunks are removed nothing changes, so that a Clear that
+   * fails leaves the log as it was, in memory and in storage, and can be pressed again.
+   */
+  async clearLog(): Promise<void> {
+    const before = this.clearing;
+    const run = (async (): Promise<void> => {
+      await before?.catch(() => undefined);
+      await this.dropLogKeys([...new Set([...this.logKeys, ...this.logRangeKeys()])]);
+      // Chunk numbers keep growing, so a page that still shows old chunks never mixes them with new ones.
+      this.logMeta = { first: this.logMeta.last + 1, last: this.logMeta.last + 1 };
+      this.lastLogChunk = [];
+      // The senders whose mail passed stay known: an AI verdict on their later mail still lists nobody.
+      this.unresolved.clear();
+      await this.put({ [KEY_LOG_META]: this.logMeta });
+    })();
+    this.clearing = run;
+    try {
+      await run;
+    } finally {
+      if (this.clearing === run) {
+        this.clearing = null;
+      }
+    }
   }
 }

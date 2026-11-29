@@ -4,6 +4,7 @@ import { DIAGNOSTICS } from "../../src/core/diagnostics";
 import type { ScanProgress } from "../../src/core/engine";
 import { withAccountAi } from "../../src/core/folders";
 import { KEY_ENTRIES } from "../../src/core/keys";
+import { REASON_SENT_UNREADABLE } from "../../src/core/log";
 import { entryKey } from "../../src/core/lists";
 import { SendCancelled } from "../../src/core/ports";
 import { legacyProcessedId, processedId } from "../../src/core/processed";
@@ -11,6 +12,7 @@ import { Engine } from "../../src/core/engine";
 import { reload } from "../helpers/fakes";
 import { accessPoint, DAY, harness, HOUR, INBOX1, INBOX2, JUNK1, JUNK2, SCREEN1, SENT1, SENT2, unauthorized } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
+import type { AccessPoint } from "../../src/core/types";
 
 const MINUTE = 60 * 1000;
 
@@ -994,6 +996,93 @@ describe("manual scan", () => {
   });
 });
 
+describe("a sent message whose recipients cannot be read", () => {
+  async function failing(h: Harness): Promise<{ stop(): void }> {
+    const parse = h.mail.parseAddresses.bind(h.mail);
+    let fail = true;
+    h.mail.parseAddresses = async (raw) => {
+      if (fail && raw.includes("broken")) {
+        throw new Error("parser failed");
+      }
+      return parse(raw);
+    };
+    return {
+      stop() {
+        fail = false;
+      },
+    };
+  }
+
+  it("holds the account's mail from unknown senders and its checkpoint for three watches, then records it, says so in the Log and lets the mail go", async () => {
+    const h = await harness();
+    h.protect();
+    h.state.accessPoints = [accessPoint()];
+    await h.engine.tick();
+    const checkpoint = h.state.sentWatched.get("account1");
+    await failing(h);
+    // A client the user wrote to, whose address the parser cannot read, answers on the same tick.
+    const sent = h.mail.put(SENT1, { recipients: ["Anna <broken-anna@client.example>"], subject: "Offer", date: h.clock.now + MINUTE });
+    h.mail.put(INBOX1, { author: "anna@client.example", date: h.clock.now + 2 * MINUTE });
+    const other = h.mail.put(INBOX2, { author: "cold@outreach.example", date: h.clock.now + 2 * MINUTE });
+    for (let watch = 1; watch < 3; watch += 1) {
+      h.clock.now += 5 * MINUTE;
+      await h.engine.tick();
+      // Nothing of the account is sent, its checkpoint stays, and another account is not held up.
+      expect(h.ai.calls.map((call) => call.payload.split("\n")[0])).toEqual(["From: cold@outreach.example"]);
+      expect(h.state.sentWatched.get("account1")).toBe(checkpoint);
+      expect(h.log().map((entry) => entry.accountId)).toEqual(["account2"]);
+    }
+    expect(h.mail.ids(INBOX2)).toEqual([other.id]);
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.log().slice(1)).toMatchObject([
+      { outcome: "error", reason: REASON_SENT_UNREADABLE, sender: "me@mycompany.example", subject: "Offer", copy: await processedId(sent) },
+      { sender: "anna@client.example", outcome: "passed" },
+    ]);
+    expect(h.state.sentWatched.get("account1")).toBe(h.clock.now);
+    // Recorded: it is not read again.
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.log()).toHaveLength(3);
+  });
+
+  it("keeps the moment the account was read from before its first full watch, so that the message stays in reach", async () => {
+    const h = await harness();
+    h.protect();
+    h.state.settings.installedAt = h.clock.now - 10 * DAY;
+    const parser = await failing(h);
+    h.mail.put(SENT1, { recipients: ["broken@client.example"], date: h.clock.now - HOUR });
+    const lastTick = h.clock.now - 2 * HOUR;
+    h.state.lastTick = lastTick;
+    await h.engine.tick();
+    expect(h.state.sentWatched.get("account1")).toBe(lastTick);
+    expect(h.state.sentWatched.get("account2")).toBe(h.clock.now);
+    // Days later the parser reads it: the watch still reaches back to it and learns the client.
+    h.clock.now += 3 * DAY;
+    parser.stop();
+    await h.engine.tick();
+    expect(h.state.entries.get(entryKey("domain", "client.example", "all"))?.list).toBe("white");
+  });
+
+  it("waits when a recipient of the user's message that a reply answers cannot be read, three times at most", async () => {
+    const h = await harness();
+    h.protect();
+    h.state.accessPoints = [accessPoint()];
+    await failing(h);
+    const mine = h.mail.put(SENT1, { recipients: ["broken@client.example"], date: h.clock.now - 30 * DAY });
+    h.mail.put(INBOX1, { author: "anna@client.example", date: h.clock.now + MINUTE, headers: { "in-reply-to": [`<${mine.headerMessageId}>`] } });
+    for (let tick = 1; tick <= 2; tick += 1) {
+      h.clock.now += 5 * MINUTE;
+      await h.engine.tick();
+      expect(h.ai.calls).toHaveLength(0);
+      expect(h.log()).toEqual([]);
+    }
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(1);
+  });
+});
+
 describe("test tools", () => {
   it("scores selected messages regardless of the lists, moving nothing and creating no entries", async () => {
     const h = await harness();
@@ -1042,6 +1131,72 @@ describe("test tools", () => {
     expect(await h.engine.scoreSelected([msg])).toEqual({ scored: 0, failed: 1 });
     expect(h.log()).toMatchObject([{ test: true, outcome: "no-verdict", reason: "ai-off-account" }]);
     expect(h.log()[0]?.sentTo).toBeUndefined();
+  });
+
+  it("sends only the messages the user confirmed: an account that asks AI services only after the question stays left out", async () => {
+    const h = await harness();
+    h.state.accessPoints = [accessPoint()];
+    const kept = h.mail.put(INBOX2, { author: "cold@outreach.example" });
+    const asked = h.mail.put(INBOX1, { author: "other@outreach.example" });
+    expect(await h.engine.scoreSelected([kept, asked], { eligible: new Set([asked.id]) })).toEqual({ scored: 1, failed: 1 });
+    expect(h.ai.calls.map((call) => call.payload.split("\n")[0])).toEqual(["From: other@outreach.example"]);
+    expect(h.log()[0]).toMatchObject({ test: true, outcome: "no-verdict", reason: "ai-off-account", sender: "cold@outreach.example" });
+  });
+
+  it("keeps a forward whose original sender cannot be found away from AI services in a test, when the user chose so, also meanwhile", async () => {
+    const h = await harness();
+    h.state.accessPoints = [accessPoint()];
+    h.state.settings.forwardingMailboxes = ["office@partner.example"];
+    h.state.refreshDerived();
+    h.state.settings.forwardUnresolved = "never";
+    const first = h.mail.put(INBOX1, { author: "office@partner.example", body: "No header block here." });
+    expect(await h.engine.scoreSelected([first])).toEqual({ scored: 0, failed: 1 });
+    expect(h.ai.calls).toEqual([]);
+    expect(h.log()[0]).toMatchObject({ test: true, outcome: "no-verdict", reason: "forward-unresolved", via: "office@partner.example" });
+
+    h.state.settings.forwardUnresolved = "score";
+    h.ai.score = async (_point: unknown, _prompt: string, _payload: string, beforeSend?: () => Promise<boolean>) => {
+      h.state.settings.forwardUnresolved = "never";
+      if (beforeSend !== undefined && !(await beforeSend())) {
+        throw new SendCancelled();
+      }
+      return 0.9;
+    };
+    const second = h.mail.put(INBOX1, { author: "office@partner.example", body: "Nor here." });
+    expect(await h.engine.scoreSelected([second])).toEqual({ scored: 0, failed: 1 });
+    expect(h.log()[1]).toMatchObject({ test: true, reason: "forward-unresolved" });
+    expect(h.log()[1]?.sentTo).toBeUndefined();
+  });
+
+  it("sends nothing more of a test once a reset began or its service was switched off, and says that it was not decided", async () => {
+    const h = await harness();
+    h.state.accessPoints = [accessPoint()];
+    let reset = false;
+    const sent: string[] = [];
+    h.ai.score = async (point: AccessPoint, _prompt: string, payload: string, beforeSend?: () => Promise<boolean>) => {
+      if (payload.includes("first@outreach.example")) {
+        reset = true;
+      }
+      if (payload.includes("third@outreach.example")) {
+        point.enabled = false;
+      }
+      if (beforeSend !== undefined && !(await beforeSend())) {
+        throw new SendCancelled();
+      }
+      sent.push(payload.split("\n")[0] ?? "");
+      return 0.9;
+    };
+    const first = h.mail.put(INBOX1, { author: "first@outreach.example" });
+    const second = h.mail.put(INBOX1, { author: "second@outreach.example" });
+    expect(await h.engine.scoreSelected([first, second], { stopped: () => reset })).toEqual({ scored: 0, failed: 1 });
+    expect(sent).toEqual([]);
+    expect(h.log()).toMatchObject([{ test: true, outcome: "no-verdict", reason: "undecided" }]);
+
+    const third = h.mail.put(INBOX1, { author: "third@outreach.example" });
+    expect(await h.engine.scoreSelected([third])).toEqual({ scored: 0, failed: 1 });
+    expect(sent).toEqual([]);
+    expect(h.log()[1]).toMatchObject({ test: true, outcome: "no-verdict", reason: "undecided" });
+    expect(h.store.data["pendingDispatches"] ?? []).toEqual([]);
   });
 
   it("logs a test without a verdict", async () => {
