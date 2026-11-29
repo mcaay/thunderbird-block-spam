@@ -178,7 +178,7 @@ export interface SenderInfo {
   address: string;
   /** Forwarding mailbox of a wrapped forward, otherwise empty. */
   via: string;
-  /** The sender is one of the user's own addresses: commands ignore the message. */
+  /** The sender is one of the user's own addresses: Block only moves the message to Junk, Trust ignores it. */
   own: boolean;
   /** What the domain commands would add: the domain, or with Smart on the address of a sender at a public provider. */
   domainTarget: Target | null;

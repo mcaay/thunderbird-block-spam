@@ -371,7 +371,10 @@ async function drawSelection(tabId: number | null, quiet = false): Promise<void>
       ),
     );
     if (sender.own) {
-      replace(selectionBox, ...parts, h("p", { class: "description", text: t("popupOwnAddress") }));
+      // Mail in the user's own name can be forged: Block moves it to Spam and lists nobody; Trust would do nothing.
+      const moves = sender.effects["block-address"]?.moves === true;
+      const block = commandButton(t("popupBlock"), t("labelNamed", t("popupBlock"), sender.address), "block-address", tabId, t("tipOwnBlock"), !moves);
+      replace(selectionBox, ...parts, h("p", { class: "description", text: t("popupOwnAddress") }), h("div", { class: "commands" }, block));
       return;
     }
     if (sender.address !== "") {

@@ -103,6 +103,8 @@ export interface LogOffer {
   behind: Entry | null;
   /** For "message": the headers of the message could not be read (LogEntry.unread), rather than failed by the server. */
   unread?: boolean;
+  /** For "message": the sender is one of the user's own addresses, which is never blocked. */
+  own?: boolean;
 }
 
 /**
@@ -150,6 +152,13 @@ export function logOffer(
   const sender = parseSender(entry.sender);
   if (sender === null) {
     return null;
+  }
+  if (state.own?.has(sender.address) === true) {
+    // Mail in the user's own name, forged or not: Block only moves the message to Junk, because the user's own
+    // address is never put on the black list, and nothing else is offered.
+    return action === "block" || action === "spam"
+      ? { action, change: "message", list: "black", target: { kind: "address", value: sender.address }, scope: state.newEntryScope(entry.accountId), behind: null, own: true }
+      : null;
   }
   const list: ListName = action === "trust" || action === "inbox" ? "white" : "black";
   if (action === "spam" || action === "inbox") {
@@ -208,6 +217,10 @@ export function applyLogAction(
     throw new ValidationError("action: this decision only moves its message");
   }
   const sender = parseSender(entry.sender);
+  if (sender !== null && ownAddresses.has(sender.address) && action !== "block" && action !== "spam") {
+    // Mail in the user's own name is only ever moved to Junk: nothing is trusted or moved back for it.
+    throw new ValidationError("entry.sender: one of the user's own addresses", "own-address");
+  }
   const offer = logOffer(
     { entries: state.entries, publicDomains: state.publicDomains, newEntryScope: (accountId) => state.newEntryScope(accountId), own: ownAddresses },
     entry,
@@ -215,9 +228,6 @@ export function applyLogAction(
   );
   if (sender === null || offer === null) {
     throw new ValidationError("entry.sender: not an address", "no-sender");
-  }
-  if (ownAddresses.has(sender.address)) {
-    throw new ValidationError("entry.sender: one of the user's own addresses", "own-address");
   }
   const key = entryKey(offer.target.kind, offer.target.value, offer.scope);
   const previous = state.entries.get(key);

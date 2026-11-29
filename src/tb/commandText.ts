@@ -54,6 +54,10 @@ export function commandLines(outcome: CommandOutcome): string[] {
   if (outcome.moved > 0) {
     lines.push(t(plan.list === "black" ? "notifyMovedToJunk" : "notifyMovedToInbox", outcome.moved));
   }
+  if (plan.movedOwn > 0) {
+    // Moved, and nobody listed: the user's own address is never blocked.
+    lines.push(t("notifyOwnMoved", plan.movedOwn));
+  }
   if (plan.ignoredOwn > 0) {
     lines.push(t("notifyOwnIgnored", plan.ignoredOwn));
   }

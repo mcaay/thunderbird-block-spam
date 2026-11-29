@@ -2471,6 +2471,15 @@
   "cmdTrustDomain": {
     "message": "Trust the sender’s domain"
   },
+  "notifyOwnMoved": {
+    "message": "Moved your own messages to Spam: $1. Your own address is never blocked."
+  },
+  "tipOwnBlock": {
+    "message": "Moves the message to the Spam folder. Your own address is never blocked."
+  },
+  "logTitle_move_junk_own": {
+    "message": "$1 is one of your own addresses, which are never blocked: only the message is moved to the Spam folder."
+  },
   "colCommand": {
     "message": "Command"
   },

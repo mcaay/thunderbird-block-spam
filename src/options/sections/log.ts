@@ -328,9 +328,10 @@ export function logSection(): Section {
   /** What one action of a row would do, given the decision and the lists as they are now. Its label names exactly what it changes. */
   function offerOf(entry: LogEntry, action: LogAction): Offer | null {
     const sender = parseSender(entry.sender);
-    if (sender === null || lists === null || lists.own.has(sender.address)) {
+    if (sender === null || lists === null) {
       return null;
     }
+    // One of the user's own addresses: logOffer offers only Block, which moves the message and lists nobody.
     const offered = logOffer(lists, entry, action);
     if (offered === null) {
       return null;

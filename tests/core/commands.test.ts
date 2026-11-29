@@ -66,14 +66,24 @@ describe("block", () => {
     expect(outcome.moved).toBe(3);
   });
 
-  it("ignores messages sent by one of the user's own addresses", async () => {
+  it("only moves a message from one of the user's own addresses to Spam, which Undo takes back, and Trust ignores it", async () => {
     const h = await harness();
     const own = h.mail.put(INBOX1, { author: "Me <me@mycompany.example>" });
+    // Mail can be forged in the user's name: Block moves it, and the user's own address is never blocked.
     const outcome = await h.engine.runCommand("block-domain", [own]);
     expect(h.state.entries.size).toBe(0);
+    expect(h.mail.ids(JUNK1)).toEqual([own.id]);
+    expect(outcome.plan).toMatchObject({ targets: [], movedOwn: 1, ignoredOwn: 0, entriesChanged: false });
+    expect(outcome.moved).toBe(1);
+    expect((await h.engine.undoCommand(outcome.undo)).moved).toBe(1);
     expect(h.mail.ids(INBOX1)).toEqual([own.id]);
-    expect(outcome.plan.ignoredOwn).toBe(1);
-    expect(outcome.moved).toBe(0);
+    // Once in Spam, Block has nothing more to do.
+    await h.engine.runCommand("block-address", [own]);
+    expect((await h.engine.runCommand("block-address", [own])).plan).toMatchObject({ movedOwn: 0, moves: [] });
+    const trusted = await h.engine.runCommand("trust-address", [own]);
+    expect(trusted.plan).toMatchObject({ ignoredOwn: 1, movedOwn: 0, moves: [] });
+    expect(h.state.entries.size).toBe(0);
+    expect(h.mail.ids(JUNK1)).toEqual([own.id]);
   });
 
   it("uses the account as scope when new entries are per account", async () => {

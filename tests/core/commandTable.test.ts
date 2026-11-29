@@ -373,6 +373,16 @@ describe("the add row, the remove button and the merge of an import", () => {
   });
 });
 
+describe("a block of a message from one of the user's own addresses", () => {
+  it("says that it only moved the message, because the user's own address is never blocked", async () => {
+    const { commandLines } = await import("../../src/tb/commandText");
+    const plan = { list: "black", targets: [], lifted: [], moves: [], ignoredOwn: 0, movedOwn: 2, unknownSenders: 0, failedSenders: [], unreadSenders: [], forgedTargets: [], ownDomain: [], entriesChanged: false, undo: { remove: [], restore: [], written: [] } };
+    const lines = commandLines({ plan, moved: 2, failures: [], undo: { remove: [], restore: [], written: [], moves: [] } } as never);
+    // The texts tie their last word with a no-break space.
+    expect(lines.map((line) => line.replace(/\u00a0/g, " "))).toEqual([message("notifyMovedToJunk", [2]), message("notifyOwnMoved", [2])]);
+  });
+});
+
 describe("a block of a sender whose From the receiving server failed", () => {
   it("says before and after that the sender's real mail goes to Spam too", async () => {
     const { commandLines, commandTitle } = await import("../../src/tb/commandText");

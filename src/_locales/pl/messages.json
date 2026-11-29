@@ -2471,6 +2471,15 @@
   "cmdTrustDomain": {
     "message": "Zaufaj domenie nadawcy"
   },
+  "notifyOwnMoved": {
+    "message": "Przeniesiono do Spamu wiadomości z Twoich adresów: $1. Twoje adresy nigdy nie trafiają na czarną listę."
+  },
+  "tipOwnBlock": {
+    "message": "Przenosi wiadomość do Spamu. Twoje adresy nigdy nie trafiają na czarną listę."
+  },
+  "logTitle_move_junk_own": {
+    "message": "$1 to jeden z Twoich adresów, a te nigdy nie trafiają na czarną listę: do Spamu trafi tylko ta wiadomość."
+  },
   "colCommand": {
     "message": "Polecenie"
   },

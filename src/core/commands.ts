@@ -28,8 +28,13 @@ export interface CommandPlan {
   lifted: Entry[];
   /** Messages to move to Junk (block) or to the Inbox (trust). */
   moves: MessageInfo[];
-  /** Messages sent by one of the user's own addresses. They are ignored. */
+  /** Messages sent by one of the user's own addresses that a trust command left alone. */
   ignoredOwn: number;
+  /**
+   * Messages sent by one of the user's own addresses that a block command moves to Junk. Mail can be forged in the
+   * user's name, and the user's own address is never put on the black list, so nothing is listed for them.
+   */
+  movedOwn: number;
   /** Messages whose effective sender could not be determined: moved, but no entry added. */
   unknownSenders: number;
   /**
@@ -164,6 +169,7 @@ export function applyCommand(
     lifted: [],
     moves: [],
     ignoredOwn: 0,
+    movedOwn: 0,
     unknownSenders: 0,
     failedSenders: [],
     unreadSenders: [],
@@ -188,7 +194,13 @@ export function applyCommand(
   for (const item of selected) {
     const sender = item.effective.sender;
     if (sender !== null && ownAddresses.has(sender.address)) {
-      plan.ignoredOwn += 1;
+      // Mail in the user's own name, forged or not: Block only moves it to Junk, and Trust leaves it alone.
+      if (list === "white") {
+        plan.ignoredOwn += 1;
+      } else if (item.location !== "junk") {
+        plan.movedOwn += 1;
+        plan.moves.push(item.message);
+      }
       continue;
     }
     if (list === "black" && sender !== null && item.effective.failed !== undefined) {
