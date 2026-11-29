@@ -1376,9 +1376,11 @@ export class Engine {
   /**
    * The copies of a message in an account that a click may act on: with the Message-ID, in a folder the caller
    * accepts and, when the copy is known, with its identity (Message-ID, author, date and size), because the sender
-   * writes the Message-ID. Without a known copy (an entry or a command stored before it was kept) only the Message-ID
-   * can be compared. They are picked while the pages are read, every page until `enough` are found: any number of
-   * other messages can carry the Message-ID, and a copy that matches is never missed behind them.
+   * writes the Message-ID. They are picked while the pages are read, every page until `enough` are found: any number of
+   * other messages can carry the Message-ID, and a copy that matches is never missed behind them. Without a known copy
+   * (an entry or a command stored before it was kept) only the Message-ID can be compared, so every message of the
+   * account with it is looked at, in any folder, before one is picked: when they differ in author, date or size, which
+   * one is meant cannot be told, and the answer is "ambiguous" as soon as the second identity is read.
    */
   private async matchingCopies(
     accountId: string,
@@ -1386,18 +1388,31 @@ export class Engine {
     copy: string | undefined,
     accepts: (folder: FolderRef) => boolean,
     enough = Number.POSITIVE_INFINITY,
-  ): Promise<MessageInfo[]> {
+  ): Promise<MessageInfo[] | "ambiguous"> {
     const matching: MessageInfo[] = [];
     if (messageId === "") {
       return matching;
     }
+    /** The identities of the messages with the Message-ID, for a record that names no copy. */
+    const identities = new Set<string>();
     for await (const page of this.deps.mail.findByMessageId(accountId, messageId)) {
       for (const message of page) {
-        if (message.folder === null || !accepts(message.folder) || (copy !== undefined && (await processedId(message)) !== copy)) {
+        if (message.folder === null) {
+          continue;
+        }
+        if (copy === undefined) {
+          identities.add(await processedId(message));
+          if (identities.size > 1) {
+            return "ambiguous";
+          }
+        } else if ((await processedId(message)) !== copy) {
+          continue;
+        }
+        if (!accepts(message.folder)) {
           continue;
         }
         matching.push(message);
-        if (matching.length >= enough) {
+        if (copy !== undefined && matching.length >= enough) {
           return matching;
         }
       }
@@ -1414,7 +1429,7 @@ export class Engine {
    */
   async findMessage(entry: { accountId: string; messageId: string; copy?: string; folder?: FolderRef }): Promise<MessageInfo | "ambiguous" | null> {
     const found = await this.matchingCopies(entry.accountId, entry.messageId, entry.copy, () => true);
-    if (entry.copy === undefined && new Set(await Promise.all(found.map((message) => processedId(message)))).size > 1) {
+    if (found === "ambiguous") {
       return "ambiguous";
     }
     return found.find((message) => sameFolder(message.folder, entry.folder ?? null)) ?? found[0] ?? null;
@@ -1423,7 +1438,8 @@ export class Engine {
   /**
    * Moves the one copy of a message that is in one of the expected folders and matches (see matchingCopies), with the
    * read state given, if any. A message the user has filed or deleted since is left alone and reported as not found.
-   * When more than one copy matches, none is moved: which message a click moves must never rest on a guess.
+   * When more than one copy matches, or a record that names no copy finds messages of different identities with its
+   * Message-ID anywhere in the account, none is moved: which message a click moves must never rest on a guess.
    * `changed` says whether the read state of the copy was changed, `copy` which copy was moved.
    */
   private async moveLogged(
@@ -1439,13 +1455,18 @@ export class Engine {
     if (target === null) {
       return { ...none, move: "no-folder" };
     }
-    let sources: MessageInfo[] = [];
+    let sources: MessageInfo[] | "ambiguous" = [];
     try {
       // The second copy that matches makes the move ambiguous: nothing further needs to be read. Only reading to the
       // end shows that one is unique.
       sources = await this.matchingCopies(accountId, messageId, copy, (folder) => isSource(folder) && !sameFolder(folder, target), 2);
     } catch (error) {
       return { ...none, move: "failed", failure: errorText(error) };
+    }
+    if (sources === "ambiguous") {
+      // A record of an earlier version, and the account holds other messages with its Message-ID: which one is the
+      // message cannot be told, wherever each of them is.
+      return { ...none, move: "ambiguous" };
     }
     const [source] = sources;
     if (source === undefined || source.folder === null) {
