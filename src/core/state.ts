@@ -263,7 +263,8 @@ export class AppState {
     this.logMeta = parts.logMeta;
     this.lastLogChunk = parts.lastLogChunk;
     this.logKeys = new Set(parts.logKeys);
-    this.authServ = new AuthServMemory(store, KEY_AUTHSERV, parts.authServ);
+    // Its writes go through put, so that a state a reset retired writes nothing of what it learned either.
+    this.authServ = new AuthServMemory({ set: (items) => this.put(items), remove: (keys) => this.drop(keys) }, KEY_AUTHSERV, parts.authServ);
     this.sentWatched = sentWatchedFrom(parts.sentWatched);
     // The senders whose mail passed are kept under their own key; an installation from before is built from the log.
     if (!this.passed.restore(parts.passed)) {
