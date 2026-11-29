@@ -145,11 +145,27 @@ describe("the Authentication-Results headers of the account's server", () => {
     expect(receivingDomains(["from by (helo by mx.forged.example) by mx.mycompany.example; x"])).toEqual(new Set(["mycompany.example"]));
   });
 
-  it("reads headers that name no server, as some servers write them", () => {
+  it("reads an older hop only while the hop above it came from one of the account's own servers", () => {
+    const below = "from x (x [10.0.0.9]) by mx.forged.example; Tue, 24 Nov 2026 09:00:00 +0000";
+    // A hop that names the host it came from by a name only, which the sender chooses, is where the message came in.
+    expect(receivingDomains(["from mail.supplier.example by mx.mycompany.example; x", below])).toEqual(new Set(["mycompany.example"]));
+    expect(receivingDomains(["from mx1.mycompany.example (helo mx1.mycompany.example) by store.mycompany.example; x", below])).toEqual(new Set(["mycompany.example"]));
+    expect(authSample(["mx.forged.example; dmarc=pass header.from=supplier.example"], ["from mail.supplier.example by mx.mycompany.example; x", below])).toBeNull();
+    // A hop of the Internet ends the walk, also when an address of a network of its own stands next to it.
+    expect(receivingDomains(["from a (a [10.0.0.1] [198.51.100.7]) by mx.mycompany.example; x", below])).toEqual(new Set(["mycompany.example"]));
+    // A local hand-over names no host it came from, and an address of a network of its own is the account's.
+    expect(receivingDomains(["by 2002:a05:7300::1 with SMTP id 5; x", HOP])).toEqual(new Set(["mycompany.example"]));
+    expect(receivingDomains(["by store.corp (Postfix, from userid 1000) id 7; x", HOP])).toEqual(new Set(["mycompany.example"]));
+    expect(receivingDomains(["from filter (filter [fd00::5]) by store.corp; x", HOP])).toEqual(new Set(["mycompany.example"]));
+  });
+
+  it("reads headers that name no server, as some servers write them, and lets them verify an address only", () => {
     const header = "spf=pass (sender IP is 192.0.2.1) smtp.mailfrom=supplier.example; dkim=pass (signature was verified) header.d=supplier.example;dmarc=pass action=none header.from=supplier.example;compauth=pass reason=100";
     expect(parseAuthenticationResults(header).authservId).toBeNull();
     expect(authSample([header], undefined)?.id).toBe(NO_ID);
-    expect(checkSender([header], supplier, true, NO_ID)).toEqual({ kind: "verified", domain: true });
+    // Nothing but its shape says that the account's server wrote it: it never establishes the whole domain.
+    expect(checkSender([header], supplier, true, NO_ID)).toEqual({ kind: "verified", domain: false });
+    expect(checkSender([header], supplier, true, OWN)).toEqual({ kind: "unknown", why: "foreign" });
   });
 
   it("counts a DMARC result without the domain only for the From of the message itself", () => {
