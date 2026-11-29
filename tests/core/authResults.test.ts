@@ -81,6 +81,38 @@ describe("the Authentication-Results headers of the account's server", () => {
     expect(checkSender([header], supplier, true, OWN)).toEqual({ kind: "unverified", summary: "dkim=pass header.d=bulkmailer.example, dmarc=fail header.from=supplier.example" });
   });
 
+  it("keeps only the domain of each check for the Log, never the local part of a mailbox", () => {
+    // A bounce address made for one recipient, and the identity of a signature, name a mailbox.
+    // A bounce address made for one recipient, with "=" in its local part, and the identity of a signature name a mailbox.
+    const header =
+      'mx.mycompany.example; spf=pass smtp.mailfrom=bounce-4711-anna=mycompany.example@Mail.Bulkmailer.example; dkim=pass header.i=newsletter@bulkmailer.example; dkim=fail header.d=Supplier.example; dmarc=fail header.from=supplier.example';
+    const summary = "spf=pass smtp.mailfrom=mail.bulkmailer.example, dkim=pass header.i=bulkmailer.example, dkim=fail header.d=supplier.example, dmarc=fail header.from=supplier.example";
+    expect(checkSender([header], supplier, true, OWN)).toEqual({ kind: "unverified", summary });
+    expect(explicitFailure([header], supplier, OWN)).toBe(summary);
+    // A quoted local part goes too, and a value that names no domain is left out.
+    const quoted = 'mx.mycompany.example; spf=pass smtp.mailfrom="anna.smith; x"@attacker.example; spf=none smtp.mailfrom=<>; spf=pass smtp.mailfrom=postmaster; dmarc=fail header.from=victim.example';
+    expect(explicitFailure([quoted], victim, OWN)).toBe("spf=pass smtp.mailfrom=attacker.example, spf=none, spf=pass, dmarc=fail header.from=victim.example");
+  });
+
+  it("reads a value with \"=\" or a quoted local part to its end, so that its domain is the one after the last \"@\"", () => {
+    const news = sender("offers@news.supplier.example");
+    // The envelope sender of a mailing service, at the domain of the From: where DMARC passed, its SPF verifies.
+    const header = "mx.mycompany.example; spf=pass smtp.mailfrom=bounce=anna=mycompany.example@supplier.example; dmarc=pass header.from=supplier.example";
+    expect(parseAuthenticationResults(header).results[0]?.properties.get("smtp.mailfrom")).toBe("bounce=anna=mycompany.example@supplier.example");
+    expect(checkSender([header], supplier, true, OWN)).toEqual({ kind: "verified", domain: true });
+    // A quoted local part that names another domain is not that domain.
+    const quoted = 'mx.mycompany.example; spf=pass smtp.mailfrom="x@supplier.example"@attacker.example; dmarc=pass header.from=supplier.example';
+    expect(checkSender([quoted], supplier, true, OWN)).toMatchObject({ kind: "unverified" });
+    // A space ends a value: what follows is another property.
+    expect(parseAuthenticationResults("mx.mycompany.example; dkim=pass header.d=news.supplier.example header.s=s1").results[0]?.properties).toEqual(
+      new Map([
+        ["header.d", "news.supplier.example"],
+        ["header.s", "s1"],
+      ]),
+    );
+    expect(checkSender(["mx.mycompany.example; dkim=pass header.d = news.supplier.example (key) header.i=@news.supplier.example"], news, true, OWN)).toEqual({ kind: "verified", domain: false });
+  });
+
   it("does not verify a sender when the server checked nothing", () => {
     expect(checkSender(["mx.mycompany.example; none"], supplier, true, OWN)).toEqual({ kind: "unverified", summary: "none" });
   });
@@ -193,7 +225,13 @@ describe("the Authentication-Results headers of the account's server", () => {
     expect(checkSender(["mx.mycompany.example; spf=pass smtp.mailfrom=bounce@supplier.example; dmarc=pass header.from=supplier.example"], supplier, true, OWN)).toEqual({ kind: "verified", domain: true });
     expect(checkSender(["mx.mycompany.example; spf=pass smtp.mailfrom=supplier.example; dmarc=pass header.from=news.supplier.example"], news, true, OWN)).toEqual({ kind: "verified", domain: true });
     expect(checkSender(["mx.mycompany.example; spf=pass smtp.mailfrom=news.supplier.example; dmarc=pass header.from=news.supplier.example"], news, true, OWN)).toEqual({ kind: "verified", domain: false });
-    expect(checkSender(["mx.mycompany.example; spf=pass smtp.mailfrom=supplier.example; dkim=pass header.d=news.supplier.example"], news, true, OWN)).toEqual({ kind: "verified", domain: true });
+    // Without a DMARC result only the signature verifies, and only a signature of the registrable domain establishes it:
+    // an SPF pass of the parent never widens what a signature of the subdomain established.
+    expect(checkSender(["mx.mycompany.example; spf=pass smtp.mailfrom=supplier.example; dkim=pass header.d=news.supplier.example"], news, true, OWN)).toEqual({ kind: "verified", domain: false });
+    expect(checkSender(["mx.mycompany.example; spf=pass smtp.mailfrom=bounce@supplier.example; dkim=pass header.d=news.supplier.example"], news, true, OWN)).toEqual({ kind: "verified", domain: false });
+    expect(checkSender(["mx.mycompany.example; spf=pass smtp.mailfrom=news.supplier.example; dkim=pass header.d=supplier.example"], news, true, OWN)).toEqual({ kind: "verified", domain: true });
+    // Where DMARC passed, SPF of the registrable domain establishes it next to a signature of the subdomain.
+    expect(checkSender(["mx.mycompany.example; spf=pass smtp.mailfrom=supplier.example; dkim=pass header.d=news.supplier.example; dmarc=pass header.from=news.supplier.example"], news, true, OWN)).toEqual({ kind: "verified", domain: true });
     // SPF never verifies a sender by itself.
     expect(checkSender(["mx.mycompany.example; spf=pass smtp.mailfrom=supplier.example"], supplier, true, OWN)).toMatchObject({ kind: "unverified" });
   });
@@ -214,7 +252,8 @@ describe("the Authentication-Results headers of the account's server", () => {
     const header = 'mx.mycompany.example; spf=pass smtp.mailfrom="x(y"@attacker.example; dmarc=fail header.from=victim.example; dkim=pass header.d=victim.example';
     const parsed = parseAuthenticationResults(header);
     expect(parsed.results.map((item) => item.method)).toEqual(["spf", "dmarc", "dkim"]);
-    expect(parsed.results[0]?.properties.get("smtp.mailfrom")).toBe("x(y");
+    // The quoted local part and the domain after it are one value.
+    expect(parsed.results[0]?.properties.get("smtp.mailfrom")).toBe("x(y@attacker.example");
     expect(checkSender([header], victim, true, OWN)).toMatchObject({ kind: "unverified" });
   });
 

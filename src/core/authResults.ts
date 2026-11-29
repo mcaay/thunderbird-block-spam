@@ -17,7 +17,7 @@ const SUMMARY_LIMIT = 200;
  *   the address may be listed or trusted. A DMARC pass alone does not verify it: relaxed alignment also passes for
  *   mail that a host below or beside the From signed or sent (a delegated service, a sibling host). `domain` is true
  *   when the newest header shows that the registrable domain itself authenticated the message: a DKIM signature with
- *   d= of it, or SPF for an envelope sender at it. Otherwise, as when the results establish only a host below it
+ *   d= of it, or, where DMARC passed, SPF for an envelope sender at it. Otherwise, as when the results establish only a host below it
  *   (news.example.com), only the address may be listed. A signature of a host below or beside the From's verifies
  *   nothing.
  * - unverified: the account's server checked the message and shows none of that: a spam verdict moves the message
@@ -48,6 +48,8 @@ interface Token {
   text: string;
   /** A quoted string: never a separator, whatever it holds. */
   quoted: boolean;
+  /** Nothing stands between it and the token before it in its part: no space, no comment. */
+  joined: boolean;
 }
 
 /**
@@ -57,10 +59,18 @@ interface Token {
 function tokenize(value: string): Token[][] {
   const parts: Token[][] = [[]];
   let word = "";
+  /** The last thing read was a token: what follows at once is joined to it. */
+  let adjacent = false;
+  /** Whether the word being read follows a token at once. */
+  let wordJoined = false;
   const current = (): Token[] => parts[parts.length - 1] as Token[];
+  const push = (text: string, quoted: boolean, joined: boolean): void => {
+    current().push({ text, quoted, joined });
+    adjacent = true;
+  };
   const endWord = (): void => {
     if (word !== "") {
-      current().push({ text: word, quoted: false });
+      push(word, false, wordJoined);
       word = "";
     }
   };
@@ -69,6 +79,7 @@ function tokenize(value: string): Token[][] {
     const char = value.charAt(index);
     if (char === '"') {
       endWord();
+      const joined = adjacent;
       let text = "";
       index += 1;
       while (index < value.length && value.charAt(index) !== '"') {
@@ -79,9 +90,10 @@ function tokenize(value: string): Token[][] {
         index += 1;
       }
       index += 1;
-      current().push({ text, quoted: true });
+      push(text, true, joined);
     } else if (char === "(") {
       endWord();
+      adjacent = false;
       let depth = 1;
       index += 1;
       while (index < value.length && depth > 0) {
@@ -98,15 +110,20 @@ function tokenize(value: string): Token[][] {
     } else if (char === ";") {
       endWord();
       parts.push([]);
+      adjacent = false;
       index += 1;
     } else if (char === "=") {
       endWord();
-      current().push({ text: "=", quoted: false });
+      push("=", false, adjacent);
       index += 1;
     } else if (/\s/.test(char)) {
       endWord();
+      adjacent = false;
       index += 1;
     } else {
+      if (word === "") {
+        wordJoined = adjacent;
+      }
       word += char;
       index += 1;
     }
@@ -128,11 +145,19 @@ function parseResult(tokens: readonly Token[]): AuthResult | null {
     const name = tokens[index] as Token;
     const value = tokens[index + 2];
     if (!name.quoted && isEquals(tokens[index + 1]) && value !== undefined) {
+      // A value runs on over what follows it at once: a quoted local part before its "@domain", or an address with
+      // "=" in its local part, as mailing services write envelope senders. Its domain is what stands after the last "@".
+      let text = value.text;
+      let next = index + 3;
+      for (let token = tokens[next]; token?.joined === true; token = tokens[next]) {
+        text += token.text;
+        next += 1;
+      }
       const key = name.text.toLowerCase();
       if (!properties.has(key)) {
-        properties.set(key, value.text);
+        properties.set(key, text);
       }
-      index += 2;
+      index = next - 1;
     }
   }
   return { method: method.text.toLowerCase().replace(/\/.*$/, ""), result: result.text.toLowerCase(), properties };
@@ -365,15 +390,19 @@ function dmarcFor(results: readonly AuthResult[], sender: Sender, fromHeader: bo
 
 /**
  * What the server found, for the Log: its DMARC and DKIM results and its SPF result, each with the domain it is about,
- * so that a DMARC pass for a host that did not authenticate itself shows who did.
+ * so that a DMARC pass for a host that did not authenticate itself shows who did. Only the domain of a property is
+ * kept: `smtp.mailfrom` and `header.i` can name a mailbox (a bounce address made for one recipient), whose local part
+ * says nothing of the check. A property that names no domain is left out.
  */
 function summaryOf(results: readonly AuthResult[]): string {
   const summary = results
     .filter((item) => item.method === "dmarc" || item.method === "dkim" || item.method === "spf")
     .map((item) => {
       const name = item.method === "dmarc" ? "header.from" : item.method === "spf" ? "smtp.mailfrom" : item.properties.has("header.d") ? "header.d" : "header.i";
-      const domain = item.properties.get(name);
-      return domain === undefined ? `${item.method}=${item.result}` : `${item.method}=${item.result} ${name}=${domain}`;
+      // A value without a dot is no domain: a local part that stands alone.
+      const host = hostOf(item.properties.get(name));
+      const domain = host !== null && host.includes(".") ? host : null;
+      return domain === null ? `${item.method}=${item.result}` : `${item.method}=${item.result} ${name}=${domain}`;
     })
     .join(", ");
   return (summary === "" ? "none" : summary).slice(0, SUMMARY_LIMIT);
@@ -435,11 +464,13 @@ export function checkSender(values: readonly string[] | undefined, sender: Sende
   if (!verified) {
     return { kind: "unverified", summary: summaryOf(results) };
   }
-  // The registrable domain itself is established only by its own authentication in the newest header: a signature
-  // of it, or SPF for an envelope sender at it. A DMARC pass alone can come from a subdomain it delegated.
+  // The registrable domain itself is established only by its own authentication in the newest header, of a kind that
+  // verifies the sender in this case: a signature of it, or, where DMARC passed, SPF for an envelope sender at it. A
+  // DMARC pass alone can come from a subdomain it delegated, and without a DMARC result SPF never counts, so that an
+  // SPF pass of the parent never widens what a signature of a subdomain established.
   const domain =
     signatures.some((item) => hostOf(signer(item)) === sender.domain) ||
-    newest.some((item) => item.method === "spf" && item.result === "pass" && hostOf(item.properties.get("smtp.mailfrom")) === sender.domain);
+    (dmarc.length > 0 && newest.some((item) => item.method === "spf" && item.result === "pass" && hostOf(item.properties.get("smtp.mailfrom")) === sender.domain));
   return { kind: "verified", domain };
 }
 
