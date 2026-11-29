@@ -8,7 +8,7 @@ import type { ChainResult, Verdict } from "./chain";
 import { accountAsksAi, accountProtected, resolveProtectedFolders, resolveSentFolders } from "./folders";
 import { coAuthorsOf, forwardKeptAway, resolveEffectiveSender } from "./forward";
 import type { EffectiveSender } from "./forward";
-import { deliveredBy, learnRecipientsOf, recipientsOf, sentCopyByUser } from "./learning";
+import { automatic, deliveredBy, fromAuthors, learnRecipientsOf, recipientsOf, sentCopyByUser } from "./learning";
 import { aiListedAnotherAddress, entryKey, keyOf, matchSender } from "./lists";
 import type { EntryMap, NewEntry } from "./lists";
 import { neverBlockedDomains } from "./commands";
@@ -499,7 +499,12 @@ interface ReplyLookup {
   found: boolean;
   incomplete: boolean;
   unchecked: boolean;
+  /** No message of the user's own, but one of a sender on the white list in the reply's account: a trusted conversation. */
+  trusted: boolean;
 }
+
+/** The lookup of a message that names no other one. */
+const NOT_A_REPLY: ReplyLookup = { found: false, incomplete: false, unchecked: false, trusted: false };
 
 /** The messages found to answer one of the user's own, so that a later try whose lookup fails still knows it. In memory. */
 const confirmedReplies = perState(() => new Set<string>());
@@ -615,15 +620,22 @@ export function listedByVerdict(entry: LogEntry, entries: EntryMap): boolean {
 /**
  * The white list entry that the log entry of a decision brings along, to be stored in the same write: the address of
  * a sender whose mail passed, while the user trusts such senders (REASONS.aiBelowTrusted), in the scope of new
- * entries. Null for any other entry, and when the sender is on a list by now, or observation mode came on: the entry
- * is then logged as one that passed.
+ * entries. Null for any other entry, and when the sender is on a list by now, observation mode came on, or no earlier
+ * real message of the address passed (the index of passed senders, read before this entry joins it, no longer holds
+ * it): the entry is then logged as one that passed.
  */
-export function trustOnPass(entry: LogEntry, state: Pick<AppState, "entries" | "newEntryScope">): NewEntry | null {
+export function trustOnPass(entry: LogEntry, state: Pick<AppState, "entries" | "newEntryScope" | "passed">): NewEntry | null {
   if (entry.reason !== REASONS.aiBelowTrusted) {
     return null;
   }
   const sender = parseSender(entry.sender);
-  if (sender === null || entry.test || entry.observed || matchSender(state.entries, sender, entry.accountId) !== null) {
+  if (
+    sender === null ||
+    entry.test ||
+    entry.observed ||
+    matchSender(state.entries, sender, entry.accountId) !== null ||
+    !state.passed.has({ kind: "address", value: sender.address })
+  ) {
     entry.reason = REASONS.aiBelow;
     return null;
   }
@@ -1308,10 +1320,17 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   // from a phone or webmail, a Sent folder not loaded). Its recipients are learned first, and the lists decide.
   /** The message answers one of the user's own messages, found now or at an earlier try of it. */
   let answersOwn = false;
+  /** The message answers none of the user's own, but a message of a sender on the white list: a trusted conversation. */
+  let inTrustedThread = false;
   /** Whether the message answers one of the user's own could not be checked: the lookup failed. */
   let replyUnchecked = false;
   /** The message names messages it answers, and none of them was found to be the user's own. */
   let unfound = false;
+  /**
+   * The message names messages it answers, and the lookup left out the messages of senders on the white list, because
+   * the switch for replies was off: whether it is in a trusted conversation is not known.
+   */
+  let threadUnknown = false;
   /** The user keeps replies whose original message is not found away from AI services (off by default, and for settings stored before it). */
   // "Also keep replies whose original message is not found": a part of the switch for replies, so it counts only while
   // that switch is on.
@@ -1320,10 +1339,14 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   if (listed() === null) {
     const headers = await readHeaders();
     const ids = headers === null ? [] : repliedIds(headers);
-    const lookup = ids.length > 0 ? await learnRepliedTo(deps, message, ids) : { found: false, incomplete: false, unchecked: false };
+    // While the user keeps replies away from AI services, a reply in a conversation with a trusted sender is kept too.
+    const trustedToo = state.settings.neverSendReplies;
+    const lookup = ids.length > 0 ? await learnRepliedTo(deps, message, ids, true, trustedToo) : NOT_A_REPLY;
     const key = `${message.accountId} ${message.id}`;
     answersOwn = answersOwnMessage(state, key, lookup.found);
-    replyUnchecked = lookup.unchecked && !answersOwn;
+    inTrustedThread = lookup.trusted && !answersOwn;
+    replyUnchecked = lookup.unchecked && !answersOwn && !inTrustedThread;
+    threadUnknown = ids.length > 0 && !trustedToo;
     if (lookup.incomplete && listed() === null && !lastUnreadableTry(state, `reply ${key}`)) {
       // The user's message was found, but a recipient of it could not be read, and it may be this sender: the decision
       // waits, at most three times, as for a sent message of a Sent folder whose recipients cannot be read. The
@@ -1334,6 +1357,14 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
       if (answersOwn) {
         // The user keeps replies to their own messages away from AI services: nothing is sent, and the message stays.
         return finish("no-verdict", "none", REASONS.replyToOwn, "");
+      }
+      if (inTrustedThread) {
+        // A conversation with a sender on the white list: nothing is sent, nobody is learned, and the message stays.
+        return finish("no-verdict", "none", REASONS.replyInTrustedThread, "");
+      }
+      if (threadUnknown) {
+        // The switch came on while the lookup ran: the next check looks for a trusted conversation too.
+        return defer();
       }
       if (replyUnchecked) {
         // Whether it answers the user's own message is not known: it waits, and the third time it stays, not sent.
@@ -1352,10 +1383,12 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     }
   }
   /**
-   * The user keeps replies to their own messages away from AI services, and this one is such a reply or may be; or the
-   * user keeps replies whose original message is not found, and this one is such a reply.
+   * The user keeps replies to their own messages away from AI services, and this one is such a reply, one in a trusted
+   * conversation, or may be (also because the switch came on after the lookup left out the messages of trusted
+   * senders); or the user keeps replies whose original message is not found, and this one is such a reply.
    */
-  const keptAsReply = (): boolean => ((answersOwn || replyUnchecked) && state.settings.neverSendReplies) || (unfound && keepsUnfound());
+  const keptAsReply = (): boolean =>
+    ((answersOwn || inTrustedThread || replyUnchecked || threadUnknown) && state.settings.neverSendReplies) || (unfound && keepsUnfound());
 
   // For a wrapped forward whose original sender is unknown, the forwarding
   // mailbox's own list status is never used: the sender is simply unknown.
@@ -1525,13 +1558,16 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
 
   if (!isSpam(result.verdict.score, state.settings.cutoff)) {
     // With "Trust senders whose mail passed" on, a direct sender that the account's server verified on its newest
-    // header goes on the white list by its address, never by its domain, with the log entry (see trustOnPass).
+    // header goes on the white list by its address, never by its domain, with the log entry (see trustOnPass), on its
+    // second passed message: an earlier real message of the address passed already, so that one message that only
+    // looks harmless never makes its sender unchecked.
     const trusting = state.settings.trustPassedSenders;
     const sender = effective.sender;
     const direct =
       trusting &&
       !observing() &&
       sender !== null &&
+      state.passed.has({ kind: "address", value: sender.address }) &&
       effective.source === "from" &&
       effective.recovered !== true &&
       effective.authors === undefined &&
@@ -1640,27 +1676,29 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
 type ReplyDeps = Pick<DecisionDeps, "state" | "mail" | "now" | "own" | "specialFolders">;
 
 /**
- * Whether a message answers one of the user's own, for a test of selected messages while the user keeps such replies
- * away from AI services: the lookup of decideMessage in a form that only finds, so that no recipient is learned and no
- * entry made. "own" when it answers one (also one an earlier decision found), "unchecked" when the lookup failed, null
- * when it names none of the user's messages, or when its headers cannot be read (the text is then withheld anyway).
+ * What a message answers, for a test of selected messages while the user keeps replies away from AI services: the
+ * lookup of decideMessage in a form that only finds, so that no recipient is learned and no entry made, also of a
+ * message of a sender on the white list in the reply's account. "none" when it names no other message, or when its
+ * headers cannot be read (the text is then withheld anyway); "own" when it answers one of the user's (also one an
+ * earlier decision found); "trusted" when it answers a message of a sender on the white list and none of the user's;
+ * "unchecked" when the lookup failed; "missing" when none of the messages it names was found.
  */
-export async function repliesToOwn(deps: ReplyDeps, message: MessageInfo, headers: Promise<Record<string, string[]>>): Promise<"own" | "unchecked" | null> {
+export async function replyOf(deps: ReplyDeps, message: MessageInfo, headers: Promise<Record<string, string[]>>): Promise<"none" | "own" | "trusted" | "unchecked" | "missing"> {
   let read: Record<string, string[]>;
   try {
     read = await headers;
   } catch {
-    return null;
+    return "none";
   }
   const ids = repliedIds(read);
   if (ids.length === 0) {
-    return null;
+    return "none";
   }
   if (confirmedReplies(deps.state).has(`${message.accountId} ${message.id}`)) {
     return "own";
   }
-  const lookup = await learnRepliedTo(deps, message, ids, false);
-  return lookup.found ? "own" : lookup.unchecked ? "unchecked" : null;
+  const lookup = await learnRepliedTo(deps, message, ids, false, true);
+  return lookup.found ? "own" : lookup.trusted ? "trusted" : lookup.unchecked ? "unchecked" : "missing";
 }
 
 /**
@@ -1687,9 +1725,12 @@ function receivedBy(headers: Record<string, string[]>): boolean {
  * the user's own all the same), and `unchecked` when the lookup failed somewhere (the folders or the user's addresses
  * could not be read, the copies of an id could not all be read or were too many, or the authors or the headers of a
  * copy could not be read where they decide), so that a message not found may still answer the user's own. With
- * `learn` false it only finds: no recipient is learned, and nothing is stored.
+ * `learn` false it only finds: no recipient is learned, and nothing is stored. With `trustedToo`, while none of the
+ * user's own is found, a copy in any folder of the reply's account whose every author is on the white list (not a
+ * forwarding mailbox, whose own list status is never used) and whose From the account's server did not explicitly
+ * fail makes the reply one in a trusted conversation (`trusted`); nothing is learned from it.
  */
-async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readonly string[], learn = true): Promise<ReplyLookup> {
+async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readonly string[], learn = true, trustedToo = false): Promise<ReplyLookup> {
   const { state, mail, now } = deps;
   const special = deps.specialFolders;
   // The Sent folders as the Sent watch and the scan read them: with the folders the user added, without those removed.
@@ -1699,8 +1740,33 @@ async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readon
   try {
     own = deps.own ?? new Set((await mail.identities()).map((identity) => normalizeAddress(identity.email) ?? "").filter((address) => address !== ""));
   } catch {
-    return { found: false, incomplete: false, unchecked: true };
+    return { ...NOT_A_REPLY, unchecked: true };
   }
+  const parse = (raw: string): Promise<string[]> => mail.parseAddresses(raw);
+  /** An author the white list trusts in the reply's account, as it trusts new mail of the sender. */
+  const trustedAuthor = (author: Sender | null): author is Sender =>
+    author !== null && !state.forwardingMailboxes.has(author.address) && matchSender(state.entries, author, message.accountId)?.list === "white";
+  const trustedAll = (authors: readonly (Sender | null)[]): authors is Sender[] => authors.length > 0 && authors.every(trustedAuthor);
+  /**
+   * Whether a copy in the reply's account is a message of senders on the white list: every author of its From header
+   * (Thunderbird's author of it, which keeps only the first one, tells without a read that it is not), none of them
+   * explicitly failed by the account's server; "unknown" when its authors or its headers cannot be read.
+   */
+  const trustedCopy = async (copy: MessageInfo, headers: () => Promise<Record<string, string[]>>): Promise<boolean | "unknown"> => {
+    try {
+      if (!trustedAll(copy.author.trim() === "" ? [] : (await parse(copy.author)).map(parseSender))) {
+        return false;
+      }
+      const read = await headers();
+      const authors = await fromAuthors(read, copy.author, parse);
+      const usualId = state.authServ.usual(message.accountId);
+      return trustedAll(authors) && authors.every((author) => explicitFailure(read["authentication-results"], author, usualId) === null);
+    } catch {
+      return "unknown";
+    }
+  };
+  /** A copy of the reply's account was found to be a message of senders on the white list. */
+  let trusted = false;
   /** The other accounts that hold a Sent folder: an id not found in the reply's account is looked up in each of them. */
   const others = [...new Set(sent.map((folder) => folder.accountId))].filter((accountId) => accountId !== message.accountId);
   const inSent = (copy: MessageInfo): boolean => sent.some((folder) => sameFolder(folder, copy.folder));
@@ -1719,22 +1785,22 @@ async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readon
     if (!candidate(copy)) {
       return false;
     }
-    let authors: (Sender | null)[];
-    try {
-      authors = copy.author.trim() === "" ? [] : (await mail.parseAddresses(copy.author)).map(parseSender);
-    } catch {
-      return "unknown";
-    }
     if (kept) {
-      return sentCopyByUser(state, own, copy.accountId, authors, headers).catch(() => "unknown" as const);
+      return sentCopyByUser(state, own, copy.accountId, copy.author, headers, parse).catch(() => "unknown" as const);
     }
-    if (authors.length === 0 || !authors.every((author) => author !== null && own.has(author.address)) || state.isProcessed("in", await processedId(copy))) {
-      return false;
-    }
+    const ownAuthors = (authors: readonly (Sender | null)[]): boolean => authors.length > 0 && authors.every((author) => author !== null && own.has(author.address));
     try {
-      return !receivedBy(await headers());
+      // Thunderbird's author of the copy keeps only the first mailbox of its From: it tells without a read that the copy
+      // is somebody else's, and every author of the From header decides that it is the user's.
+      if (!ownAuthors(copy.author.trim() === "" ? [] : (await parse(copy.author)).map(parseSender)) || state.isProcessed("in", await processedId(copy))) {
+        return false;
+      }
+      const read = await headers();
+      // An automatic reply or a return receipt is no message the user wrote, and one that a server received arrived
+      // from somebody else.
+      return ownAuthors(await fromAuthors(read, copy.author, parse)) && !automatic(read) && !receivedBy(read);
     } catch {
-      // Headers that cannot be read say nothing of where the copy came from: it counts as received.
+      // Authors or headers that cannot be read say nothing of who wrote the copy or where it came from.
       return "unknown";
     }
   };
@@ -1742,12 +1808,21 @@ async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readon
   /** Looks up one id in one account and learns from the user's own copies there. */
   const lookUp = async (accountId: string, id: string): Promise<{ found: boolean; incomplete: boolean }> => {
     const copies: MessageInfo[] = [];
+    /** The copies of the reply's account that may be a message of senders on the white list, at most REPLY_COPIES. */
+    const thread: MessageInfo[] = [];
+    const inThread = trustedToo && !trusted && accountId === message.accountId;
+    /** The headers already read of the copies that were looked at as the user's own. */
+    const headersOf = new Map<MessageInfo, () => Promise<Record<string, string[]>>>();
     let scanned = 0;
     try {
       // The lookup pages; a handful of candidates is enough to find the user's own copy. Copies in folders that receive
-      // mail, which anybody can fill with messages of that id, cost nothing and never make the lookup unchecked.
+      // mail, which anybody can fill with messages of that id, cost nothing and never make the lookup unchecked by their
+      // number; while a trusted conversation is looked for, the first of them are read for it (see trustedCopy).
       for await (const page of mail.findByMessageId(accountId, id)) {
         copies.push(...page.filter(candidate));
+        if (inThread) {
+          thread.push(...page.filter((copy) => copy.id !== message.id && !candidate(copy)).slice(0, Math.max(0, REPLY_COPIES - thread.length)));
+        }
         scanned += page.length;
         if (copies.length >= REPLY_COPIES) {
           // Pages left unread may hold the user's own copy.
@@ -1765,12 +1840,21 @@ async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readon
     }
     let found = false;
     let incomplete = false;
-    for (const copy of copies) {
+    /** Reads the headers of a copy once. */
+    const reader = (copy: MessageInfo): (() => Promise<Record<string, string[]>>) => {
       let read: Promise<Record<string, string[]>> | null = null;
-      const headers = (): Promise<Record<string, string[]>> => (read ??= mail.headers(copy.id));
+      return () => (read ??= mail.headers(copy.id));
+    };
+    for (const copy of copies) {
+      const headers = reader(copy);
       const mine = await usersCopy(copy, headers);
       if (mine !== true) {
         unchecked ||= mine === "unknown";
+        if (inThread && copy.id !== message.id) {
+          // Not the user's own: it may still be a message of a sender on the white list, its headers read once.
+          thread.unshift(copy);
+          headersOf.set(copy, headers);
+        }
         continue;
       }
       found = true;
@@ -1786,17 +1870,28 @@ async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readon
         await state.saveEntries();
       }
     }
+    if (!found && inThread) {
+      // A conversation with a trusted sender: nothing of the copy is learned.
+      for (const copy of thread) {
+        const result = await trustedCopy(copy, headersOf.get(copy) ?? reader(copy));
+        unchecked ||= result === "unknown";
+        if (result === true) {
+          trusted = true;
+          break;
+        }
+      }
+    }
     return { found, incomplete };
   };
   for (const id of ids) {
     for (const accountId of [message.accountId, ...others]) {
       const { found, incomplete } = await lookUp(accountId, id);
       if (found) {
-        return { found, incomplete, unchecked: false };
+        return { found, incomplete, unchecked: false, trusted: false };
       }
     }
   }
-  return { found: false, incomplete: false, unchecked };
+  return { found: false, incomplete: false, unchecked, trusted };
 }
 
 export function errorText(error: unknown): string {

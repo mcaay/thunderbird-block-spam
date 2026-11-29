@@ -58,6 +58,8 @@ export const REASONS = {
   replyUnchecked: "reply-unchecked",
   /** None of the messages a reply names was found at three checks, and the user keeps such replies from AI services. */
   replyNotFound: "reply-not-found",
+  /** A reply to a message of a sender on the white list, from a sender on neither list, and the user keeps replies from AI services. */
+  replyInTrustedThread: "reply-in-trusted-thread",
   senderUnparsed: "sender-unparsed",
   noJunkFolder: "no-junk-folder",
   noScreeningFolder: "no-screening-folder",

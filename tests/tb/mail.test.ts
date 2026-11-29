@@ -204,13 +204,37 @@ describe("a read that Thunderbird does not answer", () => {
 
 describe("the attached message of a forward", () => {
   it("names the original sender only for a forward sent as an attachment", async () => {
-    const attached = (subject: string) => ({ contentType: "message/rfc822", name: "a.eml", partName: "2", size: 10, message: { author: "Cold <cold@outreach.example>", subject } });
+    const attached = (subject: string) => ({ contentType: "message/rfc822", name: "a.eml", partName: "2", size: 10, message: { id: 7, author: "Cold <cold@outreach.example>", subject } });
     let attachments: unknown[] = [attached("Offer")];
-    const mail = await mailWith({ listAttachments: async () => attachments });
+    const getHeaders = vi.fn(async () => ({ From: ["Cold <cold@outreach.example>"] }));
+    const mail = await mailWith({ listAttachments: async () => attachments, getHeaders });
     expect(await mail.attachedMessageFrom(1, "FW: Offer")).toBe("Cold <cold@outreach.example>");
+    expect(getHeaders).toHaveBeenCalledWith(7);
     expect(await mail.attachedMessageFrom(1, "Fwd: Look at this")).toBeNull();
     attachments = [attached("Offer"), { contentType: "application/pdf", name: "x.pdf", partName: "3", size: 10 }];
     expect(await mail.attachedMessageFrom(1, "FW: Offer")).toBeNull();
+    expect(getHeaders).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives every author of the attached message's From header, which Thunderbird's author of it cuts to the first one", async () => {
+    const attachment = { contentType: "message/rfc822", name: "a.eml", partName: "2", size: 10, message: { id: 7, author: "Cold <cold@outreach.example>", subject: "Offer" } };
+    let headers: Record<string, string[]> = { from: ["Cold <cold@outreach.example>, Anna <anna@customer.example>"] };
+    const mail = await mailWith({ listAttachments: async () => [attachment], getHeaders: async () => headers });
+    expect(await mail.attachedMessageFrom(1, "FW: Offer")).toBe("Cold <cold@outreach.example>, Anna <anna@customer.example>");
+    headers = { from: ["cold@outreach.example", "anna@customer.example"] };
+    expect(await mail.attachedMessageFrom(1, "FW: Offer")).toBe("cold@outreach.example, anna@customer.example");
+    // An attached message without a From: Thunderbird's author of it.
+    headers = {};
+    expect(await mail.attachedMessageFrom(1, "FW: Offer")).toBe("Cold <cold@outreach.example>");
+  });
+
+  it("rejects when the headers of the attached message cannot be read, so that its sender is not known now", async () => {
+    const attachment = (id: number | undefined) => ({ contentType: "message/rfc822", name: "a.eml", partName: "2", size: 10, message: { id, author: "Cold <cold@outreach.example>", subject: "Offer" } });
+    let attachments = [attachment(7)];
+    const mail = await mailWith({ listAttachments: async () => attachments, getHeaders: async () => Promise.reject(new Error("headers unavailable")) });
+    await expect(mail.attachedMessageFrom(1, "FW: Offer")).rejects.toThrow("headers unavailable");
+    attachments = [attachment(undefined)];
+    await expect(mail.attachedMessageFrom(1, "FW: Offer")).rejects.toThrow();
   });
 });
 

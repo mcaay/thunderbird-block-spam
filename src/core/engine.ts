@@ -7,7 +7,7 @@ import { COMMANDS } from "./commandNames";
 import type { CommandName } from "./commandNames";
 import { applyCommand, commandEffect, commandTarget, isOwnCopy, undoneEntries } from "./commands";
 import type { CommandMessage, CommandPlan, UndoneEntry } from "./commands";
-import { attemptsDetail, decideMessage, entryDetail, errorText, isDeferred, listedByVerdict, MessageReader, repliesToOwn, scorePayload } from "./decision";
+import { attemptsDetail, decideMessage, entryDetail, errorText, isDeferred, listedByVerdict, MessageReader, replyOf, scorePayload } from "./decision";
 import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders } from "./folders";
@@ -705,22 +705,17 @@ export class Engine {
    * Whether the user wrote a message of a Sent folder (see sentByUser in core/learning.ts): every author in its From is
    * one of the user's addresses or at a domain of the user's own, and a copy that a receiving server delivered counts
    * only when the account's server verified it as one of the user's addresses. A server rule or an address with a tag
-   * can file mail of someone else there, and its recipients are not the user's contacts. Its headers are read once.
-   * The error when Thunderbird's parser fails or the headers cannot be read.
+   * can file mail of someone else there, and its recipients are not the user's contacts. Every author of its From
+   * header decides, not Thunderbird's author of the message, which keeps only the first one; an automatic reply or a
+   * return receipt was not written by the user. Its headers are read once. The error when Thunderbird's parser fails
+   * or the headers cannot be read: who wrote it is not known then.
    */
   private async writtenByUser(message: MessageInfo, own: ReadonlySet<string>): Promise<boolean | { error: unknown }> {
-    let authors: string[];
-    try {
-      authors = message.author.trim() === "" ? [] : await this.parsedAddresses(message.author);
-    } catch (error) {
-      this.warn("An author could not be parsed", error);
-      return { error };
-    }
     const { state, mail } = this.deps;
     try {
-      return await sentCopyByUser(state, own, message.accountId, authors.map(parseSender), () => mail.headers(message.id));
+      return await sentCopyByUser(state, own, message.accountId, message.author, () => mail.headers(message.id), (raw) => this.parsedAddresses(raw));
     } catch (error) {
-      this.warn("The headers of a sent message could not be read", error);
+      this.warn("The authors or the headers of a sent message could not be read", error);
       return { error };
     }
   }
@@ -1736,17 +1731,25 @@ export class Engine {
         await state.log(tested({ outcome: "no-verdict", reason: REASONS.forwardUnresolved, detail: "" }));
         continue;
       }
-      // While the user keeps replies to their own messages away from AI services, a test keeps them too: the lookup of
-      // a decision, before anything is read for the text, only to find (nobody is learned, no entry made).
+      // While the user keeps replies to their own messages away from AI services, a test keeps them too, and replies in a
+      // conversation with a trusted sender, and, with "Also keep replies whose original message is not found", those:
+      // the lookup of a decision, before anything is read for the text, only to find (nobody is learned, no entry made).
       const looked = state.settings.neverSendReplies;
-      const reply = looked ? await repliesToOwn({ state, mail, now, own: context.own, specialFolders: { sent: context.sentDefaults, inbox: context.inboxes, junk: context.junkFolders } }, message, reader.headers()) : null;
-      if (reply !== null) {
+      const reply = looked ? await replyOf({ state, mail, now, own: context.own, specialFolders: { sent: context.sentDefaults, inbox: context.inboxes, junk: context.junkFolders } }, message, reader.headers()) : "none";
+      /** The reply is one the switches keep away from AI services, as they are now. */
+      const kept = (): boolean =>
+        state.settings.neverSendReplies && (reply === "own" || reply === "trusted" || reply === "unchecked" || (reply === "missing" && state.settings.keepUnfoundReplies));
+      if (kept()) {
+        const reasons = { own: REASONS.replyToOwn, trusted: REASONS.replyInTrustedThread, unchecked: REASONS.replyUnchecked, missing: REASONS.replyNotFound } as const;
         summary.failed += 1;
-        await state.log(tested({ outcome: "no-verdict", reason: reply === "own" ? REASONS.replyToOwn : REASONS.replyUnchecked, detail: "" }));
+        await state.log(tested({ outcome: "no-verdict", reason: reasons[reply as keyof typeof reasons], detail: "" }));
         continue;
       }
-      /** The switch for replies came on after the lookup was left out: whether the message is such a reply is not known. */
-      const keptAsReply = (): boolean => state.settings.neverSendReplies && !looked;
+      /**
+       * Asked again right before every request: the switches keep the reply now, or the switch for replies came on after
+       * the lookup was left out, so that whether the message is such a reply is not known.
+       */
+      const keptAsReply = (): boolean => kept() || (state.settings.neverSendReplies && !looked);
       const payload = await reader.payload(effective);
       /**
        * The lists do not count for a test; the account, the choice for forwards, the switch for replies to the user's

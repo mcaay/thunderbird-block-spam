@@ -67,8 +67,9 @@ export function secondAction(entry: Pick<LogEntry, "outcome" | "action" | "test"
     return "trust";
   }
   // A reply to the user's own message (or one that may be, or one whose original message was not found) that was kept
-  // from AI services is decided by the user, with Block or Trust.
-  const keptReply = entry.reason === REASONS.replyToOwn || entry.reason === REASONS.replyUnchecked || entry.reason === REASONS.replyNotFound;
+  // from AI services is decided by the user, with Block or Trust, and so is one in a conversation with a trusted sender.
+  const keptReply =
+    entry.reason === REASONS.replyToOwn || entry.reason === REASONS.replyUnchecked || entry.reason === REASONS.replyNotFound || entry.reason === REASONS.replyInTrustedThread;
   return (entry.outcome === "passed" || keptReply) && fittingAction(entry) === "block" ? "trust" : null;
 }
 

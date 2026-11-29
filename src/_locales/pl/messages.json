@@ -1601,6 +1601,9 @@
   "logUnverifiedObserved": {
     "message": "Serwer odbiorczy nie potwierdził nadawcy ($1), więc nic nie trafiłoby na czarną listę"
   },
+  "reason_reply_in_trusted_thread": {
+    "message": "To odpowiedź na wiadomość nadawcy z Twojej białej listy, więc została na miejscu i nie trafiła do usługi AI"
+  },
   "reason_ai_server_learning": {
     "message": "Ocena AI przekracza próg, ale Block Spam wciąż rozpoznaje, który serwer sprawdza nadawców tego konta (na podstawie poczty osób z Twojej białej listy, z trzech domen w trzech różnych dniach), więc nadawca nie trafia jeszcze na czarną listę"
   },
