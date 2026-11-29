@@ -281,8 +281,8 @@ describe("reset", () => {
     expect(fake.storage[KEY_ACCESS_POINTS]).toBeUndefined();
   });
 
-  it("ends a sign-in that is still being opened: its tab closes and nothing of it is stored, also when its service is removed or a new one starts", async () => {
-    for (const ending of ["reset", "remove", "replace"] as const) {
+  it("ends a sign-in that is still being opened: its tab closes and nothing of it is stored, also when it is cancelled, its service is removed or a new one starts", async () => {
+    for (const ending of ["reset", "remove", "replace", "cancel"] as const) {
       const plan = accessPoint({ id: "plan", type: "chatgpt", endpoint: "https://api.openai.com/v1/responses", model: "gpt-6-luna", apiKey: "" });
       const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [plan] });
       for (const origin of CHATGPT_ORIGINS) {
@@ -310,6 +310,8 @@ describe("reset", () => {
         expect(await background.send("resetData", {}), ending).toMatchObject({ ok: true });
       } else if (ending === "remove") {
         expect(await background.send("removeAccessPoint", { id: "plan" }), ending).toMatchObject({ ok: true });
+      } else if (ending === "cancel") {
+        expect(await background.send("cancelSignIn", {}), ending).toEqual({ ok: true, result: null });
       } else {
         expect(await background.send("startSignIn", { accessPointId: null, openTab: false }), ending).toMatchObject({ ok: true });
       }
@@ -3803,6 +3805,27 @@ describe("a sign-in and its service", () => {
         expect(await resumedBackground.send("signOut", { id: "plan" })).toEqual({ ok: true, result: { revocationConfirmed: true } });
       }
     }
+  });
+
+  it("drops a kept session of the account that signs in again, without ending it", async () => {
+    const kept = { id: "plan", name: "ChatGPT plan", clientId: "oaiapp_old", refreshToken: "refresh-kept" };
+    const { fake, openai, background } = await setup([plan], { pendingRevocations: [kept] });
+    openai.handlers[REVOKE_URL] = () => new Response("", { status: 503 });
+    await settle();
+    // The start tried it once.
+    expect(openai.revoked()).toEqual(["refresh-kept"]);
+    const started = await background.send("startSignIn", { accessPointId: "plan", openTab: false });
+    if (!started.ok) {
+      throw new Error(started.error);
+    }
+    const params = new URL(started.result.url).searchParams;
+    openai.session.nonce = params.get("nonce") ?? "";
+    openai.release();
+    expect(await background.send("finishSignIn", { url: `http://127.0.0.1:1455/auth/callback?code=code-1&state=${params.get("state") ?? ""}` })).toEqual({ ok: true, result: null });
+    // Signing in again replaces that session without revoking it: revoking the earlier grant may end the new one too.
+    expect(fake.storage.pendingRevocations ?? []).toEqual([]);
+    expect(openai.revoked()).toEqual(["refresh-kept"]);
+    expect(chatgptPoints(fake)[0]?.auth).toMatchObject({ clientId: "oaiapp_old", refreshToken: "refresh-new" });
   });
 
   it("tries a kept session once more on Reset, names it when OpenAI does not confirm it, and deletes the record", async () => {
