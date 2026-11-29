@@ -141,7 +141,7 @@ When your mail server says that a message was not sent by its sender and that se
 
 When the AI scored a message as spam and your mail server says that it was not sent by its sender, the Log row of the message offers "Move to Inbox", which moves only the message back and trusts nobody. "Trust domain" stays next to it; its tooltip, like that of the popup's trust buttons for that message, says that trusting the domain also keeps forged mail from it out of Spam.
 
-Block on a message from one of your own addresses, which somebody may have forged, only moves it to Spam, and its Log row offers "Move to Spam": your own address is never put on the black list.
+Block on a message from one of your own addresses, which somebody may have forged, only moves it to Spam, and its Log row offers "Move to Spam": your own address is never put on the black list, and your own copies in Sent, Drafts, Templates and the Outbox stay where they are.
 
 
 ## AI services

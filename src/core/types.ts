@@ -251,6 +251,11 @@ export interface MessageInfo {
   date: number;
   size: number;
   read: boolean;
+  /**
+   * True when the message is in a folder of the user's own outgoing mail (Sent, Drafts, Templates or Outbox), by the
+   * special use of the folder it is in, also when a unified view shows it. Missing otherwise.
+   */
+  outgoing?: true;
 }
 
 export interface AccountInfo {

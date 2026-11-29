@@ -8,6 +8,8 @@ import { FolderNotFound, ReadTimedOut } from "../core/ports";
 import type { AccountInfo, FolderRef, Identity, MessageInfo } from "../core/types";
 
 const PAGE_SIZE = 100;
+/** The special uses of the folders that hold the user's own outgoing mail: what was sent or is still to be sent. */
+const OUTGOING_USES: readonly string[] = ["sent", "drafts", "templates", "outbox"];
 /** How long a read of a message may take: its headers, its structure, its text or its attachments. */
 const READ_TIMEOUT_MS = 30 * 1000;
 
@@ -18,6 +20,9 @@ export function toMessageInfo(header: tb.MessageHeader): MessageInfo | null {
     return null;
   }
   const date = header.date instanceof Date ? header.date.getTime() : new Date(header.date).getTime();
+  // The folder the message is in, also when a unified view shows it; the type of earlier versions counts too.
+  const type = (folder as { type?: unknown }).type;
+  const uses = [...(folder.specialUse ?? []), ...(typeof type === "string" ? [type] : [])];
   return {
     id: header.id,
     accountId: folder.accountId,
@@ -31,6 +36,7 @@ export function toMessageInfo(header: tb.MessageHeader): MessageInfo | null {
     date: Number.isFinite(date) ? date : 0,
     size: header.size ?? 0,
     read: header.read === true,
+    ...(uses.some((use) => OUTGOING_USES.includes(use)) ? { outgoing: true as const } : {}),
   };
 }
 

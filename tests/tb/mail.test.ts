@@ -82,6 +82,32 @@ describe("the structure of a message as Thunderbird reports it", () => {
   });
 });
 
+describe("a message as the core reads it", () => {
+  it("says when it is in a folder of the user's own outgoing mail, by the folder it is in, also in a unified view", async () => {
+    const { toMessageInfo } = await import("../../src/tb/mail");
+    const header = (specialUse: string[]) => ({
+      id: 1,
+      author: "Me <me@mycompany.example>",
+      recipients: [],
+      ccList: [],
+      bccList: [],
+      subject: "S",
+      date: new Date(0),
+      headerMessageId: "m@test",
+      size: 1,
+      external: false,
+      // A unified view lists the message with the folder it is in.
+      folder: { id: "f", accountId: "account1", name: "F", path: "/F", specialUse, isRoot: false, isVirtual: false, isUnified: false, isTag: false },
+    });
+    for (const use of ["sent", "drafts", "templates", "outbox"]) {
+      expect(toMessageInfo(header([use]))?.outgoing, use).toBe(true);
+    }
+    for (const uses of [["inbox"], ["junk"], ["archives"], ["trash"], []]) {
+      expect(toMessageInfo(header(uses))).not.toHaveProperty("outgoing");
+    }
+  });
+});
+
 describe("the text of a message", () => {
   const text = (contentType: string, content: string) => ({ contentType, content });
   const converted = { messengerUtilities: { convertToPlainText: async (html: string) => html.replace(/<[^>]+>/g, "") } };

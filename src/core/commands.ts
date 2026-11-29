@@ -5,6 +5,7 @@ import type { CommandName } from "./commandNames";
 import type { EffectiveSender } from "./forward";
 import { entryKey, keyOf, matchSender, senderEntries, writtenAt } from "./lists";
 import type { EntryMap } from "./lists";
+import { sameFolder } from "./ports";
 import type { AppState } from "./state";
 import { SCOPE_ALL } from "./types";
 import type { Entry, ListName, MessageInfo, Scope, Sender, Target } from "./types";
@@ -28,7 +29,10 @@ export interface CommandPlan {
   lifted: Entry[];
   /** Messages to move to Junk (block) or to the Inbox (trust). */
   moves: MessageInfo[];
-  /** Messages sent by one of the user's own addresses that a trust command left alone. */
+  /**
+   * Messages sent by one of the user's own addresses that the command left alone: every one for a trust command, the
+   * user's own copies (see isOwnCopy) for a block command.
+   */
   ignoredOwn: number;
   /**
    * Messages sent by one of the user's own addresses that a block command moves to Junk. Mail can be forged in the
@@ -119,6 +123,15 @@ export function commandEffect(
   return { target, scope, change: existing === undefined ? "added" : existing.list === list ? "none" : "moved", lifted, kept };
 }
 
+/**
+ * The user's own copy of a message: in a folder of the user's outgoing mail (Sent, Drafts, Templates or Outbox, see
+ * MessageInfo.outgoing) or in a Sent folder chosen for learning. Block never moves such a copy of a message from one of
+ * the user's own addresses, which is the user's own mail, not mail forged in the user's name.
+ */
+export function isOwnCopy(state: Pick<AppState, "settings">, message: MessageInfo): boolean {
+  return message.outgoing === true || state.settings.sentFoldersAdded.some((folder) => sameFolder(folder, message.folder));
+}
+
 /** The user's own domains that the lists know of: the domain entries learned from the user's addresses. */
 export function identityDomains(entries: EntryMap): Set<string> {
   const domains = new Set<string>();
@@ -194,8 +207,9 @@ export function applyCommand(
   for (const item of selected) {
     const sender = item.effective.sender;
     if (sender !== null && ownAddresses.has(sender.address)) {
-      // Mail in the user's own name, forged or not: Block only moves it to Junk, and Trust leaves it alone.
-      if (list === "white") {
+      // Mail in the user's own name, which can be forged: Block only moves it to Junk, unless it is the user's own copy
+      // (Sent, Drafts and the like), which it leaves alone, as Trust leaves any such message.
+      if (list === "white" || isOwnCopy(state, item.message)) {
         plan.ignoredOwn += 1;
       } else if (item.location !== "junk") {
         plan.movedOwn += 1;
