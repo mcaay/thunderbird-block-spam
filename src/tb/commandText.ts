@@ -5,7 +5,7 @@
 import type { CommandName } from "../core/commandNames";
 import type { UndoneEntry } from "../core/commands";
 import type { CommandOutcome, CommandPreview, CommandUndoOutcome } from "../core/engine";
-import { t, tCode } from "./i18n";
+import { isolated, t, tCode } from "./i18n";
 
 const NOTIFICATION_TARGETS = 5;
 
@@ -64,7 +64,8 @@ export function commandLines(outcome: CommandOutcome): string[] {
   }
   const failure = outcome.failures[0];
   if (failure !== undefined) {
-    const text = failure === "no-junk-folder" ? tCode("reason", failure) : failure === "no-inbox-folder" ? t("notifyNoInbox") : failure;
+    // What Thunderbird said about a failed move is quoted as it came, isolated: it can name a folder of the server.
+    const text = failure === "no-junk-folder" ? tCode("reason", failure) : failure === "no-inbox-folder" ? t("notifyNoInbox") : isolated(failure);
     lines.push(t("notifyMoveFailed", text));
   }
   if (lines.length === 0) {
@@ -139,7 +140,7 @@ export function undoneLines(entries: readonly UndoneEntry[], outcome: CommandUnd
   }
   const failure = outcome.failures[0];
   if (failure !== undefined) {
-    lines.push(t("notifyMoveFailed", failure));
+    lines.push(t("notifyMoveFailed", isolated(failure)));
   }
   if (lines.length === 0) {
     // Only the source of an entry went back: it never left its list.

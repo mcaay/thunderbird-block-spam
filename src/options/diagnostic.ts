@@ -2,7 +2,7 @@
 // add-on wrote is translated; the service's own message is quoted as it came.
 
 import { parseAttempts, parseDiagnostic } from "../core/diagnostics";
-import { t, tCode } from "../tb/i18n";
+import { isolated, t, tCode } from "../tb/i18n";
 
 /** What went wrong with a request, as a sentence. Text that is not a diagnostic of the add-on is returned as it is. */
 export function diagnosticText(text: string): string {
@@ -14,7 +14,8 @@ export function diagnosticText(text: string): string {
   if (parsed.detail === "") {
     return said;
   }
-  return `${said} ${t(parsed.from === "service" ? "diagServiceSaid" : "diagPlatformSaid", parsed.detail)}`;
+  // What the service or Thunderbird said is quoted as it came, isolated: its direction never reorders the sentence.
+  return `${said} ${t(parsed.from === "service" ? "diagServiceSaid" : "diagPlatformSaid", isolated(parsed.detail))}`;
 }
 
 /** The same, always ending like a sentence, for use between other sentences. */
@@ -26,5 +27,5 @@ export function diagnosticSentence(text: string): string {
 /** The detail of a decision without a verdict: who was asked and what went wrong, one line per service. */
 export function attemptsLines(detail: string): string[] {
   const attempts = parseAttempts(detail);
-  return attempts === null ? [detail] : attempts.map((attempt) => `${attempt.accessPoint}: ${diagnosticSentence(attempt.error)}`);
+  return attempts === null ? [isolated(detail)] : attempts.map((attempt) => `${isolated(attempt.accessPoint)}: ${diagnosticSentence(attempt.error)}`);
 }

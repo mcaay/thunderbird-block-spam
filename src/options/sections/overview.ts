@@ -11,7 +11,7 @@ import { DEFAULT_CUTOFF } from "../../core/score";
 import type { SettingName } from "../../core/settings";
 import { aiHealth, summarizeDay } from "../../core/stats";
 import type { DaySummary } from "../../core/stats";
-import { stringsLocale, t, tCode, thunderbirdStringsLocale, tn } from "../../tb/i18n";
+import { isolated, stringsLocale, t, tCode, thunderbirdStringsLocale, tn } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
 import { beforeScanText, noVerdictOutcomeText, scanFirstReason, scanWaitReason, servicesOutcomeText, wishOutcomeText } from "../../tb/stateText";
 import { announce, bar, button, byId, checkRow, closeButton, description, download, guard, h, learnMore, named, notice, paneLink, reconcile, replace, resetDialog, scanQuestion, setUnavailable, tNodes, whileBusy, withMore } from "../dom";
@@ -330,7 +330,7 @@ export function overviewSection(shell: Shell): Section {
         // Accounts that came after the scan are protected once a scan has read their sent mail. Until then nothing of theirs is sent or moved.
         // Those whose Sent folders gave the last scan no message are named apart: Thunderbird may not have loaded them yet.
         const found = scanning ? [] : (current.status.scan?.empty ?? []);
-        const waiting = problem.accountIds.filter((id) => !found.includes(id)).map((id) => accountName(current, id));
+        const waiting = problem.accountIds.filter((id) => !found.includes(id)).map((id) => isolated(accountName(current, id)));
         const nothing = problem.accountIds.filter((id) => found.includes(id)).map((id) => emptyAccountName(current, id));
         const text = [
           ...(problem.acting ? [beforeScanText(problem, on)] : []),
@@ -358,7 +358,7 @@ export function overviewSection(shell: Shell): Section {
         const actions = problem.accountIds.length > 0 && !scanning ? [scanButton, anyway] : [scanButton];
         bars.push({ key: "before-scan", signature: JSON.stringify([text, scanning, problem.accountIds]), build: () => bar("warning", [text], actions) });
       } else if (problem.kind === "no-junk") {
-        const names = problem.accountIds.map((id) => accountName(current, id)).join(", ");
+        const names = problem.accountIds.map((id) => isolated(accountName(current, id))).join(", ");
         // The button checks the accounts again. When the folder is still missing, the bar says that it checked and what it found.
         const checked = h("div", { class: "bar-status", id: "junk-checked", attrs: { role: "status" } });
         const again: HTMLButtonElement = button(t("checkAgain"), () =>
@@ -393,7 +393,7 @@ export function overviewSection(shell: Shell): Section {
           continue;
         }
         const remedy: Remedy = problem.remedy;
-        const names = points.map((point) => point.name).join(", ");
+        const names = points.map((point) => isolated(point.name)).join(", ");
         // A warning about the key leads to the key: the editor opens with that field focused.
         const keyed = remedy === "key-rejected" || remedy === "key-missing";
         bars.push(
@@ -445,7 +445,7 @@ export function overviewSection(shell: Shell): Section {
         );
       } else {
         const [firstAccount] = problem.accountIds;
-        const names = problem.accountIds.map((id) => accountName(current, id)).join(", ");
+        const names = problem.accountIds.map((id) => isolated(accountName(current, id))).join(", ");
         const many = problem.accountIds.length > 1;
         bars.push(
           warning(
@@ -477,7 +477,13 @@ export function overviewSection(shell: Shell): Section {
   /** AI services that waited for the scan: what became of them, with the way to them. */
   function renderServicesOutcome(current: Model): void {
     const outcome = current.status.wish.servicesOutcome;
-    const names = outcome === null ? [] : outcome.ids.map((id) => current.accessPoints.find((point) => point.id === id)?.name).filter((name): name is string => name !== undefined);
+    const names =
+      outcome === null
+        ? []
+        : outcome.ids.flatMap((id) => {
+            const name = current.accessPoints.find((point) => point.id === id)?.name;
+            return name === undefined ? [] : [isolated(name)];
+          });
     renderOutcome(
       servicesOutcome,
       outcome,
@@ -493,7 +499,7 @@ export function overviewSection(shell: Shell): Section {
    */
   function renderJoined(current: Model): void {
     const ids = (current.status.joinedAi ?? []).filter((id) => current.accounts.some((account) => account.id === id));
-    const names = ids.map((id) => accountName(current, id));
+    const names = ids.map((id) => isolated(accountName(current, id)));
     const signature = ids.length === 0 ? "" : JSON.stringify(names);
     if (joinedNotice.dataset.signature === signature) {
       return;
@@ -778,7 +784,7 @@ export function overviewSection(shell: Shell): Section {
     renderStatusLine(current);
     renderSetup(current);
     // The accounts whose mail never goes to an AI service, as chosen on Incoming mail.
-    const noAi = current.accounts.filter((account) => !accountAsksAi(settings, account.id)).map((account) => accountName(current, account.id));
+    const noAi = current.accounts.filter((account) => !accountAsksAi(settings, account.id)).map((account) => isolated(accountName(current, account.id)));
     privacyNoAi.hidden = noAi.length === 0;
     const text = noAi.length === 0 ? "" : t("privacyNoAi", noAi.join(", "));
     if (privacyNoAi.textContent !== text) {

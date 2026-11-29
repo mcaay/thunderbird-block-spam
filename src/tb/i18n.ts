@@ -101,6 +101,20 @@ export function t(key: string, ...substitutions: (string | number)[]): string {
   return tieLastWord(TIES_SHORT_WORDS.has(locale) ? tieShortWords(message) : message);
 }
 
+/** The marks of `isolated`: FIRST STRONG ISOLATE and POP DIRECTIONAL ISOLATE. */
+export const ISOLATE_START = "⁨";
+export const ISOLATE_END = "⁩";
+
+/**
+ * A value that came from mail or a server (a subject, a name, a folder, what a server said), for a sentence: isolated
+ * between Unicode's isolate marks, so that a direction mark or override inside it never reorders the words that follow.
+ * The pages draw such a value as a `<bdi>` without the marks (see `addressed` in options/dom); plain text, such as a
+ * notification or a tooltip, keeps the marks, which do the same there.
+ */
+export function isolated(value: string): string {
+  return `${ISOLATE_START}${value.replace(/[⁨⁩]/g, "")}${ISOLATE_END}`;
+}
+
 /**
  * The message for a code such as a log reason or an access point type. Message
  * names may not contain hyphens, so "no-verdict" under "outcome" reads "outcome_no_verdict".

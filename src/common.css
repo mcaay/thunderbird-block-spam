@@ -765,6 +765,15 @@ details[open] > summary::before {
   text-wrap: balance;
 }
 
+/*
+ * An address, and a value from mail or a server inside a sentence (a <bdi>, see isolated() in tb/i18n), is isolated:
+ * a direction mark or override inside it never reorders the words that follow.
+ */
+.address,
+bdi {
+  unicode-bidi: isolate;
+}
+
 .address .glue,
 .keep {
   white-space: nowrap;
