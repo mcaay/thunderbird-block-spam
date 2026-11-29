@@ -460,6 +460,16 @@ describe("export", () => {
     expect(importCountProblem({ ...file, scanned: [{ account: "me@gmail.com", folders: many(1_001) }] })).toBe("file.scanned[0].folders: more than 1000 items");
     // The import refuses the same file for the same reason.
     expect(() => applyImport(target(), { ...file, entries: many(200_001) }, "replace", context())).toThrow("file.entries: more than 200000 items");
+    // The prompt, which goes with every message an AI service gets, is bounded like every other text of a file, before the
+    // line before "Replace everything" and in the import of either mode.
+    const long = { ...file, settings: { ...file.settings, prompt: "x".repeat(100_001) } };
+    expect(importCountProblem(long)).toBe("file.settings.prompt: longer than 100000 characters");
+    expect(importCountProblem({ ...file, settings: { ...file.settings, prompt: "x".repeat(100_000) } })).toBe(null);
+    for (const mode of ["replace", "merge"] as const) {
+      const kept = target();
+      expect(() => applyImport(kept, long, mode, context())).toThrow("file.settings.prompt: longer than 100000 characters");
+      expect(kept.settings.prompt).toBe(defaultSettings(NOW).prompt);
+    }
   });
 
   it("gives the page the first skipped items of an import and counts the rest", () => {

@@ -1140,7 +1140,7 @@
     "message": "brak"
   },
   "importReplacePrompt": {
-    "message": "Prompt w pliku różni się od Twojego."
+    "message": "Prompt w pliku różni się od Twojego: liczba jego znaków to $1, a Twojego $2."
   },
   "importReplaceCutoff": {
     "message": "Próg w pliku różni się od Twojego."

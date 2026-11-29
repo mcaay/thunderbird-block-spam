@@ -144,8 +144,9 @@ function replaceSummary(
     cutoff?: unknown;
   };
   const lines = [t("importReplaceSummary", count("white"), count("black"), services.length === 0 ? t("importReplaceNoServices") : services.join(", "))];
-  if (settings !== null && fileSettings.prompt !== settings.prompt) {
-    lines.push(t("importReplacePrompt"));
+  // The prompt goes with every message an AI service gets: its length is said, which shows a prompt far longer than one written by hand.
+  if (settings !== null && typeof fileSettings.prompt === "string" && fileSettings.prompt !== settings.prompt) {
+    lines.push(t("importReplacePrompt", fileSettings.prompt.length, settings.prompt.length));
   }
   if (settings !== null && fileSettings.cutoff !== settings.cutoff) {
     lines.push(t("importReplaceCutoff"));

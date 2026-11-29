@@ -379,7 +379,7 @@ function forwardingAdded(file: readonly string[], here: readonly string[], trust
 
 /**
  * Why a file holds more than an import takes, before anything of it is read item by item: the lists it names and how
- * long they are, with the limits `applyImport` checks. Null when every list is within them. The line before "Replace
+ * long they are, and the length of its prompt, with the limits `applyImport` checks. Null when all are within them. The line before "Replace
  * everything" reads the file only after this, so that a file far too large never ties up the page.
  */
 export function importCountProblem(file: unknown): string | null {
@@ -397,6 +397,10 @@ export function importCountProblem(file: unknown): string | null {
     if (Array.isArray(value) && value.length > max) {
       return `${path}: more than ${max} items`;
     }
+  }
+  // The prompt goes with every message an AI service gets: a file is refused before its line is drawn, as the import refuses it.
+  if (typeof settings.prompt === "string" && settings.prompt.length > IMPORT_LIMITS.text) {
+    return `file.settings.prompt: longer than ${IMPORT_LIMITS.text} characters`;
   }
   if (Array.isArray(record.scanned)) {
     for (const [index, item] of record.scanned.entries()) {
@@ -813,7 +817,8 @@ function parseFile(value: unknown): ExportFile {
       noVerdictAction: asOneOf(settings.noVerdictAction, NO_VERDICT_ACTIONS, "file.settings.noVerdictAction"),
       smart: asBoolean(settings.smart, "file.settings.smart"),
       cutoff: validateCutoff(settings.cutoff, "file.settings.cutoff"),
-      prompt: validatePrompt(settings.prompt, "file.settings.prompt"),
+      // Bounded like every text of a file: the prompt goes with every message an AI service gets.
+      prompt: validatePrompt(fileString(settings.prompt, "file.settings.prompt"), "file.settings.prompt"),
       publicDomainsAdded: fileArray(settings.publicDomainsAdded, "file.settings.publicDomainsAdded", IMPORT_LIMITS.strings, fileString),
       publicDomainsRemoved: fileArray(settings.publicDomainsRemoved, "file.settings.publicDomainsRemoved", IMPORT_LIMITS.strings, fileString),
       forwardingMailboxes: fileArray(settings.forwardingMailboxes, "file.settings.forwardingMailboxes", IMPORT_LIMITS.strings, fileString),
