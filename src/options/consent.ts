@@ -1,5 +1,5 @@
-// What the consent dialogs of the AI services say about the accounts: with more than one protected account, whose
-// mail can go to the services, and the switch that keeps the mail of one away.
+// What the consent dialogs of the AI services say about the accounts (with more than one protected account, whose
+// mail can go to the services, and the switch that keeps the mail of one away) and about replies, as their switches are.
 
 import { accountAsksAi, accountProtected, accountWaitsForScan } from "../core/folders";
 import { t, tn } from "../tb/i18n";
@@ -22,4 +22,20 @@ export function consentAccounts(model: Model | null): string[] {
     return [];
   }
   return [tn("consentAccounts", asking.length, asking.map((account) => accountName(model, account.id)).join(", "), t("accountAskAi"), t("catIncoming"))];
+}
+
+/**
+ * The line of a consent dialog about replies, as the switches of the AI pane are now: with "Never send replies…" on,
+ * replies in conversations with the user or with people the user trusts stay on this computer when the message they
+ * answer is found, or also when it is not, with its option on; with it off, they are sent like other mail.
+ */
+export function consentReplies(model: Model | null): string[] {
+  const settings = model?.settings ?? null;
+  if (settings === null) {
+    return [];
+  }
+  if (!settings.neverSendReplies) {
+    return [t("consentRepliesOff", t("neverSendRepliesLabel"))];
+  }
+  return [t(settings.keepUnfoundReplies ? "consentRepliesUnfound" : "consentRepliesOn")];
 }

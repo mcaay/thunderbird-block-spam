@@ -1,11 +1,13 @@
 // Export and import: one file with the lists, the settings and the AI services
 // without their secrets.
 
+import { buildPublicDomains } from "../../core/address";
 import { ADDED_SHOWN, importCountProblem, replacePreview } from "../../core/exportImport";
-import type { AddedEntry, ForwardingAdded, ImportMode } from "../../core/exportImport";
+import type { AddedEntry, ForwardingAdded, ImportMode, PublicChanges } from "../../core/exportImport";
 import { folderKey } from "../../core/ports";
 import { ACCESS_POINT_TYPES } from "../../core/settings";
-import { routeOf } from "../../ai/presets";
+import { checkImportedDefinition, routeOf } from "../../ai/presets";
+import { BUNDLED_PUBLIC_DOMAINS } from "../../data/publicDomains";
 import { t, tCode, tn } from "../../tb/i18n";
 import { RequestError, send } from "../../tb/protocol";
 import type { ImportReply } from "../../tb/protocol";
@@ -38,6 +40,34 @@ function forwardingText(added: readonly ForwardingAdded[]): string {
   return more === 0 ? t("importForwarding", names) : t("importForwardingMore", names, more);
 }
 
+/**
+ * What a replacing file does to the public mail providers: the providers it treats as company domains, the domains it
+ * treats as providers, Smart switched off, and its entries that trust or block a whole provider.
+ */
+function publicLines(changes: PublicChanges): string[] {
+  const lines: string[] = [];
+  const { removed, added } = changes;
+  if (removed.names.length > 0) {
+    lines.push(removed.more === 0 ? t("importPublicRemoved", removed.names.join(", ")) : t("importPublicRemovedMore", removed.names.join(", "), removed.more));
+  }
+  if (added.names.length > 0) {
+    lines.push(added.more === 0 ? t("importPublicAdded", added.names.join(", ")) : t("importPublicAddedMore", added.names.join(", "), added.more));
+  }
+  if (changes.smartOff) {
+    lines.push(t("importSmartOff"));
+  }
+  if (changes.entries.shown.length > 0) {
+    const names = changes.entries.shown.map((entry) => t(entry.list === "white" ? "importAddedPublicWhite" : "importAddedPublicBlack", entry.value)).join("; ");
+    lines.push(changes.entries.more === 0 ? t("importPublicEntries", names) : t("importPublicEntriesMore", names, changes.entries.more));
+  }
+  return lines;
+}
+
+/** The public mail providers in effect with these lists, as the background takes them. */
+function publicDomainsOf(settings: Pick<Settings, "publicDomainsAdded" | "publicDomainsRemoved">): ReadonlySet<string> {
+  return buildPublicDomains(BUNDLED_PUBLIC_DOMAINS, settings.publicDomainsAdded, settings.publicDomainsRemoved);
+}
+
 /** Folders by account, as the panes name them: "Work (Sent, Clients)". */
 function foldersText(folders: readonly FolderRef[], accounts: readonly AccountView[]): string {
   const byAccount = new Map<string, string[]>();
@@ -61,7 +91,17 @@ function replaceSummary(
         Partial<
           Pick<
             Settings,
-            "neverSendReplies" | "keepUnfoundReplies" | "trustPassedSenders" | "forwardingMailboxes" | "sentFoldersAdded" | "sentFoldersRemoved" | "monitoredFoldersAdded" | "screeningFolders"
+            | "neverSendReplies"
+            | "keepUnfoundReplies"
+            | "trustPassedSenders"
+            | "forwardingMailboxes"
+            | "sentFoldersAdded"
+            | "sentFoldersRemoved"
+            | "monitoredFoldersAdded"
+            | "screeningFolders"
+            | "smart"
+            | "publicDomainsAdded"
+            | "publicDomainsRemoved"
           >
         >)
     | null,
@@ -76,19 +116,22 @@ function replaceSummary(
   const count = (list: string): number => entries.filter((entry) => typeof entry === "object" && entry !== null && (entry as { list?: unknown }).list === list).length;
   const services = (Array.isArray(record.accessPoints) ? (record.accessPoints as unknown[]) : []).map((item) => {
     const point = (typeof item === "object" && item !== null ? item : {}) as { name?: unknown; type?: unknown; endpoint?: unknown; model?: unknown };
+    // The service as the import installs it: the fixed address of a provider-bound type, whatever the file says, and the
+    // fields trimmed. Its host is where its scoring requests go.
+    const type = typeof point.type === "string" && (ACCESS_POINT_TYPES as readonly string[]).includes(point.type) ? (point.type as AccessPointType) : null;
+    const read = { name: typeof point.name === "string" ? point.name : "", endpoint: typeof point.endpoint === "string" ? point.endpoint : "", model: typeof point.model === "string" ? point.model : "" };
+    const definition = type === null ? { type: null, ...read } : checkImportedDefinition({ type, enabled: false, ...read }).definition;
+    const route = definition.type === null ? null : routeOf({ type: definition.type, endpoint: definition.endpoint });
     let host = "";
     try {
-      host = new URL(String(point.endpoint)).host;
+      host = new URL(route ?? definition.endpoint).host;
     } catch {
       host = "";
     }
-    const name = typeof point.name === "string" ? point.name : "";
-    const model = typeof point.model === "string" ? point.model : "";
+    const { name, model } = definition;
     // The service here that the file's service takes the place of: one of the same type at the same route, which the
     // user agreed to. A model that differs from it is named with the one it replaces.
-    const type = typeof point.type === "string" && (ACCESS_POINT_TYPES as readonly string[]).includes(point.type) ? (point.type as AccessPointType) : null;
-    const route = type === null || typeof point.endpoint !== "string" ? null : routeOf({ type, endpoint: point.endpoint });
-    const replaced = route === null ? [] : here.filter((other) => other.type === type && routeOf(other) === route);
+    const replaced = route === null ? [] : here.filter((other) => other.type === definition.type && routeOf(other) === route);
     const before = replaced.length > 0 && !replaced.some((other) => other.model === model) ? (replaced[0]?.model ?? "") : null;
     const said = [
       host,
@@ -116,11 +159,13 @@ function replaceSummary(
     // The rules the import applies to the folders of the file, with the folders and their roles as the menus have them.
     folderFacts: accounts.flatMap((account) => account.folders),
     inboxes: accounts.flatMap((account) => account.inboxes),
+    publicDomainsOf,
   });
   const names = (ids: readonly string[]): string => ids.map((id) => accounts.find((account) => account.id === id)?.name ?? id).join(", ");
   // What the file says about the scan of the sent mail: with it no scan runs, so the people the user writes to who
   // are not on its white list count as unknown senders; without it the scan is still to be done.
   lines.push(preview.scanned.length > 0 ? t("importReplaceScanned", names(preview.scanned)) : t("importReplaceScannedNone"));
+  lines.push(...publicLines(preview.publicProviders));
   lines.push(...effectLines(preview, preview.withoutAi.length === 0 ? "" : names(preview.withoutAi), accounts));
   return lines.join(" ");
 }
@@ -205,6 +250,7 @@ function reportLines(report: ImportReply, accounts: readonly AccountView[]): (st
   if (report.mode === "replace") {
     lines.push(t("importReplaced", report.accessPoints));
     lines.push(report.scannedAccounts.length > 0 ? t("importScanned", report.scannedAccounts.join(", ")) : t("importScannedNone"));
+    lines.push(...publicLines(report.publicProviders));
     lines.push(...effectLines(report, report.withoutAi.join(", "), accounts));
     if (report.addressMissing.length > 0) {
       lines.push(tNodes("importAddressMissing", report.addressMissing.join(", "), pane("ai", t("catAi"))));

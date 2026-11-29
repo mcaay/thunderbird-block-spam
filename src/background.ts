@@ -2810,6 +2810,7 @@ const handlers: Handlers = {
         now: Date.now(),
         newId: () => crypto.randomUUID(),
         checkAccessPoint: checkImportedDefinition,
+        routeOf,
         needsSecret: (definition) => {
           const endpoint = validateEndpoint(definition.endpoint);
           return (

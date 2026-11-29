@@ -803,6 +803,42 @@
   "scanDoneUntil": {
     "message": "Skanowanie do daty końcowej zakończone. Przeczytane wiadomości: $1. Dodane wpisy: $2. Poczta wysłana po tej dacie nie została przeczytana: przeskanuj bez daty końcowej, aby wszyscy, do których piszesz, trafili na białą listę."
   },
+  "importPublicRemoved": {
+    "message": "Plik traktuje $1 jako domeny firmowe: każdy nadawca z takiej domeny jest wtedy zaufany lub blokowany razem z całą domeną, a Twój adres w niej sprawia, że zaufany jest cały dostawca."
+  },
+  "importPublicRemovedMore": {
+    "message": "Plik traktuje $1 i jeszcze $2 jako domeny firmowe: każdy nadawca z takiej domeny jest wtedy zaufany lub blokowany razem z całą domeną, a Twój adres w niej sprawia, że zaufany jest cały dostawca."
+  },
+  "importPublicAdded": {
+    "message": "Plik traktuje $1 jako publicznych dostawców poczty: wysłana poczta dodaje wtedy do białej listy pojedyncze adresy z tych domen, a nie całą domenę, a przy włączonej opcji Smart „Zablokuj domenę” blokuje tylko nadawcę."
+  },
+  "importPublicAddedMore": {
+    "message": "Plik traktuje $1 i jeszcze $2 jako publicznych dostawców poczty: wysłana poczta dodaje wtedy do białej listy pojedyncze adresy z tych domen, a nie całą domenę, a przy włączonej opcji Smart „Zablokuj domenę” blokuje tylko nadawcę."
+  },
+  "importSmartOff": {
+    "message": "Plik wyłącza opcję Smart: „Zablokuj domenę” blokuje wtedy całego publicznego dostawcę."
+  },
+  "importPublicEntries": {
+    "message": "Na listach z pliku: $1."
+  },
+  "importPublicEntriesMore": {
+    "message": "Na listach z pliku: $1 i jeszcze $2."
+  },
+  "consentRepliesOn": {
+    "message": "Odpowiedzi w rozmowach z Tobą lub z osobami, którym ufasz, zostają na tym komputerze, gdy Block Spam znajdzie w Thunderbirdzie wiadomość, na którą odpowiadają: wiadomość wysłana z innego urządzenia zostaje znaleziona, gdy Thunderbird pobierze jej folder wysłanej poczty (opcja „{tbCheckFolder}” w oknie „{tbFolderProperties}” folderu). Możesz to zmienić w panelu AI, w części Prywatność."
+  },
+  "consentRepliesUnfound": {
+    "message": "Odpowiedzi w rozmowach z Tobą lub z osobami, którym ufasz, zostają na tym komputerze, podobnie jak odpowiedzi, których oryginału tu nie znaleziono. Możesz to zmienić w panelu AI, w części Prywatność."
+  },
+  "consentRepliesOff": {
+    "message": "Odpowiedzi w rozmowach z Tobą lub z osobami, którym ufasz, są wysyłane jak inna poczta od nieznanych nadawców. Aby zostawały na tym komputerze, zaznacz „$1” w panelu AI, w części Prywatność."
+  },
+  "logClearPassedLabel": {
+    "message": "Zapomnij też nadawców, których poczta przeszła ocenę"
+  },
+  "logClearPassedHint": {
+    "message": "Późniejsza ocena AI może ich wtedy zablokować."
+  },
   "keepUnfoundRepliesLabel": {
     "message": "Zatrzymuj też odpowiedzi, których oryginału nie znaleziono"
   },
@@ -843,10 +879,10 @@
     "message": "Ufaj nadawcom, których pocztę usługa AI przepuściła"
   },
   "trustPassedHint": {
-    "message": "Gdy Twój serwer poczty zweryfikował takiego nadawcę, jego adres trafia na białą listę, więc jego kolejne wiadomości zostają na tym komputerze. Zablokowanie nadawcy to cofa."
+    "message": "Gdy Twój serwer poczty zweryfikował takiego nadawcę, a jego druga wiadomość też przeszła ocenę, jego adres trafia na białą listę, więc jego kolejne wiadomości zostają na tym komputerze i nie są już sprawdzane: nadawca, który się przedostał, zostaje w Odebranych, dopóki go nie zablokujesz."
   },
   "importTrustPassedOn": {
-    "message": "Tak jak w pliku, nadawcy, których pocztę usługa AI przepuściła, trafiają na białą listę, gdy Twój serwer poczty ich zweryfikował."
+    "message": "Tak jak w pliku, nadawcy, których pocztę usługa AI przepuściła dwa razy, trafiają na białą listę, gdy Twój serwer poczty ich zweryfikował."
   },
   "importTrustPassedOff": {
     "message": "Tak jak w pliku, nadawcy, których pocztę usługa AI przepuściła, nie trafiają już na białą listę, więc ich kolejna poczta też trafia do usług AI."
@@ -921,13 +957,13 @@
     "message": "Block Spam chroni teraz konta $2: ich poczta od nieznanych nadawców trafia do usług AI. Aby poczta jednego z nich tam nie trafiała, odznacz „$3” pod jego nazwą w panelu $4."
   },
   "neverSendRepliesLabel": {
-    "message": "Nigdy nie wysyłaj do usług AI odpowiedzi na moje wiadomości"
+    "message": "Nigdy nie wysyłaj do usług AI odpowiedzi w rozmowach ze mną lub z osobami, którym ufam"
   },
   "neverSendRepliesHint": {
-    "message": "Odpowiedź nieznanego nadawcy na Twoją wiadomość zostaje wtedy tam, gdzie jest, niezależnie od ustawienia dla poczty bez oceny AI, gdy Block Spam znajdzie Twoją wiadomość w Thunderbirdzie. Wiadomość wysłana z innego urządzenia zostaje znaleziona, gdy Thunderbird pobierze jej folder wysłanej poczty: opcja „{tbCheckFolder}” w oknie „{tbFolderProperties}” folderu."
+    "message": "Odpowiedź nieznanego nadawcy na Twoją wiadomość albo na wiadomość nadawcy z białej listy zostaje wtedy tam, gdzie jest, niezależnie od ustawienia dla poczty bez oceny AI, gdy Block Spam znajdzie tę wiadomość w Thunderbirdzie. Wiadomość wysłana z innego urządzenia zostaje znaleziona, gdy Thunderbird pobierze jej folder wysłanej poczty: opcja „{tbCheckFolder}” w oknie „{tbFolderProperties}” folderu."
   },
   "importRepliesNever": {
-    "message": "Tak jak w pliku, odpowiedzi na Twoje wiadomości nigdy nie są wysyłane do usługi AI."
+    "message": "Tak jak w pliku, odpowiedzi w rozmowach z Tobą lub z osobami, którym ufasz, nigdy nie są wysyłane do usługi AI."
   },
   "importMovesMail_junk": {
     "message": "Tak jak w pliku, poczta bez oceny AI jest przenoszona do Spamu."
@@ -1404,7 +1440,7 @@
     "message": "Wyczyścić log?"
   },
   "logClearText": {
-    "message": "Wszystkie zapisane decyzje zostaną usunięte i nie da się ich przywrócić. Listy pozostaną bez zmian. Block Spam nadal przechowuje skróty adresów i domen nadawców, których poczta przeszła ocenę AI, aby późniejsza ocena nigdy ich nie zablokowała; usuwa je dopiero resetowanie."
+    "message": "Wszystkie zapisane decyzje zostaną usunięte i nie da się ich przywrócić. Listy pozostaną bez zmian."
   },
   "logClearConfirm": {
     "message": "Wyczyść log"
@@ -1878,7 +1914,7 @@
     "message": "Monitorowane foldery"
   },
   "monitoredHint": {
-    "message": "Każde konto jest chronione, dopóki go nie odznaczysz. Folder Odebrane chronionego konta jest zawsze monitorowany. Dodaj foldery, do których nowa poczta trafia bezpośrednio, na przykład za sprawą reguły na serwerze."
+    "message": "Każde konto jest chronione, dopóki go nie odznaczysz. Folder Odebrane chronionego konta jest zawsze monitorowany. Dodaj foldery, do których nowa poczta trafia bezpośrednio, na przykład za sprawą reguły na serwerze. Poczta, która już jest w dodanym folderze, pozostaje nietknięta."
   },
   "incomingAccountsTitle": {
     "message": "Konta i monitorowane foldery"
@@ -1971,7 +2007,7 @@
     "message": "wysyłane dane"
   },
   "aiHint": {
-    "message": "Usługa AI otrzymuje adres nadawcy, adres Reply\u2011To, jeśli występuje, i adresy odbiorców, wszystkie bez imion i nazw, temat, datę i pierwsze 20 000 znaków treści w postaci, w jakiej napisał ją nadawca, więc mogą się w niej znaleźć imiona i nazwiska, podpisy i cytowane wcześniejsze wiadomości, a odpowiedzieć może wyłącznie prawdopodobieństwem od 0,00 do 1,00. Nieznani nadawcy to wszyscy, do których nie piszesz, także sklepy, banki i usługi: każda ich wiadomość jest wysyłana, z wyjątkiem zaszyfrowanej. Aby poczta nadawcy zostawała na tym komputerze, zaufaj mu albo zaznacz w panelu AI, w części Prywatność, opcję „Ufaj nadawcom, których pocztę usługa AI przepuściła”, która sama ufa zweryfikowanemu nadawcy, gdy jego poczta przeszła ocenę. Osoby, do których piszesz, są odczytywane z folderów wysłanej poczty tak, jak Thunderbird je pobrał: opcja „{tbCheckFolder}” w oknie „{tbFolderProperties}” folderu pobiera go przy każdym sprawdzaniu poczty."
+    "message": "Usługa AI otrzymuje adres nadawcy, adres Reply\u2011To, jeśli występuje, i adresy odbiorców, wszystkie bez imion i nazw, temat, datę i pierwsze 20 000 znaków treści w postaci, w jakiej napisał ją nadawca, więc mogą się w niej znaleźć imiona i nazwiska, podpisy i cytowane wcześniejsze wiadomości, a odpowiedzieć może wyłącznie prawdopodobieństwem od 0,00 do 1,00. Nieznani nadawcy to wszyscy, do których nie piszesz, także sklepy, banki i usługi: każda ich wiadomość jest wysyłana, z wyjątkiem zaszyfrowanej w całości. Aby poczta nadawcy zostawała na tym komputerze, zaufaj mu albo zaznacz w panelu AI, w części Prywatność, opcję „Ufaj nadawcom, których pocztę usługa AI przepuściła”, która sama ufa zweryfikowanemu nadawcy, gdy dwie jego wiadomości przeszły ocenę. Odpowiedzi w rozmowach z Tobą lub z osobami, którym ufasz, zostają na tym komputerze, dopóki ich opcja w części Prywatność jest włączona. Osoby, do których piszesz, są odczytywane z folderów wysłanej poczty tak, jak Thunderbird je pobrał: opcja „{tbCheckFolder}” w oknie „{tbFolderProperties}” folderu pobiera go przy każdym sprawdzaniu poczty."
   },
   "aiSecretsHint": {
     "message": "Klucze API i dane logowania są przechowywane w profilu programu Thunderbird bez szyfrowania. Nigdy nie trafiają do logu ani do eksportu."
@@ -2355,7 +2391,7 @@
     "message": "Block Spam będzie w tle wysyłać pocztę od nieznanych nadawców, czyli tych spoza obu list, do $1, aby uzyskać prawdopodobieństwo spamu."
   },
   "consentWhat": {
-    "message": "Wysyłane są: adres nadawcy, adres Reply\u2011To, jeśli występuje, i adresy odbiorców, wszystkie bez imion i nazw, temat, data i pierwsze 20 000 znaków treści w postaci, w jakiej napisał ją nadawca, więc mogą się w niej znaleźć imiona i nazwiska, podpisy i cytowane wcześniejsze wiadomości. Załączniki, treści zdalne i pozostałe nagłówki nigdy nie są wysyłane. Nieznani nadawcy to wszyscy, do których nie piszesz, także sklepy, banki i usługi: każda ich wiadomość jest wysyłana, z wyjątkiem zaszyfrowanej. Aby poczta nadawcy zostawała na tym komputerze, zaufaj mu. Odpowiedzi na Twoje wiadomości zostają na tym komputerze, gdy Block Spam znajdzie Twoją wiadomość w Thunderbirdzie: wiadomość wysłana z innego urządzenia zostaje znaleziona, gdy Thunderbird pobierze jej folder wysłanej poczty (opcja „{tbCheckFolder}” w oknie „{tbFolderProperties}” folderu). Możesz to zmienić w panelu AI, w części Prywatność. Twój prompt trafia do usługi z każdą wiadomością i z wbudowaną przykładową wiadomością, na której jest testowana, także zaraz po jej zapisaniu."
+    "message": "Wysyłane są: adres nadawcy, adres Reply\u2011To, jeśli występuje, i adresy odbiorców, wszystkie bez imion i nazw, temat, data i pierwsze 20 000 znaków treści w postaci, w jakiej napisał ją nadawca, więc mogą się w niej znaleźć imiona i nazwiska, podpisy i cytowane wcześniejsze wiadomości. Załączniki, treści zdalne i pozostałe nagłówki nigdy nie są wysyłane. Nieznani nadawcy to wszyscy, do których nie piszesz, także sklepy, banki i usługi: każda ich wiadomość jest wysyłana. Wiadomość zaszyfrowana w całości zostaje na tym komputerze, a wiadomość zaszyfrowana tylko w części może wysłać adresy, temat, datę i treść spoza zaszyfrowanej części. Aby poczta nadawcy zostawała na tym komputerze, zaufaj mu. Twój prompt trafia do usługi z każdą wiadomością i z wbudowaną przykładową wiadomością, na której jest testowana, także zaraz po jej zapisaniu."
   },
   "consentNever": {
     "message": "Podczas filtrowania poczta od nadawców z którejkolwiek listy nigdy nie jest nigdzie wysyłana. Jedynym wyjątkiem jest wiadomość, którą samodzielnie oceniasz w ramach testu."

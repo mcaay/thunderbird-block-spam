@@ -14,6 +14,12 @@ async function line() {
   return (await import("../../src/options/consent")).consentAccounts;
 }
 
+/** The line about replies, loaded like the line about the accounts. */
+async function repliesLine() {
+  await line();
+  return (await import("../../src/options/consent")).consentReplies;
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -42,5 +48,16 @@ describe("the accounts in the consent dialogs", () => {
     expect(consentAccounts(model([{ accountId: "a2", on: false, at: 1 }]))).toEqual([]);
     expect(consentAccounts(model([{ accountId: "a1", on: true, at: 1, ai: false }, { accountId: "a2", on: true, at: 1, ai: false }]))).toEqual([]);
     expect(consentAccounts(null)).toEqual([]);
+  });
+});
+
+describe("the replies in the consent dialogs", () => {
+  it("say what the switches for replies do as they are: kept when found, also when not found, or sent like other mail", async () => {
+    const consentReplies = await repliesLine();
+    const with_ = (patch: object): Model => ({ settings: { ...defaultSettings(0), ...patch }, accounts: [] }) as unknown as Model;
+    expect(consentReplies(with_({}))).toEqual(["consentRepliesOn"]);
+    expect(consentReplies(with_({ keepUnfoundReplies: true }))).toEqual(["consentRepliesUnfound"]);
+    expect(consentReplies(with_({ neverSendReplies: false, keepUnfoundReplies: true }))).toEqual(["consentRepliesOff(neverSendRepliesLabel)"]);
+    expect(consentReplies(null)).toEqual([]);
   });
 });

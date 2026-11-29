@@ -18,11 +18,13 @@ import {
   FORWARD_UNRESOLVED,
   NEW_ENTRY_SCOPES,
   NO_VERDICT_ACTIONS,
+  normalizeDomainList,
   validateCutoff,
   validateEntry,
   validatePrompt,
   ValidationError,
 } from "./settings";
+import { onToolHold } from "./chain";
 import { applySettingsPatch } from "./edit";
 import type { SettingsPatch } from "./edit";
 import { SCOPE_ALL } from "./types";
@@ -270,7 +272,62 @@ interface ReplacePreview {
   monitoredAdded: FolderRef[];
   /** The screening folders the file sets, each where an account had another one or none. */
   screeningSet: FolderRef[];
+  /** What the file does to the public mail providers, see PublicChanges. */
+  publicProviders: PublicChanges;
 }
+
+/** The first ADDED_SHOWN names of a list, and how many more there are. */
+export interface FirstNames {
+  names: string[];
+  more: number;
+}
+
+function firstNames(list: readonly string[]): FirstNames {
+  return { names: list.slice(0, ADDED_SHOWN), more: Math.max(0, list.length - ADDED_SHOWN) };
+}
+
+/** A domain entry of a file for a public mail provider: every sender there is trusted or blocked. */
+export interface PublicEntry {
+  value: string;
+  list: Entry["list"];
+}
+
+/**
+ * What a replacing file does to the public mail providers, which decide whether a sender is trusted or blocked alone
+ * or with the whole domain: the providers here it treats as company domains (`removed`: every sender there is then
+ * trusted or blocked as one domain, and the user's own address there makes the whole provider trusted), the domains it
+ * makes public providers (`added`), whether it switches Smart off (Block domain then blocks a whole provider), and its
+ * domain entries of public providers, here or in the file (`entries`), the first ADDED_SHOWN of each.
+ */
+export interface PublicChanges {
+  removed: FirstNames;
+  added: FirstNames;
+  smartOff: boolean;
+  entries: { shown: PublicEntry[]; more: number };
+}
+
+const NO_PUBLIC_CHANGES: PublicChanges = { removed: { names: [], more: 0 }, added: { names: [], more: 0 }, smartOff: false, entries: { shown: [], more: 0 } };
+
+function publicChanges(here: ReadonlySet<string>, file: ReadonlySet<string>, smartOff: boolean, entries: Iterable<Pick<Entry, "list" | "kind" | "value">>): PublicChanges {
+  const seen = new Set<string>();
+  const found: PublicEntry[] = [];
+  for (const entry of entries) {
+    const key = `${entry.list} ${entry.value}`;
+    if (entry.kind === "domain" && (here.has(entry.value) || file.has(entry.value)) && !seen.has(key)) {
+      seen.add(key);
+      found.push({ value: entry.value, list: entry.list });
+    }
+  }
+  return {
+    removed: firstNames([...here].filter((domain) => !file.has(domain)).sort()),
+    added: firstNames([...file].filter((domain) => !here.has(domain)).sort()),
+    smartOff,
+    entries: { shown: found.slice(0, ADDED_SHOWN), more: Math.max(0, found.length - ADDED_SHOWN) },
+  };
+}
+
+/** The public mail providers in effect with these lists of added and removed providers. */
+export type PublicDomainsOf = (settings: Pick<Settings, "publicDomainsAdded" | "publicDomainsRemoved">) => ReadonlySet<string>;
 
 /**
  * A forwarding mailbox that a replacing file adds. Its mail is judged by the original sender found in it, never by the
@@ -439,10 +496,22 @@ export function replacePreview(
       Partial<
         Pick<
           Settings,
-          "neverSendReplies" | "keepUnfoundReplies" | "trustPassedSenders" | "forwardingMailboxes" | "sentFoldersAdded" | "sentFoldersRemoved" | "monitoredFoldersAdded" | "screeningFolders"
+          | "neverSendReplies"
+          | "keepUnfoundReplies"
+          | "trustPassedSenders"
+          | "forwardingMailboxes"
+          | "sentFoldersAdded"
+          | "sentFoldersRemoved"
+          | "monitoredFoldersAdded"
+          | "screeningFolders"
+          | "smart"
+          | "publicDomainsAdded"
+          | "publicDomainsRemoved"
         >
       >;
     accounts: readonly AccountInfo[];
+    /** The public mail providers in effect with given lists, as the import takes them (buildPublicDomains with the bundled list). */
+    publicDomainsOf?: PublicDomainsOf;
     /** The Sent folders Thunderbird gives the accounts here, and the keys (see folderKey) of the folders there are. */
     sentDefaults?: readonly FolderRef[];
     folders?: ReadonlySet<string>;
@@ -467,6 +536,19 @@ export function replacePreview(
     return (list === "white" || list === "black") && (kind === "address" || kind === "domain") && typeof value === "string" ? [{ list, kind, value }] : [];
   });
   const mailboxes = references(settings.forwardingMailboxes, (item) => item).flatMap((item) => normalizeAddress(item) ?? []);
+  // The public mail providers of the file as the import takes them, compared with those here.
+  const providersOf = here.publicDomainsOf;
+  const hereLists = here.settings.publicDomainsAdded === undefined || here.settings.publicDomainsRemoved === undefined ? undefined : { publicDomainsAdded: here.settings.publicDomainsAdded, publicDomainsRemoved: here.settings.publicDomainsRemoved };
+  const domains = (value: unknown): string[] => normalizeDomainList(references(value, (item) => item)).valid;
+  const publicProviders =
+    providersOf === undefined || hereLists === undefined
+      ? NO_PUBLIC_CHANGES
+      : publicChanges(
+          providersOf(hereLists),
+          providersOf({ publicDomainsAdded: domains(settings.publicDomainsAdded), publicDomainsRemoved: domains(settings.publicDomainsRemoved) }),
+          here.settings.smart === true && settings.smart === false,
+          entries,
+        );
   // The folders of the file, as the import takes them: for the one account a reference names, only folders found
   // here, and only those the rules of the settings page allow.
   const fileFolders = (value: unknown): ExportedFolder[] =>
@@ -516,6 +598,7 @@ export function replacePreview(
         : sentFoldersRemoved(here.sentDefaults, before, taken),
     monitoredAdded: here.inboxes === undefined || here.settings.monitoredFoldersAdded === undefined ? [] : newlyMonitored(here.inboxes, before, taken),
     screeningSet: here.settings.screeningFolders === undefined ? [] : newScreeningFolders(before, taken),
+    publicProviders,
   };
 }
 
@@ -609,6 +692,8 @@ export interface ImportReport {
   monitoredAdded: FolderRef[];
   /** Replace only: the screening folders the file set, each where an account had another one or none. */
   screeningSet: FolderRef[];
+  /** Replace only: what the file did to the public mail providers, see PublicChanges. */
+  publicProviders: PublicChanges;
   /**
    * For a merge that changed the lists: how to take it back exactly. The keys of the entries it added, and the
    * entries it replaced (they were on the other list) as they were before.
@@ -665,7 +750,7 @@ export interface ImportContext {
    */
   identities?: readonly string[];
   /** The public mail providers that the settings of a replacing file make effective. Without it, `publicDomains`. */
-  publicDomainsOf?: (settings: Pick<Settings, "publicDomainsAdded" | "publicDomainsRemoved">) => ReadonlySet<string>;
+  publicDomainsOf?: PublicDomainsOf;
   /** The time of the import: the entries a merge adds are dated by it. */
   now: number;
   newId: () => string;
@@ -673,6 +758,11 @@ export interface ImportContext {
   needsSecret: (definition: ExportedAccessPoint) => boolean;
   /** The checks of Save for an imported definition: the definition to use, and its problems. */
   checkAccessPoint: (definition: ExportedAccessPoint) => { definition: ExportedAccessPoint; problems: readonly string[] };
+  /**
+   * The route the scoring request of a service takes (routeOf in ai/presets), so that a service of the file that is a
+   * service here on a tool hold keeps that hold. Without it, the stored address is compared.
+   */
+  routeOf?: (point: Pick<AccessPoint, "type" | "endpoint">) => string | null;
 }
 
 /** A string of a file, at most IMPORT_LIMITS.text long. */
@@ -848,6 +938,7 @@ export function applyImport(
     sentRemoved: [],
     monitoredAdded: [],
     screeningSet: [],
+    publicProviders: NO_PUBLIC_CHANGES,
     undo: null,
   };
 
@@ -1028,21 +1119,38 @@ export function applyImport(
     }
   }
   report.forwarding = forwardingAdded(settings.forwardingMailboxes, target.settings.forwardingMailboxes, whiteListTrusts(replaced.values()));
+  // What the file does to the public mail providers, which decide whether a sender is listed alone or with the domain.
+  report.publicProviders = publicChanges(
+    context.publicDomains,
+    context.publicDomainsOf?.(settings) ?? context.publicDomains,
+    target.settings.smart && !settings.smart,
+    replaced.values(),
+  );
 
-  const accessPoints: AccessPoint[] = definitions.map((definition) => ({
-    id: context.newId(),
-    type: definition.type,
-    name: definition.name,
-    enabled: definition.enabled,
-    endpoint: definition.endpoint,
-    model: definition.model,
-    apiKey: "",
-    auth: null,
-    cooldownUntil: 0,
-    // Keys must be entered again and ChatGPT sign-in repeated.
-    needsAttention: context.needsSecret(definition),
-    lastError: "",
-  }));
+  // A service here held because an answer asked to use a tool gets no mail until it is edited and saved. A service of
+  // the file with its type, route and model is the same service: it takes the hold, whatever its id, and only Save in
+  // its editor clears it, so that restoring a backup never lets that service have mail again unreviewed.
+  const routeOf = context.routeOf ?? ((point: Pick<AccessPoint, "type" | "endpoint">) => `${point.type} ${point.endpoint.trim()}`);
+  const held = target.accessPoints.filter(onToolHold);
+  const accessPoints: AccessPoint[] = definitions.map((definition) => {
+    const route = routeOf(definition);
+    const hold = route === null ? undefined : held.find((point) => point.type === definition.type && point.model.trim() === definition.model.trim() && routeOf(point) === route);
+    return {
+      id: context.newId(),
+      type: definition.type,
+      name: definition.name,
+      enabled: definition.enabled,
+      endpoint: definition.endpoint,
+      model: definition.model,
+      apiKey: "",
+      auth: null,
+      cooldownUntil: 0,
+      // Keys must be entered again and ChatGPT sign-in repeated.
+      needsAttention: hold !== undefined || context.needsSecret(definition),
+      ...(hold === undefined ? {} : { hold: "tool" as const }),
+      lastError: hold?.lastError ?? "",
+    };
+  });
   report.accessPoints = accessPoints.length;
 
   target.settings = settings;
