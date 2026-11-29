@@ -4,34 +4,92 @@
 import { parseSender, registrableDomain } from "./address";
 import type { LogEntry, Target } from "./types";
 
+/** The storage key of the PassedIndex. */
+export const KEY_PASSED = "passedSenders";
+/** How many addresses, and how many domains, the index keeps: the oldest go first. */
+export const PASSED_LIMIT = 5000;
+
+/** A digest of an address or a domain (two FNV-1a hashes, 64 bits): the index holds no address itself. */
+function passedDigest(text: string): string {
+  let first = 0x811c9dc5;
+  let second = 0x050c5d1f;
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    first = Math.imul(first ^ code, 0x01000193) >>> 0;
+    second = Math.imul(second ^ code, 0x01000193) >>> 0;
+  }
+  return first.toString(16).padStart(8, "0") + second.toString(16).padStart(8, "0");
+}
+
+const isDigests = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.length <= PASSED_LIMIT && value.every((item) => typeof item === "string" && /^[0-9a-f]{16}$/.test(item));
+
 /**
- * The addresses and domains of senders whose mail an AI service let pass in a real decision (not a test). Built when
- * the log loads and kept up to date as decisions are logged; a cleared log empties it.
+ * The addresses and domains of senders whose mail an AI service let pass in a real decision (not a test), as
+ * digests. Stored under its own key, so that clearing the log and its limit of 5000 decisions keep it; built from
+ * the log once when nothing valid is stored, and kept up to date as decisions are logged.
  */
 export class PassedIndex {
   private readonly addresses = new Set<string>();
   private readonly domains = new Set<string>();
 
-  add(entry: Pick<LogEntry, "outcome" | "test" | "sender">): void {
+  /** Takes the stored index. False when nothing valid was stored, so that it is built from the log. */
+  restore(raw: unknown): boolean {
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+      return false;
+    }
+    const { addresses, domains } = raw as { addresses?: unknown; domains?: unknown };
+    if (!isDigests(addresses) || !isDigests(domains)) {
+      return false;
+    }
+    this.clear();
+    addresses.forEach((item) => this.addresses.add(item));
+    domains.forEach((item) => this.domains.add(item));
+    return true;
+  }
+
+  /** Adds the sender of a real decision that passed. True when the index changed. */
+  add(entry: Pick<LogEntry, "outcome" | "test" | "sender">): boolean {
     if (entry.outcome !== "passed" || entry.test || entry.sender === "") {
-      return;
+      return false;
     }
     const sender = parseSender(entry.sender);
-    if (sender !== null) {
-      this.addresses.add(sender.address);
-      this.domains.add(registrableDomain(sender.host));
+    if (sender === null) {
+      return false;
     }
+    const added = [remember(this.addresses, passedDigest(sender.address)), remember(this.domains, passedDigest(registrableDomain(sender.host)))];
+    return added.some(Boolean);
   }
 
   /** True when earlier mail of this target passed: of the address, or of any address of the domain. */
   has(target: Target): boolean {
-    return target.kind === "address" ? this.addresses.has(target.value) : this.domains.has(target.value);
+    return (target.kind === "address" ? this.addresses : this.domains).has(passedDigest(target.value));
+  }
+
+  /** What is stored. */
+  stored(): { addresses: string[]; domains: string[] } {
+    return { addresses: [...this.addresses], domains: [...this.domains] };
   }
 
   clear(): void {
     this.addresses.clear();
     this.domains.clear();
   }
+}
+
+/** Adds a digest as the newest one, the oldest going once there are too many. True when it was not there yet. */
+function remember(set: Set<string>, digest: string): boolean {
+  if (set.has(digest)) {
+    return false;
+  }
+  set.add(digest);
+  if (set.size > PASSED_LIMIT) {
+    const oldest = set.values().next().value;
+    if (oldest !== undefined) {
+      set.delete(oldest);
+    }
+  }
+  return true;
 }
 
 /** At most this many messages are sent for scoring in any hour. */

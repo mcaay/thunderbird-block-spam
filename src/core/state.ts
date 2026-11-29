@@ -23,7 +23,7 @@ import type { LogMeta } from "./keys";
 import { appendLog, validateLogEntry, validateLogMeta } from "./log";
 import type { KeyValueStore } from "./ports";
 import { ProcessedSet } from "./processed";
-import { PassedIndex, ScoringCeiling } from "./recent";
+import { KEY_PASSED, PassedIndex, ScoringCeiling } from "./recent";
 import {
   asArray,
   asRecord,
@@ -139,6 +139,7 @@ export class AppState {
       lastLogChunk: LogEntry[];
       logEntries: LogEntry[];
       authServ: unknown;
+      passed: unknown;
     },
   ) {
     this.settings = parts.settings;
@@ -154,8 +155,11 @@ export class AppState {
     this.logMeta = parts.logMeta;
     this.lastLogChunk = parts.lastLogChunk;
     this.authServ = new AuthServMemory(store, KEY_AUTHSERV, parts.authServ);
-    for (const entry of parts.logEntries) {
-      this.passed.add(entry);
+    // The senders whose mail passed are kept under their own key; an installation from before is built from the log.
+    if (!this.passed.restore(parts.passed)) {
+      for (const entry of parts.logEntries) {
+        this.passed.add(entry);
+      }
     }
     this.refreshDerived();
   }
@@ -259,7 +263,12 @@ export class AppState {
       lastLogChunk,
       logEntries,
       authServ: raw[KEY_AUTHSERV],
+      passed: raw[KEY_PASSED],
     });
+    if (!state.passed.restore(raw[KEY_PASSED])) {
+      // Built from the log: stored, so that clearing the log keeps it.
+      await store.set({ [KEY_PASSED]: state.passed.stored() });
+    }
     // The messages sent for scoring in the last hour, by the log: the ceiling holds across an unload of the background.
     state.ceiling.seed(logEntries, now);
     return state;
@@ -472,11 +481,15 @@ export class AppState {
       // The decision was not made: the message is left for the next check.
       return;
     }
-    this.passed.add(entry);
+    const passed = this.passed.add(entry);
     const write = appendLog(this.logMeta, this.lastLogChunk, entry);
     this.logMeta = write.meta;
     this.lastLogChunk = write.chunk;
     const writes: Record<string, unknown> = { [logChunkKey(write.chunkIndex)]: write.chunk, [KEY_LOG_META]: write.meta };
+    if (passed) {
+      // In the same write as the decision: the index outlives the log, which keeps only its last 5000 decisions.
+      writes[KEY_PASSED] = this.passed.stored();
+    }
     if (processed !== undefined) {
       for (const id of processed.ids) {
         this.recordProcessed(writes, processed.kind, id, processed.now);
@@ -496,7 +509,7 @@ export class AppState {
     // Chunk numbers keep growing, so a page that still shows old chunks never mixes them with new ones.
     this.logMeta = { first: this.logMeta.last + 1, last: this.logMeta.last + 1 };
     this.lastLogChunk = [];
-    this.passed.clear();
+    // The senders whose mail passed stay known: an AI verdict on their later mail still lists nobody.
     await this.drop(keys);
     await this.put({ [KEY_LOG_META]: this.logMeta });
   }

@@ -9,7 +9,7 @@ import { entryKey } from "../../src/core/lists";
 import { SendCancelled } from "../../src/core/ports";
 import type { AiPort, MimePart } from "../../src/core/ports";
 import { findProblems } from "../../src/core/problems";
-import { PassedIndex, SCORING_PER_HOUR, ScoringCeiling } from "../../src/core/recent";
+import { PASSED_LIMIT, PassedIndex, SCORING_PER_HOUR, ScoringCeiling } from "../../src/core/recent";
 import { ValidationError } from "../../src/core/settings";
 import type { AccessPoint, LogEntry } from "../../src/core/types";
 import { logLabel, logResult } from "../../src/options/logLabels";
@@ -64,17 +64,57 @@ describe("an AI verdict never lists a service that carries other people's messag
     expect(h.log()[0]).toMatchObject({ outcome: "spam", action: "junk", reason: "ai-relay" });
   });
 
-  it("knows the country domains of a relay brand, and mail that a list or another sender carried, but not by Reply-To", async () => {
+  it("knows the country domains of a relay brand, and mail that a list, another sender or a Reply-To of another domain carried", async () => {
     const h = await ready();
     h.ai.replies["*"] = 0.97;
     h.mail.put(INBOX1, { author: "marketplace@amazon.de", date: arrived(h), headers: verifiedBy("amazon.de") });
     h.mail.put(INBOX1, { author: "invoice@stripe.com", date: arrived(h), headers: verifiedBy("stripe.com") });
     h.mail.put(INBOX1, { author: "news@club.example", date: arrived(h), headers: { ...verifiedBy("club.example"), "list-id": ["<news.club.example>"] } });
     h.mail.put(INBOX1, { author: "anna@shop.example", date: arrived(h), headers: { ...verifiedBy("shop.example"), sender: ["bounce@mailer.example"] } });
-    h.mail.put(INBOX1, { author: "deals@outlet.example", date: arrived(h), headers: { ...verifiedBy("outlet.example"), "reply-to": ["help@other.example"], sender: ["deals@mail.outlet.example"] } });
+    // A booking site or a contact form writes in its own name and has the answer go to the person it carries.
+    h.mail.put(INBOX1, { author: "noreply@forms.example", date: arrived(h), headers: { ...verifiedBy("forms.example"), "reply-to": ["Guest <guest@gmail.com>"] } });
+    h.mail.put(INBOX1, { author: "deals@outlet.example", date: arrived(h), headers: { ...verifiedBy("outlet.example"), "reply-to": ["help@support.outlet.example"], sender: ["deals@mail.outlet.example"] } });
     await h.engine.tick();
-    expect(h.log().map((entry) => entry.reason)).toEqual(["ai-relay", "ai-relay", "ai-relay", "ai-relay", "ai-above"]);
+    expect(h.log().map((entry) => entry.reason)).toEqual(["ai-relay", "ai-relay", "ai-relay", "ai-relay", "ai-relay", "ai-above"]);
     expect(blackEntries(h)).toEqual(["outlet.example"]);
+  });
+
+  it("knows booking, contact form, marketplace, help desk and signing services", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    for (const domain of ["booking.com", "typeform.com", "olx.ro", "support.zendesk.com", "docusign.com", "vinted.pl"]) {
+      h.mail.put(INBOX1, { author: `noreply@${domain}`, date: arrived(h), headers: verifiedBy(domain) });
+    }
+    await h.engine.tick();
+    expect(h.log().map((entry) => entry.reason)).toEqual(Array.from({ length: 6 }, () => "ai-relay"));
+    expect(blackEntries(h)).toEqual([]);
+  });
+
+  it("keeps the senders whose mail passed under their own key, as digests, when the log is cleared or full", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.2;
+    h.mail.put(INBOX1, { author: "alerts@bank.example", date: arrived(h), headers: verifiedBy("bank.example") });
+    await h.engine.tick();
+    expect(JSON.stringify(h.store.data.passedSenders)).not.toContain("bank");
+    await h.state.clearLog();
+    expect(h.log()).toEqual([]);
+    const state = await reload(h.store);
+    expect(state.passed.has({ kind: "domain", value: "bank.example" })).toBe(true);
+    expect(state.passed.has({ kind: "address", value: "alerts@bank.example" })).toBe(true);
+    // An installation from before builds it from the log once, and stores it.
+    delete h.store.data.passedSenders;
+    h.mail.put(INBOX1, { author: "news@shop.example", date: arrived(h), headers: verifiedBy("shop.example") });
+    await h.engine.tick();
+    delete h.store.data.passedSenders;
+    expect((await reload(h.store)).passed.has({ kind: "domain", value: "shop.example" })).toBe(true);
+    expect(h.store.data.passedSenders).toBeDefined();
+    // The oldest go first once there are more than it keeps.
+    const fresh = new PassedIndex();
+    for (let index = 0; index < PASSED_LIMIT + 1; index += 1) {
+      fresh.add({ outcome: "passed", test: false, sender: `a${index}@d${index}.example` });
+    }
+    expect(fresh.has({ kind: "domain", value: "d0.example" })).toBe(false);
+    expect(fresh.has({ kind: "domain", value: `d${PASSED_LIMIT}.example` })).toBe(true);
   });
 
   it("moves the message and lists nothing when earlier mail of the target passed, also after a reload of the log", async () => {

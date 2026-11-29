@@ -346,8 +346,9 @@ export class MessageReader {
 
   /**
    * True when the headers show that the message was carried for somebody else: a mailing list (List-Id or List-Post),
-   * or a Sender of another registrable domain than the From, also one that cannot be read. Reply-To says nothing of
-   * the kind: anybody can write one.
+   * a Sender of another registrable domain than the From, also one that cannot be read, or a Reply-To of another
+   * registrable domain, also one that cannot be read: a booking site, a contact form or a help desk sends in its own
+   * name and has the answer go to the person it carries.
    */
   async carriedForOthers(sender: Sender): Promise<boolean> {
     let headers: Record<string, string[]>;
@@ -361,11 +362,18 @@ export class MessageReader {
       return true;
     }
     const value = (headers["sender"] ?? []).find((item) => item.trim() !== "");
-    if (value === undefined) {
+    if (value !== undefined) {
+      const [first] = await this.addressesOf([value]);
+      if (first === undefined || parseSender(first)?.domain !== sender.domain) {
+        return true;
+      }
+    }
+    const replyTo = (headers["reply-to"] ?? []).filter((item) => item.trim() !== "");
+    if (replyTo.length === 0) {
       return false;
     }
-    const [first] = await this.addressesOf([value]);
-    return first === undefined || parseSender(first)?.domain !== sender.domain;
+    const answers = await this.addressesOf(replyTo);
+    return answers.length === 0 || answers.some((address) => parseSender(address)?.domain !== sender.domain);
   }
 
   /**
