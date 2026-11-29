@@ -278,5 +278,10 @@ describe("what a complete scan read", () => {
     // Whatever a record says, also one an earlier version wrote, it is not read until a Sent folder of it is.
     expect(unscannedAccounts(["a1", "a2", "a3", "a4"], sent, result.read, noSent)).toEqual(["a3"]);
     expect(unscannedAccounts(["a1", "a2", "a3", "a4"], sent, result.read)).toEqual([]);
+    // What an earlier complete scan read of a Sent folder it had stays read, also while Thunderbird gives no Sent folder.
+    const earlier = [{ accountId: "a3", folders: ["/Sent"] }];
+    const again = scanResult([{ accountId: "a3", folders: [] }], () => false, earlier, noSent);
+    expect(again).toEqual({ read: [], whole: [], missing: [] });
+    expect(unscannedAccounts(["a3"], sent, earlier, noSent)).toEqual([]);
   });
 });

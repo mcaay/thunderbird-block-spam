@@ -592,8 +592,19 @@ export function replacePreview(
   // An account here with an Inbox and no Sent folder with the file's lists is not read by any record (see
   // unscannedAccounts): the file does not count it as scanned.
   const noSent = here.inboxes === undefined || here.sentDefaults === undefined ? [] : withoutSentFolder(scanned, resolveSentFolders(here.sentDefaults, taken), here.inboxes);
+  /** Whether the file's record of an account names a folder found here: then it stays read without a Sent folder. */
+  const namesFolder = (accountId: string): boolean =>
+    (Array.isArray(record.scanned) ? (record.scanned as unknown[]) : []).some((item) => {
+      const { account, folders } = (typeof item === "object" && item !== null ? item : {}) as { account?: unknown; folders?: unknown };
+      return (
+        typeof account === "string" &&
+        resolve.one(account) === accountId &&
+        Array.isArray(folders) &&
+        folders.some((path) => typeof path === "string" && (here.folders === undefined || here.folders.has(folderKey({ accountId, path }))))
+      );
+    });
   return {
-    scanned: scanned.filter((accountId) => !noSent.includes(accountId)),
+    scanned: scanned.filter((accountId) => !noSent.includes(accountId) || namesFolder(accountId)),
     withoutAi,
     forwardNever: settings.forwardUnresolved === "never",
     // Said only when it changes something: replies stay on this computer by default.
@@ -1143,8 +1154,9 @@ export function applyImport(
     if (accountId === undefined || report.scanned.some((known) => known.accountId === accountId)) {
       continue;
     }
-    report.scanned.push({ accountId, folders: item.folders.filter((path) => context.folders.has(folderKey({ accountId, path }))) });
-    if (!noSent.includes(accountId)) {
+    const folders = item.folders.filter((path) => context.folders.has(folderKey({ accountId, path })));
+    report.scanned.push({ accountId, folders });
+    if (!noSent.includes(accountId) || folders.length > 0) {
       report.scannedAccounts.push(item.account);
     }
   }

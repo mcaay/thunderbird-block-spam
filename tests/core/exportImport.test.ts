@@ -231,6 +231,10 @@ describe("export", () => {
     expect(replacePreview(structuredClone(file), { settings: defaultSettings(NOW), accounts: ACCOUNTS, ...here }).scanned).toEqual(["account1"]);
     expect(replacePreview(structuredClone(file), { settings: defaultSettings(NOW), accounts: ACCOUNTS }).scanned).toEqual(["account1", "account2"]);
     expect(applyImport(target(), structuredClone(file), "replace", context(here)).scannedAccounts).toEqual(["me@mycompany.example"]);
+    // A record that names a Sent folder found here, which the account had, keeps it read.
+    file.scanned = [{ account: "me@gmail.com", folders: ["/Sent"] }];
+    expect(replacePreview(structuredClone(file), { settings: defaultSettings(NOW), accounts: ACCOUNTS, ...here }).scanned).toEqual(["account2"]);
+    expect(applyImport(target(), structuredClone(file), "replace", context(here)).scannedAccounts).toEqual(["me@gmail.com"]);
   });
 
   it("carries the choice to ask AI services about accounts added later: a file can switch it off, never on", () => {
