@@ -2938,7 +2938,9 @@ const handlers: Handlers = {
     }
     await afterImport("the sweep of the screening folders", () => engineJob(() => engine.sweepIfNeeded()));
     // Counts, and the first skipped items only: a file can skip many thousands.
-    return { ...summary, ...firstSkipped(summary.skipped), undoId, servicesOff, noVerdictKept, unconfirmed };
+    // Once a replaced sign-in ended, the report says that the login on OpenAI's own page stays in Thunderbird, as Reset does.
+    const signInsEnded = sessions.length > 0 || unconfirmed.length > 0;
+    return { ...summary, ...firstSkipped(summary.skipped), undoId, servicesOff, noVerdictKept, unconfirmed, signInsEnded };
   },
 
   async undoImport({ id }) {
@@ -3016,8 +3018,8 @@ const handlers: Handlers = {
       if (exchangeOpen && exchange !== null) {
         late.push(exchange.accessPointId === null ? t("chatgptDefaultName") : (names.get(exchange.accessPointId) ?? t("type_chatgpt")));
       }
-      // The tokens are about to be forgotten, and the raw data the page offers to download contains them: end those
-      // sessions first, as signing out and removing do. Memory holds the newest of them, renewed or not yet stored;
+      // The tokens are about to be deleted with everything else, and without them a session can no longer be ended: end
+      // those sessions first, as signing out and removing do. Memory holds the newest of them, renewed or not yet stored;
       // storage holds the rest. The services whose end was not confirmed are named afterwards, as when one service is
       // removed. The sessions that signing out or removing a service kept because OpenAI did not confirm their end are
       // tried once more too; their record goes with everything else.

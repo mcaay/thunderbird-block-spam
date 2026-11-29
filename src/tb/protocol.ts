@@ -208,6 +208,8 @@ export type ImportReply = Omit<ImportReport, "undo"> & {
   servicesOff: number;
   /** The replaced ChatGPT services whose end of session OpenAI did not confirm. Their sign-ins are gone here all the same. */
   unconfirmed: string[];
+  /** A replaced ChatGPT sign-in was ended, whose login on OpenAI's own page stays in Thunderbird. */
+  signInsEnded: boolean;
   /** The file would have started moving mail without an AI verdict, and that was not taken over, for the same reason. */
   noVerdictKept: boolean;
 };

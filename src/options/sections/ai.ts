@@ -628,6 +628,8 @@ export function aiSection(shell: Shell): Section {
       const held = signInPanel.contains(document.activeElement);
       const row = signInPanel.closest<HTMLElement>("li");
       replace(signInPanel);
+      // Why the attempt ended stands under the menu for adding a service, where the next attempt starts.
+      presetHint.after(signInFailed);
       if (held) {
         (row?.querySelector<HTMLElement>('[data-focus="sign-in"]') ?? presetSelect).focus();
       }
@@ -663,6 +665,8 @@ export function aiSection(shell: Shell): Section {
         h("label", { for: "sign-in-address", text: t("signInAddressLabel") }),
         h("div", { class: "row tight" }, pasted, finishSignIn, named(button(t("cancel"), () => void guard(() => send("cancelSignIn", {}))), t("signInTitle"))),
       ),
+      // A refused address while the attempt goes on (another attempt's, or one without a code) is said under its field.
+      signInFailed,
     );
     drawFinish();
   }

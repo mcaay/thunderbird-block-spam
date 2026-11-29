@@ -22,12 +22,12 @@ describe("block", () => {
     const msg = h.mail.put(INBOX1, { author: "mike@mail.outreach.example", headers });
     const black = (): string[] => [...h.state.entries.values()].filter((entry) => entry.list === "black").map((entry) => entry.value);
     const domain = await h.engine.runCommand("block-domain", [msg]);
-    expect(domain.plan).toMatchObject({ targets: [], lifted: [], forgedSpared: [{ value: "outreach.example", moved: true }], forgedTargets: [], entriesChanged: false });
+    expect(domain.plan).toMatchObject({ targets: [], lifted: [], forgedSpared: [{ value: "outreach.example", moved: true }], movedForged: 1, forgedTargets: [], entriesChanged: false });
     expect(domain.undo.moves).toHaveLength(1);
     expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
     expect(black()).toEqual([]);
     const address = await h.engine.runCommand("block-address", [msg]);
-    expect(address.plan).toMatchObject({ targets: [], forgedSpared: [{ value: "mike@mail.outreach.example", moved: false }], moves: [] });
+    expect(address.plan).toMatchObject({ targets: [], forgedSpared: [{ value: "mike@mail.outreach.example", moved: false }], movedForged: 0, moves: [] });
     // "Block anyway" lists the sender, here by address, and Trust works as before.
     const anyway = await h.engine.runCommand("block-address", [msg], true);
     expect(anyway.plan).toMatchObject({ targets: [{ kind: "address", value: "mike@mail.outreach.example" }], forgedSpared: [], forgedTargets: ["mike@mail.outreach.example"], entriesChanged: true });

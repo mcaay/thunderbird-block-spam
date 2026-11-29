@@ -56,8 +56,11 @@ export function commandLines(outcome: CommandOutcome): string[] {
   if (plan.unknownSenders > 0) {
     lines.push(t("notifyUnknownSender", plan.unknownSenders));
   }
-  // When every message it moved is one of the user's own, the line about them below says it alone.
-  if (outcome.moved > 0 && plan.moves.length > plan.movedOwn) {
+  // When every message it moved is one of the user's own, the line about them below says it alone. So does the line of a
+  // sender the server says did not send its message, "it was moved to Spam", when each such line stands for one message.
+  const movedForged = plan.movedForged ?? 0;
+  const forgedSaid = (plan.forgedSpared ?? []).filter((spared) => spared.moved).length === movedForged ? movedForged : 0;
+  if (outcome.moved > 0 && plan.moves.length > plan.movedOwn + forgedSaid) {
     lines.push(t(plan.list === "black" ? "notifyMovedToJunk" : "notifyMovedToInbox", outcome.moved));
   }
   if (plan.movedOwn > 0) {

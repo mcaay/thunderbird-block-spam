@@ -396,8 +396,14 @@ describe("a block of a sender whose From the receiving server failed", () => {
     // In Spam already, nothing moves either.
     expect(plain(forgedBlockTitle({ target, change: "added", lifted: [], moves: false, kept: null, forged: true }))).toBe(message("notifyForgedKept", ["supplier.example"]));
     const plan = { list: "black", targets: [], lifted: [], moves: [{ id: 1 }], ignoredOwn: 0, movedOwn: 0, unknownSenders: 0, failedSenders: [], unreadSenders: [], forgedTargets: [], ownDomain: [], entriesChanged: false, undo: { remove: [], restore: [], written: [] } };
-    const moved = commandLines({ plan: { ...plan, forgedSpared: [{ value: "supplier.example", moved: true }] }, moved: 1, failures: [], undo: { remove: [], restore: [], written: [], moves: [] } } as never);
-    expect(moved.map(plain)).toEqual([message("notifyForgedMoved", ["supplier.example"]), message("notifyMovedToJunk", [1])]);
+    // Its line says that the message was moved to Spam: no count follows it.
+    const moved = commandLines({ plan: { ...plan, forgedSpared: [{ value: "supplier.example", moved: true }], movedForged: 1 }, moved: 1, failures: [], undo: { remove: [], restore: [], written: [], moves: [] } } as never);
+    expect(moved.map(plain)).toEqual([message("notifyForgedMoved", ["supplier.example"])]);
+    // Two messages of that sender, or another message moved besides: the count of all follows.
+    const two = commandLines({ plan: { ...plan, moves: [{ id: 1 }, { id: 2 }], forgedSpared: [{ value: "supplier.example", moved: true }], movedForged: 2 }, moved: 2, failures: [], undo: { remove: [], restore: [], written: [], moves: [] } } as never);
+    expect(two.map(plain)).toEqual([message("notifyForgedMoved", ["supplier.example"]), message("notifyMovedToJunk", [2])]);
+    const mixed = commandLines({ plan: { ...plan, moves: [{ id: 1 }, { id: 2 }], forgedSpared: [{ value: "supplier.example", moved: true }], movedForged: 1 }, moved: 2, failures: [], undo: { remove: [], restore: [], written: [], moves: [] } } as never);
+    expect(mixed.map(plain)).toEqual([message("notifyForgedMoved", ["supplier.example"]), message("notifyMovedToJunk", [2])]);
     const kept = commandLines({ plan: { ...plan, moves: [], forgedSpared: [{ value: "billing@supplier.example", moved: false }] }, moved: 0, failures: [], undo: { remove: [], restore: [], written: [], moves: [] } } as never);
     expect(kept.map(plain)).toEqual([message("notifyForgedKept", ["billing@supplier.example"])]);
   });

@@ -1597,7 +1597,7 @@ describe("import while protection is on and the sent mail was not scanned", () =
     }
     const file = { ...(exported.result.file as unknown as Record<string, unknown>), accessPoints: [{ type: "systemone", name: "Local", enabled: true, endpoint: "http://127.0.0.1:8765/v1/decisions", model: "" }] };
     const reply = await background.send("importData", { file, mode: "replace" });
-    expect(reply).toMatchObject({ ok: true, result: { mode: "replace", accessPoints: 1, servicesOff: 1, noVerdictKept: false, undoId: null } });
+    expect(reply).toMatchObject({ ok: true, result: { mode: "replace", accessPoints: 1, servicesOff: 1, noVerdictKept: false, undoId: null, unconfirmed: [], signInsEnded: false } });
     expect(stored(fake)).toMatchObject([{ name: "Local", enabled: false }]);
   });
 
@@ -2234,7 +2234,7 @@ describe("import", () => {
       throw new Error(exported.error);
     }
     const reply = await background.send("importData", { file: { ...exported.result.file, accessPoints: [] }, mode: "replace" });
-    expect(reply).toMatchObject({ ok: true, result: { mode: "replace", unconfirmed: ["Work plan"] } });
+    expect(reply).toMatchObject({ ok: true, result: { mode: "replace", unconfirmed: ["Work plan"], signInsEnded: true } });
     expect(fake.storage[KEY_ACCESS_POINTS]).toEqual([]);
     // Its session is kept to be ended at the next start, as when the service is removed.
     expect(fake.storage.pendingRevocations).toEqual([{ id: "plan", name: "Work plan", clientId: "oaiapp_1", refreshToken: "refresh-1" }]);
@@ -2271,6 +2271,13 @@ describe("import", () => {
     // Nothing of the renewed sign-in is stored or sent with.
     expect(fake.storage[KEY_ACCESS_POINTS]).toEqual([]);
     expect(openai.http.requests.filter((request) => request.url === CHATGPT_RESPONSES_URL)).toHaveLength(0);
+  });
+
+  it("says that a replaced sign-in ended also when OpenAI confirmed it, so that the report names the login on OpenAI's own page", async () => {
+    const { openai, background, file } = await replacing(() => 200);
+    openai.release();
+    expect(await background.send("importData", { file, mode: "replace" })).toMatchObject({ ok: true, result: { mode: "replace", unconfirmed: [], signInsEnded: true } });
+    expect(openai.revoked()).toEqual(["refresh-1"]);
   });
 
   it("takes the replaced sign-ins out before it stores the file, and puts them back when the file cannot be stored", async () => {
