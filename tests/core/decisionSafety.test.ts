@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { AccessPointError } from "../../src/core/chain";
 import { NO_HEADER, NO_ID } from "../../src/core/authResults";
 import { decideMessage, trustOnPass } from "../../src/core/decision";
-import { parseSender } from "../../src/core/address";
+import { parseSender, registrableDomain } from "../../src/core/address";
+import { RELAY_SERVICES } from "../../src/data/relayServices";
 import { applyCommand, commandEffect } from "../../src/core/commands";
 import { applyLogAction, expectsMove, fittingAction, logOffer, offersAction, secondAction } from "../../src/core/logAction";
 import { manualEntry } from "../../src/core/edit";
@@ -90,6 +91,32 @@ describe("an AI verdict never lists a service that carries other people's messag
     await h.engine.tick();
     expect(h.log().map((entry) => entry.reason)).toEqual(Array.from({ length: 6 }, () => "ai-relay"));
     expect(blackEntries(h)).toEqual([]);
+  });
+
+  it("knows the work and community platforms that pass on messages of others from an address of their own", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    const hosts = ["mail.notion.so", "email.figma.com", "engage.canva.com", "trello.com", "asana.com", "acme.atlassian.net", "miro.com", "writer.substack.com", "meetup.com", "discord.com"];
+    for (const host of hosts) {
+      h.mail.put(INBOX1, { author: `notify@${host}`, date: arrived(h), headers: verifiedBy(host) });
+    }
+    await h.engine.tick();
+    expect(h.log().map((entry) => entry.reason)).toEqual(hosts.map(() => "ai-relay"));
+    expect(blackEntries(h)).toEqual([]);
+  });
+
+  it("holds a maintained set of relay services: registrable domains, each once, with the platforms that must stay", () => {
+    const must = [
+      "paypal.com", "google.com", "github.com", "microsoft.com", "slack.com", "zoom.us", "booking.com", "calendly.com", "typeform.com", "zendesk.com", "docusign.com",
+      "notion.so", "figma.com", "canva.com", "trello.com", "asana.com", "atlassian.com", "atlassian.net", "miro.com", "substack.com", "meetup.com", "discord.com",
+      "gitlab.com", "bitbucket.org", "clickup.com", "monday.com", "airtable.com", "basecamp.com", "loom.com", "medium.com", "patreon.com", "wordpress.com",
+    ];
+    expect(RELAY_SERVICES).toEqual(expect.arrayContaining(must));
+    expect(new Set(RELAY_SERVICES).size).toBe(RELAY_SERVICES.length);
+    for (const domain of RELAY_SERVICES) {
+      expect(domain).toMatch(/^[a-z0-9.-]+$/);
+      expect(registrableDomain(domain)).toBe(domain);
+    }
   });
 
   it("keeps the senders whose mail passed under their own key, as digests, when the log is cleared or full", async () => {
