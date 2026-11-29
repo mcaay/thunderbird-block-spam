@@ -1524,11 +1524,13 @@ export function aiSection(shell: Shell): Section {
             confirmLabel: t("remove"),
             danger: true,
             onConfirm: async () => {
+              // Read before the service goes: a sign-in that ends with it leaves the login on OpenAI's own page, which is
+              // Thunderbird's, and Sign out said so already for one that ended before.
+              const ending = point.type === "chatgpt" && signedIn(point);
               const { revocationConfirmed } = await send("removeAccessPoint", { id: point.id, keep: editor?.held() ?? [] });
               tests.delete(point.id);
               forgetDiscarded();
-              // The sign-in ended with the service; the login on OpenAI's own page is Thunderbird's and stays.
-              if (point.type === "chatgpt" || !revocationConfirmed) {
+              if (ending || !revocationConfirmed) {
                 await openAiLoginStays(revocationConfirmed ? null : t("chatgptRevocationUnconfirmed"));
               }
             },

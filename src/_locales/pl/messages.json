@@ -2373,7 +2373,7 @@
     "message": "Twoje logowanie do OpenAI w Thunderbirdzie"
   },
   "chatgptLoginStays": {
-    "message": "Twoje logowanie na stronie OpenAI zostaje w Thunderbirdzie. Aby je zakończyć, usuń ciasteczka openai.com i chatgpt.com w Ustawieniach Thunderbirda, w sekcji Prywatność i bezpieczeństwo, Treści z sieci."
+    "message": "Twoje logowanie na stronie OpenAI zostaje w Thunderbirdzie. Aby je zakończyć, usuń ciasteczka openai.com i chatgpt.com w Thunderbirdzie (Ustawienia, Prywatność i bezpieczeństwo, Treści z sieci)."
   },
   "consentRedacted": {
     "message": "Linki są wysyłane bez tego, co następuje po ? lub #, a kody, długie numery i ciągi podobne do tokenów są zastępowane, aby jednorazowe kody i linki do resetowania haseł zostawały na tym komputerze."
@@ -2505,7 +2505,7 @@
     "message": "Block Spam będzie w tle wysyłać pocztę od nieznanych nadawców, czyli tych spoza obu list, do OpenAI na adres $1, aby uzyskać prawdopodobieństwo spamu. Te żądania są wliczane do planu ChatGPT."
   },
   "chatgptConsentManage": {
-    "message": "Logujesz się na stronie OpenAI pod adresem $1. Block Spam nigdy nie widzi hasła. Użycie możesz w każdej chwili sprawdzić i ograniczyć w ustawieniach ChatGPT. Gdy logujesz się na karcie, OpenAI zachowuje Twoje logowanie w Thunderbirdzie; przy „$2” tak się nie dzieje."
+    "message": "Logujesz się na stronie OpenAI pod adresem $1. Block Spam nigdy nie widzi hasła. Użycie możesz w każdej chwili sprawdzić i ograniczyć w ustawieniach ChatGPT. Po zalogowaniu na karcie Twoje logowanie na stronie OpenAI zostaje w Thunderbirdzie; przy „$2” nie zostaje."
   },
   "chatgptContinue": {
     "message": "Kontynuuj z ChatGPT"
