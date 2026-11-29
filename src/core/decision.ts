@@ -1371,7 +1371,9 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   /** The message names messages it answers, and none of them was found to be the user's own. */
   let unfound = false;
   /** The user keeps replies whose original message is not found away from AI services (off by default, and for settings stored before it). */
-  const keepsUnfound = (): boolean => (state.settings as { keepUnfoundReplies?: boolean }).keepUnfoundReplies === true;
+  // "Also keep replies whose original message is not found": a part of the switch for replies, so it counts only while
+  // that switch is on.
+  const keepsUnfound = (): boolean => state.settings.neverSendReplies && state.settings.keepUnfoundReplies;
   // Also for a From that gives no sender: its text can quote the user's own message all the same.
   if (listed() === null) {
     const headers = await readHeaders();
