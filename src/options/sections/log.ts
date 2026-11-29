@@ -33,24 +33,24 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** The times a log is looked through by. */
 const PERIODS = ["all", "today", "yesterday", "week", "month", "older"] as const;
 type Period = (typeof PERIODS)[number];
-/** Whether a moment falls into a period, counted in whole days back from today. */
-function inPeriod(time: number, period: Period, now: number): boolean {
+/** Whether a moment falls into a period, counted in whole days back from today: the bounds are taken once per draw. */
+function inPeriod(period: Period, now: number): (time: number) => boolean {
   if (period === "all") {
-    return true;
+    return () => true;
   }
   const today = new Date(now).setHours(0, 0, 0, 0);
   const yesterday = new Date(today).setDate(new Date(today).getDate() - 1);
   switch (period) {
     case "today":
-      return time >= today;
+      return (time) => time >= today;
     case "yesterday":
-      return time >= yesterday && time < today;
+      return (time) => time >= yesterday && time < today;
     case "week":
-      return time >= today - 6 * DAY_MS;
+      return (time) => time >= today - 6 * DAY_MS;
     case "month":
-      return time >= today - 29 * DAY_MS;
+      return (time) => time >= today - 29 * DAY_MS;
     default:
-      return time < today - 29 * DAY_MS;
+      return (time) => time < today - 29 * DAY_MS;
   }
 }
 
@@ -536,9 +536,10 @@ export function logSection(): Section {
     const where = account.hidden ? "all" : account.value;
     // The whole name of the chosen account, for when the menu is too narrow for it.
     account.title = where === "all" ? "" : (account.selectedOptions[0]?.textContent ?? "");
+    const inWhen = inPeriod(when, now);
     const matching = entries.filter(
       (entry) =>
-        inPeriod(entry.time, when, now) &&
+        inWhen(entry.time) &&
         (where === "all" || entry.accountId === where) &&
         (filter.value === "all"
           ? true
@@ -629,6 +630,9 @@ export function logSection(): Section {
     replace(undoHint, ...(trust === undefined || block === undefined ? [t("logUndoHint")] : tNodes("logUndoHintKey", h("kbd", { text: trust }), h("kbd", { text: block }))));
   }
 
+  /** The public domains as the settings last gave them, see render. */
+  let domains: { key: string; set: Set<string> } | null = null;
+
   undoHint.textContent = t("logUndoHint");
   browser.commands.onChanged.addListener(() => void guard(drawUndoHint));
   void guard(drawUndoHint);
@@ -643,7 +647,12 @@ export function logSection(): Section {
       }
       const scopeSetting: Settings["newEntryScope"] = settings.newEntryScope;
       const entries = entriesFromArray(next.entries);
-      const publicDomains = buildPublicDomains(BUNDLED_PUBLIC_DOMAINS, settings.publicDomainsAdded, settings.publicDomainsRemoved);
+      // The public domains are built again only when the settings change them: there are some 4,800.
+      const domainsKey = JSON.stringify([settings.publicDomainsAdded, settings.publicDomainsRemoved]);
+      if (domains?.key !== domainsKey) {
+        domains = { key: domainsKey, set: buildPublicDomains(BUNDLED_PUBLIC_DOMAINS, settings.publicDomainsAdded, settings.publicDomainsRemoved) };
+      }
+      const publicDomains = domains.set;
       const own = ownAddresses(next);
       lists = { entries, publicDomains, own, ownDomains: neverBlockedDomains(own, publicDomains, entries), newEntryScope: (accountId) => (scopeSetting === "shared" ? SCOPE_ALL : accountId) };
       void guard(load);
