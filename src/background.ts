@@ -1975,6 +1975,15 @@ function findPoint(state: AppState, id: string): AccessPoint {
   return point;
 }
 
+/** The stored service an editor edits, null for a new one. The type of a service never changes. */
+function editedPoint(state: AppState, id: string | null, definition: AccessPointDefinition): AccessPoint | null {
+  const existing = id === null ? null : findPoint(state, id);
+  if (existing !== null && existing.type !== definition.type) {
+    throw new Error(t("errorTypeChange"));
+  }
+  return existing;
+}
+
 /**
  * The folders of the given accounts with the roles Thunderbird gives them, and whether each is a real folder: a saved
  * search, a unified folder or a tag joins no list. An account that is gone has none.
@@ -2411,10 +2420,7 @@ const handlers: Handlers = {
     const editor = args.editor === undefined ? null : asString(args.editor, "editor");
     // Checked and staged once the edits before it are stored, on what they left.
     return editServices(async () => {
-      const existing = id === null ? null : findPoint(state, id);
-      if (existing !== null && existing.type !== definition.type) {
-        throw new Error(t("errorTypeChange"));
-      }
+      const existing = editedPoint(state, id, definition);
       // An edit of a service that was changed since the page read it (in another window, by an import) is stale: none
       // of it is applied. The agreement is the destination of what is saved, never of another one.
       if ((existing !== null && (base === null || !sameBase(existing, base))) || (agreed !== null && agreed !== destinationOf(definition))) {
@@ -2612,10 +2618,7 @@ const handlers: Handlers = {
     const id = asIdOrNull(args.id, "id");
     const definition = normalizeDefinition(asDefinition(args.definition));
     const newKey = asKey(args.apiKey);
-    const existing = id === null ? null : findPoint(state, id);
-    if (existing !== null && existing.type !== definition.type) {
-      throw new Error(t("errorTypeChange"));
-    }
+    const existing = editedPoint(state, id, definition);
     if (definition.type === "chatgpt") {
       // The models of a ChatGPT plan belong to its sign-in, which only a stored service has.
       if (existing === null) {
