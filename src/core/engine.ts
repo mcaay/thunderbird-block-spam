@@ -22,7 +22,7 @@ import { SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort } from "./ports";
 import { folderKey, FolderNotFound, sameFolder } from "./ports";
 import { legacyProcessedId, PROCESSED_KEEP_DAYS, processedId } from "./processed";
-import { forwardResolution, reserveThenCheck } from "./recent";
+import { forwardResolution, reserveThenCheck, TryCounter } from "./recent";
 import { isSpam } from "./score";
 import type { AppState, ProcessedKind } from "./state";
 import type { AccessPoint, Entry, FolderRef, ListName, LogEntry, MessageInfo, Scope, Sender, Target } from "./types";
@@ -378,7 +378,7 @@ export class Engine {
    * Per sent message (its identity), how many watches in a row could not read its recipients. In memory: a restart
    * only means more watches.
    */
-  private readonly sentFailures = new Map<string, number>();
+  private readonly sentFailures = new TryCounter(SENT_UNREADABLE_WATCHES);
   /** The headers the tick read to tell when a message arrived, so that its decision does not read them again. */
   private readHeaders: { id: number; headers: Promise<Record<string, string[]>> } | null = null;
 
@@ -536,23 +536,17 @@ export class Engine {
             changed += learned.changed;
             // One the user did not write is recorded: it teaches nothing, now or later.
             if (learned.unreadable === null) {
-              this.sentFailures.delete(seen.id);
+              this.sentFailures.forget(seen.id);
               fresh.push(seen.id);
               continue;
             }
             // Its recipients could not be read, so someone the user wrote to may not be on the white list: the message
             // is read again by the next watch, and the account's mail from unknown senders waits meanwhile. The third
             // watch that cannot read it records it as unreadable, says so in the Log, and the wait ends.
-            const tries = (this.sentFailures.get(seen.id) ?? 0) + 1;
-            if (tries >= SENT_UNREADABLE_WATCHES) {
-              this.sentFailures.delete(seen.id);
+            if (this.sentFailures.last(seen.id)) {
               unreadable.push({ message, id: seen.id });
               continue;
             }
-            if (!this.sentFailures.has(seen.id) && this.sentFailures.size >= 1000) {
-              this.sentFailures.delete(this.sentFailures.keys().next().value ?? "");
-            }
-            this.sentFailures.set(seen.id, tries);
             held.add(folder.accountId);
           }
           if (changed > 0) {

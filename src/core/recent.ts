@@ -98,6 +98,34 @@ function remember(set: Set<string>, digest: string): boolean {
   return true;
 }
 
+/**
+ * Tries per key, in memory, of at most 1000 keys, the oldest going first: a restart only means more tries. `limit`
+ * says which try is the last one.
+ */
+export class TryCounter {
+  private readonly counts = new Map<string, number>();
+
+  constructor(private readonly limit: number) {}
+
+  /** Counts one more try and says whether it was the last one, after which the key starts over. */
+  last(key: string): boolean {
+    const count = (this.counts.get(key) ?? 0) + 1;
+    if (count >= this.limit) {
+      this.counts.delete(key);
+      return true;
+    }
+    if (!this.counts.has(key) && this.counts.size >= 1000) {
+      this.counts.delete(this.counts.keys().next().value ?? "");
+    }
+    this.counts.set(key, count);
+    return false;
+  }
+
+  forget(key: string): void {
+    this.counts.delete(key);
+  }
+}
+
 /** At most this many messages are sent for scoring in any hour. */
 export const SCORING_PER_HOUR = 300;
 export const HOUR_MS = 60 * 60 * 1000;

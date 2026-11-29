@@ -18,7 +18,7 @@ import { MoveCancelled, moveMessages } from "./move";
 import { buildPayload, MAX_BODY_MESSAGE_SIZE, SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort, MimePart, SendGuard } from "./ports";
 import { ReadTimedOut, sameFolder } from "./ports";
-import { forwardResolution, reserveThenCheck } from "./recent";
+import { forwardResolution, reserveThenCheck, TryCounter } from "./recent";
 import { isSpam } from "./score";
 import type { AppState } from "./state";
 import type { AccessPoint, Action, Entry, FolderRef, LogEntry, MessageInfo, Outcome, Sender, Target } from "./types";
@@ -324,30 +324,22 @@ function structureEncryption(part: MimePart, depth: number): Encryption {
 /** How often the decision waits for a message whose encryption, sender or text cannot be read: the third time it decides. */
 export const UNREADABLE_TRIES = 3;
 
-/** The tries so far, per state and message, in memory: a restart only means more tries. */
-const unreadableTries = new WeakMap<AppState, Map<string, number>>();
-
-/** Counts one more try for a message and says whether it was the last one. */
-function lastUnreadableTry(state: AppState, key: string): boolean {
-  let tries = unreadableTries.get(state);
-  if (tries === undefined) {
-    tries = new Map();
-    unreadableTries.set(state, tries);
-  }
-  const count = (tries.get(key) ?? 0) + 1;
-  if (count >= UNREADABLE_TRIES) {
-    tries.delete(key);
-    return true;
-  }
-  if (!tries.has(key) && tries.size >= 1000) {
-    const oldest = tries.keys().next().value;
-    if (oldest !== undefined) {
-      tries.delete(oldest);
+/** Memory of the decisions, kept per state in memory: a new state starts with none, and a restart only means more tries. */
+function perState<T>(make: () => T): (state: AppState) => T {
+  const all = new WeakMap<AppState, T>();
+  return (state) => {
+    let value = all.get(state);
+    if (value === undefined) {
+      value = make();
+      all.set(state, value);
     }
-  }
-  tries.set(key, count);
-  return false;
+    return value;
+  };
 }
+
+/** The tries so far per message; lastUnreadableTry counts one more and says whether it was the last one. */
+const unreadableTries = perState(() => new TryCounter(UNREADABLE_TRIES));
+const lastUnreadableTry = (state: AppState, key: string): boolean => unreadableTries(state).last(key);
 
 /** How many of the ids a reply names (In-Reply-To first, then the newest References) are looked up. */
 export const REPLY_LOOKUPS = 5;
@@ -362,39 +354,16 @@ interface ReplyLookup {
 }
 
 /** The messages whose replied-to mail was not found once: the next check scores them. In memory, like the tries above. */
-const replyWaits = new WeakMap<AppState, Set<string>>();
-
+const replyWaits = perState(() => new TryCounter(2));
 /** True the first time a reply's own message is not found: the decision waits once, for a Sent folder still loading. */
-function firstReplyWait(state: AppState, key: string): boolean {
-  let waits = replyWaits.get(state);
-  if (waits === undefined) {
-    waits = new Set();
-    replyWaits.set(state, waits);
-  }
-  if (waits.has(key)) {
-    waits.delete(key);
-    return false;
-  }
-  if (waits.size >= 1000) {
-    const oldest = waits.values().next().value;
-    if (oldest !== undefined) {
-      waits.delete(oldest);
-    }
-  }
-  waits.add(key);
-  return true;
-}
+const firstReplyWait = (state: AppState, key: string): boolean => !replyWaits(state).last(key);
 
 /** The messages found to answer one of the user's own, so that a later try whose lookup fails still knows it. In memory. */
-const confirmedReplies = new WeakMap<AppState, Set<string>>();
+const confirmedReplies = perState(() => new Set<string>());
 
 /** Remembers that a message answers one of the user's own (`found`), and says whether it was found now or before. */
 function answersOwnMessage(state: AppState, key: string, found: boolean): boolean {
-  let confirmed = confirmedReplies.get(state);
-  if (confirmed === undefined) {
-    confirmed = new Set();
-    confirmedReplies.set(state, confirmed);
-  }
+  const confirmed = confirmedReplies(state);
   if (!found) {
     return confirmed.has(key);
   }
