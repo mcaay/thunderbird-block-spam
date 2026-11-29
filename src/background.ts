@@ -45,7 +45,7 @@ import { Engine, stopsBeforeNow } from "./core/engine";
 import type { CommandOutcome, CommandUndo, LogActionUndo, ScanProgress } from "./core/engine";
 import { applyImport, buildExport, firstSkipped } from "./core/exportImport";
 import { KEY_ACCESS_POINTS, KEY_APPROVED_DESTINATIONS, KEY_ATTENTION_NOTIFIED, KEY_LAST_COMMAND, KEY_LAST_IMPORT, KEY_PROTECTION_WISH, KEY_SETTINGS } from "./core/keys";
-import { KEY_AUTHSERV, KEY_CONSENT_BEFORE_PROMPT, KEY_CONSENT_RECORDED, KEY_PASSED, KEY_PENDING_DISPATCHES, KEY_PENDING_REVOCATIONS, KEY_PENDING_SIGN_IN, KEY_SCORING_LEDGER, KEY_SENT_WATCHED } from "./core/keys";
+import { KEY_CONSENT_BEFORE_PROMPT, KEY_CONSENT_RECORDED, KEY_ENTRIES, KEY_LOG_META, KEY_META, KEY_PENDING_REVOCATIONS, KEY_PENDING_SIGN_IN, PREFIX_LOG, PREFIX_PROCESSED_IN, PREFIX_PROCESSED_SENT } from "./core/keys";
 import { keyOf, sameEntry, writtenAt } from "./core/lists";
 import { validateLogEntry } from "./core/log";
 import { isLogAction, offersAction } from "./core/logAction";
@@ -1496,25 +1496,28 @@ browser.permissions.onAdded.addListener(() => ensureRedirectListener());
 // service. Where Thunderbird has none, nothing changes, and neither does consent given in the add-on before Thunderbird
 // asked for them, until Thunderbird is seen to grant them.
 
-/** The keys only versions after 1.0.5 write: a profile that holds any of them was not stored by 1.0.5 alone. */
-const KEYS_AFTER_105: readonly string[] = [
-  KEY_CONSENT_BEFORE_PROMPT,
-  KEY_APPROVED_DESTINATIONS,
-  KEY_CONSENT_RECORDED,
-  KEY_PENDING_REVOCATIONS,
-  KEY_SENT_WATCHED,
-  KEY_SCORING_LEDGER,
-  KEY_PASSED,
-  KEY_PENDING_DISPATCHES,
-  KEY_AUTHSERV,
+/** The keys version 1.0.5 (and every version before it) wrote, and the prefixes of the keys it made by the day or chunk. */
+const KEYS_OF_105: readonly string[] = [
+  KEY_SETTINGS,
+  KEY_ENTRIES,
+  KEY_ACCESS_POINTS,
+  KEY_META,
+  KEY_LOG_META,
+  KEY_LAST_COMMAND,
+  KEY_ATTENTION_NOTIFIED,
+  KEY_PROTECTION_WISH,
+  KEY_LAST_IMPORT,
+  KEY_PENDING_SIGN_IN,
 ];
+const PREFIXES_OF_105: readonly string[] = [PREFIX_PROCESSED_IN, PREFIX_PROCESSED_SENT, PREFIX_LOG];
 
 /**
- * True for stored data that version 1.0.5 left, as read before this start wrote anything: none of the keys later
- * versions write. A new installation holds nothing at all, and has no service to approve.
+ * True for stored data that version 1.0.5 left, as read before this start wrote anything: it holds no key that 1.0.5
+ * did not write, so none that a later version writes. A new installation holds nothing at all, and has no service to
+ * approve.
  */
 function storedBy105(raw: Record<string, unknown>): boolean {
-  return !KEYS_AFTER_105.some((key) => raw[key] !== undefined);
+  return Object.keys(raw).every((key) => KEYS_OF_105.includes(key) || PREFIXES_OF_105.some((prefix) => key.startsWith(prefix)));
 }
 
 /**

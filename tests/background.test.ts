@@ -3358,7 +3358,7 @@ describe("the destinations agreed to", () => {
 
   it("count on no other profile when their record is missing: the service is approved again by its Save, and no consent is carried over", async () => {
     // Stored by a later version (it holds keys 1.0.5 never wrote), with the records of consent gone, as a partial restore leaves it.
-    for (const later of [{ passedSenders: { addresses: [], domains: [] } }, { consentRecorded: true }, { scoringLedger: [] }]) {
+    for (const later of [{ passedSenders: { addresses: [], domains: [] } }, { consentRecorded: true }, { scoringLedger: [] }, { keyOfALaterVersion: 1 }]) {
       const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [ollama], ...later });
       fake.granted.add("http://localhost/*");
       const http = fakeFetch(answer);
