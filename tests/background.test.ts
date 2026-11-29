@@ -352,6 +352,24 @@ describe("scoring selected messages", () => {
     expect(await background.send("scoreSelected", { tabId: 1, token })).toEqual({ ok: true, result: { selected: 2, scored: 0, failed: 2 } });
     expect(http.requests).toHaveLength(0);
   });
+
+  it("sends nothing more once a reset begins while the test runs", async () => {
+    const point = accessPoint({ id: "ai", type: "openai-chat", endpoint: "https://api.example.com/v1" });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [point] });
+    fake.granted.add("https://api.example.com/*");
+    fake.selected = Array.from({ length: 3 }, (_, index) => FakeBrowser.header(index + 1, `Sender <s${index}@customer.example>`));
+    let reset: Promise<unknown> | null = null;
+    const http = fakeFetch(() => {
+      // The user resets everything while the first message is with the service.
+      reset ??= background.send("resetData", {});
+      return jsonResponse({ choices: [{ message: { content: "0.3" } }] });
+    });
+    const background = await loadBackground(fake, http.fetch);
+    const token = await confirmed(background);
+    await background.send("scoreSelected", { tabId: 1, token });
+    expect(await reset).toMatchObject({ ok: true });
+    expect(http.requests).toHaveLength(1);
+  });
 });
 
 describe("the check every 5 minutes", () => {
