@@ -1693,15 +1693,15 @@ async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readon
   const others = [...new Set(sent.map((folder) => folder.accountId))].filter((accountId) => accountId !== message.accountId);
   const inSent = (copy: MessageInfo): boolean => sent.some((folder) => sameFolder(folder, copy.folder));
   /**
-   * Whether a copy is the user's own; "unknown" when its authors or the headers that decide cannot be read. `headers`
-   * reads them once.
-   */
-  /**
    * Whether the folder of a copy lets it be the user's own: a Sent folder, or in the reply's account a folder that
    * receives no mail. Any other copy is no candidate, and nothing of it is read.
    */
   const candidate = (copy: MessageInfo): boolean =>
     inSent(copy) || (copy.accountId === message.accountId && !receiving.some((folder) => sameFolder(folder, copy.folder)));
+  /**
+   * Whether a copy is the user's own; "unknown" when its authors or the headers that decide cannot be read. `headers`
+   * reads them once.
+   */
   const usersCopy = async (copy: MessageInfo, headers: () => Promise<Record<string, string[]>>): Promise<boolean | "unknown"> => {
     const kept = inSent(copy);
     if (!candidate(copy)) {

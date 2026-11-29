@@ -207,6 +207,8 @@ describe("an AI verdict lists a sender only with the word of the account's serve
       ["boss@colleague.example", "ai-unverified"],
       ["pitch@outreach.example", "ai-above"],
     ]);
+    // The Log names who authenticated it.
+    expect(h.log()[0]?.detail).toBe("spf=pass smtp.mailfrom=bounce.colleague.example, dkim=pass header.d=mailer.colleague.example, dmarc=pass header.from=colleague.example");
     expect(h.log()[0]?.forged).toBeUndefined();
     expect(blackEntries(h)).toEqual(["pitch@outreach.example"]);
   });
@@ -807,7 +809,7 @@ describe("a sender on the white list whose From the account's server failed", ()
     expect(h.ai.calls).toHaveLength(0);
     // A sender the user writes to is never moved to Spam, whatever the setting for mail without a verdict.
     expect(h.mail.ids(INBOX1)).toContain(msg.id);
-    expect(h.log()[0]).toMatchObject({ outcome: "no-verdict", action: "none", reason: "sender-failed", detail: "dmarc=fail header.from=customer.example" });
+    expect(h.log()[0]).toMatchObject({ outcome: "no-verdict", action: "none", reason: "sender-failed", detail: "spf=fail smtp.mailfrom=attacker.example, dmarc=fail header.from=customer.example" });
     // Such a message in the screening folder is not released, although the sender is on the white list.
     const screened = h.mail.put(SCREEN1, { author: "ceo@customer.example", date: arrived(h), headers: failed });
     await h.engine.tick({ sweep: true });

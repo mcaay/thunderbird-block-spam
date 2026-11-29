@@ -369,11 +369,15 @@ function dmarcFor(results: readonly AuthResult[], sender: Sender, fromHeader: bo
   });
 }
 
+/**
+ * What the server found, for the Log: its DMARC and DKIM results and its SPF result, each with the domain it is about,
+ * so that a DMARC pass for a host that did not authenticate itself shows who did.
+ */
 function summaryOf(results: readonly AuthResult[]): string {
   const summary = results
-    .filter((item) => item.method === "dmarc" || item.method === "dkim")
+    .filter((item) => item.method === "dmarc" || item.method === "dkim" || item.method === "spf")
     .map((item) => {
-      const name = item.method === "dmarc" ? "header.from" : item.properties.has("header.d") ? "header.d" : "header.i";
+      const name = item.method === "dmarc" ? "header.from" : item.method === "spf" ? "smtp.mailfrom" : item.properties.has("header.d") ? "header.d" : "header.i";
       const domain = item.properties.get(name);
       return domain === undefined ? `${item.method}=${item.result}` : `${item.method}=${item.result} ${name}=${domain}`;
     })

@@ -94,7 +94,7 @@ describe("decision for one message", () => {
     await h.engine.tick();
     expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
     expect(h.state.entries.has(entryKey("domain", "supplier.example", "all"))).toBe(false);
-    expect(h.log()[0]).toMatchObject({ outcome: "spam", action: "junk", score: 0.97, reason: "ai-unverified", detail: "dkim=none, dmarc=fail header.from=supplier.example" });
+    expect(h.log()[0]).toMatchObject({ outcome: "spam", action: "junk", score: 0.97, reason: "ai-unverified", detail: "spf=fail smtp.mailfrom=attacker.example, dkim=none, dmarc=fail header.from=supplier.example" });
   });
 
   it("blacklists a sender the receiving server verified, but nobody for a message without its header", async () => {
