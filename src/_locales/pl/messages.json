@@ -843,13 +843,13 @@
     "message": "$1 z nich jest na kontach, które trzymasz z dala od usług AI, więc nie zostanie wysłanych."
   },
   "warnForwardUnresolved_one": {
-    "message": "W $1 wiadomości przekazanej przez $2 nie znaleziono pierwotnego nadawcy, więc trafiła do usług AI. Dodaj etykietę, którą pisze ta skrzynka, albo wybierz „$3”."
+    "message": "W $1 wiadomości przekazanej przez $2 nie znaleziono pierwotnego nadawcy, więc trafiła do usług AI. Dodaj etykietę, którą wstawia ta skrzynka, albo wybierz „$3”."
   },
   "warnForwardUnresolved_few": {
-    "message": "W $1 wiadomościach przekazanych przez $2 nie znaleziono pierwotnego nadawcy, więc trafiły do usług AI. Dodaj etykietę, którą pisze ta skrzynka, albo wybierz „$3”."
+    "message": "W $1 wiadomościach przekazanych przez $2 nie znaleziono pierwotnego nadawcy, więc trafiły do usług AI. Dodaj etykietę, którą wstawia ta skrzynka, albo wybierz „$3”."
   },
   "warnForwardUnresolved_many": {
-    "message": "W $1 wiadomościach przekazanych przez $2 nie znaleziono pierwotnego nadawcy, więc trafiły do usług AI. Dodaj etykietę, którą pisze ta skrzynka, albo wybierz „$3”."
+    "message": "W $1 wiadomościach przekazanych przez $2 nie znaleziono pierwotnego nadawcy, więc trafiły do usług AI. Dodaj etykietę, którą wstawia ta skrzynka, albo wybierz „$3”."
   },
   "showForwarding": {
     "message": "Pokaż skrzynki przekazujące"

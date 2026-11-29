@@ -757,8 +757,10 @@ async function serviceAfterScan(state: AppState, engine: Engine, point: AccessPo
 
 /**
  * A scan has ended while something waited for it: protection, AI services, the choice to move mail without a
- * verdict, or several of them. A scan that ran to its end lets what waited take effect, also when it read no message. A cancelled scan and one that could not read a folder
- * drop the wish. Either way the outcome is kept for the page to say, and one notification covers everything.
+ * verdict, or several of them. A scan that ran to its end lets what waited take effect, also when it read no message,
+ * unless the Sent folders of an account gave it nothing and so no scan covers every protected account (`empty`). A
+ * cancelled scan and one that could not read a folder drop the wish. Either way the outcome is kept for the page to say,
+ * and one notification covers everything.
  */
 async function settleWish(ended: RunningScan): Promise<void> {
   if ((wish.waiting === null && wish.services === null && wish.noVerdict === null) || app === null) {
