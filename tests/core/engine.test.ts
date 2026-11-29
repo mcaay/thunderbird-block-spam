@@ -773,6 +773,36 @@ describe("screening sweep", () => {
     expect(h.mail.ids(SCREEN1)).toEqual([anna.id, carl.id]);
     expect(h.log().at(-1)).toMatchObject({ sender: "carl@partner.example", observed: true });
   });
+
+  it("moves only the copies still in the screening folder, and nothing a folder found once it is no longer the screening folder", async () => {
+    const h = await screening();
+    const anna = h.mail.put(SCREEN1, { author: "anna@customer.example" });
+    const bob = h.mail.put(SCREEN1, { author: "bob@customer.example" });
+    const read = h.mail.allMessages.bind(h.mail);
+    let reads = 0;
+    h.mail.allMessages = async function* (folder) {
+      yield* read(folder);
+      reads += 1;
+      if (reads === 1) {
+        // While the folder was read, the user moved Anna's message to another folder.
+        await h.mail.move([anna.id], JUNK1);
+      }
+    };
+    await h.engine.learnFromSend("account1", ["sales@customer.example"]);
+    expect(h.mail.ids(JUNK1)).toEqual([anna.id]);
+    expect(h.mail.ids(INBOX1)).toEqual([bob.id]);
+    expect(h.log()).toMatchObject([{ sender: "bob@customer.example", outcome: "released", action: "inbox" }]);
+
+    // The account's screening folder is changed while the sweep reads it: what was found there stays and is not logged.
+    const carl = h.mail.put(SCREEN1, { author: "carl@customer.example" });
+    h.mail.allMessages = async function* (folder) {
+      yield* read(folder);
+      h.state.settings.screeningFolders = [];
+    };
+    await h.engine.tick({ sweep: true });
+    expect(h.mail.ids(SCREEN1)).toEqual([carl.id]);
+    expect(h.log()).toHaveLength(1);
+  });
 });
 
 describe("manual scan", () => {

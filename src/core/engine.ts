@@ -921,9 +921,11 @@ export class Engine {
 
   private async sweepOnce(context: Context): Promise<void> {
     const { state, mail, now } = this.deps;
-    for (const folder of state.settings.screeningFolders) {
+    /** Still the screening folder of its account: a change of that setting while the sweep runs drops what it collected there. */
+    const configured = (folder: FolderRef): boolean => state.settings.screeningFolders.some((item) => sameFolder(item, folder));
+    for (const folder of [...state.settings.screeningFolders]) {
       const inbox = context.inbox(folder.accountId);
-      if (inbox === null || sameFolder(inbox, folder)) {
+      if (inbox === null || sameFolder(inbox, folder) || !configured(folder)) {
         continue;
       }
       const release: { message: MessageInfo; sender: Sender; entry: LogEntry }[] = [];
@@ -961,11 +963,20 @@ export class Engine {
       } catch (error) {
         this.warn(`Screening folder ${folder.path} could not be read`, error);
       }
+      const white = (item: { message: MessageInfo; sender: Sender }): boolean => matchSender(state.entries, item.sender, item.message.accountId)?.list === "white";
       for (let start = 0; start < release.length; start += MOVE_BATCH) {
-        // Checked again right before the move: a block made in the meantime wins.
-        const batch = release
-          .slice(start, start + MOVE_BATCH)
-          .filter((item) => matchSender(state.entries, item.sender, item.message.accountId)?.list === "white");
+        let slice = release.slice(start, start + MOVE_BATCH);
+        if (!state.settings.observation && configured(folder) && slice.some(white)) {
+          // Only the copies still in the folder are moved: one moved elsewhere meanwhile stays where it is now.
+          const present = await this.messagesIn(folder);
+          slice = slice.filter((item) => present.has(item.message.id));
+        }
+        // Checked again right before the move, with nothing awaited in between: the folder is still the account's
+        // screening folder, and a block made in the meantime wins.
+        if (!configured(folder)) {
+          break;
+        }
+        const batch = slice.filter(white);
         if (state.settings.observation) {
           // Observation moves nothing: the sweep logs the releases it would make, each once.
           this.releasesWait ||= batch.length > 0;
@@ -1000,6 +1011,22 @@ export class Engine {
         }
       }
     }
+  }
+
+  /** The ids of the messages a folder holds now. None when it cannot be read to its end, so that nothing is moved from it. */
+  private async messagesIn(folder: FolderRef): Promise<Set<number>> {
+    const ids = new Set<number>();
+    try {
+      for await (const page of this.deps.mail.allMessages(folder)) {
+        for (const message of page) {
+          ids.add(message.id);
+        }
+      }
+    } catch (error) {
+      this.warn(`Screening folder ${folder.path} could not be read`, error);
+      return new Set();
+    }
+    return ids;
   }
 
   /**
