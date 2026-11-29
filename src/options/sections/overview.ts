@@ -14,7 +14,7 @@ import type { DaySummary } from "../../core/stats";
 import { isolated, stringsLocale, t, tCode, thunderbirdStringsLocale, tn } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
 import { beforeScanText, noVerdictOutcomeText, scanFirstReason, scanWaitReason, servicesOutcomeText, wishOutcomeText } from "../../tb/stateText";
-import { announce, bar, button, byId, checkRow, closeButton, description, download, guard, h, learnMore, named, notice, paneLink, reconcile, replace, resetDialog, scanQuestion, setUnavailable, tNodes, whileBusy, withMore } from "../dom";
+import { addressed, announce, bar, button, byId, checkRow, closeButton, description, download, guard, h, learnMore, named, notice, paneLink, reconcile, replace, resetDialog, scanQuestion, setUnavailable, tNodes, whileBusy, withMore } from "../dom";
 import type { Child, Keyed } from "../dom";
 import { formatDate, formatLogTime, formatScore, formatShortTime } from "../format";
 import { icon } from "../icons";
@@ -787,8 +787,10 @@ export function overviewSection(shell: Shell): Section {
     const noAi = current.accounts.filter((account) => !accountAsksAi(settings, account.id)).map((account) => isolated(accountName(current, account.id)));
     privacyNoAi.hidden = noAi.length === 0;
     const text = noAi.length === 0 ? "" : t("privacyNoAi", noAi.join(", "));
-    if (privacyNoAi.textContent !== text) {
-      privacyNoAi.textContent = text;
+    // Drawn again only when it changed; each name of an account is a <bdi> (see addressed).
+    if (privacyNoAi.dataset.text !== text) {
+      privacyNoAi.dataset.text = text;
+      replace(privacyNoAi, ...addressed(text));
     }
   }
 
