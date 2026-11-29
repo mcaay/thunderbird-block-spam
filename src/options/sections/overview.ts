@@ -70,11 +70,11 @@ function settingDefault(name: string): string {
       return t("settingDefaultPrompt");
     case "protection":
     case "observation":
-    case "neverSendReplies":
       return t("settingOff");
     case "smart":
     case "periodicCheck":
     case "markJunkRead":
+    case "neverSendReplies":
       return t("settingOn");
     case "newEntryScope":
       return t("scopeShared");
