@@ -2025,7 +2025,7 @@
     "message": "Prywatność"
   },
   "overviewPrivacy": {
-    "message": "Listy, ustawienia i log zostają w Twoim profilu programu Thunderbird; tylko prompt trafia do usług AI, z każdą wiadomością i z przykładową wiadomością ich testu, także zaraz po zapisaniu usługi. Block Spam samoczynnie wysyła wyłącznie pocztę od nieznanych nadawców, czyli tych spoza obu list, i tylko do dodanych przez Ciebie usług AI."
+    "message": "Listy, ustawienia i log zostają w Twoim profilu programu Thunderbird; tylko prompt trafia do usług AI, z każdą wiadomością i z przykładowymi wiadomościami ich testu, także zaraz po zapisaniu usługi. Block Spam samoczynnie wysyła wyłącznie pocztę od nieznanych nadawców, czyli tych spoza obu list, i tylko do dodanych przez Ciebie usług AI."
   },
   "privacyProvider": {
     "message": "Co usługa AI robi z otrzymaną pocztą, określa regulamin jej dostawcy. Poczta zostaje na tym komputerze tylko wtedy, gdy każda usługa AI, która może ją otrzymać, działa na tym komputerze, razem z modelem, z którego korzysta: gdy usługa nie odpowiada, pocztę dostaje następna z listy, a lokalny pośrednik do usługi w chmurze przesyła ją dalej."
@@ -2034,7 +2034,7 @@
     "message": "Block Spam prosi program Thunderbird tylko o potrzebne uprawnienia, nigdy o pełny dostęp do programu Thunderbird i komputera."
   },
   "privacyText": {
-    "message": "Nic innego nie opuszcza tego komputera, poza wiadomościami, które samodzielnie oceniasz w ramach testu, i Twoim promptem, który usługa AI otrzymuje z każdą wiadomością i z wbudowaną przykładową wiadomością, także zaraz po zapisaniu usługi. Poza ocenianiem poczty Block Spam łączy się tylko z dodanymi przez Ciebie usługami AI: aby je przetestować na tej przykładowej wiadomości, aby pobrać ich modele, a w przypadku planu ChatGPT, aby się zalogować i utrzymać logowanie. Żadne z tych połączeń nie zawiera Twojej poczty, a dane o użyciu nie są zbierane. Każde zapytanie, także to z pocztą do oceny, podaje nazwę programu Thunderbird i adres dodatku, w którym jest losowy identyfikator tego profilu Thunderbirda: ten sam dla każdej usługi, zmienia się tylko wtedy, gdy Block Spam zostanie zainstalowany ponownie."
+    "message": "Nic innego nie opuszcza tego komputera, poza wiadomościami, które samodzielnie oceniasz w ramach testu, i Twoim promptem, który usługa AI otrzymuje z każdą wiadomością i z wbudowanymi przykładowymi wiadomościami, także zaraz po zapisaniu usługi. Poza ocenianiem poczty Block Spam łączy się tylko z dodanymi przez Ciebie usługami AI: aby je przetestować na tych przykładowych wiadomościach, aby pobrać ich modele, a w przypadku planu ChatGPT, aby się zalogować i utrzymać logowanie. Żadne z tych połączeń nie zawiera Twojej poczty, a dane o użyciu nie są zbierane. Każde zapytanie, także to z pocztą do oceny, podaje nazwę programu Thunderbird i adres dodatku, w którym jest losowy identyfikator tego profilu Thunderbirda: ten sam dla każdej usługi, zmienia się tylko wtedy, gdy Block Spam zostanie zainstalowany ponownie."
   },
   "servicesTitle": {
     "message": "Usługi AI"
@@ -2400,7 +2400,7 @@
     "message": "Block Spam będzie w tle wysyłać pocztę od nieznanych nadawców, czyli tych spoza obu list, do $1, aby uzyskać prawdopodobieństwo spamu."
   },
   "consentWhat": {
-    "message": "Wysyłane są: adres nadawcy, adres Reply\u2011To, jeśli występuje, i adresy odbiorców, wszystkie bez imion i nazw, temat, data i pierwsze 20 000 znaków treści w postaci, w jakiej napisał ją nadawca, więc mogą się w niej znaleźć imiona i nazwiska, podpisy i cytowane wcześniejsze wiadomości. Załączniki, treści zdalne i pozostałe nagłówki nigdy nie są wysyłane. Nieznani nadawcy to wszyscy, do których nie piszesz, także sklepy, banki i usługi: każda ich wiadomość jest wysyłana. Wiadomość zaszyfrowana w całości zostaje na tym komputerze, a wiadomość zaszyfrowana tylko w części może wysłać adresy, temat, datę i treść spoza zaszyfrowanej części. Aby poczta nadawcy zostawała na tym komputerze, zaufaj mu. Twój prompt trafia do usługi z każdą wiadomością i z wbudowaną przykładową wiadomością, na której jest testowana, także zaraz po jej zapisaniu."
+    "message": "Wysyłane są: adres nadawcy, adres Reply\u2011To, jeśli występuje, i adresy odbiorców, wszystkie bez imion i nazw, temat, data i pierwsze 20 000 znaków treści w postaci, w jakiej napisał ją nadawca, więc mogą się w niej znaleźć imiona i nazwiska, podpisy i cytowane wcześniejsze wiadomości. Załączniki, treści zdalne i pozostałe nagłówki nigdy nie są wysyłane. Nieznani nadawcy to wszyscy, do których nie piszesz, także sklepy, banki i usługi: każda ich wiadomość jest wysyłana. Wiadomość zaszyfrowana w całości zostaje na tym komputerze, a wiadomość zaszyfrowana tylko w części może wysłać adresy, temat, datę i treść spoza zaszyfrowanej części. Aby poczta nadawcy zostawała na tym komputerze, zaufaj mu. Twój prompt trafia do usługi z każdą wiadomością i z wbudowanymi przykładowymi wiadomościami, na których jest testowana, także zaraz po jej zapisaniu."
   },
   "consentNever": {
     "message": "Podczas filtrowania poczta od nadawców z którejkolwiek listy nigdy nie jest nigdzie wysyłana. Jedynym wyjątkiem jest wiadomość, którą samodzielnie oceniasz w ramach testu."

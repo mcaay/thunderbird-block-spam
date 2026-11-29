@@ -2025,7 +2025,7 @@
     "message": "Privacy"
   },
   "overviewPrivacy": {
-    "message": "Your lists, settings and log stay in your Thunderbird profile; only the prompt goes to your AI services, with every message and with the sample email of their test, also right after you save one. By itself, Block Spam sends only mail from unknown senders, those on neither list, and only to the AI services you added."
+    "message": "Your lists, settings and log stay in your Thunderbird profile; only the prompt goes to your AI services, with every message and with the sample emails of their test, also right after you save one. By itself, Block Spam sends only mail from unknown senders, those on neither list, and only to the AI services you added."
   },
   "privacyProvider": {
     "message": "What an AI service does with the mail it receives is governed by its provider’s terms. Mail stays on this computer only when every AI service that may get it runs here, the model behind it included: the next service in the list gets the mail when one does not answer, and a local bridge to a cloud service sends it on."
@@ -2034,7 +2034,7 @@
     "message": "Block Spam asks Thunderbird only for the permissions it needs, never for full access to Thunderbird or your computer."
   },
   "privacyText": {
-    "message": "Nothing else leaves this computer, apart from messages you score yourself as a test and your prompt, which an AI service receives with every message and with the built\u2011in sample email, also right after you save the service. Besides scoring mail, Block Spam contacts only the AI services you added: to test them with that sample email, to load their models and, for a ChatGPT plan, to sign in and keep the sign\u2011in. None of this carries your mail, and no usage data is collected. Every request, also one that scores mail, names Thunderbird and carries the add\u2011on’s address, which holds a random identifier of this Thunderbird profile: the same for every service, it changes only when Block Spam is installed again."
+    "message": "Nothing else leaves this computer, apart from messages you score yourself as a test and your prompt, which an AI service receives with every message and with the built\u2011in sample emails, also right after you save the service. Besides scoring mail, Block Spam contacts only the AI services you added: to test them with those sample emails, to load their models and, for a ChatGPT plan, to sign in and keep the sign\u2011in. None of this carries your mail, and no usage data is collected. Every request, also one that scores mail, names Thunderbird and carries the add\u2011on’s address, which holds a random identifier of this Thunderbird profile: the same for every service, it changes only when Block Spam is installed again."
   },
   "servicesTitle": {
     "message": "AI services"
@@ -2400,7 +2400,7 @@
     "message": "Block Spam will send mail from unknown senders, those on neither list, to $1, in the background, to get a spam probability."
   },
   "consentWhat": {
-    "message": "What is sent: the address of the sender, the Reply\u2011To address if there is one and the addresses of the recipients, all without names, the subject, the date and the first 20,000 characters of the text as the sender wrote it, which can hold names, signatures and quoted earlier messages. Attachments, remote content and other headers are never sent. Unknown senders are everyone you have not written to, also shops, banks and services: each of their messages is sent. Wholly encrypted mail stays on this computer, while a partly encrypted message can send its addresses, subject and date and the text outside the encrypted part. To keep a sender’s mail on this computer, trust it. Your prompt goes with every message, and with the built\u2011in sample email that tests the service, also right after you save it."
+    "message": "What is sent: the address of the sender, the Reply\u2011To address if there is one and the addresses of the recipients, all without names, the subject, the date and the first 20,000 characters of the text as the sender wrote it, which can hold names, signatures and quoted earlier messages. Attachments, remote content and other headers are never sent. Unknown senders are everyone you have not written to, also shops, banks and services: each of their messages is sent. Wholly encrypted mail stays on this computer, while a partly encrypted message can send its addresses, subject and date and the text outside the encrypted part. To keep a sender’s mail on this computer, trust it. Your prompt goes with every message, and with the built\u2011in sample emails that test the service, also right after you save it."
   },
   "consentNever": {
     "message": "While mail is filtered, mail from senders on either list is never sent anywhere. The only exception is a message you score yourself as a test."
