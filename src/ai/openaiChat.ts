@@ -109,7 +109,7 @@ export async function scoreOpenAiChat(
   const choice = Array.isArray(choices) ? (choices[0] as Record<string, unknown> | undefined) : undefined;
   const message = choice?.message as Record<string, unknown> | undefined;
   if (typeof message !== "object" || message === null) {
-    throw new AccessPointError("transient", DIAGNOSTICS.answerMissing);
+    throw new AccessPointError("setup", DIAGNOSTICS.answerMissing);
   }
   if ((typeof message.refusal === "string" && message.refusal !== "") || choice?.finish_reason === "content_filter") {
     throw new AccessPointError("transient", DIAGNOSTICS.refused);
@@ -127,11 +127,11 @@ export async function scoreOpenAiChat(
     choice?.finish_reason === "tool_calls" ||
     choice?.finish_reason === "function_call"
   ) {
-    throw new AccessPointError("transient", DIAGNOSTICS.toolCall);
+    throw new AccessPointError("tool", DIAGNOSTICS.toolCall);
   }
   const score = parseLlmScore(replyText(message));
   if (score === null) {
-    throw new AccessPointError("transient", DIAGNOSTICS.notNumber);
+    throw new AccessPointError("setup", DIAGNOSTICS.notNumber);
   }
   return score;
 }

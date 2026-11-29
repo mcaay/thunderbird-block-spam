@@ -21,6 +21,7 @@ import { icon } from "../icons";
 import { logReader } from "../logData";
 import { accountName, forgetAccounts } from "../model";
 import type { Model } from "../model";
+import { requestMailConsent } from "../permissions";
 import { actsOnUnknownSenders } from "../../core/problems";
 import { beforeScan, effectsOf, learned, problemsOf, stateOf } from "../problems";
 import type { Section, Shell } from "../section";
@@ -414,6 +415,18 @@ export function overviewSection(shell: Shell): Section {
         // Says until when: scoring comes back by itself, so there is nothing to fix.
         const until = formatLogTime(problem.until, Date.now());
         bars.push(warning("ai-limit", until, [t("warnAiLimit", until)], null));
+      } else if (problem.kind === "consent-carried") {
+        // Mail goes on being sent meanwhile: the button asks Thunderbird for both permissions, so that it records the consent.
+        const allow: HTMLButtonElement = button(t("consentCarriedAllow"), () =>
+          void whileBusy(allow, () =>
+            guard(async () => {
+              await requestMailConsent();
+              await shell.refresh();
+            }),
+          ),
+        );
+        allow.dataset.focus = "consent";
+        bars.push({ key: "consent-carried", signature: "", build: () => bar("warning", [t("warnConsentCarried")], [allow]) });
       } else if (problem.kind === "forward-unresolved") {
         // The fix is under Advanced: the label of the forwarding mailbox, or the choice never to send such mail.
         const names = problem.forwarders.join(", ");

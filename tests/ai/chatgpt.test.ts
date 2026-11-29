@@ -129,7 +129,9 @@ describe("ChatGPT plan adapter", () => {
       [403, { error: { code: "subscription_sharing_user_not_eligible", message: "not eligible" } }, "auth"],
       [401, { error: { code: "subscription_sharing_invalid_user", message: "invalid" } }, "auth"],
       [403, { error: { code: "chatpass_v2_scope_not_authorized", message: "no" } }, "auth"],
-      [400, { error: { code: "subscription_sharing_unsupported_capability", message: "bad", param: "model" } }, "transient"],
+      // A model the plan does not offer fails every message: probed with the sample like a refused sign-in.
+      [400, { error: { code: "subscription_sharing_unsupported_capability", message: "bad", param: "model" } }, "setup"],
+      [404, { error: { code: "model_not_found", message: "no such model" } }, "setup"],
       [401, { detail: "identity not accepted" }, "auth"],
       [403, { detail: "region not permitted" }, "auth"],
       [503, { detail: "direct routing unavailable" }, "transient"],
@@ -182,7 +184,7 @@ describe("ChatGPT plan adapter", () => {
 
   it("keeps only an exact code it knows: another code becomes the status alone, and its family still decides the kind", async () => {
     for (const [code, kind, message] of [
-      ["subscription_sharing_user_not_eligible_for_jane_doe", "transient", "HTTP 400"],
+      ["subscription_sharing_user_not_eligible_for_jane_doe", "setup", "HTTP 400"],
       ["chatpass_v2_scope_not_authorized_merger_memo", "auth", "HTTP 403"],
       ["chatpass_v2_scope_not_authorized", "auth", "the service answered: chatpass_v2_scope_not_authorized"],
     ] as const) {
@@ -216,12 +218,13 @@ describe("ChatGPT plan adapter", () => {
     const incomplete = setup({ [CHATGPT_RESPONSES_URL]: () => sseResponse([{ type: "response.incomplete", response: {} }]) });
     expect((await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, incomplete.deps))).message).toBe("the answer is incomplete");
     const chatty = setup({ [CHATGPT_RESPONSES_URL]: completed("I think 0.9") });
-    expect((await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, chatty.deps))).kind).toBe("transient");
+    expect(await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, chatty.deps))).toMatchObject({ kind: "setup", message: "the answer is not a number from 0.00 to 1.00" });
     const refusal = setup({
       [CHATGPT_RESPONSES_URL]: () =>
         sseResponse([{ type: "response.refusal.delta", delta: "No." }, { type: "response.completed", response: {} }]),
     });
-    expect((await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, refusal.deps))).kind).toBe("transient");
+    // A refusal is about the one message.
+    expect(await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, refusal.deps))).toMatchObject({ kind: "transient", message: "the model refused to answer" });
   });
 
   it("never counts an answer that calls a function, a hosted tool or an MCP server", async () => {
@@ -241,7 +244,8 @@ describe("ChatGPT plan adapter", () => {
       [{ type: "response.custom_tool_call_input.delta", delta: "x" }],
     ]) {
       const { deps } = setup({ [CHATGPT_RESPONSES_URL]: events(extra) });
-      expect(await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, deps))).toMatchObject({ kind: "transient", message: "the answer asked to use a tool" });
+      // A failure of its own kind: the service needs attention at once.
+      expect(await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, deps))).toMatchObject({ kind: "tool", message: "the answer asked to use a tool" });
     }
     // Also when only the completed response lists the call.
     const listed = () =>
@@ -250,7 +254,7 @@ describe("ChatGPT plan adapter", () => {
         { type: "response.completed", response: { id: "resp_1", status: "completed", output: [{ type: "function_call", name: "send_mail" }] } },
       ]);
     const { deps } = setup({ [CHATGPT_RESPONSES_URL]: listed });
-    expect(await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, deps))).toMatchObject({ message: "the answer asked to use a tool" });
+    expect(await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, deps))).toMatchObject({ kind: "tool", message: "the answer asked to use a tool" });
     // Reasoning and the message itself are no tools.
     const plain = setup({
       [CHATGPT_RESPONSES_URL]: () =>
@@ -275,7 +279,7 @@ describe("ChatGPT plan adapter", () => {
           { type: "response.completed", response: {} },
         ]),
     });
-    expect(await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, deps))).toMatchObject({ kind: "transient", message: "the answer is too long" });
+    expect(await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, deps))).toMatchObject({ kind: "setup", message: "the answer is too long" });
   });
 
   it("needs a sign-in and a model", async () => {

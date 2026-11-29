@@ -97,12 +97,46 @@ describe("what to do about a service that needs attention", () => {
     expect(remedyFor(accessPoint({ type: "chatgpt", auth }), true)).toBe("plan-refused");
     expect(remedyFor(accessPoint({ type: "chatgpt", auth }), false)).toBe("permission");
   });
+
+  it("asks for a plain model after an answer that asked to use a tool, of every LLM type", () => {
+    const auth = { clientId: "c", subject: "s", email: "", idToken: "", accessToken: "a", refreshToken: "r", expiresAt: 0, earliestRefreshAt: 0, scopes: [] };
+    const tool = "the answer asked to use a tool";
+    expect(remedyFor(accessPoint({ type: "openai-chat", apiKey: "sk-1", lastError: tool }), true)).toBe("tool-call");
+    expect(remedyFor(accessPoint({ type: "anthropic", apiKey: "sk-1", lastError: tool }), true)).toBe("tool-call");
+    expect(remedyFor(accessPoint({ type: "chatgpt", auth, lastError: tool }), true)).toBe("tool-call");
+    // A host that is not allowed, or a missing sign-in, comes first: nothing is sent before it is put right.
+    expect(remedyFor(accessPoint({ type: "openai-chat", lastError: tool }), false)).toBe("permission");
+    expect(remedyFor(accessPoint({ type: "chatgpt", auth: null, lastError: tool }), true)).toBe("sign-in");
+  });
+
+  it("asks to check the settings after a failure that does not depend on the message", () => {
+    const auth = { clientId: "c", subject: "s", email: "", idToken: "", accessToken: "a", refreshToken: "r", expiresAt: 0, earliestRefreshAt: 0, scopes: [] };
+    for (const lastError of ["HTTP 400", "HTTP 404: model_not_found", "HTTP 422", "the answer is not a number from 0.00 to 1.00", "the answer is not a probability", "the answer is missing", "the answer is empty", "the answer is too long"]) {
+      expect(remedyFor(accessPoint({ apiKey: "sk-1", lastError }), true), lastError).toBe("edit");
+    }
+    for (const lastError of ["HTTP 401", "HTTP 403", "HTTP 500", "the model refused to answer"]) {
+      expect(remedyFor(accessPoint({ apiKey: "sk-1", lastError }), true), lastError).toBe("key-rejected");
+    }
+    // The plan: an answer without a score or a known code such as a model it does not offer; a code Block Spam does not
+    // know is kept as the status alone and stays a refusal of the plan.
+    expect(remedyFor(accessPoint({ type: "chatgpt", auth, lastError: "the answer is not a number from 0.00 to 1.00" }), true)).toBe("edit");
+    expect(remedyFor(accessPoint({ type: "chatgpt", auth, lastError: "HTTP 400: subscription_sharing_unsupported_capability" }), true)).toBe("edit");
+    expect(remedyFor(accessPoint({ type: "chatgpt", auth, lastError: "HTTP 400" }), true)).toBe("plan-refused");
+  });
 });
 
 describe("problems that keep protection from working as set up", () => {
   it("finds none in a healthy setup", () => {
     expect(findProblems(input({ accessPoints: [accessPoint()] }))).toEqual([]);
     expect(findProblems(input())).toEqual([]);
+  });
+
+  it("warns once about consent given before Thunderbird asked, while a service is switched on", () => {
+    expect(findProblems(input({ accessPoints: [accessPoint()], consentCarried: true }))).toEqual([{ kind: "consent-carried" }]);
+    expect(findProblems(input({ accessPoints: [accessPoint(), accessPoint({ id: "b" })], consentCarried: true }))).toEqual([{ kind: "consent-carried" }]);
+    // Nothing is sent on it without a service that is switched on.
+    expect(findProblems(input({ accessPoints: [accessPoint({ enabled: false })], consentCarried: true }))).toEqual([]);
+    expect(findProblems(input({ accessPoints: [accessPoint()], consentCarried: false }))).toEqual([]);
   });
 
   it("warns when an AI service is on before anyone but the user is on the white list", () => {

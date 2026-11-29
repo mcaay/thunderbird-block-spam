@@ -2,7 +2,8 @@
 // that follows from it. The settings page shows one warning with a fix per problem, and
 // the popup and the toolbar button count and name them.
 
-import { DIAGNOSTICS } from "./diagnostics";
+import { SETUP_DIAGNOSTICS, SETUP_STATUSES } from "./chain";
+import { DIAGNOSTICS, parseDiagnostic } from "./diagnostics";
 import { accountWaitsForScan, resolveProtectedFolders } from "./folders";
 import { aiHealth } from "./stats";
 import type { AccessPoint, FolderRef, LogEntry, Settings } from "./types";
@@ -36,7 +37,13 @@ export type Problem =
    * Forwarded mail whose original sender was not found went to AI services in the last days: `count` messages
    * forwarded by these mailboxes, which may write a label that is not in the table.
    */
-  | { kind: "forward-unresolved"; count: number; forwarders: string[] };
+  | { kind: "forward-unresolved"; count: number; forwarders: string[] }
+  /**
+   * Mail goes to AI services on consent given in the add-on before Thunderbird asked for the permissions to send it,
+   * and this Thunderbird has those permissions now: they are to be granted there, so that it shows them and they can
+   * be withdrawn there. Sending goes on meanwhile.
+   */
+  | { kind: "consent-carried" };
 
 /**
  * What acts on mail from unknown senders, the senders on neither list.
@@ -58,7 +65,7 @@ export function actsOnUnknownSenders(effects: UnknownSenderEffects): boolean {
 }
 
 /** The kinds of problems, as the codes of their short names. */
-export const PROBLEM_KINDS = ["before-scan", "no-junk", "attention", "ai-down", "ai-limit", "no-screening", "forward-unresolved"] as const;
+export const PROBLEM_KINDS = ["before-scan", "no-junk", "attention", "ai-down", "ai-limit", "no-screening", "forward-unresolved", "consent-carried"] as const;
 
 /** How far back the Log is read for forwarded mail whose original sender was not found. */
 export const UNRESOLVED_FORWARD_DAYS = 7;
@@ -115,6 +122,11 @@ export interface ProblemInput {
   unresolvedForwards?: readonly UnresolvedForwards[];
   /** False only for a service whose host this computer is known not to allow. Without it every host counts as allowed. */
   hostGranted?: (point: AccessPoint) => boolean;
+  /**
+   * True while mail goes to AI services on consent given before Thunderbird asked for the permissions to send it, and
+   * Thunderbird has those permissions now without both granted (see the problem `consent-carried`).
+   */
+  consentCarried?: boolean;
   now: number;
 }
 
@@ -160,12 +172,34 @@ export function scanStep(
   return scan.scanned === 0 && !learned ? "empty" : "done";
 }
 
-/** Why a service needs attention, as the code of the sentence that says what to do about it. */
-export type Remedy = "sign-in" | "permission" | "consent" | "key-missing" | "key-rejected" | "plan-refused";
+/**
+ * Why a service needs attention, as the code of the sentence that says what to do about it. `tool-call`: its model
+ * asked to use a tool, so a plain model is to be connected; `edit`: it failed in a way that does not depend on the
+ * message, also with the built-in sample, so its settings are to be checked.
+ */
+export type Remedy = "sign-in" | "permission" | "consent" | "key-missing" | "key-rejected" | "plan-refused" | "tool-call" | "edit";
 
 /** Whether a ChatGPT plan service holds a sign-in. */
 export function signedIn(point: Pick<AccessPoint, "type" | "auth">): boolean {
   return point.type === "chatgpt" && point.auth !== null && point.auth.refreshToken !== "";
+}
+
+/**
+ * True for a last error that does not depend on the message: the failures of the kind `setup` in core/chain.ts. For
+ * the ChatGPT plan an HTTP error counts only with a code the add-on knows (a model the plan does not offer, for
+ * example): a code it does not know is kept as the status alone and is taken as a refusal of the plan, whose remedy is
+ * the plan's own.
+ */
+function failsWhateverTheMessage(point: Pick<AccessPoint, "type" | "lastError">): boolean {
+  if (SETUP_DIAGNOSTICS.includes(point.lastError)) {
+    return true;
+  }
+  const diagnostic = parseDiagnostic(point.lastError);
+  return (
+    diagnostic?.code === "http" &&
+    SETUP_STATUSES.includes(Number(diagnostic.args[0])) &&
+    (point.type !== "chatgpt" || diagnostic.detail !== "")
+  );
 }
 
 /**
@@ -177,11 +211,20 @@ export function remedyFor(point: Pick<AccessPoint, "type" | "auth" | "apiKey" | 
     // The user withdrew the permission to send mail in Thunderbird: saving the service asks for it again.
     return "consent";
   }
-  if (point.type === "chatgpt") {
-    return signedIn(point) ? (hostGranted ? "plan-refused" : "permission") : "sign-in";
+  if (point.type === "chatgpt" && !signedIn(point)) {
+    return "sign-in";
   }
   if (!hostGranted) {
     return "permission";
+  }
+  if (point.lastError === DIAGNOSTICS.toolCall) {
+    return "tool-call";
+  }
+  if (failsWhateverTheMessage(point)) {
+    return "edit";
+  }
+  if (point.type === "chatgpt") {
+    return "plan-refused";
   }
   // An imported service arrives without its key and is marked until the key is entered.
   return point.apiKey === "" && point.lastError === "" ? "key-missing" : "key-rejected";
@@ -216,6 +259,10 @@ export function findProblems(input: ProblemInput): Problem[] {
   }
   for (const [remedy, accessPointIds] of byRemedy) {
     problems.push({ kind: "attention", remedy, accessPointIds });
+  }
+  // Only while a service is switched on: without one, nothing is sent on that consent.
+  if (input.consentCarried === true && accessPoints.some((point) => point.enabled)) {
+    problems.push({ kind: "consent-carried" });
   }
   // A paused service comes back by itself. It is a problem only when no service is left.
   const health = aiHealth(accessPoints, now);

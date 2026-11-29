@@ -63,11 +63,11 @@ export async function scoreSystemOne(
   }
   // An envelope that says the call did not succeed (Cloudflare's "success") holds no answer that counts.
   if (asRecord(response.body)?.success === false) {
-    throw new AccessPointError("transient", DIAGNOSTICS.answerMissing);
+    throw new AccessPointError("setup", DIAGNOSTICS.answerMissing);
   }
   const answer = readSystemOneAnswer(response.body);
   if (answer === null) {
-    throw new AccessPointError("transient", DIAGNOSTICS.answerMissing);
+    throw new AccessPointError("setup", DIAGNOSTICS.answerMissing);
   }
   if (answer.type === "refusal") {
     throw new AccessPointError("transient", DIAGNOSTICS.refused);
@@ -75,7 +75,7 @@ export async function scoreSystemOne(
   // The number counts only as the answer to the noul question that was asked.
   const score = answer.type === "noul" ? parseProbability(answer.noul) : null;
   if (score === null) {
-    throw new AccessPointError("transient", DIAGNOSTICS.notProbability);
+    throw new AccessPointError("setup", DIAGNOSTICS.notProbability);
   }
   return score;
 }

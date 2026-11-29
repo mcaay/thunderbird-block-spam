@@ -88,10 +88,6 @@ function isLocal(endpoint: string): boolean {
   return checked.ok && isLoopbackHost(checked.url.hostname);
 }
 
-function definitionOf(point: AccessPoint, changes: Partial<AccessPointDefinition> = {}): AccessPointDefinition {
-  return { type: point.type, name: point.name, enabled: point.enabled, endpoint: point.endpoint, model: point.model, ...changes };
-}
-
 /** The item of the model menu that leads back to the text field. No model has this name. */
 const OTHER_MODEL = "\u0000other";
 /** The menu of loaded models shows at most this many at a time; a longer list gets a search under the menu. */
@@ -539,7 +535,8 @@ export function aiSection(shell: Shell): Section {
   function startChatGpt(accessPointId: string | null, afterScan: boolean | null = null): void {
     void dialog({
       title: t("chatgptConsentTitle"),
-      body: [t("chatgptConsentText"), t("consentWhat"), t("consentNever"), t("plainModelHint"), t("chatgptConsentManage")],
+      // Removing the add-on alone leaves the session at OpenAI open: said where the sign-in is agreed to, and in the editor.
+      body: [t("chatgptConsentText"), t("consentWhat"), t("consentNever"), t("plainModelHint"), `${t("chatgptConsentManage")} ${t("chatgptRemoveFirst")}`],
       confirmLabel: t("chatgptContinue"),
       onConfirm: async () => {
         // webRequest on the loopback address lets the add-on read the sign-in redirect.
@@ -974,16 +971,18 @@ export function aiSection(shell: Shell): Section {
     function withConsent(
       definition: AccessPointDefinition,
       confirmLabel: string,
-      run: () => Promise<void>,
+      run: (agreed: string | null) => Promise<void>,
       onError: (message: string) => void,
       onClosed: (result: DialogResult) => void = () => undefined,
     ): void {
       const pattern = patternOf(definition.endpoint);
+      // What the dialog names, or what was agreed to before: the destination of this very definition, which `run` sends.
+      const shown = destinationOf(definition);
       // A service that stopped because the user withdrew the permission to send mail in Thunderbird asks for it again
       // with the host. Others are not asked: where Thunderbird never asked for it, nothing changes.
       const consentLost = mailConsentMissing() && existing?.lastError === DIAGNOSTICS.consentWithdrawn;
       if (pattern === null || (alreadyAllowed(pattern, definition) && !consentLost)) {
-        void guard(run, onError);
+        void guard(() => run(shown), onError);
         return;
       }
       void dialog({
@@ -1006,8 +1005,8 @@ export function aiSection(shell: Shell): Section {
           void send("holdHosts", { editor: editorId, origins: [...agreedHosts] }).catch(() => undefined);
           granted.set(pattern, true);
           consented = pattern;
-          consentedTo = destinationOf(definition);
-          await run();
+          consentedTo = shown;
+          await run(shown);
           return true;
         },
       }).then(onClosed);
@@ -1039,9 +1038,18 @@ export function aiSection(shell: Shell): Section {
             saved,
             t("consentAgree"),
             // Unavailable while the request runs: a second click cannot save the service twice.
-            () =>
+            (agreed) =>
               whileBusy(saveButton, async () => {
-                const { id: savedId } = await send("saveAccessPoint", { id: existing?.id ?? null, definition: saved, apiKey: newKey, approved: true, editor: editorId });
+                // The agreement is the destination the dialog named, and the edit is of the service as the editor opened
+                // it: a service changed since, in another window or by an import, is not overwritten.
+                const { id: savedId } = await send("saveAccessPoint", {
+                  id: existing?.id ?? null,
+                  definition: saved,
+                  apiKey: newKey,
+                  approved: agreed,
+                  base: existing === null ? null : { type: existing.type, name: existing.name, endpoint: existing.endpoint, model: existing.model },
+                  editor: editorId,
+                });
                 // The saved service needs its host; the others this editor agreed to went back with the save.
                 agreedHosts.clear();
                 if (waits) {
@@ -1416,7 +1424,8 @@ export function aiSection(shell: Shell): Section {
             }
             enabled.checked = true;
           }
-          await send("saveAccessPoint", { id: point.id, definition: definitionOf(point, { enabled: enabled.checked }), apiKey: null, keep: editor?.held() ?? [] });
+          // Only the switch: what the service is and where it sends stay as stored, whatever this page last read.
+          await send("setAccessPointEnabled", { id: point.id, enabled: enabled.checked, keep: editor?.held() ?? [] });
         }),
     });
     const withFocus = <T extends HTMLElement>(element: T, focus: string): T => {
@@ -1540,7 +1549,8 @@ export function aiSection(shell: Shell): Section {
       ),
       point.name,
     );
-    replace(group, email === "" ? null : h("div", { class: "description" }, ...addressed(t("chatgptSignedInAs", email))), h("div", { class: "row" }, again, out));
+    const signedInAs = email === "" ? [] : [...addressed(t("chatgptSignedInAs", email)), " "];
+    replace(group, h("div", { class: "description" }, ...signedInAs, t("chatgptRemoveFirst")), h("div", { class: "row" }, again, out));
     return group;
   }
 

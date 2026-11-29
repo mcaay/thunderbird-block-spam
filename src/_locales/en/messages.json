@@ -2228,6 +2228,42 @@
   "plainModelHint": {
     "message": "Use a plain model, without tools or connectors to mail, files or the web, because the text of mail from unknown senders goes to it."
   },
+  "chatgptRemoveFirst": {
+    "message": "Before you remove Block Spam, remove this service or use Reset: that ends the sign\u2011in at OpenAI, removing the add\u2011on alone does not."
+  },
+  "remedy_tool_call": {
+    "message": "Its model asked to use a tool instead of answering. Use a plain model, without tools or connectors to mail, files or the web, because the text of mail from unknown senders goes to it. Then edit this service and press “Save”."
+  },
+  "remedyMany_tool_call": {
+    "message": "Their models asked to use a tool instead of answering. Use plain models, without tools or connectors to mail, files or the web, because the text of mail from unknown senders goes to them. Then edit each of them and press “Save”."
+  },
+  "remedy_edit": {
+    "message": "Its requests fail whatever they carry, also with the built\u2011in sample email. Edit this service, check its settings and press “Save”."
+  },
+  "remedyMany_edit": {
+    "message": "Their requests fail whatever they carry, also with the built\u2011in sample email. Edit each of them, check its settings and press “Save”."
+  },
+  "errorServiceChanged": {
+    "message": "This service was changed meanwhile, in another window or by an import, so nothing was saved. Close the editor and open it again."
+  },
+  "resetGrantsTitle": {
+    "message": "Some permissions may remain"
+  },
+  "resetGrantsKept": {
+    "message": "Everything else was reset, but Thunderbird still grants Block Spam: $1. You can remove this under Add\u2011ons and Themes, in the permissions of Block Spam."
+  },
+  "resetGrantsUnread": {
+    "message": "Everything else was reset, but Thunderbird could not say which permissions Block Spam still has. Check them under Add\u2011ons and Themes, in the permissions of Block Spam."
+  },
+  "warnConsentCarried": {
+    "message": "Sending mail to AI services was allowed in Block Spam before Thunderbird asked about it. Thunderbird now keeps this permission itself: allow it so that it shows there and can be withdrawn there."
+  },
+  "consentCarriedAllow": {
+    "message": "Allow in Thunderbird"
+  },
+  "cause_consent_carried": {
+    "message": "the permission to send mail is not recorded in Thunderbird"
+  },
   "signInSessionOpen": {
     "message": "OpenAI did not confirm that the session of this sign\u2011in ended. You can disconnect the app in ChatGPT settings."
   },

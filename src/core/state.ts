@@ -538,8 +538,9 @@ export class AppState {
     return this.entriesSave;
   }
 
-  async saveAccessPoints(): Promise<void> {
-    await this.put({ [KEY_ACCESS_POINTS]: this.accessPoints });
+  /** Stores the services; `extra` joins the same write (the destinations a Save agreed to). */
+  async saveAccessPoints(extra: Record<string, unknown> = {}): Promise<void> {
+    await this.put({ ...extra, [KEY_ACCESS_POINTS]: this.accessPoints });
   }
 
   async setLastTick(time: number): Promise<void> {

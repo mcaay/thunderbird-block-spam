@@ -2,7 +2,7 @@
 // and diagnostics that never hold the words of a provider.
 
 import { DIAGNOSTICS, httpDiagnostic, networkDiagnostic, timeoutDiagnostic } from "../core/diagnostics";
-import { AccessPointError, MAX_COOLDOWN_MS, REQUEST_TIMEOUT_MS } from "../core/chain";
+import { AccessPointError, MAX_COOLDOWN_MS, REQUEST_TIMEOUT_MS, SETUP_STATUSES } from "../core/chain";
 import { SendCancelled } from "../core/ports";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
@@ -111,7 +111,8 @@ export function knownErrorCode(code: string): string {
 
 /**
  * Maps an HTTP error status to a chain failure (design section 8.2):
- * 401 and 403 need attention, 429 and 402 are quota errors, everything else moves on.
+ * 401 and 403 need attention, 429 and 402 are quota errors, 400, 404 and 422 say that the request is wrong whatever it
+ * carries (both kinds need attention when the built-in sample fails too), everything else moves on.
  * The diagnostic holds the status and a known error code of the provider, never its message.
  */
 export function statusError(status: number, body: unknown, retryAfter: string | null, now: number): AccessPointError {
@@ -121,6 +122,9 @@ export function statusError(status: number, body: unknown, retryAfter: string | 
   }
   if (status === 429 || status === 402) {
     return new AccessPointError("quota", message, parseRetryAfter(retryAfter, now));
+  }
+  if (SETUP_STATUSES.includes(status)) {
+    return new AccessPointError("setup", message);
   }
   return new AccessPointError("transient", message);
 }

@@ -139,6 +139,55 @@ describe("chain", () => {
     expect(list[2]).toMatchObject({ needsAttention: true, lastError: "HTTP 401" });
   });
 
+  it("needs attention at once after an answer that asked to use a tool, without sending the sample", async () => {
+    const list = points();
+    const probed: string[] = [];
+    const probe = async (point: AccessPoint): Promise<number> => {
+      probed.push(point.id);
+      return 0.9;
+    };
+    const tool = new AccessPointError("tool", "the answer asked to use a tool");
+    const result = await runChain(list, scorer({ a: tool, b: 0.6 }).score, () => NOW, { probe });
+    expect(result.verdict?.accessPoint).toBe("B");
+    expect(probed).toEqual([]);
+    expect(list[0]).toMatchObject({ needsAttention: true, lastError: "the answer asked to use a tool" });
+    // Skipped until it is saved again.
+    const later = scorer({ a: 0.9, b: 0.6 });
+    await runChain(list, later.score, () => NOW + HOUR, { probe });
+    expect(later.calls).toEqual(["b"]);
+  });
+
+  it("probes after a failure that does not depend on the message, and needs attention when the sample fails the same way", async () => {
+    const list = points();
+    const probed: string[] = [];
+    // A answers no number for this message only, B has a model that does not exist, C answers no number at all.
+    const probe = async (point: AccessPoint): Promise<number> => {
+      probed.push(point.id);
+      if (point.id === "b") {
+        throw new AccessPointError("setup", "HTTP 404: model_not_found");
+      }
+      if (point.id === "c") {
+        throw new AccessPointError("setup", "the answer is not a number from 0.00 to 1.00");
+      }
+      return 0.9;
+    };
+    const noNumber = (): AccessPointError => new AccessPointError("setup", "the answer is not a number from 0.00 to 1.00");
+    const result = await runChain(list, scorer({ a: noNumber(), b: new AccessPointError("setup", "HTTP 404: model_not_found"), c: noNumber() }).score, () => NOW, { probe });
+    expect(result.verdict).toBeNull();
+    expect(probed).toEqual(["a", "b", "c"]);
+    expect(list[0]).toMatchObject({ needsAttention: false, cooldownUntil: 0, lastError: "the answer is not a number from 0.00 to 1.00" });
+    expect(list[1]).toMatchObject({ needsAttention: true, lastError: "HTTP 404: model_not_found" });
+    expect(list[2]).toMatchObject({ needsAttention: true, lastError: "the answer is not a number from 0.00 to 1.00" });
+    // A sample that fails for a reason that passes (an overloaded server) leaves the service in use.
+    const again = points();
+    await runChain(again, scorer({ a: noNumber(), b: 0.6 }).score, () => NOW, { probe: async () => Promise.reject(transient()) });
+    expect(again[0]).toMatchObject({ needsAttention: false, cooldownUntil: 0 });
+    // A sample that fails in another way that needs the user: that is the last error, which the remedy is read from.
+    const other = points();
+    await runChain(other, scorer({ a: unauthorized(), b: 0.6 }).score, () => NOW, { probe: async () => Promise.reject(new AccessPointError("setup", "HTTP 404")) });
+    expect(other[0]).toMatchObject({ needsAttention: true, lastError: "HTTP 404" });
+  });
+
   it("applies the quota of a refused sample instead of needing attention", async () => {
     const list = points();
     await runChain(list, scorer({ a: unauthorized(), b: 0.6 }).score, () => NOW, { probe: async () => Promise.reject(quota(60_000)) });
@@ -183,6 +232,33 @@ describe("chain in the pipeline", () => {
     const stored = h.store.data.accessPoints as AccessPoint[];
     expect(stored[0]?.cooldownUntil).toBe(h.clock.now + DEFAULT_COOLDOWN_MS);
     expect(stored[0]?.lastError).toBe("HTTP 429");
+  });
+
+  it("sends no more mail to a service whose answer asked to use a tool, and no sample either", async () => {
+    const h = await harness();
+    h.protect();
+    h.state.accessPoints = [accessPoint({ id: "agent", name: "Agent" }), accessPoint({ id: "plain", name: "Plain" })];
+    h.ai.replies = { agent: new AccessPointError("tool", "the answer asked to use a tool"), plain: 0.95 };
+    h.clock.now += HOUR;
+    h.mail.put(INBOX1, { author: "a@outreach.example", date: h.clock.now - 60_000 });
+    h.mail.put(INBOX1, { author: "b@other.example", date: h.clock.now - 60_000 });
+    await h.engine.tick();
+    expect(h.ai.calls.map((call) => call.point)).toEqual(["agent", "plain", "plain"]);
+    expect((h.store.data.accessPoints as AccessPoint[])[0]).toMatchObject({ needsAttention: true, lastError: "the answer asked to use a tool" });
+  });
+
+  it("sends no more mail to a service that fails every request the same way, once the sample failed too", async () => {
+    const h = await harness();
+    h.protect();
+    h.state.accessPoints = [accessPoint({ id: "gone", name: "Gone" }), accessPoint({ id: "plain", name: "Plain" })];
+    h.ai.replies = { gone: new AccessPointError("setup", "HTTP 404: model_not_found"), plain: 0.95 };
+    h.clock.now += HOUR;
+    h.mail.put(INBOX1, { author: "a@outreach.example", date: h.clock.now - 60_000 });
+    h.mail.put(INBOX1, { author: "b@other.example", date: h.clock.now - 60_000 });
+    await h.engine.tick();
+    // The message, then the sample, then the next service; the second message goes to the next service alone.
+    expect(h.ai.calls.map((call) => call.point)).toEqual(["gone", "gone", "plain", "plain"]);
+    expect((h.store.data.accessPoints as AccessPoint[])[0]).toMatchObject({ needsAttention: true, lastError: "HTTP 404: model_not_found" });
   });
 
   it("keeps an access point that refuses the content of one message and scores the next one with it", async () => {

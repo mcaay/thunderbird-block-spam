@@ -44,6 +44,40 @@ export function lacksPlanScope(auth: ChatGptAuth): boolean {
 /** One refresh at a time per access point, so a rotating refresh token is never used twice. */
 const refreshes = new Map<string, Promise<void>>();
 
+/**
+ * A refresh renewed a sign-in that had ended while it ran (signed out, removed, reset): the session it got was ended
+ * at once, and `sessionOpen` is true when OpenAI did not confirm that.
+ */
+class RenewedAfterEnd extends AccessPointError {
+  readonly sessionOpen: boolean;
+
+  constructor(sessionOpen: boolean) {
+    super("auth", DIAGNOSTICS.notSignedIn);
+    this.sessionOpen = sessionOpen;
+  }
+}
+
+/**
+ * Waits until no refresh runs any more, and names the access points (by id) of those that renewed a sign-in which had
+ * ended meanwhile and whose new session OpenAI did not confirm as ended. Reset ends the sign-ins first, so that every
+ * refresh still running ends the session it gets.
+ */
+export async function settleRefreshes(): Promise<string[]> {
+  const open = new Set<string>();
+  while (refreshes.size > 0) {
+    await Promise.all(
+      [...refreshes].map(([id, running]) =>
+        running.catch((error: unknown) => {
+          if (error instanceof RenewedAfterEnd && error.sessionOpen) {
+            open.add(id);
+          }
+        }),
+      ),
+    );
+  }
+  return [...open];
+}
+
 /** The access token to use, renewed first when it is due, or always with renew. */
 async function freshAccessToken(point: AccessPoint, deps: ChatGptDeps, renew = false): Promise<string> {
   if (point.auth === null || point.auth.refreshToken === "") {
@@ -69,10 +103,9 @@ async function freshAccessToken(point: AccessPoint, deps: ChatGptDeps, renew = f
           throw error;
         }
         if (point.auth !== current) {
-          // Signed out, signed in again or removed while the refresh ran: the session it
+          // Signed out, signed in again, removed or reset while the refresh ran: the session it
           // renewed is over, so the new tokens are never used and their session is ended.
-          await revokeSession(deps.fetch, refreshed);
-          throw new AccessPointError("auth", DIAGNOSTICS.notSignedIn);
+          throw new RenewedAfterEnd(!(await revokeSession(deps.fetch, refreshed)));
         }
         point.auth = refreshed;
         // Refresh tokens rotate: the replacement is stored before it is used.
@@ -229,7 +262,7 @@ export async function scoreChatGpt(point: AccessPoint, prompt: string, payload: 
   }
   const score = text === null ? null : parseLlmScore(text);
   if (score === null) {
-    throw new AccessPointError("transient", DIAGNOSTICS.notNumber);
+    throw new AccessPointError("setup", DIAGNOSTICS.notNumber);
   }
   return score;
 }
@@ -277,21 +310,27 @@ async function requestAnswer(
       throw planError(errorCodeFromBody(body), response.status, response.headers.get("retry-after"), deps.now());
     }
     if (response.body === null) {
-      throw new AccessPointError("transient", DIAGNOSTICS.answerEmpty);
+      throw new AccessPointError("setup", DIAGNOSTICS.answerEmpty);
     }
     let output = "";
     let completed = false;
     let failure: AccessPointError | null = null;
     await readEventStream(response.body, (event) => {
       if (usesTool(event)) {
-        // No request offers tools. An answer that uses one never counts, whatever else it says.
-        failure = new AccessPointError("transient", DIAGNOSTICS.toolCall);
+        // No request offers tools. An answer that uses one never counts, whatever else it says, and the service needs
+        // attention: its model is steered by the mail or runs with tools of its own.
+        failure = new AccessPointError("tool", DIAGNOSTICS.toolCall);
+        return true;
+      }
+      if (typeof event.type === "string" && event.type.startsWith("response.refusal.")) {
+        // A refusal is about this one message: the next service is tried, and this one stays in use.
+        failure = new AccessPointError("transient", DIAGNOSTICS.refused);
         return true;
       }
       if (event.type === "response.output_text.delta" && typeof event.delta === "string") {
         output += event.delta;
         if (output.length > ANSWER_LIMIT) {
-          failure = new AccessPointError("transient", DIAGNOSTICS.tooLong);
+          failure = new AccessPointError("setup", DIAGNOSTICS.tooLong);
           return true;
         }
         return false;

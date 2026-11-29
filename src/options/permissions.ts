@@ -140,6 +140,26 @@ export function requestAccess(origins: readonly string[], permissions: readonly 
   );
 }
 
+/**
+ * Asks Thunderbird for both permissions to send mail, for consent given in the add-on before Thunderbird asked for
+ * them: Thunderbird then records it, shows it and lets it be withdrawn. Must be called synchronously from a click
+ * handler. Resolves to false when the user declines.
+ */
+export function requestMailConsent(): Promise<boolean> {
+  let pending: Promise<boolean>;
+  try {
+    pending = browser.permissions.request({ data_collection: [...DATA_COLLECTION] });
+  } catch (error) {
+    return Promise.reject(error);
+  }
+  return pending.then((granted) => {
+    if (granted) {
+      support.mailConsent = true;
+    }
+    return granted;
+  });
+}
+
 /** For tests. */
 export function permissionSupport(): { dataCollection: boolean; webRequest: boolean } {
   return { dataCollection: support.dataCollection, webRequest: support.webRequest };
