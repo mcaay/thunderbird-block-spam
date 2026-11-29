@@ -123,6 +123,10 @@ export function createAi(deps: AiDeps): Ai {
         ...deps,
         beforeSend: async (): Promise<boolean> => {
           letGo = false;
+          if (changed()) {
+            // Edited while the request was prepared (a renewed sign-in, for example): nothing is reserved for it.
+            return false;
+          }
           let go = true;
           if (guard === undefined) {
             await checks();

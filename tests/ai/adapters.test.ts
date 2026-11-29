@@ -810,6 +810,35 @@ describe("adapter registry", () => {
     expect(order).toEqual([]);
   });
 
+  it("asks the caller nothing for a request whose service was edited while the request was prepared", async () => {
+    const point = accessPoint({
+      type: "chatgpt",
+      endpoint: CHATGPT_RESPONSES_URL,
+      model: "m",
+      auth: { clientId: "c", subject: "s", email: "e@example.com", idToken: "i", accessToken: "access-1", refreshToken: "refresh-1", expiresAt: NOW - 1, earliestRefreshAt: 0, scopes: [] },
+    });
+    const http = fakeFetch({
+      [TOKEN_URL]: () => {
+        // The model is saved while the sign-in is renewed.
+        point.model = "other";
+        return jsonResponse({ access_token: "access-2", refresh_token: "refresh-2", expires_in: 3600 });
+      },
+      [CHATGPT_RESPONSES_URL]: () => jsonResponse({}),
+    });
+    const ai = createAi({ fetch: http.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true });
+    let asked = 0;
+    const guard = {
+      beforeSend: async (checks: () => Promise<void>): Promise<boolean> => {
+        asked += 1;
+        await checks();
+        return true;
+      },
+    };
+    await expect(ai.score(point, PROMPT, PAYLOAD, guard)).rejects.toBeInstanceOf(SendCancelled);
+    expect(asked).toBe(0);
+    expect(http.requests.map((request) => request.url)).toEqual([TOKEN_URL]);
+  });
+
   it("tells the caller that the service got the mail only once it answered, also with an HTTP error", async () => {
     const told: string[] = [];
     const guard = {
