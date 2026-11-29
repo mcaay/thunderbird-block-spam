@@ -95,6 +95,19 @@ export function matchSender(map: EntryMap, sender: Sender, accountId: string): E
   return null;
 }
 
+/**
+ * Removes the entry that decides a sender in an account for as long as `lift` says so of it, and returns the removed
+ * entries in that order: an older entry that would still decide the sender after a newer decision.
+ */
+export function liftDeciding(map: EntryMap, sender: Sender, accountId: string, lift: (entry: Entry) => boolean): Entry[] {
+  const lifted: Entry[] = [];
+  for (let deciding = matchSender(map, sender, accountId); deciding !== null && lift(deciding); deciding = matchSender(map, sender, accountId)) {
+    lifted.push(deciding);
+    map.delete(keyOf(deciding));
+  }
+  return lifted;
+}
+
 /** The entries that can decide a sender in an account, as a map of their own: matchSender finds the same in it, without a copy of the lists. */
 export function senderEntries(map: EntryMap, sender: Sender, accountId: string): EntryMap {
   return new Map(senderKeys(sender, accountId).flatMap((key) => {

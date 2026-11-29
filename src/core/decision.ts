@@ -6,13 +6,13 @@ import { authSample, checkSender, explicitFailure } from "./authResults";
 import { isAvailable, runChain, verdictHolds } from "./chain";
 import type { ChainResult, Verdict } from "./chain";
 import { accountAsksAi, accountProtected, resolveProtectedFolders, resolveSentFolders } from "./folders";
-import { forwardKeptAway, resolveEffectiveSender } from "./forward";
+import { coAuthorsOf, forwardKeptAway, resolveEffectiveSender } from "./forward";
 import type { EffectiveSender } from "./forward";
 import { deliveredBy, learnRecipients, recipientsOf, sentByUser } from "./learning";
 import type { SentCopyContext } from "./learning";
 import { aiListedAnotherAddress, entryKey, keyOf, matchSender } from "./lists";
 import type { EntryMap, NewEntry } from "./lists";
-import { neverBlockedDomains } from "./logAction";
+import { neverBlockedDomains } from "./commands";
 import { logEntry } from "./log";
 import { processedId } from "./processed";
 import { MoveCancelled, moveMessages } from "./move";
@@ -1218,14 +1218,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     entry.unread = true;
   }
 
-  /**
-   * The other authors From names: every outer author but the sender, also of a wrapped forward, and every other
-   * mailbox of the source that names the original sender of a wrapped forward. Only this message's own forwarding
-   * mailbox is left out, never every configured one: one of them on a list makes whom the message is from unclear.
-   */
-  const coAuthors = [...(effective.authors ?? []), ...(effective.originalAuthors ?? [])].filter(
-    (author) => author.address !== effective.sender?.address && author.address !== effective.forwarder,
-  );
+  const coAuthors = coAuthorsOf(effective);
   const coAuthorListed = (): boolean => coAuthors.some((author) => matchSender(state.entries, author, message.accountId) !== null);
   /**
    * True when another author does not agree with the entry that decides the sender (`decided`, null for a sender on

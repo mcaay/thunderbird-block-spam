@@ -4,7 +4,7 @@ import { normalizeAddress, normalizeDomain } from "./address";
 import { HOLD_KINDS, OUTPUT_CAPS } from "./chain";
 import { DEFAULT_FORWARD_LABELS } from "./forward";
 import { DEFAULT_CUTOFF } from "./score";
-import type { AccessPoint, AccessPointType, AccountSwitch, ChatGptAuth, Entry, FolderRef, ForwardUnresolved, LanguageChoice, NewEntryScope, NoVerdictAction, Settings } from "./types";
+import type { AccessPoint, AccessPointType, AccountSwitch, ChatGptAuth, Entry, EntryKind, FolderRef, ForwardUnresolved, LanguageChoice, ListName, NewEntryScope, NoVerdictAction, Settings } from "./types";
 
 const SCHEMA_VERSION = 1;
 
@@ -36,6 +36,10 @@ export const FORWARD_UNRESOLVED: readonly ForwardUnresolved[] = ["score", "never
 
 /** The languages Block Spam can be shown in, and "auto" for Thunderbird's. */
 export const LANGUAGE_CHOICES: readonly LanguageChoice[] = ["auto", "en", "pl"];
+export const NEW_ENTRY_SCOPES: readonly NewEntryScope[] = ["shared", "account"];
+export const NO_VERDICT_ACTIONS: readonly NoVerdictAction[] = ["leave", "junk", "screening"];
+export const LIST_NAMES: readonly ListName[] = ["white", "black"];
+export const ENTRY_KINDS: readonly EntryKind[] = ["address", "domain"];
 
 export function defaultSettings(now: number): Settings {
   return {
@@ -194,8 +198,8 @@ const SETTINGS_FIELDS: { [Name in keyof Settings]: (value: unknown, path: string
   protection: asBoolean,
   protectionOnAt: (value, path) => (value === null ? null : asNumber(value, path)),
   observation: asBoolean,
-  newEntryScope: (value, path) => asOneOf<NewEntryScope>(value, ["shared", "account"], path),
-  noVerdictAction: (value, path) => asOneOf<NoVerdictAction>(value, ["leave", "junk", "screening"], path),
+  newEntryScope: (value, path) => asOneOf(value, NEW_ENTRY_SCOPES, path),
+  noVerdictAction: (value, path) => asOneOf(value, NO_VERDICT_ACTIONS, path),
   smart: asBoolean,
   // Settings stored before this option existed have no value for it: the check runs, as it always did.
   periodicCheck: (value, path) => (value === undefined ? true : asBoolean(value, path)),
@@ -292,7 +296,7 @@ export function withDefaults(value: unknown, names: readonly SettingName[], now:
 
 export function validateEntry(value: unknown, path: string): Entry {
   const record = asRecord(value, path);
-  const kind = asOneOf(record.kind, ["address", "domain"] as const, `${path}.kind`);
+  const kind = asOneOf(record.kind, ENTRY_KINDS, `${path}.kind`);
   const raw = asString(record.value, `${path}.value`);
   const normalized = kind === "address" ? normalizeAddress(raw) : normalizeDomain(raw);
   if (normalized === null || normalized !== raw) {
@@ -303,7 +307,7 @@ export function validateEntry(value: unknown, path: string): Entry {
     fail(`${path}.scope`, "a scope");
   }
   return {
-    list: asOneOf(record.list, ["white", "black"] as const, `${path}.list`),
+    list: asOneOf(record.list, LIST_NAMES, `${path}.list`),
     kind,
     value: raw,
     scope,

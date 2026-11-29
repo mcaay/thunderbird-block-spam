@@ -2,7 +2,7 @@
 
 import { isPublic, ownDomains, parseSender, smartTarget } from "./address";
 import { checkSender } from "./authResults";
-import { addEntry, entryKey, keyOf, matchSender } from "./lists";
+import { addEntry, entryKey, liftDeciding, senderEntries } from "./lists";
 import type { EntryMap } from "./lists";
 import { SCOPE_ALL } from "./types";
 import type { MessageInfo, Scope, Sender } from "./types";
@@ -41,16 +41,8 @@ export function learnRecipient(ctx: LearnContext, rawAddress: string): LearnStat
   if (ctx.ownAddresses.has(recipient.address)) {
     return "own";
   }
-  for (const scope of new Set([ctx.accountId, SCOPE_ALL])) {
-    for (const key of [
-      entryKey("address", recipient.address, scope),
-      entryKey("domain", recipient.domain, scope),
-    ]) {
-      const entry = ctx.entries.get(key);
-      if (entry !== undefined && entry.list === "black" && entry.source === "manual") {
-        return "manual-block";
-      }
-    }
+  if ([...senderEntries(ctx.entries, recipient, ctx.accountId).values()].some((entry) => entry.list === "black" && entry.source === "manual")) {
+    return "manual-block";
   }
   const target = smartTarget(recipient, ctx.publicDomains);
   const result = addEntry(
@@ -62,15 +54,7 @@ export function learnRecipient(ctx: LearnContext, rawAddress: string): LearnStat
   // that would still decide this recipient: an account-scoped entry while new entries
   // are shared, or an address entry from when the domain was public. Manual blocks
   // were excluded above and are never touched.
-  let removed = false;
-  for (;;) {
-    const deciding = matchSender(ctx.entries, recipient, ctx.accountId);
-    if (deciding === null || deciding.list === "white" || deciding.source !== "ai") {
-      break;
-    }
-    ctx.entries.delete(keyOf(deciding));
-    removed = true;
-  }
+  const removed = liftDeciding(ctx.entries, recipient, ctx.accountId, (entry) => entry.list !== "white" && entry.source === "ai").length > 0;
   if (result === "added") {
     return "added";
   }

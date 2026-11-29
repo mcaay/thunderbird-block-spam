@@ -11,8 +11,7 @@ import { decideMessage, errorText, isDeferred, listedByVerdict, MessageReader, R
 import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders } from "./folders";
-import { forwardKeptAway } from "./forward";
-import type { EffectiveSender } from "./forward";
+import { coAuthorsOf, forwardKeptAway } from "./forward";
 import { learnRecipients, recipientsOf, sentByUser, syncIdentities } from "./learning";
 import { entryKey, keyOf, matchSender, sameEntry, writtenAt } from "./lists";
 import { logEntry, REASON_SENT_UNREADABLE, REASON_UNDECIDED } from "./log";
@@ -293,16 +292,6 @@ function heldBefore(undo: { remove: readonly string[]; restore: readonly Entry[]
   return before;
 }
 
-/**
- * The other authors of a message, as decideMessage takes them: every author From names besides the sender, also the
- * outer authors of a wrapped forward, and every other mailbox of the source that names its original sender. Only this
- * message's own forwarding mailbox is left out.
- */
-function coAuthorsOf(effective: EffectiveSender): Sender[] {
-  return [...(effective.authors ?? []), ...(effective.originalAuthors ?? [])].filter(
-    (author) => author.address !== effective.sender?.address && author.address !== effective.forwarder,
-  );
-}
 
 /** True while the screening sweep may release mail: protection is on. */
 function sweepsNow(settings: Settings): boolean {

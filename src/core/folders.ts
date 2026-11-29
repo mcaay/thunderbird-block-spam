@@ -3,7 +3,8 @@
 import { folderKey } from "./ports";
 import type { AccountSwitch, FolderRef, Settings } from "./types";
 
-function unique(folders: readonly FolderRef[]): FolderRef[] {
+/** Each folder once, in order. */
+export function uniqueFolders(folders: readonly FolderRef[]): FolderRef[] {
   const seen = new Set<string>();
   const result: FolderRef[] = [];
   for (const folder of folders) {
@@ -19,7 +20,7 @@ function unique(folders: readonly FolderRef[]): FolderRef[] {
 /** Every folder with the sent special use, plus added folders, minus removed ones. */
 export function resolveSentFolders(defaults: readonly FolderRef[], settings: Pick<Settings, "sentFoldersAdded" | "sentFoldersRemoved">): FolderRef[] {
   const removed = new Set(settings.sentFoldersRemoved.map(folderKey));
-  return unique([...defaults, ...settings.sentFoldersAdded]).filter((folder) => !removed.has(folderKey(folder)));
+  return uniqueFolders([...defaults, ...settings.sentFoldersAdded]).filter((folder) => !removed.has(folderKey(folder)));
 }
 
 /** The settings that name folders. */
@@ -27,7 +28,7 @@ export type FolderSettings = Pick<Settings, "sentFoldersAdded" | "sentFoldersRem
 
 /** The Inbox of every account, plus folders the user added. */
 export function resolveMonitoredFolders(inboxes: readonly FolderRef[], settings: Pick<Settings, "monitoredFoldersAdded">): FolderRef[] {
-  return unique([...inboxes, ...settings.monitoredFoldersAdded]);
+  return uniqueFolders([...inboxes, ...settings.monitoredFoldersAdded]);
 }
 
 // ---------------------------------------------------------------------------

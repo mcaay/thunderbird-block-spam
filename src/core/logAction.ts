@@ -1,7 +1,7 @@
 // Undoing a logged decision where it is seen: trust or block the sender of one log entry.
 
-import { ownDomains, parseSender, smartTarget } from "./address";
-import { identityDomains } from "./commands";
+import { parseSender, smartTarget } from "./address";
+import { neverBlockedDomains } from "./commands";
 import { entryKey, keyOf, matchSender, senderEntries } from "./lists";
 import type { EntryMap } from "./lists";
 import { ValidationError } from "./settings";
@@ -122,11 +122,6 @@ function decidingWithout(entries: EntryMap, sender: Sender, accountId: string, w
   const rest = senderEntries(entries, sender, accountId);
   rest.delete(keyOf(without));
   return matchSender(rest, sender, accountId);
-}
-
-/** The domains never put on the black list as a whole: those of the user's own addresses and of the identity entries of the lists. */
-export function neverBlockedDomains(own: Iterable<string>, publicDomains: ReadonlySet<string>, entries: EntryMap): Set<string> {
-  return new Set([...ownDomains(own, publicDomains), ...identityDomains(entries)]);
 }
 
 /**

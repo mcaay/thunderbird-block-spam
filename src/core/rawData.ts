@@ -7,10 +7,7 @@
 // learned from.
 
 import { KEY_ACCESS_POINTS, KEY_AUTHSERV, KEY_META, KEY_PASSED, KEY_PENDING_REVOCATIONS, KEY_PENDING_SIGN_IN } from "./keys";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+import { isRecord } from "./settings";
 
 /** The fields of a service that are safe to show, with the type each must have. Anything else is left out. */
 const POINT_FIELDS: Record<string, "string" | "boolean" | "number"> = {
