@@ -1090,8 +1090,8 @@ export class Engine {
           options.from === null && options.to === null
             ? mail.allMessages(folder)
             : mail.messagesSince(folder, options.from ?? 0, options.to ?? undefined);
-        // The first message of this folder whose recipients the address parser could not read: the scan is not
-        // complete then, so that it can be run again.
+        // The first message of this folder whose headers or recipients could not be read: the scan is not complete
+        // then, so that it can be run again.
         let unreadable = false;
         for await (const page of pages) {
           let changed = 0;
@@ -1107,7 +1107,7 @@ export class Engine {
             if (learned.unreadable !== null && !unreadable) {
               unreadable = true;
               // Said in the language of the page; the platform's own words go to the console.
-              this.warn(`Addresses of a message in ${folder.path} could not be read`, learned.unreadable.error);
+              this.warn(`The headers or the addresses of a message in ${folder.path} could not be read`, learned.unreadable.error);
               progress.errors.push(`${folder.path}: ${DIAGNOSTICS.addressesUnreadable}`);
             }
             progress.scanned += 1;

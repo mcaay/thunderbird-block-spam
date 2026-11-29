@@ -1260,10 +1260,10 @@
     "message": "Delivery not confirmed: $1"
   },
   "reason_unconfirmed": {
-    "message": "Delivery not confirmed: Block Spam stopped before the service answered, so only the service and the time were recorded"
+    "message": "Block Spam stopped before an answer came, so the sender and the subject were not recorded"
   },
   "reason_sent_unreadable": {
-    "message": "Thunderbird could not read the recipients of this sent message, so they were not put on the white list"
+    "message": "Thunderbird could not read the headers or the recipients of this sent message, so its recipients were not put on the white list"
   },
   "scanSkipped": {
     "message": "Messages written by someone else: $1. Their recipients were not put on the white list."
@@ -2004,7 +2004,7 @@
     "message": "The decision model of Cloudflare, billed through your Cloudflare account. It needs your account id and an API token."
   },
   "presetHint_local_systemone": {
-    "message": "A decision model that basal serves on this computer, for example Bielik-One. No mail leaves the computer."
+    "message": "A decision model that basal serves on this computer, for example Bielik-One. No mail leaves the computer as long as the model runs here."
   },
   "presetHint_openai_decisions": {
     "message": "The Decisions service of OpenAI with gpt-6-luna. It uses an OpenAI API key."
@@ -2019,10 +2019,10 @@
     "message": "Any chat model through an OpenRouter account. Which provider gets the mail and whether it keeps it follows your OpenRouter privacy settings: allow only providers that do not log or train on prompts."
   },
   "presetHint_ollama": {
-    "message": "A model that Ollama runs on this computer. No mail leaves the computer."
+    "message": "A model that Ollama runs on this computer. No mail leaves the computer as long as the model runs here, not in Ollama’s cloud."
   },
   "presetHint_lmstudio": {
-    "message": "A model that LM Studio runs on this computer. No mail leaves the computer."
+    "message": "A model that LM Studio runs on this computer. No mail leaves the computer as long as the model runs here."
   },
   "presetHint_custom": {
     "message": "A provider that is not on this list, for example Mistral, Groq or DeepSeek, or a server of your own. It works with every service that accepts requests in the format of the OpenAI API, and most do. You enter the address, the model and the key."
@@ -2133,7 +2133,7 @@
     "message": "The address of the service is not valid."
   },
   "diag_addresses_unreadable": {
-    "message": "Thunderbird could not read the addresses of a message, so the scan has to run again."
+    "message": "Thunderbird could not read the headers or the addresses of a message, so the scan has to run again."
   },
   "diag_consent_withdrawn": {
     "message": "Thunderbird no longer allows Block Spam to send mail to AI services. Edit the service and press “Save” to allow sharing personal communications and personally identifying information again."

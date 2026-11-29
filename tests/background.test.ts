@@ -2047,6 +2047,71 @@ describe("import", () => {
     expect(reply).toMatchObject({ ok: true, result: { mode: "replace", unconfirmed: ["Work plan"] } });
     expect(fake.storage[KEY_ACCESS_POINTS]).toEqual([]);
   });
+
+  /** A signed-in ChatGPT service whose access token has expired, so that a test of it renews the sign-in first. */
+  async function replacing(revoke: (token: string) => number) {
+    const auth = { clientId: "oaiapp_1", subject: "s", email: "e@example.com", idToken: "i", accessToken: "a", refreshToken: "refresh-1", expiresAt: 1, earliestRefreshAt: 0, scopes: [] };
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [accessPoint({ id: "plan", name: "Work plan", type: "chatgpt", model: "gpt-6-luna", auth })] });
+    for (const origin of CHATGPT_ORIGINS) {
+      fake.granted.add(origin);
+    }
+    const openai = await fakeOpenAi();
+    openai.handlers[REVOKE_URL] = (request) => new Response("", { status: revoke(request.form.token ?? "") });
+    const background = await loadBackground(fake, openai.http.fetch);
+    await settle();
+    const exported = await background.send("exportData", {});
+    if (!exported.ok) {
+      throw new Error(exported.error);
+    }
+    return { fake, openai, background, file: { ...exported.result.file, accessPoints: [] } };
+  }
+
+  it("ends the session that a renewal running during Replace gets, and names it when OpenAI does not confirm that", async () => {
+    const { fake, openai, background, file } = await replacing((token) => (token === "refresh-2" ? 503 : 200));
+    const test = background.send("testAccessPoint", { id: "plan" });
+    await settleUntil(() => openai.http.requests.some((request) => request.url === TOKEN_URL));
+    const importing = background.send("importData", { file, mode: "replace" });
+    await settle();
+    openai.release();
+    expect(await importing).toMatchObject({ ok: true, result: { mode: "replace", unconfirmed: ["Work plan"] } });
+    expect(await test).toMatchObject({ ok: true, result: { ok: false } });
+    expect([...openai.revoked()].sort()).toEqual(["refresh-1", "refresh-2"]);
+    // Nothing of the renewed sign-in is stored or sent with.
+    expect(fake.storage[KEY_ACCESS_POINTS]).toEqual([]);
+    expect(openai.http.requests.filter((request) => request.url === CHATGPT_RESPONSES_URL)).toHaveLength(0);
+  });
+
+  it("takes the replaced sign-ins out before it stores the file, and puts them back when the file cannot be stored", async () => {
+    const { fake, openai, background, file } = await replacing(() => 200);
+    openai.release();
+    const local = fake.api.storage.local as { set: (items: Record<string, unknown>) => Promise<void> };
+    const set = local.set;
+    const written = deferred<void>();
+    let failing = false;
+    local.set = async (items) => {
+      if (KEY_ACCESS_POINTS in items && Array.isArray(items[KEY_ACCESS_POINTS]) && items[KEY_ACCESS_POINTS].length === 0) {
+        await written.promise;
+        if (failing) {
+          throw new Error("disk full");
+        }
+      }
+      await set(items);
+    };
+    // While the file is being stored, the sign-in it replaces is gone: a test of the service renews nothing and sends nothing.
+    const importing = background.send("importData", { file, mode: "replace" });
+    await settle();
+    expect(await background.send("testAccessPoint", { id: "plan" })).toMatchObject({ ok: true, result: { ok: false } });
+    expect(openai.http.requests.filter((request) => request.url === TOKEN_URL || request.url === CHATGPT_RESPONSES_URL)).toEqual([]);
+    failing = true;
+    written.resolve();
+    expect(await importing).toMatchObject({ ok: false });
+    local.set = set;
+    // Nothing was replaced: the service keeps its sign-in, in memory and in storage, and no session was ended.
+    expect(chatgptPoints(fake)[0]?.auth).toMatchObject({ refreshToken: "refresh-1" });
+    expect(openai.revoked()).toEqual([]);
+    await background.send("testAccessPoint", { id: "plan" });
+    expect(openai.http.requests.some((request) => request.url === TOKEN_URL)).toBe(true);
+  });
 });
 
 describe("ChatGPT sign-in", () => {
