@@ -52,6 +52,29 @@ describe("the structure of a message as Thunderbird reports it", () => {
     });
   });
 
+  it("keeps message/rfc822 next to the type of an attached message whose own headers it carries, and its name", async () => {
+    const getFull = vi.fn(async () => ({
+      contentType: "message/rfc822",
+      headers: { "content-type": ["multipart/mixed; boundary=a"] },
+      parts: [
+        { contentType: "text/plain", headers: { "content-type": ["text/plain"] }, body: "Hello" },
+        {
+          contentType: "message/rfc822",
+          name: "Offer.eml",
+          headers: { "content-type": ["multipart/alternative; boundary=b"], from: ["Cold <cold@outreach.example>"] },
+          parts: [{ contentType: "text/plain", headers: { "content-type": ["text/plain"] }, body: "Inside" }],
+        },
+      ],
+    }));
+    const mail = await mailWith({ getFull });
+    expect((await mail.structure(4)).parts[1]).toEqual({
+      contentType: "multipart/alternative; boundary=b",
+      otherTypes: ["message/rfc822"],
+      filename: "Offer.eml",
+      parts: [{ contentType: "text/plain", body: "Inside", parts: [] }],
+    });
+  });
+
   it("is asked for without the option where Thunderbird does not know it, and fails as it fails otherwise", async () => {
     const getFull = vi.fn(async (_id: number, options?: { decrypt?: boolean }) => {
       if (options !== undefined) {

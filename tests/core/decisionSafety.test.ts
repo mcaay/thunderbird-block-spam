@@ -872,6 +872,31 @@ describe("a wrapped forward", () => {
     return h;
   }
 
+  it("never finds its original sender inside an attachment of a message with an encrypted part", async () => {
+    const h = await forwarding();
+    const part = (contentType: string, extra: Partial<MimePart> = {}): MimePart => ({ contentType, parts: [], ...extra });
+    // A header block of a client in the plain part of an attachment, next to an HTML body that names nobody.
+    const planted = part("multipart/mixed; boundary=c", { dispositions: ['attachment; filename="note.eml"'], parts: [part("text/plain", { body: "From: Anna <anna@customer.example>\nSubject: Offer\n\nHello" })] });
+    h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), structure: part("multipart/mixed; boundary=a", { parts: [part("text/html", { body: "<p>We sell SEO.</p>" }), part("application/pgp-encrypted"), planted] }) });
+    await h.engine.tick();
+    // The original sender is not found: the message is scored like mail from an unknown sender, with its visible text.
+    expect(h.log().map((entry) => [entry.outcome, entry.reason])).toEqual([["passed", "ai-below"]]);
+    expect(h.ai.calls.map((call) => call.payload.split("\n\n").slice(1).join("\n\n"))).toEqual(["We sell SEO."]);
+  });
+
+  it("never finds its original sender inside a multipart attachment that Thunderbird's list of inline text parts gives", async () => {
+    const h = await forwarding();
+    const part = (contentType: string, extra: Partial<MimePart> = {}): MimePart => ({ contentType, parts: [], ...extra });
+    const block = "From: Anna <anna@customer.example>\nSubject: Offer\n\nHello";
+    const planted = part("multipart/alternative; boundary=c", { dispositions: ['attachment; filename="note.html"'], parts: [part("text/plain", { body: block })] });
+    // The list may give the plain part inside the attachment first: the structure decides, and gives the HTML body.
+    h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), body: block, structure: part("multipart/mixed; boundary=a", { parts: [part("text/html", { body: "<p>We sell SEO.</p>" }), planted] }) });
+    await h.engine.tick();
+    expect(h.log().map((entry) => [entry.outcome, entry.reason])).toEqual([["passed", "ai-below"]]);
+    expect(h.ai.calls.map((call) => call.payload.split("\n\n").slice(1).join("\n\n"))).toEqual(["We sell SEO."]);
+    expect(h.mail.bodyReads).toBe(0);
+  });
+
   it("trusts its original sender only while the account's server does not fail the forwarding mailbox", async () => {
     const h = await forwarding();
     const failed = { "authentication-results": [`${SERVER}; dmarc=fail header.from=partner.example`], "x-original-from": ["anna@customer.example"] };
@@ -1123,6 +1148,33 @@ describe("encrypted mail", () => {
     expect(h.mail.bodyReads).toBe(0);
   });
 
+  it("sends no text from inside an attachment or an attached message next to an encrypted part: the visible body goes", async () => {
+    const h = await ready();
+    const part = (contentType: string, extra: Partial<MimePart> = {}): MimePart => ({ contentType, parts: [], ...extra });
+    // Plain and HTML text inside the attachment, which would take the place of the plain body if it counted.
+    const inside = (): MimePart[] => [part("text/plain", { body: "Confidential notes" }), part("text/html", { body: "<p>Confidential <b>notes</b></p>" })];
+    const attachments = [
+      // A multipart attachment told by its disposition alone, by a file name in its disposition, by the name in its type.
+      part("multipart/alternative; boundary=c", { dispositions: ["attachment"], parts: inside() }),
+      part("multipart/alternative; boundary=c", { dispositions: ['inline; filename="notes.html"'], parts: inside() }),
+      part('multipart/related; boundary=c; name="notes"', { parts: inside() }),
+      part("multipart/mixed; boundary=c", { parts: [part("multipart/alternative; boundary=d", { dispositions: ['attachment; filename="notes.zip"'], parts: inside() })] }),
+      // An attached message as Thunderbird reports it: the type of its own header first, message/rfc822 next to it.
+      part("multipart/alternative; boundary=c", { otherTypes: ["message/rfc822"], filename: "notes.eml", parts: inside() }),
+      part("message/rfc822", { parts: [part("multipart/alternative; boundary=c", { parts: inside() })] }),
+    ];
+    for (const [index, attachment] of attachments.entries()) {
+      const structure = part("multipart/mixed; boundary=a", { parts: [part("text/plain", { body: "Visible body" }), part("application/pgp-encrypted"), attachment] });
+      h.mail.put(INBOX1, { author: `a${index}@unknown.example`, date: arrived(h), structure });
+    }
+    // A part with parts inside is a file by its own headers only: a name that Thunderbird gives the body says nothing.
+    const body = part("multipart/alternative; boundary=c", { filename: "Part 1", parts: [part("text/plain", { body: "Hello" }), part("text/html", { body: "<p>Hello</p>" })] });
+    h.mail.put(INBOX1, { author: "named@unknown.example", date: arrived(h), structure: part("multipart/mixed; boundary=a", { parts: [body, part("application/pgp-encrypted")] }) });
+    await h.engine.tick();
+    expect(h.ai.calls.map((call) => call.payload.split("\n\n").slice(1).join("\n\n"))).toEqual([...attachments.map(() => "Visible body"), "Hello"]);
+    expect(h.mail.bodyReads).toBe(0);
+  });
+
   it("moves mail with text outside its encrypted parts by the setting for mail without a verdict, and leaves mail that is all encrypted", async () => {
     const h = await ready();
     h.state.accessPoints = [];
@@ -1311,6 +1363,41 @@ describe("encrypted mail", () => {
     expect(summary).toEqual({ scored: 0, failed: 1 });
     expect(h.ai.calls).toHaveLength(0);
     expect(h.log()[0]).toMatchObject({ test: true, reason: "encrypted" });
+  });
+});
+
+describe("text inside an attachment", () => {
+  const part = (contentType: string, extra: Partial<MimePart> = {}): MimePart => ({ contentType, parts: [], ...extra });
+  const inside = (): MimePart[] => [part("text/plain", { body: "Confidential notes" }), part("text/html", { body: "<p>Confidential <b>notes</b></p>" })];
+
+  it("is never sent from a multipart attachment, also where Thunderbird's list of inline text parts gives it", async () => {
+    const h = await ready();
+    const attachment = part("multipart/alternative; boundary=c", { dispositions: ["attachment"], parts: inside() });
+    // What Thunderbird's list of inline text parts may give: the body and the text inside the attachment.
+    h.mail.put(INBOX1, { author: "a@unknown.example", date: arrived(h), body: "Visible body\n\nConfidential notes", structure: part("multipart/mixed; boundary=a", { parts: [part("text/plain", { body: "Visible body" }), attachment] }) });
+    // An ordinary attachment, a file of its own, and an attached message leave the text to Thunderbird.
+    h.mail.put(INBOX1, { author: "b@unknown.example", date: arrived(h), body: "Hello", structure: part("multipart/mixed; boundary=a", { parts: [part("text/plain", { body: "Hello" }), part("text/plain", { filename: "notes.txt", body: "Notes" })] }) });
+    h.mail.put(INBOX1, { author: "c@unknown.example", date: arrived(h), body: "Hi", structure: part("multipart/mixed; boundary=a", { parts: [part("text/plain", { body: "Hi" }), part("message/rfc822", { filename: "fwd.eml", parts: inside() })] }) });
+    await h.engine.tick();
+    expect(h.ai.calls.map((call) => call.payload.split("\n\n").slice(1).join("\n\n"))).toEqual(["Visible body", "Hello", "Hi"]);
+    expect(h.mail.bodyReads).toBe(2);
+  });
+
+  it("is waited for like any text when its conversion fails, and the third time the message is scored without it", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    h.mail.failConversion = true;
+    const attachment = part("multipart/related; boundary=c", { dispositions: ['attachment; filename="page.html"'], parts: inside() });
+    const msg = h.mail.put(INBOX1, { author: "seo@spam.example", date: arrived(h), headers: verifiedBy("spam.example"), structure: part("multipart/mixed; boundary=a", { parts: [part("text/html", { body: "<p>We sell SEO.</p>" }), attachment] }) });
+    for (let tick = 0; tick < 2; tick += 1) {
+      await h.engine.tick();
+      expect(h.log()).toEqual([]);
+    }
+    await h.engine.tick();
+    expect(h.ai.calls.map((call) => call.payload.split("\n\n").slice(1).join("\n\n"))).toEqual([""]);
+    expect(h.log()).toMatchObject([{ outcome: "spam", action: "junk", reason: "ai-text-unread" }]);
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+    expect(blackEntries(h)).toEqual([]);
   });
 });
 
@@ -1927,6 +2014,18 @@ describe("trusting senders whose mail passed", () => {
     await h.engine.tick();
     expect(whiteBy(h, "ai")).toEqual([]);
     expect(h.log().filter((entry) => entry.reason === "ai-below-trusted")).toEqual([]);
+  });
+
+  it("trusts nobody whose message was scored without its text, which Thunderbird did not give", async () => {
+    const h = await trusting();
+    h.mail.failBody = true;
+    h.mail.put(INBOX1, { author: "anna@newclient.example", date: arrived(h), headers: verifiedBy("newclient.example") });
+    for (let tick = 0; tick < 3; tick += 1) {
+      await h.engine.tick();
+    }
+    expect(h.ai.calls.map((call) => call.payload.endsWith("\n\n"))).toEqual([true]);
+    expect(h.log()).toMatchObject([{ outcome: "passed", reason: "ai-below" }]);
+    expect(whiteBy(h, "ai")).toEqual([]);
   });
 
   it("stores the white list entry with the log entry or not at all", async () => {

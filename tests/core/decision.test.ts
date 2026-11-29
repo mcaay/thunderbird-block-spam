@@ -4,6 +4,7 @@ import { entryKey } from "../../src/core/lists";
 import { BODY_LIMIT, MAX_BODY_MESSAGE_SIZE } from "../../src/core/payload";
 import { KEY_ENTRIES } from "../../src/core/keys";
 import { ReadTimedOut } from "../../src/core/ports";
+import type { MimePart } from "../../src/core/ports";
 import type { Entry } from "../../src/core/types";
 import { accessPoint, harness, HOUR, INBOX1, INBOX2, JUNK1, quota, SCREEN1, transient } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
@@ -193,13 +194,42 @@ describe("decision for one message", () => {
     );
   });
 
-  it("scores from headers with an empty body when the message is over 5 MB", async () => {
+  it("scores a message over 5 MB from its headers at once: a spam verdict moves it and lists nobody, a passed one trusts nobody", async () => {
     const h = await protectedHarness();
     h.state.accessPoints = [accessPoint()];
-    h.mail.put(INBOX1, { author: "a@big.example", date: arrived(h), size: MAX_BODY_MESSAGE_SIZE + 1, body: "huge" });
+    await learnServer(h);
+    h.ai.replies["*"] = 0.97;
+    const large = MAX_BODY_MESSAGE_SIZE + 1;
+    const part = (contentType: string, extra: Partial<MimePart> = {}): MimePart => ({ contentType, parts: [], ...extra });
+    const big = h.mail.put(INBOX1, { author: "a@big.example", date: arrived(h), size: large, body: "huge", headers: verifiedBy("big.example") });
+    // With an encrypted part the text outside it is read, to tell that not all of it is encrypted, and is left out too.
+    const sealed = h.mail.put(INBOX1, { author: "b@sealed.example", date: arrived(h), size: large, headers: verifiedBy("sealed.example"), structure: part("multipart/mixed; boundary=a", { parts: [part("text/plain", { body: "Hi" }), part("application/pgp-encrypted")] }) });
+    // The same verdict on a smaller message lists its sender.
+    const small = h.mail.put(INBOX1, { author: "c@small.example", date: arrived(h), headers: verifiedBy("small.example") });
     await h.engine.tick();
-    expect(h.mail.bodyReads).toBe(0);
-    expect(h.ai.calls[0]?.payload.endsWith("\n\n")).toBe(true);
+    expect(h.mail.bodyReads).toBe(1);
+    expect(h.ai.calls.map((call) => call.payload.endsWith("\n\n"))).toEqual([true, true, false]);
+    expect(h.log().map((entry) => [entry.sender, entry.outcome, entry.action, entry.reason, entry.detail])).toEqual([
+      ["a@big.example", "spam", "junk", "ai-too-large", ""],
+      ["b@sealed.example", "spam", "junk", "ai-too-large", ""],
+      ["c@small.example", "spam", "junk", "ai-above", "c@small.example [all]"],
+    ]);
+    expect(h.mail.ids(JUNK1)).toEqual([big.id, sealed.id, small.id]);
+    expect([...h.state.entries.values()].filter((entry) => entry.source === "ai").map((entry) => entry.value)).toEqual(["c@small.example"]);
+
+    // A verified sender whose large message passed is not trusted, also with the switch on; one of a smaller message is.
+    (h.state.settings as unknown as Record<string, unknown>).trustPassedSenders = true;
+    h.ai.replies["*"] = 0.1;
+    h.mail.put(INBOX1, { author: "anna@newclient.example", date: arrived(h), size: large, headers: verifiedBy("newclient.example") });
+    h.mail.put(INBOX1, { author: "bob@otherclient.example", date: arrived(h), headers: verifiedBy("otherclient.example") });
+    await h.engine.tick();
+    expect(h.log().slice(-2).map((entry) => [entry.sender, entry.outcome, entry.reason])).toEqual([
+      ["anna@newclient.example", "passed", "ai-below"],
+      ["bob@otherclient.example", "passed", "ai-below-trusted"],
+    ]);
+    expect(h.state.entries.has(entryKey("address", "anna@newclient.example", "all"))).toBe(false);
+    // A test of selected messages still scores such a message from its headers.
+    expect(await h.engine.scoreSelected([big])).toEqual({ scored: 1, failed: 0 });
   });
 
   for (const [what, failure] of [
