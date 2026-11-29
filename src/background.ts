@@ -42,10 +42,9 @@ import { applySettingsPatch, manualEntry } from "./core/edit";
 import { accountAsksAi, accountProtected, accountProtectedSince, accountWaitsForScan, chosenFolders, coverageOf, folderFactsOf, mayJoin, newScreeningFolders, refusedFolders, resolveSentFolders, scanResult, screeningFolderPaths, unscannedAccounts, withAccountAi, withAccountSwitch } from "./core/folders";
 import type { FolderFacts } from "./core/folders";
 import { Engine, stopsBeforeNow } from "./core/engine";
-import type { CommandOutcome, CommandUndo, LogActionUndo, ScanProgress } from "./core/engine";
+import type { CommandUndo, LogActionUndo, ScanProgress } from "./core/engine";
 import { applyImport, buildExport, firstSkipped } from "./core/exportImport";
-import { KEY_ACCESS_POINTS, KEY_APPROVED_DESTINATIONS, KEY_ATTENTION_NOTIFIED, KEY_LAST_COMMAND, KEY_LAST_IMPORT, KEY_PROTECTION_WISH, KEY_SETTINGS } from "./core/keys";
-import { KEY_CONSENT_BEFORE_PROMPT, KEY_CONSENT_RECORDED, KEY_ENTRIES, KEY_LOG_META, KEY_META, KEY_PENDING_REVOCATIONS, KEY_PENDING_SIGN_IN, PREFIX_LOG, PREFIX_PROCESSED_IN, PREFIX_PROCESSED_SENT } from "./core/keys";
+import { KEY_ACCESS_POINTS, KEY_APPROVED_DESTINATIONS, KEY_ATTENTION_NOTIFIED, KEY_CONSENT_BEFORE_PROMPT, KEY_CONSENT_RECORDED, KEY_ENTRIES, KEY_LAST_COMMAND, KEY_LAST_IMPORT, KEY_LOG_META, KEY_META, KEY_PENDING_REVOCATIONS, KEY_PENDING_SIGN_IN, KEY_PROTECTION_WISH, KEY_SETTINGS, PREFIX_LOG, PREFIX_PROCESSED_IN, PREFIX_PROCESSED_SENT } from "./core/keys";
 import { keyOf, sameEntry, writtenAt } from "./core/lists";
 import { validateLogEntry } from "./core/log";
 import { isLogAction, offersAction } from "./core/logAction";
@@ -111,6 +110,12 @@ const mail = new ThunderbirdMail();
 const queue = new SerialQueue();
 /** Every request goes to an AI service or the ChatGPT sign-in: without Thunderbird's cookies, and asking for English. */
 const httpFetch = (url: string, init?: RequestInit): Promise<Response> => fetch(url, privateInit(init));
+
+/** Work of the engine on mail: the folders are looked up anew, and the background is kept awake while it runs. */
+function engineJob<T>(run: () => Promise<T>): Promise<T> {
+  mail.resetCache();
+  return withKeepAlive(run);
+}
 
 let app: App | null = null;
 /** Set when stored data failed validation: protection stays off and nothing is written. */
@@ -202,6 +207,14 @@ let signInTimer: ReturnType<typeof setTimeout> | null = null;
 let approved = new Set<string>();
 /** See KEY_CONSENT_BEFORE_PROMPT and maySendMail. */
 let consentBeforePrompt = false;
+
+/** Keeps the marker of consent given before Thunderbird asked, in memory and in storage, when it changes. */
+async function setConsentBeforePrompt(value: boolean): Promise<void> {
+  if (consentBeforePrompt !== value) {
+    consentBeforePrompt = value;
+    await store.set({ [KEY_CONSENT_BEFORE_PROMPT]: value });
+  }
+}
 
 let ready = start();
 
@@ -959,8 +972,7 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
     emptyFolders: [],
   };
   scan = current;
-  mail.resetCache();
-  scanJob = withKeepAlive(async () => {
+  scanJob = engineJob(async () => {
     // What the scan reads, taken as it starts: only that counts as scanned when it has run to its end.
     let reads: ReturnType<typeof coverageOf> | null = null;
     // How many messages each Sent folder gave (by folderKey): the progress names the folder that is being read.
@@ -1057,20 +1069,13 @@ browser.compose.onAfterSend.addListener((_tab, sendInfo) => {
     }
     const engine = app.engine;
     const account = accountId;
-    mail.resetCache();
-    await withKeepAlive(() => engine.learnFromSend(account, recipients));
+    await engineJob(() => engine.learnFromSend(account, recipients));
   })().catch((error) => console.warn("Block Spam: learning from a sent message failed", error));
 });
 
 // ---------------------------------------------------------------------------
 // The four commands: shortcuts, the context menu of the message list and the buttons
 // of the toolbar popup all run the same code.
-
-async function notifyCommand(record: CommandRecord): Promise<void> {
-  // The notification cannot carry a button on every platform: it says where Undo is.
-  const lines = record.undoable ? [...record.lines, t("notifyUndoHint")] : record.lines;
-  await notify(null, lines.join("\n"));
-}
 
 /** A desktop notification of Block Spam, under `id` when a click on it leads somewhere. One that cannot be shown is logged. */
 async function notify(id: string | null, message: string): Promise<void> {
@@ -1132,21 +1137,6 @@ async function storedCommand(): Promise<StoredCommand | null> {
   }
 }
 
-function publicRecord(command: StoredCommand): CommandRecord {
-  return { id: command.id, time: command.time, lines: command.lines, failed: command.failed, undoable: command.undoable };
-}
-
-/** Runs a command on the given messages. Null when there is nothing to act on, and while a reset deletes everything. */
-async function executeCommand(command: CommandName, messages: MessageInfo[]): Promise<CommandOutcome | null> {
-  await ready;
-  if (app === null || resetting || messages.length === 0) {
-    return null;
-  }
-  const engine = app.engine;
-  mail.resetCache();
-  return withKeepAlive(() => engine.runCommand(command, messages));
-}
-
 /**
  * Runs a command and keeps what is needed to take it back: the popup offers Undo for
  * the last command that changed something, until it is undone, dismissed or replaced.
@@ -1154,9 +1144,15 @@ async function executeCommand(command: CommandName, messages: MessageInfo[]): Pr
  */
 async function recordCommand(command: CommandName, messages: MessageInfo[]): Promise<CommandRecord | null> {
   const era = resets;
-  const outcome = await executeCommand(command, messages);
+  await ready;
+  // Nothing to act on, and nothing while a reset deletes everything.
+  if (app === null || resetting || messages.length === 0) {
+    return null;
+  }
+  const engine = app.engine;
+  const outcome = await engineJob(() => engine.runCommand(command, messages));
   // A reset that began meanwhile deletes the command too: nothing of it is kept or announced.
-  if (outcome === null || resetting || resets !== era) {
+  if (resetting || resets !== era) {
     return null;
   }
   const { undo } = outcome;
@@ -1179,7 +1175,8 @@ async function recordCommand(command: CommandName, messages: MessageInfo[]): Pro
 async function runCommand(command: CommandName, messages: MessageInfo[]): Promise<void> {
   const record = await recordCommand(command, messages);
   if (record !== null) {
-    await notifyCommand(record);
+    // The notification cannot carry a button on every platform: it says where Undo is.
+    await notify(null, (record.undoable ? [...record.lines, t("notifyUndoHint")] : record.lines).join("\n"));
   }
 }
 
@@ -1548,9 +1545,8 @@ async function maySendMail(state: AppState): Promise<boolean> {
   if (!Array.isArray(collection)) {
     // This Thunderbird has no data collection permissions: the services were agreed to in the add-on alone. Should it
     // ask for them later, that consent was given before it asked.
-    if (!consentBeforePrompt && state.accessPoints.length > 0) {
-      consentBeforePrompt = true;
-      await store.set({ [KEY_CONSENT_BEFORE_PROMPT]: true });
+    if (state.accessPoints.length > 0) {
+      await setConsentBeforePrompt(true);
     }
     return true;
   }
@@ -1591,10 +1587,7 @@ async function releaseMailConsent(state: AppState): Promise<void> {
   const collection = (granted?.data_collection ?? []).filter((name) => DATA_COLLECTION.includes(name));
   await state.setMailConsentSeen(false);
   // The services agreed to before Thunderbird asked are gone: a new one needs both permissions.
-  if (consentBeforePrompt) {
-    consentBeforePrompt = false;
-    await store.set({ [KEY_CONSENT_BEFORE_PROMPT]: false });
-  }
+  await setConsentBeforePrompt(false);
   if (collection.length > 0) {
     await giveBack({ data_collection: collection });
   }
@@ -2326,8 +2319,7 @@ const handlers: Handlers = {
       wrote: writtenAt(state.entries, { remove: [key], restore: [] }),
     };
     await state.saveEntriesOrPutBack(held);
-    mail.resetCache();
-    await withKeepAlive(() => engine.sweepIfNeeded());
+    await engineJob(() => engine.sweepIfNeeded());
     return { value: entry.value, list: entry.list, result, undo };
   },
 
@@ -2350,8 +2342,7 @@ const handlers: Handlers = {
     const held = state.entriesAt(restore.map(keyOf));
     const undone = undoChanges(state, [], restore, wrote);
     await state.saveEntriesOrPutBack(held);
-    mail.resetCache();
-    await withKeepAlive(() => engine.sweepIfNeeded());
+    await engineJob(() => engine.sweepIfNeeded());
     return { restored: undone.restored, changedSince: undone.changedSince };
   },
 
@@ -2366,15 +2357,13 @@ const handlers: Handlers = {
     if (!offersAction(entry, action)) {
       throw new ValidationError("action: not one this decision offers");
     }
-    mail.resetCache();
-    return withKeepAlive(() => engine.runLogAction(entry, action));
+    return engineJob(() => engine.runLogAction(entry, action));
   },
 
   async undoLogAction({ undo: raw }) {
     const { engine } = need();
     const undo = asLogActionUndo(raw);
-    mail.resetCache();
-    return withKeepAlive(() => engine.undoLogAction(undo));
+    return engineJob(() => engine.undoLogAction(undo));
   },
 
   async startScan({ from: rawFrom, to: rawTo }) {
@@ -2572,10 +2561,7 @@ const handlers: Handlers = {
     }
     // Declined in Thunderbird's own prompt: the consent given in Block Spam before Thunderbird asked counts no more.
     // From now on both permissions are needed, as on a new installation, and the services say how to allow them again.
-    if (consentBeforePrompt) {
-      consentBeforePrompt = false;
-      await store.set({ [KEY_CONSENT_BEFORE_PROMPT]: false });
-    }
+    await setConsentBeforePrompt(false);
     let changed = false;
     for (const point of state.accessPoints) {
       // A hold after an answer that asked to use a tool stays as it is: it gets no mail either, until it is saved.
@@ -2925,8 +2911,7 @@ const handlers: Handlers = {
       await afterImport("giving back the permission to send mail", () => releaseMailConsent(state));
       await afterImport("checking the scanned accounts", () => coverAccounts());
     }
-    mail.resetCache();
-    await afterImport("the sweep of the screening folders", () => withKeepAlive(() => engine.sweepIfNeeded()));
+    await afterImport("the sweep of the screening folders", () => engineJob(() => engine.sweepIfNeeded()));
     // Counts, and the first skipped items only: a file can skip many thousands.
     return { ...summary, ...firstSkipped(summary.skipped), undoId, servicesOff, noVerdictKept, unconfirmed };
   },
@@ -2955,8 +2940,7 @@ const handlers: Handlers = {
     // One write: the lists as they were and the record, consumed. When it fails, the lists are put back and the record
     // stays, so that Undo can be pressed again, also after a restart.
     await state.saveEntriesOrPutBack(held, { [KEY_LAST_IMPORT]: null });
-    mail.resetCache();
-    await withKeepAlive(() => engine.sweepIfNeeded());
+    await engineJob(() => engine.sweepIfNeeded());
     return { removed: undone.removed, restored: undone.restored, changedSince: undone.changedSince };
   },
 
@@ -3024,12 +3008,10 @@ const handlers: Handlers = {
       await store.clear();
       kept = await releaseEverything();
       app = null;
-      ready = start();
-      await ready;
+      await (ready = start());
     } catch (error) {
       // A reset that failed on the way leaves the add-on as storage has it now, never with the state that writes nothing.
-      ready = start();
-      await ready;
+      await (ready = start());
       throw error;
     } finally {
       resetting = false;
@@ -3100,7 +3082,7 @@ const handlers: Handlers = {
 
   async lastCommand() {
     const stored = await storedCommand();
-    return { command: stored === null ? null : publicRecord(stored) };
+    return { command: stored === null ? null : { id: stored.id, time: stored.time, lines: stored.lines, failed: stored.failed, undoable: stored.undoable } };
   },
 
   async undoCommand({ id }) {
@@ -3112,8 +3094,7 @@ const handlers: Handlers = {
     }
     undoing.add(id);
     try {
-      mail.resetCache();
-      const outcome = await withKeepAlive(() => engine.undoCommand(stored.undo));
+      const outcome = await engineJob(() => engine.undoCommand(stored.undo));
       // Consumed only now that the change is stored: Undo that failed can be pressed again.
       if ((await storedCommand())?.id === id) {
         await store.remove([KEY_LAST_COMMAND]);
@@ -3153,8 +3134,7 @@ const handlers: Handlers = {
     }
     const raw = await store.all();
     await store.set({ [KEY_SETTINGS]: withDefaults(raw[KEY_SETTINGS], [name], Date.now()) });
-    ready = start();
-    await ready;
+    await (ready = start());
     await syncAlarm();
     requestTick();
     return null;
@@ -3182,7 +3162,6 @@ const handlers: Handlers = {
         throw new ValidationError("selection: the selection changed since it was confirmed", "selection-changed");
       }
       const messages = claim.messages;
-      mail.resetCache();
       // Only what the question counted as sent may go, only to the services it named as they were then, and nothing
       // once a reset began.
       const era = resets;
@@ -3191,7 +3170,7 @@ const handlers: Handlers = {
         stopped: () => resetting || resets !== era,
         services: (point: AccessPoint) => confirmedDestination(claim.destinations, point),
       };
-      const job = withKeepAlive(() => engine.scoreSelected(messages, options));
+      const job = engineJob(() => engine.scoreSelected(messages, options));
       scoringJob = job;
       const summary = await job;
       return { selected: messages.length, ...summary };
