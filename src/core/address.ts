@@ -136,14 +136,33 @@ const QUOTED = /"(?:[^"\\]|\\.)*"/g;
 /** A quoted local part and the host after it: "john smith"@example.com. */
 const QUOTED_LOCAL = /"((?:[^"\\]|\\.)*)"\s*@\s*([^\s<>()[\],;:"]+)/;
 
+/**
+ * Angle brackets right before an "@", and the host after it: <anna@client.example>@other.example. The brackets stand
+ * where a local part does, so what they hold is no address of its own.
+ */
+const BRACKETED_LOCAL = /<([^<>]*)>\s*@\s*([^\s<>()[\],;:"]+)/;
+
 /** A text with every quoted string blanked, at the same length: what stands outside quotes. */
 export function outsideQuotes(text: string): string {
   return text.replace(QUOTED, (quoted) => " ".repeat(quoted.length));
 }
 
-/** The quoted local parts of a text, each with the host after it, as written (`"john smith"@example.com`), in order. */
-export function quotedLocals(text: string): string[] {
-  return [...text.matchAll(new RegExp(QUOTED_LOCAL.source, "g"))].map((match) => match[0]);
+/** A text with every local part in angle brackets blanked together with its host (see BRACKETED_LOCAL), at the same length. */
+export function withoutBracketedLocals(text: string): string {
+  return text.replace(new RegExp(BRACKETED_LOCAL.source, "g"), (found) => " ".repeat(found.length));
+}
+
+/**
+ * The local parts of a text that are written in quotes or in angle brackets, each with the host after it, as written
+ * (`"john smith"@example.com`, `<anna@client.example>@other.example`): first those in quotes, then those in brackets,
+ * which count only outside quotes.
+ */
+export function writtenLocals(text: string): string[] {
+  const outside = outsideQuotes(text);
+  return [
+    ...[...text.matchAll(new RegExp(QUOTED_LOCAL.source, "g"))].map((match) => match[0]),
+    ...[...outside.matchAll(new RegExp(BRACKETED_LOCAL.source, "g"))].map((match) => text.slice(match.index, match.index + match[0].length)),
+  ];
 }
 
 /**
@@ -156,8 +175,10 @@ export function quotedLocals(text: string): string[] {
  * that it is no other address, and its domain is looked up. Nothing written inside quotes is ever read as an address:
  * not in a quoted name, which is no part of the address, and not in a quoted local part, which counts only as the
  * local part of the host that follows it. So `"<anna@client.example>"@sender.example` is an address at
- * sender.example, with its quotes and without the angle brackets, and never anna@client.example. Angle addresses and
- * bare addresses are searched in the value with every quoted string blanked.
+ * sender.example, with its quotes and without the angle brackets, and never anna@client.example. Angle brackets right
+ * before an "@" (`<anna@client.example>@sender.example`) stand where a local part does and are read the same way.
+ * Angle addresses and bare addresses are searched in the value with every quoted string and every such local part
+ * blanked.
  */
 export function addressLike(raw: string): string | null {
   const cleaned = raw.slice(0, ADDRESS_SEARCH_LIMIT).replace(/[\p{Cc}\p{Cf}]/gu, (char) => (/\s/.test(char) ? char : ""));
@@ -165,17 +186,23 @@ export function addressLike(raw: string): string | null {
   const outside = outsideQuotes(cleaned);
   /** The value with only its quoted local parts kept: a quoted string right before an "@". */
   const text = cleaned.replace(QUOTED, (quoted, offset: number) => (/^\s*@/.test(cleaned.slice(offset + quoted.length)) ? quoted : " ".repeat(quoted.length)));
+  /** What stands on its own: outside quotes, and outside angle brackets that stand where a local part does. */
+  const alone = withoutBracketedLocals(outside);
   // The brackets of an angle address stand outside quotes: one inside a quoted local part is no angle address.
-  const angle = /<([^<>]*@[^<>]*)>/.exec(outside);
+  const angle = /<([^<>]*@[^<>]*)>/.exec(alone);
   const from = angle === null ? 0 : angle.index + 1;
   const to = angle === null ? outside.length : from + (angle[1] ?? "").length;
   const mailbox = text.slice(from, to);
   const local = QUOTED_LOCAL.exec(mailbox);
+  const bracketed = angle === null ? BRACKETED_LOCAL.exec(outside) : null;
+  /** A local part as written with its host, without what parseSender refuses in it: whitespace, quotes, angle brackets. */
+  const withHost = (content: string, host: string): string => `"${content.replace(/\\(.)/g, "$1").replace(/[\s"\\<>]/g, "")}"@${host}`;
   const candidates = [
     ...(angle === null ? [] : [mailbox.trim()]),
-    // Without what parseSender refuses in a local part: whitespace, and the angle brackets a quoted local part may hold.
-    ...(local === null ? [] : [`"${(local[1] ?? "").replace(/\\(.)/g, "$1").replace(/[\s"\\<>]/g, "")}"@${local[2] ?? ""}`]),
-    /([^\s<>()[\],;:"]+@[^\s<>()[\],;:"]+)/.exec(outside.slice(from, to))?.[1],
+    // Brackets before an "@" first: a quoted local part inside them is a part of what they hold.
+    ...(bracketed === null ? [] : [withHost(cleaned.slice(bracketed.index + 1, bracketed.index + 1 + (bracketed[1] ?? "").length), bracketed[2] ?? "")]),
+    ...(local === null ? [] : [withHost(local[1] ?? "", local[2] ?? "")]),
+    /([^\s<>()[\],;:"]+@[^\s<>()[\],;:"]+)/.exec(alone.slice(from, to))?.[1],
   ];
   for (const candidate of candidates) {
     const sender = candidate === undefined ? null : parseSender(candidate);

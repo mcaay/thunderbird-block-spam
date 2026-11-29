@@ -266,6 +266,7 @@ describe("extractForwardedFrom", () => {
     // A quoted local part belongs to the host after it: kept as written, to be recovered at that host.
     expect(line('"<anna@client.example>"@evil.example')).toEqual(['"<anna@client.example>"@evil.example']);
     expect(line('"x y"@blocked.example')).toEqual(['"x y"@blocked.example']);
+    expect(line("<anna@client.example>@evil.example")).toEqual(["<anna@client.example>@evil.example"]);
     // A quoted name is no part of the address.
     expect(line('"Anna <anna@client.example>" <cold@outreach.example>')).toEqual(["cold@outreach.example"]);
     expect(line('"Anna Kowalska" <anna@customer.example>')).toEqual(["anna@customer.example"]);

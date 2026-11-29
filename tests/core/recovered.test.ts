@@ -37,6 +37,12 @@ describe("an address written inside a quoted local part", () => {
     // Without a host that is one there is no address, and never the one inside the quotes.
     expect(addressLike('"<anna@client.example>"@evil..example')).toBeNull();
     expect(addressLike('"anna@client.example"@evil..example')).toBeNull();
+    // Angle brackets right before an "@" stand where a local part does, with or without quotes around them.
+    expect(addressLike("<anna@client.example>@evil.example")).toBe(REAL);
+    expect(addressLike("<anna@client.example> @ evil.example")).toBe(REAL);
+    expect(addressLike('<"x y"@client.example>@evil.example')).toBe('"xy@client.example"@evil.example');
+    expect(addressLike("<anna@client.example>@evil..example")).toBeNull();
+    expect(addressLike("<anna@client.example>@evil.example <real@other.example>")).toBe("real@other.example");
     // An angle address outside the quotes is the address, as before.
     expect(addressLike(`${QUOTED} <real@other.example>`)).toBe("real@other.example");
     expect(addressLike('"anna@client.example" <x y@other.example>')).toBe("y@other.example");
@@ -47,11 +53,17 @@ describe("an address written inside a quoted local part", () => {
     h.ai.replies["*"] = 0.97;
     const before = lists(h);
     const msg = h.mail.put(INBOX1, { author: QUOTED, date: arrived(h) });
+    // The same without the quotes, as a parser may give it.
+    const bare = h.mail.put(INBOX1, { author: "<anna@client.example>@evil.example", date: arrived(h) });
     await h.engine.tick();
-    expect(h.ai.calls).toHaveLength(1);
+    expect(h.ai.calls).toHaveLength(2);
     expect(h.ai.calls[0]?.payload).toContain(`From: ${REAL}\n`);
-    expect(h.log()).toMatchObject([{ sender: REAL, outcome: "spam", action: "junk", reason: "ai-above", recovered: true }]);
-    expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+    expect(h.ai.calls[1]?.payload).toContain(`From: ${REAL}\n`);
+    expect(h.log()).toMatchObject([
+      { sender: REAL, outcome: "spam", action: "junk", reason: "ai-above", recovered: true },
+      { sender: REAL, outcome: "spam", action: "junk", reason: "ai-above", recovered: true },
+    ]);
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id, bare.id]);
     // The identity entries of the first check aside, the lists are as they were.
     expect(lists(h).filter((entry) => before.includes(entry))).toEqual(before);
     expect(lists(h).some((entry) => entry.startsWith("black"))).toBe(false);
@@ -77,13 +89,15 @@ describe("an address written inside a quoted local part", () => {
     h.state.refreshDerived();
     const block = (from: string): string => `---------- Forwarded message ---------\nFrom: ${from}\nSubject: Offer\n\nText`;
     h.mail.put(INBOX1, { author: "office@partner.example", date: arrived(h), body: block(QUOTED) });
+    h.mail.put(INBOX1, { author: "office@partner.example", date: arrived(h), body: block("<anna@client.example>@evil.example") });
     h.mail.put(INBOX1, { author: "office@partner.example", date: arrived(h), body: block('"Anna <anna@client.example>" <cold@outreach.example>') });
     // A name in quotes before the address, and a name that is the address, are read as before.
     h.mail.put(INBOX1, { author: "office@partner.example", date: arrived(h), body: block('"Anna Kowalska" <anna@client.example>') });
     h.mail.put(INBOX1, { author: "office@partner.example", date: arrived(h), body: block('"anna@client.example"') });
     await h.engine.tick();
-    expect(h.ai.calls.map((call) => call.payload.split("\n")[0])).toEqual([`From: ${REAL}`, "From: cold@outreach.example"]);
+    expect(h.ai.calls.map((call) => call.payload.split("\n")[0])).toEqual([`From: ${REAL}`, `From: ${REAL}`, "From: cold@outreach.example"]);
     expect(h.log()).toMatchObject([
+      { sender: REAL, via: "office@partner.example", outcome: "passed", recovered: true },
       { sender: REAL, via: "office@partner.example", outcome: "passed", recovered: true },
       { sender: "cold@outreach.example", via: "office@partner.example", outcome: "passed" },
       { sender: "anna@client.example", via: "office@partner.example", outcome: "trusted" },

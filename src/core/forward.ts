@@ -1,6 +1,6 @@
 // Effective sender resolution, including wrapped forwards.
 
-import { addressLike, normalizeAddress, outsideQuotes, parseSender, quotedLocals } from "./address";
+import { addressLike, normalizeAddress, outsideQuotes, parseSender, withoutBracketedLocals, writtenLocals } from "./address";
 import type { Sender, Settings } from "./types";
 
 /** The default labels of earlier versions: settings that still hold exactly these get the labels of more languages. */
@@ -374,8 +374,9 @@ const ADDRESS_SHAPES: readonly RegExp[] = [
  * Every address in the text of a labelled line, each once: first the one that names the sender (the first of the
  * first shape found, as Name <address> before a bare address), then every other one in any shape. As in a From (see
  * addressLike), nothing written inside quotes is read as an address: a quoted name is no part of the address, and a
- * quoted local part belongs to the host after it and is kept as written, so that its address is recovered at that
- * host. Only a line whose quotes hold all it has (a name that is the address) is read as written.
+ * local part in quotes, or in angle brackets right before an "@", belongs to the host after it and is kept as
+ * written, so that its address is recovered at that host. Only a line whose quotes hold all it has (a name that is
+ * the address) is read as written.
  */
 function addressesInText(text: string): string[] {
   const found = new Set<string>();
@@ -389,7 +390,7 @@ function addressesInText(text: string): string[] {
   const search = (source: string, locals: readonly string[]): void => {
     ADDRESS_SHAPES.forEach((pattern, index) => {
       if (index === 1) {
-        // After the angle addresses, before the others: a quoted local part with its host.
+        // After the angle addresses, before the others: a local part in quotes or brackets with its host.
         locals.forEach(add);
       }
       for (const match of source.matchAll(pattern)) {
@@ -399,8 +400,8 @@ function addressesInText(text: string): string[] {
       }
     });
   };
-  const locals = quotedLocals(text);
-  search(outsideQuotes(text), locals);
+  const locals = writtenLocals(text);
+  search(withoutBracketedLocals(outsideQuotes(text)), locals);
   if (found.size === 0 && locals.length === 0) {
     search(text, []);
   }
