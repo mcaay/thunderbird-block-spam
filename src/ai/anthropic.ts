@@ -7,7 +7,7 @@ import { DIAGNOSTICS } from "../core/diagnostics";
 import { AccessPointError } from "../core/chain";
 import { llmInstructions, llmPayload, markerToken, parseLlmScore } from "../core/score";
 import type { AccessPoint } from "../core/types";
-import { confirmSend, postJson, statusError } from "./http";
+import { postMail, textOfParts } from "./http";
 import type { FetchLike } from "./http";
 
 export const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
@@ -60,12 +60,7 @@ export async function scoreAnthropic(
     // "default" lets the API choose the fallback model by the kind of refusal.
     ...(withFallback ? { fallbacks: "default" } : {}),
   };
-  await confirmSend(deps.beforeSend);
-  const response = await postJson(deps.fetch, ANTHROPIC_MESSAGES_URL, headers, request);
-  if (!response.ok) {
-    throw statusError(response.status, response.body, response.retryAfter, deps.now());
-  }
-  const body = response.body as { stop_reason?: unknown; content?: unknown } | null;
+  const body = (await postMail(deps, ANTHROPIC_MESSAGES_URL, headers, request)) as { stop_reason?: unknown; content?: unknown } | null;
   const blocks = Array.isArray(body?.content) ? body.content : [];
   // No request offers tools. An answer that uses one (a client tool, a server tool or an MCP connector, or the result of
   // one) never counts, whatever else it says. Every block is looked at first, before a refusal or a cut-off.
@@ -85,19 +80,8 @@ export async function scoreAnthropic(
   if (body?.stop_reason === "max_tokens" || body?.stop_reason === "pause_turn" || body?.stop_reason === "model_context_window_exceeded") {
     throw new AccessPointError("transient", DIAGNOSTICS.cutOff);
   }
-  // Only text blocks carry the answer, and their text must be a string: a block of another type (thinking, for
-  // example) is left out, and a text block with anything else is a malformed answer, from which no score is read.
-  let text = "";
-  for (const block of blocks) {
-    if (typeof block === "object" && block !== null && (block as { type?: unknown }).type === "text") {
-      const value = (block as { text?: unknown }).text;
-      if (typeof value !== "string") {
-        throw new AccessPointError("setup", DIAGNOSTICS.malformed);
-      }
-      text += value;
-    }
-  }
-  const score = parseLlmScore(text);
+  // Only text blocks carry the answer (a thinking block is left out); one with anything but text gives no score.
+  const score = parseLlmScore(textOfParts(blocks));
   if (score === null) {
     throw new AccessPointError("setup", DIAGNOSTICS.notNumber);
   }

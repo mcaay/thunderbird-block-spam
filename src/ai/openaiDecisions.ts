@@ -4,7 +4,7 @@ import { DIAGNOSTICS } from "../core/diagnostics";
 import { AccessPointError } from "../core/chain";
 import { parseProbability } from "../core/score";
 import type { AccessPoint } from "../core/types";
-import { confirmSend, postJson, statusError } from "./http";
+import { postMail } from "./http";
 import type { FetchLike } from "./http";
 
 export const OPENAI_DECISIONS_URL = "https://api.openai.com/v1/decisions";
@@ -23,12 +23,7 @@ export async function scoreOpenAiDecisions(
     input: payload,
     questions: [{ type: "predicate", name: QUESTION_NAME, instructions: prompt }],
   };
-  await confirmSend(deps.beforeSend);
-  const response = await postJson(deps.fetch, OPENAI_DECISIONS_URL, headers, body);
-  if (!response.ok) {
-    throw statusError(response.status, response.body, response.retryAfter, deps.now());
-  }
-  const answers = (response.body as { answers?: unknown } | null)?.answers;
+  const answers = ((await postMail(deps, OPENAI_DECISIONS_URL, headers, body)) as { answers?: unknown } | null)?.answers;
   // Only the answer to the question that was asked counts, and only as the type it was asked as.
   const answer = Array.isArray(answers)
     ? (answers.find((item) => typeof item === "object" && item !== null && (item as { name?: unknown }).name === QUESTION_NAME) as

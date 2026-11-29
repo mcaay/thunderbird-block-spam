@@ -96,7 +96,7 @@ describe("HTTP helpers", () => {
     await scoreSystemOne(accessPoint({ type: "systemone", endpoint: "http://localhost:8000/v1/systemone" }), PROMPT, PAYLOAD, context);
     await postForm(http.fetch, "https://auth.example/token", { grant_type: "refresh_token" });
     await request(http.fetch, "https://api.example.com/v1/models", { method: "GET" });
-    // A GET that names its own redirect mode keeps it.
+    // A request that asks to follow a redirect does not follow one either.
     await request(http.fetch, "https://api.example.com/v1/other", { method: "GET", redirect: "follow" });
     expect(http.requests.map((sent) => [sent.credentials, sent.headers["accept-language"], sent.headers["user-agent"]])).toEqual(
       Array(4).fill(["omit", "en", REQUEST_USER_AGENT]),
@@ -105,12 +105,13 @@ describe("HTTP helpers", () => {
       headers: { authorization: "Bearer k", "accept-language": "en", "user-agent": REQUEST_USER_AGENT },
       credentials: "omit",
       referrerPolicy: "no-referrer",
+      redirect: "error",
     });
     expect(http.requests.map((sent) => [sent.method, sent.redirect])).toEqual([
       ["POST", "error"],
       ["POST", "error"],
       ["GET", "error"],
-      ["GET", "follow"],
+      ["GET", "error"],
     ]);
   });
 
