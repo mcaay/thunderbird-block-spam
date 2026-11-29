@@ -86,71 +86,143 @@ const PGP_ARMOR = "-----BEGIN PGP MESSAGE-----";
 type Encryption = "encrypted" | "plain" | "unreadable";
 
 /**
- * The values of the parameters of a Content-Type value, by lowercased name, unquoted. Null when they cannot be read:
- * an unterminated quote, a comment, or a parameter in the split or encoded form of RFC 2231 ("smime-type*0=").
+ * The values of the parameters of a Content-Type value, by lowercased name, unquoted, read left to right in one pass.
+ * Null when they cannot be read: an unterminated quote, a comment, text after a quoted value, or a parameter in the
+ * split or encoded form of RFC 2231 ("smime-type*0=").
  */
 function contentTypeParameters(type: string): Map<string, string[]> | null {
   const parameters = new Map<string, string[]>();
+  const length = type.length;
   let index = type.indexOf(";");
-  while (index >= 0 && index < type.length) {
-    index += 1;
-    const equals = type.indexOf("=", index);
-    const next = type.indexOf(";", index);
-    if (equals < 0 || (next >= 0 && next < equals)) {
-      if (/[("]/.test(type.slice(index, next < 0 ? type.length : next))) {
+  if (index < 0) {
+    return parameters;
+  }
+  index += 1;
+  while (index < length) {
+    let name = "";
+    while (index < length && type.charAt(index) !== "=" && type.charAt(index) !== ";") {
+      const char = type.charAt(index);
+      if (char === "(" || char === '"') {
         return null;
       }
-      index = next;
+      name += char;
+      index += 1;
+    }
+    if (index >= length || type.charAt(index) === ";") {
+      // A part without a value says nothing.
+      index += 1;
       continue;
     }
-    const name = type.slice(index, equals).trim().toLowerCase();
-    if (name.includes("*") || name.includes("(") || name.includes('"')) {
+    index += 1;
+    name = name.trim().toLowerCase();
+    if (name.includes("*")) {
       return null;
     }
-    let position = equals + 1;
-    while (position < type.length && /\s/.test(type.charAt(position))) {
-      position += 1;
+    while (index < length && /\s/.test(type.charAt(index))) {
+      index += 1;
     }
     let value = "";
-    if (type.charAt(position) === '"') {
-      position += 1;
-      while (position < type.length && type.charAt(position) !== '"') {
-        if (type.charAt(position) === "\\" && position + 1 < type.length) {
-          position += 1;
+    if (type.charAt(index) === '"') {
+      index += 1;
+      let closed = false;
+      while (index < length) {
+        const char = type.charAt(index);
+        if (char === "\\" && index + 1 < length) {
+          value += type.charAt(index + 1);
+          index += 2;
+        } else if (char === '"') {
+          closed = true;
+          index += 1;
+          break;
+        } else {
+          value += char;
+          index += 1;
         }
-        value += type.charAt(position);
-        position += 1;
       }
-      if (position >= type.length) {
+      if (!closed) {
         return null;
       }
-      position += 1;
+      for (; index < length && type.charAt(index) !== ";"; index += 1) {
+        if (!/\s/.test(type.charAt(index))) {
+          return null;
+        }
+      }
     } else {
-      while (position < type.length && type.charAt(position) !== ";") {
-        value += type.charAt(position);
-        position += 1;
+      for (; index < length && type.charAt(index) !== ";"; index += 1) {
+        const char = type.charAt(index);
+        if (char === "(" || char === '"') {
+          return null;
+        }
+        value += char;
       }
     }
-    const rest = type.indexOf(";", position);
-    const between = type.slice(position, rest < 0 ? type.length : rest);
-    if (/[("]/.test(value) || between.trim() !== "") {
-      return null;
+    index += 1;
+    const clean = value.trim().toLowerCase();
+    const values = parameters.get(name);
+    if (values === undefined) {
+      parameters.set(name, [clean]);
+    } else {
+      values.push(clean);
     }
-    parameters.set(name, [...(parameters.get(name) ?? []), value.trim().toLowerCase()]);
-    index = rest;
   }
   return parameters;
+}
+
+/** The media type of a Content-Type value, lowercased: "text/plain" of "text/plain; charset=utf-8". */
+function mediaType(type: string): string {
+  return (/^\s*([^;\s(]*)/.exec(type)?.[1] ?? "").toLowerCase();
+}
+
+/** The parameter of a file name, plain or in the forms of RFC 2231 (split with "*0=", encoded with "*="). */
+const FILE_NAME_PARAMETER = /(?:^|;)\s*((?:file)?name)(?:\*(\d{1,3}))?(\*)?\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;]*))/gi;
+
+/**
+ * The file names a Content-Type ("name") or Content-Disposition ("filename") value gives, lowercased, read
+ * leniently: quoted or not, split and encoded as RFC 2231 allows. Nothing is refused, so that an ordinary attachment
+ * with an encoded name is never taken for one that cannot be read.
+ */
+export function fileNames(value: string): string[] {
+  const names = new Map<string, Map<number, string>>();
+  for (const match of value.slice(0, 20000).matchAll(FILE_NAME_PARAMETER)) {
+    const base = (match[1] ?? "").toLowerCase();
+    const part = match[2] === undefined ? -1 : Number(match[2]);
+    let text = match[4] === undefined ? (match[5] ?? "").trim() : match[4].replace(/\\(.)/g, "$1");
+    if (match[3] !== undefined) {
+      // charset'language'percent-encoded, the charset and the language only on the first part.
+      if (part <= 0) {
+        text = text.replace(/^[^']*'[^']*'/, "");
+      }
+      text = text.replace(/%([0-9a-f]{2})/gi, (_all, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
+    }
+    // "filename*=" stands next to a plain "filename=" as a name of its own; the parts of a split name join.
+    const key = part < 0 && match[3] !== undefined ? `${base}*` : base;
+    const parts = names.get(key) ?? new Map<number, string>();
+    if (!parts.has(part)) {
+      parts.set(part, text);
+    }
+    names.set(key, parts);
+  }
+  return [...names.values()].map((parts) => [...parts].sort(([a], [b]) => a - b).map(([, text]) => text).join("").trim().toLowerCase());
+}
+
+/** A file of S/MIME enveloped data, as some programs send it: application/octet-stream named "smime.p7m". */
+function namesP7m(names: readonly string[]): boolean {
+  return names.some((name) => name.replace(/["'\s.]+$/, "").endsWith(".p7m"));
 }
 
 /**
  * What a Content-Type says: OpenPGP/MIME and S/MIME with enveloped data (or no smime-type) are encrypted, signed-only
  * S/MIME says so in its parsed parameters. An S/MIME part whose kind cannot be told (an unknown, repeated or
- * unreadable smime-type, or compressed data, which can hold anything) is unreadable.
+ * unreadable smime-type, or compressed data, which can hold anything) is unreadable. `names`: the file names of the
+ * part, of which one ending in ".p7m" makes application/octet-stream encrypted.
  */
-function typeEncryption(type: string): Encryption {
-  const media = /^\s*([^;\s(]*)/.exec(type)?.[1] ?? "";
+function typeEncryption(type: string, names: readonly string[] = []): Encryption {
+  const media = mediaType(type);
   if (media === "multipart/encrypted" || media === "application/pgp-encrypted") {
     return "encrypted";
+  }
+  if (media === "application/octet-stream") {
+    return namesP7m([...names, ...fileNames(type)]) ? "encrypted" : "plain";
   }
   if (media !== "application/pkcs7-mime" && media !== "application/x-pkcs7-mime") {
     return "plain";
@@ -174,16 +246,50 @@ function typeEncryption(type: string): Encryption {
   return kind === "signed-data" || kind === "certs-only" ? "plain" : "unreadable";
 }
 
+/**
+ * What every Content-Type of one part says together (the values of its headers and the type Thunderbird parsed),
+ * with its file names: "encrypted" when one of them says so; "unreadable" when one cannot be read or they name
+ * different media types, so that a plain first value never hides an encrypted one; "plain" otherwise. A value
+ * without parameters next to one of the same media type with parameters is that value without its detail, as
+ * Thunderbird reports a type, and adds nothing; message/rfc822 next to another type is the envelope of a message
+ * whose own header gives the other.
+ */
+function typesEncryption(types: readonly string[], names: readonly string[]): Encryption {
+  const values = types.map((type) => type.trim().toLowerCase()).filter((type) => type !== "");
+  const detailed = new Set(values.filter((type) => type.includes(";")).map(mediaType));
+  const telling = values.filter((type) => type.includes(";") || !detailed.has(mediaType(type)));
+  let result: Encryption = "plain";
+  for (const type of telling) {
+    const said = typeEncryption(type, names);
+    if (said === "encrypted") {
+      return "encrypted";
+    }
+    if (said === "unreadable") {
+      result = "unreadable";
+    }
+  }
+  const media = new Set(telling.map(mediaType));
+  if (media.size > 1) {
+    media.delete("message/rfc822");
+  }
+  return media.size > 1 ? "unreadable" : result;
+}
+
+/** The file names a part gives: Thunderbird's name of the part and the names of its Content-Disposition. */
+function partNames(part: Pick<MimePart, "filename" | "disposition">): string[] {
+  return [...(part.filename === undefined ? [] : [part.filename.toLowerCase()]), ...fileNames(part.disposition ?? "")];
+}
+
 /** Parts nested deeper than this are not looked at: the structure counts as unreadable. */
 const MAX_STRUCTURE_DEPTH = 64;
 
 /**
  * An encrypted part at any depth, a part Thunderbird says it decrypted, or the armor of an OpenPGP message in a text
- * part: "encrypted". A structure that was cut at its depth limit, or an S/MIME part whose kind cannot be told:
- * "unreadable", unless an encrypted part was found.
+ * part: "encrypted". A structure that was cut at its depth limit, an S/MIME part whose kind cannot be told, or a part
+ * whose Content-Types disagree: "unreadable", unless an encrypted part was found.
  */
 function structureEncryption(part: MimePart, depth: number): Encryption {
-  const own = typeEncryption(part.contentType);
+  const own = typesEncryption([part.contentType, ...(part.otherTypes ?? [])], partNames(part));
   if (own === "encrypted" || (part.decryption !== undefined && part.decryption !== "none")) {
     return "encrypted";
   }
@@ -350,13 +456,14 @@ export class MessageReader {
   private encryptionPromise: Promise<"encrypted" | "plain" | "unreadable"> | null = null;
 
   private async readEncryption(): Promise<"encrypted" | "plain" | "unreadable"> {
-    let type: string;
+    let top: Encryption;
     try {
-      type = ((await this.headers())["content-type"]?.[0] ?? "").toLowerCase();
+      // Every Content-Type of the message, not only the first one.
+      const headers = await this.headers();
+      top = typesEncryption(headers["content-type"] ?? [], (headers["content-disposition"] ?? []).flatMap(fileNames));
     } catch {
       return "unreadable";
     }
-    const top = typeEncryption(type);
     if (top === "encrypted") {
       return "encrypted";
     }

@@ -775,6 +775,42 @@ describe("encrypted mail", () => {
     expect(h.ai.calls).toHaveLength(1);
   });
 
+  it("knows S/MIME sent as application/octet-stream by its .p7m name, and reads every Content-Type, at the top and nested", async () => {
+    const h = await ready();
+    const part = (contentType: string, extra: Partial<MimePart> = {}): MimePart => ({ contentType, parts: [], ...extra });
+    const mixed = (...parts: MimePart[]): MimePart => part("multipart/mixed; boundary=a", { parts });
+    // At the top, as the headers of the message say.
+    h.mail.put(INBOX1, { author: "top-name@unknown.example", date: arrived(h), headers: { "content-type": ['application/octet-stream; name="smime.p7m"'] } });
+    h.mail.put(INBOX1, { author: "top-file@unknown.example", date: arrived(h), headers: { "content-type": ["application/octet-stream"], "content-disposition": ["attachment; filename*=UTF-8''smime.p7m"] } });
+    h.mail.put(INBOX1, { author: "top-two@unknown.example", date: arrived(h), headers: { "content-type": ["text/plain; charset=utf-8", "application/pkcs7-mime; smime-type=enveloped-data"] } });
+    // Nested, as Thunderbird reports the structure.
+    h.mail.put(INBOX1, { author: "nested-name@unknown.example", date: arrived(h), structure: mixed(part("text/plain", { body: "Hi" }), part("application/octet-stream", { filename: "SMIME.P7M" })) });
+    h.mail.put(INBOX1, { author: "nested-file@unknown.example", date: arrived(h), structure: mixed(part("application/octet-stream", { disposition: 'attachment; filename*0="smime"; filename*1=".p7m"' })) });
+    h.mail.put(INBOX1, { author: "nested-parsed@unknown.example", date: arrived(h), structure: mixed(part("text/plain; charset=utf-8", { otherTypes: ["application/pkcs7-mime"], body: "Hi" })) });
+    // Two types that disagree say nothing certain: the message waits, and the third time it stays where it is.
+    h.mail.put(INBOX1, { author: "disagree@unknown.example", date: arrived(h), structure: mixed(part("text/plain", { otherTypes: ["application/zip"], body: "Hi" })) });
+    h.mail.put(INBOX1, { author: "top-disagree@unknown.example", date: arrived(h), headers: { "content-type": ["text/plain", "text/html"] } });
+    // An ordinary attachment with an encoded name, Thunderbird's type of a message and a type without its detail are plain.
+    const attachment = part("application/octet-stream", { filename: "invoice.pdf", disposition: "attachment; filename*=utf-8''faktura%20pa%c5%badziernik.pdf" });
+    const signed = part("application/pkcs7-mime; smime-type=signed-data", { otherTypes: ["application/pkcs7-mime"] });
+    h.mail.put(INBOX1, { author: "plain@unknown.example", date: arrived(h), structure: part("multipart/mixed; boundary=a", { otherTypes: ["message/rfc822"], parts: [part("text/plain", { body: "Hi" }), attachment, signed] }) });
+    for (let tick = 0; tick < 3; tick += 1) {
+      await h.engine.tick();
+    }
+    expect(Object.fromEntries(h.log().map((entry) => [entry.sender, entry.reason]))).toEqual({
+      "top-name@unknown.example": "encrypted",
+      "top-file@unknown.example": "encrypted",
+      "top-two@unknown.example": "encrypted",
+      "nested-name@unknown.example": "encrypted",
+      "nested-file@unknown.example": "encrypted",
+      "nested-parsed@unknown.example": "encrypted",
+      "disagree@unknown.example": "unreadable",
+      "top-disagree@unknown.example": "unreadable",
+      "plain@unknown.example": "ai-below",
+    });
+    expect(h.ai.calls).toHaveLength(1);
+  });
+
   it("counts as not scored in a test", async () => {
     const h = await ready();
     const msg = h.mail.put(INBOX1, { author: "a@unknown.example", date: arrived(h), headers: { "content-type": ["multipart/encrypted; boundary=x"] } });

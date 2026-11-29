@@ -42,8 +42,14 @@ export interface MailPort {
 
 /** One part of a message, not decrypted. */
 export interface MimePart {
-  /** The Content-Type with its parameters, lowercased. */
+  /** The Content-Type with its parameters, lowercased: the first value of the part's header, or the type Thunderbird gives. */
   contentType: string;
+  /** Every other Content-Type of the part, lowercased: further values of its header, and the type Thunderbird parsed. */
+  otherTypes?: string[];
+  /** The name Thunderbird gives the part when it is a file. */
+  filename?: string;
+  /** The Content-Disposition of the part as it carries it, lowercased, for the file name it gives. */
+  disposition?: string;
   /** The text of a text part, as the message carries it. */
   body?: string;
   /** Thunderbird's own word that the part was encrypted ("success", "fail" or "skipped"), where it gives one. */
