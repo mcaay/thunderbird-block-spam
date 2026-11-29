@@ -38,6 +38,8 @@ export const REASONS = {
   /** The user keeps the mail of this account away from AI services. */
   aiOffAccount: "ai-off-account",
   aiFailed: "ai-failed",
+  /** An answer was cut off at the output cap, or was far too long to be a score: no other service got the message. */
+  aiCutOff: "ai-cut-off",
   /** Scoring is paused: the most messages an hour were sent already. */
   aiLimit: "ai-limit",
   /** The receiving server says the sender on the white list was forged: the message is not trusted and not sent. */

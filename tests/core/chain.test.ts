@@ -43,6 +43,7 @@ describe("chain", () => {
       attempts: [],
       stateChanged: false,
       cancelled: false,
+      cutOff: false,
     });
     expect(calls).toEqual(["a"]);
   });
@@ -334,6 +335,41 @@ describe("chain", () => {
     expect(calls).toEqual(["b"]);
   });
 
+  it("ends the chain at an answer that was cut off: no later service gets the message, and the result says so", async () => {
+    const probed: string[] = [];
+    const probe = async (point: AccessPoint): Promise<number> => {
+      probed.push(point.id);
+      return 0.9;
+    };
+    for (const cut of [new AccessPointError("cut-off", "the answer was cut off"), new AccessPointError("cut-off", "the answer is too long")]) {
+      const list = points();
+      const { calls, score } = scorer({ a: transient(), b: cut, c: 0.1 });
+      probed.length = 0;
+      const result = await runChain(list, score, () => NOW, { probe });
+      expect(calls, cut.message).toEqual(["a", "b"]);
+      expect(result).toMatchObject({ verdict: null, cutOff: true, cancelled: false, attempts: [{ accessPoint: "A", error: "HTTP 500" }, { accessPoint: "B", error: cut.message }] });
+      // The sample passed: the failure was of this message, and the service stays in use.
+      expect(probed).toEqual(["b"]);
+      expect(list[1]).toMatchObject({ needsAttention: false, cooldownUntil: 0, lastError: cut.message });
+      expect(list[1]?.hold).toBeUndefined();
+    }
+  });
+
+  it("holds a service whose sample is cut off too, and still sends the message to no later service", async () => {
+    const list = points();
+    const { calls, score } = scorer({ a: new AccessPointError("cut-off", "the answer was cut off"), b: 0.1 });
+    const result = await runChain(list, score, () => NOW, { probe: async () => Promise.reject(new AccessPointError("cut-off", "the answer was cut off")) });
+    expect(calls).toEqual(["a"]);
+    expect(result).toMatchObject({ verdict: null, cutOff: true, stateChanged: true });
+    expect(list[0]).toMatchObject({ needsAttention: true, hold: "sample", lastError: "the answer was cut off" });
+    // A sample that fails for a reason that passes leaves the service in use; the message still goes nowhere else.
+    const again = points();
+    const other = scorer({ a: new AccessPointError("cut-off", "the answer is incomplete"), b: 0.1 });
+    expect(await runChain(again, other.score, () => NOW, { probe: async () => Promise.reject(transient()) })).toMatchObject({ verdict: null, cutOff: true });
+    expect(other.calls).toEqual(["a"]);
+    expect(again[0]).toMatchObject({ needsAttention: false, lastError: "the answer is incomplete" });
+  });
+
   it("has no verdict when all access points fail", async () => {
     const list = points();
     const result = await runChain(list, scorer({ a: transient(), b: quota(), c: unauthorized() }).score, () => NOW);
@@ -344,7 +380,7 @@ describe("chain", () => {
 
   it("has no verdict and is not available when none is enabled", async () => {
     const none = await runChain([], scorer({}).score, () => NOW);
-    expect(none).toEqual({ verdict: null, available: false, attempts: [], stateChanged: false, cancelled: false });
+    expect(none).toEqual({ verdict: null, available: false, attempts: [], stateChanged: false, cancelled: false, cutOff: false });
     const disabled = await runChain([accessPoint({ enabled: false })], scorer({}).score, () => NOW);
     expect(disabled.available).toBe(false);
   });

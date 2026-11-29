@@ -884,10 +884,13 @@ export function aiSection(shell: Shell): Section {
         endpointHint.textContent = whole;
       }
     };
-    /** Said under the key field only for a server on this computer, where it is true. */
+    /**
+     * Said under the key field by where the server is: one on this computer usually needs no key, and a key of a
+     * provider can run up a bill, which a spend limit there bounds.
+     */
     const keyLocalHint = h("span");
     const drawKeyHint = (): void => {
-      const text = type !== "chatgpt" && isLocal(endpoint.value) ? ` ${t("keyHintLocal")}` : "";
+      const text = type === "chatgpt" ? "" : ` ${t(isLocal(endpoint.value) ? "keyHintLocal" : "keyHintSpend")}`;
       if (keyLocalHint.textContent !== text) {
         keyLocalHint.textContent = text;
       }

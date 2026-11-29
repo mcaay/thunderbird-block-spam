@@ -193,9 +193,10 @@ export async function scoreOpenAiChat(
   if ((typeof message.refusal === "string" && message.refusal !== "") || choice?.finish_reason === "content_filter") {
     throw new AccessPointError("transient", DIAGNOSTICS.refused);
   }
-  // An answer the server says it cut off never counts, also when what came is a number.
+  // An answer the server says it cut off never counts, also when what came is a number, and no other service gets the
+  // message: it would most likely be billed to its cap too.
   if (choice?.finish_reason === "length") {
-    throw new AccessPointError("transient", DIAGNOSTICS.cutOff);
+    throw new AccessPointError("cut-off", DIAGNOSTICS.cutOff);
   }
   const score = parseLlmScore(replyText(message));
   if (score === null) {

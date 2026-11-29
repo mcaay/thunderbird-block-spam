@@ -27,7 +27,10 @@ export const REQUEST_TIMEOUT_MS = 30 * 1000;
 
 /**
  * How an access point failed.
- * - transient: network error, timeout, HTTP 5xx, refusal or an answer that was cut off. The next access point is tried.
+ * - transient: network error, timeout, HTTP 5xx or refusal. The next access point is tried.
+ * - cut-off: an answer cut off at the output cap, or far too long to be a score. It is final for the message: no other
+ *   access point gets it (another one would most likely be billed to its cap too), and the message has no verdict
+ *   (ChainResult.cutOff). Probed like auth: the access point needs attention when the sample fails too.
  * - quota: HTTP 429 or 402, or a quota error. The access point is skipped until retryAfterMs has passed, or for 10 minutes.
  * - auth: HTTP 401 or 403, or a service that cannot be asked (no sign-in, no permission, consent withdrawn). The
  *   access point needs attention and is held ("sample") until the user saves it again or a Test passes, when the
@@ -38,14 +41,15 @@ export const REQUEST_TIMEOUT_MS = 30 * 1000;
  *   held ("tool") at once, without a probe, until the user saves it, because a harmless sample proves nothing about
  *   the next message.
  */
-export type FailureKind = "transient" | "quota" | "auth" | "setup" | "tool";
+export type FailureKind = "transient" | "cut-off" | "quota" | "auth" | "setup" | "tool";
 
 /** HTTP statuses that say the request is wrong whatever it carries: a bad request, no such model or address, a request that cannot be processed. */
 export const SETUP_STATUSES: readonly number[] = [400, 404, 422];
 
 /**
  * The answers that hold no score, whatever the message: no answer at all (also an empty one), one whose text is not
- * where an answer carries it, one that is not a number or a probability, or one far too long to be one.
+ * where an answer carries it, or one that is not a number or a probability. One far too long to be a score is cut off
+ * (CUT_OFF_DIAGNOSTICS).
  */
 export const SETUP_DIAGNOSTICS: readonly string[] = [
   DIAGNOSTICS.answerMissing,
@@ -53,11 +57,17 @@ export const SETUP_DIAGNOSTICS: readonly string[] = [
   DIAGNOSTICS.malformed,
   DIAGNOSTICS.notNumber,
   DIAGNOSTICS.notProbability,
-  DIAGNOSTICS.tooLong,
 ];
 
+/**
+ * The answers that were cut off (kind "cut-off"): at the output cap, as incomplete, or far too long to be a score (a
+ * ChatGPT plan answer longer than a score can be, or whose stream is larger than the limit). A service whose built-in
+ * sample is cut off too needs the user, as after a failure of SETUP_DIAGNOSTICS.
+ */
+export const CUT_OFF_DIAGNOSTICS: readonly string[] = [DIAGNOSTICS.cutOff, DIAGNOSTICS.incomplete, DIAGNOSTICS.tooLong, DIAGNOSTICS.tooLarge];
+
 /** The failure kinds after which the built-in sample is scored to tell a failure of one message from one of the service. */
-const PROBED: ReadonlySet<FailureKind> = new Set(["auth", "setup"]);
+const PROBED: ReadonlySet<FailureKind> = new Set(["auth", "setup", "cut-off"]);
 
 /** The failure kinds that need the user, once the sample failed too where one is sent. */
 const ATTENTION: ReadonlySet<FailureKind> = new Set(["auth", "setup", "tool"]);
@@ -132,6 +142,8 @@ export interface ChainResult {
   stateChanged: boolean;
   /** The chain ended because the message was no longer to be scored (see ChainOptions.stop and SendCancelled). */
   cancelled: boolean;
+  /** The chain ended without a verdict because an answer was cut off (FailureKind "cut-off"): no later service was asked. */
+  cutOff: boolean;
 }
 
 export function isAvailable(point: AccessPoint, now: number): boolean {
@@ -208,6 +220,7 @@ export async function runChain(
     attempts: [],
     stateChanged: false,
     cancelled: false,
+    cutOff: false,
   };
   for (const point of points) {
     if (!isAvailable(point, now())) {
@@ -256,31 +269,41 @@ export async function runChain(
       let failure = asFailure(error);
       result.attempts.push({ accessPoint: point.name, error: failure.message });
       let diagnostic = failure.message;
+      // An answer that was cut off ends the chain for this message, whatever its sample shows about the service.
+      const cutOff = failure.kind === "cut-off";
       if (PROBED.has(failure.kind) && options.probe !== undefined && mayChange(failure.kind)) {
-        // The failure counts for this message only, unless the sample fails too.
+        // The failure counts for this message only, unless the sample fails too. A sample that is cut off as well
+        // shows a service that cuts off every answer: it needs the user, as after a failure that does not depend on the message.
         const sample = await options.probe(point).then(
           () => null,
-          (probeError: unknown) => asFailure(probeError),
+          (probeError: unknown) => {
+            const failed = asFailure(probeError);
+            return failed.kind === "cut-off" ? new AccessPointError("setup", failed.message) : failed;
+          },
         );
-        failure = sample ?? new AccessPointError("transient", failure.message);
+        failure = sample ?? new AccessPointError(cutOff ? "cut-off" : "transient", failure.message);
         if (sample !== null && ATTENTION.has(sample.kind)) {
           // What the sample got is why the service needs the user: its remedy is read from it.
           diagnostic = sample.message;
         }
       }
-      if (!mayChange(failure.kind)) {
-        // Edited, or held by another request, while this one or its sample ran: that stays as it is.
-        continue;
+      if (mayChange(failure.kind)) {
+        point.lastError = diagnostic;
+        if (failure.kind === "quota") {
+          point.cooldownUntil = now() + cooldownMs(failure.retryAfterMs);
+        } else if (ATTENTION.has(failure.kind)) {
+          // Held: after a tool call until Save, after a failure that the sample got too until Save or a Test that passes.
+          point.needsAttention = true;
+          point.hold = failure.kind === "tool" ? "tool" : "sample";
+        }
+        result.stateChanged = true;
       }
-      point.lastError = diagnostic;
-      if (failure.kind === "quota") {
-        point.cooldownUntil = now() + cooldownMs(failure.retryAfterMs);
-      } else if (ATTENTION.has(failure.kind)) {
-        // Held: after a tool call until Save, after a failure that the sample got too until Save or a Test that passes.
-        point.needsAttention = true;
-        point.hold = failure.kind === "tool" ? "tool" : "sample";
+      // Otherwise edited, or held by another request, while this one or its sample ran: that stays as it is.
+      if (cutOff) {
+        // No other service gets the message: the next one would most likely be billed to its cap for it too.
+        result.cutOff = true;
+        break;
       }
-      result.stateChanged = true;
     }
   }
   return result;

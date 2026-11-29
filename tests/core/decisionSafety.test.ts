@@ -1778,7 +1778,7 @@ describe("the decision must still be wanted", () => {
     h.state.accessPoints = [accessPoint({ id: "a", name: "A" }), accessPoint({ id: "b", name: "B" })];
     askingAi(h, (point) => {
       if (point.id === "a") {
-        throw new AccessPointError("transient", "the answer was cut off");
+        throw new AccessPointError("transient", "the model refused to answer");
       }
       return 0.2;
     });
@@ -1927,11 +1927,11 @@ describe("strict answers", () => {
   it("counts only a number from the AI layer: an answer it rejects, or one that is no number, is a failure and the next service answers", async () => {
     const h = await ready();
     h.state.accessPoints = [accessPoint({ id: "a", name: "A" }), accessPoint({ id: "b", name: "B" }), accessPoint({ id: "c", name: "C" })];
-    h.ai.replies = { a: new AccessPointError("transient", "the answer is incomplete"), b: () => Number.NaN, c: 0.1 };
+    h.ai.replies = { a: new AccessPointError("transient", "the model refused to answer"), b: () => Number.NaN, c: 0.1 };
     h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
     await h.engine.tick();
     expect(h.log()[0]).toMatchObject({ outcome: "passed", accessPoint: "C", score: 0.1 });
-    expect(h.state.accessPoints.map((point) => point.lastError)).toEqual(["the answer is incomplete", "invalid score", ""]);
+    expect(h.state.accessPoints.map((point) => point.lastError)).toEqual(["the model refused to answer", "invalid score", ""]);
   });
 });
 
