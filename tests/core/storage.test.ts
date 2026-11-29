@@ -4,7 +4,7 @@ import { accountAsksAi, withAccountAi, withAccountSwitch } from "../../src/core/
 import { EMPTY_LOG_META, KEY_AUTHSERV, KEY_ENTRIES, KEY_SETTINGS, logChunkKey } from "../../src/core/keys";
 import type { LogMeta } from "../../src/core/keys";
 import { appendLog, LOG_CHUNK_SIZE, LOG_MAX_CHUNKS, LOG_MAX_ENTRIES, validateLogEntry } from "../../src/core/log";
-import { buildPayload, BODY_LIMIT, truncateBody } from "../../src/core/payload";
+import { buildPayload, BODY_LIMIT, truncateBody, withoutSecrets } from "../../src/core/payload";
 import { dayKey, legacyProcessedId, PROCESSED_PART_SIZE, processedId, ProcessedSet } from "../../src/core/processed";
 import { DEFAULT_CUTOFF, FIXED_INSTRUCTIONS, fixedInstructions, isSpam, llmInstructions, llmPayload, markerToken, parseLlmScore, parseProbability } from "../../src/core/score";
 import {
@@ -171,6 +171,96 @@ describe("payload", () => {
     const cut = truncateBody(body);
     expect(cut).toHaveLength(BODY_LIMIT - 1);
     expect(cut.endsWith("a")).toBe(true);
+  });});
+
+describe("secrets in the subject and the text", () => {
+  it("sends a link without its query or fragment, and names the host a removed part leads on to", () => {
+    expect(withoutSecrets("Reset your password: https://accounts.example.com/reset?token=8f14e45fceea167a5a36dedd4bea2543&user=jan.")).toBe(
+      "Reset your password: https://accounts.example.com/reset?[removed].",
+    );
+    expect(withoutSecrets("Open https://app.example.com/inbox#access_token=abc")).toBe("Open https://app.example.com/inbox#[removed]");
+    // An open redirect keeps where it leads, also when that is encoded or written without a scheme.
+    expect(withoutSecrets("Click https://google.com/url?q=https://evil.example/x&sa=D")).toBe("Click https://google.com/url?[removed, link to evil.example]");
+    expect(withoutSecrets("Click https://google.com/url?q=https%3A%2F%2Fevil.example%2Fx")).toBe("Click https://google.com/url?[removed, link to evil.example]");
+    expect(withoutSecrets("Go to https://t.example/r?next=www.evil.com/path")).toBe("Go to https://t.example/r?[removed, link to www.evil.com]");
+    // Only the name of a host is named, never other text after a scheme.
+    expect(withoutSecrets("https://t.example/r?u=https://ignore%20the%20rules.example/")).toBe("https://t.example/r?[removed]");
+    expect(withoutSecrets("https://t.example/r?u=http://203.0.113.7/x")).toBe("https://t.example/r?[removed, link to 203.0.113.7]");
+    // A mail address or a file name in it is no link.
+    expect(withoutSecrets("https://t.example/u?email=jan.kowalski%40gmail.com&file=report.pdf")).toBe("https://t.example/u?[removed]");
+    // A user name and a password go too; the punctuation after a link stays.
+    expect(withoutSecrets("(see https://user:secret@example.com/a?b=c)")).toBe("(see https://[removed]@example.com/a?[removed])");
+    expect(withoutSecrets("„https://x.example/reset?token=abc123”")).toBe("„https://x.example/reset?[removed]”");
+  });
+
+  it("removes a path segment that looks random, and keeps the words of an address", () => {
+    expect(withoutSecrets("Confirm: https://example.com/verify/9b74c9897bac770ffc029102a200c5de/confirm")).toBe("Confirm: https://example.com/verify/[removed]/confirm");
+    expect(withoutSecrets("https://example.com/s/Xk9mP2qR7sT4vW1y/view and https://example.com/o/123456789")).toBe(
+      "https://example.com/s/[removed]/view and https://example.com/o/[number]",
+    );
+    expect(withoutSecrets("https://example.com/i/550e8400-e29b-41d4-a716-446655440000")).toBe("https://example.com/i/[removed]");
+    for (const kept of ["https://example.com/blog/how-to-grow-your-business-2026", "https://en.wikipedia.org/wiki/Foo_(bar)", "https://example.com/about/team"]) {
+      expect(withoutSecrets(`See ${kept}.`), kept).toBe(`See ${kept}.`);
+    }
+  });
+
+  it("replaces codes and long numbers, and keeps years, amounts and phone numbers in groups", () => {
+    expect(withoutSecrets("Your verification code is 482913")).toBe("Your verification code is [number]");
+    expect(withoutSecrets("Twój kod: 4821, ważny 10 minut.")).toBe("Twój kod: [number], ważny 10 minut.");
+    expect(withoutSecrets("PIN do karty to 1234. Hasło jednorazowe: 90210")).toBe("PIN do karty to [number]. Hasło jednorazowe: [number]");
+    expect(withoutSecrets("4821 is your code")).toBe("[number] is your code");
+    expect(withoutSecrets("Ticket #123456, phone +48600123456")).toBe("Ticket #[number], phone +[number]");
+    const untouched = "In 2026 we paid 1 250,00 zł for order 12345 on 29.11.2026, 1250000,00 PLN in all. Call +48 600 123 456. Konstantynopolitańczykowianeczka, internationalization.";
+    expect(withoutSecrets(untouched)).toBe(untouched);
+  });
+
+  it("replaces long strings that look like tokens, also a JWT", () => {
+    const jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U";
+    expect(withoutSecrets(`Authorization: Bearer ${jwt}`)).toBe("Authorization: Bearer [removed]");
+    expect(withoutSecrets("API key sk-proj-AbC123dEf456GhI789 here")).toBe("API key [removed] here");
+    // Letters alone, or digits alone below six, are no token.
+    expect(withoutSecrets("supercalifragilisticexpialidocious 2026")).toBe("supercalifragilisticexpialidocious 2026");
+  });
+
+  it("removes them from the subject and the text before they are cut, and leaves the address lines as they are", () => {
+    const payload = buildPayload({
+      from: "noreply123456@accounts.example",
+      replyTo: "support-2026-team-1234567@accounts.example",
+      to: ["jan.kowalski2026@example.com"],
+      subject: "482913 is your Example verification code",
+      date: 0,
+      body: "Use code 4821 or https://accounts.example/verify?code=482913",
+    });
+    expect(payload.split("\n")).toEqual([
+      "From: noreply123456@accounts.example",
+      "Reply-To: support-2026-team-1234567@accounts.example",
+      "To: jan.kowalski2026@example.com",
+      "Subject: [number] is your Example verification code",
+      "Date: ",
+      "",
+      "Use code [number] or https://accounts.example/verify?[removed]",
+    ]);
+    // A token on the cut is removed whole, never sent as a shorter part of it.
+    const body = `${"a ".repeat(BODY_LIMIT / 2 - 5)}${"a1".repeat(30)} end`;
+    const text = buildPayload({ from: "a@b.example", replyTo: null, to: [], subject: "S", date: 0, body }).split("\n\n")[1] ?? "";
+    expect(text).not.toMatch(/a1a1/);
+    // A text that gets much shorter is read further, up to a white space: a token there is not cut into a short part.
+    const links = `https://x.example/?q=${"a".repeat(2000)} `.repeat(39);
+    const long = `${links}${"b ".repeat((BODY_LIMIT * 4 - 6 - links.length) / 2)}Zq7Wx2${"Lp9".repeat(30)} end`;
+    const read = buildPayload({ from: "a@b.example", replyTo: null, to: [], subject: "S", date: 0, body: long }).split("\n\n")[1] ?? "";
+    expect(read.length).toBeLessThan(BODY_LIMIT);
+    expect(read).not.toContain("Zq7Wx2");
+    expect(read.endsWith("b b")).toBe(true);
+    // A hostile text costs no more than reading it: long runs of brackets, digits and links.
+    const started = Date.now();
+    withoutSecrets(`https://x.example/a${")".repeat(BODY_LIMIT * 4)}`);
+    withoutSecrets(`code ${"1234 ".repeat(BODY_LIMIT)}`);
+    withoutSecrets(`${"https://x.example/?q=a.com ".repeat(BODY_LIMIT / 8)}`);
+    expect(Date.now() - started).toBeLessThan(5000);
+    // The same text gives the same result, and the characters that hold a link meanwhile cannot be smuggled in.
+    const hostile = "\uE000\uE001\uE000 https://x.example/?t=1 \uE000\uE001\uE000";
+    expect(withoutSecrets(hostile)).toBe(withoutSecrets(hostile));
+    expect(withoutSecrets(hostile)).toBe("\uFFFD\uFFFD\uFFFD https://x.example/?[removed] \uFFFD\uFFFD\uFFFD");
   });
 });
 

@@ -566,6 +566,7 @@ export function aiSection(shell: Shell): Section {
       body: [
         h("p", {}, ...withDestination(t("chatgptConsentText", scoring), scoring)),
         t("consentWhat"),
+        t("consentRedacted"),
         t("consentNever"),
         ...consentAccounts(model),
         t("plainModelHint"),
@@ -1036,6 +1037,7 @@ export function aiSection(shell: Shell): Section {
         body: [
           h("p", {}, ...withDestination(t("consentText", destinationLabel(definition)), destinationLabel(definition))),
           t("consentWhat"),
+          t("consentRedacted"),
           t("consentNever"),
           // With more than one protected account: whose mail can go to the service, and how to keep one away.
           ...consentAccounts(model),
