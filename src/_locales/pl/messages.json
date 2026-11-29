@@ -803,14 +803,47 @@
   "scanDoneUntil": {
     "message": "Skanowanie do daty końcowej zakończone. Przeczytane wiadomości: $1. Dodane wpisy: $2. Poczta wysłana po tej dacie nie została przeczytana: przeskanuj bez daty końcowej, aby wszyscy, do których piszesz, trafili na białą listę."
   },
+  "forwardingNowSent": {
+    "message": "Poczta przekazana przez $1 zostawała dotąd na tym komputerze. Od teraz przekazana wiadomość, której pierwotnego nadawcy nie znaleziono, trafia do Twoich usług AI."
+  },
+  "forwardingKeepLocal": {
+    "message": "Zostawiaj takie wiadomości na tym komputerze"
+  },
+  "forwardingKeptLocal": {
+    "message": "Takie wiadomości zostają teraz na tym komputerze."
+  },
+  "trustPassedLabel": {
+    "message": "Ufaj nadawcom, których pocztę usługa AI przepuściła"
+  },
+  "trustPassedHint": {
+    "message": "Gdy Twój serwer poczty zweryfikował takiego nadawcę, jego adres trafia na białą listę, więc jego kolejne wiadomości zostają na tym komputerze. Zablokowanie nadawcy to cofa."
+  },
+  "importTrustPassedOn": {
+    "message": "Tak jak w pliku, nadawcy, których pocztę usługa AI przepuściła, trafiają na białą listę, gdy Twój serwer poczty ich zweryfikował."
+  },
+  "importTrustPassedOff": {
+    "message": "Tak jak w pliku, nadawcy, których pocztę usługa AI przepuściła, nie trafiają już na białą listę, więc ich kolejna poczta też trafia do usług AI."
+  },
+  "importSkippedOwnAddress": {
+    "message": "Pominięto $1 na czarnej liście: to jeden z Twoich adresów."
+  },
+  "importReplaceModel": {
+    "message": "model $1"
+  },
+  "importReplaceModelChanged": {
+    "message": "model $1 zamiast $2"
+  },
+  "popupScoreDestination": {
+    "message": "$1 ($2)"
+  },
+  "popupScoreThisComputer": {
+    "message": "ten komputer"
+  },
   "popupScoreYourServices": {
     "message": "Twoich usług AI"
   },
   "popupScoreTo": {
     "message": "$1, w tej kolejności, aż któraś odpowie"
-  },
-  "popupScoreToMore": {
-    "message": "$1 i jeszcze $2, w tej kolejności, aż któraś odpowie"
   },
   "popupScoreLocal_one": {
     "message": "Działa ona na tym komputerze: poczta zostaje tutaj tylko wtedy, gdy model, z którego korzysta, też tu działa."
@@ -1899,7 +1932,7 @@
     "message": "wysyłane dane"
   },
   "aiHint": {
-    "message": "Usługa AI otrzymuje adres nadawcy, adres Reply\u2011To, jeśli występuje, i adresy odbiorców, wszystkie bez imion i nazw, temat, datę i pierwsze 20 000 znaków treści w postaci, w jakiej napisał ją nadawca, więc mogą się w niej znaleźć imiona i nazwiska, podpisy i cytowane wcześniejsze wiadomości, a odpowiedzieć może wyłącznie prawdopodobieństwem od 0,00 do 1,00. Nieznani nadawcy to wszyscy, do których nie piszesz, także sklepy, banki i usługi: każda ich wiadomość jest wysyłana, z wyjątkiem zaszyfrowanej. Aby poczta nadawcy zostawała na tym komputerze, zaufaj mu. Osoby, do których piszesz, są odczytywane z folderów wysłanej poczty tak, jak Thunderbird je pobrał: opcja „{tbCheckFolder}” w oknie „{tbFolderProperties}” folderu pobiera go przy każdym sprawdzaniu poczty."
+    "message": "Usługa AI otrzymuje adres nadawcy, adres Reply\u2011To, jeśli występuje, i adresy odbiorców, wszystkie bez imion i nazw, temat, datę i pierwsze 20 000 znaków treści w postaci, w jakiej napisał ją nadawca, więc mogą się w niej znaleźć imiona i nazwiska, podpisy i cytowane wcześniejsze wiadomości, a odpowiedzieć może wyłącznie prawdopodobieństwem od 0,00 do 1,00. Nieznani nadawcy to wszyscy, do których nie piszesz, także sklepy, banki i usługi: każda ich wiadomość jest wysyłana, z wyjątkiem zaszyfrowanej. Aby poczta nadawcy zostawała na tym komputerze, zaufaj mu albo zaznacz w panelu AI, w części Prywatność, opcję „Ufaj nadawcom, których pocztę usługa AI przepuściła”, która sama ufa zweryfikowanemu nadawcy, gdy jego poczta przeszła ocenę. Osoby, do których piszesz, są odczytywane z folderów wysłanej poczty tak, jak Thunderbird je pobrał: opcja „{tbCheckFolder}” w oknie „{tbFolderProperties}” folderu pobiera go przy każdym sprawdzaniu poczty."
   },
   "aiSecretsHint": {
     "message": "Klucze API i dane logowania są przechowywane w profilu programu Thunderbird bez szyfrowania. Nigdy nie trafiają do logu ani do eksportu."
@@ -2643,13 +2676,13 @@
     "message": "Skrzynki przekazujące"
   },
   "forwardingHint": {
-    "message": "Niektóre skrzynki przekazują pocztę we własnym imieniu, więc wiadomość pokazuje jako nadawcę skrzynkę przekazującą. Dodaj je tutaj: ich wiadomości są wtedy rozpatrywane według pierwotnego nadawcy."
+    "message": "Niektóre skrzynki przekazują pocztę we własnym imieniu, więc wiadomość pokazuje jako nadawcę skrzynkę przekazującą. Dodaj je tutaj: ich wiadomości są wtedy rozpatrywane według pierwotnego nadawcy. Wiadomość, której pierwotnego nadawcy nie udało się ustalić, jest traktowana jak poczta od nieznanego nadawcy, czyli spoza obu list, chyba że wybierzesz niżej, by nigdy nie trafiała do usługi AI."
   },
   "forwardingHowTo": {
     "message": "Jak to rozpoznać: jeśli przekazana wiadomość pokazuje jako nadawcę pierwotnego autora, niczego nie musisz konfigurować. Jeśli pokazuje skrzynkę, która ją przekazała, dodaj tę skrzynkę tutaj, wystarczy raz."
   },
   "forwardingMore": {
-    "message": "Zaufanie do skrzynki przekazującej nigdy nie przechodzi dalej: wiadomość, której pierwotnego nadawcy nie udało się ustalić, jest traktowana jak poczta od nieznanego nadawcy, czyli spoza obu list, chyba że wybierzesz niżej, by nigdy nie trafiała do usługi AI."
+    "message": "Zaufanie do skrzynki przekazującej nigdy nie przechodzi na pocztę, którą przekazuje."
   },
   "forwardingMailboxLabel": {
     "message": "Adres skrzynki:"

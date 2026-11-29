@@ -57,6 +57,7 @@ export function defaultSettings(now: number): Settings {
     forwardLabels: [...DEFAULT_FORWARD_LABELS],
     forwardUnresolved: "score",
     neverSendReplies: true,
+    trustPassedSenders: false,
     sentFoldersAdded: [],
     sentFoldersRemoved: [],
     monitoredFoldersAdded: [],
@@ -211,6 +212,8 @@ const SETTINGS_FIELDS: { [Name in keyof Settings]: (value: unknown, path: string
   // Replies to the user's own messages stay on this computer unless the user chose to send them: settings stored
   // before this option existed (version 1.0.5) keep them local too. Only a stored false sends them.
   neverSendReplies: (value, path) => (value === undefined ? true : asBoolean(value, path)),
+  // Nobody is trusted by an AI verdict unless the user chose it: settings stored before this option existed do not.
+  trustPassedSenders: (value, path) => (value === undefined ? false : asBoolean(value, path)),
   sentFoldersAdded: (value, path) => asArray(value, path, asFolderRef),
   sentFoldersRemoved: (value, path) => asArray(value, path, asFolderRef),
   monitoredFoldersAdded: (value, path) => asArray(value, path, asFolderRef),

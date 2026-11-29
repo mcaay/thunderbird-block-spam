@@ -33,7 +33,7 @@ import {
   saveProblems,
 } from "./ai/presets";
 import type { AccessPointDefinition } from "./ai/presets";
-import { buildPublicDomains, ownDomains } from "./core/address";
+import { buildPublicDomains, normalizeAddress, ownDomains } from "./core/address";
 import { COMMAND_LABELS, COMMANDS, isCommandName } from "./core/commandNames";
 import type { CommandName } from "./core/commandNames";
 import { errorText } from "./core/decision";
@@ -2131,10 +2131,12 @@ const handlers: Handlers = {
   async addEntry(args) {
     const { state, engine } = need();
     const accounts = await mail.accounts();
+    const own = (await mail.identities()).map((identity) => identity.email);
     const entry = manualEntry(
       args,
       accounts.map((account) => account.id),
-      ownDomains((await mail.identities()).map((identity) => identity.email), state.publicDomains),
+      ownDomains(own, state.publicDomains),
+      new Set(own.flatMap((address) => normalizeAddress(address) ?? [])),
     );
     const key = keyOf(entry);
     const previous = state.entries.get(key);

@@ -1,16 +1,18 @@
 // Export and import: one file with the lists, the settings and the AI services
 // without their secrets.
 
-import { ADDED_SHOWN, replacePreview } from "../../core/exportImport";
+import { ADDED_SHOWN, importCountProblem, replacePreview } from "../../core/exportImport";
 import type { AddedEntry, ForwardingAdded, ImportMode } from "../../core/exportImport";
 import { folderKey } from "../../core/ports";
-import { t, tn } from "../../tb/i18n";
+import { ACCESS_POINT_TYPES } from "../../core/settings";
+import { routeOf } from "../../ai/presets";
+import { t, tCode, tn } from "../../tb/i18n";
 import { RequestError, send } from "../../tb/protocol";
 import type { ImportReply } from "../../tb/protocol";
 import { addressed, bar, button, byId, closeButton, description, dialog, download, errorText, guard, h, inlineStatus, learnMore, named, option, paneLink, replace, tNodes, whileBusy } from "../dom";
 import type { Child } from "../dom";
 import { firstFew } from "../format";
-import type { FolderRef, Settings } from "../../core/types";
+import type { AccessPoint, AccessPointType, FolderRef, Settings } from "../../core/types";
 import type { AccountView, Model } from "../model";
 import type { Section } from "../section";
 
@@ -56,9 +58,10 @@ function replaceSummary(
   file: unknown,
   settings:
     | (Pick<Settings, "prompt" | "cutoff" | "noVerdictAction" | "observation" | "protection"> &
-        Partial<Pick<Settings, "neverSendReplies" | "forwardingMailboxes" | "sentFoldersAdded" | "sentFoldersRemoved">>)
+        Partial<Pick<Settings, "neverSendReplies" | "trustPassedSenders" | "forwardingMailboxes" | "sentFoldersAdded" | "sentFoldersRemoved">>)
     | null,
   accounts: readonly AccountView[] = [],
+  here: readonly Pick<AccessPoint, "type" | "endpoint" | "model">[] = [],
 ): string {
   if (typeof file !== "object" || file === null) {
     return "";
@@ -67,7 +70,7 @@ function replaceSummary(
   const entries = Array.isArray(record.entries) ? (record.entries as unknown[]) : [];
   const count = (list: string): number => entries.filter((entry) => typeof entry === "object" && entry !== null && (entry as { list?: unknown }).list === list).length;
   const services = (Array.isArray(record.accessPoints) ? (record.accessPoints as unknown[]) : []).map((item) => {
-    const point = (typeof item === "object" && item !== null ? item : {}) as { name?: unknown; endpoint?: unknown };
+    const point = (typeof item === "object" && item !== null ? item : {}) as { name?: unknown; type?: unknown; endpoint?: unknown; model?: unknown };
     let host = "";
     try {
       host = new URL(String(point.endpoint)).host;
@@ -75,7 +78,18 @@ function replaceSummary(
       host = "";
     }
     const name = typeof point.name === "string" ? point.name : "";
-    return host === "" ? name : `${name} (${host})`;
+    const model = typeof point.model === "string" ? point.model : "";
+    // The service here that the file's service takes the place of: one of the same type at the same route, which the
+    // user agreed to. A model that differs from it is named with the one it replaces.
+    const type = typeof point.type === "string" && (ACCESS_POINT_TYPES as readonly string[]).includes(point.type) ? (point.type as AccessPointType) : null;
+    const route = type === null || typeof point.endpoint !== "string" ? null : routeOf({ type, endpoint: point.endpoint });
+    const replaced = route === null ? [] : here.filter((other) => other.type === type && routeOf(other) === route);
+    const before = replaced.length > 0 && !replaced.some((other) => other.model === model) ? (replaced[0]?.model ?? "") : null;
+    const said = [
+      host,
+      model === "" ? "" : before === null || before === "" ? t("importReplaceModel", model) : t("importReplaceModelChanged", model, before),
+    ].filter((part) => part !== "");
+    return said.length === 0 ? name : `${name} (${said.join(", ")})`;
   });
   const fileSettings = (typeof record.settings === "object" && record.settings !== null ? record.settings : {}) as {
     prompt?: unknown;
@@ -108,6 +122,9 @@ function replaceSummary(
   }
   if (preview.repliesNever) {
     lines.push(t("importRepliesNever"));
+  }
+  if (preview.trustPassed !== null) {
+    lines.push(t(preview.trustPassed ? "importTrustPassedOn" : "importTrustPassedOff"));
   }
   // What sends more mail to AI services with the file: mailboxes judged by the original sender, contacts no longer learned.
   if (preview.forwarding.length > 0) {
@@ -171,6 +188,9 @@ function reportLines(report: ImportReply, accounts: readonly AccountView[]): (st
     if (report.repliesNever) {
       lines.push(t("importRepliesNever"));
     }
+    if (report.trustPassed !== null) {
+      lines.push(t(report.trustPassed ? "importTrustPassedOn" : "importTrustPassedOff"));
+    }
     if (report.forwarding.length > 0) {
       lines.push(forwardingText(report.forwarding));
     }
@@ -201,13 +221,15 @@ function reportLines(report: ImportReply, accounts: readonly AccountView[]): (st
     lines.push(
       item.ownDomain === true
         ? t("importSkippedOwnDomain", item.item)
-        : item.refused === true
-          ? t("importSkippedRefused", item.item)
-          : item.account === ""
-            ? t("importSkippedFolder", item.item)
-            : item.ambiguous === true
-              ? t("importSkippedAmbiguous", item.item, item.account)
-              : t("importSkippedAccount", item.item, item.account),
+        : item.ownAddress === true
+          ? t("importSkippedOwnAddress", item.item)
+          : item.refused === true
+            ? t("importSkippedRefused", item.item)
+            : item.account === ""
+              ? t("importSkippedFolder", item.item)
+              : item.ambiguous === true
+                ? t("importSkippedAmbiguous", item.item, item.account)
+                : t("importSkippedAccount", item.item, item.account),
     );
   }
   // The background names the first skipped items and counts the rest.
@@ -339,11 +361,18 @@ export function backupSection(): Section {
       fileName.textContent = t("importNoFile");
       fileName.removeAttribute("title");
     };
+    // A file that holds more than an import takes is refused before the line about it is drawn, as the import would
+    // refuse it: what that line reads is then bounded, so that no file can tie up the page.
+    const tooMany = importCountProblem(parsed);
+    if (tooMany !== null) {
+      showProblem(`${tCode("invalid", "import-invalid")} ${t("errorDetail", tooMany)}`);
+      return;
+    }
     try {
       if (selected === "replace") {
         await dialog({
           title: t("importReplaceTitle"),
-          body: [replaceSummary(parsed, current?.settings ?? null, current?.accounts ?? []), t("importReplaceText")].filter((line) => line !== ""),
+          body: [replaceSummary(parsed, current?.settings ?? null, current?.accounts ?? [], current?.accessPoints ?? []), t("importReplaceText")].filter((line) => line !== ""),
           confirmLabel: t("importReplaceConfirm"),
           danger: true,
           onConfirm: apply,

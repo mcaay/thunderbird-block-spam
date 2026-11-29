@@ -82,6 +82,12 @@ export interface Settings {
    * handled as mail without an AI verdict. True by default, also for settings stored before it existed.
    */
   neverSendReplies: boolean;
+  /**
+   * True: the address of a sender whose mail an AI service let pass, sent directly and verified by the account's own
+   * server, joins the white list, so that its next messages stay on this computer. False by default, also for
+   * settings stored before it existed.
+   */
+  trustPassedSenders: boolean;
   sentFoldersAdded: FolderRef[];
   sentFoldersRemoved: FolderRef[];
   monitoredFoldersAdded: FolderRef[];

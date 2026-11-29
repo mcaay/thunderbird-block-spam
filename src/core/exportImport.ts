@@ -68,6 +68,8 @@ interface ExportedSettings {
   accountsWithoutAi?: string[];
   /** Replies to the user's own messages are never sent to an AI service. Missing in files of earlier versions. */
   neverSendReplies?: boolean;
+  /** Senders whose mail an AI service let pass join the white list. Missing in files of earlier versions. */
+  trustPassedSenders?: boolean;
 }
 
 /** The Sent folders of one account that complete scans read, the account by its email address. */
@@ -226,6 +228,7 @@ export function buildExport(
           return account === undefined ? [] : [account];
         }),
         neverSendReplies: settings.neverSendReplies,
+        trustPassedSenders: settings.trustPassedSenders,
       },
       accessPoints,
       // By email address, like everything of an account: another computer takes only what it has itself.
@@ -246,6 +249,8 @@ interface ReplacePreview {
   forwardNever: boolean;
   /** The file keeps replies to the user's own messages on this computer, and here they are sent. */
   repliesNever: boolean;
+  /** The file's choice to trust senders whose mail an AI service let pass, when it differs from the one here. */
+  trustPassed: boolean | null;
   /** The file's choice for mail without an AI verdict, when it moves such mail and differs from the choice here. */
   movesMail: Exclude<NoVerdictAction, "leave"> | null;
   /** Observation mode is on here and off in the file: decisions move mail from then on. */
@@ -266,27 +271,74 @@ export interface ForwardingAdded {
   white: boolean;
 }
 
-/** Whether the white list trusts an address: an address entry decides first, then one of its registrable domain, in any scope. */
-function trusts(entries: readonly Pick<Entry, "list" | "kind" | "value">[], address: string): boolean {
-  const own = entries.filter((entry) => entry.kind === "address" && entry.value === address);
-  if (own.length > 0) {
-    return own.some((entry) => entry.list === "white");
+/**
+ * Whether the white list trusts an address: an address entry decides first, then one of its registrable domain, in any
+ * scope. The entries are indexed once, so that each address is one lookup however long the lists are.
+ */
+export function whiteListTrusts(entries: Iterable<Pick<Entry, "list" | "kind" | "value">>): (address: string) => boolean {
+  /** Each address with an entry, and whether one of its entries is white. */
+  const addresses = new Map<string, boolean>();
+  const whiteDomains = new Set<string>();
+  for (const entry of entries) {
+    if (entry.kind === "address") {
+      addresses.set(entry.value, addresses.get(entry.value) === true || entry.list === "white");
+    } else if (entry.list === "white") {
+      whiteDomains.add(entry.value);
+    }
   }
-  const domain = parseSender(address)?.domain;
-  return domain !== undefined && entries.some((entry) => entry.kind === "domain" && entry.value === domain && entry.list === "white");
+  return (address) => {
+    const own = addresses.get(address);
+    if (own !== undefined) {
+      return own;
+    }
+    const domain = parseSender(address)?.domain;
+    return domain !== undefined && whiteDomains.has(domain);
+  };
 }
 
 /** The forwarding mailboxes of a file that are none here, in the file's order, each once. */
-function forwardingAdded(file: readonly string[], here: readonly string[], entries: readonly Pick<Entry, "list" | "kind" | "value">[]): ForwardingAdded[] {
+function forwardingAdded(file: readonly string[], here: readonly string[], trusted: (address: string) => boolean): ForwardingAdded[] {
   const known = new Set(here);
   const added: ForwardingAdded[] = [];
   for (const address of file) {
     if (!known.has(address)) {
       known.add(address);
-      added.push({ address, white: trusts(entries, address) });
+      added.push({ address, white: trusted(address) });
     }
   }
   return added;
+}
+
+/**
+ * Why a file holds more than an import takes, before anything of it is read item by item: the lists it names and how
+ * long they are, with the limits `applyImport` checks. Null when every list is within them. The line before "Replace
+ * everything" reads the file only after this, so that a file far too large never ties up the page.
+ */
+export function importCountProblem(file: unknown): string | null {
+  const record = (typeof file === "object" && file !== null ? file : {}) as Record<string, unknown>;
+  const settings = (typeof record.settings === "object" && record.settings !== null ? record.settings : {}) as Record<string, unknown>;
+  const lists: [unknown, string, number][] = [
+    [record.entries, "file.entries", IMPORT_LIMITS.entries],
+    [record.accessPoints, "file.accessPoints", IMPORT_LIMITS.accessPoints],
+    [record.scanned, "file.scanned", IMPORT_LIMITS.scannedAccounts],
+    [settings.accountsWithoutAi, "file.settings.accountsWithoutAi", IMPORT_LIMITS.scannedAccounts],
+    ...(["publicDomainsAdded", "publicDomainsRemoved", "forwardingMailboxes", "forwardLabels"] as const).map((name): [unknown, string, number] => [settings[name], `file.settings.${name}`, IMPORT_LIMITS.strings]),
+    ...(["sentFoldersAdded", "sentFoldersRemoved", "monitoredFoldersAdded", "screeningFolders"] as const).map((name): [unknown, string, number] => [settings[name], `file.settings.${name}`, IMPORT_LIMITS.folders]),
+  ];
+  for (const [value, path, max] of lists) {
+    if (Array.isArray(value) && value.length > max) {
+      return `${path}: more than ${max} items`;
+    }
+  }
+  if (Array.isArray(record.scanned)) {
+    for (const [index, item] of record.scanned.entries()) {
+      const folders = typeof item === "object" && item !== null ? (item as { folders?: unknown }).folders : undefined;
+      if (Array.isArray(folders) && folders.length > IMPORT_LIMITS.folders) {
+        return `file.scanned[${index}].folders: more than ${IMPORT_LIMITS.folders} items`;
+      }
+    }
+  }
+  return null;
 }
 
 /** The Sent folders that `before` learns from and `after` does not. */
@@ -303,7 +355,7 @@ export function replacePreview(
   file: unknown,
   here: {
     settings: Pick<Settings, "noVerdictAction" | "observation" | "protection"> &
-      Partial<Pick<Settings, "neverSendReplies" | "forwardingMailboxes" | "sentFoldersAdded" | "sentFoldersRemoved">>;
+      Partial<Pick<Settings, "neverSendReplies" | "trustPassedSenders" | "forwardingMailboxes" | "sentFoldersAdded" | "sentFoldersRemoved">>;
     accounts: readonly AccountInfo[];
     /** The Sent folders Thunderbird gives the accounts here, and the keys (see folderKey) of the folders there are. */
     sentDefaults?: readonly FolderRef[];
@@ -342,9 +394,11 @@ export function replacePreview(
     forwardNever: settings.forwardUnresolved === "never",
     // Said only when it changes something: replies stay on this computer by default.
     repliesNever: settings.neverSendReplies === true && here.settings.neverSendReplies === false,
+    // Said in both directions: on, the white list grows by AI verdicts; off, the mail of such senders is sent again.
+    trustPassed: typeof settings.trustPassedSenders === "boolean" && settings.trustPassedSenders !== (here.settings.trustPassedSenders ?? false) ? settings.trustPassedSenders : null,
     movesMail: (action === "junk" || action === "screening") && action !== here.settings.noVerdictAction && !kept ? action : null,
     observationOff: here.settings.observation && settings.observation === false,
-    forwarding: forwardingAdded(mailboxes, here.settings.forwardingMailboxes ?? [], entries),
+    forwarding: forwardingAdded(mailboxes, here.settings.forwardingMailboxes ?? [], whiteListTrusts(entries)),
     sentRemoved:
       here.sentDefaults === undefined || here.settings.sentFoldersAdded === undefined || here.settings.sentFoldersRemoved === undefined
         ? []
@@ -369,6 +423,8 @@ interface SkippedItem {
   refused?: boolean;
   /** True for a black list entry of the user's own domain, which is never put on the black list. */
   ownDomain?: boolean;
+  /** True for a black list entry of one of the user's own addresses, which is never put on the black list either. */
+  ownAddress?: boolean;
   /** True when more than one account here has the reference: what belongs to one account is not guessed. */
   ambiguous?: boolean;
 }
@@ -426,6 +482,8 @@ export interface ImportReport {
   forwardNever: boolean;
   /** Replace only: replies to the user's own messages were sent here, and by the file's choice they are not any more. */
   repliesNever: boolean;
+  /** Replace only: the file's choice to trust senders whose mail an AI service let pass, when it changed the one here. */
+  trustPassed: boolean | null;
   /** Replace only: the file's choice for mail without an AI verdict when it moves such mail and differs from the choice here. */
   movesMail: Exclude<NoVerdictAction, "leave"> | null;
   /** Replace only: observation mode was on here and the file switches it off. */
@@ -487,8 +545,8 @@ export interface ImportContext {
   /** The effective public mail providers, so that the report names an entry that trusts or blocks one of them. */
   publicDomains: ReadonlySet<string>;
   /**
-   * The addresses of every identity here, for the rule that the user's own domain is never put on the black list.
-   * Without them, the address of each account.
+   * The addresses of every identity here, for the rule that the user's own addresses and domain are never put on the
+   * black list. Without them, the address of each account.
    */
   identities?: readonly string[];
   /** The public mail providers that the settings of a replacing file make effective. Without it, `publicDomains`. */
@@ -566,6 +624,7 @@ function parseFile(value: unknown): ExportFile {
         ? {}
         : { accountsWithoutAi: fileArray(settings.accountsWithoutAi, "file.settings.accountsWithoutAi", IMPORT_LIMITS.scannedAccounts, fileString) }),
       ...(settings.neverSendReplies === undefined ? {} : { neverSendReplies: asBoolean(settings.neverSendReplies, "file.settings.neverSendReplies") }),
+      ...(settings.trustPassedSenders === undefined ? {} : { trustPassedSenders: asBoolean(settings.trustPassedSenders, "file.settings.trustPassedSenders") }),
     },
     scanned:
       record.scanned === undefined
@@ -664,6 +723,7 @@ export function applyImport(
     withoutAi: [],
     forwardNever: false,
     repliesNever: false,
+    trustPassed: null,
     movesMail: null,
     observationOff: false,
     addressMissing: [],
@@ -697,12 +757,18 @@ export function applyImport(
       identityTargets.add(`${smart.kind} ${smart.value}`);
     }
   }
+  // Nor is one of the user's own addresses: mail in the user's name is only ever moved, as Block does with it.
+  const ownAddresses = new Set(identities.flatMap((address) => normalizeAddress(address) ?? []));
   const imported: Entry[] = [];
   for (const fileEntry of file.entries) {
     const entry =
       fileEntry.source === "identity" && !(fileEntry.list === "white" && identityTargets.has(`${fileEntry.kind} ${fileEntry.value}`)) ? { ...fileEntry, source: "manual" as const } : fileEntry;
     if (entry.list === "black" && entry.kind === "domain" && own.has(entry.value)) {
       report.skipped.push({ kind: "entry", item: entry.value, account: "", ownDomain: true });
+      continue;
+    }
+    if (entry.list === "black" && entry.kind === "address" && ownAddresses.has(entry.value)) {
+      report.skipped.push({ kind: "entry", item: entry.value, account: "", ownAddress: true });
       continue;
     }
     if (entry.scope === "all") {
@@ -836,6 +902,10 @@ export function applyImport(
   }
   report.forwardNever = file.settings.forwardUnresolved === "never";
   report.repliesNever = file.settings.neverSendReplies === true && !target.settings.neverSendReplies;
+  // The choice to trust senders whose mail passed comes with the file, as the other choices of the AI pane do; a file of
+  // an earlier version without it leaves the one here.
+  const trustPassedSenders = file.settings.trustPassedSenders ?? patched.trustPassedSenders;
+  report.trustPassed = trustPassedSenders !== target.settings.trustPassedSenders ? trustPassedSenders : null;
   // What starts acting on mail with the file is said: moving mail without a verdict, and the end of observation.
   const action = file.settings.noVerdictAction;
   report.movesMail = action !== "leave" && action !== target.settings.noVerdictAction ? action : null;
@@ -849,6 +919,7 @@ export function applyImport(
     accountSwitches,
     forwardUnresolved: report.forwardNever ? "never" : patched.forwardUnresolved,
     neverSendReplies: file.settings.neverSendReplies === true || patched.neverSendReplies,
+    trustPassedSenders,
   };
 
   // What complete scans read, only for the accounts and folders found here, and only for a reference that names one
@@ -870,7 +941,7 @@ export function applyImport(
       report.entriesAdded += 1;
     }
   }
-  report.forwarding = forwardingAdded(settings.forwardingMailboxes, target.settings.forwardingMailboxes, [...replaced.values()]);
+  report.forwarding = forwardingAdded(settings.forwardingMailboxes, target.settings.forwardingMailboxes, whiteListTrusts(replaced.values()));
 
   const accessPoints: AccessPoint[] = definitions.map((definition) => ({
     id: context.newId(),

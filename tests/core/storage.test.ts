@@ -530,6 +530,17 @@ describe("settings and state", () => {
     expect(() => applySettingsPatch(defaultSettings(NOW), { neverSendReplies: 1 })).toThrow();
   });
 
+  it("trusts nobody whose mail an AI service let pass unless the user chose it, also with settings stored before the switch existed", () => {
+    const { trustPassedSenders, ...older } = defaultSettings(NOW);
+    expect(trustPassedSenders).toBe(false);
+    expect(validateSettings(older).trustPassedSenders).toBe(false);
+    expect(validateSettings({ ...older, trustPassedSenders: true }).trustPassedSenders).toBe(true);
+    expect(invalidSettings(older)).toEqual([]);
+    expect(invalidSettings({ ...older, trustPassedSenders: "yes" })).toEqual(["trustPassedSenders"]);
+    expect(applySettingsPatch(defaultSettings(NOW), { trustPassedSenders: true }).settings.trustPassedSenders).toBe(true);
+    expect(() => applySettingsPatch(defaultSettings(NOW), { trustPassedSenders: 1 })).toThrow();
+  });
+
   it("names the settings whose stored value is not valid, each on its own", () => {
     const base = defaultSettings(NOW);
     expect(invalidSettings(base)).toEqual([]);

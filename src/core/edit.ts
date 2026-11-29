@@ -42,6 +42,7 @@ export interface SettingsPatch {
   forwardLabels?: string[];
   forwardUnresolved?: ForwardUnresolved;
   neverSendReplies?: boolean;
+  trustPassedSenders?: boolean;
   sentFoldersAdded?: FolderRef[];
   sentFoldersRemoved?: FolderRef[];
   monitoredFoldersAdded?: FolderRef[];
@@ -105,6 +106,9 @@ export function applySettingsPatch(current: Settings, patch: unknown): { setting
         break;
       case "neverSendReplies":
         settings.neverSendReplies = asBoolean(value, key);
+        break;
+      case "trustPassedSenders":
+        settings.trustPassedSenders = asBoolean(value, key);
         break;
       case "cutoff":
         settings.cutoff = roundScore(validateCutoff(value, key));
@@ -190,9 +194,15 @@ export function inferKind(raw: string): EntryKind {
  * An entry added by hand in settings. The scope is chosen explicitly. A domain is
  * stored as its registrable domain, because that is what senders are matched by.
  * Mistakes a user can make carry a code that the page translates. The domain of one of the user's own addresses
- * (`ownDomains`) is never put on the black list.
+ * (`ownDomains`) is never put on the black list, and neither is one of those addresses (`ownAddresses`, normalized):
+ * mail in the user's own name is only ever moved, as Block does with it.
  */
-export function manualEntry(input: ManualEntryInput, accountIds: readonly string[], ownDomains: ReadonlySet<string> = new Set()): NewEntry {
+export function manualEntry(
+  input: ManualEntryInput,
+  accountIds: readonly string[],
+  ownDomains: ReadonlySet<string> = new Set(),
+  ownAddresses: ReadonlySet<string> = new Set(),
+): NewEntry {
   const list = asOneOf(input.list, ["white", "black"] as const, "list");
   const raw = asString(input.value, "value");
   const kind = input.kind === undefined ? inferKind(raw) : asOneOf(input.kind, ["address", "domain"] as const, "kind");
@@ -205,6 +215,9 @@ export function manualEntry(input: ManualEntryInput, accountIds: readonly string
     value = normalizeAddress(raw);
     if (value === null) {
       throw new ValidationError("value: not an email address", "entry-invalid");
+    }
+    if (list === "black" && ownAddresses.has(value)) {
+      throw new ValidationError("value: one of your own addresses", "own-address");
     }
   } else {
     const domain = normalizeDomain(raw);

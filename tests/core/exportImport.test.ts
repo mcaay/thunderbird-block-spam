@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applySettingsPatch, inferKind, manualEntry } from "../../src/core/edit";
-import { accountReference, accountResolver, applyImport, buildExport, EXPORT_FORMAT, firstSkipped, replacePreview, SKIPPED_SHOWN } from "../../src/core/exportImport";
+import { accountReference, accountResolver, applyImport, buildExport, EXPORT_FORMAT, firstSkipped, importCountProblem, replacePreview, SKIPPED_SHOWN, whiteListTrusts } from "../../src/core/exportImport";
 import type { ExportFile, ImportContext } from "../../src/core/exportImport";
 import { entriesFromArray, entryKey } from "../../src/core/lists";
 import { folderKey } from "../../src/core/ports";
@@ -120,8 +120,43 @@ describe("export", () => {
       forwardUnresolved: "score",
       accountsWithoutAi: [],
       neverSendReplies: true,
+      trustPassedSenders: false,
     });
     expect(skipped).toBe(1);
+  });
+
+  it("carries the choice to trust senders whose mail an AI service let pass: Replace takes it and says so, a merge and an older file leave it", () => {
+    const trusting = source();
+    trusting.settings.trustPassedSenders = true;
+    const { file } = buildExport(trusting, ACCOUNTS, NOW);
+    expect(file.settings.trustPassedSenders).toBe(true);
+
+    const replaced = target();
+    expect(applyImport(replaced, structuredClone(file), "replace", context()).trustPassed).toBe(true);
+    expect(replaced.settings.trustPassedSenders).toBe(true);
+    // The line before "Replace everything" says it too, and only when it changes something here.
+    expect(replacePreview(structuredClone(file), { settings: { ...defaultSettings(NOW) }, accounts: ACCOUNTS }).trustPassed).toBe(true);
+    expect(replacePreview(structuredClone(file), { settings: { ...defaultSettings(NOW), trustPassedSenders: true }, accounts: ACCOUNTS }).trustPassed).toBe(null);
+
+    // A file that does not trust them switches it off here, and says that their mail is sent again.
+    const off = target();
+    off.settings.trustPassedSenders = true;
+    const plain = buildExport(source(), ACCOUNTS, NOW).file;
+    expect(applyImport(off, structuredClone(plain), "replace", context()).trustPassed).toBe(false);
+    expect(off.settings.trustPassedSenders).toBe(false);
+    expect(replacePreview(structuredClone(plain), { settings: { ...defaultSettings(NOW), trustPassedSenders: true }, accounts: ACCOUNTS }).trustPassed).toBe(false);
+
+    // A merge leaves it as it is, and so does a file of an earlier version without it.
+    const merged = target();
+    expect(applyImport(merged, structuredClone(file), "merge", context()).trustPassed).toBe(null);
+    expect(merged.settings.trustPassedSenders).toBe(false);
+    const { trustPassedSenders: _trust, ...older } = file.settings;
+    const earlier = target();
+    earlier.settings.trustPassedSenders = true;
+    expect(applyImport(earlier, { ...structuredClone(file), settings: older }, "replace", context()).trustPassed).toBe(null);
+    expect(earlier.settings.trustPassedSenders).toBe(true);
+    expect(replacePreview({ ...structuredClone(file), settings: older }, { settings: { ...defaultSettings(NOW) }, accounts: ACCOUNTS }).trustPassed).toBe(null);
+    expect(() => applyImport(target(), { ...structuredClone(file), settings: { ...older, trustPassedSenders: "yes" } }, "replace", context())).toThrow(ValidationError);
   });
 
   it("carries the choices that keep mail away from AI services: Replace takes them for the accounts here, a merge leaves them", () => {
@@ -286,6 +321,44 @@ describe("export", () => {
     expect(applyImport(target(), structuredClone(file), "merge", context({ sentDefaults, folders }))).toMatchObject({ forwarding: [], sentRemoved: [] });
   });
 
+  it("decides each forwarding mailbox with one lookup, as the lists decide: an address entry first, then its domain, in any scope", () => {
+    const trusts = whiteListTrusts([
+      entry({ value: "mycompany.example" }),
+      entry({ list: "black", kind: "address", value: "news@mycompany.example" }),
+      entry({ kind: "address", value: "both@else.example", scope: "account1" }),
+      entry({ list: "black", kind: "address", value: "both@else.example", scope: "account2" }),
+      entry({ kind: "address", value: "me@gmail.com", source: "identity" }),
+    ]);
+    expect(trusts("office@mycompany.example")).toBe(true);
+    expect(trusts("news@mycompany.example")).toBe(false);
+    expect(trusts("both@else.example")).toBe(true);
+    expect(trusts("me@gmail.com")).toBe(true);
+    expect(trusts("stranger@gmail.com")).toBe(false);
+    // Many mailboxes and many entries stay quick: each mailbox is one lookup, before Replace and in its import.
+    const entries = Array.from({ length: 100_000 }, (_, index) => ({ list: "white", kind: "address", value: `p${index}@clients.example`, scope: "all", source: "sent", addedAt: 1 }));
+    const mailboxes = Array.from({ length: 10_000 }, (_, index) => `box${index}@relay.example`);
+    const big = { ...buildExport(source(), ACCOUNTS, NOW).file, entries };
+    big.settings = { ...big.settings, forwardingMailboxes: mailboxes };
+    const started = Date.now();
+    expect(replacePreview(big, { settings: { ...defaultSettings(NOW) }, accounts: ACCOUNTS }).forwarding).toHaveLength(10_000);
+    expect(applyImport(target(), big, "replace", context()).forwarding).toHaveLength(10_000);
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
+  it("refuses a file that holds more than an import takes before anything of it is read item by item", () => {
+    const { file } = buildExport(source(), ACCOUNTS, NOW);
+    expect(importCountProblem(file)).toBe(null);
+    expect(importCountProblem(null)).toBe(null);
+    expect(importCountProblem({ ...file, entries: { length: 1e9 } })).toBe(null);
+    const many = (length: number) => Array.from({ length }, () => "x");
+    expect(importCountProblem({ ...file, entries: many(200_001) })).toBe("file.entries: more than 200000 items");
+    expect(importCountProblem({ ...file, settings: { ...file.settings, forwardingMailboxes: many(10_001) } })).toBe("file.settings.forwardingMailboxes: more than 10000 items");
+    expect(importCountProblem({ ...file, settings: { ...file.settings, sentFoldersRemoved: many(1_001) } })).toBe("file.settings.sentFoldersRemoved: more than 1000 items");
+    expect(importCountProblem({ ...file, scanned: [{ account: "me@gmail.com", folders: many(1_001) }] })).toBe("file.scanned[0].folders: more than 1000 items");
+    // The import refuses the same file for the same reason.
+    expect(() => applyImport(target(), { ...file, entries: many(200_001) }, "replace", context())).toThrow("file.entries: more than 200000 items");
+  });
+
   it("gives the page the first skipped items of an import and counts the rest", () => {
     const skipped = Array.from({ length: 25_000 }, (_, index) => ({ kind: "entry", item: `a${index}@gone.example`, account: "gone@elsewhere.example" }));
     const bounded = firstSkipped(skipped);
@@ -408,6 +481,31 @@ describe("import: merge", () => {
     const other = target();
     const second = applyImport(other, gmailOwn, "replace", context({ identities: ["me@gmail.com"], publicDomainsOf: (settings) => new Set(["mycompany.example"].filter((domain) => !settings.publicDomainsRemoved.includes(domain))) }));
     expect(second.skipped.filter((item) => item.ownDomain === true).map((item) => item.item)).toEqual(["gmail.com"]);
+  });
+
+  it("never puts one of the user's own addresses on the black list, in a merge or a replace, and counts it as skipped", () => {
+    const { file } = buildExport(source(), ACCOUNTS, NOW);
+    const own = [
+      { list: "black", kind: "address", value: "me@side.example", scope: "all", source: "manual", addedAt: 1 },
+      { list: "black", kind: "address", value: "me@gmail.com", scope: { account: "me@gmail.com" }, source: "ai", addedAt: 1 },
+      { list: "white", kind: "address", value: "me@gmail.com", scope: "all", source: "manual", addedAt: 1 },
+      { list: "black", kind: "address", value: "colleague@side.example", scope: "all", source: "manual", addedAt: 1 },
+    ];
+    const withOwn = { ...file, entries: [...file.entries, ...own] };
+    const here = context({ identities: ["me@mycompany.example", "Me@Side.example", "me@gmail.com"] });
+    for (const mode of ["merge", "replace"] as const) {
+      const local = target();
+      const report = applyImport(local, structuredClone(withOwn), mode, here);
+      expect(report.skipped.filter((item) => item.ownAddress === true), mode).toEqual([
+        { kind: "entry", item: "me@side.example", account: "", ownAddress: true },
+        { kind: "entry", item: "me@gmail.com", account: "", ownAddress: true },
+      ]);
+      expect(local.entries.has(entryKey("address", "me@side.example", "all")), mode).toBe(false);
+      expect(local.entries.has(entryKey("address", "me@gmail.com", "account2")), mode).toBe(false);
+      // A white entry of the user's own address, and another address at its domain, are taken as they are.
+      expect(local.entries.get(entryKey("address", "me@gmail.com", "all"))?.list, mode).toBe("white");
+      expect(local.entries.get(entryKey("address", "colleague@side.example", "all"))?.list, mode).toBe("black");
+    }
   });
 
   it("attaches account-scoped entries to the local account with the same email address", () => {
@@ -682,6 +780,12 @@ describe("edits from the settings page", () => {
     expect(codeOf(() => manualEntry({ list: "white", value: "name@", scope: "all" }, accounts))).toBe("entry-invalid");
     expect(codeOf(() => manualEntry({ list: "white", value: "", scope: "all" }, accounts))).toBe("entry-invalid");
     expect(codeOf(() => manualEntry({ list: "white", value: "a@b.example", scope: "account7" }, accounts))).toBe("account-unknown");
+    // One of the user's own addresses is never put on the black list: mail in the user's name is only ever moved.
+    const own = new Set(["me@mycompany.example"]);
+    expect(codeOf(() => manualEntry({ list: "black", value: " Me@MyCompany.example ", scope: "all" }, accounts, new Set(), own))).toBe("own-address");
+    expect(codeOf(() => manualEntry({ list: "black", kind: "address", value: "me@mycompany.example", scope: "account1" }, accounts, new Set(), own))).toBe("own-address");
+    expect(manualEntry({ list: "white", value: "me@mycompany.example", scope: "all" }, accounts, new Set(), own)).toMatchObject({ list: "white", kind: "address" });
+    expect(manualEntry({ list: "black", value: "colleague@mycompany.example", scope: "all" }, accounts, new Set(), own)).toMatchObject({ list: "black" });
     expect(codeOf(() => applySettingsPatch(base, { cutoff: 1.01 }))).toBe("cutoff-range");
     expect(codeOf(() => applySettingsPatch(base, { prompt: " " }))).toBe("prompt-empty");
     // A wrong type is a programming error, not a mistake of the user: it has no code.
