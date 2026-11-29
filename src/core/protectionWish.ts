@@ -3,12 +3,18 @@
 // last asks "scan first", and the thing that waits takes effect when the scan has finished
 // without an error. The wish is kept in storage, so it survives a closed settings page
 // and a restart of Thunderbird. When the scan was cancelled or could not read a folder,
-// the wish is dropped and the page says why.
+// or found no sent mail in an account it was to read, the wish is dropped and the page
+// says why.
 
-export type WishOutcomeKind = "on" | "cancelled" | "errors";
+import { isRecord } from "./settings";
+
+type WishOutcomeKind = "on" | "cancelled" | "errors" | "empty";
 
 export interface WishOutcome {
-  /** on: the scan finished and what waited was switched on. Otherwise why it was not. */
+  /**
+   * on: the scan finished and what waited was switched on. Otherwise why it was not; empty: the scan found no sent
+   * mail in an account it was to read, which therefore does not count as scanned.
+   */
   kind: WishOutcomeKind;
   /** When the scan ended. */
   at: number;
@@ -29,22 +35,22 @@ export interface ServicesOutcome extends WishOutcome {
   ids: string[];
 }
 
+/** The dates the scan that is waited for is limited to. A wish stored by an earlier version also says since when it waits, which nothing reads. */
 export interface ScanRange {
-  since: number;
   from: number | null;
   to: number | null;
 }
 
 export interface ProtectionWish {
-  /** Set while protection waits for a scan: since when, and the dates the scan is limited to. */
+  /** Set while protection waits for a scan, with the dates the scan is limited to. */
   waiting: ScanRange | null;
   /** What became of the last wish. Kept until the user has seen it or switches protection again. */
   outcome: WishOutcome | null;
-  /** Set while AI services wait for a scan: which ones, since when, and the dates the scan is limited to. */
+  /** Set while AI services wait for a scan: which ones, and the dates the scan is limited to. */
   services: (ScanRange & { ids: string[] }) | null;
   /** What became of the services that waited. Kept until the user has seen it, switches one of them or starts the next scan. */
   servicesOutcome: ServicesOutcome | null;
-  /** Set while the choice to move mail without an AI verdict waits for a scan: which choice, since when, and the dates of the scan. */
+  /** Set while the choice to move mail without an AI verdict waits for a scan: which choice, and the dates of the scan. */
   noVerdict: (ScanRange & { action: MovingAction }) | null;
   /** What became of the choice that waited. Kept until the user has seen it, makes the choice by hand or starts the next scan. */
   noVerdictOutcome: NoVerdictOutcome | null;
@@ -64,10 +70,6 @@ export function isNoWish(wish: ProtectionWish): boolean {
   );
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function isTime(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
@@ -77,11 +79,11 @@ function isLimit(value: unknown): value is number | null {
 }
 
 function readRange(value: unknown): ScanRange | null {
-  return isRecord(value) && isTime(value.since) && isLimit(value.from) && isLimit(value.to) ? { since: value.since, from: value.from, to: value.to } : null;
+  return isRecord(value) && isLimit(value.from) && isLimit(value.to) ? { from: value.from, to: value.to } : null;
 }
 
 function readOutcome(value: unknown): WishOutcome | null {
-  return isRecord(value) && (value.kind === "on" || value.kind === "cancelled" || value.kind === "errors") && isTime(value.at) && isTime(value.scanned)
+  return isRecord(value) && (value.kind === "on" || value.kind === "cancelled" || value.kind === "errors" || value.kind === "empty") && isTime(value.at) && isTime(value.scanned)
     ? { kind: value.kind, at: value.at, scanned: value.scanned }
     : null;
 }
@@ -126,20 +128,11 @@ export function outcomeOfScan(scan: { cancelled: boolean; errors: readonly strin
   return { kind: scan.cancelled ? "cancelled" : scan.errors.length > 0 ? "errors" : "on", at: now, scanned: scan.scanned };
 }
 
-/** The services that wait, without the given one. Null when none is left. */
-export function withoutService(services: ProtectionWish["services"], id: string): ProtectionWish["services"] {
+/** The services that wait, or the outcome of those that waited, without the given one. Null when none is left. */
+export function withoutService<T extends { ids: string[] }>(services: T | null, id: string): T | null {
   if (services === null) {
     return null;
   }
   const ids = services.ids.filter((other) => other !== id);
   return ids.length === 0 ? null : { ...services, ids };
-}
-
-/** The outcome of the services that waited, without the given one. Null when none is left. */
-export function outcomeWithoutService(outcome: ServicesOutcome | null, id: string): ServicesOutcome | null {
-  if (outcome === null) {
-    return null;
-  }
-  const ids = outcome.ids.filter((other) => other !== id);
-  return ids.length === 0 ? null : { ...outcome, ids };
 }

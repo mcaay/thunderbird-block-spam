@@ -2,31 +2,32 @@
 // mode as its option, a status line and warnings (one per cause), the three setup
 // steps, the ways to block and trust by hand, and what stays on this computer.
 
-import { accountProtected } from "../../core/folders";
+import { accountAsksAi, accountProtected } from "../../core/folders";
 import { DEFAULT_FORWARD_LABELS } from "../../core/forward";
 import { scanStep } from "../../core/problems";
+import { rawDataWithoutSecrets } from "../../core/rawData";
 import type { Remedy } from "../../core/problems";
 import { DEFAULT_CUTOFF } from "../../core/score";
 import type { SettingName } from "../../core/settings";
 import { aiHealth, summarizeDay } from "../../core/stats";
 import type { DaySummary } from "../../core/stats";
-import { stringsLocale, t, tCode, thunderbirdStringsLocale, tn } from "../../tb/i18n";
+import { isolated, stringsLocale, t, tCode, thunderbirdStringsLocale, tn } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
 import { beforeScanText, noVerdictOutcomeText, scanFirstReason, scanWaitReason, servicesOutcomeText, wishOutcomeText } from "../../tb/stateText";
-import { refreshGrants } from "../aiState";
-import { announce, bar, button, byId, checkRow, closeButton, description, dialog, download, guard, h, iconButton, learnMore, named, notice, paneLink, reconcile, replace, setUnavailable, tNodes, whileBusy, withMore } from "../dom";
+import { addressed, announce, bar, button, byId, checkRow, closeButton, description, download, guard, h, learnMore, named, notice, paneLink, reconcile, replace, resetDialog, scanQuestion, setUnavailable, tNodes, whileBusy, withMore } from "../dom";
 import type { Child, Keyed } from "../dom";
-import { formatLogTime, formatScore, formatShortTime } from "../format";
+import { formatDate, formatLogTime, formatScore, formatShortTime } from "../format";
 import { icon } from "../icons";
 import { logReader } from "../logData";
-import { accountName, forgetAccounts } from "../model";
+import { accountName, forgetAccounts, waitingWithoutSent } from "../model";
 import type { Model } from "../model";
+import { requestMailConsent } from "../permissions";
 import { actsOnUnknownSenders } from "../../core/problems";
 import { beforeScan, effectsOf, learned, problemsOf, stateOf } from "../problems";
 import type { Section, Shell } from "../section";
 import { loadShortcutKeys } from "../shortcutKeys";
 import { drawState } from "../state";
-import { scanStatusView } from "./scanStatus";
+import { emptyAccountName, scanStatusView } from "./scanStatus";
 
 function startOfToday(): number {
   return new Date().setHours(0, 0, 0, 0);
@@ -48,6 +49,10 @@ const SETTING_LABELS: Partial<Record<SettingName, () => string>> = {
   publicDomainsRemoved: () => t("publicRemovedTitle"),
   forwardingMailboxes: () => t("forwardingTitle"),
   forwardLabels: () => t("forwardLabelsTitle"),
+  neverSendReplies: () => t("neverSendRepliesLabel"),
+  keepUnfoundReplies: () => t("keepUnfoundRepliesLabel"),
+  trustPassedSenders: () => t("trustPassedLabel"),
+  newAccountsAi: () => t("newAccountsAiLabel"),
   sentFoldersAdded: () => t("sentFoldersTitle"),
   sentFoldersRemoved: () => t("sentFoldersTitle"),
   monitoredFoldersAdded: () => t("monitoredTitle"),
@@ -68,10 +73,14 @@ function settingDefault(name: string): string {
       return t("settingDefaultPrompt");
     case "protection":
     case "observation":
+    case "keepUnfoundReplies":
+    case "trustPassedSenders":
       return t("settingOff");
     case "smart":
     case "periodicCheck":
     case "markJunkRead":
+    case "neverSendReplies":
+    case "newAccountsAi":
       return t("settingOn");
     case "newEntryScope":
       return t("scopeShared");
@@ -134,6 +143,8 @@ export function overviewSection(shell: Shell): Section {
   const junkCheckedText = (): string => (junkCheckedAt === null ? "" : t("checkAgainStill", formatLogTime(junkCheckedAt, Date.now())));
   /** What became of protection that waited for the scan: switched on, or why not. It stays until it is dismissed or protection is switched. */
   const wishOutcome = h("div", { class: "notice", tabIndex: -1, attrs: { role: "group" } });
+  /** Accounts whose mail from unknown senders goes to the AI services now that they are protected. It stays until it is dismissed. */
+  const joinedNotice = h("div", { class: "notice", tabIndex: -1, attrs: { role: "group" } });
   // The answer to "is it working": directly under the heading with the state, before the switch and its options.
   const statusLine = h("p", { class: "status-line" });
   const warnings = h("div", { class: "warnings" });
@@ -146,6 +157,7 @@ export function overviewSection(shell: Shell): Section {
   const observationNote = h("div", { class: "option-note indent", id: "observation-note", hidden: true, attrs: { role: "status" } }, icon("info"), t("observationOff"));
   const scanStatus = scanStatusView(() => shell.go("learning"));
   const byHand = h("p", { class: "ways-short" });
+  const privacyNoAi = h("p", { hidden: true });
 
   replace(
     body,
@@ -158,6 +170,7 @@ export function overviewSection(shell: Shell): Section {
     // What needs attention follows the state directly, before the switch and its options: the outcome of something that waited, then the warnings.
     wishOutcome,
     servicesOutcome,
+    joinedNotice,
     repaired.element,
     warnings,
     protection.row,
@@ -184,6 +197,7 @@ export function overviewSection(shell: Shell): Section {
       {},
       ...withMore(t("overviewPrivacy"), learnMore(t("privacyTitle"), t("aiHint"), t("privacyText"), t("privacyProvider"), t("aiSecretsHint"), t("privacyAccess"))),
     ),
+    privacyNoAi,
   );
   // What Block Spam does, as the owner wrote it: step by step, the cases of incoming mail lettered under their step.
   const how = h(
@@ -228,12 +242,8 @@ export function overviewSection(shell: Shell): Section {
       if (effects !== null && (scanning || unscanned !== null)) {
         // Nothing is switched on before the answer, and the box says so while the question is open.
         protection.input.checked = false;
-        const choice = await dialog(
-          scanning
-            ? // A scan is running and has not learned everyone yet, also when it has learned some: the question is whether to wait for it.
-              { title: t("scanWaitTitle"), body: [scanWaitReason(effects)], confirmLabel: t("scanWait"), extraLabel: t("switchOnAnyway"), focus: "confirm" }
-            : { title: t("scanFirstTitle"), body: [scanFirstReason(effects), t("scanFirstText")], confirmLabel: t("scanFirst"), extraLabel: t("switchOnAnyway"), focus: "confirm" },
-        );
+        // A scan is running and has not learned everyone yet, also when it has learned some: the question is whether to wait for it.
+        const choice = await scanQuestion(scanning, scanning ? [scanWaitReason(effects)] : [scanFirstReason(effects), t("scanFirstText")], t("switchOnAnyway"));
         if (choice === "confirm") {
           await protectAfterScan();
           const active = document.activeElement;
@@ -287,23 +297,12 @@ export function overviewSection(shell: Shell): Section {
         { class: "row" },
         button(t("fatalDownload"), () =>
           void guard(async () => {
-            // Read-only: the page reads storage but never writes it.
+            // Read-only: the page reads storage but never writes it. The lists need no secret: keys and sign-ins stay out of the file.
             const raw = await browser.storage.local.get(null);
-            download("block-spam-raw-data.json", JSON.stringify(raw, null, 2));
+            download("block-spam-raw-data.json", JSON.stringify(rawDataWithoutSecrets(raw), null, 2));
           }),
         ),
-        button(t("fatalReset"), () =>
-          void dialog({
-            title: t("fatalResetTitle"),
-            body: [t("fatalResetText")],
-            confirmLabel: t("fatalResetConfirm"),
-            danger: true,
-            onConfirm: async () => {
-              await send("resetData", {});
-              await shell.refresh();
-            },
-          }),
-        ),
+        button(t("fatalReset"), () => resetDialog(t("fatalResetText"), () => shell.refresh())),
       ),
       description(t("fatalDownloadHint")),
     );
@@ -332,16 +331,42 @@ export function overviewSection(shell: Shell): Section {
         // service, moved, or both). While protection is on it happens, while it is off it would. Its button starts the scan.
         const on = current.settings.protection;
         const scanning = current.status.scan?.running === true;
-        const text = beforeScanText(problem, on);
-        const scanButton: HTMLButtonElement = button(t("scanStart"), () => void whileBusy(scanButton, () => guard(startFullScan)));
+        // Accounts that came after the scan are protected once a scan has read their sent mail. Until then nothing of theirs is sent or moved.
+        // Those whose Sent folders gave the last scan no message are named apart: Thunderbird may not have loaded them yet.
+        const found = scanning ? [] : (current.status.scan?.empty ?? []);
+        // Those with an Inbox and no Sent folder are named apart too: a scan reads nothing of them until a Sent folder is chosen.
+        const noSent = waitingWithoutSent(current, problem.accountIds);
+        const waiting = problem.accountIds.filter((id) => !found.includes(id) && !noSent.includes(id)).map((id) => isolated(accountName(current, id)));
+        const nothing = problem.accountIds.filter((id) => found.includes(id) && !noSent.includes(id)).map((id) => emptyAccountName(current, id));
+        const noSentNames = noSent.map((id) => isolated(accountName(current, id)));
+        const text = [
+          ...(problem.acting ? [beforeScanText(problem, on)] : []),
+          ...(waiting.length === 0
+            ? []
+            : [scanning ? tn("warnScanWaitingRunning", waiting.length, waiting.join(", ")) : tn("warnScanWaiting", waiting.length, waiting.join(", "))]),
+          ...(nothing.length === 0 ? [] : [tn("scanNothingFound", nothing.length, nothing.join(", "))]),
+          ...(noSentNames.length === 0 ? [] : [tn("scanNoSentFolder", noSentNames.length, noSentNames.join(", "), t("catLearning"), t("sentFoldersTitle"))]),
+        ].join(" ");
+        const scanButton: HTMLButtonElement = button(t(nothing.length > 0 || noSent.length > 0 ? "scanAgain" : "scanStart"), () => void whileBusy(scanButton, () => guard(startFullScan)));
         scanButton.dataset.focus = "scan-first";
         if (scanning) {
           // The scan is running and has not learned anyone yet: the button has nothing to start, and step 1 below shows its progress.
           setUnavailable(scanButton, true, t("errorScanRunning"));
         }
-        bars.push({ key: "before-scan", signature: JSON.stringify([text, scanning]), build: () => bar("warning", [text], [scanButton]) });
+        // The user's explicit choice: protect those accounts without the scan.
+        const anyway: HTMLButtonElement = button(t("scanWaitingAnyway"), () =>
+          void whileBusy(anyway, () =>
+            guard(async () => {
+              for (const accountId of problem.accountIds) {
+                await send("setAccountProtection", { accountId, on: true });
+              }
+            }),
+          ),
+        );
+        const actions = problem.accountIds.length > 0 && !scanning ? [scanButton, anyway] : [scanButton];
+        bars.push({ key: "before-scan", signature: JSON.stringify([text, scanning, problem.accountIds]), build: () => bar("warning", [text], actions) });
       } else if (problem.kind === "no-junk") {
-        const names = problem.accountIds.map((id) => accountName(current, id)).join(", ");
+        const names = problem.accountIds.map((id) => isolated(accountName(current, id))).join(", ");
         // The button checks the accounts again. When the folder is still missing, the bar says that it checked and what it found.
         const checked = h("div", { class: "bar-status", id: "junk-checked", attrs: { role: "status" } });
         const again: HTMLButtonElement = button(t("checkAgain"), () =>
@@ -376,7 +401,7 @@ export function overviewSection(shell: Shell): Section {
           continue;
         }
         const remedy: Remedy = problem.remedy;
-        const names = points.map((point) => point.name).join(", ");
+        const names = points.map((point) => isolated(point.name)).join(", ");
         // A warning about the key leads to the key: the editor opens with that field focused.
         const keyed = remedy === "key-rejected" || remedy === "key-missing";
         bars.push(
@@ -399,9 +424,36 @@ export function overviewSection(shell: Shell): Section {
         // The sentence also says what then happens to such mail: where the choice of Incoming mail sends it.
         const action = current.settings.noVerdictAction;
         bars.push(warning("ai-down", action, [tCode("warnAiDown", action)], fix(t("openAi"), "ai", () => shell.go("ai"))));
+      } else if (problem.kind === "ai-limit") {
+        // Says until when: scoring comes back by itself, so there is nothing to fix.
+        const until = formatLogTime(problem.until, Date.now());
+        bars.push(warning("ai-limit", until, [t(problem.limit === "day" ? "warnAiLimitDay" : "warnAiLimit", until)], null));
+      } else if (problem.kind === "consent-carried") {
+        // Mail goes on being sent meanwhile: the button asks Thunderbird for both permissions, so that it records the consent.
+        const allow: HTMLButtonElement = button(t("consentCarriedAllow"), () =>
+          void whileBusy(allow, () =>
+            guard(async () => {
+              await requestMailConsent();
+              await shell.refresh();
+            }),
+          ),
+        );
+        allow.dataset.focus = "consent";
+        bars.push({ key: "consent-carried", signature: "", build: () => bar("warning", [t("warnConsentCarried")], [allow]) });
+      } else if (problem.kind === "forward-unresolved") {
+        // The fix is under Advanced: the label of the forwarding mailbox, or the choice never to send such mail.
+        const names = problem.forwarders.join(", ");
+        bars.push(
+          warning(
+            "forward-unresolved",
+            `${problem.count}|${names}`,
+            [tn("warnForwardUnresolved", problem.count, names, t("forwardUnresolved_never"))],
+            fix(t("showForwarding"), "forwarding", () => shell.go("advanced", { kind: "forwarding" })),
+          ),
+        );
       } else {
         const [firstAccount] = problem.accountIds;
-        const names = problem.accountIds.map((id) => accountName(current, id)).join(", ");
+        const names = problem.accountIds.map((id) => isolated(accountName(current, id))).join(", ");
         const many = problem.accountIds.length > 1;
         bars.push(
           warning(
@@ -427,92 +479,109 @@ export function overviewSection(shell: Shell): Section {
     if (wishNote.hidden === waiting) {
       wishNote.hidden = !waiting;
     }
-    const signature = outcome === null ? "" : JSON.stringify(outcome);
-    if (wishOutcome.dataset.signature === signature) {
-      return;
-    }
-    wishOutcome.dataset.signature = signature;
-    if (outcome === null) {
-      wishOutcome.removeAttribute("aria-label");
-      replace(wishOutcome);
-      return;
-    }
-    const text = wishOutcomeText(outcome);
-    const box = bar(outcome.kind === "on" ? "success" : "warning", [text], [
-      iconButton("close", t("dismiss"), () =>
-        void guard(async () => {
-          // The bar goes away: the keyboard goes back to the switch it was about.
-          protection.input.focus();
-          await send("clearProtectionWish", {});
-          await shell.refresh();
-        }),
-      ),
-    ]);
-    box.setAttribute("role", "status");
-    wishOutcome.setAttribute("aria-label", text);
-    replace(wishOutcome, box);
+    renderOutcome(wishOutcome, outcome, JSON.stringify(outcome), (done) => ({ text: wishOutcomeText(done), buttons: [] }), () => send("clearProtectionWish", {}));
   }
 
   /** AI services that waited for the scan: what became of them, with the way to them. */
   function renderServicesOutcome(current: Model): void {
     const outcome = current.status.wish.servicesOutcome;
-    const names = outcome === null ? [] : outcome.ids.map((id) => current.accessPoints.find((point) => point.id === id)?.name).filter((name): name is string => name !== undefined);
-    const signature = outcome === null || names.length === 0 ? "" : JSON.stringify([outcome, names]);
-    if (servicesOutcome.dataset.signature === signature) {
-      return;
-    }
-    servicesOutcome.dataset.signature = signature;
-    if (outcome === null || signature === "") {
-      servicesOutcome.removeAttribute("aria-label");
-      replace(servicesOutcome);
-      return;
-    }
-    const text = servicesOutcomeText(outcome, names);
-    const box = bar(outcome.kind === "on" ? "success" : "warning", [text], [
-      button(t("openAi"), () => shell.go("ai", { kind: "ai-service", id: outcome.ids[0] ?? "" })),
-      iconButton("close", t("dismiss"), () =>
-        void guard(async () => {
-          // The bar goes away: the keyboard goes back to the switch of the group.
-          protection.input.focus();
-          await send("clearServiceWish", { id: null });
-          await shell.refresh();
-        }),
-      ),
-    ]);
-    box.setAttribute("role", "status");
-    servicesOutcome.setAttribute("aria-label", text);
-    replace(servicesOutcome, box);
+    const names =
+      outcome === null
+        ? []
+        : outcome.ids.flatMap((id) => {
+            const name = current.accessPoints.find((point) => point.id === id)?.name;
+            return name === undefined ? [] : [isolated(name)];
+          });
+    renderOutcome(
+      servicesOutcome,
+      outcome,
+      names.length === 0 ? "" : JSON.stringify([outcome, names]),
+      (done) => ({ text: servicesOutcomeText(done, names), buttons: [button(t("openAi"), () => shell.go("ai", { kind: "ai-service", id: done.ids[0] ?? "" }))] }),
+      () => send("clearServiceWish", { id: null }),
+    );
+  }
+
+  /**
+   * Accounts that waited for the scan of their own sent mail and are protected now, while an AI service is on: their
+   * mail from unknown senders goes to it from now on. Said once, with the way to the switch that keeps an account away.
+   * One whose mail does not go to AI services (it joined with them off, or the user switched them off since) is said to
+   * be protected with the lists only, with the way to the switch that asks them.
+   */
+  function renderJoined(current: Model): void {
+    const ids = current.status.joinedAi.filter((id) => current.accounts.some((account) => account.id === id));
+    const settings = current.settings;
+    const asks = (id: string): boolean => settings === null || accountAsksAi(settings, id);
+    const names = (list: readonly string[]): string[] => list.map((id) => isolated(accountName(current, id)));
+    const sending = names(ids.filter(asks));
+    const kept = names(ids.filter((id) => !asks(id)));
+    const [first] = ids;
+    renderOutcome(
+      joinedNotice,
+      first === undefined ? null : { kind: "joined", first },
+      JSON.stringify([sending, kept]),
+      (joined) => ({
+        kind: "information",
+        text: [
+          ...(sending.length === 0 ? [] : [tn("joinedAi", sending.length, sending.join(", "), t("accountAskAi"), t("catIncoming"))]),
+          ...(kept.length === 0 ? [] : [tn("joinedListsOnly", kept.length, kept.join(", "), t("accountAskAi"), t("catIncoming"))]),
+        ].join(" "),
+        // The switch of the first account named, on the pane it is set on.
+        buttons: [button(t("showSetting"), () => shell.go("incoming", { kind: "account-ai", accountId: joined.first }))],
+      }),
+      () => send("clearJoinedAi", {}),
+    );
   }
 
   /** The choice to move mail without an AI verdict that waited for the scan: what became of it, with the way to the menu. */
   function renderChoiceOutcome(current: Model): void {
     const outcome = current.status.wish.noVerdictOutcome;
-    const signature = outcome === null ? "" : JSON.stringify(outcome);
-    if (choiceOutcome.dataset.signature === signature) {
-      return;
-    }
-    choiceOutcome.dataset.signature = signature;
-    if (outcome === null) {
-      choiceOutcome.removeAttribute("aria-label");
-      replace(choiceOutcome);
-      return;
-    }
-    const text = noVerdictOutcomeText(outcome, outcome.action);
-    const box = bar(outcome.kind === "on" ? "success" : "warning", [text], [
+    renderOutcome(
+      choiceOutcome,
+      outcome,
+      JSON.stringify(outcome),
       // The button says what it shows: the menu of this choice, on the pane it is set on.
-      button(t("showSetting"), () => shell.go("incoming", { kind: "no-verdict" })),
+      (done) => ({ text: noVerdictOutcomeText(done, done.action), buttons: [button(t("showSetting"), () => shell.go("incoming", { kind: "no-verdict" }))] }),
+      () => send("clearNoVerdictWish", {}),
+    );
+  }
+
+  /**
+   * What became of something that waited for the scan, or a notice, as a bar with the way to it, until it is
+   * dismissed. Drawn again only when what it says changed (`signature`); no outcome, or an empty signature, takes the
+   * bar away. A bar of an outcome is a success when the outcome is "on", otherwise a warning, unless `content` says.
+   */
+  function renderOutcome<T extends { kind: string }>(
+    holder: HTMLElement,
+    outcome: T | null,
+    signature: string,
+    content: (outcome: T) => { kind?: "information"; text: string; buttons: HTMLElement[] },
+    clear: () => Promise<unknown>,
+  ): void {
+    const signed = outcome === null ? "" : signature;
+    if (holder.dataset.signature === signed) {
+      return;
+    }
+    holder.dataset.signature = signed;
+    if (outcome === null || signed === "") {
+      holder.removeAttribute("aria-label");
+      replace(holder);
+      return;
+    }
+    const { kind, text, buttons } = content(outcome);
+    const box = bar(kind ?? (outcome.kind === "on" ? "success" : "warning"), [text], [
+      ...buttons,
       closeButton(() =>
         void guard(async () => {
           // The bar goes away: the keyboard goes back to the switch of the group.
           protection.input.focus();
-          await send("clearNoVerdictWish", {});
+          await clear();
           await shell.refresh();
         }),
       ),
     ]);
     box.setAttribute("role", "status");
-    choiceOutcome.setAttribute("aria-label", text);
-    replace(choiceOutcome, box);
+    holder.setAttribute("aria-label", text);
+    replace(holder, box);
   }
 
   function renderStatusLine(current: Model): void {
@@ -591,7 +660,7 @@ export function overviewSection(shell: Shell): Section {
       return;
     }
     scanStatus.update(current);
-    const scan = scanStep(current.status.scan, learned(current));
+    const scan = scanStep(current.status.scan, current.status.scanComplete, learned(current));
     const hasAi = current.accessPoints.length > 0;
     // A scan that found no sent mail does not hold setup up: there is nobody to learn yet.
     const scanned = scan === "done" || scan === "empty";
@@ -600,7 +669,10 @@ export function overviewSection(shell: Shell): Section {
     const next = scan === "running" ? 0 : !scanned ? 1 : !settings.protection ? 3 : 0;
     const noAccounts = current.accounts.length === 0;
     const waiting = current.status.wish.waiting;
-    const signature = JSON.stringify([scan, hasAi, settings.protection, complete, noAccounts, waiting]);
+    // A scan with a start date did not read the mail sent before it: the step says so as long as it is the last one.
+    // The result of a scan of this session says it already, right under the step.
+    const from = scan === "done" && current.status.scan === null ? current.status.scanFrom : null;
+    const signature = JSON.stringify([scan, hasAi, settings.protection, complete, noAccounts, waiting, from]);
     if (setup.dataset.signature === signature) {
       return;
     }
@@ -625,7 +697,7 @@ export function overviewSection(shell: Shell): Section {
       step(
         scan === "done" ? "done" : scan === "running" ? "running" : "todo",
         t("step1Title"),
-        t("step1Text"),
+        from === null ? t("step1Text") : `${t("step1Text")} ${t("scanFromNote", formatDate(from))}`,
         scanStatus.element,
         scanButton,
       ),
@@ -675,14 +747,7 @@ export function overviewSection(shell: Shell): Section {
     const { keys } = await loadShortcutKeys().catch(() => ({ keys: new Map<string, string>() }));
     const block = keys.get("block-address");
     const trust = keys.get("trust-address");
-    const all = h("a", {
-      href: "#block-and-trust",
-      text: t("byHandAll"),
-      onclick: (event) => {
-        event.preventDefault();
-        shell.go("block-and-trust");
-      },
-    });
+    const all = paneLink("block-and-trust", t("byHandAll"), () => shell.go("block-and-trust"));
     const signature = `${block ?? ""}|${trust ?? ""}`;
     if (byHand.dataset.signature === signature) {
       return;
@@ -711,9 +776,19 @@ export function overviewSection(shell: Shell): Section {
     renderWish(current);
     renderServicesOutcome(current);
     renderChoiceOutcome(current);
+    renderJoined(current);
     reconcile(warnings, warningBars(current));
     renderStatusLine(current);
     renderSetup(current);
+    // The accounts whose mail never goes to an AI service, as chosen on Incoming mail.
+    const noAi = current.accounts.filter((account) => !accountAsksAi(settings, account.id)).map((account) => isolated(accountName(current, account.id)));
+    privacyNoAi.hidden = noAi.length === 0;
+    const text = noAi.length === 0 ? "" : t("privacyNoAi", noAi.join(", "));
+    // Drawn again only when it changed; each name of an account is a <bdi> (see addressed).
+    if (privacyNoAi.dataset.text !== text) {
+      privacyNoAi.dataset.text = text;
+      replace(privacyNoAi, ...addressed(text));
+    }
   }
 
   browser.commands.onChanged.addListener(() => void guard(drawByHand));
@@ -731,16 +806,21 @@ export function overviewSection(shell: Shell): Section {
       fatalBox.hidden = true;
       body.hidden = false;
       renderBody(next);
-      // Today's figures come from the log, and the remedies from the host permissions.
+      // Today's figures come from the log, and only the status line says them.
       void (async () => {
-        const [log, grantsChanged] = await Promise.all([logReader.load(), refreshGrants(next.accessPoints)]);
-        const summary = summarizeDay(log.entries, startOfToday());
+        const summary = summarizeDay(await logReader.load(), startOfToday());
         const changed = today === null || JSON.stringify(summary) !== JSON.stringify(today);
         today = summary;
-        if ((changed || grantsChanged) && model === next) {
-          renderBody(next);
+        if (changed && model === next) {
+          renderStatusLine(next);
         }
       })().catch((error: unknown) => console.error("Block Spam: the status line could not be drawn", error));
+    },
+    grantsChanged(next) {
+      // The remedies of the warnings follow the host permissions.
+      if (model === next && next.status.fatal === null && next.settings !== null) {
+        renderBody(next);
+      }
     },
     reveal(intent) {
       if (intent.kind === "protect") {

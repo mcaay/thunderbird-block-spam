@@ -1,11 +1,12 @@
 // Settings: defaults, the default prompt and validation of stored data.
 
 import { normalizeAddress, normalizeDomain } from "./address";
+import { HOLD_KINDS, OUTPUT_CAPS, SPAM_STREAK } from "./chain";
 import { DEFAULT_FORWARD_LABELS } from "./forward";
 import { DEFAULT_CUTOFF } from "./score";
-import type { AccessPoint, AccessPointType, AccountSwitch, ChatGptAuth, Entry, FolderRef, LanguageChoice, NewEntryScope, NoVerdictAction, Settings } from "./types";
+import type { AccessPoint, AccessPointType, AccountSwitch, ChatGptAuth, Entry, EntryKind, FolderRef, ForwardUnresolved, LanguageChoice, ListName, NewEntryScope, NoVerdictAction, Settings } from "./types";
 
-export const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 1;
 
 export const DEFAULT_PROMPT = `Is this email spam for its recipient?
 
@@ -30,8 +31,15 @@ export const ACCESS_POINT_TYPES: readonly AccessPointType[] = [
   "chatgpt",
 ];
 
+/** What can happen to a wrapped forward whose original sender cannot be found. */
+export const FORWARD_UNRESOLVED: readonly ForwardUnresolved[] = ["score", "never"];
+
 /** The languages Block Spam can be shown in, and "auto" for Thunderbird's. */
 export const LANGUAGE_CHOICES: readonly LanguageChoice[] = ["auto", "en", "pl"];
+export const NEW_ENTRY_SCOPES: readonly NewEntryScope[] = ["shared", "account"];
+export const NO_VERDICT_ACTIONS: readonly NoVerdictAction[] = ["leave", "junk", "screening"];
+export const LIST_NAMES: readonly ListName[] = ["white", "black"];
+export const ENTRY_KINDS: readonly EntryKind[] = ["address", "domain"];
 
 export function defaultSettings(now: number): Settings {
   return {
@@ -52,6 +60,11 @@ export function defaultSettings(now: number): Settings {
     publicDomainsRemoved: [],
     forwardingMailboxes: [],
     forwardLabels: [...DEFAULT_FORWARD_LABELS],
+    forwardUnresolved: "score",
+    neverSendReplies: true,
+    keepUnfoundReplies: false,
+    trustPassedSenders: false,
+    newAccountsAi: true,
     sentFoldersAdded: [],
     sentFoldersRemoved: [],
     monitoredFoldersAdded: [],
@@ -161,7 +174,17 @@ function validateAccountSwitches(value: unknown, path: string): AccountSwitch[] 
     if (accountId === "") {
       fail(`${at}.accountId`, "an account id");
     }
-    return { accountId, on: asBoolean(record.on, `${at}.on`), at: asNumber(record.at, `${at}.at`) };
+    const item: AccountSwitch = { accountId, on: asBoolean(record.on, `${at}.on`), at: asNumber(record.at, `${at}.at`) };
+    if (record.scan !== undefined) {
+      item.scan = asOneOf(record.scan, ["waiting", "skipped"] as const, `${at}.scan`);
+    }
+    if (record.since !== undefined) {
+      item.since = asNumber(record.since, `${at}.since`);
+    }
+    if (record.ai !== undefined) {
+      item.ai = asBoolean(record.ai, `${at}.ai`);
+    }
+    return item;
   });
   if (new Set(switches.map((item) => item.accountId)).size !== switches.length) {
     fail(path, "at most one entry per account");
@@ -176,8 +199,8 @@ const SETTINGS_FIELDS: { [Name in keyof Settings]: (value: unknown, path: string
   protection: asBoolean,
   protectionOnAt: (value, path) => (value === null ? null : asNumber(value, path)),
   observation: asBoolean,
-  newEntryScope: (value, path) => asOneOf<NewEntryScope>(value, ["shared", "account"], path),
-  noVerdictAction: (value, path) => asOneOf<NoVerdictAction>(value, ["leave", "junk", "screening"], path),
+  newEntryScope: (value, path) => asOneOf(value, NEW_ENTRY_SCOPES, path),
+  noVerdictAction: (value, path) => asOneOf(value, NO_VERDICT_ACTIONS, path),
   smart: asBoolean,
   // Settings stored before this option existed have no value for it: the check runs, as it always did.
   periodicCheck: (value, path) => (value === undefined ? true : asBoolean(value, path)),
@@ -191,6 +214,18 @@ const SETTINGS_FIELDS: { [Name in keyof Settings]: (value: unknown, path: string
   publicDomainsRemoved: (value, path) => asArray(value, path, asString),
   forwardingMailboxes: (value, path) => asArray(value, path, asString),
   forwardLabels: (value, path) => asArray(value, path, asString),
+  // Settings stored before this option existed score such mail, as they always did.
+  forwardUnresolved: (value, path) => (value === undefined ? "score" : asOneOf<ForwardUnresolved>(value, FORWARD_UNRESOLVED, path)),
+  // Replies to the user's own messages stay on this computer unless the user chose to send them: settings stored
+  // before this option existed (version 1.0.5) keep them local too. Only a stored false sends them.
+  neverSendReplies: (value, path) => (value === undefined ? true : asBoolean(value, path)),
+  // A reply whose original message is not found is scored unless the user chose to keep it: settings stored before
+  // this option existed score it, as they always did.
+  keepUnfoundReplies: (value, path) => (value === undefined ? false : asBoolean(value, path)),
+  // Nobody is trusted by an AI verdict unless the user chose it: settings stored before this option existed do not.
+  trustPassedSenders: (value, path) => (value === undefined ? false : asBoolean(value, path)),
+  // Accounts added later ask AI services, as they always did, unless the user chose otherwise.
+  newAccountsAi: (value, path) => (value === undefined ? true : asBoolean(value, path)),
   sentFoldersAdded: (value, path) => asArray(value, path, asFolderRef),
   sentFoldersRemoved: (value, path) => asArray(value, path, asFolderRef),
   monitoredFoldersAdded: (value, path) => asArray(value, path, asFolderRef),
@@ -201,7 +236,7 @@ const SETTINGS_FIELDS: { [Name in keyof Settings]: (value: unknown, path: string
 
 export type SettingName = keyof Settings;
 
-export const SETTING_NAMES = Object.keys(SETTINGS_FIELDS) as SettingName[];
+const SETTING_NAMES = Object.keys(SETTINGS_FIELDS) as SettingName[];
 
 export function isSettingName(value: unknown): value is SettingName {
   return typeof value === "string" && (SETTING_NAMES as string[]).includes(value);
@@ -264,7 +299,7 @@ export function withDefaults(value: unknown, names: readonly SettingName[], now:
 
 export function validateEntry(value: unknown, path: string): Entry {
   const record = asRecord(value, path);
-  const kind = asOneOf(record.kind, ["address", "domain"] as const, `${path}.kind`);
+  const kind = asOneOf(record.kind, ENTRY_KINDS, `${path}.kind`);
   const raw = asString(record.value, `${path}.value`);
   const normalized = kind === "address" ? normalizeAddress(raw) : normalizeDomain(raw);
   if (normalized === null || normalized !== raw) {
@@ -275,7 +310,7 @@ export function validateEntry(value: unknown, path: string): Entry {
     fail(`${path}.scope`, "a scope");
   }
   return {
-    list: asOneOf(record.list, ["white", "black"] as const, `${path}.list`),
+    list: asOneOf(record.list, LIST_NAMES, `${path}.list`),
     kind,
     value: raw,
     scope,
@@ -300,10 +335,11 @@ function validateAuth(value: unknown, path: string): ChatGptAuth {
     expiresAt: asNumber(record.expiresAt, `${path}.expiresAt`),
     earliestRefreshAt: asNumber(record.earliestRefreshAt, `${path}.earliestRefreshAt`),
     scopes: asArray(record.scopes, `${path}.scopes`, asString),
+    ...(record.hostId === undefined ? {} : { hostId: asString(record.hostId, `${path}.hostId`) }),
   };
 }
 
-export function validateAccessPoint(value: unknown, path: string): AccessPoint {
+function validateAccessPoint(value: unknown, path: string): AccessPoint {
   const record = asRecord(value, path);
   const id = asString(record.id, `${path}.id`);
   if (id === "") {
@@ -320,7 +356,11 @@ export function validateAccessPoint(value: unknown, path: string): AccessPoint {
     auth: record.auth === null ? null : validateAuth(record.auth, `${path}.auth`),
     cooldownUntil: asNumber(record.cooldownUntil, `${path}.cooldownUntil`),
     needsAttention: asBoolean(record.needsAttention, `${path}.needsAttention`),
+    ...(record.hold === undefined ? {} : { hold: asOneOf(record.hold, HOLD_KINDS, `${path}.hold`) }),
     lastError: asString(record.lastError, `${path}.lastError`),
+    ...(record.outputCap === undefined ? {} : { outputCap: asOneOf(record.outputCap, OUTPUT_CAPS, `${path}.outputCap`) }),
+    // Only a count: one that is not a whole number below the streak counts as none, and the service is counted again.
+    ...(Number.isInteger(record.spamStreak) && (record.spamStreak as number) > 0 && (record.spamStreak as number) < SPAM_STREAK ? { spamStreak: record.spamStreak as number } : {}),
   };
 }
 
@@ -330,6 +370,41 @@ export function validateAccessPoints(value: unknown): AccessPoint[] {
     fail("accessPoints", "unique ids");
   }
   return points;
+}
+
+/** `live` with what `ours` changed against `base`, field by field of records; any other value is taken whole. */
+function rebased(live: unknown, base: unknown, ours: unknown): unknown {
+  if (JSON.stringify(ours) === JSON.stringify(base)) {
+    return live;
+  }
+  if (isRecord(ours) && isRecord(base) && isRecord(live)) {
+    const result: Record<string, unknown> = { ...live };
+    for (const key of new Set([...Object.keys(base), ...Object.keys(ours)])) {
+      const value = rebased(live[key], base[key], ours[key]);
+      if (value === undefined) {
+        delete result[key];
+      } else {
+        result[key] = value;
+      }
+    }
+    return result;
+  }
+  return ours;
+}
+
+/**
+ * The settings `ours` was made from `base` (by an import, say) applied to `live`, the settings as they are now: what
+ * `ours` changed is taken, field by field, and every other change made since `base` stays. The switches of the
+ * accounts are matched by account, so that an account kept away from AI services or switched off meanwhile stays so.
+ */
+export function rebaseSettings(live: Settings, base: Settings, ours: Settings): Settings {
+  const byAccount = (switches: readonly AccountSwitch[]): Record<string, AccountSwitch> => Object.fromEntries(switches.map((item) => [item.accountId, item]));
+  const { accountSwitches: liveSwitches, ...liveRest } = live;
+  const { accountSwitches: baseSwitches, ...baseRest } = base;
+  const { accountSwitches: ourSwitches, ...ourRest } = ours;
+  const rest = rebased(liveRest, baseRest, ourRest) as Omit<Settings, "accountSwitches">;
+  const switches = rebased(byAccount(liveSwitches), byAccount(baseSwitches), byAccount(ourSwitches)) as Record<string, AccountSwitch>;
+  return { ...rest, accountSwitches: Object.values(switches) };
 }
 
 /** Normalizes a list of addresses typed by the user. Invalid items are dropped and reported. */
@@ -361,4 +436,4 @@ function normalizeList(
   return { valid: [...valid], invalid };
 }
 
-export { asArray, asBoolean, asNumber, asOneOf, asRecord, asString, isRecord };
+export { asArray, asBoolean, asFolderRef, asNumber, asOneOf, asRecord, asString, isRecord };

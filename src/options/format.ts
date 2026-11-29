@@ -12,7 +12,7 @@ function pad(value: number): string {
  * The day of a moment as ISO 8601 writes it, "2026-11-21", in local time. Decided by the owner on 2026-11-28: dates
  * are always written this way, whatever the language of Thunderbird or of the system.
  */
-export function isoDay(date: Date): string {
+function isoDay(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
@@ -69,7 +69,7 @@ export function breakableParts(value: string): string[] {
 const ADDRESS_LIKE = /[^\s@,;:()<>"\u201e\u201d\u201c]+@(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}|(?:[\p{L}\p{N}][\p{L}\p{N}-]*\.)+\p{L}{2,}/gu;
 
 /** A piece of a text: an address or a domain with the punctuation that closes the sentence or the bracket right after it, or other text. */
-export interface TextPiece {
+interface TextPiece {
   text: string;
   address: boolean;
   /** For an address: what follows it without a space (".", ",", ")."), which has to stay on its line. Otherwise empty. */

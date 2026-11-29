@@ -2,10 +2,12 @@
 
 import { AccessPointError } from "../../src/core/chain";
 import { Engine } from "../../src/core/engine";
-import { logChunkKey } from "../../src/core/log";
-import type { AiPort } from "../../src/core/ports";
+import { logChunkKey } from "../../src/core/keys";
+import { NOT_SPAM_SAMPLE_PAYLOAD } from "../../src/core/payload";
+import { SendCancelled } from "../../src/core/ports";
+import type { AiPort, SendGuard } from "../../src/core/ports";
 import type { AppState } from "../../src/core/state";
-import type { AccessPoint, FolderRef, LogEntry } from "../../src/core/types";
+import type { AccessPoint, FolderRef, LogEntry, OutputCap } from "../../src/core/types";
 import { FakeMail, makeState, MemoryStore, NOW } from "./fakes";
 
 export const HOUR = 60 * 60 * 1000;
@@ -19,20 +21,40 @@ export const SENT2: FolderRef = { accountId: "account2", path: "/Sent" };
 export const JUNK2: FolderRef = { accountId: "account2", path: "/Junk" };
 export const SCREEN1: FolderRef = { accountId: "account1", path: "/Screening" };
 
-export type Reply = number | Error | ((point: AccessPoint, payload: string) => number | Promise<number>);
+export type Reply = number | Error | ((point: AccessPoint, payload: string, cap?: OutputCap) => number | Promise<number>);
 
 export class FakeAi implements AiPort {
-  calls: { point: string; prompt: string; payload: string }[] = [];
+  /** `cap` only when the caller gave one: the test of a service, trying an output cap. */
+  calls: { point: string; prompt: string; payload: string; cap?: OutputCap }[] = [];
   /** Reply per access point id. "*" is the default. */
   replies: Record<string, Reply> = { "*": 0.5 };
+  /**
+   * Reply to the built-in sample that is not spam, which a service that works scores low; null answers it with
+   * `replies`, as any other payload.
+   */
+  notSpam: Reply | null = 0.05;
 
-  async score(point: AccessPoint, prompt: string, payload: string): Promise<number> {
-    this.calls.push({ point: point.id, prompt, payload });
-    const reply = this.replies[point.id] ?? this.replies["*"] ?? 0.5;
+  async score(point: AccessPoint, prompt: string, payload: string, _guard?: SendGuard, cap?: OutputCap): Promise<number> {
+    this.calls.push({ point: point.id, prompt, payload, ...(cap === undefined ? {} : { cap }) });
+    const reply = (payload === NOT_SPAM_SAMPLE_PAYLOAD ? this.notSpam : null) ?? this.replies[point.id] ?? this.replies["*"] ?? 0.5;
     if (reply instanceof Error) {
       throw reply;
     }
-    return typeof reply === "function" ? reply(point, payload) : reply;
+    return typeof reply === "function" ? reply(point, payload, cap) : reply;
+  }
+}
+
+/**
+ * Asks the guard of a request as the AI layer does, with checks of consent and the grants that pass, and tells it that
+ * the request went and got an HTTP answer. Rejects with SendCancelled when the guard keeps the request back.
+ */
+export async function sendThrough(guard: SendGuard | undefined, answered = true): Promise<void> {
+  if (guard !== undefined && !(await guard.beforeSend(async () => undefined))) {
+    throw new SendCancelled();
+  }
+  guard?.sending?.();
+  if (answered) {
+    guard?.answered?.();
   }
 }
 
@@ -88,6 +110,7 @@ export async function harness(raw: Record<string, unknown> = {}): Promise<Harnes
     state,
     mail,
     ai,
+    routeApproved: () => true,
     now: () => clock.now,
     warn: (message) => warnings.push(message),
   });

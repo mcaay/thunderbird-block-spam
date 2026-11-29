@@ -5,14 +5,13 @@ import type { CommandName } from "../core/commandNames";
 import { formatShortcut } from "./format";
 
 export interface ShortcutKeys {
-  mac: boolean;
   /** The key of each command that has one. */
   keys: Map<CommandName, string>;
 }
 
 let mac: Promise<boolean> | null = null;
 
-export function isMac(): Promise<boolean> {
+function isMac(): Promise<boolean> {
   mac ??= browser.runtime
     .getPlatformInfo()
     .then((info) => info.os === "mac")
@@ -29,5 +28,5 @@ export async function loadShortcutKeys(): Promise<ShortcutKeys> {
       keys.set(command.name, formatShortcut(command.shortcut, onMac));
     }
   }
-  return { mac: onMac, keys };
+  return { keys };
 }

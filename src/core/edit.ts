@@ -1,17 +1,23 @@
 // Validation of edits that arrive from the settings page. The background applies
 // them; the page never writes storage itself.
 
-import { normalizeAddress, normalizeDomain, registrableDomain } from "./address";
+import { MAX_ADDRESS_LENGTH, normalizeAddress, normalizeDomain, registrableDomain } from "./address";
 import type { NewEntry } from "./lists";
-import { folderKey } from "./ports";
+import { uniqueFolders } from "./folders";
 import { roundScore } from "./score";
 import {
   asArray,
   asBoolean,
+  asFolderRef,
   asOneOf,
   asRecord,
   asString,
+  ENTRY_KINDS,
+  FORWARD_UNRESOLVED,
   LANGUAGE_CHOICES,
+  LIST_NAMES,
+  NEW_ENTRY_SCOPES,
+  NO_VERDICT_ACTIONS,
   normalizeAddressList,
   normalizeDomainList,
   validateCutoff,
@@ -19,9 +25,9 @@ import {
   ValidationError,
 } from "./settings";
 import { SCOPE_ALL } from "./types";
-import type { EntryKind, FolderRef, LanguageChoice, NewEntryScope, NoVerdictAction, Settings } from "./types";
+import type { EntryKind, FolderRef, ForwardUnresolved, LanguageChoice, NewEntryScope, NoVerdictAction, Settings } from "./types";
 
-export const FORWARD_LABEL_LIMIT = 40;
+const FORWARD_LABEL_LIMIT = 40;
 
 /** The settings a user can edit. Every key is optional. */
 export interface SettingsPatch {
@@ -38,6 +44,11 @@ export interface SettingsPatch {
   publicDomainsRemoved?: string[];
   forwardingMailboxes?: string[];
   forwardLabels?: string[];
+  forwardUnresolved?: ForwardUnresolved;
+  neverSendReplies?: boolean;
+  keepUnfoundReplies?: boolean;
+  trustPassedSenders?: boolean;
+  newAccountsAi?: boolean;
   sentFoldersAdded?: FolderRef[];
   sentFoldersRemoved?: FolderRef[];
   monitoredFoldersAdded?: FolderRef[];
@@ -45,21 +56,11 @@ export interface SettingsPatch {
 }
 
 function folderList(value: unknown, path: string): FolderRef[] {
-  const seen = new Set<string>();
-  const result: FolderRef[] = [];
-  for (const item of asArray(value, path, (element, at) => {
-    const record = asRecord(element, at);
-    return { accountId: asString(record.accountId, `${at}.accountId`), path: asString(record.path, `${at}.path`) };
-  })) {
-    if (item.accountId === "" || item.path === "") {
-      throw new ValidationError(`${path}: a folder needs an account and a path`);
-    }
-    if (!seen.has(folderKey(item))) {
-      seen.add(folderKey(item));
-      result.push(item);
-    }
+  const folders = asArray(value, path, asFolderRef);
+  if (folders.some((item) => item.accountId === "" || item.path === "")) {
+    throw new ValidationError(`${path}: a folder needs an account and a path`);
   }
-  return result;
+  return uniqueFolders(folders);
 }
 
 function stringList(value: unknown, path: string): string[] {
@@ -79,25 +80,26 @@ export function applySettingsPatch(current: Settings, patch: unknown): { setting
   for (const [key, value] of Object.entries(input)) {
     switch (key) {
       case "observation":
-        settings.observation = asBoolean(value, key);
-        break;
       case "smart":
-        settings.smart = asBoolean(value, key);
-        break;
       case "periodicCheck":
-        settings.periodicCheck = asBoolean(value, key);
-        break;
       case "markJunkRead":
-        settings.markJunkRead = asBoolean(value, key);
+      case "neverSendReplies":
+      case "keepUnfoundReplies":
+      case "trustPassedSenders":
+      case "newAccountsAi":
+        settings[key] = asBoolean(value, key);
         break;
       case "language":
         settings.language = asOneOf<LanguageChoice>(value, LANGUAGE_CHOICES, key);
         break;
       case "newEntryScope":
-        settings.newEntryScope = asOneOf<NewEntryScope>(value, ["shared", "account"], key);
+        settings.newEntryScope = asOneOf(value, NEW_ENTRY_SCOPES, key);
         break;
       case "noVerdictAction":
-        settings.noVerdictAction = asOneOf<NoVerdictAction>(value, ["leave", "junk", "screening"], key);
+        settings.noVerdictAction = asOneOf(value, NO_VERDICT_ACTIONS, key);
+        break;
+      case "forwardUnresolved":
+        settings.forwardUnresolved = asOneOf<ForwardUnresolved>(value, FORWARD_UNRESOLVED, key);
         break;
       case "cutoff":
         settings.cutoff = roundScore(validateCutoff(value, key));
@@ -163,12 +165,42 @@ export function applySettingsPatch(current: Settings, patch: unknown): { setting
   return { settings, invalid };
 }
 
-export interface ManualEntryInput {
+interface ManualEntryInput {
   list: unknown;
   /** Left out by the settings page: the kind then follows from the value. */
   kind?: unknown;
   value: unknown;
   scope: unknown;
+}
+
+/** A control or format character: invisible, or one that turns the text around it (a bidi override, a zero-width space). */
+const HIDDEN_CHARACTER = /[\p{Cc}\p{Cf}]/u;
+
+/**
+ * True for an address whose local part holds a control or format character. Mail never has such a sender (the address
+ * of a message is looked up by what it shows, see parseSender and addressLike), so a list entry of it never matches,
+ * while it looks like the address without the character.
+ */
+export function hidesCharacter(address: string): boolean {
+  const at = address.lastIndexOf("@");
+  return HIDDEN_CHARACTER.test(at === -1 ? address : address.slice(0, at));
+}
+
+/** The address with each control or format character written as its code point, such as [U+200B], so that it is seen. */
+export function shownHidden(address: string): string {
+  return address.replace(/[\p{Cc}\p{Cf}]/gu, (char) => `[U+${(char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}]`);
+}
+
+/**
+ * Why an address of a list entry can never match the sender of a message, as the checks of incoming mail decide it
+ * (parseSender): longer than an address can be, or with a control or format character in its local part. Null when
+ * it can match.
+ */
+export function unmatchableAddress(address: string): "too-long" | "hidden" | null {
+  if (address.length > MAX_ADDRESS_LENGTH) {
+    return "too-long";
+  }
+  return hidesCharacter(address) ? "hidden" : null;
 }
 
 /**
@@ -182,12 +214,19 @@ export function inferKind(raw: string): EntryKind {
 /**
  * An entry added by hand in settings. The scope is chosen explicitly. A domain is
  * stored as its registrable domain, because that is what senders are matched by.
- * Mistakes a user can make carry a code that the page translates.
+ * Mistakes a user can make carry a code that the page translates. The domain of one of the user's own addresses
+ * (`ownDomains`) is never put on the black list, and neither is one of those addresses (`ownAddresses`, normalized):
+ * mail in the user's own name is only ever moved, as Block does with it.
  */
-export function manualEntry(input: ManualEntryInput, accountIds: readonly string[]): NewEntry {
-  const list = asOneOf(input.list, ["white", "black"] as const, "list");
+export function manualEntry(
+  input: ManualEntryInput,
+  accountIds: readonly string[],
+  ownDomains: ReadonlySet<string> = new Set(),
+  ownAddresses: ReadonlySet<string> = new Set(),
+): NewEntry {
+  const list = asOneOf(input.list, LIST_NAMES, "list");
   const raw = asString(input.value, "value");
-  const kind = input.kind === undefined ? inferKind(raw) : asOneOf(input.kind, ["address", "domain"] as const, "kind");
+  const kind = input.kind === undefined ? inferKind(raw) : asOneOf(input.kind, ENTRY_KINDS, "kind");
   const scope = asString(input.scope, "scope");
   if (scope !== SCOPE_ALL && !accountIds.includes(scope)) {
     throw new ValidationError("scope: unknown account", "account-unknown");
@@ -195,8 +234,15 @@ export function manualEntry(input: ManualEntryInput, accountIds: readonly string
   let value: string | null;
   if (kind === "address") {
     value = normalizeAddress(raw);
-    if (value === null) {
+    if (value === null || unmatchableAddress(value) === "too-long") {
       throw new ValidationError("value: not an email address", "entry-invalid");
+    }
+    // The checks of incoming mail: an entry that holds an invisible character would look right and never match.
+    if (hidesCharacter(value)) {
+      throw new ValidationError("value: an invisible character in the address", "address-hidden");
+    }
+    if (list === "black" && ownAddresses.has(value)) {
+      throw new ValidationError("value: one of your own addresses", "own-address");
     }
   } else {
     const domain = normalizeDomain(raw);
@@ -204,6 +250,9 @@ export function manualEntry(input: ManualEntryInput, accountIds: readonly string
       throw new ValidationError("value: not a domain", "entry-invalid");
     }
     value = registrableDomain(domain);
+    if (list === "black" && ownDomains.has(value)) {
+      throw new ValidationError("value: the domain of one of your own addresses", "own-domain");
+    }
   }
   return { list, kind, value, scope, source: "manual" };
 }

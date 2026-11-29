@@ -60,3 +60,14 @@ describe("what became of the choice to move mail without a verdict after the sca
     expect(noVerdictOutcomeText({ kind: "errors", at: 1, scanned: 5 }, "junk", true)).toBe("noVerdictAlsoNotOn");
   });
 });
+
+describe("the short names of the problems", () => {
+  it("says until when automatic scoring is paused, for the popup and the toolbar button", async () => {
+    const { problemLines, problemNames } = await texts();
+    const { formatLogTime } = await import("../../src/options/format");
+    const until = Date.now() + 26 * 60 * 60 * 1000;
+    const paused = { kind: "ai-limit" as const, until, limit: "day" as const };
+    expect(problemNames([paused, { kind: "ai-down" }], [])).toBe(`cause_ai_limit(${formatLogTime(until, Date.now())}); cause_ai_down`);
+    expect(problemLines([paused], [], "en")).toEqual([`Cause_ai_limit(${formatLogTime(until, Date.now())})`]);
+  });
+});

@@ -1,22 +1,80 @@
 // The decision log: stored in chunks and capped at 5000 entries. Message bodies are never stored.
 
 import type { LogMeta } from "./keys";
-import { asBoolean, asNumber, asOneOf, asRecord, asString, ValidationError } from "./settings";
-import type { Action, LogEntry, Outcome } from "./types";
+import { REASON_UNCONFIRMED } from "./reasons";
+import type { PendingDispatch } from "./recent";
+import { asArray, asBoolean, asFolderRef, asNumber, asOneOf, asRecord, asString, ValidationError } from "./settings";
+import type { Action, LogEntry, MessageInfo, Outcome } from "./types";
 
 /** Each logged decision rewrites the newest chunk, so chunks are kept small. */
 export const LOG_CHUNK_SIZE = 50;
 export const LOG_MAX_ENTRIES = 5000;
 export const LOG_MAX_CHUNKS = LOG_MAX_ENTRIES / LOG_CHUNK_SIZE;
-export const LOG_SUBJECT_LIMIT = 200;
-export const LOG_DETAIL_LIMIT = 300;
-/** A longer Message-ID is not stored: it could not be looked up when cut. */
+const LOG_SUBJECT_LIMIT = 200;
+const LOG_DETAIL_LIMIT = 300;
+/**
+ * A longer Message-ID is not stored: it could not be looked up when cut. The entry keeps the identity of its copy, by
+ * which the message is found again where the decision left it.
+ */
 export const LOG_MESSAGE_ID_LIMIT = 300;
+/**
+ * The entries of the Log for dispatches that were interrupted (see PendingDispatches): one per copy and kind, with
+ * every service its mail went to, in the order they were asked. No sender, subject or Message-ID: the record keeps none.
+ */
+export function unconfirmedEntries(dispatches: readonly PendingDispatch[]): LogEntry[] {
+  const groups = new Map<string, PendingDispatch[]>();
+  for (const dispatch of [...dispatches].sort((a, b) => a.time - b.time)) {
+    const key = `${dispatch.test ? "test" : "in"} ${dispatch.copy}`;
+    groups.set(key, [...(groups.get(key) ?? []), dispatch]);
+  }
+  return [...groups.values()].map((group) => {
+    const first = group[0] as PendingDispatch;
+    return {
+      time: first.time,
+      accountId: first.accountId,
+      account: first.account,
+      sender: "",
+      via: "",
+      subject: "",
+      outcome: "no-verdict",
+      action: "none",
+      score: null,
+      accessPoint: "",
+      reason: REASON_UNCONFIRMED,
+      detail: "",
+      observed: false,
+      test: first.test,
+      messageId: "",
+      copy: first.copy,
+      sentTo: group.map((item) => item.name),
+      sentToIds: group.map((item) => item.service),
+    };
+  });
+}
 
-export { EMPTY_LOG_META, logChunkKey } from "./keys";
-export type { LogMeta } from "./keys";
+/** The entry about a message in an account of this name, with nothing decided: `fields` on top of the empty values. */
+export function logEntry(message: MessageInfo, time: number, account: string, fields: Partial<LogEntry> = {}): LogEntry {
+  return {
+    time,
+    accountId: message.accountId,
+    account,
+    sender: "",
+    via: "",
+    subject: message.subject,
+    outcome: "error",
+    action: "none",
+    score: null,
+    accessPoint: "",
+    reason: "",
+    detail: "",
+    observed: false,
+    test: false,
+    messageId: message.headerMessageId,
+    ...fields,
+  };
+}
 
-export interface LogWrite {
+interface LogWrite {
   meta: LogMeta;
   chunkIndex: number;
   chunk: LogEntry[];
@@ -64,7 +122,7 @@ export function validateLogMeta(value: unknown): LogMeta {
   throw new ValidationError("logMeta: expected first and last chunk numbers");
 }
 
-const OUTCOMES: readonly Outcome[] = ["trusted", "blocked", "spam", "passed", "no-verdict", "released", "error"];
+const OUTCOMES: readonly Outcome[] =["trusted", "blocked", "spam", "passed", "no-verdict", "released", "error"];
 const ACTIONS: readonly Action[] = ["none", "junk", "screening", "inbox"];
 
 export function validateLogEntry(value: unknown, path: string): LogEntry {
@@ -86,8 +144,57 @@ export function validateLogEntry(value: unknown, path: string): LogEntry {
     test: asBoolean(record.test, `${path}.test`),
     // Entries logged before the field existed have none. They load with an empty value.
     messageId: record.messageId === undefined ? "" : asString(record.messageId, `${path}.messageId`),
+    // Entries logged before the copy was identified have neither: their actions accept only a single copy.
+    ...(record.copy === undefined ? {} : { copy: asString(record.copy, `${path}.copy`) }),
+    ...(record.folder === undefined ? {} : { folder: asFolderRef(record.folder, `${path}.folder`) }),
     ...(record.markedRead === undefined ? {} : { markedRead: asBoolean(record.markedRead, `${path}.markedRead`) }),
+    ...(record.forged === undefined ? {} : { forged: asBoolean(record.forged, `${path}.forged`) }),
+    ...(record.unread === undefined ? {} : { unread: asBoolean(record.unread, `${path}.unread`) }),
+    ...(record.recovered === undefined ? {} : { recovered: asBoolean(record.recovered, `${path}.recovered`) }),
+    ...(record.verifiedPass === undefined ? {} : { verifiedPass: asBoolean(record.verifiedPass, `${path}.verifiedPass`) }),
+    ...(record.sentTo === undefined ? {} : { sentTo: asArray(record.sentTo, `${path}.sentTo`, asString) }),
+    ...sentToIds(record, path),
   };
 }
 
-export { logEntryKey } from "./keys";
+/**
+ * The ids of the services in sentTo, one for each of them, none when the mail was sent nowhere. Those that gave no
+ * answer are some of them.
+ */
+function sentToIds(record: Record<string, unknown>, path: string): Pick<LogEntry, "sentToIds" | "unanswered"> {
+  if (record.sentToIds === undefined) {
+    if (record.unanswered !== undefined) {
+      throw new ValidationError(`${path}.unanswered: expected the ids of the services in sentTo`);
+    }
+    if (record.sentTo !== undefined) {
+      throw new ValidationError(`${path}.sentToIds: expected one id for each service in sentTo`);
+    }
+    return {};
+  }
+  const ids = asArray(record.sentToIds, `${path}.sentToIds`, asString);
+  if (!Array.isArray(record.sentTo) || record.sentTo.length !== ids.length) {
+    throw new ValidationError(`${path}.sentToIds: expected one id for each service in sentTo`);
+  }
+  if (record.unanswered === undefined) {
+    return { sentToIds: ids };
+  }
+  const unanswered = asArray(record.unanswered, `${path}.unanswered`, asString);
+  if (unanswered.some((id) => !ids.includes(id))) {
+    throw new ValidationError(`${path}.unanswered: expected the ids of the services in sentTo`);
+  }
+  return { sentToIds: ids, unanswered };
+}
+
+/**
+ * The services of an entry the mail was sent to, which answered, and those whose delivery is not confirmed: their
+ * request got no answer, or Block Spam stopped before their message was logged.
+ */
+export function deliveries(entry: Pick<LogEntry, "sentTo" | "sentToIds" | "unanswered" | "reason">): { sent: string[]; unconfirmed: string[] } {
+  const names = entry.sentTo ?? [];
+  if (entry.reason === REASON_UNCONFIRMED) {
+    return { sent: [], unconfirmed: [...names] };
+  }
+  const unanswered = new Set(entry.unanswered ?? []);
+  const open = (index: number): boolean => unanswered.has(entry.sentToIds?.[index] ?? "");
+  return { sent: names.filter((_, index) => !open(index)), unconfirmed: names.filter((_, index) => open(index)) };
+}

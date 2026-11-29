@@ -1,21 +1,26 @@
 // AI: what is sent and when, the AI services (add from a preset, edit in place,
 // remove, reorder, enable, test), the ChatGPT plan sign-in, the cutoff and the prompt.
 
-import { CHATGPT_ORIGINS, USAGE_URL } from "../../ai/chatgptAuth";
+import { AUTHORIZE_URL, CHATGPT_ORIGINS, USAGE_URL } from "../../ai/chatgptAuth";
 import { isLoopbackHost, originPattern, validateEndpoint } from "../../ai/http";
-import { checkDefinition, FIXED_ENDPOINTS, normalizeDefinition, PRESET_GROUPS, PRESETS } from "../../ai/presets";
+import { checkDefinition, destinationLabel, destinationOf, endpointOrigin, FIXED_ENDPOINTS, normalizeDefinition, PRESET_GROUPS, PRESETS, routeOf, saveProblems } from "../../ai/presets";
+import { onToolHold } from "../../core/chain";
 import type { AccessPointDefinition, DefinitionProblem, Preset } from "../../ai/presets";
-import { isSpam, OUTPUT_LINE } from "../../core/score";
+import { DIAGNOSTICS, parseDiagnostic } from "../../core/diagnostics";
+import { approvedDestinations, KEY_APPROVED_DESTINATIONS } from "../../core/keys";
+import { remedyFor, signedIn } from "../../core/problems";
+import { FIXED_INSTRUCTIONS, isSpam } from "../../core/score";
 import { DEFAULT_PROMPT } from "../../core/settings";
 import type { AccessPoint } from "../../core/types";
 import { stringsLocale, t, tCode } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
 import { beforeScanText } from "../../tb/stateText";
-import { hostGranted, refreshGrants, remedyOf, signedIn } from "../aiState";
+import { hostGranted } from "../aiState";
 import { diagnosticSentence } from "../diagnostic";
 import {
   address,
   addressed,
+  announce,
   bar,
   button,
   byId,
@@ -32,10 +37,13 @@ import {
   learnMore,
   named,
   notice,
+  openAiLoginStays,
   option,
   paneLink,
   reconcile,
   replace,
+  revocationUnconfirmed,
+  scanQuestion,
   setUnavailable,
   tNodes,
   whileBusy,
@@ -45,15 +53,33 @@ import type { Child, DialogResult, FieldError, Keyed } from "../dom";
 import { cutoffNumber, mayRedraw, sameNumber } from "../fields";
 import { formatLogTime, formatScore } from "../format";
 import { icon } from "../icons";
-import { LOOPBACK_ORIGIN, requestAccess } from "../permissions";
+import { LOOPBACK_ORIGIN, mailConsentMissing, refreshMailConsent, requestAccess } from "../permissions";
 import type { Model } from "../model";
-import { effectsOf, nothingLearned } from "../problems";
+import { consentAccounts, consentForwards, consentReplies } from "../consent";
+import { effectsOf, scanNeeded } from "../problems";
+
+/** The three types whose model reads the text of the mail and answers in words: OpenAI-compatible chat, Claude and the ChatGPT plan. */
+function isChatModel(type: AccessPoint["type"]): boolean {
+  return type === "openai-chat" || type === "anthropic" || type === "chatgpt";
+}
 import type { Intent, Section, Shell } from "../section";
 import { scanStatusView } from "./scanStatus";
 
 function hostOf(endpoint: string): string {
   const checked = validateEndpoint(endpoint);
   return checked.ok ? checked.url.host : endpoint;
+}
+
+/** A sentence with the place the consent dialog agrees to shown as one address, scheme, port and path included. */
+function withDestination(text: string, destination: string): Child[] {
+  const at = text.indexOf(destination);
+  if (destination === "" || at < 0) {
+    return addressed(text);
+  }
+  const end = at + destination.length;
+  // What closes the sentence right after the address goes with it, so that it never starts a line.
+  const tail = /^[.,;:!?)\u201d\u2019"]+/.exec(text.slice(end))?.[0] ?? "";
+  return [text.slice(0, at), address(destination, tail), text.slice(end + tail.length)];
 }
 
 function patternOf(endpoint: string): string | null {
@@ -66,12 +92,10 @@ function isLocal(endpoint: string): boolean {
   return checked.ok && isLoopbackHost(checked.url.hostname);
 }
 
-function definitionOf(point: AccessPoint, changes: Partial<AccessPointDefinition> = {}): AccessPointDefinition {
-  return { type: point.type, name: point.name, enabled: point.enabled, endpoint: point.endpoint, model: point.model, ...changes };
-}
-
 /** The item of the model menu that leads back to the text field. No model has this name. */
 const OTHER_MODEL = "\u0000other";
+/** The menu of loaded models shows at most this many at a time; a longer list gets a search under the menu. */
+const MODEL_MENU_LIMIT = 200;
 
 /** The editor of one service. Its element lives inside the row that is being edited. */
 interface Editor {
@@ -85,6 +109,10 @@ interface Editor {
   focus(): void;
   /** True while a field differs from the value the editor opened with. */
   dirty(): boolean;
+  /** Closed without saving: every host the editor agreed to goes back unless something needs it. */
+  release(): void;
+  /** The hosts the open editor agreed to and has not saved yet: a change elsewhere on the pane does not give them back. */
+  held(): string[];
 }
 
 /** An editor that was closed with changes: Undo of the confirmation opens it again as it was, with everything that was typed. */
@@ -99,10 +127,12 @@ const NEW_SERVICE = "\u0000new";
 
 interface TestState {
   text: string;
-  /** caution: the service answers, but it would have let the sample spam email pass. */
+  /** caution: the service answers, but it would have let the sample spam email pass or sent ordinary mail to Spam. */
   kind: "busy" | "ok" | "caution" | "error";
   /** The score the sample spam email got. The line compares it with the cutoff as it is set now. */
   score?: number;
+  /** The score the sample that is not spam got (a customer asking about an order), compared the same way. */
+  notSpam?: number;
   /** The state of the service the result belongs to. A result is dropped when the service has changed since. */
   stamp: string | null;
 }
@@ -118,6 +148,8 @@ export function aiSection(shell: Shell): Section {
   /** Results of Test, kept across redraws. */
   const tests = new Map<string, TestState>();
   let editor: Editor | null = null;
+  // The page closes with an editor open: what the editor obtained for "Load models" goes back too.
+  window.addEventListener("pagehide", () => editor?.release());
   let editorSerial = 0;
   /**
    * The editor that was closed with changes last (Cancel, Escape, another editor): its changes are discarded, and where
@@ -309,6 +341,39 @@ export function aiSection(shell: Shell): Section {
     }
   });
 
+  /** A choice of what never goes to an AI service: replies to the user's own messages. */
+  const neverReplies: HTMLInputElement = h("input", {
+    type: "checkbox",
+    id: "never-send-replies",
+    attrs: { "aria-describedby": "never-send-replies-hint" },
+    onchange: () => {
+      // The option for replies whose original is not found counts only while this switch is on.
+      keepUnfound.disabled = !neverReplies.checked;
+      void guard(() => send("updateSettings", { patch: { neverSendReplies: neverReplies.checked } }));
+    },
+  });
+  /** Off by default: a verified sender whose mail an AI service let pass joins the white list, so its next mail stays here. */
+  const trustPassed: HTMLInputElement = h("input", {
+    type: "checkbox",
+    id: "trust-passed-senders",
+    attrs: { "aria-describedby": "trust-passed-senders-hint" },
+    onchange: () => void guard(() => send("updateSettings", { patch: { trustPassedSenders: trustPassed.checked } })),
+  });
+  /** On by default: an account added later asks AI services once its own scan protects it; off, it joins with the lists only. */
+  const newAccountsAi: HTMLInputElement = h("input", {
+    type: "checkbox",
+    id: "new-accounts-ai",
+    attrs: { "aria-describedby": "new-accounts-ai-hint" },
+    onchange: () => void guard(() => send("updateSettings", { patch: { newAccountsAi: newAccountsAi.checked } })),
+  });
+  /** Off by default: a reply whose original message is not found stays here too, and so does spam posing as a reply. */
+  const keepUnfound: HTMLInputElement = h("input", {
+    type: "checkbox",
+    id: "keep-unfound-replies",
+    attrs: { "aria-describedby": "keep-unfound-replies-hint" },
+    onchange: () => void guard(() => send("updateSettings", { patch: { keepUnfoundReplies: keepUnfound.checked } })),
+  });
+
   replace(
     root,
     h("h1", { text: t("catAi"), tabIndex: -1 }),
@@ -342,7 +407,7 @@ export function aiSection(shell: Shell): Section {
     // The default prompt is English in every language of the interface: it is the model that reads it.
     description(t("promptLanguage")),
     description(t("outputLineLabel")),
-    h("pre", { class: "code-block", text: OUTPUT_LINE }),
+    h("pre", { class: "code-block", text: FIXED_INSTRUCTIONS }),
     // The buttons stand 8px apart. "Unsaved changes" stands after the last of them, so nothing moves when it appears.
     h("div", { class: "row" }, savePromptButton, discardPromptButton, restorePromptButton, promptStatus.element),
     // Where a prompt or a cutoff is tried: the two tools for it live elsewhere, and this is the place that says so.
@@ -354,16 +419,24 @@ export function aiSection(shell: Shell): Section {
       ...tNodes(
         "tryObserve",
         t("observationLabel"),
-        h("a", {
-          href: "#overview",
-          text: t("catOverview"),
-          onclick: (event) => {
-            event.preventDefault();
-            shell.go("overview");
-          },
-        }),
+        paneLink("overview", t("catOverview"), () => shell.go("overview")),
       ),
     ),
+    h("h2", { text: t("privacyTitle") }),
+    h("div", { class: "check" }, neverReplies, h("label", { for: "never-send-replies", text: t("neverSendRepliesLabel") })),
+    h("div", { class: "description indent", id: "never-send-replies-hint", text: t("neverSendRepliesHint") }),
+    // An option of the switch for replies, which it widens: indented under it, as dependent options are in
+    // Thunderbird's Settings, and unavailable while that switch is off.
+    h(
+      "div",
+      { class: "sub-option" },
+      h("div", { class: "check" }, keepUnfound, h("label", { for: "keep-unfound-replies", text: t("keepUnfoundRepliesLabel") })),
+      h("div", { class: "description indent", id: "keep-unfound-replies-hint", text: t("keepUnfoundRepliesHint") }),
+    ),
+    h("div", { class: "check" }, trustPassed, h("label", { for: "trust-passed-senders", text: t("trustPassedLabel") })),
+    h("div", { class: "description indent", id: "trust-passed-senders-hint", text: t("trustPassedHint") }),
+    h("div", { class: "check" }, newAccountsAi, h("label", { for: "new-accounts-ai", text: t("newAccountsAiLabel") })),
+    h("div", { class: "description indent", id: "new-accounts-ai-hint", text: t("newAccountsAiHint") }),
   );
 
   function drawPresetHint(): void {
@@ -397,8 +470,8 @@ export function aiSection(shell: Shell): Section {
   function saveCutoff(): void {
     cutoffStepped = false;
     // A comma is the decimal sign of many languages: it is read as one.
-    const value = Number(cutoff.value.trim().replace(",", "."));
-    if (cutoff.value.trim() === "" || !Number.isFinite(value) || value < 0 || value > 1) {
+    const value = cutoffNumber(cutoff.value);
+    if (value === null) {
       cutoffError.set(tCode("invalid", "cutoff-range"));
       cutoffStatus.clear();
       return;
@@ -481,17 +554,13 @@ export function aiSection(shell: Shell): Section {
     // Asked of the background at this moment: a scan can have started since the page last heard of it.
     const status = await send("getStatus", {}).catch(() => current.status);
     const scanning = status.scan?.running === true;
-    if (!scanning && !nothingLearned({ ...current, status })) {
+    if (!scanning && !scanNeeded({ ...current, status })) {
       return { answer: "on", asked: false };
     }
     if (!waiting && status.wish.services.length > 0) {
       return { answer: "after-scan", asked: false };
     }
-    const choice = await dialog(
-      scanning
-        ? { title: t("scanWaitTitle"), body: [t("serviceScanWaitText")], confirmLabel: t("scanWait"), extraLabel: t("useAnyway"), focus: "confirm" }
-        : { title: t("scanFirstTitle"), body: [t("serviceScanFirstWarn"), t("serviceScanFirstText")], confirmLabel: t("scanFirst"), extraLabel: t("useAnyway"), focus: "confirm" },
-    );
+    const choice = await scanQuestion(scanning, scanning ? [t("serviceScanWaitText")] : [t("serviceScanFirstWarn"), t("serviceScanFirstText")], t("useAnyway"));
     return { answer: choice === "confirm" ? "after-scan" : choice === "extra" ? "on" : "cancel", asked: true };
   }
 
@@ -500,9 +569,31 @@ export function aiSection(shell: Shell): Section {
 
   /** Explains what is sent and asks for consent before sign-in. The terms of the programme require it. */
   function startChatGpt(accessPointId: string | null, afterScan: boolean | null = null): void {
+    // Where the mail goes: the address every scoring request posts to, and the host of the sign-in.
+    const scoring = routeOf({ type: "chatgpt", endpoint: "" }) ?? "";
+    const signInHost = new URL(AUTHORIZE_URL).host;
     void dialog({
       title: t("chatgptConsentTitle"),
-      body: [t("chatgptConsentText"), t("consentWhat"), t("consentNever"), t("chatgptConsentManage")],
+      body: [
+        h("p", {}, ...withDestination(t("chatgptConsentText", scoring), scoring)),
+        t("consentWhat"),
+        ...consentReplies(model),
+        t("consentRedacted"),
+        t("consentNever"),
+        ...consentForwards(model),
+        ...consentAccounts(model),
+        t("plainModelHint"),
+        // Removing the add-on alone leaves the session at OpenAI open: said where the sign-in is agreed to, and in the
+        // editor. Signing in on the tab leaves OpenAI's own login in Thunderbird, the browser does not: said with the
+        // label of its button. What a sign-in sends besides what the user types on OpenAI's page is in its details.
+        h(
+          "p",
+          {},
+          ...withDestination(t("chatgptConsentManage", signInHost, t("signInOpenBrowser")), signInHost),
+          " ",
+          ...withMore(t("chatgptRemoveFirst"), learnMore(t("signInTitle"), t("chatgptSignInHints"))),
+        ),
+      ],
       confirmLabel: t("chatgptContinue"),
       onConfirm: async () => {
         // webRequest on the loopback address lets the add-on read the sign-in redirect.
@@ -511,7 +602,13 @@ export function aiSection(shell: Shell): Section {
         if (!granted) {
           throw new Error(t("permissionDeclined"));
         }
-        await send("startSignIn", { accessPointId, openTab: true, afterScan });
+        try {
+          await send("startSignIn", { accessPointId, openTab: true, afterScan });
+        } catch (error) {
+          // The sign-in did not start: what was just granted for it goes back, unless something else needs it.
+          void send("giveBackHosts", { origins: [...CHATGPT_ORIGINS, LOOPBACK_ORIGIN] }).catch(() => undefined);
+          throw error;
+        }
         // The sign-in opens in its own row: an editor in another row closes. With changes it says so there, with Undo.
         forgetDiscarded();
         if (editor !== null && editor.id !== accessPointId) {
@@ -536,10 +633,15 @@ export function aiSection(shell: Shell): Section {
       signIn === undefined || signIn.error === "" ? null : h("p", { class: "field-error", text: t("signInFailed", signIn.error), attrs: { role: "alert" } }),
     );
     if (signIn === undefined || signIn.url === null) {
+      // The attempt ended: the address pasted for it, which holds its code, goes with it.
+      pasted.value = "";
+      pastedFor = null;
       // The panel leaves with the sign-in. When the keyboard was in it, it goes on in the row of that service, or with the menu for adding one.
       const held = signInPanel.contains(document.activeElement);
       const row = signInPanel.closest<HTMLElement>("li");
       replace(signInPanel);
+      // Why the attempt ended stands under the menu for adding a service, where the next attempt starts.
+      presetHint.after(signInFailed);
       if (held) {
         (row?.querySelector<HTMLElement>('[data-focus="sign-in"]') ?? presetSelect).focus();
       }
@@ -575,6 +677,8 @@ export function aiSection(shell: Shell): Section {
         h("label", { for: "sign-in-address", text: t("signInAddressLabel") }),
         h("div", { class: "row tight" }, pasted, finishSignIn, named(button(t("cancel"), () => void guard(() => send("cancelSignIn", {}))), t("signInTitle"))),
       ),
+      // A refused address while the attempt goes on (another attempt's, or one without a code) is said under its field.
+      signInFailed,
     );
     drawFinish();
   }
@@ -627,6 +731,7 @@ export function aiSection(shell: Shell): Section {
     }
     const key = left.id ?? NEW_SERVICE;
     editor = null;
+    left.release();
     const changed = left.dirty();
     if (changed) {
       const active = document.activeElement;
@@ -697,6 +802,7 @@ export function aiSection(shell: Shell): Section {
         drawLocalNote();
         drawEndpointHint();
         drawKeyHint();
+        drawKeyPlaceholder();
         lookUp();
       },
       attrs: { spellcheck: "false" },
@@ -718,10 +824,30 @@ export function aiSection(shell: Shell): Section {
       },
     });
     const modelControl = (): HTMLElement => (modelMenu.hidden ? modelInput : modelMenu);
+    /** The models the service listed. The menu shows those that match the search, at most MODEL_MENU_LIMIT. */
+    let listedModels: readonly { id: string; label: string }[] = [];
+    const modelSearch = h("input", {
+      type: "search",
+      id: `${prefix}-model-search`,
+      hidden: true,
+      placeholder: t("modelSearch"),
+      attrs: { spellcheck: "false", autocomplete: "off", "aria-label": t("modelSearch"), "aria-controls": `${prefix}-model-menu` },
+      oninput: () => {
+        drawModelMenu();
+        modelStatus.set(t("modelsShown", shownModels().length, matchingModels().length));
+      },
+      onkeydown: (event) => {
+        // Enter in the search saves nothing.
+        if (event.key === "Enter") {
+          event.preventDefault();
+        }
+      },
+    });
 
     /** Back to the text field, for a model the service did not list. */
     function showModelField(): void {
       modelMenu.hidden = true;
+      modelSearch.hidden = true;
       modelMenu.removeAttribute("aria-invalid");
       modelInput.hidden = false;
       modelLabel.htmlFor = modelInput.id;
@@ -732,9 +858,20 @@ export function aiSection(shell: Shell): Section {
     const key = h("input", {
       type: "password",
       id: `${prefix}-key`,
-      placeholder: existing !== null && existing.apiKey !== "" ? t("keyKeep") : t("keyPlaceholder"),
+      placeholder: t("keyPlaceholder"),
       attrs: { autocomplete: "off" },
     });
+    /** The stored key is kept only for the origin it was entered for: at another one the field asks for that host's key. */
+    const drawKeyPlaceholder = (): void => {
+      const stored = existing !== null && existing.apiKey !== "";
+      const next = endpointOrigin(FIXED_ENDPOINTS[type] ?? endpoint.value);
+      const same = stored && next === endpointOrigin(FIXED_ENDPOINTS[type] ?? existing.endpoint);
+      // While the address is not one yet, the field says nothing about a host.
+      const text = !stored || next === null ? t("keyPlaceholder") : same ? t("keyKeep") : t("keyPasteFor", hostOf(endpoint.value));
+      if (key.placeholder !== text) {
+        key.placeholder = text;
+      }
+    };
     const errors: Record<"name" | "endpoint" | "model" | "key", FieldError> = {
       name: fieldError(name, `${prefix}-name-error`),
       endpoint: fieldError(endpoint, `${prefix}-endpoint-error`),
@@ -761,27 +898,42 @@ export function aiSection(shell: Shell): Section {
     /** What the address field expects. The sentence about the placeholder is shown only while the address holds one. */
     const endpointHint = h("div", { class: "description" });
     const drawEndpointHint = (): void => {
-      const text = fixed ? t("endpointFixed") : tCode("endpointHint", type);
+      // An address that can be edited is exported as entered: a key never belongs in it.
+      const text = fixed ? t("endpointFixed") : `${tCode("endpointHint", type)} ${t("endpointKeyHint")}`;
       const whole = !fixed && /<[^<>]*>/.test(endpoint.value) ? `${text} ${t("endpointPlaceholder")}` : text;
       if (endpointHint.textContent !== whole) {
         endpointHint.textContent = whole;
       }
     };
-    /** Said under the key field only for a server on this computer, where it is true. */
+    /**
+     * Said under the key field by where the server is: one on this computer usually needs no key, and a key of a
+     * provider can run up a bill, which a spend limit there bounds.
+     */
     const keyLocalHint = h("span");
     const drawKeyHint = (): void => {
-      const text = type !== "chatgpt" && isLocal(endpoint.value) ? ` ${t("keyHintLocal")}` : "";
+      const text = type === "chatgpt" ? "" : ` ${t(isLocal(endpoint.value) ? "keyHintLocal" : "keyHintSpend")}`;
       if (keyLocalHint.textContent !== text) {
         keyLocalHint.textContent = text;
       }
     };
 
-    // What this computer already allows. Looked up ahead of the click, because nothing
+    // Whether this computer allows a host, as far as the editor has asked: looked up ahead of the click, because nothing
     // may be awaited between a click and a permission request.
     const granted = new Map<string, boolean>();
     /** The host the user agreed to in this editor, through "Load models". */
     let consented: string | null = null;
+    /** The exact destination named in that consent dialog (its port and path included). */
+    let consentedTo: string | null = null;
+    /** The destinations agreed to on this computer, read when the editor opens. Until then none counts. */
+    let approvedHere: ReadonlySet<string> = new Set();
+    void browser.storage.local
+      .get(KEY_APPROVED_DESTINATIONS)
+      .then((stored) => {
+        approvedHere = approvedDestinations(stored[KEY_APPROVED_DESTINATIONS]);
+      })
+      .catch(() => undefined);
     const lookUp = (): void => {
+      void refreshMailConsent();
       const pattern = patternOf(FIXED_ENDPOINTS[type] ?? endpoint.value);
       if (pattern !== null && !granted.has(pattern)) {
         void browser.permissions
@@ -865,10 +1017,15 @@ export function aiSection(shell: Shell): Section {
       return first === null;
     }
 
-    /** True when the host was already allowed for this very service, or agreed to in this editor. */
-    function alreadyAllowed(pattern: string): boolean {
+    /**
+     * True when the host was already allowed for this very service, or agreed to in this editor, and, for an address
+     * that can be edited, this exact destination (port and path included) was agreed to on this computer.
+     */
+    function alreadyAllowed(pattern: string, definition: AccessPointDefinition): boolean {
       const stored = existing === null ? null : patternOf(existing.endpoint);
-      return granted.get(pattern) === true && (pattern === consented || pattern === stored);
+      const destination = destinationOf(definition);
+      const agreed = destination === null || approvedHere.has(destination) || destination === consentedTo;
+      return granted.get(pattern) === true && (pattern === consented || pattern === stored) && agreed;
     }
 
     /**
@@ -878,34 +1035,62 @@ export function aiSection(shell: Shell): Section {
     function withConsent(
       definition: AccessPointDefinition,
       confirmLabel: string,
-      run: () => Promise<void>,
+      run: (agreed: string | null) => Promise<void>,
       onError: (message: string) => void,
       onClosed: (result: DialogResult) => void = () => undefined,
     ): void {
       const pattern = patternOf(definition.endpoint);
-      if (pattern === null || alreadyAllowed(pattern)) {
-        void guard(run, onError);
+      // What the dialog names, or what was agreed to before: the destination of this very definition, which `run` sends.
+      const shown = destinationOf(definition);
+      // A service that stopped because the user withdrew the permission to send mail in Thunderbird asks for it again
+      // with the host. Others are not asked: where Thunderbird never asked for it, nothing changes.
+      const consentLost = mailConsentMissing() && existing?.lastError === DIAGNOSTICS.consentWithdrawn;
+      if (pattern === null || (alreadyAllowed(pattern, definition) && !consentLost)) {
+        void guard(() => run(shown), onError);
         return;
       }
       void dialog({
         title: t("consentTitle"),
-        body: [h("p", {}, ...addressed(t("consentText", hostOf(definition.endpoint)))), t("consentWhat"), t("consentNever")],
+        body: [
+          h("p", {}, ...withDestination(t("consentText", destinationLabel(definition)), destinationLabel(definition))),
+          t("consentWhat"),
+          ...consentReplies(model),
+          t("consentRedacted"),
+          t("consentNever"),
+          // With forwarding mailboxes: what happens to a forward whose original sender cannot be found.
+          ...consentForwards(model),
+          // With more than one protected account: whose mail can go to the service, and how to keep one away.
+          ...consentAccounts(model),
+          // A chat model reads the text of the mail: one sentence on what to connect. Decision models answer only a probability.
+          ...(isChatModel(definition.type) ? [t("plainModelHint")] : []),
+        ],
         confirmLabel,
         onConfirm: async () => {
           if (!(await requestAccess([pattern]))) {
             throw new Error(t("permissionDeclined"));
           }
+          // Agreed to in this editor: nothing else gives it back while the editor is open, and it goes back when the
+          // editor closes without saving, unless a service, another open editor or a running sign-in needs it.
+          agreedHosts.add(pattern);
+          void send("holdHosts", { editor: editorId, origins: [...agreedHosts] }).catch(() => undefined);
           granted.set(pattern, true);
           consented = pattern;
-          await run();
+          consentedTo = shown;
+          await run(shown);
           return true;
         },
       }).then(onClosed);
     }
 
+    /** Every host this editor agreed to in its consent dialog, until it is saved with the service. */
+    const agreedHosts = new Set<string>();
+    /** Names this editor to the background, which holds what it agreed to while it is open. */
+    const editorId = crypto.randomUUID();
+
     const save = (): void => {
       const { definition, newKey } = readDefinition();
-      if (!showProblems(checkDefinition(definition, newKey !== null || (existing !== null && existing.apiKey !== "")))) {
+      // The checks of the background: a key left behind at another host, and a secret in a new address, included.
+      if (!showProblems(saveProblems(definition, existing, newKey))) {
         return;
       }
       saveStatus.clear();
@@ -923,9 +1108,20 @@ export function aiSection(shell: Shell): Section {
             saved,
             t("consentAgree"),
             // Unavailable while the request runs: a second click cannot save the service twice.
-            () =>
+            (agreed) =>
               whileBusy(saveButton, async () => {
-                const { id: savedId } = await send("saveAccessPoint", { id: existing?.id ?? null, definition: saved, apiKey: newKey });
+                // The agreement is the destination the dialog named, and the edit is of the service as the editor opened
+                // it: a service changed since, in another window or by an import, is not overwritten.
+                const { id: savedId } = await send("saveAccessPoint", {
+                  id: existing?.id ?? null,
+                  definition: saved,
+                  apiKey: newKey,
+                  approved: agreed,
+                  base: existing === null ? null : { type: existing.type, name: existing.name, endpoint: existing.endpoint, model: existing.model },
+                  editor: editorId,
+                });
+                // The saved service needs its host; the others this editor agreed to went back with the save.
+                agreedHosts.clear();
                 if (waits) {
                   // Saved switched off: the background switches it on when the scan has finished.
                   await send("enableAfterScan", { id: savedId });
@@ -954,7 +1150,7 @@ export function aiSection(shell: Shell): Section {
           () =>
             whileBusy(loadButton, async () => {
               modelStatus.busy(t("loadModelsBusy"));
-              showModels(await send("listModels", { id: existing.id }));
+              showModels(await send("listModelsFor", { id: existing.id, definition, apiKey: null }));
             }),
           (message) => modelStatus.set(message, "error"),
         );
@@ -993,6 +1189,33 @@ export function aiSection(shell: Shell): Section {
       );
     };
 
+    /** The listed models that match the search, by id or name, whatever the case. */
+    function matchingModels(): readonly { id: string; label: string }[] {
+      const query = modelSearch.value.trim().toLowerCase();
+      return query === "" ? listedModels : listedModels.filter((item) => item.id.toLowerCase().includes(query) || item.label.toLowerCase().includes(query));
+    }
+
+    function shownModels(): readonly { id: string; label: string }[] {
+      return matchingModels().slice(0, MODEL_MENU_LIMIT);
+    }
+
+    /** The menu: the model that is set, selected, then the models the search shows, and "Other…" as the way back to typing. */
+    function drawModelMenu(): void {
+      const current = modelInput.value.trim();
+      const listed = listedModels.find((item) => item.id === current);
+      const shown = shownModels();
+      replace(
+        modelMenu,
+        current === "" ? option("", t("modelChoose"), true) : null,
+        // A model the service did not list stays selected, because loading the list changes nothing by itself. The menu says that it is not on the list.
+        current !== "" && listed === undefined ? option(current, t("modelUnlisted", current), true) : null,
+        // The model that is set stays in the menu while the search hides it.
+        listed !== undefined && !shown.includes(listed) ? option(listed.id, listed.label, true) : null,
+        ...shown.map((item) => option(item.id, item.label, item.id === current)),
+        option(OTHER_MODEL, t("modelOther")),
+      );
+    }
+
     /** Shows the loaded models as a menu, with the model that is set selected and "Other…" as the way back to typing. */
     function showModels(options: { id: string; label: string }[]): void {
       if (options.length === 0) {
@@ -1000,22 +1223,21 @@ export function aiSection(shell: Shell): Section {
         modelControl().focus();
         return;
       }
+      listedModels = options;
+      modelSearch.value = "";
+      // A long list is searched: the menu never holds more than a bounded number of models.
+      modelSearch.hidden = options.length <= MODEL_MENU_LIMIT;
+      drawModelMenu();
       const current = modelInput.value.trim();
       const listed = options.some((item) => item.id === current);
-      replace(
-        modelMenu,
-        current === "" ? option("", t("modelChoose"), true) : null,
-        // A model the service did not list stays selected, because loading the list changes nothing by itself. The menu says that it is not on the list.
-        current !== "" && !listed ? option(current, t("modelUnlisted", current), true) : null,
-        ...options.map((item) => option(item.id, item.label, item.id === current)),
-        option(OTHER_MODEL, t("modelOther")),
-      );
       modelInput.hidden = true;
       modelMenu.hidden = false;
       modelLabel.htmlFor = modelMenu.id;
       if (current !== "" && !listed) {
         // Not a confirmation: a mistyped model would otherwise look confirmed until the test fails.
         modelStatus.set(t("loadModelsUnlisted", options.length));
+      } else if (options.length > MODEL_MENU_LIMIT) {
+        modelStatus.set(t("modelsShown", MODEL_MENU_LIMIT, options.length));
       } else {
         modelStatus.set(t("loadModelsDone", options.length), "ok");
       }
@@ -1076,9 +1298,10 @@ export function aiSection(shell: Shell): Section {
         { class: "field" },
         modelLabel,
         canLoadModels ? h("div", { class: "row tight" }, modelInput, modelMenu, loadButton) : modelInput,
+        canLoadModels ? modelSearch : null,
         canLoadModels ? modelStatus.element : null,
         errors.model.element,
-        h("div", { class: "description", text: tCode("modelHint", type) }),
+        h("div", { class: "description", text: isChatModel(type) ? `${tCode("modelHint", type)} ${t("plainModelHint")}` : tCode("modelHint", type) }),
       ),
       type === "chatgpt" ? null : field(t("fieldKey"), key, errors.key, [t("keyHint"), keyLocalHint, keyLink === null ? null : "\u00a0", keyLink]),
       localNote,
@@ -1096,8 +1319,24 @@ export function aiSection(shell: Shell): Section {
     drawLocalNote();
     drawEndpointHint();
     drawKeyHint();
+    drawKeyPlaceholder();
     lookUp();
-    editor = { id: existing?.id ?? null, serial, element, name: existing?.name ?? presetName, focus: () => name.focus(), dirty };
+    const release = (): void => {
+      if (agreedHosts.size === 0) {
+        return;
+      }
+      const origins = [...agreedHosts];
+      agreedHosts.clear();
+      // Undo of the closed editor opens it again: it then asks again before anything is sent there.
+      for (const origin of origins) {
+        granted.delete(origin);
+      }
+      consented = null;
+      consentedTo = null;
+      void send("giveBackHosts", { origins, editor: editorId }).catch(() => undefined);
+    };
+    const held = (): string[] => [...agreedHosts];
+    editor = { id: existing?.id ?? null, serial, element, name: existing?.name ?? presetName, focus: () => name.focus(), dirty, release, held };
     drawList();
     element.scrollIntoView({ block: "nearest" });
     if (focus === "key" && type !== "chatgpt") {
@@ -1120,7 +1359,7 @@ export function aiSection(shell: Shell): Section {
       let result: Omit<TestState, "stamp">;
       try {
         const outcome = await send("testAccessPoint", { id });
-        result = outcome.ok ? { text: "", kind: "ok", score: outcome.score } : { text: t("apTestFailed", diagnosticSentence(outcome.error)), kind: "error" };
+        result = outcome.ok ? { text: "", kind: "ok", score: outcome.score, notSpam: outcome.notSpam } : { text: t("apTestFailed", diagnosticSentence(outcome.error)), kind: "error" };
       } catch (error) {
         result = { text: t("apTestFailed", diagnosticSentence(errorText(error))), kind: "error" };
       }
@@ -1129,6 +1368,9 @@ export function aiSection(shell: Shell): Section {
       const point = model?.accessPoints.find((item) => item.id === id);
       if (point === undefined) {
         tests.delete(id);
+      } else if (result.kind === "ok" && result.score !== undefined && onToolHold(point)) {
+        // An answer of the service asked to use a tool: a sample that passes changes nothing, and the line says so.
+        tests.set(id, { text: t("apTestHeld", formatScore(result.score, stringsLocale())), kind: "caution", stamp: stateStamp(point) });
       } else {
         tests.set(id, { ...result, stamp: stateStamp(point) });
       }
@@ -1136,9 +1378,16 @@ export function aiSection(shell: Shell): Section {
     })();
   }
 
-  /** What a test that got an answer says: "Works" only when the sample spam email scored above the cutoff. Numbers are written as the page writes them. */
-  function testVerdict(score: number, cutoffNow: number): { text: string; kind: "ok" | "caution" } {
+  /**
+   * What a test that got answers says: "Works" only when the sample spam email scored above the cutoff and the sample
+   * that is not spam did not. A sample that is not spam above the cutoff is said first: real mail would go to Spam.
+   * Numbers are written as the page writes them.
+   */
+  function testVerdict(score: number, notSpam: number | undefined, cutoffNow: number): { text: string; kind: "ok" | "caution" } {
     const locale = stringsLocale();
+    if (notSpam !== undefined && isSpam(notSpam, cutoffNow)) {
+      return { text: t("apTestNotSpamHigh", formatScore(notSpam, locale), formatScore(cutoffNow, locale)), kind: "caution" };
+    }
     return isSpam(score, cutoffNow)
       ? { text: t("apTestScore", formatScore(score, locale), formatScore(cutoffNow, locale)), kind: "ok" }
       : { text: t("apTestScoreLow", formatScore(score, locale), formatScore(cutoffNow, locale)), kind: "caution" };
@@ -1176,14 +1425,21 @@ export function aiSection(shell: Shell): Section {
       lines.push(h("div", { class: "service-state waiting", attrs: { role: "status" } }, icon("clock"), h("span", { text: tCode("state", "waiting") }), cancel));
     } else if (outcome !== null && outcome.kind !== "on") {
       // The scan it waited for did not run to its end: the service was not switched on, and the row says why.
-      lines.push(h("div", { class: "service-state attention", text: t(outcome.kind === "cancelled" ? "serviceRowCancelled" : "serviceRowErrors"), attrs: { role: "status" } }));
+      lines.push(
+        h("div", {
+          class: "service-state attention",
+          text: t(outcome.kind === "cancelled" ? "serviceRowCancelled" : outcome.kind === "empty" ? "serviceRowNotFound" : "serviceRowErrors"),
+          attrs: { role: "status" },
+        }),
+      );
     } else if (!point.enabled) {
       lines.push(h("div", { class: "service-state off", text: t("apDisabled") }));
     }
     if (outcome !== null && outcome.kind === "on" && point.enabled) {
       lines.push(h("div", { class: "service-state ok", text: t(outcome.scanned === 0 ? "serviceRowOnEmpty" : "serviceRowOn"), attrs: { role: "status" } }));
     }
-    const remedy = point.needsAttention ? remedyOf(point) : null;
+    // Why it needs attention, as far as the page knows what this computer allows.
+    const remedy = point.needsAttention ? remedyFor(point, hostGranted(point)) : null;
     // A missing sign-in is said once: by the line that needs attention when there is one, which also says what to do.
     if (point.type === "chatgpt" && remedy !== "sign-in" && !signedIn(point)) {
       lines.push(h("div", { class: "service-state", text: t("chatgptSignedOut") }));
@@ -1198,7 +1454,10 @@ export function aiSection(shell: Shell): Section {
       const until = formatLogTime(point.cooldownUntil, now);
       lines.push(h("div", { class: "service-state paused", text: others ? `${t("apCoolingDown", until)} ${t("apCoolingOthers")}` : t("apCoolingDown", until) }));
     }
-    if (point.lastError !== "") {
+    // A tool call, a withdrawn permission and a missing permission to connect are named by the line above, with what to
+    // do: the last problem would say it twice.
+    const saidAbove = remedy === "tool-call" || remedy === "all-spam" || remedy === "consent" || (remedy === "permission" && parseDiagnostic(point.lastError)?.code === "no-permission");
+    if (point.lastError !== "" && !saidAbove) {
       // A failure that neither paused the service nor needs the user: say that it simply is tried again.
       const retried = point.enabled && !point.needsAttention && point.cooldownUntil <= now;
       lines.push(h("div", { class: "service-state detail", text: t(retried ? "apLastErrorRetry" : "apLastError", diagnosticSentence(point.lastError)) }));
@@ -1208,7 +1467,7 @@ export function aiSection(shell: Shell): Section {
       // The sample is spam: the service works for this add-on only when its score is above the cutoff, as the cutoff is
       // set now. A score that is not would have let the sample pass: said as a caution, in the warning color.
       const cutoffNow = model?.settings?.cutoff ?? null;
-      const said = test.score === undefined || cutoffNow === null ? { text: test.text, kind: test.kind } : testVerdict(test.score, cutoffNow);
+      const said = test.score === undefined || cutoffNow === null ? { text: test.text, kind: test.kind } : testVerdict(test.score, test.notSpam, cutoffNow);
       lines.push(
         h(
           "div",
@@ -1249,7 +1508,8 @@ export function aiSection(shell: Shell): Section {
             }
             enabled.checked = true;
           }
-          await send("saveAccessPoint", { id: point.id, definition: definitionOf(point, { enabled: enabled.checked }), apiKey: null });
+          // Only the switch: what the service is and where it sends stay as stored, whatever this page last read.
+          await send("setAccessPointEnabled", { id: point.id, enabled: enabled.checked, keep: editor?.held() ?? [] });
         }),
     });
     const withFocus = <T extends HTMLElement>(element: T, focus: string): T => {
@@ -1291,11 +1551,14 @@ export function aiSection(shell: Shell): Section {
             confirmLabel: t("remove"),
             danger: true,
             onConfirm: async () => {
-              const { revocationConfirmed } = await send("removeAccessPoint", { id: point.id });
+              // Read before the service goes: a sign-in that ends with it leaves the login on OpenAI's own page, which is
+              // Thunderbird's, and Sign out said so already for one that ended before.
+              const ending = point.type === "chatgpt" && signedIn(point);
+              const { revocationConfirmed } = await send("removeAccessPoint", { id: point.id, keep: editor?.held() ?? [] });
               tests.delete(point.id);
               forgetDiscarded();
-              if (!revocationConfirmed) {
-                await dialog({ title: t("chatgptRevocationTitle"), body: [t("chatgptRevocationUnconfirmed")], confirmLabel: t("ok"), hideCancel: true });
+              if (ending || !revocationConfirmed) {
+                await openAiLoginStays(revocationConfirmed ? null : t("chatgptRevocationUnconfirmed"));
               }
             },
           }),
@@ -1363,17 +1626,21 @@ export function aiSection(shell: Shell): Section {
       button(t("chatgptSignOut"), () =>
         void guard(async () => {
           const { revocationConfirmed } = await send("signOut", { id: point.id });
-          // Signed out: the two buttons go, and the keyboard goes on in the editor.
-          group.hidden = true;
+          // Signed out: the two buttons go, and the keyboard goes on in the editor. Where they stood, the editor says that
+          // the login on OpenAI's own page stays in Thunderbird, and how to end it.
+          const said = h("div", { class: "description", attrs: { role: "status" } });
+          replace(group, said);
+          announce(said, t("chatgptLoginStays"));
           back();
           if (!revocationConfirmed) {
-            await dialog({ title: t("chatgptRevocationTitle"), body: [t("chatgptRevocationUnconfirmed")], confirmLabel: t("ok"), hideCancel: true });
+            await revocationUnconfirmed(t("chatgptRevocationUnconfirmed"));
           }
         }),
       ),
       point.name,
     );
-    replace(group, email === "" ? null : h("div", { class: "description" }, ...addressed(t("chatgptSignedInAs", email))), h("div", { class: "row" }, again, out));
+    const signedInAs = email === "" ? [] : [...addressed(t("chatgptSignedInAs", email)), " "];
+    replace(group, h("div", { class: "description" }, ...signedInAs, t("chatgptRemoveFirst")), h("div", { class: "row" }, again, out));
     return group;
   }
 
@@ -1411,7 +1678,8 @@ export function aiSection(shell: Shell): Section {
           editing !== null
             ? `editing:${editing.serial}:${index}:${points.length}:${signingIn}`
             : JSON.stringify([
-                point,
+                // What the row shows of the service: the signature is an attribute of the page, so no key or token goes in.
+                { ...point, apiKey: point.apiKey !== "", auth: point.auth === null ? null : [point.auth.email, signedIn(point)] },
                 index,
                 points.length,
                 tests.get(point.id) ?? null,
@@ -1458,9 +1726,9 @@ export function aiSection(shell: Shell): Section {
     const inUse = model.accessPoints.some((point) => point.enabled);
     const waiting = model.status.wish.waiting;
     const scanning = model.status.scan?.running === true;
-    // With protection on and nobody learned, mail from people the user writes to is sent to the service: the warning
+    // With protection on and the sent mail not scanned, mail from people the user writes to is sent to the service: the warning
     // of the Overview stands here too, with the button that starts the scan.
-    const kind = !inUse ? "" : !settings.protection ? (waiting ? "waiting" : "off") : nothingLearned(model) ? (scanning ? "scanning" : "before-scan") : "";
+    const kind = !inUse ? "" : !settings.protection ? (waiting ? "waiting" : "off") : scanNeeded(model) ? (scanning ? "scanning" : "before-scan") : "";
     scanStatus.update(model);
     // The warning names everything that happens to such mail: sent to the service, and moved when no service gives a verdict.
     const effects = effectsOf(model);
@@ -1550,11 +1818,6 @@ export function aiSection(shell: Shell): Section {
       }
       drawSignIn();
       drawList();
-      void refreshGrants(next.accessPoints).then((changed) => {
-        if (changed && model === next) {
-          drawList();
-        }
-      });
       // Never overwrite text the user is typing.
       if (prompt.value === promptStored) {
         prompt.value = settings.prompt;
@@ -1568,7 +1831,18 @@ export function aiSection(shell: Shell): Section {
         cutoffShown = storedCutoff;
       }
       sayCutoff();
+      neverReplies.checked = settings.neverSendReplies;
+      trustPassed.checked = settings.trustPassedSenders;
+      newAccountsAi.checked = settings.newAccountsAi;
+      keepUnfound.checked = settings.keepUnfoundReplies;
+      keepUnfound.disabled = !settings.neverSendReplies;
       maybeWelcome();
+    },
+    grantsChanged(next) {
+      // The rows say which services this computer allows.
+      if (model === next && next.settings !== null) {
+        drawList();
+      }
     },
     reveal(intent: Intent) {
       if (intent.kind === "ai-add") {

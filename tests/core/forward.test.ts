@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_FORWARD_LABELS, extractForwardedFrom, FORWARD_LINE_LIMIT, resolveEffectiveSender } from "../../src/core/forward";
+import { defaultSettings } from "../../src/core/settings";
+import { KEY_SETTINGS } from "../../src/core/keys";
+import { AppState } from "../../src/core/state";
+import { MemoryStore } from "../helpers/fakes";
+import { bareSubject, DEFAULT_FORWARD_LABELS, extractForwardedAddresses, FORWARD_LINE_LIMIT, isForwardWrapper, resolveEffectiveSender } from "../../src/core/forward";
+
+/** The address that names the original sender on the labelled line of the forwarded-header block, or null. */
+const extractForwardedFrom = (body: string, labels: readonly string[]): string | null => extractForwardedAddresses(body, labels)[0] ?? null;
 import type { ForwardSources } from "../../src/core/forward";
 import { fakeParseAddresses } from "../helpers/fakes";
 
@@ -10,13 +17,17 @@ interface Parts {
   attached?: string | null;
   body?: string;
   failHeaders?: boolean;
+  failBody?: boolean;
+  failAttachment?: boolean;
+  /** The mailboxes Thunderbird's parser gives for a value, in place of the fake parser. */
+  parse?: (raw: string) => string[];
 }
 
 function sources(parts: Parts = {}): ForwardSources & { calls: string[] } {
   const calls: string[] = [];
   return {
     calls,
-    parseAddress: async (raw) => fakeParseAddresses(raw)[0] ?? null,
+    parseAddresses: async (raw: string) => (parts.parse ?? fakeParseAddresses)(raw),
     headers: async () => {
       calls.push("headers");
       if (parts.failHeaders) {
@@ -26,10 +37,16 @@ function sources(parts: Parts = {}): ForwardSources & { calls: string[] } {
     },
     attachedMessageFrom: async () => {
       calls.push("attachment");
+      if (parts.failAttachment) {
+        throw new Error("offline");
+      }
       return parts.attached ?? null;
     },
     bodyText: async () => {
       calls.push("body");
+      if (parts.failBody) {
+        throw new Error("offline");
+      }
       return parts.body ?? "";
     },
   };
@@ -51,18 +68,60 @@ describe("effective sender", () => {
     expect(calls).toEqual([]);
   });
 
+  it("never takes one of the user's own addresses for the sender next to other authors, in whatever order", async () => {
+    const own = new Set(["me@mycompany.example", "me@gmail.com"]);
+    const from = (raw: string) => resolveEffectiveSender(raw, FORWARDERS, DEFAULT_FORWARD_LABELS, sources({}), own);
+    for (const raw of ["me@mycompany.example, cold@outreach.example", "cold@outreach.example, me@mycompany.example", "me@gmail.com, me@mycompany.example, cold@outreach.example"]) {
+      const result = await from(raw);
+      expect(result.sender?.address).toBe("cold@outreach.example");
+      // Every author stays with the result: a From of several authors lists nobody.
+      expect(result.authors?.map((author) => author.address).sort()).toEqual(raw.split(", ").sort());
+    }
+    // A From of the user's own addresses alone is the user's, and so is one address alone.
+    expect((await from("me@mycompany.example, me@gmail.com")).sender?.address).toBe("me@mycompany.example");
+    expect((await from("me@gmail.com")).sender?.address).toBe("me@gmail.com");
+    // The first author that is not the user's own may be a forwarding mailbox: the forward is resolved as always.
+    const forwarded = await resolveEffectiveSender("me@mycompany.example, office@partner.example", FORWARDERS, DEFAULT_FORWARD_LABELS, sources({ headers: { "x-original-from": ["cold@outreach.example"] } }), own);
+    expect(forwarded).toMatchObject({ sender: { address: "cold@outreach.example" }, forwarder: "office@partner.example" });
+    // So is the source that names the original sender of a wrapped forward.
+    const original = await resolveEffectiveSender("office@partner.example", FORWARDERS, DEFAULT_FORWARD_LABELS, sources({ headers: { "x-original-from": ["me@mycompany.example, cold@outreach.example"] } }), own);
+    expect(original).toMatchObject({ sender: { address: "cold@outreach.example" }, forwarder: "office@partner.example" });
+    expect(original.originalAuthors?.map((author) => author.address)).toEqual(["cold@outreach.example", "me@mycompany.example"]);
+    const mine = await resolveEffectiveSender("office@partner.example", FORWARDERS, DEFAULT_FORWARD_LABELS, sources({ headers: { "x-original-from": ["me@mycompany.example"] } }), own);
+    expect(mine.sender?.address).toBe("me@mycompany.example");
+    // Without the user's addresses, the first author is the sender, as before.
+    expect((await resolve("me@mycompany.example, cold@outreach.example")).result.sender?.address).toBe("me@mycompany.example");
+  });
+
   it("is unknown when From cannot be parsed", async () => {
     expect((await resolve("undisclosed")).result).toEqual({ sender: null, forwarder: null, source: "from" });
   });
 
-  it("uses X-Original-From for a forwarding mailbox", async () => {
+  it("uses X-Original-From for a forwarding mailbox, and keeps a different X-Original-Sender as an original author", async () => {
     const { result, calls } = await resolve("Office <office@partner.example>", {
       headers: { "x-original-from": ["Spammer <cold@outreach.example>"], "x-original-sender": ["other@x.example"] },
     });
     expect(result.sender?.address).toBe("cold@outreach.example");
     expect(result.forwarder).toBe("office@partner.example");
     expect(result.source).toBe("x-original-from");
+    expect(result.originalAuthors?.map((author) => author.address)).toEqual(["cold@outreach.example", "other@x.example"]);
     expect(calls).toEqual(["headers"]);
+    // The same sender in both headers is one author.
+    const same = await resolve("office@partner.example", { headers: { "x-original-from": ["cold@outreach.example"], "x-original-sender": ["Cold <COLD@outreach.example>"] } });
+    expect(same.result).toEqual({ sender: { address: "cold@outreach.example", host: "outreach.example", domain: "outreach.example" }, forwarder: "office@partner.example", source: "x-original-from" });
+  });
+
+  it("looks up the address in a mailbox of a source that is no address, as for a From, and marks it as recovered", async () => {
+    // The parser gives a mailbox that is no address: the address in it is still looked up.
+    const odd = await resolve("office@partner.example", { headers: { "x-original-from": ["Anna anna@customer.example"] }, parse: (raw) => [raw] });
+    expect(odd.result).toMatchObject({ sender: { address: "anna@customer.example" }, forwarder: "office@partner.example", source: "x-original-from", recovered: true });
+    // The parser finds no mailbox in the value at all: the address in the value is looked up.
+    const none = await resolve("office@partner.example", { headers: { "x-original-sender": ["Anna <anna@customer.example>"] }, parse: (raw) => (raw.includes("Anna") ? [] : fakeParseAddresses(raw)) });
+    expect(none.result).toMatchObject({ sender: { address: "anna@customer.example" }, source: "x-original-sender", recovered: true });
+    const attached = await resolve("office@partner.example", { attached: "Anna <anna@customer.example>", parse: (raw) => (raw.includes("Anna") ? [] : fakeParseAddresses(raw)) });
+    expect(attached.result).toMatchObject({ sender: { address: "anna@customer.example" }, source: "attachment", recovered: true });
+    // A mailbox that is an address is not recovered.
+    expect((await resolve("office@partner.example", { headers: { "x-original-from": ["anna@customer.example"] } })).result).not.toHaveProperty("recovered");
   });
 
   it("falls back to X-Original-Sender", async () => {
@@ -116,17 +175,80 @@ describe("effective sender", () => {
     expect(result).toEqual({ sender: null, forwarder: "office@partner.example", source: "none" });
   });
 
-  it("continues with the next source when one cannot be read", async () => {
-    const { result } = await resolve("office@partner.example", {
-      failHeaders: true,
-      attached: "cold@outreach.example",
-    });
-    expect(result.source).toBe("attachment");
+  it("is not known now when a source cannot be read, which is not a source that is absent", async () => {
+    for (const failure of [{ failHeaders: true }, { failBody: true }, { failAttachment: true }]) {
+      const { result } = await resolve("office@partner.example", { ...failure, attached: "cold@outreach.example" });
+      expect(result).toEqual({ sender: null, forwarder: "office@partner.example", source: "unreadable" });
+    }
+  });
+
+  it("is the first mailbox of From that is an address, and names every author when there are several", async () => {
+    const { result } = await resolve("x", { parse: () => ["undisclosed-recipients", "Anna@Customer.example", "jan@other.example", "anna@customer.example"] });
+    expect(result.sender?.address).toBe("anna@customer.example");
+    expect(result.authors?.map((author) => author.address)).toEqual(["anna@customer.example", "jan@other.example"]);
+    expect(result.recovered).toBeUndefined();
+  });
+
+  it("looks up an address found in a From that has no mailbox with an address, and says so", async () => {
+    const { result } = await resolve("Jan <jan@customer.example> (broken", { parse: () => ["Jan"] });
+    expect(result).toMatchObject({ sender: { address: "jan@customer.example" }, forwarder: null, source: "from", recovered: true });
+  });
+
+  it("recovers each mailbox of From that is no address by the address in it, in either order, next to the others", async () => {
+    const hidden = "anna​@customer.example";
+    const second = (await resolve("x", { parse: () => ["cold@outreach.example", hidden] })).result;
+    expect(second.sender?.address).toBe("cold@outreach.example");
+    expect(second.recovered).toBeUndefined();
+    expect(second.authors?.map((author) => author.address)).toEqual(["cold@outreach.example", "anna@customer.example"]);
+    const first = (await resolve("x", { parse: () => [hidden, "cold@outreach.example"] })).result;
+    expect(first).toMatchObject({ sender: { address: "anna@customer.example" }, source: "from", recovered: true });
+    expect(first.authors?.map((author) => author.address)).toEqual(["anna@customer.example", "cold@outreach.example"]);
+    // A mailbox with no address in it at all is left out, as before.
+    expect((await resolve("x", { parse: () => ["undisclosed-recipients", hidden] })).result).toMatchObject({ sender: { address: "anna@customer.example" }, recovered: true });
+  });
+
+  it("keeps every mailbox of the source that names the original sender, the forwarding mailboxes left out", async () => {
+    const two = "Cold <cold@outreach.example>, office@partner.example, Anna <anna@customer.example>";
+    for (const parts of [{ headers: { "x-original-from": [two] } }, { body: `From: ${two}\nSubject: Offer` }, { attached: two }]) {
+      const { result } = await resolve("office@partner.example", parts);
+      expect(result.sender?.address).toBe("cold@outreach.example");
+      expect(result.originalAuthors?.map((author) => author.address)).toEqual(["cold@outreach.example", "anna@customer.example"]);
+    }
+    const { result: one } = await resolve("office@partner.example", { headers: { "x-original-from": ["cold@outreach.example"] } });
+    expect(one.originalAuthors).toBeUndefined();
+    // Another forwarding mailbox is never the sender, but it is one of the authors: only this message's own is left out.
+    const other = "team@partner.example, Cold <cold@outreach.example>, office@partner.example";
+    const chained = await resolveEffectiveSender("office@partner.example", new Set(["office@partner.example", "team@partner.example"]), DEFAULT_FORWARD_LABELS, sources({ headers: { "x-original-from": [other] } }));
+    expect(chained.sender?.address).toBe("cold@outreach.example");
+    expect(chained.originalAuthors?.map((author) => author.address)).toEqual(["cold@outreach.example", "team@partner.example"]);
+    // A long From costs no time: every author is checked once.
+    const many = Array.from({ length: 20000 }, (_, index) => `a${index}@d${index % 50}.example`);
+    const started = performance.now();
+    const { result: long } = await resolve("x", { parse: () => many });
+    expect(long.authors).toHaveLength(20000);
+    expect(performance.now() - started).toBeLessThan(2000);
   });
 
   it("matches the forwarding mailbox case-insensitively", async () => {
     const { result } = await resolve("OFFICE@Partner.Example", { headers: { "x-original-from": ["a@b.example"] } });
     expect(result.forwarder).toBe("office@partner.example");
+  });
+});
+
+describe("an attached-forward wrapper", () => {
+  it("has the attached message as its only attachment, with the subject of that message", () => {
+    expect(bareSubject("FW: Re[2]: Offer")).toBe("offer");
+    expect(bareSubject("PD: Odp: Faktura")).toBe("faktura");
+    const started = performance.now();
+    expect(bareSubject("re:".repeat(100000))).toBe("re");
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(isForwardWrapper("FW: Offer", [{ message: true, subject: "Offer" }])).toBe(true);
+    expect(isForwardWrapper("Offer", [{ message: true, subject: "Offer" }])).toBe(true);
+    // An inline forward carries along what the original sender attached.
+    expect(isForwardWrapper("Fwd: Look at this", [{ message: true, subject: "Invoice" }])).toBe(false);
+    expect(isForwardWrapper("FW: Offer", [{ message: true, subject: "Offer" }, { message: false, subject: "" }])).toBe(false);
+    expect(isForwardWrapper("FW: Offer", [{ message: false, subject: "" }])).toBe(false);
+    expect(isForwardWrapper("FW: Offer", [])).toBe(false);
   });
 });
 
@@ -139,8 +261,22 @@ describe("extractForwardedFrom", () => {
     expect(extractForwardedFrom("Nadawca: jan@firma.example", labels)).toBe("jan@firma.example");
   });
 
-  it("is case-insensitive and tolerates quoting and emphasis marks", () => {
-    expect(extractForwardedFrom("> from: a@b.example", labels)).toBe("a@b.example");
+  it("never reads an address inside quotes on the labelled line, and keeps a quoted local part with its host", () => {
+    const line = (from: string): string[] => extractForwardedAddresses(`From: ${from}\nSubject: Hi\n\nText`, DEFAULT_FORWARD_LABELS);
+    // A quoted local part belongs to the host after it: kept as written, to be recovered at that host.
+    expect(line('"<anna@client.example>"@evil.example')).toEqual(['"<anna@client.example>"@evil.example']);
+    expect(line('"x y"@blocked.example')).toEqual(['"x y"@blocked.example']);
+    expect(line("<anna@client.example>@evil.example")).toEqual(["<anna@client.example>@evil.example"]);
+    // A quoted name is no part of the address.
+    expect(line('"Anna <anna@client.example>" <cold@outreach.example>')).toEqual(["cold@outreach.example"]);
+    expect(line('"Anna Kowalska" <anna@customer.example>')).toEqual(["anna@customer.example"]);
+    expect(line('A <a@x.example>, "B" <b@y.example>')).toEqual(["a@x.example", "b@y.example"]);
+    // A name that is the address, with nothing outside the quotes, is read as written.
+    expect(line('"anna@customer.example"')).toEqual(["anna@customer.example"]);
+  });
+
+  it("is case-insensitive and tolerates emphasis marks, but never reads quoted text", () => {
+    expect(extractForwardedFrom("> from: a@b.example", labels)).toBeNull();
     expect(extractForwardedFrom("*From:* John <a@b.example>", labels)).toBe("a@b.example");
     expect(extractForwardedFrom("**Od**: Jan <a@b.example>", labels)).toBe("a@b.example");
     expect(extractForwardedFrom("   FROM : a@b.example", labels)).toBe("a@b.example");
@@ -161,9 +297,44 @@ describe("extractForwardedFrom", () => {
   });
 
   it("supports extended labels", () => {
-    expect(extractForwardedFrom("Von: Hans <hans@firma.example>", [...labels, "Von:"])).toBe("hans@firma.example");
-    expect(extractForwardedFrom("Von: Hans <hans@firma.example>", labels)).toBeNull();
+    expect(extractForwardedFrom("Saatja: Mari <mari@firma.example>", [...labels, "Saatja:"])).toBe("mari@firma.example");
+    expect(extractForwardedFrom("Saatja: Mari <mari@firma.example>", labels)).toBeNull();
     expect(extractForwardedFrom("De : jean@exemple.example", ["De"])).toBe("jean@exemple.example");
+  });
+
+  it("gives settings that hold the earlier default labels the labels of more languages", async () => {
+    const store = new MemoryStore();
+    await AppState.load({ [KEY_SETTINGS]: { ...defaultSettings(1), forwardLabels: ["From:", "Od:", "Nadawca:"] } }, store, [], 1);
+    expect((store.data[KEY_SETTINGS] as { forwardLabels: string[] }).forwardLabels).toEqual([...DEFAULT_FORWARD_LABELS]);
+    const own = await AppState.load({ [KEY_SETTINGS]: { ...defaultSettings(1), forwardLabels: ["From:", "Von:"] } }, new MemoryStore(), [], 1);
+    expect(own.settings.forwardLabels).toEqual(["From:", "Von:"]);
+  });
+
+  it("knows the label of the sender in the languages mail programs write it", () => {
+    for (const label of ["Von:", "De:", "Da:", "Van:", "Från:", "Fra:", "Lähettäjä:", "Feladó:", "От:", "Від:", "Kimden:", "Expéditeur:"]) {
+      expect(extractForwardedFrom(`${label} Name <name@firma.example>`, labels)).toBe("name@firma.example");
+    }
+  });
+
+  it("reads a label line only in the block at the top or right after the first forward marker, never in prose", () => {
+    const prose = "Hi, have a look at this.\nFrom: boss@client.example said this was fine.";
+    expect(extractForwardedFrom(prose, labels)).toBeNull();
+    const markers = [
+      "---------- Forwarded message ---------",
+      "-------- Original Message --------",
+      "-----Ursprüngliche Nachricht-----",
+      "---------- Wiadomość przekazana dalej ---------",
+      "________________________________",
+      "Begin forwarded message:",
+      "Początek przekazanej wiadomości:",
+    ];
+    for (const marker of markers) {
+      expect(extractForwardedFrom(`See below.\n\n${marker}\nFrom: Cold <cold@outreach.example>\nSubject: Offer`, labels)).toBe("cold@outreach.example");
+    }
+    // A marker in the forwarder's prose is no marker, and a block after a later marker is never read.
+    expect(extractForwardedFrom("FYI -- see below -- thanks\nFrom: boss@client.example", labels)).toBeNull();
+    const later = "---------- Forwarded message ---------\nGesendet: Montag\nBetreff: Angebot\n\nText\n---------- Forwarded message ---------\nFrom: boss@client.example";
+    expect(extractForwardedFrom(later, labels)).toBeNull();
   });
 
   it("returns null without labels or for an empty body", () => {
@@ -184,6 +355,7 @@ describe("extractForwardedFrom", () => {
   });
 
   it("handles Windows line endings", () => {
-    expect(extractForwardedFrom("Hi\r\nFrom: a@b.example\r\nTo: me", labels)).toBe("a@b.example");
+    expect(extractForwardedFrom("Hi\r\n---------- Forwarded message ---------\r\nFrom: a@b.example\r\nTo: me", labels)).toBe("a@b.example");
+    expect(extractForwardedFrom("From: a@b.example\r\nTo: me", labels)).toBe("a@b.example");
   });
 });

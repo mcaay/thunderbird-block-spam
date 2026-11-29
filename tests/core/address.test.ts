@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  addressLike,
   buildPublicDomains,
   domainToAscii,
   isPublic,
@@ -16,6 +17,48 @@ const APPENDIX_A =
   "gmail.com, googlemail.com, outlook.com, hotmail.com, live.com, msn.com, yahoo.com, ymail.com, icloud.com, me.com, mac.com, aol.com, proton.me, protonmail.com, pm.me, gmx.com, gmx.net, gmx.de, web.de, mail.com, zoho.com, yandex.com, yandex.ru, mail.ru, fastmail.com, tuta.com, tutanota.com, hey.com, wp.pl, o2.pl, onet.pl, onet.eu, op.pl, poczta.onet.pl, vp.pl, interia.pl, interia.eu, poczta.fm, gazeta.pl, tlen.pl, go2.pl, int.pl".split(
     ", ",
   );
+
+/**
+ * Providers the seed of the list lacks, and alias services: every address there stands for another person, so a
+ * verdict on one of them must never list or trust the whole domain. Kept here so that none of them goes missing.
+ */
+const PROVIDERS_AND_ALIASES = [
+  // Providers.
+  "mailbox.org",
+  "tuta.io",
+  "tutamail.com",
+  "tutanota.de",
+  "keemail.me",
+  "zohomail.eu",
+  "gmx.fr",
+  "gmx.es",
+  "gmx.co.uk",
+  "gmx.us",
+  "startmail.com",
+  "disroot.org",
+  "riseup.net",
+  "sfr.fr",
+  "aol.de",
+  "aol.fr",
+  "aol.co.uk",
+  "daum.net",
+  "atlas.cz",
+  "volny.cz",
+  "azet.sk",
+  // Alias services.
+  "mozmail.com",
+  "relay.firefox.com",
+  "simplelogin.com",
+  "simplelogin.fr",
+  "aleeas.com",
+  "slmail.me",
+  "anonaddy.me",
+  "anonaddy.com",
+  "addy.io",
+  "passmail.net",
+  "privaterelay.appleid.com",
+  "duck.com",
+];
 
 const publicDomains = buildPublicDomains(BUNDLED_PUBLIC_DOMAINS, [], []);
 
@@ -100,6 +143,16 @@ describe("public domains", () => {
     expect(APPENDIX_A.filter((domain) => !bundled.has(domain))).toEqual([]);
   });
 
+  it("contains the providers the seed lacks and the alias services, so that one alias is never its whole service", () => {
+    const bundled = new Set(BUNDLED_PUBLIC_DOMAINS);
+    expect(PROVIDERS_AND_ALIASES.filter((domain) => !bundled.has(domain))).toEqual([]);
+    // An alias on a host of its own service, or on the subdomain a service gives each user, is handled by address.
+    for (const raw of ["x1y2@privaterelay.appleid.com", "shop.abc@mozmail.com", "news@someone.anonaddy.com", "a.b@aleeas.com"]) {
+      const sender = parseSender(raw);
+      expect(sender && smartTarget(sender, publicDomains), raw).toEqual({ kind: "address", value: raw });
+    }
+  });
+
   it("holds only normalized, unique domains", () => {
     expect(new Set(BUNDLED_PUBLIC_DOMAINS).size).toBe(BUNDLED_PUBLIC_DOMAINS.length);
     expect(BUNDLED_PUBLIC_DOMAINS.filter((domain) => normalizeDomain(domain) !== domain)).toEqual([]);
@@ -128,6 +181,16 @@ describe("parseSender", () => {
     expect(parseSender(`x${"@a".repeat(9995)}`)).toBeNull();
     expect(normalizeAddress(`a${longest}`)).toBe(`a${longest}`);
   });
+
+  it("refuses a local part with a control or format character, which shows as another address, while stored entries keep loading", () => {
+    for (const hidden of ["\u200b", "\u202e", "\u2066", "\u00ad", "\u0007", "\u0085"]) {
+      expect(parseSender(`ceo${hidden}@bank.example`), JSON.stringify(hidden)).toBeNull();
+      expect(normalizeAddress(`ceo${hidden}@bank.example`), JSON.stringify(hidden)).toBe(`ceo${hidden}@bank.example`);
+    }
+    // A byte order mark counts as whitespace, which no address holds.
+    expect(parseSender("ceo\ufeff@bank.example")).toBeNull();
+    expect(parseSender("Zażółć.Gęślą@bank.example")?.address).toBe("zażółć.gęślą@bank.example");
+  });
 });
 
 describe("smartTarget", () => {
@@ -155,5 +218,39 @@ describe("smartTarget", () => {
     const gmail = parseSender("x@gmail.com");
     expect(sender && smartTarget(sender, edited).kind).toBe("address");
     expect(gmail && smartTarget(gmail, edited)).toEqual({ kind: "domain", value: "gmail.com" });
+  });
+});
+
+describe("addressLike", () => {
+  it("finds an address in a value that could not be parsed, and never the value itself", () => {
+    expect(addressLike("Jan Kowalski <Jan@Example.COM>")).toBe("jan@example.com");
+    expect(addressLike("broken jan@example.com, x")).toBe("jan@example.com");
+    expect(addressLike("Jan Kowalski")).toBeNull();
+  });
+
+  it("finds an address that hides a control or format character by what it shows, for the lists alone", () => {
+    expect(addressLike("Bank <ce\u200bo\u202e@bank.example>")).toBe("ceo@bank.example");
+    expect(addressLike("spam\u2060@blocked.example")).toBe("spam@blocked.example");
+    // Whitespace still separates.
+    expect(addressLike("a\tb@example.com")).toBe("b@example.com");
+  });
+
+  it("keeps a quoted local part with whitespace at its own domain, and never takes an address from a quoted name", () => {
+    // Thunderbird gives a local part with characters it could not decode in a header as a quoted one with a space.
+    expect(addressLike('"x "@Blocked.example')).toBe('"x"@blocked.example');
+    expect(addressLike('Sales <"ad ofni"@blocked.example>')).toBe('"adofni"@blocked.example');
+    expect(parseSender(addressLike('"x y"@blocked.example') ?? "")?.domain).toBe("blocked.example");
+    // An address written inside the quotes, or inside a quoted name, is not the sender's.
+    expect(addressLike('"me@client.example x"@blocked.example')).toBe('"me@client.examplex"@blocked.example');
+    expect(addressLike('"me@client.example" <x y@blocked.example>')).toBe("y@blocked.example");
+    expect(addressLike('"<me@client.example>" <x y@blocked.example>')).toBe("y@blocked.example");
+    expect(addressLike('Name "a"@client.example <x y@blocked.example>')).toBe("y@blocked.example");
+  });
+
+  it("searches only the first 998 characters, so a long value without an @ costs no time", () => {
+    const started = performance.now();
+    expect(addressLike("a".repeat(200000))).toBeNull();
+    expect(addressLike(`${"b".repeat(200000)}x@example.com`)).toBeNull();
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 });

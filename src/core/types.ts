@@ -41,6 +41,9 @@ export interface FolderRef {
 
 export type NewEntryScope = "shared" | "account";
 export type NoVerdictAction = "leave" | "junk" | "screening";
+
+/** What happens to a wrapped forward whose original sender cannot be found. */
+export type ForwardUnresolved = "score" | "never";
 /** The language of the add-on: Thunderbird's ("auto"), or one the user chose. */
 export type LanguageChoice = "auto" | "en" | "pl";
 
@@ -69,6 +72,34 @@ export interface Settings {
   publicDomainsRemoved: string[];
   forwardingMailboxes: string[];
   forwardLabels: string[];
+  /**
+   * A wrapped forward whose original sender cannot be found: "score" is scored like mail from an unknown sender,
+   * "never" is never sent to an AI service and stays where it is.
+   */
+  forwardUnresolved: ForwardUnresolved;
+  /**
+   * True: a reply from a sender on neither list to a message the user wrote is never sent to an AI service; it is
+   * handled as mail without an AI verdict. True by default, also for settings stored before it existed.
+   */
+  neverSendReplies: boolean;
+  /**
+   * True: a reply from a sender on neither list whose original message is not found (sent from another device, its
+   * Sent folder not loaded by Thunderbird) is not sent to an AI service either, at the cost that spam posing as a reply
+   * then also stays. False by default, also for settings stored before it existed.
+   */
+  keepUnfoundReplies: boolean;
+  /**
+   * True: the address of a sender whose mail an AI service let pass, sent directly and verified by the account's own
+   * server, joins the white list, so that its next messages stay on this computer. False by default, also for
+   * settings stored before it existed.
+   */
+  trustPassedSenders: boolean;
+  /**
+   * False: an account that joins after the scan of its own sent mail (see AppState.couldSend) gets its switch with AI
+   * services off (AccountSwitch.ai), so that it is protected with the lists only until the user asks AI services about
+   * it. True by default, also for settings stored before it existed.
+   */
+  newAccountsAi: boolean;
   sentFoldersAdded: FolderRef[];
   sentFoldersRemoved: FolderRef[];
   monitoredFoldersAdded: FolderRef[];
@@ -90,9 +121,39 @@ export interface AccountSwitch {
   on: boolean;
   /** When it was switched (epoch milliseconds). Mail that arrived before an account was switched on again is never handled. */
   at: number;
+  /**
+   * - waiting: switched off by Block Spam because no complete scan read the sent mail of this account (it, or a Sent
+   *   folder of it, came after the scan, or an earlier version took a scan as complete without proof). A scan that
+   *   reads it switches it on.
+   * - skipped: the user protects it without that scan.
+   */
+  scan?: "waiting" | "skipped";
+  /**
+   * For an account that waits for the scan Block Spam started by itself after an update: the moment it was protected
+   * since before. The scan that reads it switches it on with that moment, so that mail that arrived meanwhile is
+   * handled then, after the scan.
+   */
+  since?: number;
+  /**
+   * False: AI services are never asked about the mail of this account. Its mail from unknown senders is mail without
+   * an AI verdict, decided before anything of it is read; the lists still work. Missing means true.
+   */
+  ai?: boolean;
 }
 
 export type AccessPointType = "systemone" | "openai-decisions" | "openai-chat" | "anthropic" | "chatgpt";
+
+/**
+ * The output cap of an OpenAI-compatible chat request: `max_completion_tokens` 16,000, `max_tokens` 16,000 or 8,192,
+ * or none. See OUTPUT_CAPS in core/chain.ts.
+ */
+export type OutputCap = "completion-16000" | "tokens-16000" | "tokens-8192" | "none";
+
+/**
+ * Why a service that needs attention is held: "tool" after an answer that asked to use a tool, "sample" after a
+ * failure that the built-in sample got too, a failure of every message.
+ */
+export type HoldKind = "tool" | "sample";
 
 /** Credentials of one ChatGPT plan sign-in. */
 export interface ChatGptAuth {
@@ -107,6 +168,11 @@ export interface ChatGptAuth {
   /** Epoch milliseconds, 0 when the server gave none. */
   earliestRefreshAt: number;
   scopes: string[];
+  /**
+   * The random id this service registered with, sent as ext_agent_host_id at each of its sign-ins. Missing for a
+   * service registered before every service had its own: it used the profile's (`meta.hostId`).
+   */
+  hostId?: string;
 }
 
 export interface AccessPoint {
@@ -123,10 +189,31 @@ export interface AccessPoint {
   auth: ChatGptAuth | null;
   /** Skipped until this time (epoch milliseconds). 0 when not cooling down. */
   cooldownUntil: number;
-  /** Set after HTTP 401 or 403. Skipped until the user edits the access point. */
+  /**
+   * Set after an auth failure that the built-in sample confirms (HTTP 401 or 403, no sign-in, no permission, consent
+   * withdrawn, see ChainOptions.probe), after Sign out and for an imported service without its key. Skipped until the
+   * user saves it, signs in again or a Test succeeds.
+   */
   needsAttention: boolean;
+  /**
+   * Set with needsAttention when the service is held (see HoldKind), missing otherwise. Save in the editor clears
+   * both kinds and the switch keeps both; a Test that passes clears a "sample" hold and keeps a "tool" hold.
+   */
+  hold?: HoldKind;
   /** Short description of the last failure, without secrets. */
   lastError: string;
+  /**
+   * The output cap an OpenAI-compatible chat service accepted with the built-in sample, learned by its Test and the
+   * test right after Save and never with mail; cleared when its address or model is saved anew, and never exported.
+   * Missing until then: a request to OpenAI's own API carries `max_completion_tokens` 16,000, any other none.
+   */
+  outputCap?: OutputCap;
+  /**
+   * How many answers of the service in a row, to mail, were above the cutoff, while fewer than SPAM_STREAK (see
+   * core/chain.ts): at that many the service is checked with the built-in sample that is not spam, and the count starts
+   * again. Missing after an answer at or below the cutoff and after Save; never exported.
+   */
+  spamStreak?: number;
 }
 
 export type Outcome =
@@ -154,7 +241,7 @@ export interface LogEntry {
   action: Action;
   score: number | null;
   accessPoint: string;
-  /** Machine-readable reason code, see REASONS in decision.ts. */
+  /** Machine-readable reason code, see core/reasons.ts. */
   reason: string;
   detail: string;
   observed: boolean;
@@ -164,8 +251,54 @@ export interface LogEntry {
    * has none, and for entries logged before this field existed: such entries offer no action.
    */
   messageId: string;
+  /**
+   * Identifies the exact copy that was decided: a hash of its Message-ID, author, date and size (its processed id).
+   * The log's actions and "Show message" act only on a copy that has it. Missing in entries logged before it existed.
+   */
+  copy?: string;
+  /** The folder the message was in when it was decided. Missing in entries logged before it existed. */
+  folder?: FolderRef;
   /** Block Spam marked the message read when it moved it to Junk. Trust from the log marks it unread again. */
   markedRead?: boolean;
+  /**
+   * The account's server explicitly failed the From of the message (DMARC failed for its domain), whatever the
+   * outcome: the message was forged. A spam verdict's Log row moves it back without listing anybody, and the Log's
+   * Block says that it lists the sender all the same. Missing otherwise.
+   */
+  forged?: boolean;
+  /**
+   * The headers of a message from a sender on the white list could not be read, so whether its From was forged is
+   * not known: its Log row only moves the message, as Block does, and never lists anybody. Missing otherwise.
+   */
+  unread?: boolean;
+  /**
+   * The sender is only an address found in a From that holds no plain address (see EffectiveSender.recovered): it
+   * tells what the From shows, not who sent the message. Block in its Log row only moves the message and never lists
+   * or replaces an entry. Missing otherwise.
+   */
+  recovered?: boolean;
+  /**
+   * A real decision that passed a direct sender (the From itself, one author, no wrapped forward, no relay service, not
+   * carried for others) whose message the account's server verified, with its text read and not forged, outside
+   * observation mode: the only kind of pass that counts as the first one when senders whose mail passed are trusted
+   * (see trustOnPass). Missing otherwise.
+   */
+  verifiedPass?: boolean;
+  /**
+   * The AI services a request with the mail went to, in order, also those that failed before another answered. Those
+   * in `unanswered` may not have got it.
+   */
+  sentTo?: string[];
+  /**
+   * The ids of the services in sentTo, in the same order, so that two services of one name stay apart. Missing
+   * exactly when sentTo is.
+   */
+  sentToIds?: string[];
+  /**
+   * The ids of the services in sentTo whose request got no HTTP answer (a network error, a timeout): the Log says that
+   * their delivery is not confirmed, not that the mail was sent to them. Missing when every one answered.
+   */
+  unanswered?: string[];
 }
 
 /** Message metadata supplied by the mail layer. */
@@ -186,6 +319,11 @@ export interface MessageInfo {
   date: number;
   size: number;
   read: boolean;
+  /**
+   * True when the message is in a folder of the user's own outgoing mail (Sent, Drafts, Templates or Outbox), by the
+   * special use of the folder it is in, also when a unified view shows it. Missing otherwise.
+   */
+  outgoing?: true;
 }
 
 export interface AccountInfo {

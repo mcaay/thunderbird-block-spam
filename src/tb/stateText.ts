@@ -4,15 +4,21 @@
 import type { Problem, UnknownSenderEffects } from "../core/problems";
 import type { MovingAction, WishOutcome } from "../core/protectionWish";
 import type { AccessPoint } from "../core/types";
-import { t, tCode } from "./i18n";
+import { formatLogTime } from "../options/format";
+import { isolated, t, tCode } from "./i18n";
 
-/** The problems by their short names, as one phrase: "no Junk folder; AI service not used: OpenAI". */
-export function problemNames(problems: readonly Problem[], accessPoints: readonly Pick<AccessPoint, "id" | "name">[]): string {
+/**
+ * The problems by their short names, as one phrase: "no Junk folder; AI service not used: OpenAI". `isolate`: each name
+ * of a service is isolated (see `isolated`), for a page that draws it. A pause of automatic scoring says until when.
+ */
+export function problemNames(problems: readonly Problem[], accessPoints: readonly Pick<AccessPoint, "id" | "name">[], isolate = false): string {
   return problems
     .map((problem) =>
       problem.kind === "attention"
-        ? tCode("cause", problem.kind, problem.accessPointIds.map((id) => accessPoints.find((point) => point.id === id)?.name ?? id).join(", "))
-        : tCode("cause", problem.kind),
+        ? tCode("cause", problem.kind, problem.accessPointIds.map((id) => accessPoints.find((point) => point.id === id)?.name ?? id).map((name) => (isolate ? isolated(name) : name)).join(", "))
+        : problem.kind === "ai-limit"
+          ? tCode("cause", problem.kind, formatLogTime(problem.until, Date.now()))
+          : tCode("cause", problem.kind),
     )
     .join("; ");
 }
@@ -20,7 +26,7 @@ export function problemNames(problems: readonly Problem[], accessPoints: readonl
 /** The same problems, one per line, each starting with a capital letter: for the popup, which has the room. */
 export function problemLines(problems: readonly Problem[], accessPoints: readonly Pick<AccessPoint, "id" | "name">[], locale: string): string[] {
   return problems.map((problem) => {
-    const name = problemNames([problem], accessPoints);
+    const name = problemNames([problem], accessPoints, true);
     return name.charAt(0).toLocaleUpperCase(locale) + name.slice(1);
   });
 }
@@ -30,7 +36,7 @@ export function wishOutcomeText(outcome: WishOutcome): string {
   if (outcome.kind === "on") {
     return t(outcome.scanned === 0 ? "wishOnEmpty" : "wishOn");
   }
-  return t(outcome.kind === "cancelled" ? "wishCancelled" : "wishErrors");
+  return t(outcome.kind === "cancelled" ? "wishCancelled" : outcome.kind === "empty" ? "wishNotFound" : "wishErrors");
 }
 
 /**
@@ -48,6 +54,9 @@ export function servicesOutcomeText(outcome: WishOutcome, names: readonly string
   }
   if (afterProtection) {
     return t(many ? "servicesAlsoNotOnMany" : "servicesAlsoNotOn", list);
+  }
+  if (outcome.kind === "empty") {
+    return t(many ? "servicesWishNotFoundMany" : "servicesWishNotFound", list);
   }
   return outcome.kind === "cancelled" ? t(many ? "servicesWishCancelledMany" : "servicesWishCancelled", list) : t(many ? "servicesWishErrorsMany" : "servicesWishErrors", list);
 }
@@ -94,5 +103,5 @@ export function noVerdictOutcomeText(outcome: WishOutcome, action: MovingAction,
   if (outcome.kind === "on") {
     return t(afterOther ? "noVerdictAlsoOn" : outcome.scanned === 0 ? "noVerdictWishOnEmpty" : "noVerdictWishOn", whereText(action));
   }
-  return t(afterOther ? "noVerdictAlsoNotOn" : outcome.kind === "cancelled" ? "noVerdictWishCancelled" : "noVerdictWishErrors");
+  return t(afterOther ? "noVerdictAlsoNotOn" : outcome.kind === "cancelled" ? "noVerdictWishCancelled" : outcome.kind === "empty" ? "noVerdictWishNotFound" : "noVerdictWishErrors");
 }

@@ -1,0 +1,489 @@
+// What recent decisions and requests leave behind: the senders whose mail passed, the tries and waits of messages that
+// are not decided yet, how many messages were sent for scoring in the last hour and the last 24 hours and the requests
+// whose message is not logged yet, and the check right before a request goes.
+
+import { parseSender, registrableDomain } from "./address";
+import { isAvailable, requestOf, sameRequest } from "./chain";
+import type { AccessPoint, LogEntry, Sender, Settings, Target } from "./types";
+
+/** How many addresses, and how many domains, the index keeps: the oldest go first. */
+export const PASSED_LIMIT = 5000;
+
+/** A digest of an address or a domain (two FNV-1a hashes, 64 bits): the index holds no address itself. */
+function passedDigest(text: string): string {
+  let first = 0x811c9dc5;
+  let second = 0x050c5d1f;
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    first = Math.imul(first ^ code, 0x01000193) >>> 0;
+    second = Math.imul(second ^ code, 0x01000193) >>> 0;
+  }
+  return first.toString(16).padStart(8, "0") + second.toString(16).padStart(8, "0");
+}
+
+const isDigests = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.length <= PASSED_LIMIT && value.every((item) => typeof item === "string" && /^[0-9a-f]{16}$/.test(item));
+
+/**
+ * The addresses and domains of senders whose mail an AI service let pass in a real decision (not a test), as
+ * digests. Stored under its own key, so that clearing the log and its limit of 5000 decisions keep it; built from
+ * the log once when nothing valid is stored, and kept up to date as decisions are logged.
+ */
+export class PassedIndex {
+  private readonly addresses = new Set<string>();
+  private readonly domains = new Set<string>();
+
+  /** Whether a stored index is valid. */
+  static valid(raw: unknown): raw is { addresses: string[]; domains: string[] } {
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+      return false;
+    }
+    const { addresses, domains } = raw as { addresses?: unknown; domains?: unknown };
+    return isDigests(addresses) && isDigests(domains);
+  }
+
+  /** Takes the stored index. False when nothing valid was stored, so that it is built from the log. */
+  restore(raw: unknown): boolean {
+    if (!PassedIndex.valid(raw)) {
+      return false;
+    }
+    const { addresses, domains } = raw;
+    this.clear();
+    addresses.forEach((item) => this.addresses.add(item));
+    domains.forEach((item) => this.domains.add(item));
+    return true;
+  }
+
+  /** Adds the sender of a real decision that passed. True when the index changed. */
+  add(entry: Pick<LogEntry, "outcome" | "test" | "sender">): boolean {
+    const sender = passedSender(entry);
+    if (sender === null) {
+      return false;
+    }
+    const added = [remember(this.addresses, passedDigest(sender.address)), remember(this.domains, passedDigest(registrableDomain(sender.host)))];
+    return added.some(Boolean);
+  }
+
+  /**
+   * Adds as add does, and returns what takes that back exactly, the oldest digests the add let go included, for a
+   * write that fails. Null when the index did not change.
+   */
+  added(entry: Pick<LogEntry, "outcome" | "test" | "sender">): (() => void) | null {
+    if (passedSender(entry) === null) {
+      return null;
+    }
+    const before = this.stored();
+    return this.add(entry) ? () => void this.restore(before) : null;
+  }
+
+  /** True when earlier mail of this target passed: of the address, or of any address of the domain. */
+  has(target: Target): boolean {
+    return (target.kind === "address" ? this.addresses : this.domains).has(passedDigest(target.value));
+  }
+
+  /** What is stored. */
+  stored(): { addresses: string[]; domains: string[] } {
+    return { addresses: [...this.addresses], domains: [...this.domains] };
+  }
+
+  clear(): void {
+    this.addresses.clear();
+    this.domains.clear();
+  }
+}
+
+/** The sender a log entry gives the index: that of a real decision (not a test) that passed, or null. */
+function passedSender(entry: Pick<LogEntry, "outcome" | "test" | "sender">): Sender | null {
+  return entry.outcome !== "passed" || entry.test || entry.sender === "" ? null : parseSender(entry.sender);
+}
+
+/** Adds a digest as the newest one, the oldest going once there are too many. True when it was not there yet. */
+function remember(set: Set<string>, digest: string): boolean {
+  if (set.has(digest)) {
+    return false;
+  }
+  set.add(digest);
+  if (set.size > PASSED_LIMIT) {
+    const oldest = set.values().next().value;
+    if (oldest !== undefined) {
+      set.delete(oldest);
+    }
+  }
+  return true;
+}
+
+/** How many messages the record of tries keeps at most, see MessageTries. */
+export const TRIES_LIMIT = 2000;
+/** When the record of tries is full, a message that no check touched for this long gives way to a new one. */
+export const TRIES_IDLE_MS = 60 * 60 * 1000;
+/** A message that no check touched for this many days is dropped from the record of tries. */
+export const TRIES_KEEP_DAYS = 30;
+
+/**
+ * What is counted per message, check by check, up to a limit: "unreadable" (its sender, its encryption or its text
+ * could not be read), "reply-incomplete" (a recipient of the user's message it answers could not be read),
+ * "reply-check" (whether it answers one of the user's own could not be checked), "reply-wait" (the message it answers
+ * was not found yet), and for a sent message "sent" (its recipients could not be read by a watch).
+ */
+export type TryKind = "unreadable" | "reply-incomplete" | "reply-check" | "reply-wait" | "sent";
+/**
+ * What is remembered of a message: "awaited" (the message it answers was looked for at as many checks as intended,
+ * so that a later try does not wait again) and "own" (it was found to answer one of the user's own messages, so that
+ * a later try whose lookup fails still knows it).
+ */
+export type TryMark = "awaited" | "own";
+/** What the decision of an incoming message counts and remembers until the message is decided, */
+export const INCOMING_TRIES: readonly (TryKind | TryMark)[] = ["unreadable", "reply-incomplete", "reply-check", "reply-wait", "awaited"];
+/** and what the Sent watch counts for a sent message until it is recorded. */
+export const SENT_TRIES: readonly (TryKind | TryMark)[] = ["sent"];
+
+const TRY_NAMES: ReadonlySet<string> = new Set<TryKind | TryMark>(["unreadable", "reply-incomplete", "reply-check", "reply-wait", "sent", "awaited", "own"]);
+
+/** A stored record of one message: its identity, when a check last touched it, and what is counted or remembered. */
+export type StoredTries = [id: string, time: number, counts: Record<string, number>];
+
+/**
+ * The tries and waits of messages that are not decided yet, by the identity of the message (see processedId: the
+ * account and a hash, no sender and no subject). The background page is unloaded between the checks, so the record is
+ * stored under its own key: with the decision it belongs to when the message is decided (see AppState.log), which
+ * also drops what was counted for it, and by itself when the decision waits for the next check (see
+ * AppState.saveTries). It keeps at most TRIES_LIMIT messages, and none that no check touched for TRIES_KEEP_DAYS.
+ * When it is full, a message that no check touched for TRIES_IDLE_MS gives way to a new one; while every message in it
+ * is still being counted, a new one is not taken in and waits uncounted until one of them is decided. Letting a
+ * counted message go instead would let a flood of waiting messages start every count anew at every check, so that
+ * none of them was ever decided.
+ */
+export class MessageTries {
+  /** Per message, in the order they were last touched. */
+  private readonly records = new Map<string, { time: number; counts: Map<string, number> }>();
+  /** True while memory holds a change that is not stored yet. */
+  private changed = false;
+
+  /** Takes the stored record, read leniently: what is no record of a message, or is too old, is left out. */
+  load(value: unknown, now: number): void {
+    this.records.clear();
+    this.changed = false;
+    const since = now - TRIES_KEEP_DAYS * DAY_MS;
+    for (const item of Array.isArray(value) ? value.slice(-TRIES_LIMIT) : []) {
+      if (!Array.isArray(item)) {
+        continue;
+      }
+      const [id, time, counts] = item as unknown[];
+      if (typeof id !== "string" || typeof time !== "number" || !Number.isFinite(time) || time <= since || counts === null || typeof counts !== "object" || Array.isArray(counts)) {
+        continue;
+      }
+      const kept = new Map<string, number>();
+      for (const [name, count] of Object.entries(counts)) {
+        if (TRY_NAMES.has(name) && typeof count === "number" && Number.isInteger(count) && count > 0 && count < 1000) {
+          kept.set(name, count);
+        }
+      }
+      if (kept.size > 0) {
+        this.records.set(id, { time, counts: kept });
+      }
+    }
+  }
+
+  /**
+   * The record of a message as the one touched last, or null when the record is full of messages that checks still
+   * touch, so that a new one cannot be taken in (see the class).
+   */
+  private touch(id: string, now: number): Map<string, number> | null {
+    const known = this.records.get(id);
+    if (known === undefined && this.records.size >= TRIES_LIMIT) {
+      const oldest = this.records.entries().next().value;
+      if (oldest === undefined || now - oldest[1].time < TRIES_IDLE_MS) {
+        return null;
+      }
+      this.records.delete(oldest[0]);
+    }
+    const counts = known?.counts ?? new Map<string, number>();
+    this.records.delete(id);
+    this.records.set(id, { time: now, counts });
+    this.changed = true;
+    return counts;
+  }
+
+  /** Drops a record that holds nothing any more. */
+  private settle(id: string): void {
+    if (this.records.get(id)?.counts.size === 0) {
+      this.records.delete(id);
+    }
+  }
+
+  /**
+   * Counts one more try of a kind for a message and says whether it was the last one (`limit` says which try that
+   * is), after which the count starts over. A message the full record cannot take in is not counted: it is not at
+   * its last try.
+   */
+  last(id: string, kind: TryKind, limit: number, now: number): boolean {
+    const counts = this.touch(id, now);
+    if (counts === null) {
+      return false;
+    }
+    const count = (counts.get(kind) ?? 0) + 1;
+    if (count >= limit) {
+      counts.delete(kind);
+      this.settle(id);
+      return true;
+    }
+    counts.set(kind, count);
+    return false;
+  }
+
+  /** Remembers something of a message, unless the full record cannot take the message in. */
+  mark(id: string, mark: TryMark, now: number): void {
+    if (!this.marked(id, mark)) {
+      this.touch(id, now)?.set(mark, 1);
+    }
+  }
+
+  marked(id: string, mark: TryMark): boolean {
+    return this.records.get(id)?.counts.has(mark) === true;
+  }
+
+  /** Forgets what is counted or remembered of a message under these names. */
+  forget(id: string, names: readonly (TryKind | TryMark)[]): void {
+    const counts = this.records.get(id)?.counts;
+    if (counts === undefined) {
+      return;
+    }
+    for (const name of names) {
+      this.changed = counts.delete(name) || this.changed;
+    }
+    this.settle(id);
+  }
+
+  /** The record to store when it changed since it was last taken, without the messages that are too old; null otherwise. */
+  changes(now: number): StoredTries[] | null {
+    const since = now - TRIES_KEEP_DAYS * DAY_MS;
+    for (const [id, record] of this.records) {
+      if (record.time <= since) {
+        this.records.delete(id);
+        this.changed = true;
+      }
+    }
+    if (!this.changed) {
+      return null;
+    }
+    this.changed = false;
+    return [...this.records].map(([id, record]) => [id, record.time, Object.fromEntries(record.counts)]);
+  }
+
+  /** The record taken with `changes` could not be stored: the next write carries it. */
+  unsaved(): void {
+    this.changed = true;
+  }
+}
+
+/** At most this many messages are sent for automatic scoring in any hour, */
+export const SCORING_PER_HOUR = 300;
+/** and at most this many in any 24 hours. */
+export const SCORING_PER_DAY = 2000;
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+
+/** The ceiling that paused automatic scoring: the one of an hour, or the one of 24 hours. */
+export type ScoringLimit = "hour" | "day";
+
+/** Until when automatic scoring is paused (epoch milliseconds), and which ceiling paused it. */
+export interface ScoringPause {
+  until: number;
+  limit: ScoringLimit;
+}
+
+/**
+ * When messages were sent for automatic scoring in the last 24 hours, oldest first: a ledger of times and nothing else
+ * (no sender, subject or id). It is stored under its own key with every message it counts (see
+ * AppState.reserveDispatch), so that neither an unload of the background page nor clearing the log starts the count
+ * anew. Only the newest SCORING_PER_DAY times are kept: each pause ends when the oldest time it counts leaves its
+ * window, as it would with all of them. A test of selected messages is not counted and never paused.
+ */
+export class ScoringCeiling {
+  private times: number[] = [];
+
+  private prune(now: number): void {
+    const since = now - DAY_MS;
+    if (this.times.length > 0 && (this.times[0] as number) <= since) {
+      this.times = this.times.filter((time) => time > since);
+    }
+    if (this.times.length > SCORING_PER_DAY) {
+      this.times = this.times.slice(-SCORING_PER_DAY);
+    }
+  }
+
+  /**
+   * Until when automatic scoring is paused, and by which ceiling, or null when a message may be sent now. When both
+   * ceilings are reached, the pause that ends later counts.
+   */
+  pause(now: number): ScoringPause | null {
+    this.prune(now);
+    const hour = this.times.filter((time) => time > now - HOUR_MS);
+    const pauses: ScoringPause[] = [];
+    if (hour.length >= SCORING_PER_HOUR) {
+      pauses.push({ until: (hour[hour.length - SCORING_PER_HOUR] as number) + HOUR_MS, limit: "hour" });
+    }
+    if (this.times.length >= SCORING_PER_DAY) {
+      pauses.push({ until: (this.times[this.times.length - SCORING_PER_DAY] as number) + DAY_MS, limit: "day" });
+    }
+    return pauses.reduce<ScoringPause | null>((later, pause) => (later === null || pause.until >= later.until ? pause : later), null);
+  }
+
+  /** Until when automatic scoring is paused, or null when a message may be sent now. */
+  pausedUntil(now: number): number | null {
+    return this.pause(now)?.until ?? null;
+  }
+
+  /** Counts one message in memory, when the first service gets its mail, and returns the ledger to store. */
+  note(now: number): number[] {
+    this.times.push(now);
+    if (this.times.length > 1 && now < (this.times.at(-2) as number)) {
+      // The clock went back: the times stay in order, oldest first.
+      this.times.sort((a, b) => a - b);
+    }
+    this.prune(now);
+    return [...this.times];
+  }
+
+  /** The stored ledger, read leniently: what is not a time of the last 24 hours is left out. */
+  load(value: unknown, now: number): void {
+    const since = now - DAY_MS;
+    const stored = Array.isArray(value) ? value.filter((time): time is number => typeof time === "number" && time > since && time <= now) : [];
+    this.times = stored.sort((a, b) => a - b);
+    this.prune(now);
+  }
+}
+
+/** How many pending dispatches are kept at most: a decision or a test has a few at a time, the newest are kept. */
+const PENDING_LIMIT = 100;
+
+/**
+ * A request that carries the mail of a message, noted before it goes and settled when the message is logged: the
+ * identity of the exact copy as a digest (see processedId), the account, the service and the time. No sender, subject
+ * or other text of the message.
+ */
+export interface PendingDispatch {
+  accountId: string;
+  /** The name of the account then, for the Log. */
+  account: string;
+  /** The identity of the copy, see processedId: its account and a hash. */
+  copy: string;
+  /** The id of the service, and its name then. */
+  service: string;
+  name: string;
+  time: number;
+  /** A test of selected messages, not a decision. */
+  test: boolean;
+}
+
+function isPendingDispatch(value: unknown): value is PendingDispatch {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const item = value as Record<string, unknown>;
+  return (
+    ["accountId", "account", "copy", "service", "name"].every((field) => typeof item[field] === "string") &&
+    typeof item.time === "number" &&
+    Number.isFinite(item.time) &&
+    typeof item.test === "boolean"
+  );
+}
+
+/**
+ * The requests whose mail went out, or was about to, while their message was not logged yet. One that is still here
+ * when the state loads was interrupted (Thunderbird closed or the background stopped before the decision was logged):
+ * the Log shows it as a dispatch whose delivery is not confirmed.
+ */
+export class PendingDispatches {
+  private items: PendingDispatch[] = [];
+
+  /** The stored list, read leniently: what is not a dispatch is left out. */
+  static read(value: unknown): PendingDispatch[] {
+    return Array.isArray(value) ? value.filter(isPendingDispatch).slice(-PENDING_LIMIT) : [];
+  }
+
+  all(): PendingDispatch[] {
+    return [...this.items];
+  }
+
+  set(items: readonly PendingDispatch[]): void {
+    this.items = [...items];
+  }
+
+  /** The list with this dispatch, in place of one to the same service for the same copy. */
+  with(dispatch: PendingDispatch): PendingDispatch[] {
+    const others = this.items.filter((item) => !sameDispatch(item, dispatch));
+    return [...others, { ...dispatch }].slice(-PENDING_LIMIT);
+  }
+
+  /** True when a request to the same service for the same copy is noted already. */
+  has(dispatch: PendingDispatch): boolean {
+    return this.items.some((item) => sameDispatch(item, dispatch));
+  }
+
+  /** The list without the dispatches of this copy, or null when it holds none. */
+  without(copy: string, test: boolean): PendingDispatch[] | null {
+    const left = this.items.filter((item) => item.copy !== copy || item.test !== test);
+    return left.length === this.items.length ? null : left;
+  }
+}
+
+function sameDispatch(a: PendingDispatch, b: PendingDispatch): boolean {
+  return a.copy === b.copy && a.service === b.service && a.test === b.test;
+}
+
+/**
+ * The check right before a request goes, for a decision and for a test of selected messages: the request as the AI
+ * layer read it, read before anything is awaited, is `wanted` and its service available; it is reserved (`reserve`; a
+ * reservation that cannot be stored sends nothing); the checks of the AI layer pass (consent, the host and the agreed
+ * destination); and then, with nothing awaited before it goes, it is `wanted` again, the service is still there and
+ * available (switched on, not needing attention, not cooling down: see isAvailable), holds the request that was
+ * checked, and the user's agreement still covers its route. A service saved or replaced while the reservation was
+ * stored sends nothing, and so does one that another request put on hold or let cool down meanwhile. A request that is
+ * not to go, or whose check failed, takes back its note (`release`), so that nothing says it was sent; the failure is
+ * passed on.
+ */
+export async function reserveThenCheck(
+  point: AccessPoint,
+  checks: () => Promise<void>,
+  wanted: (point: AccessPoint) => boolean,
+  reserve: (point: AccessPoint) => Promise<() => Promise<void>>,
+  live: { readonly accessPoints: readonly AccessPoint[] },
+  routeApproved: (point: AccessPoint) => boolean,
+  now: () => number,
+): Promise<boolean> {
+  const request = requestOf(point);
+  /** The service as it is now, while it may get mail: there, switched on, not needing attention, not cooling down. */
+  const available = (): AccessPoint | undefined => {
+    const current = live.accessPoints.find((item) => item.id === point.id);
+    return current !== undefined && isAvailable(current, now()) ? current : undefined;
+  };
+  if (!wanted(point) || available() === undefined) {
+    return false;
+  }
+  let release: () => Promise<void>;
+  try {
+    release = await reserve(point);
+  } catch {
+    return false;
+  }
+  let sends = false;
+  try {
+    await checks();
+    const current = available();
+    sends = wanted(point) && current !== undefined && sameRequest(current, request) && routeApproved(current);
+    return sends;
+  } finally {
+    if (!sends) {
+      await release();
+    }
+  }
+}
+
+/**
+ * The settings that tell who sent a forwarded message: the forwarding mailboxes and the labels of their header lines.
+ * A request whose sender was resolved with others is not sent.
+ */
+export function forwardResolution(settings: Pick<Settings, "forwardingMailboxes" | "forwardLabels">): string {
+  return JSON.stringify([settings.forwardingMailboxes, settings.forwardLabels]);
+}

@@ -2,12 +2,17 @@
 // identities APIs.
 
 import { normalizeAddress } from "../core/address";
-import type { MailPort, SpecialUse } from "../core/ports";
-import { folderKey } from "../core/ports";
+import { physicalFolder } from "../core/folders";
+import { isForwardWrapper } from "../core/forward";
+import type { MailPort, MimePart, SpecialUse } from "../core/ports";
+import { FolderNotFound, ReadTimedOut } from "../core/ports";
 import type { AccountInfo, FolderRef, Identity, MessageInfo } from "../core/types";
 
 const PAGE_SIZE = 100;
-const HEADER_TIMEOUT_MS = 30 * 1000;
+/** The special uses of the folders that hold the user's own outgoing mail: what was sent or is still to be sent. */
+const OUTGOING_USES: readonly string[] = ["sent", "drafts", "templates", "outbox"];
+/** How long a read of a message may take: its headers, its structure, its text or its attachments. */
+const READ_TIMEOUT_MS = 30 * 1000;
 
 /** Converts a message header. Returns null for messages that are not in a folder (opened from a file). */
 export function toMessageInfo(header: tb.MessageHeader): MessageInfo | null {
@@ -16,6 +21,8 @@ export function toMessageInfo(header: tb.MessageHeader): MessageInfo | null {
     return null;
   }
   const date = header.date instanceof Date ? header.date.getTime() : new Date(header.date).getTime();
+  // The folder the message is in, also when a unified view shows it.
+  const uses = folder.specialUse ?? [];
   return {
     id: header.id,
     accountId: folder.accountId,
@@ -29,6 +36,7 @@ export function toMessageInfo(header: tb.MessageHeader): MessageInfo | null {
     date: Number.isFinite(date) ? date : 0,
     size: header.size ?? 0,
     read: header.read === true,
+    ...(uses.some((use) => OUTGOING_USES.includes(use)) ? { outgoing: true as const } : {}),
   };
 }
 
@@ -72,10 +80,29 @@ export async function* messagePages(first: tb.MessageList): AsyncIterable<Messag
 export class ThunderbirdMail implements MailPort {
   /** Folder ids per account. Folder ids are only valid within a session, so they are never stored. */
   private folderIds = new Map<string, Promise<Map<string, string>>>();
+  /** The inline text parts of the message read last, so that its text and the text of a wrapped forward are one read. */
+  private inline: { messageId: number; parts: Promise<tb.InlineTextPart[]> } | null = null;
 
-  /** Forgets cached folder ids. Called when a job starts. */
+  /** Forgets cached folder ids and text parts. Called when a job starts. */
   resetCache(): void {
     this.folderIds.clear();
+    this.inline = null;
+  }
+
+  /** The inline text parts of a message that hold text, kept while it is the message read last; a read that fails is not kept. */
+  private inlineParts(messageId: number): Promise<tb.InlineTextPart[]> {
+    if (this.inline !== null && this.inline.messageId === messageId) {
+      return this.inline.parts;
+    }
+    const parts = browser.messages.listInlineTextParts(messageId).then((list) => list.filter((part) => part.content.trim() !== ""));
+    const kept = { messageId, parts };
+    this.inline = kept;
+    parts.catch(() => {
+      if (this.inline === kept) {
+        this.inline = null;
+      }
+    });
+    return parts;
   }
 
   async accounts(): Promise<AccountInfo[]> {
@@ -105,15 +132,17 @@ export class ThunderbirdMail implements MailPort {
   private async folderId(folder: FolderRef): Promise<string> {
     let ids = this.folderIds.get(folder.accountId);
     if (ids === undefined) {
+      // Only a real folder is found: a stored folder that is a saved search, a unified folder or a tag is not watched,
+      // read or moved into or out of, so that its view never stands for the messages of other folders.
       ids = browser.folders
         .query({ accountId: folder.accountId })
-        .then((folders) => new Map(folders.map((item) => [item.path, item.id])));
+        .then((folders) => new Map(folders.filter(physicalFolder).map((item) => [item.path, item.id])));
       this.folderIds.set(folder.accountId, ids);
     }
     const id = (await ids).get(folder.path);
     if (id === undefined) {
       this.folderIds.delete(folder.accountId);
-      throw new Error(`folder not found: ${folderKey(folder)}`);
+      throw new FolderNotFound(folder);
     }
     return id;
   }
@@ -144,50 +173,95 @@ export class ThunderbirdMail implements MailPort {
   }
 
   async headers(messageId: number): Promise<Record<string, string[]>> {
-    // A chunked IMAP fetch can leave getHeaders pending indefinitely. Let the
-    // existing missing-header fallback run instead of blocking the whole queue.
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const raw = await Promise.race([
-        browser.messages.getHeaders(messageId),
-        new Promise<never>((_resolve, reject) => {
-          timer = setTimeout(() => reject(new Error("Timed out reading message headers")), HEADER_TIMEOUT_MS);
-        }),
-      ]);
-      const headers: Record<string, string[]> = {};
-      for (const [name, values] of Object.entries(raw)) {
-        headers[name.toLowerCase()] = Array.isArray(values) ? values.map(String) : [String(values)];
-      }
-      return headers;
-    } finally {
-      clearTimeout(timer);
+    // A chunked IMAP fetch can leave getHeaders pending indefinitely. The decision then waits for the next check
+    // instead of blocking the whole queue.
+    const raw = await withTimeout(browser.messages.getHeaders(messageId), "Timed out reading message headers");
+    const headers: Record<string, string[]> = {};
+    for (const [name, values] of Object.entries(raw)) {
+      headers[name.toLowerCase()] = Array.isArray(values) ? values.map(String) : [String(values)];
     }
+    return headers;
   }
 
-  async attachedMessageFrom(messageId: number): Promise<string | null> {
-    const attachments = await browser.messages.listAttachments(messageId);
-    const attached = attachments.find(
-      (attachment) => attachment.message !== undefined && attachment.contentType.toLowerCase().startsWith("message/rfc822"),
-    );
-    return attached?.message?.author ?? null;
+  async structure(messageId: number): Promise<MimePart> {
+    // Without decrypting: an encrypted part keeps its type, and inline OpenPGP its armor.
+    return toMimePart(await withTimeout(browser.messages.getFull(messageId, { decrypt: false }), "Timed out reading the message"), 0);
+  }
+
+  async attachedMessageFrom(messageId: number, subject: string): Promise<string | null> {
+    // Read on the same queue as every other message: a read that stalls must not hold the mail after it.
+    const attachments = await withTimeout(browser.messages.listAttachments(messageId), "Timed out reading the attachments");
+    const described = attachments.map((attachment) => ({
+      message: attachment.message !== undefined && attachment.contentType.toLowerCase().startsWith("message/rfc822"),
+      subject: attachment.message?.subject ?? "",
+    }));
+    const attached = attachments[0]?.message;
+    if (!isForwardWrapper(subject, described) || attached === undefined) {
+      return null;
+    }
+    // Thunderbird's author of the attached message keeps only the first mailbox of a From that names several: every
+    // value of its From header is read, as for the message itself. A read that fails rejects, so that the sender is
+    // not known now and the decision waits; only a From the attached message does not carry falls back to the author.
+    if (typeof attached.id !== "number") {
+      throw new Error("The attached message cannot be read");
+    }
+    const headers = await this.headers(attached.id);
+    const values = (headers["from"] ?? []).filter((value) => value.trim() !== "");
+    return values.length > 0 ? values.join(", ") : (attached.author ?? null);
   }
 
   async bodyText(messageId: number): Promise<string> {
-    const parts = await browser.messages.listInlineTextParts(messageId);
-    const plain = parts.find((part) => part.contentType.toLowerCase().startsWith("text/plain") && part.content.trim() !== "");
+    // Like the headers, the text of a message still being downloaded can stay pending: the decision then waits.
+    return withTimeout(this.shownText(messageId), "Timed out reading the text of the message");
+  }
+
+  async forwardText(messageId: number): Promise<string> {
+    return withTimeout(this.forwarderText(messageId), "Timed out reading the text of the message");
+  }
+
+  async plainText(html: string): Promise<string> {
+    return withTimeout(browser.messengerUtilities.convertToPlainText(html), "Timed out reading the text of the message");
+  }
+
+  /**
+   * The plain part the forwarding mailbox wrote, otherwise its HTML part converted. Its header block stands there as
+   * written, while the conversion of the HTML can quote it (Apple Mail puts it in a cited block).
+   */
+  private async forwarderText(messageId: number): Promise<string> {
+    const parts = await this.inlineParts(messageId);
+    const plain = parts.find((part) => part.contentType.toLowerCase().startsWith("text/plain"));
     if (plain !== undefined) {
       return plain.content;
     }
-    const html = parts.find((part) => part.contentType.toLowerCase().startsWith("text/html") && part.content.trim() !== "");
-    if (html !== undefined) {
-      return browser.messengerUtilities.convertToPlainText(html.content);
-    }
-    return "";
+    const html = parts.find((part) => part.contentType.toLowerCase().startsWith("text/html"));
+    return html === undefined ? "" : browser.messengerUtilities.convertToPlainText(html.content);
   }
 
-  async findByMessageId(accountId: string, headerMessageId: string): Promise<MessageInfo[]> {
-    // A message exists once per folder it was copied to, so the first page is plenty.
-    return collect(await browser.messages.query({ accountId, headerMessageId, messagesPerPage: PAGE_SIZE }), PAGE_SIZE);
+  /**
+   * The text the user sees: the HTML parts converted to plain text, in order, when the message has one, because
+   * Thunderbird shows them, and a plain part next to them can say anything else; the plain parts only when it has
+   * none. Remote content is never loaded: the conversion keeps the text alone.
+   */
+  private async shownText(messageId: number): Promise<string> {
+    const parts = await this.inlineParts(messageId);
+    const ofType = (type: string) => parts.filter((part) => part.contentType.toLowerCase().startsWith(type));
+    const html = ofType("text/html");
+    if (html.length > 0) {
+      const texts: string[] = [];
+      for (const part of html) {
+        texts.push(await browser.messengerUtilities.convertToPlainText(part.content));
+      }
+      return texts.join("\n\n");
+    }
+    return ofType("text/plain")
+      .map((part) => part.content)
+      .join("\n\n");
+  }
+
+  async *findByMessageId(accountId: string, headerMessageId: string): AsyncIterable<MessageInfo[]> {
+    // Every page: the sender writes the Message-ID, so any number of messages can carry it. The caller stops reading
+    // once it knows enough, and the list is then stopped on the server.
+    yield* messagePages(await browser.messages.query({ accountId, headerMessageId, messagesPerPage: PAGE_SIZE }));
   }
 
   async move(messageIds: number[], folder: FolderRef): Promise<void> {
@@ -198,6 +272,72 @@ export class ThunderbirdMail implements MailPort {
     const results = await Promise.allSettled(messageIds.map((id) => browser.messages.update(id, { read })));
     return messageIds.filter((_, index) => results[index]?.status === "fulfilled");
   }
+}
+
+/**
+ * A native read that can stay pending for ever (a chunked IMAP fetch) rejects after 30 seconds with ReadTimedOut. The
+ * native request cannot be cancelled; what it gives later is dropped.
+ */
+async function withTimeout<T>(read: Promise<T>, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      read,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new ReadTimedOut(message)), READ_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Parts nested deeper than this are not looked at: no real message has them, and one that does counts as unreadable. */
+const MAX_PART_DEPTH = 32;
+
+/** Every value of a header of a part, whatever case its name is written in. */
+function headerValues(part: tb.MessagePart, wanted: string): string[] {
+  return Object.entries(part.headers ?? {})
+    .filter(([name]) => name.toLowerCase() === wanted)
+    .flatMap(([, values]) => (Array.isArray(values) ? values.map(String) : [String(values)]));
+}
+
+/**
+ * The part as the core reads it: every Content-Type with its parameters (the values of its header and the type
+ * Thunderbird parsed, so that the core can tell when they disagree), its file name and every Content-Disposition, the
+ * text of a text part as the message carries it, not decrypted, the parts inside.
+ */
+function toMimePart(part: tb.MessagePart, depth = 0): MimePart {
+  const declared = headerValues(part, "content-type").map((value) => value.toLowerCase());
+  const parsed = typeof part.contentType === "string" ? part.contentType.toLowerCase() : null;
+  const contentType = declared[0] ?? parsed ?? "";
+  // Thunderbird's type adds something only when it is not the declared one or its media type.
+  const adds = parsed !== null && declared.length > 0 && parsed !== contentType && parsed !== (contentType.split(";")[0] ?? "").trim();
+  const others = [...declared.slice(1), ...(adds && parsed !== null ? [parsed] : [])];
+  const inner = part.parts ?? [];
+  const cut = depth >= MAX_PART_DEPTH && inner.length > 0;
+  const result: MimePart = { contentType, parts: cut ? [] : inner.map((item) => toMimePart(item, depth + 1)) };
+  if (others.length > 0) {
+    result.otherTypes = others;
+  }
+  if (typeof part.name === "string" && part.name !== "") {
+    result.filename = part.name;
+  }
+  // Every value: a later one can give the only name that says what the part is.
+  const dispositions = headerValues(part, "content-disposition").map((value) => value.toLowerCase());
+  if (dispositions.length > 0) {
+    result.dispositions = dispositions;
+  }
+  if (cut) {
+    result.truncated = true;
+  }
+  if (typeof part.body === "string" && contentType.startsWith("text/")) {
+    result.body = part.body;
+  }
+  if (typeof part.decryptionStatus === "string") {
+    result.decryption = part.decryptionStatus;
+  }
+  return result;
 }
 
 /** The messages of a list, across its pages. Stops reading once there are more than the limit. */

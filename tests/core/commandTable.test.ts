@@ -8,8 +8,9 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { parseSender } from "../../src/core/address";
-import { COMMANDS, commandEffect } from "../../src/core/commands";
-import type { CommandName } from "../../src/core/commands";
+import { COMMANDS } from "../../src/core/commandNames";
+import type { CommandName } from "../../src/core/commandNames";
+import { commandEffect } from "../../src/core/commands";
 import { manualEntry } from "../../src/core/edit";
 import { applyImport, buildExport } from "../../src/core/exportImport";
 import { entryKey, keyOf, matchSender } from "../../src/core/lists";
@@ -224,6 +225,7 @@ describe("the action of a log row", () => {
     Passed: { outcome: "passed", action: "none", reason: "ai-below" },
     Trusted: { outcome: "trusted", action: "none", reason: "white-domain" },
     "Released, moved to the Inbox": { outcome: "released", action: "inbox", reason: "whitelisted" },
+    "Sender failed verification, left where it is": { outcome: "no-verdict", action: "none", reason: "sender-failed" },
   };
 
   for (const kind of Object.keys(SENDERS) as SenderKind[]) {
@@ -257,7 +259,7 @@ describe("the action of a log row", () => {
           if (action === null) {
             throw new Error("no action");
           }
-          const scoped = { entries: h.state.entries, publicDomains: h.state.publicDomains, newEntryScope: (accountId: string) => h.state.newEntryScope(accountId) };
+          const scoped = { entries: h.state.entries, publicDomains: h.state.publicDomains, newEntryScope: (accountId: string) => h.state.newEntryScope(accountId), own: new Set<string>() };
           const offer = logOffer(scoped, entry, action);
           if (offer === null) {
             throw new Error("no offer");
@@ -265,14 +267,15 @@ describe("the action of a log row", () => {
           const said = logLabel(offer, expectsMove(entry, action));
           const outcome = await h.engine.runLogAction(entry, action);
           const changed = diff(before, snapshot(h));
-          // Exactly the entry the label names changes, or nothing.
-          expect(changed.keys, `${rowName} / ${state}`).toEqual(offer.change === "none" ? [] : [entryKey(offer.target.kind, offer.target.value, offer.scope)]);
-          if (offer.change !== "none") {
+          // Exactly the entry the label names changes, or nothing; an action that only moves the message changes nothing.
+          const listsChange = offer.change !== "none" && offer.change !== "message";
+          expect(changed.keys, `${rowName} / ${state}`).toEqual(listsChange ? [entryKey(offer.target.kind, offer.target.value, offer.scope)] : []);
+          if (listsChange) {
             expect(said.label.endsWith(offer.target.kind), `${rowName} / ${state}`).toBe(true);
             expect(said.titleArgs[0]).toBe(offer.target.value);
           }
-          // The action takes effect.
-          expect(logOffer(scoped, entry, action)?.change).toBe("none");
+          // The action takes effect; one that only moves the message stays one.
+          expect(logOffer(scoped, entry, action)?.change).toBe(offer.change === "message" ? "message" : "none");
           const result = logResult(outcome);
           expect(message(`logResult_${result.code.replace(/-/g, "_")}`, result.args)).toContain(offer.target.value);
           await h.engine.undoLogAction(outcome.undo);
@@ -344,7 +347,7 @@ describe("the add row, the remove button and the merge of an import", () => {
     const h = await harness();
     seed(h, "company", "white address inside a black domain");
     const before = snapshot(h);
-    const report = applyImport(h.state, JSON.parse(JSON.stringify(file)), "merge", { accounts, folders: new Set(), newId: () => "id", needsSecret: () => true, checkAccessPoint: checkImportedDefinition });
+    const report = applyImport(h.state, JSON.parse(JSON.stringify(file)), "merge", { accounts, folders: new Set(), folderFacts: [], sentDefaults: [], inboxes: [], publicDomains: new Set(), now: 50, newId: () => "id", needsSecret: () => true, checkAccessPoint: checkImportedDefinition });
     const changed = diff(before, snapshot(h));
     expect(report).toMatchObject({ entriesAdded: 1, entriesReplaced: 2, entriesUnchanged: 0 });
     const undo = report.undo;
@@ -367,5 +370,53 @@ describe("the add row, the remove button and the merge of an import", () => {
       `  Undo: removes what was added and puts back what was moved, exactly; result: ${message("importUndone", [undo.remove.length, undo.restore.length])}`,
       `  "Replace everything" asks first: ${message("importReplaceText")}`,
     );
+  });
+});
+
+describe("a block of a message from one of the user's own addresses", () => {
+  it("says that it only moved the message, because the user's own address is never blocked", async () => {
+    const { commandLines } = await import("../../src/tb/commandText");
+    const plan = { list: "black", targets: [], lifted: [], moves: [{ id: 1 }, { id: 2 }], ignoredOwn: 0, movedOwn: 2, unknownSenders: 0, failedSenders: [], unreadSenders: [], forgedTargets: [], ownDomain: [], entriesChanged: false, undo: { remove: [], restore: [], written: [] } };
+    const lines = commandLines({ plan, moved: 2, failures: [], undo: { remove: [], restore: [], written: [], moves: [] } } as never);
+    // The texts tie their last word with a no-break space. Only the user's own messages were moved: one line says so.
+    expect(lines.map((line) => line.replace(/\u00a0/g, " "))).toEqual([message("notifyOwnMoved", [2])]);
+    // With other messages moved too, the count of all comes first and the line about the user's own messages follows.
+    const mixed = commandLines({ plan: { ...plan, moves: [{ id: 1 }, { id: 2 }, { id: 3 }], movedOwn: 1 }, moved: 3, failures: [], undo: { remove: [], restore: [], written: [], moves: [] } } as never);
+    expect(mixed.map((line) => line.replace(/\u00a0/g, " "))).toEqual([message("notifyMovedToJunk", [3]), message("notifyOwnMoved", [1])]);
+  });
+});
+
+describe("a block of a sender whose From the receiving server failed", () => {
+  it("says before and after that it only moves the message and blocks nobody", async () => {
+    const { commandLines, forgedBlockTitle } = await import("../../src/tb/commandText");
+    const target = { kind: "domain", value: "supplier.example" } as const;
+    // The texts tie their last word with a no-break space.
+    const plain = (text: string): string => text.replace(/ /g, " ");
+    expect(plain(forgedBlockTitle({ target, change: "added", lifted: [], moves: true, kept: null, forged: true }))).toBe(message("logTitle_move_junk_forged", ["supplier.example"]));
+    // In Spam already, nothing moves either.
+    expect(plain(forgedBlockTitle({ target, change: "added", lifted: [], moves: false, kept: null, forged: true }))).toBe(message("notifyForgedKept", ["supplier.example"]));
+    const plan = { list: "black", targets: [], lifted: [], moves: [{ id: 1 }], ignoredOwn: 0, movedOwn: 0, unknownSenders: 0, failedSenders: [], unreadSenders: [], forgedTargets: [], ownDomain: [], entriesChanged: false, undo: { remove: [], restore: [], written: [] } };
+    // Its line says that the message was moved to Spam: no count follows it.
+    const moved = commandLines({ plan: { ...plan, forgedSpared: [{ value: "supplier.example", moved: true }], movedForged: 1 }, moved: 1, failures: [], undo: { remove: [], restore: [], written: [], moves: [] } } as never);
+    expect(moved.map(plain)).toEqual([message("notifyForgedMoved", ["supplier.example"])]);
+    // Two messages of that sender, or another message moved besides: the count of all follows.
+    const two = commandLines({ plan: { ...plan, moves: [{ id: 1 }, { id: 2 }], forgedSpared: [{ value: "supplier.example", moved: true }], movedForged: 2 }, moved: 2, failures: [], undo: { remove: [], restore: [], written: [], moves: [] } } as never);
+    expect(two.map(plain)).toEqual([message("notifyForgedMoved", ["supplier.example"]), message("notifyMovedToJunk", [2])]);
+    const mixed = commandLines({ plan: { ...plan, moves: [{ id: 1 }, { id: 2 }], forgedSpared: [{ value: "supplier.example", moved: true }], movedForged: 1 }, moved: 2, failures: [], undo: { remove: [], restore: [], written: [], moves: [] } } as never);
+    expect(mixed.map(plain)).toEqual([message("notifyForgedMoved", ["supplier.example"]), message("notifyMovedToJunk", [2])]);
+    const kept = commandLines({ plan: { ...plan, moves: [], forgedSpared: [{ value: "billing@supplier.example", moved: false }] }, moved: 0, failures: [], undo: { remove: [], restore: [], written: [], moves: [] } } as never);
+    expect(kept.map(plain)).toEqual([message("notifyForgedKept", ["billing@supplier.example"])]);
+  });
+
+  it("says before and after Block anyway that the sender's real mail goes to Spam too", async () => {
+    const { commandLines, commandTitle } = await import("../../src/tb/commandText");
+    const target = { kind: "domain", value: "supplier.example" } as const;
+    // The texts tie their last word with a no-break space.
+    const tip = commandTitle("block-domain", { target, change: "added", lifted: [], moves: true, kept: null, forged: true }).replace(/\u00a0/g, " ");
+    expect(tip).toContain(message("tipForgedBlock", ["supplier.example"]));
+    expect(commandTitle("block-domain", { target, change: "added", lifted: [], moves: true, kept: null })).not.toContain(message("tipForgedBlock", ["supplier.example"]));
+    const plan = { list: "black", targets: [target], lifted: [], moves: [], ignoredOwn: 0, unknownSenders: 0, failedSenders: [], unreadSenders: [], forgedTargets: ["supplier.example"], ownDomain: [], entriesChanged: true, undo: { remove: [], restore: [], written: [] } } as const;
+    const lines = commandLines({ plan: { ...plan, targets: [...plan.targets], forgedTargets: [...plan.forgedTargets] } as never, moved: 1, failures: [], undo: { remove: [], restore: [], written: [], moves: [] } } as never);
+    expect(lines.map((line) => line.replace(/\u00a0/g, " "))).toContain(message("notifyForgedBlocked", ["supplier.example"]));
   });
 });

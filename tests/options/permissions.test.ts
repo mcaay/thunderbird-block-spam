@@ -1,12 +1,15 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
-  DATA_COLLECTION,
   detectPermissionSupport,
   LOOPBACK_ORIGIN,
+  mailConsentMissing,
   permissionSupport,
+  refreshMailConsent,
   requestAccess,
+  requestMailConsent,
   resetPermissionSupport,
 } from "../../src/options/permissions";
+import { DATA_COLLECTION } from "../../src/tb/dataCollection";
 
 interface Request {
   origins?: string[];
@@ -20,6 +23,8 @@ let requests: Request[] = [];
 let behaviour: Behaviour = async () => true;
 let granted: Request = { data_collection: [] };
 let optional: string[] | undefined = ["accountsFolders", "webRequest"];
+/** What the page asked the background. */
+let messages: unknown[] = [];
 
 function installFakeBrowser(): void {
   (globalThis as unknown as { browser: unknown }).browser = {
@@ -30,7 +35,13 @@ function installFakeBrowser(): void {
       },
       getAll: async () => granted,
     },
-    runtime: { getManifest: () => ({ version: "1.0.0", name: "Block Spam", optional_permissions: optional }) },
+    runtime: {
+      getManifest: () => ({ version: "1.0.0", name: "Block Spam", optional_permissions: optional }),
+      sendMessage: async (message: unknown) => {
+        messages.push(message);
+        return { ok: true, result: null };
+      },
+    },
     i18n: { getMessage: (name: string) => name },
   };
 }
@@ -39,6 +50,7 @@ const OPENAI = ["https://auth.openai.com/*", "https://api.openai.com/*"];
 
 beforeEach(() => {
   requests = [];
+  messages = [];
   behaviour = async () => true;
   granted = { data_collection: [] };
   optional = ["accountsFolders", "webRequest"];
@@ -65,6 +77,26 @@ describe("permission support detection", () => {
 });
 
 describe("requestAccess", () => {
+  it("never asks for a pattern of many servers, whatever an address held", async () => {
+    for (const origin of ["https://*/*", "https://*.example.com/*", "<all_urls>", "*://api.example.com/*"]) {
+      await expect(requestAccess([origin]), origin).rejects.toThrow("permissionDeclined");
+    }
+    await expect(requestAccess(["https://api.example.com/*", "https://*/*"])).rejects.toThrow();
+    expect(requests).toHaveLength(0);
+    expect(await requestAccess([...OPENAI, LOOPBACK_ORIGIN], ["webRequest"])).toBe(true);
+  });
+
+  it("asks Thunderbird for both permissions to send mail alone, synchronously, for consent given before it asked", async () => {
+    const answer = requestMailConsent();
+    expect(requests).toEqual([{ data_collection: [...DATA_COLLECTION] }]);
+    expect(await answer).toBe(true);
+    expect(messages).toEqual([]);
+    // Declined there: the background is told, so that sending stops.
+    behaviour = async () => false;
+    expect(await requestMailConsent()).toBe(false);
+    expect(messages).toEqual([{ blockSpam: "declineMailConsent", args: {} }]);
+  });
+
   it("asks synchronously, so the click is still being handled", () => {
     void requestAccess(["https://api.example.com/*"]);
     expect(requests).toHaveLength(1);
@@ -151,5 +183,31 @@ describe("requestAccess", () => {
       throw new Error("refused");
     };
     await expect(requestAccess(["https://api.example.com/*"])).rejects.toThrowError("refused");
+  });
+});
+
+describe("the permission to send mail", () => {
+  it("is missing only where Thunderbird has data collection permissions and one of the two is not granted", async () => {
+    granted = { origins: [], permissions: [] };
+    await detectPermissionSupport();
+    expect(mailConsentMissing()).toBe(false);
+    granted = { data_collection: ["personalCommunications", "personallyIdentifyingInfo"] };
+    await detectPermissionSupport();
+    expect(mailConsentMissing()).toBe(false);
+    // Withdrawn in the Add-ons Manager while the page is open: the editor looks again when it opens. Either one counts.
+    for (const left of [["personalCommunications"], ["personallyIdentifyingInfo"], []]) {
+      granted = { data_collection: left };
+      await refreshMailConsent();
+      expect(mailConsentMissing(), left.join()).toBe(true);
+    }
+  });
+
+  it("is granted again with the host when a service is saved", async () => {
+    granted = { data_collection: [] };
+    await detectPermissionSupport();
+    expect(mailConsentMissing()).toBe(true);
+    expect(await requestAccess(["https://api.example.com/*"])).toBe(true);
+    expect(requests.at(-1)).toMatchObject({ data_collection: [...DATA_COLLECTION] });
+    expect(mailConsentMissing()).toBe(false);
   });
 });

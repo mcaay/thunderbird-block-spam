@@ -1,8 +1,8 @@
 // In-memory fakes of the mail layer and storage for unit tests.
 
 import { BUNDLED_PUBLIC_DOMAINS } from "../../src/data/publicDomains";
-import type { KeyValueStore, MailPort, SpecialUse } from "../../src/core/ports";
-import { folderKey } from "../../src/core/ports";
+import type { KeyValueStore, MailPort, MimePart, SpecialUse } from "../../src/core/ports";
+import { folderKey, FolderNotFound } from "../../src/core/ports";
 import { AppState } from "../../src/core/state";
 import type { AccountInfo, FolderRef, Identity, MessageInfo } from "../../src/core/types";
 
@@ -26,6 +26,8 @@ export interface FakeMessage extends MessageInfo {
   headers?: Record<string, string[]>;
   body?: string;
   attachedFrom?: string | null;
+  /** The structure Thunderbird reports without decrypting; "unreadable" when reading it fails. */
+  structure?: MimePart | "unreadable";
 }
 
 interface FakeFolder {
@@ -105,7 +107,10 @@ export class FakeMail implements MailPort {
 
   put(ref: FolderRef, partial: Partial<FakeMessage> = {}): FakeMessage {
     const folder = this.folder(ref);
-    const created = message({ accountId: ref.accountId, ...partial, folder: ref });
+    // A message in a Sent folder is the user's own, unless the test says who wrote it.
+    const identity = this.identityList.find((item) => item.accountId === ref.accountId);
+    const author = folder.use === "sent" && identity !== undefined ? { author: `Me <${identity.email}>` } : {};
+    const created = message({ accountId: ref.accountId, ...author, ...partial, folder: ref });
     folder.messages.push(created);
     return created;
   }
@@ -113,7 +118,7 @@ export class FakeMail implements MailPort {
   folder(ref: FolderRef): FakeFolder {
     const folder = this.folders.get(folderKey(ref));
     if (folder === undefined) {
-      throw new Error(`no folder ${folderKey(ref)}`);
+      throw new FolderNotFound(ref);
     }
     return folder;
   }
@@ -179,7 +184,7 @@ export class FakeMail implements MailPort {
     return this.find(messageId).headers ?? {};
   }
 
-  async attachedMessageFrom(messageId: number): Promise<string | null> {
+  async attachedMessageFrom(messageId: number, _subject: string): Promise<string | null> {
     return this.find(messageId).attachedFrom ?? null;
   }
 
@@ -191,12 +196,54 @@ export class FakeMail implements MailPort {
     return this.find(messageId).body ?? "Hello";
   }
 
-  async findByMessageId(accountId: string, headerMessageId: string): Promise<MessageInfo[]> {
-    const found: MessageInfo[] = [];
+  /** How often the text a wrapped forward is searched in was read. */
+  forwardReads = 0;
+
+  /** The fake has one text: a wrapped forward is searched in it, and it fails as the body fails. */
+  async forwardText(messageId: number): Promise<string> {
+    this.forwardReads += 1;
+    if (this.failBody) {
+      throw new Error("body unavailable");
+    }
+    return this.find(messageId).body ?? "Hello";
+  }
+
+  /** Set for a Thunderbird that fails to convert HTML to plain text. */
+  failConversion = false;
+
+  /** HTML as plain text: the tags left out. */
+  async plainText(html: string): Promise<string> {
+    if (this.failConversion) {
+      throw new Error("conversion failed");
+    }
+    return html.replace(/<[^>]*>/g, "");
+  }
+
+  /** The structure of a message: the one it was given, or its Content-Type with its body as one text part. */
+  async structure(messageId: number): Promise<MimePart> {
+    const message = this.find(messageId);
+    if (message.structure === "unreadable") {
+      throw new Error("structure unavailable");
+    }
+    return message.structure ?? { contentType: (message.headers?.["content-type"]?.[0] ?? "text/plain").toLowerCase(), body: message.body ?? "Hello", parts: [] };
+  }
+
+  /** Pages of the Message-ID lookup that were read, see findByMessageId. */
+  idPagesRead = 0;
+
+  findByMessageId(accountId: string, headerMessageId: string): AsyncIterable<MessageInfo[]> {
+    const found: FakeMessage[] = [];
     for (const folder of this.folders.values()) {
       found.push(...folder.messages.filter((item) => item.accountId === accountId && item.headerMessageId === headerMessageId));
     }
-    return found;
+    const pages = this.pages(found);
+    const counted = async function* (this: FakeMail): AsyncIterable<MessageInfo[]> {
+      for await (const page of pages) {
+        this.idPagesRead += 1;
+        yield page;
+      }
+    };
+    return counted.call(this);
   }
 
   async move(messageIds: number[], target: FolderRef): Promise<void> {

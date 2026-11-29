@@ -2,7 +2,7 @@
 // folder facts from Thunderbird. Every change goes through the background.
 
 import { normalizeAddress } from "../core/address";
-import { chosenFolders, resolveMonitoredFolders, resolveSentFolders } from "../core/folders";
+import { chosenFolders, physicalFolder, resolveMonitoredFolders, resolveSentFolders } from "../core/folders";
 import type { ChosenFolders } from "../core/folders";
 import { folderKey } from "../core/ports";
 import { KEY_ACCESS_POINTS, KEY_ENTRIES, KEY_META, KEY_SETTINGS } from "../core/keys";
@@ -80,9 +80,7 @@ async function readAccounts(): Promise<AccountView[]> {
   const accounts = await browser.accounts.list(false);
   const views: AccountView[] = [];
   for (const account of accounts) {
-    const folders = (await browser.folders.query({ accountId: account.id })).filter(
-      (folder) => !folder.isRoot && !folder.isVirtual && !folder.isUnified && !folder.isTag,
-    );
+    const folders = (await browser.folders.query({ accountId: account.id })).filter(physicalFolder);
     const names = new Map(folders.map((folder) => [folder.path, folder.name]));
     const withUse = (use: string): FolderRef[] =>
       folders.filter((folder) => folder.specialUse.includes(use)).map((folder) => ({ accountId: account.id, path: folder.path }));
@@ -143,6 +141,22 @@ export function chosenIn(account: AccountView, settings: Settings): ChosenFolder
 
 export function sentFolders(account: AccountView, settings: Settings): FolderRef[] {
   return resolveSentFolders(account.sentDefaults, settings).filter((folder) => folder.accountId === account.id);
+}
+
+/**
+ * The accounts that wait for a scan and have an Inbox and no Sent folder, after the added and removed lists: a scan
+ * reads nothing of them, so they wait until a Sent folder of theirs is chosen and read, or they are protected without it.
+ */
+export function waitingWithoutSent(model: Model, accountIds: readonly string[]): string[] {
+  const settings = model.settings;
+  if (settings === null) {
+    return [];
+  }
+  return accountIds.filter((accountId) => {
+    const account = model.accounts.find((candidate) => candidate.id === accountId);
+    // An account without a Sent folder is protected like any other; the scan only says that nobody is learned from it.
+    return account !== undefined && account.inboxes.length > 0 && sentFolders(account, settings).length === 0;
+  });
 }
 
 export function monitoredFolders(account: AccountView, settings: Settings): FolderRef[] {

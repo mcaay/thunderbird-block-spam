@@ -366,10 +366,10 @@
     "message": "$1 AI services switch on after the scan."
   },
   "warnAiBeforeScan": {
-    "message": "An AI service is switched on, but the white list holds only your own addresses. Mail from people you already write to would be sent to it."
+    "message": "An AI service is switched on, but the white list does not know all the people you write to yet. Their mail would be sent to it."
   },
   "warnAiBeforeScanOn": {
-    "message": "An AI service is switched on, but the white list holds only your own addresses. Mail from people you already write to is sent to it."
+    "message": "An AI service is switched on, but the white list does not know all the people you write to yet. Their mail is sent to it."
   },
   "warnBeforeScanMoved": {
     "message": "Your sent mail is not scanned yet, so mail from people you already write to would be moved $1."
@@ -437,6 +437,9 @@
   "remedy_permission": {
     "message": "Thunderbird is not allowed to connect to this service yet. Edit this service and press “Save” to allow it."
   },
+  "remedy_consent": {
+    "message": "Thunderbird no longer allows Block Spam to send mail to it. Edit this service and press “Save” to allow sharing personal communications and personally identifying information again."
+  },
   "remedy_sign_in": {
     "message": "You are not signed in. Use “Continue with ChatGPT” in its row."
   },
@@ -454,6 +457,9 @@
   },
   "remedyMany_permission": {
     "message": "Thunderbird is not allowed to connect to these services yet. Edit each of them and press “Save” to allow it."
+  },
+  "remedyMany_consent": {
+    "message": "Thunderbird no longer allows Block Spam to send mail to them. Edit one of them and press “Save” to allow sharing personal communications and personally identifying information again."
   },
   "remedyMany_sign_in": {
     "message": "You are not signed in. Use “Continue with ChatGPT” in the row of each of them."
@@ -663,7 +669,7 @@
     "message": "Only observe: decide and log, but move nothing"
   },
   "observationHint": {
-    "message": "Block Spam decides and logs, but by itself moves no message and adds nothing to the black list. The $1 shows what would have happened. Use it to try this plugin with peace of mind first, or to try a model, a prompt or a cutoff before you trust them."
+    "message": "Block Spam decides and logs, but by itself moves no message and adds nothing to the black list. Mail from unknown senders still goes to your AI services, so that their scores can be logged. The $1 shows what would have happened. Use it to try this plugin with peace of mind first, or to try a model, a prompt or a cutoff before you trust them."
   },
   "observationOff": {
     "message": "Protection is off, so nothing is observed yet."
@@ -726,7 +732,7 @@
     "message": "Download the raw data…"
   },
   "fatalDownloadHint": {
-    "message": "The raw data contains your API keys and sign\u2011ins. Keep the file private."
+    "message": "The file holds your lists, settings and log, so keep it as private as your mail. API keys and sign\u2011ins are left out."
   },
   "fatalReset": {
     "message": "Reset everything…"
@@ -744,7 +750,7 @@
     "message": "Scan of sent mail"
   },
   "scanHint": {
-    "message": "Reads the recipients of the mail in the Sent folders below and adds them to the white list. Running it again is harmless."
+    "message": "Reads the recipients of the mail in the Sent folders below and adds them to the white list. Running it again is harmless. Block Spam reads the Sent folders as Thunderbird has loaded them: “{tbCheckFolder}” in a folder’s “{tbFolderProperties}” loads it with every check."
   },
   "scanFrom": {
     "message": "Sent on or after:"
@@ -753,7 +759,7 @@
     "message": "Sent on or before:"
   },
   "scanDatesHint": {
-    "message": "Both dates are optional. Type a date as YYYY-MM-DD or pick a day from the calendar. An empty field sets no limit on that side."
+    "message": "Both dates are optional. Type a date as YYYY-MM-DD or pick a day from the calendar. An empty field sets no limit on that side. Mail sent before a start date is not read, so people you last wrote to before it count as unknown senders."
   },
   "scanStart": {
     "message": "Scan sent mail"
@@ -793,6 +799,414 @@
   },
   "scanDoneEmpty": {
     "message": "Scan finished. No sent mail was found in the Sent folders."
+  },
+  "scanDoneUntil": {
+    "message": "Scan up to the end date finished. Messages read: $1. Entries added: $2. Mail sent after that date was not read: scan without an end date to put everyone you write to on the white list."
+  },
+  "consentForwards": {
+    "message": "Mail forwarded by $1 whose original sender Block Spam cannot find is sent like mail from unknown senders, also when that sender is on your white list. To keep it on this computer, choose “$2” under $3, $4."
+  },
+  "consentForwardsNever": {
+    "message": "Mail forwarded by $1 whose original sender cannot be found stays on this computer."
+  },
+  "invalid_address_hidden": {
+    "message": "This address holds an invisible character, so it would never match a sender. Type it without that character."
+  },
+  "importSkippedHidden": {
+    "message": "Skipped $1: it holds an invisible character, so it would never match a sender."
+  },
+  "importSkippedTooLong": {
+    "message": "Skipped $1: it is longer than an email address can be."
+  },
+  "listsHiddenCharacter": {
+    "message": "Holds an invisible character, so it never matches mail. Remove it and add the address again."
+  },
+  "scanNoSentFolder_one": {
+    "message": "Thunderbird knows no Sent folder of $2, so the people you write to from it are not learned. If you send mail from it, choose that folder under $3, $4, and scan again."
+  },
+  "scanNoSentFolder_few": {
+    "message": "Thunderbird knows no Sent folder of $2, so the people you write to from them are not learned. If you send mail from them, choose their Sent folders under $3, $4, and scan again."
+  },
+  "scanNoSentFolder_many": {
+    "message": "Thunderbird knows no Sent folder of $2, so the people you write to from them are not learned. If you send mail from them, choose their Sent folders under $3, $4, and scan again."
+  },
+  "newAccountsAiLabel": {
+    "message": "Ask AI services about mail of accounts I add later"
+  },
+  "newAccountsAiHint": {
+    "message": "Off: an account you add later is protected with your lists only, and Block Spam says how to ask AI services about its mail."
+  },
+  "joinedListsOnly_one": {
+    "message": "Block Spam now protects $2 with your lists only. To ask AI services about its mail, tick “$3” under its name on $4."
+  },
+  "joinedListsOnly_few": {
+    "message": "Block Spam now protects $2 with your lists only. To ask AI services about the mail of one of them, tick “$3” under its name on $4."
+  },
+  "joinedListsOnly_many": {
+    "message": "Block Spam now protects $2 with your lists only. To ask AI services about the mail of one of them, tick “$3” under its name on $4."
+  },
+  "importNewAccountsOff": {
+    "message": "As in the file, the mail of accounts you add later goes to no AI service until you tick “$1” under the account’s name on $2."
+  },
+  "importPublicRemoved": {
+    "message": "The file treats $1 as company domains: every sender there is then trusted or blocked as one domain, and your own address there makes the whole provider trusted."
+  },
+  "importPublicRemovedMore": {
+    "message": "The file treats $1 and $2 more as company domains: every sender there is then trusted or blocked as one domain, and your own address there makes the whole provider trusted."
+  },
+  "importPublicAdded": {
+    "message": "The file treats $1 as public mail providers: your sent mail then puts single addresses there on the white list, not the whole domain, and with Smart on, Block domain blocks only the sender."
+  },
+  "importPublicAddedMore": {
+    "message": "The file treats $1 and $2 more as public mail providers: your sent mail then puts single addresses there on the white list, not the whole domain, and with Smart on, Block domain blocks only the sender."
+  },
+  "importSmartOff": {
+    "message": "The file switches Smart off: Block domain then blocks a whole public provider."
+  },
+  "importPublicEntries": {
+    "message": "On the lists of the file: $1."
+  },
+  "importPublicEntriesMore": {
+    "message": "On the lists of the file: $1 and $2 more."
+  },
+  "consentRepliesOn": {
+    "message": "Replies in conversations with you or with people you trust stay on this computer when Block Spam finds the message they answer in Thunderbird: a message you sent from another device is found once Thunderbird has loaded its Sent folder (“{tbCheckFolder}” in the folder’s “{tbFolderProperties}”). You can change this under AI, Privacy."
+  },
+  "consentRepliesUnfound": {
+    "message": "Replies in conversations with you or with people you trust stay on this computer, and so do replies whose original message is not found here. You can change this under AI, Privacy."
+  },
+  "consentRepliesOff": {
+    "message": "Replies in conversations with you or with people you trust are sent like other mail from unknown senders. To keep them on this computer, tick “$1” under AI, Privacy."
+  },
+  "logClearPassedLabel": {
+    "message": "Also forget the senders whose mail passed"
+  },
+  "logClearPassedHint": {
+    "message": "A later AI verdict can then block them."
+  },
+  "keepUnfoundRepliesLabel": {
+    "message": "Also keep replies whose original message is not found"
+  },
+  "keepUnfoundRepliesHint": {
+    "message": "Such a reply from an unknown sender then stays where it is too, and so does spam that only poses as a reply."
+  },
+  "popupScoreReplies": {
+    "message": "Replies to your own messages are not sent while “$1” is on."
+  },
+  "screeningHolds_one": {
+    "message": "This folder already holds $1 message. Block Spam leaves it where it is."
+  },
+  "screeningHolds_few": {
+    "message": "This folder already holds $1 messages. Block Spam leaves them where they are."
+  },
+  "screeningHolds_many": {
+    "message": "This folder already holds $1 messages. Block Spam leaves them where they are."
+  },
+  "importMonitoredAdded": {
+    "message": "As in the file, new mail is checked in these folders too: $1. Mail from unknown senders there goes to your AI services."
+  },
+  "importScreeningSet": {
+    "message": "As in the file, these folders are screening folders: $1. Messages already in them stay where they are."
+  },
+  "importUnfoundKept": {
+    "message": "As in the file, replies whose original message is not found are not sent to an AI service either."
+  },
+  "forwardingNowSent": {
+    "message": "Mail forwarded by $1 stayed on this computer so far. From now on, a forward whose original sender is not found goes to your AI services."
+  },
+  "forwardingKeepLocal": {
+    "message": "Keep such forwards on this computer"
+  },
+  "forwardingKeptLocal": {
+    "message": "Such forwards now stay on this computer."
+  },
+  "trustPassedLabel": {
+    "message": "Trust senders whose mail an AI service let pass"
+  },
+  "trustPassedHint": {
+    "message": "When your mail server verified such a sender and its second message passed too, its address joins the white list, so its next messages stay on this computer and are no longer checked: a sender that got through stays in your Inbox until you block it."
+  },
+  "importTrustPassedOn": {
+    "message": "As in the file, senders whose mail an AI service let pass twice join the white list when your mail server verified them."
+  },
+  "importTrustPassedOff": {
+    "message": "As in the file, senders whose mail an AI service let pass no longer join the white list, so their next mail goes to your AI services too."
+  },
+  "importSkippedOwnAddress": {
+    "message": "Skipped $1 on the black list: it is one of your own addresses."
+  },
+  "importReplaceModel": {
+    "message": "model $1"
+  },
+  "importReplaceModelChanged": {
+    "message": "model $1 instead of $2"
+  },
+  "popupScoreDestination": {
+    "message": "$1 ($2)"
+  },
+  "popupScoreThisComputer": {
+    "message": "this computer"
+  },
+  "popupScoreYourServices": {
+    "message": "your AI services"
+  },
+  "popupScoreTo": {
+    "message": "$1, in this order until one answers"
+  },
+  "popupScoreLocal_one": {
+    "message": "It runs on this computer: the mail stays here only if the model behind it does too."
+  },
+  "popupScoreLocal_few": {
+    "message": "They run on this computer: the mail stays here only if the models behind them do too."
+  },
+  "popupScoreLocal_many": {
+    "message": "They run on this computer: the mail stays here only if the models behind them do too."
+  },
+  "importForwarding": {
+    "message": "The file adds forwarding mailboxes: $1. Their mail is judged by the original sender found in it, never by the mailbox, and goes to your AI services when that sender is unknown."
+  },
+  "importForwardingMore": {
+    "message": "The file adds forwarding mailboxes: $1 and $2 more. Their mail is judged by the original sender found in it, never by the mailbox, and goes to your AI services when that sender is unknown."
+  },
+  "importForwardingWhite": {
+    "message": "$1 (on the white list)"
+  },
+  "importSentRemoved": {
+    "message": "The white list is no longer learned from these Sent folders: $1. People you write to only from them count as unknown senders, whose mail goes to your AI services."
+  },
+  "importSkippedMore_one": {
+    "message": "Skipped $1 more item."
+  },
+  "importSkippedMore_few": {
+    "message": "Skipped $1 more items."
+  },
+  "importSkippedMore_many": {
+    "message": "Skipped $1 more items."
+  },
+  "consentAccounts_one": {
+    "message": "Mail of one account can go to the service: $2. To keep it away from AI services, untick “$3” under its name on $4."
+  },
+  "consentAccounts_few": {
+    "message": "Mail of these accounts can go to the service: $2. To keep the mail of one away from AI services, untick “$3” under its name on $4."
+  },
+  "consentAccounts_many": {
+    "message": "Mail of these accounts can go to the service: $2. To keep the mail of one away from AI services, untick “$3” under its name on $4."
+  },
+  "joinedAi_one": {
+    "message": "Block Spam now protects $2: its mail from unknown senders goes to your AI services. To keep it away from them, untick “$3” under the account’s name on $4."
+  },
+  "joinedAi_few": {
+    "message": "Block Spam now protects $2: their mail from unknown senders goes to your AI services. To keep the mail of one away from them, untick “$3” under its name on $4."
+  },
+  "joinedAi_many": {
+    "message": "Block Spam now protects $2: their mail from unknown senders goes to your AI services. To keep the mail of one away from them, untick “$3” under its name on $4."
+  },
+  "neverSendRepliesLabel": {
+    "message": "Never send replies in conversations with me or with people I trust to AI services"
+  },
+  "neverSendRepliesHint": {
+    "message": "A reply from an unknown sender to a message you wrote, or to a message of a sender on your white list, then stays where it is, whatever you chose for mail without an AI verdict, when Block Spam finds that message in Thunderbird. A message you sent from another device is found once Thunderbird has loaded its Sent folder: “{tbCheckFolder}” in the folder’s “{tbFolderProperties}”."
+  },
+  "importRepliesNever": {
+    "message": "As in the file, replies in conversations with you or with people you trust are never sent to an AI service."
+  },
+  "importMovesMail_junk": {
+    "message": "As in the file, mail without an AI verdict is moved to the Spam folder."
+  },
+  "importMovesMail_screening": {
+    "message": "As in the file, mail without an AI verdict is moved to a screening folder."
+  },
+  "importObservationOff": {
+    "message": "As in the file, observation mode is off: decisions move mail and put senders on the black list."
+  },
+  "importSkippedAmbiguous": {
+    "message": "Skipped $1: more than one account here has the address $2."
+  },
+  "importAddressMissing": {
+    "message": "The file has no address for these AI services, because the one they had was not valid: $1. Enter it again under $2."
+  },
+  "exportAddressLeftOut": {
+    "message": "The address of these services was not valid, so the file has them without it and switched off: $1. After an import, enter it again."
+  },
+  "scanNothingFound_one": {
+    "message": "No sent mail was found for $2. If you have sent mail from this account, open its Sent folder in Thunderbird, wait until it has loaded, and scan again."
+  },
+  "scanNothingFound_few": {
+    "message": "No sent mail was found for $2. If you have sent mail from these accounts, open their Sent folders in Thunderbird, wait until they have loaded, and scan again."
+  },
+  "scanNothingFound_many": {
+    "message": "No sent mail was found for $2. If you have sent mail from these accounts, open their Sent folders in Thunderbird, wait until they have loaded, and scan again."
+  },
+  "wishNotFound": {
+    "message": "No sent mail was found, so protection was not switched on."
+  },
+  "servicesWishNotFound": {
+    "message": "No sent mail was found, so the AI service $1 was not switched on."
+  },
+  "servicesWishNotFoundMany": {
+    "message": "No sent mail was found, so these AI services were not switched on: $1."
+  },
+  "noVerdictWishNotFound": {
+    "message": "No sent mail was found, so what happens to mail without an AI verdict was not changed."
+  },
+  "serviceRowNotFound": {
+    "message": "No sent mail was found, so this service was not switched on."
+  },
+  "importWithoutAi": {
+    "message": "As in the file, mail of these accounts never goes to an AI service: $1."
+  },
+  "importForwardNever": {
+    "message": "As in the file, forwarded mail whose original sender cannot be found is never sent to an AI service."
+  },
+  "popupScoreWithoutAi_one": {
+    "message": "$1 of them is in an account you keep away from AI services and is not sent."
+  },
+  "popupScoreWithoutAi_few": {
+    "message": "$1 of them are in accounts you keep away from AI services and are not sent."
+  },
+  "popupScoreWithoutAi_many": {
+    "message": "$1 of them are in accounts you keep away from AI services and are not sent."
+  },
+  "warnForwardUnresolved_one": {
+    "message": "The original sender was not found in $1 message forwarded by $2, so it went to AI services. Add the label that mailbox writes, or choose “$3”."
+  },
+  "warnForwardUnresolved_few": {
+    "message": "The original sender was not found in $1 messages forwarded by $2, so they went to AI services. Add the label that mailbox writes, or choose “$3”."
+  },
+  "warnForwardUnresolved_many": {
+    "message": "The original sender was not found in $1 messages forwarded by $2, so they went to AI services. Add the label that mailbox writes, or choose “$3”."
+  },
+  "showForwarding": {
+    "message": "Show the forwarding mailboxes"
+  },
+  "cause_forward_unresolved": {
+    "message": "forwards sent without their original sender"
+  },
+  "tbCheckFolder": {
+    "message": "When getting new messages for this account, always check this folder"
+  },
+  "tbFolderProperties": {
+    "message": "Properties"
+  },
+  "accountAskAi": {
+    "message": "Ask AI services about mail from unknown senders"
+  },
+  "accountAiOff": {
+    "message": "Mail from unknown senders in this account is handled as mail without an AI verdict and never goes to an AI service."
+  },
+  "privacyNoAi": {
+    "message": "Mail of these accounts never goes to an AI service: $1."
+  },
+  "reason_ai_off_account": {
+    "message": "AI services are not asked about mail of this account"
+  },
+  "exportShortened": {
+    "message": "Services whose address held a user name, a password, a query or a fragment: $1. The file has these addresses without them, with the services switched off."
+  },
+  "revocationUnconfirmedOf": {
+    "message": "OpenAI did not confirm that the sessions of these services ended: $1. Block Spam no longer uses their sign\u2011ins; you can disconnect the app in ChatGPT settings."
+  },
+  "importReplaceScanned": {
+    "message": "The file counts the sent mail as scanned for: $1. No scan will run, and people you write to who are not on its white list will count as unknown senders."
+  },
+  "importReplaceScannedNone": {
+    "message": "The file counts no account here as scanned: scan your sent mail afterwards, because until then the people you write to count as unknown senders."
+  },
+  "importSkippedOwnDomain": {
+    "message": "Skipped $1 on the black list: it is your own domain, and blocking it would cut off your colleagues."
+  },
+  "scanFromNote": {
+    "message": "Mail sent before $1 was not read: people you last wrote to before that date count as unknown senders, and their mail goes to the AI services."
+  },
+  "warnScanWaiting_one": {
+    "message": "$2 is not protected yet: no scan has read its sent mail. Until one has, its new mail is not checked, sent to an AI service or moved."
+  },
+  "warnScanWaiting_few": {
+    "message": "$2 are not protected yet: no scan has read their sent mail. Until one has, their new mail is not checked, sent to an AI service or moved."
+  },
+  "warnScanWaiting_many": {
+    "message": "$2 are not protected yet: no scan has read their sent mail. Until one has, their new mail is not checked, sent to an AI service or moved."
+  },
+  "warnScanWaitingRunning_one": {
+    "message": "$2 is protected when the scan of its sent mail has finished. Until then its new mail is not checked, sent to an AI service or moved."
+  },
+  "warnScanWaitingRunning_few": {
+    "message": "$2 are protected when the scan of their sent mail has finished. Until then their new mail is not checked, sent to an AI service or moved."
+  },
+  "warnScanWaitingRunning_many": {
+    "message": "$2 are protected when the scan of their sent mail has finished. Until then their new mail is not checked, sent to an AI service or moved."
+  },
+  "scanWaitingAnyway": {
+    "message": "Protect without the scan"
+  },
+  "accountWaitsForScan": {
+    "message": "Protected once a scan has read the sent mail of this account. Until then its new mail is not checked, sent to an AI service or moved. Tick the box to protect it without the scan."
+  },
+  "importScanned": {
+    "message": "The sent mail now counts as scanned for: $1."
+  },
+  "importScannedNone": {
+    "message": "The file counts no account here as scanned: scan your sent mail on the Overview."
+  },
+  "importAddedWhite": {
+    "message": "New on the white list: $1."
+  },
+  "importAddedWhiteMore": {
+    "message": "New on the white list: $1 and $2 more."
+  },
+  "importAddedBlack": {
+    "message": "New on the black list: $1."
+  },
+  "importAddedBlackMore": {
+    "message": "New on the black list: $1 and $2 more."
+  },
+  "importAddedPublicWhite": {
+    "message": "$1, a public mail provider: every sender there is trusted"
+  },
+  "importAddedPublicBlack": {
+    "message": "$1, a public mail provider: every sender there is blocked"
+  },
+  "importAddedOverWhite": {
+    "message": "$1, over an entry of the black list"
+  },
+  "importAddedOverBlack": {
+    "message": "$1, over an entry of the white list"
+  },
+  "importSkippedRefused": {
+    "message": "Skipped the folder $1: its role in Thunderbird rules it out of that list, as on the settings page."
+  },
+  "importTooLarge": {
+    "message": "This file is larger than $1 MB, far more than any Block Spam export. Choose the file you exported."
+  },
+  "importReplaceSummary": {
+    "message": "White list entries in the file: $1. Black list entries: $2. AI services: $3."
+  },
+  "importReplaceNoServices": {
+    "message": "none"
+  },
+  "importReplacePrompt": {
+    "message": "The prompt in the file differs from yours: it has $1 characters, yours $2."
+  },
+  "importReplaceCutoff": {
+    "message": "The cutoff in the file differs from yours."
+  },
+  "undoChangedSince_one": {
+    "message": "$1 entry was changed since and stays as it is."
+  },
+  "undoChangedSince_few": {
+    "message": "$1 entries were changed since and stay as they are."
+  },
+  "undoChangedSince_many": {
+    "message": "$1 entries were changed since and stay as they are."
+  },
+  "resetTitle": {
+    "message": "Reset"
+  },
+  "resetHint": {
+    "message": "Deletes everything Block Spam keeps on this computer, ends ChatGPT sign\u2011ins and gives back the permissions you granted. Removing the add\u2011on alone does not end a ChatGPT sign\u2011in at OpenAI; Reset does. To keep your lists and settings, export them first."
+  },
+  "resetText": {
+    "message": "This deletes the lists, the settings, the AI services with their keys and the log, ends ChatGPT sign\u2011ins and gives back the permissions you granted. It cannot be undone."
   },
   "scanCheckFolders": {
     "message": "Check the Sent folders"
@@ -983,6 +1397,42 @@
   "logHint": {
     "message": "The last 5,000 decisions and test scores of Block Spam, without the text of any message."
   },
+  "reason_ai_limit_day": {
+    "message": "Automatic scoring was paused, since at most 2,000 messages in 24 hours are sent for it; “Test AI on selected messages” still sends the messages you confirm"
+  },
+  "warnAiLimitDay": {
+    "message": "Automatic scoring sends at most 2,000 messages in 24 hours, and that limit has been reached. It is paused until $1; until then mail from unknown senders is handled as mail without an AI verdict. “Test AI on selected messages” still sends the messages you confirm."
+  },
+  "logUnconfirmedTo": {
+    "message": "Delivery not confirmed: $1"
+  },
+  "reason_unconfirmed": {
+    "message": "Block Spam stopped before an answer came, so the sender and the subject were not recorded"
+  },
+  "reason_sent_unreadable": {
+    "message": "Thunderbird could not read the headers or the recipients of this sent message, so its recipients were not put on the white list"
+  },
+  "scanSkipped": {
+    "message": "Messages written by someone else: $1. Their recipients were not put on the white list."
+  },
+  "reason_undecided": {
+    "message": "Not decided: something changed while it was being scored, for example protection was switched off"
+  },
+  "undoKept": {
+    "message": "Changed since, so left as it is: $1."
+  },
+  "commandUndoneSome": {
+    "message": "Taken back: $1 entries."
+  },
+  "commandUndoAmbiguous": {
+    "message": "Found more than once, so not moved back: $1. Move back by hand."
+  },
+  "logMoveAmbiguous": {
+    "message": "More than one message matches, so nothing was moved. Move the message by hand."
+  },
+  "logMessageAmbiguous": {
+    "message": "More than one message matches, so none was opened."
+  },
   "logUndoHint": {
     "message": "To undo a decision, use the button in its row."
   },
@@ -1145,6 +1595,9 @@
   "reason_ai_above": {
     "message": "The AI score is above the cutoff"
   },
+  "reason_ai_unverified": {
+    "message": "The AI score is above the cutoff, but the sender could not be verified, so nothing was put on the black list"
+  },
   "reason_ai_below": {
     "message": "The AI score is not above the cutoff"
   },
@@ -1186,6 +1639,144 @@
   },
   "logWouldAdd": {
     "message": "Would be added to the black list: $1"
+  },
+  "logUnverified": {
+    "message": "The receiving server could not verify the sender ($1), so nothing was put on the black list"
+  },
+  "logUnverifiedObserved": {
+    "message": "The receiving server could not verify the sender ($1), so nothing would be put on the black list"
+  },
+  "reason_sent_copy_pending": {
+    "message": "This sender may be a recipient of your sent mail that waits until Block Spam has learned the server of this account, so the message was left where it is and not sent to an AI service"
+  },
+  "reason_reply_in_trusted_thread": {
+    "message": "The message answers one from a sender on your white list, so it was left where it is and not sent to an AI service"
+  },
+  "reason_ai_server_learning": {
+    "message": "The AI score is above the cutoff, but Block Spam is still learning which server checks the senders of this account (from mail of people on your white list, at three domains on three days), so the sender is not put on the black list yet"
+  },
+  "reason_reply_not_found": {
+    "message": "The message answers one that Block Spam did not find in Thunderbird, so it was left where it is and not sent to an AI service"
+  },
+  "reason_ai_unnamed": {
+    "message": "The AI score is above the cutoff, but the check of the sender in the message names no server, so the sender is not put on the black list"
+  },
+  "reason_ai_below_trusted": {
+    "message": "The AI score is not above the cutoff, and the server of this account verified the sender, so its address was put on the white list"
+  },
+  "reason_reply_unchecked": {
+    "message": "Whether the message answers one of yours could not be checked, so it was left where it is and not sent to an AI service"
+  },
+  "reason_reply_to_own": {
+    "message": "The message answers one of yours, so it was left where it is and not sent to an AI service"
+  },
+  "tipForgedBlock": {
+    "message": "The receiving server says this message was not sent by $1. Once $1 is on the black list, its real mail goes to Spam too."
+  },
+  "notifyForgedBlocked": {
+    "message": "The receiving server says this message was not sent by $1. $1 is on the black list now, so its real mail goes to Spam too."
+  },
+  "logTitle_move_junk_unread": {
+    "message": "The headers of this message could not be read: only the message is moved to the Spam folder, and $1 stays on the white list."
+  },
+  "relearnServerTitle": {
+    "message": "The server that checks senders"
+  },
+  "relearnServerHint": {
+    "message": "Block Spam learns by itself which server checks the senders of your mail; learn it again after you move your mail to another provider."
+  },
+  "relearnServer": {
+    "message": "Learn the server again"
+  },
+  "relearnServerDone": {
+    "message": "It is learned again from the next messages"
+  },
+  "notifyUnreadSender": {
+    "message": "The headers of this message could not be read: it was moved to Spam, and $1 stays on the white list."
+  },
+  "logTitleForgedTrustDomain": {
+    "message": "The receiving server says this message was not sent by $1: trusting the domain also keeps forged mail from it out of Spam."
+  },
+  "logTitleForgedTrustAddress": {
+    "message": "The receiving server says this message was not sent by $1: trusting the address also keeps forged mail from it out of Spam."
+  },
+  "logTitle_move_inbox_forged": {
+    "message": "The receiving server says this message was not sent by $1: only the message goes back to the Inbox, and nobody is put on the white list."
+  },
+  "logResult_message_only_white": {
+    "message": "$1 was not put on the white list."
+  },
+  "reason_unreadable": {
+    "message": "Thunderbird could not read the message, so it was left where it is and not sent to an AI service"
+  },
+  "reason_several_authors": {
+    "message": "The “From” field names several senders, one of them on a list, so the message was left where it is and not sent to an AI service"
+  },
+  "reason_forward_unresolved": {
+    "message": "The original sender of a forwarded message could not be found, so it was left where it is and not sent to an AI service"
+  },
+  "forwardUnresolvedLabel": {
+    "message": "When the original sender cannot be found:"
+  },
+  "forwardUnresolved_score": {
+    "message": "Score it like mail from an unknown sender"
+  },
+  "forwardUnresolved_never": {
+    "message": "Never send it to an AI service"
+  },
+  "notifyFailedSender": {
+    "message": "The receiving server says this message was not sent by $1: it was moved to Spam, and $1 stays on the white list."
+  },
+  "logTitle_move_junk_failed": {
+    "message": "The receiving server says this message was not sent by $1: only the message is moved to the Spam folder, and $1 stays on the white list."
+  },
+  "logResult_message_only": {
+    "message": "$1 was not put on the black list."
+  },
+  "reason_ai_unread": {
+    "message": "The AI score is above the cutoff, but the headers of the message could not be read, so the sender is not put on the black list"
+  },
+  "reason_ai_no_header": {
+    "message": "The AI score is above the cutoff, but the message carries no check of the sender by the server of this account, so the sender is not put on the black list"
+  },
+  "reason_ai_foreign": {
+    "message": "The AI score is above the cutoff, but the check of the sender in the message does not come from the server of this account, so the sender is not put on the black list"
+  },
+  "reason_ai_passed_before": {
+    "message": "Earlier mail of this sender passed, so only this message was moved"
+  },
+  "reason_ai_relay": {
+    "message": "The sender is a service that carries messages of other people, so only this message was moved"
+  },
+  "reason_ai_forward": {
+    "message": "The original sender of a forwarded message cannot be verified, so only this message was moved"
+  },
+  "reason_ai_limit": {
+    "message": "Automatic scoring was paused, since at most 300 messages an hour are sent for it; “Test AI on selected messages” still sends the messages you confirm"
+  },
+  "reason_sender_failed": {
+    "message": "The sender failed verification by the receiving server: the message was left where it is and not sent to an AI service"
+  },
+  "reason_sender_recovered": {
+    "message": "The “From” field holds no plain address, and the address it shows is on the white list: the message was left where it is and not sent to an AI service"
+  },
+  "reason_encrypted": {
+    "message": "Encrypted mail is never sent to an AI service"
+  },
+  "logSentTo": {
+    "message": "Sent to: $1"
+  },
+  "notifyOwnDomain": {
+    "message": "$1 is your own domain: only $2 was blocked"
+  },
+  "invalid_own_domain": {
+    "message": "This is the domain of one of your own addresses. Block single addresses instead."
+  },
+  "cause_ai_limit": {
+    "message": "automatic AI scoring is paused until $1"
+  },
+  "warnAiLimit": {
+    "message": "Automatic scoring sends at most 300 messages an hour, and that limit has been reached. It is paused until $1; until then mail from unknown senders is handled as mail without an AI verdict. “Test AI on selected messages” still sends the messages you confirm."
   },
   "logWouldAddScoped": {
     "message": "Would be added to the black list: $1 ($2)"
@@ -1335,7 +1926,7 @@
     "message": "Sent folders"
   },
   "sentFoldersHint": {
-    "message": "These folders are watched for new sent mail, also mail sent from a phone or from webmail, and are read by the scan."
+    "message": "These folders are watched for new sent mail, also mail sent from a phone or from webmail, and are read by the scan. Mail you sent from another device is found once Thunderbird has loaded the folder, and replies to it then stay on this computer: “{tbCheckFolder}” in its “{tbFolderProperties}” loads it with every check."
   },
   "chooseFolder": {
     "message": "Choose a folder"
@@ -1383,7 +1974,7 @@
     "message": "Monitored folders"
   },
   "monitoredHint": {
-    "message": "Every account is protected until you untick it. The Inbox of a protected account is always monitored. Add folders that receive new mail directly, for example through a server\u2011side rule."
+    "message": "Every account is protected until you untick it. The Inbox of a protected account is always monitored. Add folders that receive new mail directly, for example through a server\u2011side rule. Mail already in a folder you add is left alone."
   },
   "incomingAccountsTitle": {
     "message": "Accounts and monitored folders"
@@ -1476,7 +2067,7 @@
     "message": "what is sent"
   },
   "aiHint": {
-    "message": "An AI service receives the sender, the Reply\u2011To address if there is one, the recipients, the subject, the date and the first 20,000 characters of the text, and can answer with nothing but a probability from 0.00 to 1.00."
+    "message": "An AI service receives the address of the sender, the Reply\u2011To address if there is one and the addresses of the recipients, all without names, the subject, the date and the first 20,000 characters of the text as the sender wrote it, which can hold names, signatures and quoted earlier messages, and can answer with nothing but a probability from 0.00 to 1.00. Unknown senders are everyone you have not written to, also shops, banks and services: each of their messages is sent, except wholly encrypted mail. To keep a sender’s mail on this computer, trust it, or tick “Trust senders whose mail an AI service let pass” under AI, Privacy, which trusts a verified sender by itself once two of its messages passed. Replies in conversations with you or with people you trust stay on this computer while their switch under Privacy is on. The people you wrote to are read from the Sent folders as Thunderbird has loaded them: “{tbCheckFolder}” in a folder’s “{tbFolderProperties}” loads it with every check."
   },
   "aiSecretsHint": {
     "message": "API keys and sign\u2011ins are stored unencrypted in your Thunderbird profile. They are never written to the log and never exported."
@@ -1485,16 +2076,16 @@
     "message": "Privacy"
   },
   "overviewPrivacy": {
-    "message": "Your lists, settings and log stay in your Thunderbird profile. By itself, Block Spam sends only mail from unknown senders, those on neither list, and only to the AI services you added."
+    "message": "Your lists, settings and log stay in your Thunderbird profile; only the prompt goes to your AI services, with every message and with the sample emails of their test, also right after you save one. By itself, Block Spam sends only mail from unknown senders, those on neither list, and only to the AI services you added. The exceptions are a message you score yourself as a test and, with a forwarding mailbox, a forward whose original sender is not found."
   },
   "privacyProvider": {
-    "message": "What an AI service does with the mail it receives is governed by its provider’s terms. With no AI service, or with one that runs on this computer, no mail leaves the computer at all."
+    "message": "What an AI service does with the mail it receives is governed by its provider’s terms. Mail stays on this computer only when every AI service that may get it runs here, the model behind it included: the next service in the list gets the mail when one does not answer, and a local bridge to a cloud service sends it on."
   },
   "privacyAccess": {
     "message": "Block Spam asks Thunderbird only for the permissions it needs, never for full access to Thunderbird or your computer."
   },
   "privacyText": {
-    "message": "Nothing else leaves this computer, apart from messages you score yourself as a test. Block Spam collects no usage data and makes no other network request."
+    "message": "Nothing else leaves this computer, apart from messages you score yourself as a test and your prompt, which an AI service receives with every message and with the built\u2011in sample emails, also right after you save the service. Besides scoring mail, Block Spam contacts only the AI services you added: to test them with those sample emails, to load their models and, for a ChatGPT plan, to sign in and keep the sign\u2011in. None of this carries your mail, and no usage data is collected. Every request, also one that scores mail, names Thunderbird and carries the add\u2011on’s address, which holds a random identifier of this Thunderbird profile: the same for every service, it changes only when Block Spam is installed again."
   },
   "servicesTitle": {
     "message": "AI services"
@@ -1575,13 +2166,13 @@
     "message": "The decision model of TypeSafe. It can answer with nothing but a probability, and it is the cheapest and fastest choice."
   },
   "presetHint_openrouter_decisions": {
-    "message": "Jev and other decision models through an OpenRouter account."
+    "message": "Jev and other decision models through an OpenRouter account. Whether the mail is kept follows your OpenRouter privacy settings: allow only providers that do not log or train on prompts."
   },
   "presetHint_cloudflare_clef": {
     "message": "The decision model of Cloudflare, billed through your Cloudflare account. It needs your account id and an API token."
   },
   "presetHint_local_systemone": {
-    "message": "A decision model that basal serves on this computer, for example Bielik-One. No mail leaves the computer."
+    "message": "A decision model that basal serves on this computer, for example Bielik-One. No mail leaves the computer as long as the model runs here."
   },
   "presetHint_openai_decisions": {
     "message": "The Decisions service of OpenAI with gpt-6-luna. It uses an OpenAI API key."
@@ -1590,16 +2181,16 @@
     "message": "The chat models of OpenAI, with an API key."
   },
   "presetHint_gemini": {
-    "message": "Gemini, with an API key from Google AI Studio."
+    "message": "Gemini, with an API key from Google AI Studio. With a free key, Google may use the mail to improve its products and people may read it: use a key of a project with billing enabled."
   },
   "presetHint_openrouter": {
-    "message": "Any chat model through an OpenRouter account."
+    "message": "Any chat model through an OpenRouter account. Which provider gets the mail and whether it keeps it follows your OpenRouter privacy settings: allow only providers that do not log or train on prompts."
   },
   "presetHint_ollama": {
-    "message": "A model that Ollama runs on this computer. No mail leaves the computer."
+    "message": "A model that Ollama runs on this computer. No mail leaves the computer as long as the model runs here, not in Ollama’s cloud."
   },
   "presetHint_lmstudio": {
-    "message": "A model that LM Studio runs on this computer. No mail leaves the computer."
+    "message": "A model that LM Studio runs on this computer. No mail leaves the computer as long as the model runs here."
   },
   "presetHint_custom": {
     "message": "A provider that is not on this list, for example Mistral, Groq or DeepSeek, or a server of your own. It works with every service that accepts requests in the format of the OpenAI API, and most do. You enter the address, the model and the key."
@@ -1688,6 +2279,9 @@
   "diag_refused": {
     "message": "The model refused to answer."
   },
+  "diag_tool_call": {
+    "message": "The model asked to use a tool instead of answering, so its answer does not count. Connect a plain model without tools or connectors."
+  },
   "diag_not_number": {
     "message": "The answer was not a number from 0.00 to 1.00."
   },
@@ -1705,6 +2299,12 @@
   },
   "diag_endpoint_invalid": {
     "message": "The address of the service is not valid."
+  },
+  "diag_addresses_unreadable": {
+    "message": "Thunderbird could not read the headers or the addresses of a message, so the scan has to run again."
+  },
+  "diag_consent_withdrawn": {
+    "message": "Thunderbird no longer allows Block Spam to send mail to AI services. Edit the service and press “Save” to allow sharing personal communications and personally identifying information again."
   },
   "diagServiceSaid": {
     "message": "Its message: “$1”."
@@ -1851,10 +2451,109 @@
     "message": "Block Spam will send mail from unknown senders, those on neither list, to $1, in the background, to get a spam probability."
   },
   "consentWhat": {
-    "message": "What is sent: the sender, the Reply\u2011To address if there is one, the recipients, the subject, the date and the first 20,000 characters of the text. Attachments, remote content and other headers are never sent."
+    "message": "What is sent: the address of the sender, the Reply\u2011To address if there is one and the addresses of the recipients, all without names, the subject, the date and the first 20,000 characters of the text as the sender wrote it, which can hold names, signatures and quoted earlier messages. Attachments, remote content and other headers are never sent. Unknown senders are everyone you have not written to, also shops, banks and services: each of their messages is sent. Wholly encrypted mail stays on this computer, while a partly encrypted message can send its addresses, subject and date and the text outside the encrypted part. To keep a sender’s mail on this computer, trust it. Your prompt goes with every message, and with the built\u2011in sample emails that test the service, also right after you save it."
   },
   "consentNever": {
-    "message": "Mail from senders on your white list is never sent anywhere."
+    "message": "While mail is filtered, mail from senders on either list is never sent anywhere. The exceptions are a message you score yourself as a test and, with a forwarding mailbox, a forward whose original sender is not found."
+  },
+  "plainModelHint": {
+    "message": "Use a plain model, without tools or connectors to mail, files or the web, because the text of mail from unknown senders goes to it."
+  },
+  "diag_answer_error": {
+    "message": "The service ended its answer with an error."
+  },
+  "apTestNotSpamHigh": {
+    "message": "The service answers, but a normal customer email scored $1, above the cutoff of $2: real mail would go to Spam. Check the model or the prompt."
+  },
+  "diag_all_spam": {
+    "message": "A normal customer email scored above the cutoff, so real mail would go to Spam."
+  },
+  "remedy_all_spam": {
+    "message": "It scored a normal customer email above the cutoff, so real mail would go to Spam. Check its model and the prompt, then edit it and press “Save”."
+  },
+  "remedyMany_all_spam": {
+    "message": "They scored a normal customer email above the cutoff, so real mail would go to Spam. Check their models and the prompt, then edit each of them and press “Save”."
+  },
+  "reason_ai_cut_off": {
+    "message": "An AI service’s answer was cut off or far too long, so the message was sent to no other service"
+  },
+  "keyHintSpend": {
+    "message": "Set a monthly spend limit for this key at the provider."
+  },
+  "chatgptLoginStaysTitle": {
+    "message": "Your OpenAI login in Thunderbird"
+  },
+  "chatgptLoginStays": {
+    "message": "Your login on OpenAI’s own page stays in Thunderbird. To end it, remove the cookies of openai.com and chatgpt.com under Thunderbird Settings, Privacy & Security, Web Content."
+  },
+  "consentRedacted": {
+    "message": "Links are sent without what follows ? or #, and codes, passwords, long numbers and token-like strings are replaced, so that one-time codes, temporary passwords and reset links stay on this computer."
+  },
+  "chatgptNumberedName": {
+    "message": "ChatGPT plan $1"
+  },
+  "chatgptSignInHints": {
+    "message": "Each sign\u2011in sends OpenAI a random identifier of this service, the same every time, and the first one also the name Block Spam. Signing in again in the tab that Block Spam opens also names your account, so that OpenAI offers it: its address at OpenAI and, unless you signed out, the ID token of the last sign\u2011in. The address you copy or open in another browser carries neither."
+  },
+  "apTestHeld": {
+    "message": "The sample scored $1, but the service stays out of use until you edit it and press “Save”."
+  },
+  "endpointKeyHint": {
+    "message": "Never put a key in the address: an export keeps the address as entered, and the field “API key” is for the key."
+  },
+  "chatgptRemoveFirst": {
+    "message": "Before you remove Block Spam, remove this service or use Reset: that ends the sign\u2011in at OpenAI, removing the add\u2011on alone does not."
+  },
+  "remedy_tool_call": {
+    "message": "Its model asked to use a tool instead of answering. Use a plain model, without tools or connectors to mail, files or the web, because the text of mail from unknown senders goes to it. Then edit this service and press “Save”."
+  },
+  "remedyMany_tool_call": {
+    "message": "Their models asked to use a tool instead of answering. Use plain models, without tools or connectors to mail, files or the web, because the text of mail from unknown senders goes to them. Then edit each of them and press “Save”."
+  },
+  "remedy_edit": {
+    "message": "Its requests fail whatever they carry, also with the built\u2011in sample email. Edit this service, check its settings and press “Save”."
+  },
+  "remedyMany_edit": {
+    "message": "Their requests fail whatever they carry, also with the built\u2011in sample email. Edit each of them, check its settings and press “Save”."
+  },
+  "errorServiceChanged": {
+    "message": "This service was changed meanwhile, in another window or by an import, so nothing was saved. Close the editor and open it again."
+  },
+  "resetGrantsTitle": {
+    "message": "Some permissions may remain"
+  },
+  "resetGrantsKept": {
+    "message": "Everything else was reset, but Thunderbird still grants Block Spam: $1. You can remove this under Add\u2011ons and Themes, in the permissions of Block Spam."
+  },
+  "resetGrantsUnread": {
+    "message": "Everything else was reset, but Thunderbird could not say which permissions Block Spam still has. Check them under Add\u2011ons and Themes, in the permissions of Block Spam."
+  },
+  "warnConsentCarried": {
+    "message": "Sending mail to AI services was allowed in Block Spam before Thunderbird asked about it. Thunderbird now keeps this permission itself: allow it so that it shows there and can be withdrawn there. If you decline there, sending stops."
+  },
+  "consentCarriedAllow": {
+    "message": "Allow in Thunderbird"
+  },
+  "cause_consent_carried": {
+    "message": "the permission to send mail is not recorded in Thunderbird"
+  },
+  "signInSessionOpen": {
+    "message": "OpenAI did not confirm that the session of this sign\u2011in ended. Block Spam asks OpenAI again the next time Thunderbird starts. You can also disconnect the app in ChatGPT settings."
+  },
+  "modelSearch": {
+    "message": "Search models"
+  },
+  "modelsShown": {
+    "message": "The menu shows $1 of $2 models. Type part of a name to find another one."
+  },
+  "signInError_provider_unknown": {
+    "message": "OpenAI reported an error that Block Spam does not know. Start the sign\u2011in again."
+  },
+  "keyPasteFor": {
+    "message": "Paste the key for $1"
+  },
+  "problem_endpoint_secret": {
+    "message": "The address may not contain a user name, a password, “?” or “#”. Enter the key in the key field."
   },
   "consentAgree": {
     "message": "Agree and save"
@@ -1893,7 +2592,7 @@
     "message": "The default prompt is in English because it is the model that reads it. You can write yours in any language."
   },
   "outputLineLabel": {
-    "message": "For chat models this line is always added. It cannot be changed:"
+    "message": "For chat models these lines are always added after the prompt, with a new random value in place of <token> for every request. They cannot be changed:"
   },
   "promptSave": {
     "message": "Save prompt"
@@ -1914,19 +2613,16 @@
     "message": "Use your ChatGPT plan"
   },
   "chatgptConsentText": {
-    "message": "Block Spam will send mail from unknown senders, those on neither list, to OpenAI, in the background, to get a spam probability. These requests use your ChatGPT plan."
+    "message": "Block Spam will send mail from unknown senders, those on neither list, to OpenAI at $1, in the background, to get a spam probability. These requests use your ChatGPT plan."
   },
   "chatgptConsentManage": {
-    "message": "You sign in on the page of OpenAI. Block Spam never sees your password. You can review and limit the usage in ChatGPT settings at any time."
+    "message": "You sign in on the page of OpenAI, at $1. Block Spam never sees your password. You can review and limit the usage in ChatGPT settings at any time. Signing in on the tab keeps you logged in at OpenAI inside Thunderbird; “$2” does not."
   },
   "chatgptContinue": {
     "message": "Continue with ChatGPT"
   },
   "chatgptDefaultName": {
     "message": "ChatGPT plan"
-  },
-  "chatgptNamedAccount": {
-    "message": "ChatGPT plan ($1)"
   },
   "chatgptSignedOut": {
     "message": "Not signed in."
@@ -1947,7 +2643,7 @@
     "message": "The session may still be open"
   },
   "chatgptRevocationUnconfirmed": {
-    "message": "The sign\u2011in was removed from this computer, but OpenAI did not confirm that the session ended. You can disconnect the app in ChatGPT settings."
+    "message": "Block Spam no longer uses this sign\u2011in, but OpenAI did not confirm that its session ended. Block Spam asks OpenAI again the next time Thunderbird starts. You can also disconnect the app in ChatGPT settings."
   },
   "chatgptWelcomeTitle": {
     "message": "You’re using your ChatGPT plan"
@@ -2045,6 +2741,39 @@
   "cmdTrustDomain": {
     "message": "Trust the sender’s domain"
   },
+  "blockAnyway": {
+    "message": "Block $1 anyway"
+  },
+  "notifyForgedMoved": {
+    "message": "The receiving server says this message was not sent by $1: it was moved to Spam and $1 was not blocked."
+  },
+  "notifyForgedKept": {
+    "message": "The receiving server says this message was not sent by $1, so $1 is not put on the black list."
+  },
+  "logTitle_move_junk_forged": {
+    "message": "The receiving server says this message was not sent by $1: only the message is moved to the Spam folder, and nobody is put on the black list."
+  },
+  "reason_ai_too_large": {
+    "message": "The AI score is above the cutoff, but the message is larger than 5 MB, so it was scored without its text and the sender is not put on the black list"
+  },
+  "reason_ai_text_unread": {
+    "message": "The AI score is above the cutoff, but Thunderbird could not read the text of the message, so it was scored without it and the sender is not put on the black list"
+  },
+  "reason_ai_type_untold": {
+    "message": "The AI score is above the cutoff, but the headers of the message give different formats, so it was scored without its text and the sender is not put on the black list"
+  },
+  "notifyOwnMoved": {
+    "message": "Moved your own messages to Spam: $1. Your own address is never blocked."
+  },
+  "tipOwnBlock": {
+    "message": "Moves the message to the Spam folder. Your own address is never blocked."
+  },
+  "logTitle_move_junk_own": {
+    "message": "$1 is one of your own addresses, which are never blocked: only the message is moved to the Spam folder."
+  },
+  "logTitle_move_junk_recovered": {
+    "message": "The “From” field of this message holds no plain address, and $1 is only what it shows: only the message is moved to the Spam folder, and nobody is put on the black list."
+  },
   "colCommand": {
     "message": "Command"
   },
@@ -2136,13 +2865,13 @@
     "message": "Forwarding mailboxes"
   },
   "forwardingHint": {
-    "message": "Some mailboxes forward mail to you in their own name, so the message shows the forwarding mailbox as its sender. Add them here: their messages are then judged by the original sender."
+    "message": "Some mailboxes forward mail to you in their own name, so the message shows the forwarding mailbox as its sender. Add them here: their messages are then judged by the original sender. A message whose original sender cannot be found counts as mail from an unknown sender, one on neither list, unless you choose below never to send it to an AI service."
   },
   "forwardingHowTo": {
     "message": "How to tell: if a forwarded message shows the original author as its sender, nothing needs to be configured. If it shows the mailbox that forwarded it, add that mailbox here once."
   },
   "forwardingMore": {
-    "message": "The trust of a forwarding mailbox is never passed on: a message whose original sender cannot be found counts as mail from an unknown sender, one on neither list."
+    "message": "The trust of a forwarding mailbox is never passed on to the mail it forwards."
   },
   "forwardingMailboxLabel": {
     "message": "Mailbox address:"
@@ -2154,7 +2883,7 @@
     "message": "When the original sender is not in the message headers, it is read from the first line of the text that starts with one of these labels. Separate the labels with commas."
   },
   "forwardLabelsMore": {
-    "message": "Only after that is an attached message looked at. Add the label your forwarding mailbox writes before the original sender."
+    "message": "Only after that is an attached message looked at, and only in a forward sent as an attachment. Add the label your forwarding mailbox writes before the original sender."
   },
   "forwardLabelsUnused": {
     "message": "The labels are not used yet: no forwarding mailbox is listed."
@@ -2166,7 +2895,7 @@
     "message": "Export"
   },
   "exportHint": {
-    "message": "One file with the lists, the settings and the AI services, without their keys and sign\u2011ins. Entries and folders of an account are saved with the account’s email address."
+    "message": "One file with the lists, the settings and the AI services, without their keys and sign\u2011ins. Entries and folders of an account are saved with the account’s email address. It lists everyone you write to: keep it as private as your mail."
   },
   "exportButton": {
     "message": "Export to a file…"
@@ -2214,7 +2943,7 @@
     "message": "Replace lists, settings and AI services?"
   },
   "importReplaceText": {
-    "message": "Your current lists, settings and AI services are replaced by the file. Keys and sign\u2011ins are removed from this computer. This cannot be undone."
+    "message": "Your current lists, settings and AI services are replaced by the file. Keys are removed from this computer and sign\u2011ins are ended. This cannot be undone."
   },
   "importReplaceConfirm": {
     "message": "Replace"
@@ -2400,7 +3129,7 @@
     "message": "Sends the selected messages to your AI services and writes the scores to the log. Nothing is moved."
   },
   "popupScoreConfirm": {
-    "message": "Selected messages: $1. Their content will be sent to your AI services, also for senders on your lists. Nothing is moved and no entry is created. The scores appear in the log."
+    "message": "Selected messages: $1. Their content will be sent to $2, also for senders on your lists. Nothing is moved and no entry is created. The scores appear in the log."
   },
   "popupScoreTooMany": {
     "message": "Select at most $1 messages to score them in one run."
@@ -2418,13 +3147,13 @@
     "message": "Scored: $1. Without a score: $2. The scores and the reasons are in the log."
   },
   "popupScoreNone_one": {
-    "message": "No AI service answered: the message got no score. The log says why."
+    "message": "The message got no score. The log says why."
   },
   "popupScoreNone_few": {
-    "message": "No AI service answered: none of the $1 messages got a score. The log says why."
+    "message": "None of the $1 messages got a score. The log says why."
   },
   "popupScoreNone_many": {
-    "message": "No AI service answered: none of the $1 messages got a score. The log says why."
+    "message": "None of the $1 messages got a score. The log says why."
   },
   "popupNothingSelected": {
     "message": "Select one or more messages in the message list first."
@@ -2446,6 +3175,9 @@
   },
   "notifyUnknownSender": {
     "message": "Forwarded messages whose original sender is not known: $1. No entry was added for them."
+  },
+  "notifyRecoveredSender": {
+    "message": "Messages whose “From” field holds no plain address: $1. No entry was added for them."
   },
   "notifyMovedToJunk": {
     "message": "Moved to the Spam folder: $1"

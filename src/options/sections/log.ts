@@ -1,17 +1,20 @@
 // Log: the last 5000 decisions, newest first, with filters by decision, by time and by
 // account, a search, and one action per row that undoes the decision where it is seen.
 
-import { buildPublicDomains, parseSender } from "../../core/address";
+import { buildPublicDomains } from "../../core/address";
 import type { LogActionOutcome, LogActionUndo } from "../../core/engine";
 import { entriesFromArray } from "../../core/lists";
 import type { EntryMap } from "../../core/lists";
-import { logEntryKey } from "../../core/log";
-import { expectsMove, fittingAction, logOffer } from "../../core/logAction";
+import { logEntryKey } from "../../core/keys";
+import { deliveries } from "../../core/log";
+import { REASON_UNCONFIRMED, REASONS } from "../../core/reasons";
+import { neverBlockedDomains } from "../../core/commands";
+import { expectsMove, fittingAction, logOffer, secondAction } from "../../core/logAction";
 import type { LogAction } from "../../core/logAction";
 import { SCOPE_ALL } from "../../core/types";
 import type { LogEntry, Outcome, Settings } from "../../core/types";
 import { BUNDLED_PUBLIC_DOMAINS } from "../../data/publicDomains";
-import { stringsLocale, t, tCode } from "../../tb/i18n";
+import { isolated, stringsLocale, t, tCode } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
 import { attemptsLines } from "../diagnostic";
 import { address, addressed, button, byId, dialog, errorText, guard, h, named, oneTabStop, option, reconcile, replace, setUnavailable, tNodes } from "../dom";
@@ -30,24 +33,24 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** The times a log is looked through by. */
 const PERIODS = ["all", "today", "yesterday", "week", "month", "older"] as const;
 type Period = (typeof PERIODS)[number];
-/** Whether a moment falls into a period, counted in whole days back from today. */
-function inPeriod(time: number, period: Period, now: number): boolean {
+/** Whether a moment falls into a period, counted in whole days back from today: the bounds are taken once per draw. */
+function inPeriod(period: Period, now: number): (time: number) => boolean {
   if (period === "all") {
-    return true;
+    return () => true;
   }
   const today = new Date(now).setHours(0, 0, 0, 0);
   const yesterday = new Date(today).setDate(new Date(today).getDate() - 1);
   switch (period) {
     case "today":
-      return time >= today;
+      return (time) => time >= today;
     case "yesterday":
-      return time >= yesterday && time < today;
+      return (time) => time >= yesterday && time < today;
     case "week":
-      return time >= today - 6 * DAY_MS;
+      return (time) => time >= today - 6 * DAY_MS;
     case "month":
-      return time >= today - 29 * DAY_MS;
+      return (time) => time >= today - 29 * DAY_MS;
     default:
-      return time < today - 29 * DAY_MS;
+      return (time) => time < today - 29 * DAY_MS;
   }
 }
 
@@ -66,6 +69,8 @@ interface Lists {
   entries: EntryMap;
   publicDomains: Set<string>;
   own: Set<string>;
+  /** Read once per redraw, see logOffer. */
+  ownDomains: Set<string>;
   newEntryScope: (accountId: string) => string;
 }
 
@@ -80,32 +85,29 @@ export function logSection(): Section {
   let highlighted: string | null = null;
   const results = new Map<string, RowResult>();
   const busy = new Set<string>();
-  /** Rows whose message was looked for and is gone. */
-  const gone = new Set<string>();
+  /** Rows whose message was looked for and is gone, or that match more than one message. */
+  const gone = new Map<string, "gone" | "ambiguous">();
 
   const undoHint = h("span");
+  /** Another filter, period, account or search: the first page of what matches, nothing marked. */
+  const refilter = (): void => {
+    limit = LOG_PAGE;
+    highlighted = null;
+    draw();
+  };
   const filter = h(
     "select",
     {
       id: "log-filter",
       // The label next to it says "Show:". The name says what is shown.
       attrs: { "aria-label": t("logFilterName") },
-      onchange: () => {
-        limit = LOG_PAGE;
-        highlighted = null;
-        draw();
-      },
+      onchange: refilter,
     },
     option("all", t("logAll")),
     ...OUTCOMES.map((outcome) => option(outcome, tCode("outcome", outcome))),
     option("tests", t("logTests")),
     option("observed", t("logObserved")),
   );
-  const refilter = (): void => {
-    limit = LOG_PAGE;
-    highlighted = null;
-    draw();
-  };
   const period = h(
     "select",
     { id: "log-period", onchange: refilter, attrs: { "aria-label": t("logPeriodLabel") } },
@@ -118,11 +120,7 @@ export function logSection(): Section {
     id: "log-search",
     placeholder: t("logSearch"),
     attrs: { "aria-label": t("logSearchLabel") },
-    oninput: () => {
-      limit = LOG_PAGE;
-      highlighted = null;
-      draw();
-    },
+    oninput: refilter,
   });
   const rows = h("tbody", { attrs: { role: "rowgroup" } });
   /** The table body is one tab stop: the arrow keys move between its rows and between the controls of a row, and Tab leaves it for what follows. */
@@ -133,21 +131,28 @@ export function logSection(): Section {
   // Nothing to clear in an empty log: the button is unavailable until there is.
   const clear = button(
     t("logClear"),
-    () =>
+    () => {
+      // Off by default: the senders whose mail passed stay known, so that a later AI verdict never blocks them.
+      const forgetPassed = h("input", { type: "checkbox", id: "log-clear-passed", attrs: { "aria-describedby": "log-clear-passed-hint" } });
       void dialog({
         title: t("logClearTitle"),
-        body: [t("logClearText")],
+        body: [
+          t("logClearText"),
+          h("div", { class: "check" }, forgetPassed, h("label", { for: "log-clear-passed", text: t("logClearPassedLabel") })),
+          h("div", { class: "description indent", id: "log-clear-passed-hint", text: t("logClearPassedHint") }),
+        ],
         confirmLabel: t("logClearConfirm"),
         danger: true,
         onConfirm: async () => {
-          await send("clearLog", {});
+          await send("clearLog", forgetPassed.checked ? { passed: true } : {});
           results.clear();
           gone.clear();
           // The button goes with the last entry, before the dialog closes: the focus then goes to the title of the pane.
           entries = [];
           draw();
         },
-      }),
+      });
+    },
     "small",
   );
   const countRow = h("div", { class: "count-row", hidden: true }, summary, clear);
@@ -200,20 +205,33 @@ export function logSection(): Section {
     const lines = decisionLines(entry);
     // Neither a sender nor a forwarding mailbox: the From field could not be read, and the
     // message was handled as mail from an unknown sender. The row says why no sender is shown.
-    const unread = entry.sender === "" && entry.via === "" && entry.reason !== "sender-unparsed";
-    return unread ? [...lines, tCode("reason", "sender-unparsed")] : lines;
+    // An entry about requests whose delivery is not confirmed keeps nothing of the message, the sender included.
+    const unread = entry.sender === "" && entry.via === "" && entry.reason !== REASONS.senderUnparsed && entry.reason !== REASON_UNCONFIRMED;
+    // The services the mail was sent to, also one that failed before the next answered, and apart from them those
+    // whose delivery is not confirmed: their request got no answer, or Block Spam stopped before the entry was logged.
+    const { sent, unconfirmed } = deliveries(entry);
+    const where = [
+      ...(sent.length > 0 ? [t("logSentTo", sent.map(isolated).join(", "))] : []),
+      ...(unconfirmed.length > 0 ? [t("logUnconfirmedTo", unconfirmed.map(isolated).join(", "))] : []),
+    ];
+    return [...(unread ? [...lines, tCode("reason", REASONS.senderUnparsed)] : lines), ...where];
   }
 
   function decisionLines(entry: LogEntry): string[] {
     // A score names the service that gave it, in the sentence that says why: no column depends on the length of that name.
-    const scored = entry.accessPoint !== "" && (entry.reason === "ai-above" || entry.reason === "ai-below");
-    const reason = scored ? t(entry.reason === "ai-above" ? "logScoredAbove" : "logScoredNotAbove", entry.accessPoint) : tCode("reason", entry.reason);
+    const above = entry.reason === REASONS.aiAbove || entry.reason === REASONS.aiUnverified;
+    const scored = entry.accessPoint !== "" && (above || entry.reason === REASONS.aiBelow);
+    const reason = scored ? t(above ? "logScoredAbove" : "logScoredNotAbove", isolated(entry.accessPoint)) : tCode("reason", entry.reason);
+    if (entry.reason === REASONS.aiUnverified) {
+      // The receiving server could not verify the sender: the detail is what it found, and nobody was listed.
+      return [scored ? reason : tCode("reason", REASONS.aiAbove), t(entry.observed ? "logUnverifiedObserved" : "logUnverified", isolated(entry.detail))];
+    }
     const listed = parseEntryDetail(entry.detail);
     if (listed === null) {
       return entry.detail === "" ? [reason] : [reason, ...attemptsLines(entry.detail)];
     }
-    const only = listed.scope === SCOPE_ALL || model === null ? null : t("scopeOnlyAccount", accountName(model, listed.scope));
-    if (entry.reason === "ai-above") {
+    const only = listed.scope === SCOPE_ALL || model === null ? null : t("scopeOnlyAccount", isolated(accountName(model, listed.scope)));
+    if (entry.reason === REASONS.aiAbove) {
       const added =
         only === null
           ? t(entry.observed ? "logWouldAdd" : "logAdded", listed.value)
@@ -224,21 +242,33 @@ export function logSection(): Section {
     return [only === null ? t(white ? "logWhiteEntry" : "logBlackEntry", listed.value) : t(white ? "logWhiteEntryScoped" : "logBlackEntryScoped", listed.value, only)];
   }
 
-  function outcomeText(outcome: LogActionOutcome): string {
+  function outcomeText(outcome: LogActionOutcome, forged = false): string {
     const white = outcome.list === "white";
-    // The line names exactly what changed on the lists: the entry that was added, moved or removed.
+    // The line names exactly what changed on the lists: the entry that was added, moved or removed. A sender listed
+    // although the receiving server says the message was not sent by it: the line says that its real mail goes to
+    // Spam too.
     const said = logResult(outcome);
-    const parts = [tCode("logResult", said.code, ...said.args)];
+    const listedForged = forged && !white && (outcome.change === "add" || outcome.change === "move");
+    const parts = [listedForged ? t("notifyForgedBlocked", outcome.target.value) : tCode("logResult", said.code, ...said.args)];
     if (outcome.move === "moved") {
       parts.push(t(white ? "logMovedInbox" : "logMovedJunk"));
-    } else if (outcome.move === "not-found") {
-      parts.push(t("logMoveNotFound"));
     } else if (outcome.move === "no-folder") {
       parts.push(t(white ? "logMoveNoInbox" : "logMoveNoJunk"));
-    } else if (outcome.move === "failed") {
-      parts.push(t("logMoveFailed", outcome.failure));
+    } else {
+      parts.push(...missedMove(outcome));
     }
     return parts.join(" ");
+  }
+
+  /** What a row says about a move that did not happen: the message is gone, there are several, or the move failed. */
+  function missedMove(outcome: { move: string; failure: string }): string[] {
+    if (outcome.move === "not-found") {
+      return [t("logMoveNotFound")];
+    }
+    if (outcome.move === "ambiguous") {
+      return [t("logMoveAmbiguous")];
+    }
+    return outcome.move === "failed" ? [t("logMoveFailed", isolated(outcome.failure))] : [];
   }
 
   function act(entry: LogEntry, key: string, action: LogAction): void {
@@ -248,7 +278,7 @@ export function logSection(): Section {
       try {
         const outcome = await send("logAction", { entry, action });
         const undoable = outcome.undo.remove.length > 0 || outcome.undo.restore.length > 0 || outcome.undo.move !== null;
-        results.set(key, { text: outcomeText(outcome), kind: outcome.move === "failed" ? "error" : "ok", undo: undoable ? outcome.undo : null, back: logUndone(outcome) });
+        results.set(key, { text: outcomeText(outcome, entry.forged === true), kind: outcome.move === "failed" ? "error" : "ok", undo: undoable ? outcome.undo : null, back: logUndone(outcome) });
       } catch (error) {
         results.set(key, { text: errorText(error), kind: "error", undo: null, back: null });
       }
@@ -261,17 +291,19 @@ export function logSection(): Section {
    * What is true again after Undo: which list the entry is on again (or that it is on neither), and where the message
    * is when it was moved back. The line stays in the row under the decision, so it never says a bare "Undone".
    */
-  function undoneText(back: RowResult["back"], data: LogActionUndo, outcome: { move: string; failure: string }): string {
-    const parts = back === null ? [] : [tCode("logUndone", back.code, ...back.args)];
+  function undoneText(back: RowResult["back"], data: LogActionUndo, outcome: { move: string; failure: string; kept: readonly string[] }): string {
+    // An entry changed since the action is left as it is, so what was true before is not said.
+    const parts = back === null || outcome.kept.length > 0 ? [] : [tCode("logUndone", back.code, ...back.args)];
+    if (outcome.kept.length > 0) {
+      parts.push(t("undoKept", outcome.kept.join(", ")));
+    }
     if (outcome.move === "moved" && data.move !== null) {
       // The message went back to where the action took it from.
       const folder = model === null ? null : folderView(model, data.move.from);
       const place = folder === null ? "folder" : backPlace(folder.specialUse);
-      parts.push(place === "folder" ? tCode("logBack", place, folder?.name ?? data.move.from.path.replace(/^\//, "")) : tCode("logBack", place));
-    } else if (outcome.move === "not-found") {
-      parts.push(t("logMoveNotFound"));
-    } else if (outcome.move === "failed") {
-      parts.push(t("logMoveFailed", outcome.failure));
+      parts.push(place === "folder" ? tCode("logBack", place, isolated(folder?.name ?? data.move.from.path.replace(/^\//, ""))) : tCode("logBack", place));
+    } else {
+      parts.push(...missedMove(outcome));
     }
     return parts.join(" ");
   }
@@ -285,7 +317,8 @@ export function logSection(): Section {
         const outcome = await send("undoLogAction", { undo: data });
         results.set(key, { text: undoneText(back, data, outcome), kind: outcome.move === "failed" ? "error" : "ok", undo: null, back: null });
       } catch (error) {
-        results.set(key, { text: errorText(error), kind: "error", undo: null, back: null });
+        // Undo checks what is there now, so it can be pressed again.
+        results.set(key, { text: errorText(error), kind: "error", undo: data, back: results.get(key)?.back ?? null });
       }
       busy.delete(key);
       draw();
@@ -299,24 +332,58 @@ export function logSection(): Section {
     /** The accessible name: the label and what it acts on. */
     name: string;
     action: LogAction | null;
+    /** True when the action adds an entry or moves one to the other list. */
+    lists: boolean;
+    /**
+     * A second, quiet action: trusting a sender whose mail passed, so that its next messages stay on this computer, or
+     * "Block anyway" for a message whose From the receiving server failed.
+     */
+    second?: Offer | null;
   }
 
-  /** The one action that fits a row, given the decision and the lists as they are now. Its label names exactly what it changes. */
-  function offer(entry: LogEntry): Offer | null {
-    const fitting = fittingAction(entry);
-    const sender = parseSender(entry.sender);
-    if (fitting === null || sender === null || lists === null || lists.own.has(sender.address)) {
+  /** What one action of a row would do, given the decision and the lists as they are now. Its label names exactly what it changes. */
+  function offerOf(entry: LogEntry, action: LogAction): Offer | null {
+    if (lists === null) {
       return null;
     }
-    const offered = logOffer(lists, entry, fitting);
+    // Null without a sender to act on. One of the user's own addresses: logOffer offers only Block, which moves the
+    // message and lists nobody.
+    const offered = logOffer(lists, entry, action);
     if (offered === null) {
       return null;
     }
-    const said = logLabel(offered, expectsMove(entry, fitting));
-    const label = tCode("logLabel", said.label);
+    const said = logLabel(offered, expectsMove(entry, action));
     // An action that changes the lists is named by the entry it changes, one that only moves the message by the message.
     const object = offered.change === "none" ? (entry.subject === "" ? t("logNoSubject") : entry.subject) : offered.target.value;
-    return { label, title: tCode("logTitle", said.title, ...said.titleArgs), name: t("labelNamed", label, object), action: said.acts ? fitting : null };
+    // Trusting the sender of a message the receiving server says was forged: the tooltip says what that also lets in.
+    // Blocking it is "Block anyway", which lists the sender on purpose, and its tooltip says that its real mail goes to
+    // Spam too.
+    const forged = entry.forged === true && (offered.change === "add" || offered.change === "move");
+    const anyway = forged && action === "block";
+    const label = anyway ? t("blockAnyway", offered.target.value) : tCode("logLabel", said.label);
+    const title =
+      forged && action === "trust"
+        ? t(offered.target.kind === "domain" ? "logTitleForgedTrustDomain" : "logTitleForgedTrustAddress", offered.target.value)
+        : anyway
+          ? `${tCode("logTitle", said.title, ...said.titleArgs)} ${t("tipForgedBlock", offered.target.value)}`
+          : tCode("logTitle", said.title, ...said.titleArgs);
+    // "Block anyway" names its object in its label already.
+    return { label, title, name: anyway ? label : t("labelNamed", label, object), action: said.acts ? action : null, lists: offered.change === "add" || offered.change === "move" };
+  }
+
+  /** The action that fits a row, and for a sender that passed a second one that trusts it. */
+  function offer(entry: LogEntry): Offer | null {
+    const fitting = fittingAction(entry);
+    const main = fitting === null ? null : offerOf(entry, fitting);
+    if (main === null) {
+      return null;
+    }
+    const quiet = secondAction(entry);
+    const second = quiet === null ? null : offerOf(entry, quiet);
+    // "Block anyway" stands only where it lists somebody: one of the user's own addresses and a sender on the black list
+    // already are only moved, as the fitting action does.
+    const listsNobody = fitting === "spam" && quiet === "block" && second?.lists !== true;
+    return second === null || second.action === null || listsNobody ? main : { ...main, second };
   }
 
   /**
@@ -341,7 +408,7 @@ export function logSection(): Section {
         ? h("div", { class: `row-feedback ${result.kind}` }, text)
         : gone.has(key)
           ? // Where the results of actions stand: the message of this row was looked for and is gone.
-            h("div", { class: "row-feedback plain" }, h("span", { text: t("logMessageGone"), attrs: { role: "status" } }))
+            h("div", { class: "row-feedback plain" }, h("span", { text: t(gone.get(key) === "ambiguous" ? "logMessageAmbiguous" : "logMessageGone"), attrs: { role: "status" } }))
           : null;
     if (current === null) {
       return { control: null, feedback };
@@ -355,15 +422,26 @@ export function logSection(): Section {
     // The name is the label and its object. The whole sentence is the tooltip, so that a screen reader does not say it twice.
     actButton.setAttribute("aria-label", current.name);
     actButton.dataset.focus = "act";
-    return { control: actButton, feedback };
+    const second = current.second;
+    const secondAct = second?.action ?? null;
+    if (second === undefined || second === null || secondAct === null) {
+      return { control: actButton, feedback };
+    }
+    // Quiet, under the fitting action: it keeps the next messages of this sender on this computer.
+    const quietButton = setUnavailable(button(second.label, () => act(entry, key, secondAct), "link second-action"), working);
+    quietButton.title = second.title;
+    quietButton.setAttribute("aria-label", second.name);
+    return { control: h("div", { class: "row-actions" }, actButton, quietButton), feedback };
   }
 
   /** Opens the message of a row in a tab, so that the decision can be judged against the message itself. */
   function showMessage(entry: LogEntry, key: string): void {
     void guard(async () => {
-      const { found } = await send("showMessage", { accountId: entry.accountId, messageId: entry.messageId });
+      // The exact copy of the entry, where it has one: the sender writes the Message-ID.
+      const identity = { ...(entry.copy === undefined ? {} : { copy: entry.copy }), ...(entry.folder === undefined ? {} : { folder: entry.folder }) };
+      const { found, ambiguous } = await send("showMessage", { accountId: entry.accountId, messageId: entry.messageId, ...identity });
       if (!found) {
-        gone.add(key);
+        gone.set(key, ambiguous === true ? "ambiguous" : "gone");
         draw();
       }
     });
@@ -472,9 +550,10 @@ export function logSection(): Section {
     const where = account.hidden ? "all" : account.value;
     // The whole name of the chosen account, for when the menu is too narrow for it.
     account.title = where === "all" ? "" : (account.selectedOptions[0]?.textContent ?? "");
+    const inWhen = inPeriod(when, now);
     const matching = entries.filter(
       (entry) =>
-        inPeriod(entry.time, when, now) &&
+        inWhen(entry.time) &&
         (where === "all" || entry.accountId === where) &&
         (filter.value === "all"
           ? true
@@ -553,7 +632,7 @@ export function logSection(): Section {
   }
 
   async function load(): Promise<void> {
-    entries = (await logReader.load()).entries;
+    entries = await logReader.load();
     draw();
   }
 
@@ -564,6 +643,9 @@ export function logSection(): Section {
     // Which key undoes a decision depends on the decision: one trusts the sender, the other blocks it.
     replace(undoHint, ...(trust === undefined || block === undefined ? [t("logUndoHint")] : tNodes("logUndoHintKey", h("kbd", { text: trust }), h("kbd", { text: block }))));
   }
+
+  /** The public domains as the settings last gave them, see render. */
+  let domains: { key: string; set: Set<string> } | null = null;
 
   undoHint.textContent = t("logUndoHint");
   browser.commands.onChanged.addListener(() => void guard(drawUndoHint));
@@ -578,12 +660,15 @@ export function logSection(): Section {
         return;
       }
       const scopeSetting: Settings["newEntryScope"] = settings.newEntryScope;
-      lists = {
-        entries: entriesFromArray(next.entries),
-        publicDomains: buildPublicDomains(BUNDLED_PUBLIC_DOMAINS, settings.publicDomainsAdded, settings.publicDomainsRemoved),
-        own: ownAddresses(next),
-        newEntryScope: (accountId) => (scopeSetting === "shared" ? SCOPE_ALL : accountId),
-      };
+      const entries = entriesFromArray(next.entries);
+      // The public domains are built again only when the settings change them: there are some 4,800.
+      const domainsKey = JSON.stringify([settings.publicDomainsAdded, settings.publicDomainsRemoved]);
+      if (domains?.key !== domainsKey) {
+        domains = { key: domainsKey, set: buildPublicDomains(BUNDLED_PUBLIC_DOMAINS, settings.publicDomainsAdded, settings.publicDomainsRemoved) };
+      }
+      const publicDomains = domains.set;
+      const own = ownAddresses(next);
+      lists = { entries, publicDomains, own, ownDomains: neverBlockedDomains(own, publicDomains, entries), newEntryScope: (accountId) => (scopeSetting === "shared" ? SCOPE_ALL : accountId) };
       void guard(load);
     },
     reveal(intent: Intent) {

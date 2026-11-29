@@ -49,14 +49,24 @@ export async function useLanguage(choice: "auto" | "en" | "pl"): Promise<void> {
   pluralRules = null;
 }
 
-/** The message as the locale file has it, with $1, $2... replaced, the way Thunderbird's own lookup does it. */
+/**
+ * The message as the locale file has it, with $1, $2... replaced, the way Thunderbird's own lookup does it. The labels
+ * of Thunderbird are put into the template first, while each substitution is held by a slot, so that a value (a
+ * sender's address, a subject) is never read as a label.
+ */
 function lookup(key: string, substitutions: string[] = []): string {
-  const message =
+  const slots = substitutions.map((_value, index) => `\u0001${index + 1}\u0001`);
+  const template =
     catalog === null
-      ? browser.i18n.getMessage(key, substitutions)
-      : (catalog.get(key) ?? "").replace(/\$(\d)/g, (_match, index: string) => substitutions[Number(index) - 1] ?? "");
-  return message.replace(THUNDERBIRD_LABEL, (_match, name: string) => browser.i18n.getMessage(name) || name);
+      ? browser.i18n.getMessage(key, slots)
+      : (catalog.get(key) ?? "").replace(/\$(\d)/g, (_match, index: string) => slots[Number(index) - 1] ?? "");
+  return template
+    .replace(THUNDERBIRD_LABEL, (_match, name: string) => browser.i18n.getMessage(name) || name)
+    .replace(SLOT, (_match, index: string) => substitutions[Number(index) - 1] ?? "");
 }
+
+/** Where a substitution goes, see lookup. No message and no label holds the control character. */
+const SLOT = /\u0001(\d)\u0001/g;
 
 /**
  * A label of Thunderbird's own windows inside a message, such as {tbSpamSettings}. It is written in Thunderbird's
@@ -91,6 +101,20 @@ export function t(key: string, ...substitutions: (string | number)[]): string {
   return tieLastWord(TIES_SHORT_WORDS.has(locale) ? tieShortWords(message) : message);
 }
 
+/** The marks of `isolated`: FIRST STRONG ISOLATE and POP DIRECTIONAL ISOLATE. */
+export const ISOLATE_START = "⁨";
+export const ISOLATE_END = "⁩";
+
+/**
+ * A value that came from mail or a server (a subject, a name, a folder, what a server said), for a sentence: isolated
+ * between Unicode's isolate marks, so that a direction mark or override inside it never reorders the words that follow.
+ * The pages draw such a value as a `<bdi>` without the marks (see `addressed` in options/dom); plain text, such as a
+ * notification or a tooltip, keeps the marks, which do the same there.
+ */
+export function isolated(value: string): string {
+  return `${ISOLATE_START}${value.replace(/[⁨⁩]/g, "")}${ISOLATE_END}`;
+}
+
 /**
  * The message for a code such as a log reason or an access point type. Message
  * names may not contain hyphens, so "no-verdict" under "outcome" reads "outcome_no_verdict".
@@ -99,7 +123,7 @@ export function tCode(prefix: string, code: string, ...substitutions: (string | 
   return t(`${prefix}_${code.replace(/[^A-Za-z0-9]/g, "_")}`, ...substitutions);
 }
 
-export type PluralForm = "one" | "few" | "many";
+type PluralForm = "one" | "few" | "many";
 
 /**
  * The language of the strings in use. The locale file names its own language in

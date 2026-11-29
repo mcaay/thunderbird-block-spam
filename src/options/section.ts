@@ -4,7 +4,7 @@ import type { Model } from "./model";
 export const PANES = ["overview", "lists", "log", "learning", "incoming", "ai", "block-and-trust", "advanced", "backup"] as const;
 export type PaneId = (typeof PANES)[number];
 
-export function isPaneId(value: string): value is PaneId {
+function isPaneId(value: string): value is PaneId {
   return (PANES as readonly string[]).includes(value);
 }
 
@@ -26,8 +26,12 @@ export type Intent =
   /** The control that switches protection on: setup step 3, or else the switch itself. */
   | { kind: "protect" }
   | { kind: "screening"; accountId: string }
+  /** The switch "Ask AI services about mail from unknown senders" of an account, on Incoming mail. */
+  | { kind: "account-ai"; accountId: string }
   /** The menu that says what happens to mail without an AI verdict. */
   | { kind: "no-verdict" }
+  /** Advanced, Forwarding mailboxes: the choice for forwarded mail whose original sender cannot be found. */
+  | { kind: "forwarding" }
   | { kind: "log-entry"; key: string };
 
 /** One pane of the settings page. It builds its fixed elements once and fills them on render. */
@@ -39,6 +43,8 @@ export interface Section {
   unsaved?(): boolean;
   /** Called when another pane is opened instead of this one. */
   leave?(): void;
+  /** Called when the host permissions the page knows of changed after `model` was drawn (see refreshGrants). */
+  grantsChanged?(model: Model): void;
 }
 
 /** What the page offers its panes. */

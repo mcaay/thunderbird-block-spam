@@ -14,31 +14,20 @@ async function readMeta(): Promise<LogMeta> {
   return ((await browser.storage.local.get(KEY_LOG_META))[KEY_LOG_META] as LogMeta | undefined) ?? EMPTY_LOG_META;
 }
 
-/** The newest entries, newest first. Reads no more chunks than it needs. */
-export async function recentLog(limit: number): Promise<LogEntry[]> {
-  const meta = await readMeta();
-  const entries: LogEntry[] = [];
-  for (let index = meta.last; index >= meta.first && entries.length < limit; index -= 1) {
-    const key = logChunkKey(index);
-    entries.push(...complete((await browser.storage.local.get(key))[key]).reverse());
-  }
-  return entries.slice(0, limit);
-}
-
 /** The whole log, read again only when it changed. Full chunks never change, so they are read once. */
-export class LogReader {
+class LogReader {
   private readonly fullChunks = new Map<number, LogEntry[]>();
   private signature = "";
   private entries: LogEntry[] = [];
 
-  /** All entries, newest first, and whether they differ from what the last call returned. */
-  async load(): Promise<{ entries: LogEntry[]; changed: boolean }> {
+  /** All entries, newest first. */
+  async load(): Promise<LogEntry[]> {
     const meta = await readMeta();
     const lastKey = logChunkKey(meta.last);
     const last = complete((await browser.storage.local.get(lastKey))[lastKey]);
     const signature = `${meta.first}:${meta.last}:${last.length}`;
     if (signature === this.signature) {
-      return { entries: this.entries, changed: false };
+      return this.entries;
     }
     for (const index of [...this.fullChunks.keys()]) {
       if (index < meta.first || index >= meta.last) {
@@ -61,7 +50,7 @@ export class LogReader {
     loaded.push(...last);
     this.signature = signature;
     this.entries = loaded.reverse();
-    return { entries: this.entries, changed: true };
+    return this.entries;
   }
 }
 

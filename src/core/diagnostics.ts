@@ -7,7 +7,11 @@
 const FIXED = {
   answerMissing: ["the answer is missing", "answer-missing"],
   answerEmpty: ["the answer is empty", "answer-missing"],
+  malformed: ["the answer is malformed", "answer-missing"],
+  answerError: ["the service ended its answer with an error", "answer-error"],
   refused: ["the model refused to answer", "refused"],
+  toolCall: ["the answer asked to use a tool", "tool-call"],
+  allSpam: ["a normal customer email scored above the cutoff", "all-spam"],
   notProbability: ["the answer is not a probability", "not-number"],
   notNumber: ["the answer is not a number from 0.00 to 1.00", "not-number"],
   invalidScore: ["invalid score", "not-number"],
@@ -20,6 +24,8 @@ const FIXED = {
   noModelSelected: ["no model is selected", "no-model"],
   notSignedIn: ["not signed in", "not-signed-in"],
   endpointInvalid: ["the endpoint address is not valid", "endpoint-invalid"],
+  consentWithdrawn: ["the permission to send mail to AI services was withdrawn in Thunderbird", "consent-withdrawn"],
+  addressesUnreadable: ["Thunderbird could not read the headers or the addresses of a message", "addresses-unreadable"],
 } as const;
 
 type FixedName = keyof typeof FIXED;
@@ -39,15 +45,20 @@ export const DIAGNOSTIC_CODES = [
   "no-permission",
   "service",
   "answer-missing",
+  "answer-error",
   "refused",
+  "tool-call",
+  "all-spam",
   "not-number",
   "cut-off",
   "too-large",
   "no-model",
   "not-signed-in",
   "endpoint-invalid",
+  "consent-withdrawn",
+  "addresses-unreadable",
 ] as const;
-export type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[number];
+type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[number];
 
 /** The service answered with an HTTP error status. The text is the service's own message, or empty. */
 export function httpDiagnostic(status: number, text: string): string {
@@ -80,7 +91,7 @@ export function serviceDiagnostic(text: string): string {
   return `the service answered: ${text}`;
 }
 
-export interface Diagnostic {
+interface Diagnostic {
   code: DiagnosticCode;
   /** What the sentence of the code names: the status, the seconds, the host. */
   args: string[];

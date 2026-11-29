@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { entryKey } from "../../src/core/lists";
-import { expectsMove, fittingAction, isLogAction, logOffer } from "../../src/core/logAction";
+import { expectsMove, fittingAction, isLogAction, logOffer, secondAction } from "../../src/core/logAction";
+import type { LogAction } from "../../src/core/logAction";
 import { backPlace, logLabel, logResult, logUndone } from "../../src/options/logLabels";
 import { ValidationError } from "../../src/core/settings";
-import { KEY_ENTRIES } from "../../src/core/state";
+import { KEY_ENTRIES } from "../../src/core/keys";
 import type { Entry, FolderRef, LogEntry } from "../../src/core/types";
 import { reload } from "../helpers/fakes";
 import type { FakeMessage } from "../helpers/fakes";
-import { harness, INBOX1, INBOX2, JUNK1, JUNK2, SCREEN1 } from "../helpers/harness";
+import { harness, HOUR, INBOX1, INBOX2, JUNK1, JUNK2, SCREEN1 } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
 
 /** The log entry of a decision about a message, as the pipeline would have written it. */
@@ -39,6 +40,36 @@ function entry(h: Harness, kind: "address" | "domain", value: string, scope = "a
 describe("the action that fits a log entry", () => {
   const base = { outcome: "spam", action: "junk", test: false, sender: "a@b.example", messageId: "m@test" } as const;
 
+  it("offers trusting as a second action only for a sender whose mail passed", () => {
+    expect(secondAction({ ...base, outcome: "passed", action: "none" })).toBe("trust");
+    expect(secondAction(base)).toBeNull();
+    expect(secondAction({ ...base, outcome: "trusted", action: "none" })).toBeNull();
+    expect(secondAction({ ...base, outcome: "passed", action: "none", test: true })).toBeNull();
+    expect(secondAction({ ...base, outcome: "passed", action: "none", messageId: "" })).toBeNull();
+    // Trusting a sender that passed moves nothing: its message is where it was.
+    expect(expectsMove({ action: "none", observed: false, test: false }, "trust")).toBe(false);
+  });
+
+  it("only moves a message whose From the server failed instead of blocking, and offers Block anyway as the second action", () => {
+    const forged = { ...base, forged: true } as const;
+    for (const decided of [{ outcome: "passed", action: "none" }, { outcome: "no-verdict", action: "none" }, { outcome: "trusted", action: "none" }] as const) {
+      expect([fittingAction({ ...forged, ...decided }), secondAction({ ...forged, ...decided })], decided.outcome).toEqual(["spam", "block"]);
+    }
+    // Undoing a move against the sender is unchanged: Trust, or for a forged spam verdict "Move to Inbox".
+    expect([fittingAction({ ...forged, outcome: "no-verdict", action: "junk" }), secondAction({ ...forged, outcome: "no-verdict", action: "junk" })]).toEqual(["trust", null]);
+    expect([fittingAction(forged), secondAction(forged)]).toEqual(["inbox", "trust"]);
+    // A sender on the white list whose From failed is never blocked, not even anyway.
+    expect([fittingAction({ ...forged, outcome: "no-verdict", action: "none", reason: "sender-failed" }), secondAction({ ...forged, outcome: "no-verdict", action: "none", reason: "sender-failed" })]).toEqual(["spam", null]);
+    const lists = { entries: new Map(), publicDomains: new Set<string>(), newEntryScope: () => "all", own: new Set(["me@mycompany.example"]) };
+    const row = { accountId: "account1", sender: "a@b.example", outcome: "passed", forged: true } as const;
+    const offer = logOffer(lists, row, "spam");
+    expect(offer).toMatchObject({ change: "message", forged: true });
+    expect(offer && logLabel(offer, true)).toEqual({ label: "move-junk", title: "move-junk-forged", titleArgs: ["a@b.example"], acts: true });
+    expect(logOffer(lists, row, "block")).toMatchObject({ change: "add", target: { kind: "domain", value: "b.example" } });
+    // Mail in the user's own name is only moved, whatever is asked: the Log page then shows no "Block anyway".
+    expect(logOffer(lists, { ...row, sender: "me@mycompany.example" }, "block")).toMatchObject({ change: "message", own: true });
+  });
+
   it("trusts after a decision against the sender and blocks after any other", () => {
     expect(fittingAction(base)).toBe("trust");
     expect(fittingAction({ ...base, outcome: "blocked" })).toBe("trust");
@@ -50,12 +81,15 @@ describe("the action that fits a log entry", () => {
     expect(fittingAction({ ...base, outcome: "released", action: "inbox" })).toBe("block");
   });
 
-  it("offers nothing for tests, errors and entries without a sender or a Message-ID", () => {
+  it("offers nothing for tests, errors and entries without a sender or a way to find the message", () => {
     expect(fittingAction({ ...base, test: true })).toBeNull();
     expect(fittingAction({ ...base, outcome: "error", action: "none" })).toBeNull();
     expect(fittingAction({ ...base, sender: "" })).toBeNull();
-    // Entries logged before the Message-ID was recorded load with an empty value.
+    // Entries logged before the Message-ID was recorded load with an empty value, and know no copy either.
     expect(fittingAction({ ...base, messageId: "" })).toBeNull();
+    // A message without a usable Message-ID (none, or one too long to keep) is found by the identity of its copy.
+    expect(fittingAction({ ...base, messageId: "", copy: "account1 =abc" })).toBe("trust");
+    expect(secondAction({ ...base, outcome: "passed", action: "none", messageId: "", copy: "account1 =abc" })).toBe("trust");
   });
 
   it("moves the message back only when the decision had moved it", () => {
@@ -77,11 +111,30 @@ describe("the action that fits a log entry", () => {
 });
 
 /** What a row would offer, as the page computes it. */
-function offered(h: Harness, row: LogEntry, action: "trust" | "block") {
-  return logOffer({ entries: h.state.entries, publicDomains: h.state.publicDomains, newEntryScope: (accountId) => h.state.newEntryScope(accountId) }, row, action);
+function offered(h: Harness, row: LogEntry, action: LogAction) {
+  return logOffer({ entries: h.state.entries, publicDomains: h.state.publicDomains, newEntryScope: (accountId) => h.state.newEntryScope(accountId), own: new Set() }, row, action);
 }
 
 describe("trust from the log", () => {
+  it("puts the lists back and moves nothing when the change cannot be stored, so that it can be tried again", async () => {
+    const h = await harness();
+    h.state.addEntry({ list: "black", kind: "domain", value: "leadgen.example", scope: "all", source: "ai" }, 5);
+    const before = [...h.state.entries.values()].map((item) => ({ ...item }));
+    const msg = h.mail.put(JUNK1, { author: "growth@mail.leadgen.example" });
+    const set = h.store.set.bind(h.store);
+    h.store.set = async (items) => {
+      if (KEY_ENTRIES in items) {
+        throw new Error("disk full");
+      }
+      await set(items);
+    };
+    await expect(h.engine.runLogAction(logged(msg, { sender: "growth@mail.leadgen.example" }), "trust")).rejects.toThrow("disk full");
+    expect([...h.state.entries.values()]).toEqual(before);
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+    h.store.set = set;
+    expect(await h.engine.runLogAction(logged(msg, { sender: "growth@mail.leadgen.example" }), "trust")).toMatchObject({ change: "move", move: "moved" });
+  });
+
   it("moves the black entry that decided to the white list and moves the message back to the Inbox", async () => {
     const h = await harness();
     h.state.addEntry({ list: "black", kind: "domain", value: "leadgen.example", scope: "all", source: "ai" }, 5);
@@ -145,6 +198,9 @@ describe("trust from the log", () => {
     const h = await harness();
     h.mail.addFolder(SCREEN1);
     h.state.settings.screeningFolders = [SCREEN1];
+    // The sweep releases nothing while protection is off.
+    h.state.settings.protection = true;
+    h.state.settings.protectionOnAt = h.clock.now - 2 * HOUR;
     const msg = h.mail.put(SCREEN1, { author: "anna@customer.example" });
     const sibling = h.mail.put(SCREEN1, { author: "boss@customer.example" });
     const outcome = await h.engine.runLogAction(logged(msg, { outcome: "no-verdict", action: "screening", reason: "no-ai" }), "trust");
@@ -299,14 +355,27 @@ describe("block from the log", () => {
 });
 
 describe("log actions that are refused", () => {
-  it("never acts on one of the user's own addresses", async () => {
+  it("never lists one of the user's own addresses: Block only moves the message, which Undo takes back, and Trust is refused", async () => {
     const h = await harness();
     const msg = h.mail.put(INBOX1, { author: "me@mycompany.example" });
-    const attempt = h.engine.runLogAction(logged(msg, { outcome: "trusted", action: "none" }), "block");
+    const row = logged(msg, { outcome: "trusted", action: "none", reason: "white-address" });
+    const lists = { entries: h.state.entries, publicDomains: h.state.publicDomains, newEntryScope: () => "all", own: new Set(["me@mycompany.example"]) };
+    const offer = logOffer(lists, row, "block");
+    expect(offer).toMatchObject({ change: "message", own: true, target: { kind: "address", value: "me@mycompany.example" } });
+    expect(offer && logLabel(offer, expectsMove(row, "block"))).toMatchObject({ label: "move-junk", title: "move-junk-own", acts: true });
+    expect(logOffer(lists, logged(msg, {}), "trust")).toBeNull();
+
+    const outcome = await h.engine.runLogAction(row, "block");
+    expect(outcome).toMatchObject({ change: "message", move: "moved" });
+    expect(h.state.entries.size).toBe(0);
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+    await h.engine.undoLogAction(outcome.undo);
+    expect(h.mail.ids(INBOX1)).toEqual([msg.id]);
+
+    const attempt = h.engine.runLogAction(logged(msg, {}), "trust");
     await expect(attempt).rejects.toBeInstanceOf(ValidationError);
     await expect(attempt).rejects.toMatchObject({ code: "own-address" });
     expect(h.state.entries.size).toBe(0);
-    expect(h.mail.moves).toEqual([]);
   });
 
   it("needs a sender", async () => {
@@ -326,7 +395,7 @@ describe("undo of a log action", () => {
     const outcome = await h.engine.runLogAction(logged(msg, {}), "trust");
     expect(h.mail.ids(INBOX1)).toEqual([msg.id]);
 
-    expect(await h.engine.undoLogAction(outcome.undo)).toEqual({ move: "moved", failure: "" });
+    expect(await h.engine.undoLogAction(outcome.undo)).toEqual({ move: "moved", failure: "", kept: [] });
     expect([...h.state.entries.values()]).toEqual(before);
     expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
     expect(h.mail.ids(INBOX1)).toEqual([]);
@@ -378,7 +447,7 @@ describe("undo of a log action", () => {
     const outcome = await h.engine.runLogAction(logged(msg, {}), "trust");
     const filed = h.mail.addFolder({ accountId: "account1", path: "/Projects" });
     await h.mail.move([msg.id], filed);
-    expect(await h.engine.undoLogAction(outcome.undo)).toEqual({ move: "not-found", failure: "" });
+    expect(await h.engine.undoLogAction(outcome.undo)).toEqual({ move: "not-found", failure: "", kept: [] });
     expect(h.state.entries.size).toBe(0);
   });
 });
@@ -397,6 +466,7 @@ describe("the sender a command would act on", () => {
       deciding: null,
       accountId: "account1",
       messageId: company.headerMessageId,
+      copy: expect.stringMatching(/^account1 =[0-9a-f]{24}$/),
       unchanged: [],
       effects: {
         "block-address": { target: { kind: "address", value: "mike@mail.outreach.example" }, change: "added", lifted: [], moves: true, kept: null },
@@ -426,6 +496,7 @@ describe("the sender a command would act on", () => {
       deciding: null,
       accountId: "account1",
       messageId: unknown.headerMessageId,
+      copy: expect.stringMatching(/^account1 =[0-9a-f]{24}$/),
       unchanged: [],
       effects: {},
     });

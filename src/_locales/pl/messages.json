@@ -366,10 +366,10 @@
     "message": "$1 usług AI włączy się po skanowaniu."
   },
   "warnAiBeforeScan": {
-    "message": "Usługa AI jest włączona, ale biała lista zawiera tylko Twoje adresy. Poczta od osób, z którymi już korespondujesz, byłaby do niej wysyłana."
+    "message": "Usługa AI jest włączona, ale biała lista nie zna jeszcze wszystkich osób, z którymi korespondujesz. Ich poczta byłaby do niej wysyłana."
   },
   "warnAiBeforeScanOn": {
-    "message": "Usługa AI jest włączona, ale biała lista zawiera tylko Twoje adresy. Poczta od osób, z którymi już korespondujesz, jest do niej wysyłana."
+    "message": "Usługa AI jest włączona, ale biała lista nie zna jeszcze wszystkich osób, z którymi korespondujesz. Ich poczta jest do niej wysyłana."
   },
   "warnBeforeScanMoved": {
     "message": "Wysłana poczta nie jest jeszcze przeskanowana, więc poczta od osób, z którymi już korespondujesz, trafiałaby $1."
@@ -437,6 +437,9 @@
   "remedy_permission": {
     "message": "Thunderbird nie ma jeszcze zgody na połączenia z tą usługą. Edytuj tę usługę i naciśnij „Zapisz”, aby na nie zezwolić."
   },
+  "remedy_consent": {
+    "message": "Thunderbird nie pozwala już Block Spam wysyłać do niej poczty. Edytuj tę usługę i naciśnij „Zapisz”, aby znów zezwolić na udostępnianie komunikacji osobistej i danych umożliwiających identyfikację."
+  },
   "remedy_sign_in": {
     "message": "Brak zalogowania. Użyj przycisku „Kontynuuj z ChatGPT” w jej wierszu."
   },
@@ -454,6 +457,9 @@
   },
   "remedyMany_permission": {
     "message": "Thunderbird nie ma jeszcze zgody na połączenia z tymi usługami. Edytuj każdą z nich i naciśnij „Zapisz”, aby na nie zezwolić."
+  },
+  "remedyMany_consent": {
+    "message": "Thunderbird nie pozwala już Block Spam wysyłać do nich poczty. Edytuj jedną z nich i naciśnij „Zapisz”, aby znów zezwolić na udostępnianie komunikacji osobistej i danych umożliwiających identyfikację."
   },
   "remedyMany_sign_in": {
     "message": "Brak zalogowania. Użyj przycisku „Kontynuuj z ChatGPT” w wierszu każdej z nich."
@@ -663,7 +669,7 @@
     "message": "Tylko obserwuj: podejmuj decyzje i zapisuj je, ale niczego nie przenoś"
   },
   "observationHint": {
-    "message": "Block Spam podejmuje decyzje i je zapisuje, ale sam nie przenosi żadnej wiadomości i niczego nie dodaje do czarnej listy. $1 pokazuje, co by się stało. Dzięki temu możesz najpierw bez obaw wypróbować ten dodatek albo model, prompt lub próg, zanim im zaufasz."
+    "message": "Block Spam podejmuje decyzje i je zapisuje, ale sam nie przenosi żadnej wiadomości i niczego nie dodaje do czarnej listy. Poczta od nieznanych nadawców nadal trafia do Twoich usług AI, żeby ich oceny trafiły do logu. $1 pokazuje, co by się stało. Dzięki temu możesz najpierw bez obaw wypróbować ten dodatek albo model, prompt lub próg, zanim im zaufasz."
   },
   "observationOff": {
     "message": "Ochrona jest wyłączona, więc na razie nic nie jest obserwowane."
@@ -726,7 +732,7 @@
     "message": "Pobierz surowe dane…"
   },
   "fatalDownloadHint": {
-    "message": "Surowe dane zawierają klucze API i dane logowania. Nie udostępniaj nikomu tego pliku."
+    "message": "Plik zawiera Twoje listy, ustawienia i log, więc chroń go tak jak swoją pocztę. Klucze API i dane logowania są pominięte."
   },
   "fatalReset": {
     "message": "Zresetuj wszystko…"
@@ -744,7 +750,7 @@
     "message": "Skanowanie wysłanej poczty"
   },
   "scanHint": {
-    "message": "Odczytuje odbiorców poczty z poniższych folderów wysłanej poczty i dodaje ich do białej listy. Ponowne uruchomienie niczemu nie szkodzi."
+    "message": "Odczytuje odbiorców poczty z poniższych folderów wysłanej poczty i dodaje ich do białej listy. Ponowne uruchomienie niczemu nie szkodzi. Block Spam czyta foldery wysłanej poczty tak, jak Thunderbird je pobrał: opcja „{tbCheckFolder}” w oknie „{tbFolderProperties}” folderu pobiera go przy każdym sprawdzaniu poczty."
   },
   "scanFrom": {
     "message": "Wysłane od dnia:"
@@ -753,7 +759,7 @@
     "message": "Wysłane do dnia:"
   },
   "scanDatesHint": {
-    "message": "Obie daty są opcjonalne. Wpisz datę w formacie RRRR-MM-DD albo wybierz dzień z kalendarza. Puste pole oznacza brak ograniczenia z tej strony."
+    "message": "Obie daty są opcjonalne. Wpisz datę w formacie RRRR-MM-DD albo wybierz dzień z kalendarza. Puste pole oznacza brak ograniczenia z tej strony. Poczta wysłana przed datą początkową nie jest czytana, więc kto dostał od Ciebie ostatnią wiadomość wcześniej, jest nieznanym nadawcą."
   },
   "scanStart": {
     "message": "Skanuj wysłaną pocztę"
@@ -793,6 +799,414 @@
   },
   "scanDoneEmpty": {
     "message": "Skanowanie zakończone. W folderach wysłanej poczty nie znaleziono żadnych wiadomości."
+  },
+  "scanDoneUntil": {
+    "message": "Skanowanie do daty końcowej zakończone. Przeczytane wiadomości: $1. Dodane wpisy: $2. Poczta wysłana po tej dacie nie została przeczytana: przeskanuj bez daty końcowej, aby wszyscy, do których piszesz, trafili na białą listę."
+  },
+  "consentForwards": {
+    "message": "Poczta przekazana przez $1, której pierwotnego nadawcy Block Spam nie może znaleźć, jest wysyłana jak poczta od nieznanych nadawców, także gdy ten nadawca jest na Twojej białej liście. Aby zostawała na tym komputerze, wybierz „$2” w panelu $3, w części $4."
+  },
+  "consentForwardsNever": {
+    "message": "Poczta przekazana przez $1, której pierwotnego nadawcy nie można znaleźć, zostaje na tym komputerze."
+  },
+  "invalid_address_hidden": {
+    "message": "Ten adres zawiera niewidoczny znak, więc nigdy nie pasowałby do nadawcy. Wpisz go bez tego znaku."
+  },
+  "importSkippedHidden": {
+    "message": "Pominięto $1: zawiera niewidoczny znak, więc nigdy nie pasowałby do nadawcy."
+  },
+  "importSkippedTooLong": {
+    "message": "Pominięto $1: jest dłuższy, niż może być adres e\u2011mail."
+  },
+  "listsHiddenCharacter": {
+    "message": "Zawiera niewidoczny znak, więc nigdy nie pasuje do poczty. Usuń wpis i dodaj adres ponownie."
+  },
+  "scanNoSentFolder_one": {
+    "message": "Thunderbird nie zna folderu wysłanej poczty konta $2, więc osoby, do których z niego piszesz, nie są poznane. Jeśli wysyłasz z niego pocztę, wybierz ten folder w panelu $3, w części $4, i przeskanuj ponownie."
+  },
+  "scanNoSentFolder_few": {
+    "message": "Thunderbird nie zna folderów wysłanej poczty kont $2, więc osoby, do których z nich piszesz, nie są poznane. Jeśli wysyłasz z nich pocztę, wybierz ich foldery w panelu $3, w części $4, i przeskanuj ponownie."
+  },
+  "scanNoSentFolder_many": {
+    "message": "Thunderbird nie zna folderów wysłanej poczty kont $2, więc osoby, do których z nich piszesz, nie są poznane. Jeśli wysyłasz z nich pocztę, wybierz ich foldery w panelu $3, w części $4, i przeskanuj ponownie."
+  },
+  "newAccountsAiLabel": {
+    "message": "Pytaj usługi AI o pocztę kont, które dodam później"
+  },
+  "newAccountsAiHint": {
+    "message": "Wyłączone: konto dodane później jest chronione tylko Twoimi listami, a Block Spam mówi, jak pytać usługi AI o jego pocztę."
+  },
+  "joinedListsOnly_one": {
+    "message": "Block Spam chroni teraz konto $2 tylko Twoimi listami. Aby pytać usługi AI o jego pocztę, zaznacz „$3” pod nazwą konta w panelu $4."
+  },
+  "joinedListsOnly_few": {
+    "message": "Block Spam chroni teraz konta $2 tylko Twoimi listami. Aby pytać usługi AI o pocztę jednego z nich, zaznacz „$3” pod jego nazwą w panelu $4."
+  },
+  "joinedListsOnly_many": {
+    "message": "Block Spam chroni teraz konta $2 tylko Twoimi listami. Aby pytać usługi AI o pocztę jednego z nich, zaznacz „$3” pod jego nazwą w panelu $4."
+  },
+  "importNewAccountsOff": {
+    "message": "Tak jak w pliku, poczta kont dodanych później nie trafia do usług AI, dopóki nie zaznaczysz „$1” pod nazwą konta w panelu $2."
+  },
+  "importPublicRemoved": {
+    "message": "Plik traktuje $1 jako domeny firmowe: każdy nadawca z takiej domeny jest wtedy zaufany lub blokowany razem z całą domeną, a Twój adres w niej sprawia, że zaufany jest cały dostawca."
+  },
+  "importPublicRemovedMore": {
+    "message": "Plik traktuje $1 i jeszcze $2 jako domeny firmowe: każdy nadawca z takiej domeny jest wtedy zaufany lub blokowany razem z całą domeną, a Twój adres w niej sprawia, że zaufany jest cały dostawca."
+  },
+  "importPublicAdded": {
+    "message": "Plik traktuje $1 jako publicznych dostawców poczty: wysłana poczta dodaje wtedy do białej listy pojedyncze adresy z tych domen, a nie całą domenę, a przy włączonej opcji Smart „Zablokuj domenę” blokuje tylko nadawcę."
+  },
+  "importPublicAddedMore": {
+    "message": "Plik traktuje $1 i jeszcze $2 jako publicznych dostawców poczty: wysłana poczta dodaje wtedy do białej listy pojedyncze adresy z tych domen, a nie całą domenę, a przy włączonej opcji Smart „Zablokuj domenę” blokuje tylko nadawcę."
+  },
+  "importSmartOff": {
+    "message": "Plik wyłącza opcję Smart: „Zablokuj domenę” blokuje wtedy całego publicznego dostawcę."
+  },
+  "importPublicEntries": {
+    "message": "Na listach z pliku: $1."
+  },
+  "importPublicEntriesMore": {
+    "message": "Na listach z pliku: $1 i jeszcze $2."
+  },
+  "consentRepliesOn": {
+    "message": "Odpowiedzi w rozmowach z Tobą lub z osobami, którym ufasz, zostają na tym komputerze, gdy Block Spam znajdzie w Thunderbirdzie wiadomość, na którą odpowiadają: wiadomość wysłana z innego urządzenia zostaje znaleziona, gdy Thunderbird pobierze jej folder wysłanej poczty (opcja „{tbCheckFolder}” w oknie „{tbFolderProperties}” folderu). Możesz to zmienić w panelu AI, w części Prywatność."
+  },
+  "consentRepliesUnfound": {
+    "message": "Odpowiedzi w rozmowach z Tobą lub z osobami, którym ufasz, zostają na tym komputerze, podobnie jak odpowiedzi, których oryginału tu nie znaleziono. Możesz to zmienić w panelu AI, w części Prywatność."
+  },
+  "consentRepliesOff": {
+    "message": "Odpowiedzi w rozmowach z Tobą lub z osobami, którym ufasz, są wysyłane jak inna poczta od nieznanych nadawców. Aby zostawały na tym komputerze, zaznacz „$1” w panelu AI, w części Prywatność."
+  },
+  "logClearPassedLabel": {
+    "message": "Zapomnij też nadawców, których poczta przeszła ocenę"
+  },
+  "logClearPassedHint": {
+    "message": "Późniejsza ocena AI może ich wtedy zablokować."
+  },
+  "keepUnfoundRepliesLabel": {
+    "message": "Zatrzymuj też odpowiedzi, których oryginału nie znaleziono"
+  },
+  "keepUnfoundRepliesHint": {
+    "message": "Taka odpowiedź nieznanego nadawcy też zostaje wtedy tam, gdzie jest, podobnie jak spam, który tylko udaje odpowiedź."
+  },
+  "popupScoreReplies": {
+    "message": "Odpowiedzi na Twoje wiadomości nie są wysyłane, dopóki opcja „$1” jest włączona."
+  },
+  "screeningHolds_one": {
+    "message": "Ten folder zawiera już $1 wiadomość. Block Spam zostawia ją tam, gdzie jest."
+  },
+  "screeningHolds_few": {
+    "message": "Ten folder zawiera już $1 wiadomości. Block Spam zostawia je tam, gdzie są."
+  },
+  "screeningHolds_many": {
+    "message": "Ten folder zawiera już $1 wiadomości. Block Spam zostawia je tam, gdzie są."
+  },
+  "importMonitoredAdded": {
+    "message": "Tak jak w pliku, nowa poczta jest sprawdzana także w tych folderach: $1. Poczta od nieznanych nadawców trafia stamtąd do usług AI."
+  },
+  "importScreeningSet": {
+    "message": "Tak jak w pliku, te foldery są folderami do sprawdzenia: $1. Wiadomości, które już w nich są, zostają tam, gdzie są."
+  },
+  "importUnfoundKept": {
+    "message": "Tak jak w pliku, odpowiedzi, których oryginału nie znaleziono, też nie są wysyłane do usługi AI."
+  },
+  "forwardingNowSent": {
+    "message": "Poczta przekazana przez $1 zostawała dotąd na tym komputerze. Od teraz przekazana wiadomość, której pierwotnego nadawcy nie znaleziono, trafia do Twoich usług AI."
+  },
+  "forwardingKeepLocal": {
+    "message": "Zostawiaj takie wiadomości na tym komputerze"
+  },
+  "forwardingKeptLocal": {
+    "message": "Takie wiadomości zostają teraz na tym komputerze."
+  },
+  "trustPassedLabel": {
+    "message": "Ufaj nadawcom, których pocztę usługa AI przepuściła"
+  },
+  "trustPassedHint": {
+    "message": "Gdy Twój serwer poczty zweryfikował takiego nadawcę, a jego druga wiadomość też przeszła ocenę, jego adres trafia na białą listę, więc jego kolejne wiadomości zostają na tym komputerze i nie są już sprawdzane: nadawca, który się przedostał, zostaje w Odebranych, dopóki go nie zablokujesz."
+  },
+  "importTrustPassedOn": {
+    "message": "Tak jak w pliku, nadawcy, których pocztę usługa AI przepuściła dwa razy, trafiają na białą listę, gdy Twój serwer poczty ich zweryfikował."
+  },
+  "importTrustPassedOff": {
+    "message": "Tak jak w pliku, nadawcy, których pocztę usługa AI przepuściła, nie trafiają już na białą listę, więc ich kolejna poczta też trafia do usług AI."
+  },
+  "importSkippedOwnAddress": {
+    "message": "Pominięto $1 na czarnej liście: to jeden z Twoich adresów."
+  },
+  "importReplaceModel": {
+    "message": "model $1"
+  },
+  "importReplaceModelChanged": {
+    "message": "model $1 zamiast $2"
+  },
+  "popupScoreDestination": {
+    "message": "$1 ($2)"
+  },
+  "popupScoreThisComputer": {
+    "message": "ten komputer"
+  },
+  "popupScoreYourServices": {
+    "message": "Twoich usług AI"
+  },
+  "popupScoreTo": {
+    "message": "$1, w tej kolejności, aż któraś odpowie"
+  },
+  "popupScoreLocal_one": {
+    "message": "Działa ona na tym komputerze: poczta zostaje tutaj tylko wtedy, gdy model, z którego korzysta, też tu działa."
+  },
+  "popupScoreLocal_few": {
+    "message": "Działają one na tym komputerze: poczta zostaje tutaj tylko wtedy, gdy modele, z których korzystają, też tu działają."
+  },
+  "popupScoreLocal_many": {
+    "message": "Działają one na tym komputerze: poczta zostaje tutaj tylko wtedy, gdy modele, z których korzystają, też tu działają."
+  },
+  "importForwarding": {
+    "message": "Plik dodaje skrzynki przekazujące: $1. Ich poczta jest oceniana według pierwotnego nadawcy, którego w niej znaleziono, nigdy według skrzynki, i trafia do usług AI, gdy ten nadawca jest nieznany."
+  },
+  "importForwardingMore": {
+    "message": "Plik dodaje skrzynki przekazujące: $1 i jeszcze $2. Ich poczta jest oceniana według pierwotnego nadawcy, którego w niej znaleziono, nigdy według skrzynki, i trafia do usług AI, gdy ten nadawca jest nieznany."
+  },
+  "importForwardingWhite": {
+    "message": "$1 (na białej liście)"
+  },
+  "importSentRemoved": {
+    "message": "Biała lista nie będzie już uczona z tych folderów wysłanej poczty: $1. Osoby, do których piszesz tylko z nich, liczą się jako nieznani nadawcy, a ich poczta trafia do usług AI."
+  },
+  "importSkippedMore_one": {
+    "message": "Pominięto jeszcze $1 element."
+  },
+  "importSkippedMore_few": {
+    "message": "Pominięto jeszcze $1 elementy."
+  },
+  "importSkippedMore_many": {
+    "message": "Pominięto jeszcze $1 elementów."
+  },
+  "consentAccounts_one": {
+    "message": "Do usługi może trafiać poczta jednego konta: $2. Aby nie trafiała do usług AI, odznacz „$3” pod jego nazwą w panelu $4."
+  },
+  "consentAccounts_few": {
+    "message": "Do usługi może trafiać poczta tych kont: $2. Aby poczta jednego z nich nie trafiała do usług AI, odznacz „$3” pod jego nazwą w panelu $4."
+  },
+  "consentAccounts_many": {
+    "message": "Do usługi może trafiać poczta tych kont: $2. Aby poczta jednego z nich nie trafiała do usług AI, odznacz „$3” pod jego nazwą w panelu $4."
+  },
+  "joinedAi_one": {
+    "message": "Block Spam chroni teraz konto $2: jego poczta od nieznanych nadawców trafia do usług AI. Aby tam nie trafiała, odznacz „$3” pod nazwą konta w panelu $4."
+  },
+  "joinedAi_few": {
+    "message": "Block Spam chroni teraz konta $2: ich poczta od nieznanych nadawców trafia do usług AI. Aby poczta jednego z nich tam nie trafiała, odznacz „$3” pod jego nazwą w panelu $4."
+  },
+  "joinedAi_many": {
+    "message": "Block Spam chroni teraz konta $2: ich poczta od nieznanych nadawców trafia do usług AI. Aby poczta jednego z nich tam nie trafiała, odznacz „$3” pod jego nazwą w panelu $4."
+  },
+  "neverSendRepliesLabel": {
+    "message": "Nigdy nie wysyłaj do usług AI odpowiedzi w rozmowach ze mną lub z osobami, którym ufam"
+  },
+  "neverSendRepliesHint": {
+    "message": "Odpowiedź nieznanego nadawcy na Twoją wiadomość albo na wiadomość nadawcy z białej listy zostaje wtedy tam, gdzie jest, niezależnie od ustawienia dla poczty bez oceny AI, gdy Block Spam znajdzie tę wiadomość w Thunderbirdzie. Wiadomość wysłana z innego urządzenia zostaje znaleziona, gdy Thunderbird pobierze jej folder wysłanej poczty: opcja „{tbCheckFolder}” w oknie „{tbFolderProperties}” folderu."
+  },
+  "importRepliesNever": {
+    "message": "Tak jak w pliku, odpowiedzi w rozmowach z Tobą lub z osobami, którym ufasz, nigdy nie są wysyłane do usługi AI."
+  },
+  "importMovesMail_junk": {
+    "message": "Tak jak w pliku, poczta bez oceny AI jest przenoszona do Spamu."
+  },
+  "importMovesMail_screening": {
+    "message": "Tak jak w pliku, poczta bez oceny AI jest przenoszona do folderu do sprawdzenia."
+  },
+  "importObservationOff": {
+    "message": "Tak jak w pliku, tryb obserwacji jest wyłączony: decyzje przenoszą pocztę i dopisują nadawców do czarnej listy."
+  },
+  "importSkippedAmbiguous": {
+    "message": "Pominięto $1: na tym komputerze więcej niż jedno konto ma adres $2."
+  },
+  "importAddressMissing": {
+    "message": "Plik nie zawiera adresu tych usług AI, bo zapisany adres był nieprawidłowy: $1. Wpisz go ponownie w kategorii $2."
+  },
+  "exportAddressLeftOut": {
+    "message": "Adres tych usług był nieprawidłowy, więc w pliku są bez niego i wyłączone: $1. Po imporcie wpisz go ponownie."
+  },
+  "scanNothingFound_one": {
+    "message": "Nie znaleziono wysłanej poczty konta $2. Jeśli była z niego wysyłana poczta, otwórz w Thunderbirdzie jego folder wysłanej poczty, poczekaj, aż się wczyta, i uruchom skanowanie ponownie."
+  },
+  "scanNothingFound_few": {
+    "message": "Nie znaleziono wysłanej poczty kont $2. Jeśli była z nich wysyłana poczta, otwórz w Thunderbirdzie ich foldery wysłanej poczty, poczekaj, aż się wczytają, i uruchom skanowanie ponownie."
+  },
+  "scanNothingFound_many": {
+    "message": "Nie znaleziono wysłanej poczty kont $2. Jeśli była z nich wysyłana poczta, otwórz w Thunderbirdzie ich foldery wysłanej poczty, poczekaj, aż się wczytają, i uruchom skanowanie ponownie."
+  },
+  "wishNotFound": {
+    "message": "Nie znaleziono wysłanej poczty, więc ochrona nie została włączona."
+  },
+  "servicesWishNotFound": {
+    "message": "Nie znaleziono wysłanej poczty, więc usługa AI $1 nie została włączona."
+  },
+  "servicesWishNotFoundMany": {
+    "message": "Nie znaleziono wysłanej poczty, więc te usługi AI nie zostały włączone: $1."
+  },
+  "noVerdictWishNotFound": {
+    "message": "Nie znaleziono wysłanej poczty, więc ustawienie dla poczty bez oceny AI nie zostało zmienione."
+  },
+  "serviceRowNotFound": {
+    "message": "Nie znaleziono wysłanej poczty, więc ta usługa nie została włączona."
+  },
+  "importWithoutAi": {
+    "message": "Tak jak w pliku, poczta tych kont nigdy nie trafia do usług AI: $1."
+  },
+  "importForwardNever": {
+    "message": "Tak jak w pliku, przekazana poczta, której pierwotnego nadawcy nie da się ustalić, nigdy nie jest wysyłana do usługi AI."
+  },
+  "popupScoreWithoutAi_one": {
+    "message": "$1 z nich jest na koncie, które trzymasz z dala od usług AI, więc nie zostanie wysłana."
+  },
+  "popupScoreWithoutAi_few": {
+    "message": "$1 z nich są na kontach, które trzymasz z dala od usług AI, więc nie zostaną wysłane."
+  },
+  "popupScoreWithoutAi_many": {
+    "message": "$1 z nich jest na kontach, które trzymasz z dala od usług AI, więc nie zostanie wysłanych."
+  },
+  "warnForwardUnresolved_one": {
+    "message": "W $1 wiadomości przekazanej przez $2 nie znaleziono pierwotnego nadawcy, więc trafiła do usług AI. Dodaj etykietę, którą wstawia ta skrzynka, albo wybierz „$3”."
+  },
+  "warnForwardUnresolved_few": {
+    "message": "W $1 wiadomościach przekazanych przez $2 nie znaleziono pierwotnego nadawcy, więc trafiły do usług AI. Dodaj etykietę, którą wstawia ta skrzynka, albo wybierz „$3”."
+  },
+  "warnForwardUnresolved_many": {
+    "message": "W $1 wiadomościach przekazanych przez $2 nie znaleziono pierwotnego nadawcy, więc trafiły do usług AI. Dodaj etykietę, którą wstawia ta skrzynka, albo wybierz „$3”."
+  },
+  "showForwarding": {
+    "message": "Pokaż skrzynki przekazujące"
+  },
+  "cause_forward_unresolved": {
+    "message": "przekazane wiadomości bez pierwotnego nadawcy"
+  },
+  "tbCheckFolder": {
+    "message": "Pobierając wiadomości dla tego konta, zawsze sprawdzaj ten folder"
+  },
+  "tbFolderProperties": {
+    "message": "Właściwości"
+  },
+  "accountAskAi": {
+    "message": "Pytaj usługi AI o pocztę od nieznanych nadawców"
+  },
+  "accountAiOff": {
+    "message": "Poczta od nieznanych nadawców na tym koncie jest traktowana jak poczta bez oceny AI i nigdy nie trafia do usługi AI."
+  },
+  "privacyNoAi": {
+    "message": "Poczta tych kont nigdy nie trafia do usług AI: $1."
+  },
+  "reason_ai_off_account": {
+    "message": "Usługi AI nie są pytane o pocztę tego konta"
+  },
+  "exportShortened": {
+    "message": "Usługi, których adres zawierał nazwę użytkownika, hasło, zapytanie lub fragment: $1. W pliku te adresy są bez nich, a usługi są wyłączone."
+  },
+  "revocationUnconfirmedOf": {
+    "message": "OpenAI nie potwierdziło zakończenia sesji tych usług: $1. Block Spam nie używa już ich logowań; aplikację możesz odłączyć w ustawieniach ChatGPT."
+  },
+  "importReplaceScanned": {
+    "message": "Plik uznaje wysłaną pocztę za zeskanowaną dla: $1. Skanowanie się nie odbędzie, a osoby, do których piszesz, a których nie ma na białej liście z pliku, będą nieznanymi nadawcami."
+  },
+  "importReplaceScannedNone": {
+    "message": "Plik nie uznaje żadnego konta na tym komputerze za zeskanowane: zeskanuj potem wysłaną pocztę, bo do tego czasu osoby, do których piszesz, są nieznanymi nadawcami."
+  },
+  "importSkippedOwnDomain": {
+    "message": "Pominięto $1 na czarnej liście: to Twoja własna domena, a jej zablokowanie odcięłoby Twoich współpracowników."
+  },
+  "scanFromNote": {
+    "message": "Poczta wysłana przed $1 nie została przeczytana: kto dostał od Ciebie ostatnią wiadomość przed tą datą, jest nieznanym nadawcą, a jego poczta trafia do usług AI."
+  },
+  "warnScanWaiting_one": {
+    "message": "Konto $2 nie jest jeszcze chronione: żadne skanowanie nie przeczytało jego wysłanej poczty. Do tego czasu jego nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona."
+  },
+  "warnScanWaiting_few": {
+    "message": "Konta $2 nie są jeszcze chronione: żadne skanowanie nie przeczytało ich wysłanej poczty. Do tego czasu ich nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona."
+  },
+  "warnScanWaiting_many": {
+    "message": "Konta $2 nie są jeszcze chronione: żadne skanowanie nie przeczytało ich wysłanej poczty. Do tego czasu ich nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona."
+  },
+  "warnScanWaitingRunning_one": {
+    "message": "Konto $2 będzie chronione, gdy skończy się skanowanie jego wysłanej poczty. Do tego czasu jego nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona."
+  },
+  "warnScanWaitingRunning_few": {
+    "message": "Konta $2 będą chronione, gdy skończy się skanowanie ich wysłanej poczty. Do tego czasu ich nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona."
+  },
+  "warnScanWaitingRunning_many": {
+    "message": "Konta $2 będą chronione, gdy skończy się skanowanie ich wysłanej poczty. Do tego czasu ich nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona."
+  },
+  "scanWaitingAnyway": {
+    "message": "Chroń bez skanowania"
+  },
+  "accountWaitsForScan": {
+    "message": "Konto będzie chronione, gdy skanowanie przeczyta jego wysłaną pocztę. Do tego czasu jego nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona. Zaznacz pole, aby chronić je bez skanowania."
+  },
+  "importScanned": {
+    "message": "Wysłana poczta jest teraz uznana za zeskanowaną dla: $1."
+  },
+  "importScannedNone": {
+    "message": "Plik nie uznaje żadnego konta na tym komputerze za zeskanowane: zeskanuj wysłaną pocztę w Przeglądzie."
+  },
+  "importAddedWhite": {
+    "message": "Nowe na białej liście: $1."
+  },
+  "importAddedWhiteMore": {
+    "message": "Nowe na białej liście: $1 i jeszcze $2."
+  },
+  "importAddedBlack": {
+    "message": "Nowe na czarnej liście: $1."
+  },
+  "importAddedBlackMore": {
+    "message": "Nowe na czarnej liście: $1 i jeszcze $2."
+  },
+  "importAddedPublicWhite": {
+    "message": "$1, publiczny dostawca poczty: każdy nadawca z tej domeny jest zaufany"
+  },
+  "importAddedPublicBlack": {
+    "message": "$1, publiczny dostawca poczty: każdy nadawca z tej domeny jest blokowany"
+  },
+  "importAddedOverWhite": {
+    "message": "$1, ważniejszy niż wpis z czarnej listy"
+  },
+  "importAddedOverBlack": {
+    "message": "$1, ważniejszy niż wpis z białej listy"
+  },
+  "importSkippedRefused": {
+    "message": "Pominięto folder $1: jego rola w Thunderbirdzie wyklucza go z tej listy, tak jak na stronie ustawień."
+  },
+  "importTooLarge": {
+    "message": "Ten plik ma ponad $1 MB, znacznie więcej niż jakikolwiek eksport Block Spam. Wybierz wyeksportowany plik."
+  },
+  "importReplaceSummary": {
+    "message": "Wpisy białej listy w pliku: $1. Wpisy czarnej listy: $2. Usługi AI: $3."
+  },
+  "importReplaceNoServices": {
+    "message": "brak"
+  },
+  "importReplacePrompt": {
+    "message": "Prompt w pliku różni się od Twojego: liczba jego znaków to $1, a Twojego $2."
+  },
+  "importReplaceCutoff": {
+    "message": "Próg w pliku różni się od Twojego."
+  },
+  "undoChangedSince_one": {
+    "message": "$1 wpis zmienił się od tego czasu i pozostaje bez zmian."
+  },
+  "undoChangedSince_few": {
+    "message": "$1 wpisy zmieniły się od tego czasu i pozostają bez zmian."
+  },
+  "undoChangedSince_many": {
+    "message": "$1 wpisów zmieniło się od tego czasu i pozostaje bez zmian."
+  },
+  "resetTitle": {
+    "message": "Resetowanie"
+  },
+  "resetHint": {
+    "message": "Usuwa wszystko, co Block Spam przechowuje na tym komputerze, kończy logowania do ChatGPT i oddaje przyznane uprawnienia. Samo usunięcie dodatku nie kończy logowania do ChatGPT po stronie OpenAI, a resetowanie tak. Aby zachować listy i ustawienia, najpierw je wyeksportuj."
+  },
+  "resetText": {
+    "message": "Zostaną usunięte listy, ustawienia, usługi AI z kluczami oraz log, logowania do ChatGPT zostaną zakończone, a przyznane uprawnienia oddane. Tej czynności nie można cofnąć."
   },
   "scanCheckFolders": {
     "message": "Sprawdź foldery wysłanej poczty"
@@ -983,6 +1397,42 @@
   "logHint": {
     "message": "Ostatnie 5000 decyzji i ocen testowych Block Spam, bez treści wiadomości."
   },
+  "reason_ai_limit_day": {
+    "message": "Automatyczne ocenianie było wstrzymane, bo do oceny trafia najwyżej 2000 wiadomości w ciągu doby; „Przetestuj AI na zaznaczonych” nadal wysyła wiadomości, które potwierdzisz"
+  },
+  "warnAiLimitDay": {
+    "message": "Do automatycznej oceny trafia najwyżej 2000 wiadomości w ciągu doby i ten limit został osiągnięty. Automatyczne ocenianie jest wstrzymane do $1; do tego czasu poczta od nieznanych nadawców jest traktowana jak poczta bez oceny AI. „Przetestuj AI na zaznaczonych” nadal wysyła wiadomości, które potwierdzisz."
+  },
+  "logUnconfirmedTo": {
+    "message": "Dostarczenie niepotwierdzone: $1"
+  },
+  "reason_unconfirmed": {
+    "message": "Block Spam zatrzymał się, zanim przyszła odpowiedź, więc nie zapisano nadawcy ani tematu"
+  },
+  "reason_sent_unreadable": {
+    "message": "Thunderbird nie mógł odczytać nagłówków ani adresatów tej wysłanej wiadomości, więc jej adresaci nie trafili na białą listę"
+  },
+  "scanSkipped": {
+    "message": "Wiadomości napisane przez kogoś innego: $1. Ich adresaci nie trafili na białą listę."
+  },
+  "reason_undecided": {
+    "message": "Nie rozstrzygnięto: w trakcie oceny coś się zmieniło, na przykład wyłączono ochronę"
+  },
+  "undoKept": {
+    "message": "Zmienione w międzyczasie, więc zostawione bez zmian: $1."
+  },
+  "commandUndoneSome": {
+    "message": "Cofnięto wpisy: $1."
+  },
+  "commandUndoAmbiguous": {
+    "message": "Znaleziono więcej niż raz, więc nie przeniesiono z powrotem: $1. Przenieś z powrotem ręcznie."
+  },
+  "logMoveAmbiguous": {
+    "message": "Pasuje więcej niż jedna wiadomość, więc niczego nie przeniesiono. Przenieś wiadomość ręcznie."
+  },
+  "logMessageAmbiguous": {
+    "message": "Pasuje więcej niż jedna wiadomość, więc żadnej nie otwarto."
+  },
   "logUndoHint": {
     "message": "Aby cofnąć decyzję, użyj przycisku w jej wierszu."
   },
@@ -1145,6 +1595,9 @@
   "reason_ai_above": {
     "message": "Ocena AI przekracza próg"
   },
+  "reason_ai_unverified": {
+    "message": "Ocena AI przekracza próg, ale nadawcy nie udało się potwierdzić, więc nic nie trafiło na czarną listę"
+  },
   "reason_ai_below": {
     "message": "Ocena AI nie przekracza progu"
   },
@@ -1186,6 +1639,144 @@
   },
   "logWouldAdd": {
     "message": "Do czarnej listy trafiłby wpis: $1"
+  },
+  "logUnverified": {
+    "message": "Serwer odbiorczy nie potwierdził nadawcy ($1), więc nic nie trafiło na czarną listę"
+  },
+  "logUnverifiedObserved": {
+    "message": "Serwer odbiorczy nie potwierdził nadawcy ($1), więc nic nie trafiłoby na czarną listę"
+  },
+  "reason_sent_copy_pending": {
+    "message": "Ten nadawca może być adresatem Twojej wysłanej poczty, która czeka, aż Block Spam rozpozna serwer tego konta, więc wiadomość została na miejscu i nie trafiła do usługi AI"
+  },
+  "reason_reply_in_trusted_thread": {
+    "message": "To odpowiedź na wiadomość nadawcy z Twojej białej listy, więc została na miejscu i nie trafiła do usługi AI"
+  },
+  "reason_ai_server_learning": {
+    "message": "Ocena AI przekracza próg, ale Block Spam wciąż rozpoznaje, który serwer sprawdza nadawców tego konta (na podstawie poczty osób z Twojej białej listy, z trzech domen w trzech różnych dniach), więc nadawca nie trafia jeszcze na czarną listę"
+  },
+  "reason_reply_not_found": {
+    "message": "To odpowiedź na wiadomość, której Block Spam nie znalazł w Thunderbirdzie, więc została na miejscu i nie trafiła do usługi AI"
+  },
+  "reason_ai_unnamed": {
+    "message": "Ocena AI przekracza próg, ale sprawdzenie nadawcy w wiadomości nie podaje serwera, więc nadawca nie trafia na czarną listę"
+  },
+  "reason_ai_below_trusted": {
+    "message": "Ocena AI nie przekracza progu, a serwer tego konta potwierdził nadawcę, więc jego adres trafił na białą listę"
+  },
+  "reason_reply_unchecked": {
+    "message": "Nie udało się sprawdzić, czy to odpowiedź na Twoją wiadomość, więc została na miejscu i nie trafiła do usługi AI"
+  },
+  "reason_reply_to_own": {
+    "message": "To odpowiedź na Twoją wiadomość, więc została na miejscu i nie trafiła do usługi AI"
+  },
+  "tipForgedBlock": {
+    "message": "Serwer odbiorczy twierdzi, że ta wiadomość nie pochodzi od $1. Gdy $1 znajdzie się na czarnej liście, prawdziwa poczta od $1 też trafi do Spamu."
+  },
+  "notifyForgedBlocked": {
+    "message": "Serwer odbiorczy twierdzi, że ta wiadomość nie pochodzi od $1. $1 jest teraz na czarnej liście, więc prawdziwa poczta od $1 też trafia do Spamu."
+  },
+  "logTitle_move_junk_unread": {
+    "message": "Nie udało się odczytać nagłówków tej wiadomości: tylko ona trafi do Spamu, a $1 zostaje na białej liście."
+  },
+  "relearnServerTitle": {
+    "message": "Serwer, który sprawdza nadawców"
+  },
+  "relearnServerHint": {
+    "message": "Block Spam sam rozpoznaje, który serwer sprawdza nadawców Twojej poczty; rozpoznaj go od nowa, gdy przeniesiesz pocztę do innego dostawcy."
+  },
+  "relearnServer": {
+    "message": "Rozpoznaj serwer od nowa"
+  },
+  "relearnServerDone": {
+    "message": "Zostanie rozpoznany od nowa z kolejnych wiadomości"
+  },
+  "notifyUnreadSender": {
+    "message": "Nie udało się odczytać nagłówków tej wiadomości: trafiła do Spamu, a $1 zostaje na białej liście."
+  },
+  "logTitleForgedTrustDomain": {
+    "message": "Serwer odbiorczy twierdzi, że ta wiadomość nie pochodzi od $1: zaufanie do domeny sprawi też, że podrobiona poczta z niej nie trafi do Spamu."
+  },
+  "logTitleForgedTrustAddress": {
+    "message": "Serwer odbiorczy twierdzi, że ta wiadomość nie pochodzi od $1: zaufanie do adresu sprawi też, że podrobiona poczta z niego nie trafi do Spamu."
+  },
+  "logTitle_move_inbox_forged": {
+    "message": "Serwer odbiorczy twierdzi, że ta wiadomość nie pochodzi od $1: tylko ona wraca do Odebranych i nikt nie trafia na białą listę."
+  },
+  "logResult_message_only_white": {
+    "message": "Adres $1 nie trafił na białą listę."
+  },
+  "reason_unreadable": {
+    "message": "Thunderbird nie mógł odczytać wiadomości, więc została na miejscu i nie trafiła do usługi AI"
+  },
+  "reason_several_authors": {
+    "message": "Pole „Od” wymienia kilku nadawców, a jeden z nich jest na którejś z list, więc wiadomość została na miejscu i nie trafiła do usługi AI"
+  },
+  "reason_forward_unresolved": {
+    "message": "Nie udało się ustalić pierwotnego nadawcy przekazanej wiadomości, więc została na miejscu i nie trafiła do usługi AI"
+  },
+  "forwardUnresolvedLabel": {
+    "message": "Gdy nie da się ustalić pierwotnego nadawcy:"
+  },
+  "forwardUnresolved_score": {
+    "message": "Oceniaj jak pocztę od nieznanego nadawcy"
+  },
+  "forwardUnresolved_never": {
+    "message": "Nigdy nie wysyłaj do usługi AI"
+  },
+  "notifyFailedSender": {
+    "message": "Serwer odbiorczy twierdzi, że ta wiadomość nie pochodzi od $1: trafiła do Spamu, a $1 zostaje na białej liście."
+  },
+  "logTitle_move_junk_failed": {
+    "message": "Serwer odbiorczy twierdzi, że ta wiadomość nie pochodzi od $1: tylko ona trafi do Spamu, a $1 zostaje na białej liście."
+  },
+  "logResult_message_only": {
+    "message": "Adres $1 nie trafił na czarną listę."
+  },
+  "reason_ai_unread": {
+    "message": "Ocena AI przekracza próg, ale nie udało się odczytać nagłówków wiadomości, więc nadawca nie trafia na czarną listę"
+  },
+  "reason_ai_no_header": {
+    "message": "Ocena AI przekracza próg, ale wiadomość nie zawiera sprawdzenia nadawcy przez serwer tego konta, więc nadawca nie trafia na czarną listę"
+  },
+  "reason_ai_foreign": {
+    "message": "Ocena AI przekracza próg, ale sprawdzenie nadawcy w wiadomości nie pochodzi od serwera tego konta, więc nadawca nie trafia na czarną listę"
+  },
+  "reason_ai_passed_before": {
+    "message": "Wcześniejsza poczta od tego nadawcy została przepuszczona, więc przeniesiono tylko tę wiadomość"
+  },
+  "reason_ai_relay": {
+    "message": "Nadawca to usługa, która przekazuje wiadomości innych osób, więc przeniesiono tylko tę wiadomość"
+  },
+  "reason_ai_forward": {
+    "message": "Nie da się potwierdzić pierwotnego nadawcy przekazanej wiadomości, więc przeniesiono tylko tę wiadomość"
+  },
+  "reason_ai_limit": {
+    "message": "Automatyczne ocenianie było wstrzymane, bo do oceny trafia najwyżej 300 wiadomości na godzinę; „Przetestuj AI na zaznaczonych” nadal wysyła wiadomości, które potwierdzisz"
+  },
+  "reason_sender_failed": {
+    "message": "Nadawca nie przeszedł weryfikacji na serwerze odbiorczym: wiadomość została na miejscu i nie trafiła do usługi AI"
+  },
+  "reason_sender_recovered": {
+    "message": "Pole „Od” nie zawiera zwykłego adresu, a adres, który w nim widać, jest na białej liście: wiadomość została na miejscu i nie trafiła do usługi AI"
+  },
+  "reason_encrypted": {
+    "message": "Zaszyfrowana poczta nigdy nie trafia do usługi AI"
+  },
+  "logSentTo": {
+    "message": "Wysłano do: $1"
+  },
+  "notifyOwnDomain": {
+    "message": "$1 to Twoja własna domena: zablokowano tylko $2"
+  },
+  "invalid_own_domain": {
+    "message": "To domena jednego z Twoich adresów. Zablokuj pojedyncze adresy."
+  },
+  "cause_ai_limit": {
+    "message": "automatyczne ocenianie AI jest wstrzymane do $1"
+  },
+  "warnAiLimit": {
+    "message": "Do automatycznej oceny trafia najwyżej 300 wiadomości na godzinę i ten limit został osiągnięty. Automatyczne ocenianie jest wstrzymane do $1; do tego czasu poczta od nieznanych nadawców jest traktowana jak poczta bez oceny AI. „Przetestuj AI na zaznaczonych” nadal wysyła wiadomości, które potwierdzisz."
   },
   "logWouldAddScoped": {
     "message": "Do czarnej listy trafiłby wpis: $1 ($2)"
@@ -1335,7 +1926,7 @@
     "message": "Foldery wysłanej poczty"
   },
   "sentFoldersHint": {
-    "message": "Te foldery są obserwowane pod kątem nowej wysłanej poczty, także wysłanej z telefonu lub przez stronę dostawcy poczty, i są odczytywane podczas skanowania."
+    "message": "Te foldery są obserwowane pod kątem nowej wysłanej poczty, także wysłanej z telefonu lub przez stronę dostawcy poczty, i są odczytywane podczas skanowania. Poczta wysłana z innego urządzenia zostaje znaleziona, gdy Thunderbird pobierze folder, i wtedy odpowiedzi na nią zostają na tym komputerze: opcja „{tbCheckFolder}” w oknie „{tbFolderProperties}” folderu pobiera go przy każdym sprawdzaniu poczty."
   },
   "chooseFolder": {
     "message": "Wybierz folder"
@@ -1383,7 +1974,7 @@
     "message": "Monitorowane foldery"
   },
   "monitoredHint": {
-    "message": "Każde konto jest chronione, dopóki go nie odznaczysz. Folder Odebrane chronionego konta jest zawsze monitorowany. Dodaj foldery, do których nowa poczta trafia bezpośrednio, na przykład za sprawą reguły na serwerze."
+    "message": "Każde konto jest chronione, dopóki go nie odznaczysz. Folder Odebrane chronionego konta jest zawsze monitorowany. Dodaj foldery, do których nowa poczta trafia bezpośrednio, na przykład za sprawą reguły na serwerze. Poczta, która już jest w dodanym folderze, pozostaje nietknięta."
   },
   "incomingAccountsTitle": {
     "message": "Konta i monitorowane foldery"
@@ -1476,7 +2067,7 @@
     "message": "wysyłane dane"
   },
   "aiHint": {
-    "message": "Usługa AI otrzymuje nadawcę, adres Reply\u2011To, jeśli występuje, odbiorców, temat, datę i pierwsze 20 000 znaków treści, a odpowiedzieć może wyłącznie prawdopodobieństwem od 0,00 do 1,00."
+    "message": "Usługa AI otrzymuje adres nadawcy, adres Reply\u2011To, jeśli występuje, i adresy odbiorców, wszystkie bez imion i nazw, temat, datę i pierwsze 20 000 znaków treści w postaci, w jakiej napisał ją nadawca, więc mogą się w niej znaleźć imiona i nazwiska, podpisy i cytowane wcześniejsze wiadomości, a odpowiedzieć może wyłącznie prawdopodobieństwem od 0,00 do 1,00. Nieznani nadawcy to wszyscy, do których nie piszesz, także sklepy, banki i usługi: każda ich wiadomość jest wysyłana, z wyjątkiem zaszyfrowanej w całości. Aby poczta nadawcy zostawała na tym komputerze, zaufaj mu albo zaznacz w panelu AI, w części Prywatność, opcję „Ufaj nadawcom, których pocztę usługa AI przepuściła”, która sama ufa zweryfikowanemu nadawcy, gdy dwie jego wiadomości przeszły ocenę. Odpowiedzi w rozmowach z Tobą lub z osobami, którym ufasz, zostają na tym komputerze, dopóki ich opcja w części Prywatność jest włączona. Osoby, do których piszesz, są odczytywane z folderów wysłanej poczty tak, jak Thunderbird je pobrał: opcja „{tbCheckFolder}” w oknie „{tbFolderProperties}” folderu pobiera go przy każdym sprawdzaniu poczty."
   },
   "aiSecretsHint": {
     "message": "Klucze API i dane logowania są przechowywane w profilu programu Thunderbird bez szyfrowania. Nigdy nie trafiają do logu ani do eksportu."
@@ -1485,16 +2076,16 @@
     "message": "Prywatność"
   },
   "overviewPrivacy": {
-    "message": "Listy, ustawienia i log zostają w Twoim profilu programu Thunderbird. Block Spam samoczynnie wysyła wyłącznie pocztę od nieznanych nadawców, czyli tych spoza obu list, i tylko do dodanych przez Ciebie usług AI."
+    "message": "Listy, ustawienia i log zostają w Twoim profilu programu Thunderbird; tylko prompt trafia do usług AI, z każdą wiadomością i z przykładowymi wiadomościami ich testu, także zaraz po zapisaniu usługi. Block Spam samoczynnie wysyła wyłącznie pocztę od nieznanych nadawców, czyli tych spoza obu list, i tylko do dodanych przez Ciebie usług AI. Wyjątki to wiadomość, którą samodzielnie oceniasz w ramach testu, oraz, gdy masz skrzynkę przekazującą, przekazana wiadomość, której pierwotnego nadawcy nie udało się znaleźć."
   },
   "privacyProvider": {
-    "message": "Co usługa AI robi z otrzymaną pocztą, określa regulamin jej dostawcy. Bez usługi AI albo z usługą działającą na tym komputerze poczta w ogóle nie opuszcza komputera."
+    "message": "Co usługa AI robi z otrzymaną pocztą, określa regulamin jej dostawcy. Poczta zostaje na tym komputerze tylko wtedy, gdy każda usługa AI, która może ją otrzymać, działa na tym komputerze, razem z modelem, z którego korzysta: gdy usługa nie odpowiada, pocztę dostaje następna z listy, a lokalny pośrednik do usługi w chmurze przesyła ją dalej."
   },
   "privacyAccess": {
     "message": "Block Spam prosi program Thunderbird tylko o potrzebne uprawnienia, nigdy o pełny dostęp do programu Thunderbird i komputera."
   },
   "privacyText": {
-    "message": "Nic innego nie opuszcza tego komputera, poza wiadomościami, które samodzielnie oceniasz w ramach testu. Block Spam nie zbiera danych o użyciu i nie nawiązuje żadnych innych połączeń sieciowych."
+    "message": "Nic innego nie opuszcza tego komputera, poza wiadomościami, które samodzielnie oceniasz w ramach testu, i Twoim promptem, który usługa AI otrzymuje z każdą wiadomością i z wbudowanymi przykładowymi wiadomościami, także zaraz po zapisaniu usługi. Poza ocenianiem poczty Block Spam łączy się tylko z dodanymi przez Ciebie usługami AI: aby je przetestować na tych przykładowych wiadomościach, aby pobrać ich modele, a w przypadku planu ChatGPT, aby się zalogować i utrzymać logowanie. Żadne z tych połączeń nie zawiera Twojej poczty, a dane o użyciu nie są zbierane. Każde zapytanie, także to z pocztą do oceny, podaje nazwę programu Thunderbird i adres dodatku, w którym jest losowy identyfikator tego profilu Thunderbirda: ten sam dla każdej usługi, zmienia się tylko wtedy, gdy Block Spam zostanie zainstalowany ponownie."
   },
   "servicesTitle": {
     "message": "Usługi AI"
@@ -1575,13 +2166,13 @@
     "message": "Model decyzyjny firmy TypeSafe. Może odpowiedzieć wyłącznie prawdopodobieństwem i jest najtańszym oraz najszybszym wyborem."
   },
   "presetHint_openrouter_decisions": {
-    "message": "Jev i inne modele decyzyjne dostępne przez konto OpenRouter."
+    "message": "Jev i inne modele decyzyjne dostępne przez konto OpenRouter. To, czy poczta jest przechowywana, zależy od Twoich ustawień prywatności w OpenRouter: dopuść tylko dostawców, którzy nie zapisują promptów i nie trenują na nich modeli."
   },
   "presetHint_cloudflare_clef": {
     "message": "Model decyzyjny firmy Cloudflare, rozliczany przez konto Cloudflare. Wymaga identyfikatora konta i tokenu API."
   },
   "presetHint_local_systemone": {
-    "message": "Model decyzyjny udostępniany na tym komputerze przez basal, na przykład Bielik-One. Poczta nie opuszcza komputera."
+    "message": "Model decyzyjny udostępniany na tym komputerze przez basal, na przykład Bielik-One. Poczta nie opuszcza komputera, dopóki model działa tutaj."
   },
   "presetHint_openai_decisions": {
     "message": "Usługa Decisions firmy OpenAI z modelem gpt-6-luna. Używa klucza API OpenAI."
@@ -1590,16 +2181,16 @@
     "message": "Modele czatu firmy OpenAI, z kluczem API."
   },
   "presetHint_gemini": {
-    "message": "Gemini, z kluczem API z Google AI Studio."
+    "message": "Gemini, z kluczem API z Google AI Studio. Przy darmowym kluczu Google może wykorzystywać pocztę do ulepszania swoich produktów i mogą ją czytać ludzie: użyj klucza projektu z włączonymi płatnościami."
   },
   "presetHint_openrouter": {
-    "message": "Dowolny model czatu dostępny przez konto OpenRouter."
+    "message": "Dowolny model czatu dostępny przez konto OpenRouter. To, który dostawca dostaje pocztę i czy ją przechowuje, zależy od Twoich ustawień prywatności w OpenRouter: dopuść tylko dostawców, którzy nie zapisują promptów i nie trenują na nich modeli."
   },
   "presetHint_ollama": {
-    "message": "Model uruchamiany na tym komputerze przez Ollama. Poczta nie opuszcza komputera."
+    "message": "Model uruchamiany na tym komputerze przez Ollama. Poczta nie opuszcza komputera, dopóki model działa tutaj, a nie w chmurze Ollama."
   },
   "presetHint_lmstudio": {
-    "message": "Model uruchamiany na tym komputerze przez LM Studio. Poczta nie opuszcza komputera."
+    "message": "Model uruchamiany na tym komputerze przez LM Studio. Poczta nie opuszcza komputera, dopóki model działa tutaj."
   },
   "presetHint_custom": {
     "message": "Dostawca spoza tej listy, na przykład Mistral, Groq lub DeepSeek, albo własny serwer. Działa z każdą usługą, która przyjmuje zapytania w formacie API OpenAI, a tak robi większość. Podajesz adres, model i klucz."
@@ -1688,6 +2279,9 @@
   "diag_refused": {
     "message": "Model odmówił odpowiedzi."
   },
+  "diag_tool_call": {
+    "message": "Model zamiast odpowiedzieć poprosił o użycie narzędzia, więc jego odpowiedź się nie liczy. Podłącz zwykły model bez narzędzi i konektorów."
+  },
   "diag_not_number": {
     "message": "Odpowiedź nie była liczbą od 0,00 do 1,00."
   },
@@ -1705,6 +2299,12 @@
   },
   "diag_endpoint_invalid": {
     "message": "Adres usługi jest nieprawidłowy."
+  },
+  "diag_addresses_unreadable": {
+    "message": "Thunderbird nie odczytał nagłówków ani adresów jednej z wiadomości, więc skanowanie trzeba uruchomić ponownie."
+  },
+  "diag_consent_withdrawn": {
+    "message": "Thunderbird nie pozwala już Block Spam wysyłać poczty do usług AI. Edytuj usługę i naciśnij „Zapisz”, aby znów zezwolić na udostępnianie komunikacji osobistej i danych umożliwiających identyfikację."
   },
   "diagServiceSaid": {
     "message": "Jej komunikat: „$1”."
@@ -1851,10 +2451,109 @@
     "message": "Block Spam będzie w tle wysyłać pocztę od nieznanych nadawców, czyli tych spoza obu list, do $1, aby uzyskać prawdopodobieństwo spamu."
   },
   "consentWhat": {
-    "message": "Wysyłane są: nadawca, adres Reply\u2011To, jeśli występuje, odbiorcy, temat, data i pierwsze 20 000 znaków treści. Załączniki, treści zdalne i pozostałe nagłówki nigdy nie są wysyłane."
+    "message": "Wysyłane są: adres nadawcy, adres Reply\u2011To, jeśli występuje, i adresy odbiorców, wszystkie bez imion i nazw, temat, data i pierwsze 20 000 znaków treści w postaci, w jakiej napisał ją nadawca, więc mogą się w niej znaleźć imiona i nazwiska, podpisy i cytowane wcześniejsze wiadomości. Załączniki, treści zdalne i pozostałe nagłówki nigdy nie są wysyłane. Nieznani nadawcy to wszyscy, do których nie piszesz, także sklepy, banki i usługi: każda ich wiadomość jest wysyłana. Wiadomość zaszyfrowana w całości zostaje na tym komputerze, a wiadomość zaszyfrowana tylko w części może wysłać adresy, temat, datę i treść spoza zaszyfrowanej części. Aby poczta nadawcy zostawała na tym komputerze, zaufaj mu. Twój prompt trafia do usługi z każdą wiadomością i z wbudowanymi przykładowymi wiadomościami, na których jest testowana, także zaraz po jej zapisaniu."
   },
   "consentNever": {
-    "message": "Poczta od nadawców z białej listy nigdy nie jest nigdzie wysyłana."
+    "message": "Podczas filtrowania poczta od nadawców z którejkolwiek listy nigdy nie jest nigdzie wysyłana. Wyjątki to wiadomość, którą samodzielnie oceniasz w ramach testu, oraz, gdy masz skrzynkę przekazującą, przekazana wiadomość, której pierwotnego nadawcy nie udało się znaleźć."
+  },
+  "plainModelHint": {
+    "message": "Użyj zwykłego modelu, bez narzędzi i konektorów do poczty, plików czy internetu, bo trafia do niego treść poczty od nieznanych nadawców."
+  },
+  "diag_answer_error": {
+    "message": "Usługa zakończyła odpowiedź błędem."
+  },
+  "apTestNotSpamHigh": {
+    "message": "Usługa odpowiada, ale zwykła wiadomość od klienta otrzymała ocenę $1, powyżej progu $2: prawdziwa poczta trafiałaby do Spamu. Sprawdź model lub prompt."
+  },
+  "diag_all_spam": {
+    "message": "Zwykła wiadomość od klienta otrzymała ocenę powyżej progu, więc prawdziwa poczta trafiałaby do Spamu."
+  },
+  "remedy_all_spam": {
+    "message": "Oceniła zwykłą wiadomość od klienta powyżej progu, więc prawdziwa poczta trafiałaby do Spamu. Sprawdź jej model i prompt, a potem edytuj ją i naciśnij „Zapisz”."
+  },
+  "remedyMany_all_spam": {
+    "message": "Oceniły zwykłą wiadomość od klienta powyżej progu, więc prawdziwa poczta trafiałaby do Spamu. Sprawdź ich modele i prompt, a potem edytuj każdą z nich i naciśnij „Zapisz”."
+  },
+  "reason_ai_cut_off": {
+    "message": "Odpowiedź usługi AI została ucięta albo była o wiele za długa, więc wiadomość nie trafiła do żadnej innej usługi"
+  },
+  "keyHintSpend": {
+    "message": "Ustaw u dostawcy miesięczny limit wydatków dla tego klucza."
+  },
+  "chatgptLoginStaysTitle": {
+    "message": "Twoje logowanie do OpenAI w Thunderbirdzie"
+  },
+  "chatgptLoginStays": {
+    "message": "Twoje logowanie na stronie OpenAI zostaje w Thunderbirdzie. Aby je zakończyć, usuń ciasteczka openai.com i chatgpt.com w Thunderbirdzie (Ustawienia, Prywatność i bezpieczeństwo, Treści z sieci)."
+  },
+  "consentRedacted": {
+    "message": "Linki są wysyłane bez tego, co następuje po ? lub #, a kody, hasła, długie numery i ciągi podobne do tokenów są zastępowane, aby jednorazowe kody, hasła tymczasowe i linki do resetowania haseł zostawały na tym komputerze."
+  },
+  "chatgptNumberedName": {
+    "message": "Plan ChatGPT $1"
+  },
+  "chatgptSignInHints": {
+    "message": "Każde logowanie wysyła do OpenAI losowy identyfikator tej usługi, za każdym razem ten sam, a pierwsze także nazwę Block Spam. Ponowne logowanie w karcie otwartej przez Block Spam wskazuje też Twoje konto, aby OpenAI je zaproponowało: podaje jego adres w OpenAI, a jeśli nie było wylogowania, także token ID ostatniego logowania. Adres, który kopiujesz lub otwierasz w innej przeglądarce, nie zawiera żadnego z nich."
+  },
+  "apTestHeld": {
+    "message": "Przykładowa wiadomość otrzymała ocenę $1, ale usługa nie będzie używana, dopóki jej nie edytujesz i nie naciśniesz „Zapisz”."
+  },
+  "endpointKeyHint": {
+    "message": "Nie wpisuj klucza w adresie: eksport zachowuje adres tak, jak go wpisano, a na klucz jest pole „Klucz API”."
+  },
+  "chatgptRemoveFirst": {
+    "message": "Zanim usuniesz Block Spam, usuń tę usługę albo użyj „Zresetuj wszystko…”: wtedy OpenAI kończy logowanie, a samo usunięcie dodatku tego nie robi."
+  },
+  "remedy_tool_call": {
+    "message": "Jej model zamiast odpowiedzieć poprosił o użycie narzędzia. Użyj zwykłego modelu, bez narzędzi i konektorów do poczty, plików czy internetu, bo trafia do niego treść poczty od nieznanych nadawców. Potem edytuj tę usługę i naciśnij „Zapisz”."
+  },
+  "remedyMany_tool_call": {
+    "message": "Ich modele zamiast odpowiedzieć poprosiły o użycie narzędzia. Użyj zwykłych modeli, bez narzędzi i konektorów do poczty, plików czy internetu, bo trafia do nich treść poczty od nieznanych nadawców. Potem edytuj każdą z nich i naciśnij „Zapisz”."
+  },
+  "remedy_edit": {
+    "message": "Zapytania do niej zawodzą bez względu na treść, także z wbudowaną przykładową wiadomością. Edytuj tę usługę, sprawdź jej ustawienia i naciśnij „Zapisz”."
+  },
+  "remedyMany_edit": {
+    "message": "Zapytania do nich zawodzą bez względu na treść, także z wbudowaną przykładową wiadomością. Edytuj każdą z nich, sprawdź jej ustawienia i naciśnij „Zapisz”."
+  },
+  "errorServiceChanged": {
+    "message": "Ta usługa została w międzyczasie zmieniona, w innym oknie albo przez import, więc niczego nie zapisano. Zamknij edytor i otwórz go ponownie."
+  },
+  "resetGrantsTitle": {
+    "message": "Niektóre uprawnienia mogły pozostać"
+  },
+  "resetGrantsKept": {
+    "message": "Wszystko inne zostało zresetowane, ale Thunderbird nadal przyznaje Block Spam: $1. Możesz to usunąć w sekcji Dodatki i motywy, w uprawnieniach Block Spam."
+  },
+  "resetGrantsUnread": {
+    "message": "Wszystko inne zostało zresetowane, ale Thunderbird nie podał, jakie uprawnienia Block Spam nadal ma. Sprawdź je w sekcji Dodatki i motywy, w uprawnieniach Block Spam."
+  },
+  "warnConsentCarried": {
+    "message": "Wysyłanie poczty do usług AI zostało dozwolone w Block Spam, zanim Thunderbird zaczął o to pytać. Teraz Thunderbird sam przechowuje to uprawnienie: zezwól na nie, aby było tam widoczne i można je było tam cofnąć. Jeśli tam odmówisz, wysyłanie się zatrzyma."
+  },
+  "consentCarriedAllow": {
+    "message": "Zezwól w Thunderbirdzie"
+  },
+  "cause_consent_carried": {
+    "message": "uprawnienie do wysyłania poczty nie jest zapisane w Thunderbirdzie"
+  },
+  "signInSessionOpen": {
+    "message": "OpenAI nie potwierdziło zakończenia sesji tego logowania. Block Spam zapyta o to OpenAI ponownie przy następnym uruchomieniu Thunderbirda. Aplikację możesz też odłączyć w ustawieniach ChatGPT."
+  },
+  "modelSearch": {
+    "message": "Szukaj modelu"
+  },
+  "modelsShown": {
+    "message": "Menu pokazuje $1 z $2 modeli. Wpisz część nazwy, aby znaleźć inny."
+  },
+  "signInError_provider_unknown": {
+    "message": "OpenAI zgłosiło błąd, którego Block Spam nie zna. Rozpocznij logowanie ponownie."
+  },
+  "keyPasteFor": {
+    "message": "Wklej klucz dla $1"
+  },
+  "problem_endpoint_secret": {
+    "message": "Adres nie może zawierać nazwy użytkownika, hasła, „?” ani „#”. Klucz wpisz w polu klucza."
   },
   "consentAgree": {
     "message": "Zaakceptuj i zapisz"
@@ -1893,7 +2592,7 @@
     "message": "Domyślny prompt jest po angielsku, bo to model go czyta. Własny możesz napisać w dowolnym języku."
   },
   "outputLineLabel": {
-    "message": "W przypadku modeli czatu zawsze dodawany jest ten wiersz. Nie można go zmienić:"
+    "message": "W przypadku modeli czatu po prompcie zawsze dodawane są te wiersze, a w miejsce <token> przy każdym żądaniu trafia nowa losowa wartość. Nie można ich zmienić:"
   },
   "promptSave": {
     "message": "Zapisz prompt"
@@ -1914,19 +2613,16 @@
     "message": "Użycie własnego planu ChatGPT"
   },
   "chatgptConsentText": {
-    "message": "Block Spam będzie w tle wysyłać pocztę od nieznanych nadawców, czyli tych spoza obu list, do OpenAI, aby uzyskać prawdopodobieństwo spamu. Te żądania są wliczane do planu ChatGPT."
+    "message": "Block Spam będzie w tle wysyłać pocztę od nieznanych nadawców, czyli tych spoza obu list, do OpenAI na adres $1, aby uzyskać prawdopodobieństwo spamu. Te żądania są wliczane do planu ChatGPT."
   },
   "chatgptConsentManage": {
-    "message": "Logujesz się na stronie OpenAI. Block Spam nigdy nie widzi hasła. Użycie możesz w każdej chwili sprawdzić i ograniczyć w ustawieniach ChatGPT."
+    "message": "Logujesz się na stronie OpenAI pod adresem $1. Block Spam nigdy nie widzi hasła. Użycie możesz w każdej chwili sprawdzić i ograniczyć w ustawieniach ChatGPT. Po zalogowaniu na karcie Twoje logowanie na stronie OpenAI zostaje w Thunderbirdzie; przy „$2” nie zostaje."
   },
   "chatgptContinue": {
     "message": "Kontynuuj z ChatGPT"
   },
   "chatgptDefaultName": {
     "message": "Plan ChatGPT"
-  },
-  "chatgptNamedAccount": {
-    "message": "Plan ChatGPT ($1)"
   },
   "chatgptSignedOut": {
     "message": "Brak zalogowania."
@@ -1947,7 +2643,7 @@
     "message": "Sesja może być nadal otwarta"
   },
   "chatgptRevocationUnconfirmed": {
-    "message": "Dane logowania usunięto z tego komputera, ale OpenAI nie potwierdziło zakończenia sesji. Aplikację możesz odłączyć w ustawieniach ChatGPT."
+    "message": "Block Spam nie używa już tego logowania, ale OpenAI nie potwierdziło zakończenia jego sesji. Block Spam zapyta o to OpenAI ponownie przy następnym uruchomieniu Thunderbirda. Aplikację możesz też odłączyć w ustawieniach ChatGPT."
   },
   "chatgptWelcomeTitle": {
     "message": "Używasz swojego planu ChatGPT"
@@ -2045,6 +2741,39 @@
   "cmdTrustDomain": {
     "message": "Zaufaj domenie nadawcy"
   },
+  "blockAnyway": {
+    "message": "Zablokuj $1 mimo to"
+  },
+  "notifyForgedMoved": {
+    "message": "Serwer odbiorczy twierdzi, że ta wiadomość nie pochodzi od $1: trafiła do Spamu, a $1 nie trafia na czarną listę."
+  },
+  "notifyForgedKept": {
+    "message": "Serwer odbiorczy twierdzi, że ta wiadomość nie pochodzi od $1, więc $1 nie trafia na czarną listę."
+  },
+  "logTitle_move_junk_forged": {
+    "message": "Serwer odbiorczy twierdzi, że ta wiadomość nie pochodzi od $1: tylko ona trafi do Spamu i nikt nie trafi na czarną listę."
+  },
+  "reason_ai_too_large": {
+    "message": "Ocena AI przekracza próg, ale wiadomość jest większa niż 5 MB, więc oceniono ją bez treści i nadawca nie trafia na czarną listę"
+  },
+  "reason_ai_text_unread": {
+    "message": "Ocena AI przekracza próg, ale Thunderbird nie mógł odczytać treści wiadomości, więc oceniono ją bez treści i nadawca nie trafia na czarną listę"
+  },
+  "reason_ai_type_untold": {
+    "message": "Ocena AI przekracza próg, ale nagłówki wiadomości podają różne formaty, więc oceniono ją bez treści i nadawca nie trafia na czarną listę"
+  },
+  "notifyOwnMoved": {
+    "message": "Przeniesiono do Spamu wiadomości z Twoich adresów: $1. Twoje adresy nigdy nie trafiają na czarną listę."
+  },
+  "tipOwnBlock": {
+    "message": "Przenosi wiadomość do Spamu. Twoje adresy nigdy nie trafiają na czarną listę."
+  },
+  "logTitle_move_junk_own": {
+    "message": "$1 to jeden z Twoich adresów, a te nigdy nie trafiają na czarną listę: do Spamu trafi tylko ta wiadomość."
+  },
+  "logTitle_move_junk_recovered": {
+    "message": "Pole „Od” tej wiadomości nie zawiera zwykłego adresu, a $1 to tylko to, co w nim widać: do Spamu trafi tylko ta wiadomość i nikt nie trafi na czarną listę."
+  },
   "colCommand": {
     "message": "Polecenie"
   },
@@ -2136,13 +2865,13 @@
     "message": "Skrzynki przekazujące"
   },
   "forwardingHint": {
-    "message": "Niektóre skrzynki przekazują pocztę we własnym imieniu, więc wiadomość pokazuje jako nadawcę skrzynkę przekazującą. Dodaj je tutaj: ich wiadomości są wtedy rozpatrywane według pierwotnego nadawcy."
+    "message": "Niektóre skrzynki przekazują pocztę we własnym imieniu, więc wiadomość pokazuje jako nadawcę skrzynkę przekazującą. Dodaj je tutaj: ich wiadomości są wtedy rozpatrywane według pierwotnego nadawcy. Wiadomość, której pierwotnego nadawcy nie udało się ustalić, jest traktowana jak poczta od nieznanego nadawcy, czyli spoza obu list, chyba że wybierzesz niżej, by nigdy nie trafiała do usługi AI."
   },
   "forwardingHowTo": {
     "message": "Jak to rozpoznać: jeśli przekazana wiadomość pokazuje jako nadawcę pierwotnego autora, niczego nie musisz konfigurować. Jeśli pokazuje skrzynkę, która ją przekazała, dodaj tę skrzynkę tutaj, wystarczy raz."
   },
   "forwardingMore": {
-    "message": "Zaufanie do skrzynki przekazującej nigdy nie przechodzi dalej: wiadomość, której pierwotnego nadawcy nie udało się ustalić, jest traktowana jak poczta od nieznanego nadawcy, czyli spoza obu list."
+    "message": "Zaufanie do skrzynki przekazującej nigdy nie przechodzi na pocztę, którą przekazuje."
   },
   "forwardingMailboxLabel": {
     "message": "Adres skrzynki:"
@@ -2154,7 +2883,7 @@
     "message": "Gdy pierwotnego nadawcy nie ma w nagłówkach wiadomości, jest on odczytywany z pierwszego wiersza treści, który zaczyna się od jednej z tych etykiet. Etykiety oddziel przecinkami."
   },
   "forwardLabelsMore": {
-    "message": "Dopiero potem sprawdzana jest załączona wiadomość. Dodaj etykietę, którą skrzynka przekazująca umieszcza przed pierwotnym nadawcą."
+    "message": "Dopiero potem, i tylko w wiadomości przekazanej jako załącznik, sprawdzana jest załączona wiadomość. Dodaj etykietę, którą skrzynka przekazująca umieszcza przed pierwotnym nadawcą."
   },
   "forwardLabelsUnused": {
     "message": "Etykiety nie są jeszcze używane: na liście nie ma żadnej skrzynki przekazującej."
@@ -2166,7 +2895,7 @@
     "message": "Eksport"
   },
   "exportHint": {
-    "message": "Jeden plik z listami, ustawieniami i usługami AI, bez ich kluczy i danych logowania. Wpisy i foldery konta są zapisywane z adresem e\u2011mail tego konta."
+    "message": "Jeden plik z listami, ustawieniami i usługami AI, bez ich kluczy i danych logowania. Wpisy i foldery konta są zapisywane z adresem e\u2011mail tego konta. Zawiera wszystkich, do których piszesz, więc chroń go tak jak swoją pocztę."
   },
   "exportButton": {
     "message": "Eksportuj do pliku…"
@@ -2214,7 +2943,7 @@
     "message": "Zastąpić listy, ustawienia i usługi AI?"
   },
   "importReplaceText": {
-    "message": "Obecne listy, ustawienia i usługi AI zostaną zastąpione zawartością pliku. Klucze i dane logowania zostaną usunięte z tego komputera. Tej czynności nie można cofnąć."
+    "message": "Obecne listy, ustawienia i usługi AI zostaną zastąpione zawartością pliku. Klucze zostaną usunięte z tego komputera, a logowania zakończone. Tej czynności nie można cofnąć."
   },
   "importReplaceConfirm": {
     "message": "Zastąp"
@@ -2400,7 +3129,7 @@
     "message": "Wysyła zaznaczone wiadomości do usług AI i zapisuje oceny w logu. Nic nie zostaje przeniesione."
   },
   "popupScoreConfirm": {
-    "message": "Zaznaczone wiadomości: $1. Ich treść zostanie wysłana do usług AI, także w przypadku nadawców z list. Nic nie zostanie przeniesione i żaden wpis nie powstanie. Oceny pojawią się w logu."
+    "message": "Zaznaczone wiadomości: $1. Ich treść zostanie wysłana do $2, także w przypadku nadawców z list. Nic nie zostanie przeniesione i żaden wpis nie powstanie. Oceny pojawią się w logu."
   },
   "popupScoreTooMany": {
     "message": "Aby ocenić wiadomości za jednym razem, zaznacz ich najwyżej $1."
@@ -2418,13 +3147,13 @@
     "message": "Ocenione wiadomości: $1. Bez oceny: $2. Oceny i przyczyny są w logu."
   },
   "popupScoreNone_one": {
-    "message": "Żadna usługa AI nie odpowiedziała: wiadomość nie otrzymała oceny. Przyczynę podaje log."
+    "message": "Wiadomość nie otrzymała oceny. Przyczynę podaje log."
   },
   "popupScoreNone_few": {
-    "message": "Żadna usługa AI nie odpowiedziała: żadna z $1 wiadomości nie otrzymała oceny. Przyczynę podaje log."
+    "message": "Żadna z $1 wiadomości nie otrzymała oceny. Przyczynę podaje log."
   },
   "popupScoreNone_many": {
-    "message": "Żadna usługa AI nie odpowiedziała: żadna z $1 wiadomości nie otrzymała oceny. Przyczynę podaje log."
+    "message": "Żadna z $1 wiadomości nie otrzymała oceny. Przyczynę podaje log."
   },
   "popupNothingSelected": {
     "message": "Najpierw zaznacz jedną lub kilka wiadomości na liście wiadomości."
@@ -2446,6 +3175,9 @@
   },
   "notifyUnknownSender": {
     "message": "Przekazane wiadomości bez znanego pierwotnego nadawcy: $1. Nie dodano dla nich wpisu."
+  },
+  "notifyRecoveredSender": {
+    "message": "Wiadomości, których pole „Od” nie zawiera zwykłego adresu: $1. Nie dodano dla nich wpisu."
   },
   "notifyMovedToJunk": {
     "message": "Przeniesiono do Spamu: $1"

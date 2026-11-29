@@ -1,8 +1,8 @@
 // DOM helpers shared by the settings page and the popup. Content is always set as
 // text, never as HTML.
 
-import { t, tCode } from "../tb/i18n";
-import { RequestError } from "../tb/protocol";
+import { ISOLATE_END, ISOLATE_START, t, tCode } from "../tb/i18n";
+import { RequestError, send } from "../tb/protocol";
 import { addressPieces, breakableParts } from "./format";
 import { icon } from "./icons";
 import type { IconName } from "./icons";
@@ -20,16 +20,11 @@ interface Props {
   placeholder?: string;
   href?: string;
   for?: string;
-  name?: string;
-  min?: string;
-  max?: string;
-  step?: string;
   label?: string;
   rows?: number;
   checked?: boolean;
   disabled?: boolean;
   selected?: boolean;
-  readOnly?: boolean;
   hidden?: boolean;
   open?: boolean;
   colSpan?: number;
@@ -215,13 +210,30 @@ export function address(value: string, tail = ""): HTMLElement {
   return span;
 }
 
+/** A value between the marks of `isolated`. */
+const ISOLATED_VALUE = new RegExp(`${ISOLATE_START}([^${ISOLATE_START}${ISOLATE_END}]*)${ISOLATE_END}`, "g");
+
 /**
  * A sentence, a label or a name that may hold addresses or domains: each of them is
  * built with address(), so that it breaks like one wherever it is shown.
  */
 export function addressed(text: string): Child[] {
+  // A value that came from mail or a server (see `isolated`) is drawn as a <bdi>, without its marks: whatever
+  // direction it holds, the words after it stay in their order.
+  const children: Child[] = [];
+  let last = 0;
+  for (const match of text.matchAll(ISOLATED_VALUE)) {
+    children.push(...addressedPlain(text.slice(last, match.index)));
+    children.push(h("bdi", {}, ...addressedPlain(match[1] ?? "")));
+    last = match.index + match[0].length;
+  }
+  children.push(...addressedPlain(text.slice(last)));
+  return children;
+}
+
+function addressedPlain(text: string): Child[] {
   // What closes the sentence or the bracket right after an address goes with it, so that it never starts a line.
-  return addressPieces(text).map((piece) => (piece.address ? address(piece.text, piece.tail) : piece.text));
+  return text === "" ? [] : addressPieces(text).map((piece) => (piece.address ? address(piece.text, piece.tail) : piece.text));
 }
 
 /** A link to a page outside Thunderbird. It opens in the default browser. */
@@ -309,7 +321,7 @@ export function checkRow(id: string, label: string, onchange: (checked: boolean)
   return { input, row: h("div", { class: "check" }, input, h("label", { for: id, text: label })) };
 }
 
-export type BarKind = "information" | "success" | "warning" | "critical";
+type BarKind = "information" | "success" | "warning" | "critical";
 
 const BAR_ICONS: Record<BarKind, IconName> = { information: "info", success: "success", warning: "warning", critical: "critical" };
 
@@ -328,7 +340,7 @@ export function closeButton(onclick: () => void): HTMLButtonElement {
  * Where the keyboard goes on when a bar is closed and no control is named for it: the first control that follows
  * the bar in its pane and can be reached with Tab, or else the title of the pane. It is never left on nothing.
  */
-export function focusAfter(element: Element): void {
+function focusAfter(element: Element): void {
   const pane = element.closest("section.pane");
   const next = [...(pane ?? document.body).querySelectorAll<HTMLElement>(FOCUSABLE)].find(
     (candidate) =>
@@ -380,7 +392,7 @@ export function fieldError(field: HTMLElement, id: string): FieldError {
   };
 }
 
-export interface InlineStatus {
+interface InlineStatus {
   element: HTMLElement;
   set(message: string, kind?: "plain" | "ok" | "error"): void;
   /** Like set, for a confirmation such as "Saved.": it leaves by itself after a few seconds. */
@@ -519,7 +531,7 @@ function focusAfterRemoval(container: Element, kind: string | null): void {
 }
 
 /** The title of the pane an element is in. It can take the focus. */
-export function paneTitle(element: Element): HTMLElement | null {
+function paneTitle(element: Element): HTMLElement | null {
   return element.closest("section.pane")?.querySelector<HTMLElement>(":scope > h1") ?? null;
 }
 
@@ -529,11 +541,9 @@ export function paneTitle(element: Element): HTMLElement | null {
 /** The controls of a table row that the keyboard reaches. */
 const ROW_CONTROLS = "button, a[href]";
 
-export interface TabStop {
+interface TabStop {
   /** Call after the rows were drawn: rows that are new join, and exactly one control stays reachable with Tab. */
   sync(): void;
-  /** The control Tab enters the table at, or null while no row has one. */
-  stop(): HTMLElement | null;
 }
 
 /**
@@ -609,7 +619,7 @@ export function oneTabStop(body: HTMLElement): TabStop {
     control?.focus();
   });
   sync();
-  return { sync, stop: () => stop };
+  return { sync };
 }
 
 // ---------------------------------------------------------------------------
@@ -620,11 +630,11 @@ export function oneTabStop(body: HTMLElement): TabStop {
 const ON_MAC = typeof navigator !== "undefined" && navigator.platform.startsWith("Mac");
 
 /** "Undo" with the shortcut that does the same, as the platform writes it. */
-export function undoLabel(): string {
+function undoLabel(): string {
   return t("undoKey", ON_MAC ? "\u2318Z" : "Ctrl+Z");
 }
 
-export interface Notice {
+interface Notice {
   element: HTMLElement;
   /**
    * Shows a confirmation. It stays until the next action here, or until its close button
@@ -723,10 +733,10 @@ export function notice(afterClose?: () => HTMLElement | null): Notice {
 
 /**
  * Before a row of a list is removed: moves the keyboard focus to the remove button of
- * the row after it, or else of the row before it, or else to the given control, so
- * that the focus does not vanish with the row.
+ * the row after it, or else of the row before it, so that the focus does not vanish
+ * with the row.
  */
-export function focusNeighbor(row: Element, fallback: HTMLElement | null): void {
+function focusNeighbor(row: Element): void {
   const find = (start: Element | null, step: (element: Element) => Element | null): HTMLElement | null => {
     for (let sibling = start; sibling !== null; sibling = step(sibling)) {
       const candidate = sibling.querySelector<HTMLElement>("button.remove");
@@ -736,11 +746,7 @@ export function focusNeighbor(row: Element, fallback: HTMLElement | null): void 
     }
     return null;
   };
-  const target =
-    find(row.nextElementSibling, (element) => element.nextElementSibling) ??
-    find(row.previousElementSibling, (element) => element.previousElementSibling) ??
-    fallback;
-  target?.focus();
+  (find(row.nextElementSibling, (element) => element.nextElementSibling) ?? find(row.previousElementSibling, (element) => element.previousElementSibling))?.focus();
 }
 
 /** The remove button of a row: one icon everywhere, a trash can. */
@@ -814,12 +820,11 @@ export function tNodes(key: string, ...parts: (Node | string)[]): Child[] {
 // ---------------------------------------------------------------------------
 // Dialogs.
 
-export interface DialogOptions {
+interface DialogOptions {
   title: string;
   /** Paragraphs of the message. */
   body: (string | Node)[];
   confirmLabel: string;
-  cancelLabel?: string;
   /** For messages that can only be acknowledged. */
   hideCancel?: boolean;
   /** The confirm button deletes something: it gets the destructive style. */
@@ -894,7 +899,7 @@ export function dialog(options: DialogOptions): Promise<DialogResult> {
       },
       options.danger === true ? "destructive" : "primary",
     );
-    const cancel = options.hideCancel === true ? null : button(options.cancelLabel ?? t("cancel"), () => close("cancel"));
+    const cancel = options.hideCancel === true ? null : button(t("cancel"), () => close("cancel"));
     const extra = options.extraLabel === undefined ? null : button(options.extraLabel, () => close("extra"));
     append(box, [
       h("h2", { id: titleId, text: options.title }),
@@ -909,6 +914,65 @@ export function dialog(options: DialogOptions): Promise<DialogResult> {
     document.body.appendChild(box);
     box.showModal();
     (options.focus === "confirm" || cancel === null ? confirm : cancel).focus();
+  });
+}
+
+/** Asks "Scan first?", or "Wait for the scan?" while one runs: confirming waits for it, `anyway` goes ahead without it. */
+export function scanQuestion(scanning: boolean, body: string[], anyway: string): Promise<DialogResult> {
+  return dialog({
+    title: scanning ? t("scanWaitTitle") : t("scanFirstTitle"),
+    body,
+    confirmLabel: scanning ? t("scanWait") : t("scanFirst"),
+    extraLabel: anyway,
+    focus: "confirm",
+  });
+}
+
+/** Says that OpenAI did not confirm the end of a session: the sign-in is gone here, the session there may not be. */
+export function revocationUnconfirmed(text: string): Promise<DialogResult> {
+  return dialog({ title: t("chatgptRevocationTitle"), body: [text], confirmLabel: t("ok"), hideCancel: true });
+}
+
+/**
+ * Says, once a ChatGPT sign-in ended with the removal of its service or Reset, that the login on OpenAI's own page stays
+ * in Thunderbird and how to end it. `unconfirmed`, when OpenAI did not confirm the end of a session, comes first.
+ */
+export function openAiLoginStays(unconfirmed: string | null): Promise<DialogResult> {
+  return dialog({
+    title: unconfirmed === null ? t("chatgptLoginStaysTitle") : t("chatgptRevocationTitle"),
+    body: unconfirmed === null ? [t("chatgptLoginStays")] : [unconfirmed, t("chatgptLoginStays")],
+    confirmLabel: t("ok"),
+    hideCancel: true,
+  });
+}
+
+/**
+ * Asks before everything is erased, and erases it: `body` says what goes, `after` is what the page does next. The
+ * services whose end of session OpenAI did not confirm are named afterwards, as when one service is removed, and once
+ * a sign-in ended, that the login on OpenAI's own page stays in Thunderbird.
+ */
+export function resetDialog(body: string, after: () => unknown): void {
+  void dialog({
+    title: t("fatalResetTitle"),
+    body: [body],
+    confirmLabel: t("fatalResetConfirm"),
+    danger: true,
+    onConfirm: async () => {
+      const { unconfirmed, kept, signInsEnded } = await send("resetData", {});
+      await after();
+      if (unconfirmed.length > 0 || signInsEnded) {
+        await openAiLoginStays(unconfirmed.length > 0 ? t("revocationUnconfirmedOf", unconfirmed.join(", ")) : null);
+      }
+      // A permission that Thunderbird did not take back, or could not say about, is named: the reset is not silent about it.
+      if (kept === null || kept.length > 0) {
+        await dialog({
+          title: t("resetGrantsTitle"),
+          body: [kept === null ? t("resetGrantsUnread") : t("resetGrantsKept", kept.join(", "))],
+          confirmLabel: t("ok"),
+          hideCancel: true,
+        });
+      }
+    },
   });
 }
 
@@ -1121,7 +1185,7 @@ export function removedRows(redraw: () => void): RemovedRows {
         // The quiet row goes: the keyboard goes on with the row next to it, or with what follows the list.
         const row = close.closest<HTMLElement>("[data-key]");
         if (row !== null && row.contains(document.activeElement)) {
-          focusNeighbor(row, null);
+          focusNeighbor(row);
           if (row.contains(document.activeElement)) {
             focusAfter(row);
           }

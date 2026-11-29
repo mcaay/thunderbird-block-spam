@@ -1,6 +1,7 @@
 // Lists: the white list and the black list with add and remove, and the table of all
 // entries: filters by list and by source, a search, and a sort by every column.
 
+import { hidesCharacter, shownHidden } from "../../core/edit";
 import { keyOf } from "../../core/lists";
 import { SCOPE_ALL } from "../../core/types";
 import type { Entry, EntrySource } from "../../core/types";
@@ -157,11 +158,16 @@ export function listsSection(): Section {
               back === undefined
                 ? undefined
                 : async () => {
+                    // Only while the entry is still what the add left: a change made since stays.
+                    let changedSince = 0;
                     if (reply.undo.remove.length > 0) {
-                      await send("removeEntries", { keys: reply.undo.remove });
+                      changedSince += (await send("removeEntries", { keys: reply.undo.remove, wrote: reply.undo.wrote })).changedSince;
                     }
                     if (reply.undo.restore.length > 0) {
-                      await send("restoreEntries", { entries: reply.undo.restore });
+                      changedSince += (await send("restoreEntries", { entries: reply.undo.restore, wrote: reply.undo.wrote })).changedSince;
+                    }
+                    if (changedSince > 0) {
+                      throw new Error(tn("undoChangedSince", changedSince));
                     }
                   },
               back,
@@ -327,7 +333,13 @@ export function listsSection(): Section {
       row,
       t("listsRemoved", entry.value),
       () => send("removeEntries", { keys: [keyOf(entry)] }),
-      () => send("restoreEntries", { entries: [entry] }),
+      // Only while nothing took its place since.
+      async () => {
+        const { changedSince } = await send("restoreEntries", { entries: [entry], wrote: [] });
+        if (changedSince > 0) {
+          throw new Error(tn("undoChangedSince", changedSince));
+        }
+      },
       t("listsRestored", entry.value),
     );
   }
@@ -338,17 +350,20 @@ export function listsSection(): Section {
   }
 
   function row(entry: Entry): HTMLElement {
+    // An address with an invisible character, stored before such entries were refused, looks like another address and
+    // never matches mail: the character is shown, and the row says so.
+    const hidden = entry.kind === "address" && hidesCharacter(entry.value);
     const element = h(
       "tr",
       { tabIndex: -1 },
-      h("td", { class: "value" }, address(entry.value)),
+      h("td", { class: "value" }, address(hidden ? shownHidden(entry.value) : entry.value), hidden ? h("div", { class: "field-error", text: t("listsHiddenCharacter") }) : null),
       h("td", { class: "nowrap", text: listLabel(entry) }),
       showScope ? h("td", { class: "nowrap ellipsis", text: scopeLabel(entry), title: scopeLabel(entry) }) : null,
       h("td", { class: "nowrap", text: tCode("source", entry.source) }),
       h("td", { class: "nowrap ellipsis", text: formatDate(entry.addedAt), title: formatFullTime(entry.addedAt) }),
       h("td", { class: "action" }),
     );
-    element.lastElementChild?.appendChild(removeButton(t("removeNamed", entry.value), () => remove(entry, element)));
+    element.lastElementChild?.appendChild(removeButton(t("removeNamed", hidden ? shownHidden(entry.value) : entry.value), () => remove(entry, element)));
     return element;
   }
 

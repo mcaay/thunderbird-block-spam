@@ -2,9 +2,12 @@
 // that follows from it. The settings page shows one warning with a fix per problem, and
 // the popup and the toolbar button count and name them.
 
-import { resolveProtectedFolders } from "./folders";
+import { CUT_OFF_DIAGNOSTICS, SETUP_DIAGNOSTICS, SETUP_STATUSES } from "./chain";
+import { DIAGNOSTICS, parseDiagnostic } from "./diagnostics";
+import { accountWaitsForScan, resolveProtectedFolders } from "./folders";
+import type { ScoringLimit } from "./recent";
 import { aiHealth } from "./stats";
-import type { AccessPoint, FolderRef, Settings } from "./types";
+import type { AccessPoint, FolderRef, LogEntry, Settings } from "./types";
 
 /** What is needed to know about an account. */
 export interface AccountFacts {
@@ -16,18 +19,35 @@ export interface AccountFacts {
 
 export type Problem =
   /**
-   * The sent mail was not scanned (the white list holds only the user's own addresses) while something acts on
-   * unknown senders: until the scan, the people the user writes to count as such. One cause, whatever acts.
+   * No scan of the sent mail has run to its end while something acts on unknown senders: until then, the people the
+   * user writes to count as such (`acting`). One cause, whatever acts. It also names the accounts that wait for a scan
+   * of their sent mail and are not protected until then (`accountIds`), because they came after the scan.
    */
-  | ({ kind: "before-scan" } & UnknownSenderEffects)
+  | ({ kind: "before-scan"; acting: boolean; accountIds: string[] } & UnknownSenderEffects)
   /** Monitored accounts without a Junk folder, so nothing can be moved there. */
   | { kind: "no-junk"; accountIds: string[] }
   /** AI services that are switched on and need the user for the same reason: a rejected key, a missing sign-in. */
   | { kind: "attention"; remedy: Remedy; accessPointIds: string[] }
   /** AI services are switched on, none of them would be asked now, and waiting can change that. */
   | { kind: "ai-down" }
+  /**
+   * The most messages an hour, or in 24 hours (`limit`), were sent for automatic scoring: it is paused until then
+   * (epoch milliseconds). A test of selected messages still sends.
+   */
+  | { kind: "ai-limit"; until: number; limit: ScoringLimit }
   /** Mail without a verdict goes to a screening folder, but these monitored accounts have none. */
-  | { kind: "no-screening"; accountIds: string[] };
+  | { kind: "no-screening"; accountIds: string[] }
+  /**
+   * Forwarded mail whose original sender was not found went to AI services in the last days: `count` messages
+   * forwarded by these mailboxes, which may write a label that is not in the table.
+   */
+  | { kind: "forward-unresolved"; count: number; forwarders: string[] }
+  /**
+   * Mail goes to AI services on consent given in the add-on before Thunderbird asked for the permissions to send it,
+   * and this Thunderbird has those permissions now: they are to be granted there, so that it shows them and they can
+   * be withdrawn there. Sending goes on meanwhile.
+   */
+  | { kind: "consent-carried" };
 
 /**
  * What acts on mail from unknown senders, the senders on neither list.
@@ -49,23 +69,83 @@ export function actsOnUnknownSenders(effects: UnknownSenderEffects): boolean {
 }
 
 /** The kinds of problems, as the codes of their short names. */
-export const PROBLEM_KINDS = ["before-scan", "no-junk", "attention", "ai-down", "no-screening"] as const;
+export const PROBLEM_KINDS = ["before-scan", "no-junk", "attention", "ai-down", "ai-limit", "no-screening", "forward-unresolved", "consent-carried"] as const;
+
+/** How far back the Log is read for forwarded mail whose original sender was not found. */
+export const UNRESOLVED_FORWARD_DAYS = 7;
+
+/** Forwarded mail whose original sender was not found and that went to an AI service, as the Log has it: per forwarding mailbox. */
+export interface UnresolvedForwards {
+  forwarder: string;
+  count: number;
+}
+
+/**
+ * Remembers when forwarded mail without an original sender was sent to an AI service, from the decisions of the
+ * Log (tests not counted), so that the warning needs no read of the Log.
+ */
+export class UnresolvedForwardIndex {
+  private times = new Map<string, number[]>();
+
+  add(entry: Pick<LogEntry, "time" | "sender" | "via" | "test" | "sentTo">): void {
+    if (entry.test || entry.via === "" || entry.sender !== "" || (entry.sentTo?.length ?? 0) === 0) {
+      return;
+    }
+    const times = this.times.get(entry.via);
+    if (times === undefined) {
+      this.times.set(entry.via, [entry.time]);
+    } else {
+      times.push(entry.time);
+    }
+  }
+
+  clear(): void {
+    this.times.clear();
+  }
+
+  /** Per forwarding mailbox, how many such messages were decided after `since`. Older ones are forgotten. */
+  since(since: number): UnresolvedForwards[] {
+    const result: UnresolvedForwards[] = [];
+    for (const [forwarder, times] of this.times) {
+      const recent = times.filter((time) => time > since);
+      if (recent.length === 0) {
+        this.times.delete(forwarder);
+        continue;
+      }
+      this.times.set(forwarder, recent);
+      result.push({ forwarder, count: recent.length });
+    }
+    return result;
+  }
+}
 
 export interface ProblemInput {
   settings: Settings;
   accessPoints: readonly AccessPoint[];
   accounts: readonly AccountFacts[];
-  /** True while the white list holds nothing but the user's own addresses and no scan has run to its end. */
-  onlyOwnAddresses: boolean;
+  /** True while no scan of the sent mail has run to its end. Contacts learned in other ways never stand in for it. */
+  scanNeeded: boolean;
+  /** Until when automatic scoring is paused because the most messages an hour or in 24 hours were sent, or null. */
+  scoringPausedUntil?: number | null;
+  /** Which ceiling paused it, see ScoringCeiling. The one of an hour when missing. */
+  scoringLimit?: ScoringLimit | null;
+  /** Forwarded mail of the last days whose original sender was not found and that went to AI services, see UnresolvedForwardIndex. */
+  unresolvedForwards?: readonly UnresolvedForwards[];
   /** False only for a service whose host this computer is known not to allow. Without it every host counts as allowed. */
   hostGranted?: (point: AccessPoint) => boolean;
+  /**
+   * True while mail goes to AI services on consent given before Thunderbird asked for the permissions to send it, and
+   * Thunderbird has those permissions now without both granted (see the problem `consent-carried`).
+   */
+  consentCarried?: boolean;
   now: number;
 }
 
 /**
  * A scan that ran to its end without an error has put everyone the sent mail names on
  * the white list, also when that is nobody (a mailbox that has sent nothing yet). The
- * state of a scan is kept for the session only.
+ * progress of a scan is kept for the session only; the background remembers in storage
+ * what scans that ran to their end with no end date read (AppState.scanned).
  */
 export function scanIsComplete(scan: { running: boolean; cancelled: boolean; errors: readonly string[] } | null): boolean {
   return scan !== null && !scan.running && !scan.cancelled && scan.errors.length === 0;
@@ -73,32 +153,43 @@ export function scanIsComplete(scan: { running: boolean; cancelled: boolean; err
 
 /**
  * Where setup step 1, the scan of sent mail, stands.
- * - todo: nothing was learned yet and no scan ran in this session.
+ * - todo: no scan has run to its end, and none ran in this session.
  * - running: a scan is in progress. The step is not done before it ends.
- * - incomplete: the last scan was cancelled or could not read a folder: it should run again.
+ * - incomplete: the last scan was cancelled or could not read a folder, or no scan has run to its end yet (one
+ *   limited by an end date leaves the newest sent mail unread): it should run again.
  * - empty: the scan ran to its end and found no sent mail at all.
- * - done: the scan ran to its end, or contacts were learned before this session.
+ * - done: a scan ran to its end, in this session or before.
+ *
+ * `completed` is the stored fact that a scan ran to its end with no end date. Contacts learned in other ways (a
+ * message sent, the Sent folders watched, a trust by hand) never stand in for it. `learned` says whether somebody
+ * but the user is on the white list, which tells an empty mailbox from one whose contacts came some other way.
  */
-export type ScanStep = "todo" | "running" | "incomplete" | "empty" | "done";
+type ScanStep = "todo" | "running" | "incomplete" | "empty" | "done";
 
 export function scanStep(
   scan: { running: boolean; cancelled: boolean; errors: readonly string[]; scanned: number } | null,
+  completed: boolean,
   learned: boolean,
 ): ScanStep {
   if (scan === null) {
-    return learned ? "done" : "todo";
+    return completed ? "done" : "todo";
   }
   if (scan.running) {
     return "running";
   }
-  if (!scanIsComplete(scan)) {
+  if (!scanIsComplete(scan) || !completed) {
     return "incomplete";
   }
   return scan.scanned === 0 && !learned ? "empty" : "done";
 }
 
-/** Why a service needs attention, as the code of the sentence that says what to do about it. */
-export type Remedy = "sign-in" | "permission" | "key-missing" | "key-rejected" | "plan-refused";
+/**
+ * Why a service needs attention, as the code of the sentence that says what to do about it. `tool-call`: its model
+ * asked to use a tool, so a plain model is to be connected; `edit`: it failed in a way that does not depend on the
+ * message, also with the built-in sample, so its settings are to be checked; `all-spam`: it scored the built-in sample
+ * that is not spam above the cutoff, so its model and the prompt are to be checked.
+ */
+export type Remedy = "sign-in" | "permission" | "consent" | "key-missing" | "key-rejected" | "plan-refused" | "tool-call" | "all-spam" | "edit";
 
 /** Whether a ChatGPT plan service holds a sign-in. */
 export function signedIn(point: Pick<AccessPoint, "type" | "auth">): boolean {
@@ -106,15 +197,50 @@ export function signedIn(point: Pick<AccessPoint, "type" | "auth">): boolean {
 }
 
 /**
+ * True for a last error that does not depend on the message: the failures of the kind `setup` in core/chain.ts. For
+ * the ChatGPT plan an HTTP error counts only with a code the add-on knows (a model the plan does not offer, for
+ * example): a code it does not know is kept as the status alone and is taken as a refusal of the plan, whose remedy is
+ * the plan's own.
+ */
+function failsWhateverTheMessage(point: Pick<AccessPoint, "type" | "lastError">): boolean {
+  // A service held because its sample was cut off too cuts off every answer: its settings need a look as well.
+  if (SETUP_DIAGNOSTICS.includes(point.lastError) || CUT_OFF_DIAGNOSTICS.includes(point.lastError)) {
+    return true;
+  }
+  const diagnostic = parseDiagnostic(point.lastError);
+  return (
+    diagnostic?.code === "http" &&
+    SETUP_STATUSES.includes(Number(diagnostic.args[0])) &&
+    (point.type !== "chatgpt" || diagnostic.detail !== "")
+  );
+}
+
+/**
  * What to do about a service that needs attention. `hostGranted` is false only when
  * this computer is known not to allow the host of the service.
  */
 export function remedyFor(point: Pick<AccessPoint, "type" | "auth" | "apiKey" | "lastError">, hostGranted: boolean): Remedy {
-  if (point.type === "chatgpt") {
-    return signedIn(point) ? (hostGranted ? "plan-refused" : "permission") : "sign-in";
+  if (point.lastError === DIAGNOSTICS.consentWithdrawn) {
+    // The user withdrew the permission to send mail in Thunderbird: saving the service asks for it again.
+    return "consent";
+  }
+  if (point.type === "chatgpt" && !signedIn(point)) {
+    return "sign-in";
   }
   if (!hostGranted) {
     return "permission";
+  }
+  if (point.lastError === DIAGNOSTICS.toolCall) {
+    return "tool-call";
+  }
+  if (point.lastError === DIAGNOSTICS.allSpam) {
+    return "all-spam";
+  }
+  if (failsWhateverTheMessage(point)) {
+    return "edit";
+  }
+  if (point.type === "chatgpt") {
+    return "plan-refused";
   }
   // An imported service arrives without its key and is marked until the key is entered.
   return point.apiKey === "" && point.lastError === "" ? "key-missing" : "key-rejected";
@@ -129,8 +255,10 @@ export function findProblems(input: ProblemInput): Problem[] {
   const { settings, accessPoints, accounts, now } = input;
   const problems: Problem[] = [];
   const effects = unknownSenderEffects(settings, accessPoints);
-  if (input.onlyOwnAddresses && actsOnUnknownSenders(effects)) {
-    problems.push({ kind: "before-scan", ...effects });
+  const acting = input.scanNeeded && actsOnUnknownSenders(effects);
+  const waiting = accounts.filter((account) => accountWaitsForScan(settings, account.id)).map((account) => account.id);
+  if (acting || waiting.length > 0) {
+    problems.push({ kind: "before-scan", acting, accountIds: waiting, ...effects });
   }
   // An account whose protection is switched off needs neither a Junk folder nor a screening folder.
   const monitored = accounts.filter(
@@ -148,16 +276,30 @@ export function findProblems(input: ProblemInput): Problem[] {
   for (const [remedy, accessPointIds] of byRemedy) {
     problems.push({ kind: "attention", remedy, accessPointIds });
   }
+  // Only while a service is switched on: without one, nothing is sent on that consent.
+  if (input.consentCarried === true && accessPoints.some((point) => point.enabled)) {
+    problems.push({ kind: "consent-carried" });
+  }
   // A paused service comes back by itself. It is a problem only when no service is left.
   const health = aiHealth(accessPoints, now);
   if (health.enabled > 0 && health.working === 0 && accessPoints.some((point) => point.enabled && !point.needsAttention)) {
     problems.push({ kind: "ai-down" });
+  }
+  const until = input.scoringPausedUntil ?? null;
+  if (until !== null && until > now && accessPoints.some((point) => point.enabled)) {
+    problems.push({ kind: "ai-limit", until, limit: input.scoringLimit ?? "hour" });
   }
   if (settings.noVerdictAction === "screening") {
     const withoutScreening = monitored.filter((item) => !settings.screeningFolders.some((folder) => folder.accountId === item.id)).map((account) => account.id);
     if (withoutScreening.length > 0) {
       problems.push({ kind: "no-screening", accountIds: withoutScreening });
     }
+  }
+  // Only while such mail is still sent, and for mailboxes that are still forwarding mailboxes: the choice "never" and
+  // the removal of the mailbox each end it.
+  const unresolved = settings.forwardUnresolved === "score" ? (input.unresolvedForwards ?? []).filter((item) => item.count > 0 && settings.forwardingMailboxes.includes(item.forwarder)) : [];
+  if (unresolved.length > 0) {
+    problems.push({ kind: "forward-unresolved", count: unresolved.reduce((sum, item) => sum + item.count, 0), forwarders: unresolved.map((item) => item.forwarder) });
   }
   return problems;
 }

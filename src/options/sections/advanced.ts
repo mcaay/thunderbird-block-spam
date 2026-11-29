@@ -4,16 +4,17 @@
 
 import { normalizeAddress, normalizeDomain } from "../../core/address";
 import type { SettingsPatch } from "../../core/edit";
+import { whiteListTrusts } from "../../core/exportImport";
 import type { Settings } from "../../core/types";
 import { BUNDLED_PUBLIC_DOMAINS } from "../../data/publicDomains";
 import { stringsLocale, t, tCode, thunderbirdStringsLocale } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
-import { address, addressed, button, byId, description, fieldError, guard, h, inlineStatus, learnMore, named, option, paneLink, reconcile, removeButton, removedRows, replace, tNodes } from "../dom";
+import { address, addressed, button, byId, description, fieldError, guard, h, inlineStatus, learnMore, named, option, paneLink, reconcile, removeButton, removedRows, replace, resetDialog, tNodes } from "../dom";
 import { icon } from "../icons";
 import type { Keyed } from "../dom";
 import { mayRedraw, sameLabels } from "../fields";
 import type { Model } from "../model";
-import type { Section } from "../section";
+import type { Intent, Section } from "../section";
 
 const BUNDLED = new Set(BUNDLED_PUBLIC_DOMAINS);
 
@@ -210,9 +211,20 @@ export function advancedSection(): Section {
   const addMailboxButton = h("button", { type: "submit", text: t("add"), disabled: true, attrs: { "aria-label": t("forwardingAddOne") } });
   const mailboxError = fieldError(mailbox, "forward-mailbox-error");
   const mailboxes = plainList({ label: t("forwardingTitle") }, redraw);
+  /** A forward whose original sender cannot be found: scored like mail from an unknown sender, or kept from AI services. */
+  const unresolved = h(
+    "select",
+    {
+      id: "forward-unresolved",
+      onchange: () => void guard(() => update({ forwardUnresolved: unresolved.value as Settings["forwardUnresolved"] })),
+    },
+    option("score", t("forwardUnresolved_score")),
+    option("never", t("forwardUnresolved_never")),
+  );
   const labels = h("input", { type: "text", id: "forward-labels", oninput: () => drawLabelsState(), attrs: { spellcheck: "false", autocomplete: "off" } });
   const labelsError = fieldError(labels, "forward-labels-error");
   const labelsStatus = inlineStatus();
+  const relearnStatus = inlineStatus();
   /** Said while no forwarding mailbox is listed: the labels are read only in mail that such a mailbox forwarded. */
   const labelsUnused = h(
     "div",
@@ -260,6 +272,35 @@ export function advancedSection(): Section {
     }
   }
 
+  /**
+   * Said under the field once a mailbox was added whose mail the white list decided until then (an entry of its address,
+   * of its domain or of one of the user's own addresses): that mail stayed on this computer, and from now on a forward
+   * of it whose original sender is not found goes to the AI services. Its button keeps such forwards here instead.
+   */
+  const nowSent = h("div", { class: "option-note plain", id: "forward-now-sent", hidden: true, attrs: { role: "status" } });
+  /** The mailbox the note is about while it asks, null while it says nothing or only that such forwards stay here. */
+  let nowSentFor: string | null = null;
+  function hideNowSent(): void {
+    nowSentFor = null;
+    nowSent.hidden = true;
+    replace(nowSent);
+  }
+  function showNowSent(value: string): void {
+    nowSentFor = value;
+    const keepLocal = async (): Promise<void> => {
+      await update({ forwardUnresolved: "never" });
+      nowSentFor = null;
+      replace(nowSent, icon("info"), h("span", { text: t("forwardingKeptLocal") }));
+      // Shown also when the page was drawn again meanwhile, with the choice already stored.
+      nowSent.hidden = false;
+      // The button that was pressed is gone: the keyboard goes back to the field for the next mailbox.
+      mailbox.focus();
+    };
+    const keep = button(t("forwardingKeepLocal"), () => void guard(keepLocal, (message) => mailboxError.set(message)), "link");
+    replace(nowSent, icon("info"), h("span", {}, ...addressed(t("forwardingNowSent", value))), keep);
+    nowSent.hidden = false;
+  }
+
   const addMailbox = (): void => {
     const settings = model?.settings;
     if (settings === null || settings === undefined) {
@@ -273,12 +314,19 @@ export function advancedSection(): Section {
     }
     // The next action in this list: the rows that were removed leave their places.
     mailboxes.clear();
+    // Decided before the add, on the lists as they are: whether the mail of this mailbox stayed here until now.
+    const wasLocal = !settings.forwardingMailboxes.includes(value) && settings.forwardUnresolved === "score" && whiteListTrusts(model?.entries ?? [])(value);
     void guard(
       async () => {
         await update({ forwardingMailboxes: [...settings.forwardingMailboxes, value] });
         mailbox.value = "";
         addMailboxButton.disabled = true;
         mailboxError.set(null);
+        if (wasLocal) {
+          showNowSent(value);
+        } else {
+          hideNowSent();
+        }
         mailbox.focus();
       },
       (message) => mailboxError.set(message),
@@ -319,12 +367,41 @@ export function advancedSection(): Section {
       addMailboxButton,
     ),
     mailboxError.element,
+    nowSent,
     mailboxes.element,
+    h("div", { class: "row" }, h("label", { for: "forward-unresolved", text: t("forwardUnresolvedLabel") }), unresolved),
     h("h3", { text: t("forwardLabelsTitle") }),
     labelsUnused,
     description(t("forwardLabelsHint"), learnMore(t("forwardLabelsTitle"), t("forwardLabelsMore"))),
     h("div", { class: "row" }, h("label", { for: "forward-labels", class: "visually-hidden", text: t("forwardLabelsTitle") }), labels, saveLabels, labelsStatus.element),
     labelsError.element,
+    // Which server checks the senders is learned by itself; after a move to another provider it is learned again.
+    h("h2", { text: t("relearnServerTitle") }),
+    description(t("relearnServerHint")),
+    h(
+      "div",
+      { class: "row" },
+      button(t("relearnServer"), () =>
+        void guard(async () => {
+          await send("relearnServer", {});
+          relearnStatus.flash(t("relearnServerDone"));
+        }),
+      ),
+      relearnStatus.element,
+    ),
+    // The same reset as for data that cannot be read, also while it is healthy: the user's way to erase everything.
+    h("h2", { text: t("resetTitle") }),
+    description(t("resetHint")),
+    h(
+      "div",
+      { class: "row" },
+      button(t("fatalReset"), () =>
+        resetDialog(t("resetText"), () => {
+          // Everything is gone: the Overview starts again with setup.
+          location.hash = "overview";
+        }),
+      ),
+    ),
   );
   describe();
 
@@ -343,6 +420,7 @@ export function advancedSection(): Section {
         lead.textContent = leadText;
       }
       newScope.value = settings.newEntryScope;
+      unresolved.value = settings.forwardUnresolved;
       language.value = settings.language;
       // A removed item stays in its place as a quiet row with Undo. Both apply to the list as it is then, not as it
       // was when the row was drawn, and Undo puts the item back in the place it had.
@@ -368,6 +446,10 @@ export function advancedSection(): Section {
       added.draw(settings.publicDomainsAdded, remover("publicDomainsAdded"));
       removed.draw(settings.publicDomainsRemoved, remover("publicDomainsRemoved"));
       mailboxes.draw(settings.forwardingMailboxes, remover("forwardingMailboxes"));
+      // The note asks only while it is true: such forwards are kept here already, or the mailbox was removed.
+      if (nowSentFor !== null && (settings.forwardUnresolved !== "score" || !settings.forwardingMailboxes.includes(nowSentFor))) {
+        hideNowSent();
+      }
       labelsUnused.hidden = settings.forwardingMailboxes.length > 0;
       describe();
       const stored = settings.forwardLabels.join(", ");
@@ -378,6 +460,13 @@ export function advancedSection(): Section {
       }
       drawLabelsState();
     },
+    reveal(intent: Intent) {
+      if (intent.kind === "forwarding") {
+        // A warning named forwarded mail without its original sender: the choice for such mail takes the focus.
+        unresolved.scrollIntoView({ block: "center" });
+        unresolved.focus();
+      }
+    },
     unsaved() {
       // The labels, and the address of a mailbox that was typed and not added yet, are lost with the page. The domain
       // field is a question the page answers while it is typed: nothing of it is waiting to be saved.
@@ -387,6 +476,7 @@ export function advancedSection(): Section {
       added.clear();
       removed.clear();
       mailboxes.clear();
+      hideNowSent();
     },
   };
   return section;

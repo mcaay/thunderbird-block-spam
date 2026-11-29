@@ -33,7 +33,8 @@ const REFRESH_DELAY_MS = 400;
 let model: Model | null = null;
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
-let refreshing: Promise<void> | null = null;
+/** The redraws, one after the other: each reads storage after the one before it has drawn. */
+let refreshes: Promise<void> = Promise.resolve();
 /** What the next change of pane should show there. */
 let pendingIntent: Intent | null = null;
 /** Set while the arrow keys walk the category list: the focus then stays in the list. */
@@ -59,9 +60,10 @@ function isFatal(): boolean {
   return model !== null && (model.status.fatal !== null || model.settings === null);
 }
 
-/** Shows one pane and marks its category. While stored data is invalid only the Overview exists. */
+/** The pane shown now. */
 let shown: PaneId | null = null;
 
+/** Shows one pane and marks its category. While stored data is invalid only the Overview exists. */
 function showPane(wanted: PaneId, focusTitle: boolean): PaneId {
   const pane = isFatal() ? "overview" : wanted;
   if (shown !== null && shown !== pane) {
@@ -186,11 +188,15 @@ function renderAll(next: Model): void {
     showPane(paneOfAddress(), false);
   }
   renderState(next);
-  // What a service needs depends on the host permissions, which are asked for: when the answer changes the problems, the state follows.
+  // What a service needs depends on the host permissions, which are asked for once per redraw: when the answer changes
+  // the problems, the state and the panes that show them follow.
   void refreshGrants(next.accessPoints)
     .then((changed) => {
       if (changed && model === next) {
         renderState(next);
+        for (const section of Object.values(sections)) {
+          section.grantsChanged?.(next);
+        }
       }
     })
     .catch(() => undefined);
@@ -203,22 +209,19 @@ function renderAll(next: Model): void {
   }
 }
 
-async function refresh(): Promise<void> {
-  if (refreshing !== null) {
-    await refreshing;
-  }
-  refreshing = (async () => {
+function refresh(): Promise<void> {
+  const run = refreshes.then(async () => {
     try {
       renderAll(await loadModel());
     } catch (error) {
       reportError(errorText(error));
     }
-  })();
-  await refreshing;
-  refreshing = null;
-  if (needsPolling()) {
-    startPolling();
-  }
+    if (needsPolling()) {
+      startPolling();
+    }
+  });
+  refreshes = run.catch(() => undefined);
+  return run;
 }
 
 function scheduleRefresh(): void {
@@ -236,7 +239,7 @@ function needsPolling(): boolean {
   return status !== undefined && (status.scan?.running === true || status.signIn.url !== null || status.scoring);
 }
 
-/** While a scan or a sign-in is in progress, asks the background for its state once a second. */
+/** While a scan, a sign-in or a test of selected messages runs, asks the background for its state once a second. */
 function startPolling(): void {
   if (pollTimer !== null) {
     return;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { buildPublicDomains } from "../../src/core/address";
-import { learnRecipient, learnRecipients, syncIdentities } from "../../src/core/learning";
+import { buildPublicDomains, parseSender } from "../../src/core/address";
+import { NO_ID } from "../../src/core/authResults";
+import { deliveredBy, learnRecipient, learnRecipients, PENDING_SENT_LIMIT, PendingSentCopies, pendingTargets, sentByUser, syncIdentities } from "../../src/core/learning";
 import type { LearnContext } from "../../src/core/learning";
 import { addEntry, entryKey } from "../../src/core/lists";
 import type { EntryMap, NewEntry } from "../../src/core/lists";
@@ -190,13 +191,42 @@ describe("identities", () => {
     expect(entries.get(entryKey("address", "private@gmail.com", "all"))?.source).toBe("identity");
   });
 
-  it("adds nothing when an entry with that key exists in either list", () => {
+  it("adds nothing when an entry with that key exists on the white list", () => {
+    const entries: EntryMap = new Map();
+    addEntry(entries, { list: "white", kind: "address", value: "private@gmail.com", scope: "all", source: "manual" }, 1);
+    addEntry(entries, { list: "white", kind: "domain", value: "mycompany.example", scope: "all", source: "sent" }, 1);
+    expect(syncIdentities(entries, ["me@mycompany.example", "private@gmail.com"], publicDomains, 7)).toBe(0);
+    expect(entries.get(entryKey("address", "private@gmail.com", "all"))?.source).toBe("manual");
+    expect(entries.get(entryKey("domain", "mycompany.example", "all"))?.source).toBe("sent");
+  });
+
+  it("never keeps one of the user's own addresses on the black list, in any scope", () => {
+    const entries: EntryMap = new Map();
+    black(entries, { kind: "address", value: "private@gmail.com" });
+    addEntry(entries, { list: "black", kind: "address", value: "private@gmail.com", scope: "account2", source: "ai" }, 1);
+    addEntry(entries, { list: "black", kind: "address", value: "me@mycompany.example", scope: "account1", source: "manual" }, 1);
+    addEntry(entries, { list: "black", kind: "address", value: "other@gmail.com", scope: "all", source: "manual" }, 1);
+    // The identity entry takes the place of the one with its key, the others go.
+    expect(syncIdentities(entries, ["me@mycompany.example", "private@gmail.com"], publicDomains, 7)).toBe(4);
+    expect(entries.get(entryKey("address", "private@gmail.com", "all"))).toMatchObject({ list: "white", source: "identity" });
+    expect(entries.has(entryKey("address", "private@gmail.com", "account2"))).toBe(false);
+    expect(entries.has(entryKey("address", "me@mycompany.example", "account1"))).toBe(false);
+    expect(entries.get(entryKey("domain", "mycompany.example", "all"))).toMatchObject({ list: "white", source: "identity" });
+    // Somebody else's address at a public provider stays blocked.
+    expect(entries.get(entryKey("address", "other@gmail.com", "all"))?.list).toBe("black");
+    expect(syncIdentities(entries, ["me@mycompany.example", "private@gmail.com"], publicDomains, 8)).toBe(0);
+  });
+
+  it("never keeps the user's own domain on the black list, in any scope", () => {
     const entries: EntryMap = new Map();
     black(entries, { kind: "domain", value: "mycompany.example" });
-    addEntry(entries, { list: "white", kind: "address", value: "private@gmail.com", scope: "all", source: "sent" }, 1);
-    expect(syncIdentities(entries, ["me@mycompany.example", "private@gmail.com"], publicDomains, 7)).toBe(0);
-    expect(entries.get(entryKey("domain", "mycompany.example", "all"))?.list).toBe("black");
-    expect(entries.get(entryKey("address", "private@gmail.com", "all"))?.source).toBe("sent");
+    addEntry(entries, { list: "black", kind: "domain", value: "mycompany.example", scope: "account1", source: "ai" }, 1);
+    addEntry(entries, { list: "black", kind: "address", value: "it@mycompany.example", scope: "all", source: "manual" }, 1);
+    expect(syncIdentities(entries, ["me@mycompany.example"], publicDomains, 7)).toBe(2);
+    expect(entries.get(entryKey("domain", "mycompany.example", "all"))).toMatchObject({ list: "white", source: "identity" });
+    expect(entries.has(entryKey("domain", "mycompany.example", "account1"))).toBe(false);
+    // A blocked address of the own domain stays blocked.
+    expect(entries.get(entryKey("address", "it@mycompany.example", "all"))?.list).toBe("black");
   });
 
   it("adds the entry again after the user removed it", () => {
@@ -204,5 +234,68 @@ describe("identities", () => {
     syncIdentities(entries, ["me@mycompany.example"], publicDomains, 1);
     entries.clear();
     expect(syncIdentities(entries, ["me@mycompany.example"], publicDomains, 2)).toBe(1);
+  });
+});
+
+describe("a copy in a Sent folder", () => {
+  const own = new Set(["me@mycompany.example"]);
+  const me = parseSender("me@mycompany.example");
+  const copy = (headers: Record<string, string[]>, usualId: string | null = "mx.mycompany.example") =>
+    sentByUser([me], async () => headers, { own, publicDomains, usualId, usualCount: 1 });
+
+  it("counts as delivered by the headers of delivery, also SPF, ARC, the marks of a spam filter and Exchange's anonymous mark", () => {
+    for (const name of ["delivered-to", "x-original-to", "authentication-results", "received-spf", "arc-seal", "arc-authentication-results", "x-spam-status", "x-spam-flag"]) {
+      expect(deliveredBy({ [name]: ["x"] }), name).toBe(true);
+    }
+    expect(deliveredBy({ "x-ms-exchange-organization-authas": [" anonymous "] })).toBe(true);
+    expect(deliveredBy({ "x-ms-exchange-organization-authas": ["Internal"], received: ["by smtp.mycompany.example; x"] })).toBe(false);
+    expect(deliveredBy({ "x-spam-flag": ["  "] })).toBe(false);
+  });
+
+  it("is the user's own when delivered only while the account's server verified the user's From, never by a header that names no server", async () => {
+    await expect(copy({ received: ["by smtp.mycompany.example; x"] })).resolves.toBe(true);
+    await expect(copy({ "received-spf": ["Pass"], "authentication-results": ["mx.mycompany.example; dkim=pass header.d=mycompany.example; dmarc=pass header.from=mycompany.example"] })).resolves.toBe(true);
+    await expect(copy({ "received-spf": ["Pass"] })).resolves.toBe(false);
+    await expect(copy({ "authentication-results": ["dkim=pass header.d=mycompany.example; dmarc=pass header.from=mycompany.example"] }, NO_ID)).resolves.toBe(false);
+  });
+
+  it("waits for the account's server when delivered while that server is not known, and only for the user's own addresses", async () => {
+    await expect(copy({ "delivered-to": ["me@mycompany.example"] }, null)).resolves.toBe("pending");
+    await expect(copy({ received: ["by smtp.mycompany.example; x"] }, null)).resolves.toBe(true);
+    // A colleague at the user's own domain, or an automatic reply, never waits: it is not the user's.
+    const colleague = parseSender("anna@mycompany.example");
+    await expect(sentByUser([colleague], async () => ({ "delivered-to": ["x"] }), { own, publicDomains, usualId: null, usualCount: 1 })).resolves.toBe(false);
+    await expect(copy({ "delivered-to": ["x"], "auto-submitted": ["auto-replied"] }, null)).resolves.toBe(false);
+  });
+});
+
+describe("the Sent copies that wait for the server of their account", () => {
+  const own = new Set(["me@mycompany.example"]);
+  const copy = (index: number) => ({ accountId: "account1", messageId: `m${index}@mycompany.example`, copy: `account1 =${index}`, folder: null });
+
+  it("holds the smart targets of the recipients as digests, keeps every change of a scan and a watch at once, and stays bounded", async () => {
+    const data: Record<string, unknown> = {};
+    const store = { set: async (items: Record<string, unknown>) => void Object.assign(data, structuredClone(items)), remove: async () => undefined };
+    const record = new PendingSentCopies(store, "pendingSentCopies", undefined);
+    const targets = pendingTargets(["anna@client.example", "b@gmail.com", "me@mycompany.example", "not an address"], own, publicDomains);
+    expect(targets).toEqual([{ kind: "domain", value: "client.example" }, { kind: "address", value: "b@gmail.com" }]);
+    await Promise.all([record.add(copy(1), targets), record.add(copy(2), [{ kind: "address", value: "c@gmail.com" }])]);
+    expect((data.pendingSentCopies as unknown[]).length).toBe(2);
+    expect(JSON.stringify(data)).not.toContain("client");
+    for (const [address, held] of [["bob@client.example", true], ["b@gmail.com", true], ["c@gmail.com", true], ["d@gmail.com", false], ["e@other.example", false]] as const) {
+      expect(record.holds(parseSender(address) as NonNullable<ReturnType<typeof parseSender>>), address).toBe(held);
+    }
+    // Read back, with what does not validate left out.
+    const restored = new PendingSentCopies(null, "pendingSentCopies", [...(data.pendingSentCopies as unknown[]), { accountId: 1 }, "x"]);
+    expect(restored.all().map((item) => item.copy)).toEqual(["account1 =1", "account1 =2"]);
+    await record.remove(["account1 =1"]);
+    expect(record.holds(parseSender("bob@client.example") as NonNullable<ReturnType<typeof parseSender>>)).toBe(false);
+    for (let index = 0; index < PENDING_SENT_LIMIT + 5; index += 1) {
+      await record.add(copy(100 + index), [{ kind: "address", value: `p${index}@gmail.com` }]);
+    }
+    expect(record.all()).toHaveLength(PENDING_SENT_LIMIT);
+    expect(record.all()[0]?.copy).toBe("account1 =105");
+    await record.clear();
+    expect(data.pendingSentCopies).toEqual([]);
   });
 });

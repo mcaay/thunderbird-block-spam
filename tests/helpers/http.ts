@@ -10,6 +10,7 @@ export interface RecordedRequest {
   json: unknown;
   form: Record<string, string>;
   redirect: RequestRedirect | undefined;
+  credentials: RequestCredentials | undefined;
 }
 
 export type Handler = (request: RecordedRequest) => Response | Promise<Response>;
@@ -25,7 +26,28 @@ export function sseResponse(events: unknown[], status = 200): Response {
   return new Response(text, { status, headers: { "content-type": "text/event-stream" } });
 }
 
+/** The subject of the built-in sample that is not spam, as a request that carries it holds it. */
+const NOT_SPAM_SUBJECT = "Subject: Invoice for my order from last week";
+
+/** True when a request carries the built-in sample that is not spam, which a Test sends after the sample spam email. */
+export function carriesNotSpamSample(request: RecordedRequest): boolean {
+  return request.body.includes(NOT_SPAM_SUBJECT);
+}
+
+/**
+ * A chat service that works: the handler answers every request, except the built-in sample that is not spam, which
+ * gets a low score. A service that gives both samples the same score above the cutoff is held by its Test.
+ */
+export function workingModel(handler: Handler): Handler {
+  return (request) => (carriesNotSpamSample(request) ? jsonResponse({ choices: [{ message: { content: "0.05" }, finish_reason: "stop" }] }) : handler(request));
+}
+
 /** A fetch that records every request and answers with the handler registered for the URL. */
+/** The token of an LLM request, read from the first marker of its payload. */
+export function tokenOf(markedPayload: string): string {
+  return /^<<<EMAIL ([0-9a-f]{24})\n/.exec(markedPayload)?.[1] ?? "";
+}
+
 export function fakeFetch(handlers: Record<string, Handler> | Handler): { fetch: FetchLike; requests: RecordedRequest[] } {
   const requests: RecordedRequest[] = [];
   const fetch: FetchLike = async (url, init = {}) => {
@@ -48,6 +70,7 @@ export function fakeFetch(handlers: Record<string, Handler> | Handler): { fetch:
       json,
       form: Object.fromEntries(new URLSearchParams(body)),
       redirect: init.redirect,
+      credentials: init.credentials,
     };
     requests.push(recorded);
     const handler = typeof handlers === "function" ? handlers : handlers[url];

@@ -4,12 +4,6 @@
 export class SerialQueue {
   private tail: Promise<void> = Promise.resolve();
   private readonly waiting = new Set<string>();
-  private active = 0;
-
-  /** True while a job is running or waiting. */
-  get busy(): boolean {
-    return this.active > 0;
-  }
 
   /**
    * Adds a job. When a key is given and a job with the same key is still waiting
@@ -22,7 +16,6 @@ export class SerialQueue {
       }
       this.waiting.add(key);
     }
-    this.active += 1;
     this.tail = this.tail.then(async () => {
       if (key !== undefined) {
         this.waiting.delete(key);
@@ -31,8 +24,6 @@ export class SerialQueue {
         await job();
       } catch (error) {
         console.error("Block Spam: job failed", error);
-      } finally {
-        this.active -= 1;
       }
     });
     return true;

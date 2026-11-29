@@ -43,6 +43,12 @@ export class FakeBrowser {
   storage: Record<string, unknown>;
   /** Granted host permission patterns. */
   readonly granted = new Set<string>();
+  /** Granted optional API permissions, such as webRequest. */
+  readonly grantedApis = new Set<string>();
+  /** Granted data collection. Null where Thunderbird has no data collection permissions. */
+  dataCollection: Set<string> | null = null;
+  /** Every permissions.remove, in order. */
+  readonly removedPermissions: tb.PermissionSet[] = [];
   /** Messages selected in the mail tab with id 1. */
   selected: tb.MessageHeader[] = [];
   /** All messages of a folder, by folder id, as messages.list returns them. */
@@ -131,6 +137,7 @@ export class FakeBrowser {
         getHeaders: async () => ({}),
         listAttachments: async () => [],
         listInlineTextParts: async () => [{ contentType: "text/plain", content: "Hello" }],
+        getFull: async () => ({ contentType: "text/plain", headers: {}, body: "Hello", parts: [] }),
         update: async (id: number, properties: { read?: boolean }) => {
           this.updates.push({ id, ...properties });
           for (const [folderId, messages] of this.folderMessages) {
@@ -238,10 +245,36 @@ export class FakeBrowser {
           for (const origin of set.origins ?? []) {
             this.granted.add(origin);
           }
+          for (const name of set.permissions ?? []) {
+            this.grantedApis.add(name);
+          }
+          for (const name of set.data_collection ?? []) {
+            this.dataCollection?.add(name);
+          }
           return true;
         },
-        contains: async (set: tb.PermissionSet) => (set.origins ?? []).every((origin) => this.granted.has(origin)),
-        getAll: async () => ({ origins: [...this.granted], permissions: [] }),
+        contains: async (set: tb.PermissionSet) =>
+          (set.origins ?? []).every((origin) => this.granted.has(origin)) &&
+          (set.permissions ?? []).every((name) => this.grantedApis.has(name)) &&
+          (set.data_collection ?? []).every((name) => this.dataCollection?.has(name) === true),
+        remove: async (set: tb.PermissionSet) => {
+          this.removedPermissions.push(set);
+          for (const origin of set.origins ?? []) {
+            this.granted.delete(origin);
+          }
+          for (const name of set.permissions ?? []) {
+            this.grantedApis.delete(name);
+          }
+          for (const name of set.data_collection ?? []) {
+            this.dataCollection?.delete(name);
+          }
+          return true;
+        },
+        getAll: async () => ({
+          origins: [...this.granted],
+          permissions: [...this.grantedApis],
+          ...(this.dataCollection === null ? {} : { data_collection: [...this.dataCollection] }),
+        }),
         onAdded: new FakeEvent(),
         onRemoved: new FakeEvent(),
       },

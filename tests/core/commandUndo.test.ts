@@ -2,8 +2,11 @@
 
 import { describe, expect, it } from "vitest";
 import { undoneEntries } from "../../src/core/commands";
+import { fittingAction } from "../../src/core/logAction";
+import { KEY_ENTRIES } from "../../src/core/keys";
 import { entryKey } from "../../src/core/lists";
-import type { Entry } from "../../src/core/types";
+import { processedId } from "../../src/core/processed";
+import type { Entry, LogEntry } from "../../src/core/types";
 import { harness, INBOX1, JUNK1, SCREEN1 } from "../helpers/harness";
 
 const entries = (h: { state: { entries: Map<string, Entry> } }): Entry[] => [...h.state.entries.values()].map((entry) => ({ ...entry }));
@@ -17,10 +20,21 @@ describe("undoing a command", () => {
     expect(outcome.undo).toEqual({
       remove: [entryKey("address", "cold@outreach.example", "all")],
       restore: [],
-      moves: [{ accountId: "account1", messageId: msg.headerMessageId, from: INBOX1, to: JUNK1, readBefore: false }],
+      // What the command wrote, so that Undo can tell whether the key still holds it.
+      written: [h.state.entries.get(entryKey("address", "cold@outreach.example", "all"))],
+      // The exact copy that was moved, not only its Message-ID, which the sender writes.
+      moves: [{ accountId: "account1", messageId: msg.headerMessageId, copy: await processedId(msg), from: INBOX1, to: JUNK1, readBefore: false }],
     });
     // The outcome says where the message is again, so that the line after Undo can name the place.
-    expect(await h.engine.undoCommand(outcome.undo)).toEqual({ moved: 1, notFound: 0, failures: [], back: [{ place: "inbox", folder: INBOX1 }] });
+    expect(await h.engine.undoCommand(outcome.undo)).toEqual({
+      moved: 1,
+      notFound: 0,
+      ambiguous: 0,
+      failures: [],
+      back: [{ place: "inbox", folder: INBOX1 }],
+      entries: [{ value: "cold@outreach.example", list: null }],
+      kept: [],
+    });
     expect(entries(h)).toEqual(before);
     expect(h.mail.ids(INBOX1)).toEqual([msg.id]);
     expect(h.mail.ids(JUNK1)).toEqual([]);
@@ -55,7 +69,7 @@ describe("undoing a command", () => {
     h.state.addEntry({ list: "black", kind: "address", value: "cold@outreach.example", scope: "all", source: "manual" }, 5);
     const msg = h.mail.put(JUNK1, { author: "cold@outreach.example" });
     const outcome = await h.engine.runCommand("block-address", [msg]);
-    expect(outcome.undo).toEqual({ remove: [], restore: [], moves: [] });
+    expect(outcome.undo).toEqual({ remove: [], restore: [], written: [], moves: [] });
   });
 
   it("takes back a command on several messages, and leaves alone a message that was moved on since", async () => {
@@ -66,7 +80,7 @@ describe("undoing a command", () => {
     expect(h.mail.ids(JUNK1)).toEqual([a.id, b.id]);
     // The user deletes one of them from Junk before pressing Undo.
     h.mail.folder(JUNK1).messages = h.mail.folder(JUNK1).messages.filter((item) => item.id !== b.id);
-    expect(await h.engine.undoCommand(outcome.undo)).toEqual({ moved: 1, notFound: 1, failures: [], back: [{ place: "inbox", folder: INBOX1 }] });
+    expect(await h.engine.undoCommand(outcome.undo)).toMatchObject({ moved: 1, notFound: 1, ambiguous: 0, failures: [], back: [{ place: "inbox", folder: INBOX1 }] });
     expect(h.mail.ids(INBOX1)).toEqual([a.id]);
     expect(h.state.entries.has(entryKey("domain", "outreach.example", "all"))).toBe(false);
   });
@@ -76,7 +90,7 @@ describe("undoing a command", () => {
     const msg = h.mail.put(INBOX1, { author: "cold@outreach.example" });
     const outcome = await h.engine.runCommand("block-address", [msg]);
     h.mail.failMoves = true;
-    expect(await h.engine.undoCommand(outcome.undo)).toEqual({ moved: 0, notFound: 0, failures: ["move refused"], back: [] });
+    expect(await h.engine.undoCommand(outcome.undo)).toMatchObject({ moved: 0, notFound: 0, ambiguous: 0, failures: ["move refused"], back: [] });
     expect(h.state.entries.size).toBe(0 + [...h.state.entries.values()].filter((entry) => entry.source === "identity").length);
   });
 });
@@ -157,6 +171,7 @@ describe("what the lists say about the sender of a message", () => {
       deciding: null,
       accountId: "account1",
       messageId: msg.headerMessageId,
+      copy: await processedId(msg),
       unchanged: [],
     });
 
@@ -191,11 +206,346 @@ describe("what the lists say about the sender of a message", () => {
     expect((await h.engine.describeSender(junk)).unchanged).toEqual(["block-address", "block-domain"]);
   });
 
-  it("finds the first copy of a message by its Message-ID", async () => {
+  it("finds the copy of a message by its identity, not by the Message-ID alone", async () => {
     const h = await harness();
+    const msg = h.mail.put(JUNK1, { author: "cold@outreach.example", headerMessageId: "shared@test" });
+    // Another message reuses the Message-ID, the author and the date: its size tells it apart.
+    const forged = h.mail.put(INBOX1, { author: "cold@outreach.example", headerMessageId: "shared@test", date: msg.date, size: msg.size + 1 });
+    const copy = await processedId(msg);
+    expect(await h.engine.findMessage({ accountId: "account1", messageId: "shared@test", copy })).toMatchObject({ id: msg.id });
+    expect(await h.engine.findMessage({ accountId: "account1", messageId: "shared@test", copy: await processedId(forged) })).toMatchObject({ id: forged.id });
+    expect(await h.engine.findMessage({ accountId: "account1", messageId: "gone@test", copy })).toBeNull();
+    expect(await h.engine.findMessage({ accountId: "account1", messageId: "" })).toBeNull();
+    // An entry logged before the identity was kept: copies that differ make it unclear which one is meant.
+    expect(await h.engine.findMessage({ accountId: "account1", messageId: "shared@test" })).toBe("ambiguous");
+  });
+
+  it("opens any copy of one message, the one in the folder it was decided in first", async () => {
+    const h = await harness();
+    const all = h.mail.addFolder({ accountId: "account1", path: "/All Mail" });
+    // Gmail shows a message in every folder of its labels: the copies share the identity.
+    const archived = h.mail.put(all, { author: "anna@customer.example", headerMessageId: "one@test" });
+    const inbox = h.mail.put(INBOX1, { author: "anna@customer.example", headerMessageId: "one@test", date: archived.date, size: archived.size });
+    const copy = await processedId(inbox);
+    expect(await h.engine.findMessage({ accountId: "account1", messageId: "one@test", copy, folder: INBOX1 })).toMatchObject({ id: inbox.id });
+    expect(await h.engine.findMessage({ accountId: "account1", messageId: "one@test", copy, folder: all })).toMatchObject({ id: archived.id });
+    expect([inbox.id, archived.id]).toContain((await h.engine.findMessage({ accountId: "account1", messageId: "one@test", copy }) as { id: number }).id);
+    // Also for an entry logged before the identity was kept.
+    expect([inbox.id, archived.id]).toContain((await h.engine.findMessage({ accountId: "account1", messageId: "one@test" }) as { id: number }).id);
+  });
+});
+
+describe("undo that checks what is there now", () => {
+  it("leaves an entry alone that was changed since, says so, and still takes back the rest", async () => {
+    const h = await harness();
+    h.state.addEntry({ list: "white", kind: "address", value: "anna@outreach.example", scope: "all", source: "sent" }, 6);
+    const anna = h.mail.put(INBOX1, { author: "anna@outreach.example" });
+    // Blocking the domain adds its entry and removes the white address that would still decide Anna.
+    const blocked = await h.engine.runCommand("block-domain", [anna]);
+    // Later the user trusts the domain by hand: the newer decision.
+    h.state.addEntry({ list: "white", kind: "domain", value: "outreach.example", scope: "all", source: "manual" }, 9);
+    const outcome = await h.engine.undoCommand(blocked.undo);
+    expect(outcome.kept).toEqual(["outreach.example"]);
+    expect(outcome.entries).toEqual([{ value: "anna@outreach.example", list: "white" }]);
+    expect(h.state.entries.get(entryKey("domain", "outreach.example", "all"))).toMatchObject({ list: "white", addedAt: 9 });
+    expect(h.state.entries.get(entryKey("address", "anna@outreach.example", "all"))).toMatchObject({ list: "white", source: "sent" });
+    expect(h.mail.ids(INBOX1)).toEqual([anna.id]);
+  });
+
+  it("puts nothing back over an entry that learning or the user put there since", async () => {
+    const h = await harness();
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example" });
+    const outcome = await h.engine.runCommand("block-address", [msg]);
+    // Removed by hand and then learned from sent mail.
+    h.state.removeEntry(entryKey("address", "cold@outreach.example", "all"));
+    h.state.addEntry({ list: "white", kind: "address", value: "cold@outreach.example", scope: "all", source: "sent" }, 9);
+    const undone = await h.engine.undoCommand(outcome.undo);
+    expect(undone.kept).toEqual(["cold@outreach.example"]);
+    expect(h.state.entries.get(entryKey("address", "cold@outreach.example", "all"))).toMatchObject({ list: "white", source: "sent" });
+  });
+
+  it("knows what the command wrote from the moment of the change, also when the entry changes while it is stored", async () => {
+    const h = await harness();
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example" });
+    const key = entryKey("address", "cold@outreach.example", "all");
+    // While the block is being written, the sender is trusted by hand elsewhere: the newer decision.
+    const set = h.store.set.bind(h.store);
+    h.store.set = async (items) => {
+      if (KEY_ENTRIES in items && h.state.entries.get(key)?.list === "black") {
+        h.state.addEntry({ list: "white", kind: "address", value: "cold@outreach.example", scope: "all", source: "manual" }, 9);
+      }
+      await set(items);
+    };
+    const outcome = await h.engine.runCommand("block-address", [msg]);
+    h.store.set = set;
+    expect(outcome.undo.written).toEqual([{ list: "black", kind: "address", value: "cold@outreach.example", scope: "all", source: "manual", addedAt: h.clock.now }]);
+    const undone = await h.engine.undoCommand(outcome.undo);
+    expect(undone.kept).toEqual(["cold@outreach.example"]);
+    expect(undone.entries).toEqual([]);
+    expect(h.state.entries.get(key)).toMatchObject({ list: "white", addedAt: 9 });
+  });
+
+  it("knows what a log action wrote from the moment of the change, also when the entry changes while it is stored", async () => {
+    const h = await harness();
+    h.state.addEntry({ list: "black", kind: "address", value: "cold@outreach.example", scope: "all", source: "manual" }, 2);
     const msg = h.mail.put(JUNK1, { author: "cold@outreach.example" });
-    expect((await h.engine.findMessage("account1", msg.headerMessageId))?.id).toBe(msg.id);
-    expect(await h.engine.findMessage("account1", "gone@test")).toBeNull();
-    expect(await h.engine.findMessage("account1", "")).toBeNull();
+    const key = entryKey("address", "cold@outreach.example", "all");
+    // While the trust is being written, the sender is blocked by hand again elsewhere: the newer decision.
+    const set = h.store.set.bind(h.store);
+    h.store.set = async (items) => {
+      if (KEY_ENTRIES in items && h.state.entries.get(key)?.list === "white") {
+        h.state.addEntry({ list: "black", kind: "address", value: "cold@outreach.example", scope: "all", source: "manual" }, 9);
+      }
+      await set(items);
+    };
+    const logged: LogEntry = {
+      time: 1,
+      accountId: "account1",
+      account: "Work",
+      sender: "cold@outreach.example",
+      via: "",
+      subject: "",
+      outcome: "blocked",
+      action: "junk",
+      score: null,
+      accessPoint: "",
+      reason: "black-address",
+      detail: "cold@outreach.example [all]",
+      observed: false,
+      test: false,
+      messageId: msg.headerMessageId,
+    };
+    const outcome = await h.engine.runLogAction(logged, "trust");
+    h.store.set = set;
+    expect(outcome.undo.written).toMatchObject([{ list: "white", value: "cold@outreach.example" }]);
+    expect((await h.engine.undoLogAction(outcome.undo)).kept).toEqual(["cold@outreach.example"]);
+    expect(h.state.entries.get(key)).toMatchObject({ list: "black", addedAt: 9 });
+  });
+
+  it("puts the lists back when Undo cannot be stored, but leaves an entry that changed again meanwhile", async () => {
+    const h = await harness();
+    const cold = h.mail.put(INBOX1, { author: "cold@outreach.example" });
+    const spam = h.mail.put(INBOX1, { author: "spam@other.example" });
+    const outcome = await h.engine.runCommand("block-address", [cold, spam]);
+    const coldKey = entryKey("address", "cold@outreach.example", "all");
+    const spamKey = entryKey("address", "spam@other.example", "all");
+    const set = h.store.set.bind(h.store);
+    h.store.set = async (items) => {
+      if (KEY_ENTRIES in items) {
+        // While the Undo is being written, the user trusts one of the senders by hand: the newer decision.
+        h.state.addEntry({ list: "white", kind: "address", value: "cold@outreach.example", scope: "all", source: "manual" }, 9);
+        throw new Error("disk full");
+      }
+      await set(items);
+    };
+    await expect(h.engine.undoCommand(outcome.undo)).rejects.toThrow("disk full");
+    h.store.set = set;
+    expect(h.state.entries.get(coldKey)).toMatchObject({ list: "white", addedAt: 9 });
+    expect(h.state.entries.get(spamKey)).toMatchObject({ list: "black", source: "manual" });
+  });
+
+  it("compares the source for a command stored before what it wrote was kept", async () => {
+    const h = await harness();
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example" });
+    const { undo } = await h.engine.runCommand("block-address", [msg]);
+    const older = { remove: undo.remove, restore: undo.restore, moves: undo.moves.map(({ copy: _copy, ...move }) => move) };
+    h.state.entries.set(entryKey("address", "cold@outreach.example", "all"), { list: "white", kind: "address", value: "cold@outreach.example", scope: "all", source: "scan", addedAt: 9 });
+    expect((await h.engine.undoCommand(older)).kept).toEqual(["cold@outreach.example"]);
+    // A single copy with the Message-ID is still moved back.
+    expect(h.mail.ids(INBOX1)).toEqual([msg.id]);
+  });
+});
+
+describe("undo that moves only the exact copy", () => {
+  it("leaves a message alone that reuses the Message-ID, the author and the date", async () => {
+    const h = await harness();
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example", headerMessageId: "shared@test" });
+    const outcome = await h.engine.runCommand("block-address", [msg]);
+    const forged = h.mail.put(JUNK1, { author: "cold@outreach.example", headerMessageId: "shared@test", date: msg.date, size: msg.size + 7 });
+    expect(await h.engine.undoCommand(outcome.undo)).toMatchObject({ moved: 1, notFound: 0, ambiguous: 0 });
+    expect(h.mail.ids(INBOX1)).toEqual([msg.id]);
+    expect(h.mail.ids(JUNK1)).toEqual([forged.id]);
+  });
+
+  it("moves nothing when more than one copy matches, and says so", async () => {
+    const h = await harness();
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example", headerMessageId: "twice@test" });
+    const outcome = await h.engine.runCommand("block-address", [msg]);
+    h.mail.put(JUNK1, { author: "cold@outreach.example", headerMessageId: "twice@test", date: msg.date, size: msg.size });
+    expect(await h.engine.undoCommand(outcome.undo)).toMatchObject({ moved: 0, notFound: 0, ambiguous: 1 });
+    expect(h.mail.ids(INBOX1)).toEqual([]);
+    // A command stored before the copy was kept: several messages with the Message-ID are ambiguous too.
+    const older = { ...outcome.undo, moves: outcome.undo.moves.map(({ copy: _copy, ...move }) => move) };
+    expect(await h.engine.undoCommand(older)).toMatchObject({ moved: 0, ambiguous: 1 });
+  });
+});
+
+describe("undo of a record that names no copy", () => {
+  /** A command stored before the copy was kept: only the Message-ID can be compared. */
+  const older = (undo: { remove: string[]; restore: Entry[]; moves: { copy?: string }[] }) => ({ ...undo, moves: undo.moves.map(({ copy: _copy, ...move }) => move) }) as never;
+
+  it("moves nothing when the account holds another message with the Message-ID anywhere, and still takes back the lists", async () => {
+    const h = await harness();
+    const archive = h.mail.addFolder({ accountId: "account1", path: "/Archive" });
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example", headerMessageId: "shared@test" });
+    const { undo } = await h.engine.runCommand("block-address", [msg]);
+    // The message was filed elsewhere since, and another one with its Message-ID came into Spam.
+    await h.mail.move([msg.id], archive);
+    const other = h.mail.put(JUNK1, { author: "other@else.example", headerMessageId: "shared@test" });
+    const readChanges = h.mail.readChanges.length;
+    expect(await h.engine.undoCommand(older(undo))).toMatchObject({ moved: 0, notFound: 0, ambiguous: 1, entries: [{ value: "cold@outreach.example", list: null }] });
+    expect(h.mail.ids(JUNK1)).toEqual([other.id]);
+    expect(h.mail.ids(archive)).toEqual([msg.id]);
+    expect(h.mail.readChanges).toHaveLength(readChanges);
+    expect(h.state.entries.get(entryKey("address", "cold@outreach.example", "all"))).toBeUndefined();
+  });
+
+  it("still moves back the one message whose copies share its identity, wherever they are", async () => {
+    const h = await harness();
+    const all = h.mail.addFolder({ accountId: "account1", path: "/All Mail" });
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example", headerMessageId: "one@test" });
+    const { undo } = await h.engine.runCommand("block-address", [msg]);
+    // Gmail shows the message in the folder of each of its labels: the copies share the identity.
+    h.mail.put(all, { author: msg.author, headerMessageId: "one@test", date: msg.date, size: msg.size });
+    expect(await h.engine.undoCommand(older(undo))).toMatchObject({ moved: 1, ambiguous: 0 });
+    expect(h.mail.ids(INBOX1)).toEqual([msg.id]);
+  });
+
+  it("acts the same for a log entry and a log action of an earlier version", async () => {
+    const h = await harness();
+    h.state.addEntry({ list: "black", kind: "address", value: "cold@outreach.example", scope: "all", source: "manual" }, 2);
+    const msg = h.mail.put(JUNK1, { author: "cold@outreach.example", headerMessageId: "shared@test" });
+    const other = h.mail.put(INBOX1, { author: "x@else.example", headerMessageId: "shared@test" });
+    const logged: LogEntry = {
+      time: 1,
+      accountId: "account1",
+      account: "Work",
+      sender: "cold@outreach.example",
+      via: "",
+      subject: "",
+      outcome: "blocked",
+      action: "junk",
+      score: null,
+      accessPoint: "",
+      reason: "black-address",
+      detail: "cold@outreach.example [all]",
+      observed: false,
+      test: false,
+      messageId: "shared@test",
+    };
+    const outcome = await h.engine.runLogAction(logged, "trust");
+    expect(outcome).toMatchObject({ move: "ambiguous", undo: { move: null } });
+    expect(h.state.entries.get(entryKey("address", "cold@outreach.example", "all"))?.list).toBe("white");
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+    // The Undo of a log action of an earlier version, which kept no copy either.
+    const undo = { accountId: "account1", messageId: "shared@test", remove: [], restore: [], move: { from: JUNK1, to: INBOX1 } };
+    expect(await h.engine.undoLogAction(undo)).toMatchObject({ move: "ambiguous" });
+    expect(h.mail.ids(INBOX1)).toEqual([other.id]);
+  });
+});
+
+describe("a command that cannot be stored", () => {
+  it("puts the lists back and moves nothing, so that it can be tried again", async () => {
+    const h = await harness();
+    h.state.addEntry({ list: "white", kind: "domain", value: "outreach.example", scope: "all", source: "sent" }, 5);
+    const before = entries(h);
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example" });
+    const set = h.store.set.bind(h.store);
+    h.store.set = async (items) => {
+      if (KEY_ENTRIES in items) {
+        throw new Error("disk full");
+      }
+      await set(items);
+    };
+    await expect(h.engine.runCommand("block-domain", [msg])).rejects.toThrow("disk full");
+    expect(entries(h)).toEqual(before);
+    expect(h.mail.moves).toEqual([]);
+    h.store.set = set;
+    expect(await h.engine.runCommand("block-domain", [msg])).toMatchObject({ moved: 1 });
+    expect(h.state.entries.get(entryKey("domain", "outreach.example", "all"))).toMatchObject({ list: "black", source: "manual" });
+  });
+});
+
+describe("finding the copy that Undo moves back", () => {
+  it("reads every page of the Message-ID, so that a second matching copy behind other messages makes Undo ambiguous", async () => {
+    const h = await harness();
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example", headerMessageId: "same@outreach.example" });
+    const outcome = await h.engine.runCommand("block-address", [msg]);
+    // Other messages that carry the Message-ID, and behind them a copy that matches the moved one in every way.
+    for (let index = 0; index < 7; index += 1) {
+      h.mail.put(JUNK1, { author: `x${index}@else.example`, headerMessageId: "same@outreach.example" });
+    }
+    const twin = h.mail.put(JUNK1, { author: msg.author, headerMessageId: msg.headerMessageId, date: msg.date, size: msg.size });
+    expect(await h.engine.undoCommand(outcome.undo)).toMatchObject({ moved: 0, ambiguous: 1 });
+    expect(h.mail.ids(JUNK1)).toContain(twin.id);
+
+    // Without the second copy, the one copy is found behind them all and moved back.
+    h.mail.folder(JUNK1).messages = h.mail.folder(JUNK1).messages.filter((item) => item.id !== twin.id);
+    expect(await h.engine.undoCommand(outcome.undo)).toMatchObject({ moved: 1, ambiguous: 0 });
+    expect(h.mail.ids(INBOX1)).toEqual([msg.id]);
+  });
+
+  it("stops reading at the second matching copy", async () => {
+    const h = await harness();
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example", headerMessageId: "same@outreach.example" });
+    const outcome = await h.engine.runCommand("block-address", [msg]);
+    h.mail.put(JUNK1, { author: msg.author, headerMessageId: msg.headerMessageId, date: msg.date, size: msg.size });
+    for (let index = 0; index < 20; index += 1) {
+      h.mail.put(JUNK1, { author: `x${index}@else.example`, headerMessageId: "same@outreach.example" });
+    }
+    h.mail.idPagesRead = 0;
+    expect(await h.engine.undoCommand(outcome.undo)).toMatchObject({ moved: 0, ambiguous: 1 });
+    expect(h.mail.idPagesRead).toBe(1);
+  });
+});
+
+describe("undo of a message without a usable Message-ID", () => {
+  const MINUTE = 60 * 1000;
+
+  it("finds a message without a Message-ID by its copy where the command put it, and moves it back", async () => {
+    const h = await harness();
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example", headerMessageId: "" });
+    const outcome = await h.engine.runCommand("block-address", [msg]);
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+    // Another message without a Message-ID there, and one with a Message-ID, are not the message.
+    h.mail.put(JUNK1, { author: msg.author, headerMessageId: "", subject: "Another", date: msg.date, size: msg.size });
+    h.mail.put(JUNK1, { author: msg.author, subject: msg.subject, date: msg.date, size: msg.size });
+    expect(await h.engine.undoCommand(outcome.undo)).toMatchObject({ moved: 1, notFound: 0, ambiguous: 0, back: [{ place: "inbox", folder: INBOX1 }] });
+    expect(h.mail.ids(INBOX1)).toEqual([msg.id]);
+    expect(h.state.entries.get(entryKey("address", "cold@outreach.example", "all"))).toBeUndefined();
+  });
+
+  it("moves nothing when another message there has the same copy, and says so", async () => {
+    const h = await harness();
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example", headerMessageId: "" });
+    const outcome = await h.engine.runCommand("block-address", [msg]);
+    const twin = h.mail.put(JUNK1, { author: msg.author, headerMessageId: "", subject: msg.subject, date: msg.date, size: msg.size });
+    expect(await h.engine.undoCommand(outcome.undo)).toMatchObject({ moved: 0, notFound: 0, ambiguous: 1 });
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id, twin.id]);
+    // A message moved on since is not found, and a folder that is gone holds none.
+    await h.mail.move([msg.id, twin.id], INBOX1);
+    expect(await h.engine.undoCommand(outcome.undo)).toMatchObject({ moved: 0, notFound: 1, ambiguous: 0, failures: [] });
+    h.mail.removeFolder(JUNK1);
+    expect(await h.engine.undoCommand(outcome.undo)).toMatchObject({ moved: 0, notFound: 1, failures: [] });
+  });
+
+  it("offers the action of a decision whose Message-ID was too long to keep, and finds the message by its copy where the decision left it", async () => {
+    const h = await harness();
+    h.protect();
+    h.state.addEntry({ list: "black", kind: "address", value: "cold@outreach.example", scope: "all", source: "manual" }, 1);
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example", headerMessageId: `${"x".repeat(400)}@test`, date: h.clock.now + MINUTE });
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    const logged = h.log().find((item) => item.outcome === "blocked");
+    expect(logged).toMatchObject({ action: "junk", messageId: "", copy: await processedId(msg) });
+    if (logged === undefined) {
+      return;
+    }
+    expect(fittingAction(logged)).toBe("trust");
+    const outcome = await h.engine.runLogAction(logged, "trust");
+    expect(outcome).toMatchObject({ change: "move", move: "moved" });
+    expect(h.mail.ids(INBOX1)).toEqual([msg.id]);
+    expect(await h.engine.undoLogAction(outcome.undo)).toMatchObject({ move: "moved" });
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
   });
 });

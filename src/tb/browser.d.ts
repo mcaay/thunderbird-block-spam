@@ -19,7 +19,6 @@ declare namespace tb {
     isVirtual: boolean;
     isUnified: boolean;
     isTag: boolean;
-    subFolders?: MailFolder[];
   }
 
   interface MailIdentity {
@@ -60,6 +59,18 @@ declare namespace tb {
   interface InlineTextPart {
     contentType: string;
     content: string;
+  }
+
+  /** A part of messages.getFull. */
+  interface MessagePart {
+    contentType?: string;
+    /** The name of the part, when it is a file. */
+    name?: string;
+    headers?: Record<string, string[]>;
+    body?: string;
+    /** Only for encrypted parts: "none", "skipped", "success" or "fail". */
+    decryptionStatus?: string;
+    parts?: MessagePart[];
   }
 
   interface MessageAttachment {
@@ -136,7 +147,7 @@ declare namespace tb {
     };
     folders: {
       query(queryInfo?: { accountId?: string; specialUse?: string[] }): Promise<MailFolder[]>;
-      getFolderInfo(folderId: string): Promise<{ totalMessageCount?: number; unreadMessageCount?: number }>;
+      getFolderInfo(folderId: string): Promise<{ totalMessageCount?: number }>;
       /** Needs the optional accountsFolders permission. */
       create?(folderId: string, childName: string): Promise<MailFolder>;
     };
@@ -155,6 +166,8 @@ declare namespace tb {
       getHeaders(messageId: number): Promise<Record<string, string[]>>;
       listAttachments(messageId: number): Promise<MessageAttachment[]>;
       listInlineTextParts(messageId: number): Promise<InlineTextPart[]>;
+      /** `decrypt: false` returns encrypted parts as they are. */
+      getFull(messageId: number, options?: { decrypt?: boolean }): Promise<MessagePart>;
       move(messageIds: number[], folderId: string): Promise<void>;
       /** Needs the messagesUpdate permission. */
       update(messageId: number, newProperties: { read?: boolean }): Promise<void>;
@@ -191,7 +204,7 @@ declare namespace tb {
     };
     tabs: {
       create(properties: { url: string; windowId?: number; active?: boolean; linkHandler?: string }): Promise<Tab>;
-      query(queryInfo: { active?: boolean; currentWindow?: boolean; lastFocusedWindow?: boolean; url?: string }): Promise<Tab[]>;
+      query(queryInfo: { active?: boolean; currentWindow?: boolean }): Promise<Tab[]>;
       get(tabId: number): Promise<Tab>;
       update(tabId: number, properties: { active?: boolean }): Promise<Tab>;
       remove(tabIds: number | number[]): Promise<void>;
@@ -228,9 +241,9 @@ declare namespace tb {
     permissions: {
       request(permissions: PermissionSet): Promise<boolean>;
       contains(permissions: PermissionSet): Promise<boolean>;
+      remove(permissions: PermissionSet): Promise<boolean>;
       getAll(): Promise<PermissionSet>;
       onAdded: WebExtEvent<(permissions: PermissionSet) => void>;
-      onRemoved: WebExtEvent<(permissions: PermissionSet) => void>;
     };
     /** Present only after the optional webRequest permission was granted. */
     webRequest?: {
@@ -260,7 +273,6 @@ declare namespace tb {
     };
     i18n: {
       getMessage(name: string, substitutions?: string | string[]): string;
-      getUILanguage(): string;
     };
   }
 }

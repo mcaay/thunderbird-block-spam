@@ -5,18 +5,18 @@
 // menu the pane says what the choice does right now, and guards it with "scan first".
 
 import type { SettingsPatch } from "../../core/edit";
-import { accountProtected, folderCandidates, mayJoin, screeningFolderPaths } from "../../core/folders";
+import { accountAsksAi, accountProtected, accountWaitsForScan, folderCandidates, mayJoin, screeningFolderPaths } from "../../core/folders";
 import { folderKey } from "../../core/ports";
 import { aiHealth } from "../../core/stats";
 import type { Settings } from "../../core/types";
-import { t, tCode } from "../../tb/i18n";
+import { t, tCode, tn } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
 import { beforeScanText, noVerdictOutcomeText, whereText } from "../../tb/stateText";
-import { addressed, bar, button, byId, checkRow, closeButton, description, dialog, errorText, guard, h, inlineStatus, option, reconcile, removedRows, replace, setUnavailable, whileBusy } from "../dom";
+import { addressed, bar, button, byId, checkRow, closeButton, description, errorText, guard, h, inlineStatus, option, reconcile, removedRows, replace, scanQuestion, setUnavailable, whileBusy } from "../dom";
 import { icon } from "../icons";
 import { chosenIn, folderRef, folderView, forgetAccounts, hasFolder, monitoredFolders, withoutFolder } from "../model";
 import type { Model } from "../model";
-import { beforeScan, nothingLearned } from "../problems";
+import { beforeScan, scanNeeded } from "../problems";
 import type { Intent, Section, Shell } from "../section";
 import { folderEditors } from "./folderEditor";
 import { scanStatusView } from "./scanStatus";
@@ -36,8 +36,11 @@ export function incomingSection(shell: Shell): Section {
     }
   });
   const screening = h("div", { class: "screening", attrs: { role: "group", "aria-labelledby": "screening-title" } });
-  /** What "Create folder" did, per account. Kept across redraws. */
-  const created = new Map<string, { text: string; ok: boolean }>();
+  /**
+   * What "Create folder" did, per account, or that the folder chosen in the menu holds messages already, which stay
+   * where they are. Kept across redraws until the menu changes again.
+   */
+  const created = new Map<string, { text: string; kind: "ok" | "error" | "plain" }>();
   const noVerdict = h(
     "select",
     {
@@ -129,16 +132,16 @@ export function incomingSection(shell: Shell): Section {
     void (async () => {
       try {
         if (!(await request)) {
-          created.set(accountId, { text: t("permissionDeclined"), ok: false });
+          created.set(accountId, { text: t("permissionDeclined"), kind: "error" });
         } else {
           forgetAccounts();
           const { path } = await send("createScreeningFolder", { accountId });
           await shell.refresh();
           const name = model === null ? path.replace(/^\//, "") : folderView(model, { accountId, path }).name;
-          created.set(accountId, { text: t("screeningCreated", name), ok: true });
+          created.set(accountId, { text: t("screeningCreated", name), kind: "ok" });
         }
       } catch (error) {
-        created.set(accountId, { text: errorText(error), ok: false });
+        created.set(accountId, { text: errorText(error), kind: "error" });
       }
       creating.delete(accountId);
       if (model !== null) {
@@ -191,7 +194,17 @@ export function incomingSection(shell: Shell): Section {
                 onchange: () => {
                   const folder = account.folders.find((candidate) => candidate.path === select.value);
                   created.delete(account.id);
-                  void guard(() => update({ screeningFolders: folder === undefined ? others : [...others, folderRef(folder)] }));
+                  void guard(async () => {
+                    const { screeningHeld } = await send("updateSettings", { patch: { screeningFolders: folder === undefined ? others : [...others, folderRef(folder)] } });
+                    // The messages the folder holds already are not the screening folder's: they stay where they are, and the menu says so.
+                    const held = screeningHeld.find((item) => item.accountId === account.id);
+                    if (held !== undefined) {
+                      created.set(account.id, { text: tn("screeningHolds", held.count), kind: "plain" });
+                      if (model !== null) {
+                        drawScreening(model);
+                      }
+                    }
+                  });
                 },
               },
               option("", t("screeningNone"), chosen === null),
@@ -201,7 +214,7 @@ export function incomingSection(shell: Shell): Section {
             );
             const status = inlineStatus();
             if (note !== undefined) {
-              status.set(note.text, note.ok ? "ok" : "error");
+              status.set(note.text, note.kind);
             }
             // The button is there only while the account has no folder of that name: a folder that exists is chosen in the menu.
             let create: HTMLButtonElement | null = null;
@@ -248,18 +261,14 @@ export function incomingSection(shell: Shell): Section {
     // Asked of the background at this moment: a scan can have started or ended since the page last heard of it.
     const status = await send("getStatus", {}).catch(() => current.status);
     const scanning = status.scan?.running === true;
-    if (!scanning && !nothingLearned({ ...current, status })) {
+    if (!scanning && !scanNeeded({ ...current, status })) {
       await update({ noVerdictAction: chosen });
       return;
     }
     // Nothing changes before the answer, and the menu says so while the question is open.
     noVerdict.value = settings.noVerdictAction;
     const where = whereText(chosen);
-    const choice = await dialog(
-      scanning
-        ? { title: t("scanWaitTitle"), body: [t("noVerdictScanWaitText", where)], confirmLabel: t("scanWait"), extraLabel: t("noVerdictAnyway"), focus: "confirm" }
-        : { title: t("scanFirstTitle"), body: [t("scanFirstMoved", where), t("noVerdictScanFirstText")], confirmLabel: t("scanFirst"), extraLabel: t("noVerdictAnyway"), focus: "confirm" },
-    );
+    const choice = await scanQuestion(scanning, scanning ? [t("noVerdictScanWaitText", where)] : [t("scanFirstMoved", where), t("noVerdictScanFirstText")], t("noVerdictAnyway"));
     if (choice === "confirm") {
       // The menu keeps showing the stored value, and the note under it says which choice waits.
       await send("noVerdictAfterScan", { action: chosen });
@@ -435,10 +444,20 @@ export function incomingSection(shell: Shell): Section {
           accountSwitch: {
             label: t("accountProtect"),
             on: (account) => accountProtected(settings, account.id),
-            offNote: t("accountUnprotected"),
+            // An account that came after the scan waits for its own: the box protects it without that scan.
+            offNote: (account) => (accountWaitsForScan(settings, account.id) ? t("accountWaitsForScan") : t("accountUnprotected")),
             onChange: (account, on) => {
               changed.clear();
               void guard(() => send("setAccountProtection", { accountId: account.id, on }));
+            },
+            second: {
+              label: t("accountAskAi"),
+              on: (account) => accountAsksAi(settings, account.id),
+              offNote: t("accountAiOff"),
+              onChange: (account, on) => {
+                changed.clear();
+                void guard(() => send("setAccountAi", { accountId: account.id, on }));
+              },
             },
           },
         }),
@@ -453,6 +472,11 @@ export function incomingSection(shell: Shell): Section {
         // A sentence elsewhere named this setting: the menu takes the focus.
         noVerdict.scrollIntoView({ block: "center" });
         noVerdict.focus();
+      } else if (intent.kind === "account-ai") {
+        // The notice of an account that joined the AI services: the switch that keeps its mail away from them.
+        const check = document.getElementById(`monitored-second-${intent.accountId}`);
+        check?.scrollIntoView({ block: "center" });
+        check?.focus();
       }
     },
     leave() {

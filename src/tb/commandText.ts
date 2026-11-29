@@ -5,6 +5,7 @@
 import type { CommandName } from "../core/commandNames";
 import type { UndoneEntry } from "../core/commands";
 import type { CommandOutcome, CommandPreview, CommandUndoOutcome } from "../core/engine";
+import { REASONS } from "../core/reasons";
 import { t, tCode } from "./i18n";
 
 const NOTIFICATION_TARGETS = 5;
@@ -35,18 +36,47 @@ export function commandLines(outcome: CommandOutcome): string[] {
       ),
     );
   }
+  for (const item of plan.ownDomain) {
+    lines.push(t("notifyOwnDomain", item.domain, item.address));
+  }
+  for (const address of plan.failedSenders) {
+    lines.push(t("notifyFailedSender", address));
+  }
+  // Not listed, because the server says the message was not sent by them: "Block anyway" lists them.
+  for (const spared of plan.forgedSpared ?? []) {
+    lines.push(t(spared.moved ? "notifyForgedMoved" : "notifyForgedKept", spared.value));
+  }
+  // Listed with "Block anyway" although the server says the message was not sent by them: their real mail goes to Spam too.
+  for (const value of plan.forgedTargets ?? []) {
+    lines.push(t("notifyForgedBlocked", value));
+  }
+  for (const address of plan.unreadSenders) {
+    lines.push(t("notifyUnreadSender", address));
+  }
   if (plan.unknownSenders > 0) {
     lines.push(t("notifyUnknownSender", plan.unknownSenders));
   }
-  if (outcome.moved > 0) {
+  // A From without a plain address: Block moved the message and listed nobody.
+  if ((plan.recoveredSenders ?? 0) > 0) {
+    lines.push(t("notifyRecoveredSender", plan.recoveredSenders));
+  }
+  // When every message it moved is one of the user's own, the line about them below says it alone. So does the line of a
+  // sender the server says did not send its message, "it was moved to Spam", when each such line stands for one message.
+  const movedForged = plan.movedForged ?? 0;
+  const forgedSaid = (plan.forgedSpared ?? []).filter((spared) => spared.moved).length === movedForged ? movedForged : 0;
+  if (outcome.moved > 0 && plan.moves.length > plan.movedOwn + forgedSaid) {
     lines.push(t(plan.list === "black" ? "notifyMovedToJunk" : "notifyMovedToInbox", outcome.moved));
+  }
+  if (plan.movedOwn > 0) {
+    // Moved, and nobody listed: the user's own address is never blocked.
+    lines.push(t("notifyOwnMoved", plan.movedOwn));
   }
   if (plan.ignoredOwn > 0) {
     lines.push(t("notifyOwnIgnored", plan.ignoredOwn));
   }
   const failure = outcome.failures[0];
   if (failure !== undefined) {
-    const text = failure === "no-junk-folder" ? tCode("reason", failure) : failure === "no-inbox-folder" ? t("notifyNoInbox") : failure;
+    const text = failure === REASONS.noJunkFolder ? tCode("reason", failure) : failure === "no-inbox-folder" ? t("notifyNoInbox") : failure;
     lines.push(t("notifyMoveFailed", text));
   }
   if (lines.length === 0) {
@@ -83,12 +113,26 @@ export function commandTitle(command: CommandName, preview: CommandPreview | und
     // The entry that decides the sender now is not changed: the sentence says so, so that the next sender it decides is no surprise.
     parts.push(t(preview.kept.list === "black" ? "tipKeptBlack" : "tipKeptWhite", preview.kept.value));
   }
+  if (block && preview.forged === true && preview.change !== "none") {
+    // The server says the message was not sent by its sender, whom "Block anyway" lists all the same.
+    parts.push(t("tipForgedBlock", preview.target.value));
+  }
   return parts.join(" ");
 }
 
 /**
+ * What a block command does with a message whose From the account's server failed while its sender is on no white
+ * list (CommandPreview.forged), as the tooltip of its button: it only moves the message, when it is not in Spam
+ * already, and lists nobody. The tooltip of "Block anyway", which lists the sender, is commandTitle.
+ */
+export function forgedBlockTitle(preview: CommandPreview): string {
+  return preview.moves ? t("logTitle_move_junk_forged", preview.target.value) : t("notifyForgedKept", preview.target.value);
+}
+
+/**
  * What is said once a command was taken back, one fact per line, in the sentences of the log: which list the entry
- * is on again (or that it is on neither), and where the message is. Several entries are counted.
+ * is on again (or that it is on neither), and where the message is. Several entries are counted. Entries changed
+ * since the command were left as they are, and messages found more than once were not moved: the lines say so.
  */
 export function undoneLines(entries: readonly UndoneEntry[], outcome: CommandUndoOutcome): string[] {
   const lines: string[] = [];
@@ -96,7 +140,11 @@ export function undoneLines(entries: readonly UndoneEntry[], outcome: CommandUnd
   if (entries.length === 1 && entry !== undefined) {
     lines.push(tCode("logUndone", entry.list === null ? "neither-again" : entry.list === "black" ? "black-again" : "white-again", entry.value));
   } else if (entries.length > 1) {
-    lines.push(t("commandUndoneMany", entries.length));
+    // The lists are as they were before only when nothing was kept.
+    lines.push(t(outcome.kept.length > 0 ? "commandUndoneSome" : "commandUndoneMany", entries.length));
+  }
+  if (outcome.kept.length > 0) {
+    lines.push(t("undoKept", listed(outcome.kept)));
   }
   const [back] = outcome.back;
   if (outcome.moved === 1 && back !== undefined) {
@@ -106,6 +154,9 @@ export function undoneLines(entries: readonly UndoneEntry[], outcome: CommandUnd
   }
   if (outcome.notFound > 0) {
     lines.push(t("commandUndoNotFound", outcome.notFound));
+  }
+  if (outcome.ambiguous > 0) {
+    lines.push(t("commandUndoAmbiguous", outcome.ambiguous));
   }
   const failure = outcome.failures[0];
   if (failure !== undefined) {

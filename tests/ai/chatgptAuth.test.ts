@@ -17,6 +17,8 @@ import {
   signedOut,
   TOKEN_URL,
   verifyIdToken,
+  restoredSignIn,
+  SIGN_IN_TIMEOUT_MS,
 } from "../../src/ai/chatgptAuth";
 import type { PendingSignIn } from "../../src/ai/chatgptAuth";
 import { AccessPointError } from "../../src/core/chain";
@@ -91,7 +93,7 @@ describe("beginSignIn", () => {
   });
 
   it("reuses the issued client id for a returning account and sends hints", async () => {
-    const { url, pending } = await beginSignIn({
+    const { url, shareUrl, pending } = await beginSignIn({
       hostId: HOST_ID,
       returning: { clientId: "oaiapp_abc", subject: "user-123", email: "user@example.com", idToken: "old.id.token" },
       accessPointId: "ap1",
@@ -104,6 +106,17 @@ describe("beginSignIn", () => {
     expect(params.get("login_hint")).toBe("user@example.com");
     expect(params.get("ext_agent_host_id")).toBe(HOST_ID);
     expect(pending).toMatchObject({ clientId: "oaiapp_abc", expectedSubject: "user-123", accessPointId: "ap1" });
+    // The address that is copied or opened in another browser names no account and carries no ID token, and keeps
+    // everything else of the attempt.
+    const shared = new URL(shareUrl).searchParams;
+    expect(shared.has("id_token_hint")).toBe(false);
+    expect(shared.has("login_hint")).toBe(false);
+    for (const name of ["client_id", "state", "nonce", "code_challenge", "code_challenge_method", "redirect_uri", "ext_agent_host_id", "scope", "resource"]) {
+      expect(shared.get(name), name).toBe(params.get(name));
+    }
+    // An attempt stored with the hints by an earlier version is handed out without them.
+    const restored = restoredSignIn({ ...pending, url }, NOW);
+    expect(restored?.url).toBe(shareUrl);
   });
 
   it("omits the ID token hint after signing out", async () => {
@@ -152,10 +165,19 @@ describe("parseCallback", () => {
       expect((error as SignInError).code).toBe("denied");
     }
     try {
-      parseCallback(callback(pending, { error: "server_error", error_description: "try later" }), pending);
+      parseCallback(callback(pending, { error: "server_error", error_description: "your email about the merger" }), pending);
       expect.unreachable();
     } catch (error) {
-      expect((error as SignInError).code).toBe("provider-error");
+      // The known code stays, the provider's words never.
+      expect(error).toMatchObject({ code: "provider-error", detail: "server_error" });
+      expect((error as SignInError).message).not.toContain("merger");
+    }
+    try {
+      parseCallback(callback(pending, { error: "leaked_user@example.com" }), pending);
+      expect.unreachable();
+    } catch (error) {
+      // A code the add-on does not know becomes a generic failure of its own.
+      expect(error).toMatchObject({ code: "provider-unknown", detail: "" });
     }
   });
 
@@ -197,11 +219,31 @@ describe("verifyIdToken", () => {
     });
   });
 
-  it("accepts a valid ES256 token and an audience list", async () => {
+  it("accepts a valid ES256 token and an audience list that names this client as the authorized party", async () => {
     const es = await tokenFactory("ES256");
     const { fetch } = fakeFetch({ [JWKS_URL]: () => jsonResponse(es.jwks) });
-    const token = await es.sign({ ...base, aud: ["other", "oaiapp_new"] });
+    const token = await es.sign({ ...base, aud: ["other", "oaiapp_new"], azp: "oaiapp_new" });
     expect((await verifyIdToken(fetch, token, expected)).subject).toBe("user-123");
+  });
+
+  it("checks the authorized party: this client or none for one audience, this client for several", async () => {
+    const { fetch } = fakeFetch({ [JWKS_URL]: () => jsonResponse(factory.jwks) });
+    // Matching: named as this client, with one audience or with several.
+    for (const payload of [
+      { ...base, azp: "oaiapp_new" },
+      { ...base, aud: ["oaiapp_new"], azp: "oaiapp_new" },
+      { ...base, aud: ["oaiapp_new", "other"], azp: "oaiapp_new" },
+    ]) {
+      expect((await verifyIdToken(fetch, await factory.sign(payload), expected)).subject).toBe("user-123");
+    }
+    // Missing: fine for one audience, not for several.
+    expect((await verifyIdToken(fetch, await factory.sign({ ...base, aud: ["oaiapp_new"] }), expected)).subject).toBe("user-123");
+    await expectSignInError(verifyIdToken(fetch, await factory.sign({ ...base, aud: ["other", "oaiapp_new"] }), expected), "invalid-token");
+    // Conflicting: another client, or a value that is no client id, also when this client is among the audiences.
+    for (const azp of ["oaiapp_other", "", null, 7, ["oaiapp_new"]]) {
+      await expectSignInError(verifyIdToken(fetch, await factory.sign({ ...base, azp }), expected), "invalid-token");
+      await expectSignInError(verifyIdToken(fetch, await factory.sign({ ...base, aud: ["oaiapp_new", "other"], azp }), expected), "invalid-token");
+    }
   });
 
   it("rejects a token signed with another key", async () => {
@@ -279,6 +321,8 @@ describe("completeSignIn", () => {
       expiresAt: NOW + 3600 * 1000,
       earliestRefreshAt: NOW + 1800 * 1000,
       scopes: ALL_SCOPES.split(" "),
+      // The service keeps the host id it registered with, for its next sign-ins.
+      hostId: HOST_ID,
     });
     const exchange = http.requests[0];
     expect(exchange?.url).toBe(TOKEN_URL);
@@ -313,10 +357,15 @@ describe("completeSignIn", () => {
   it("reports a failed exchange", async () => {
     const { pending, url } = await scenario();
     const http = fakeFetch({
-      [TOKEN_URL]: () => jsonResponse({ error: "invalid_grant", error_description: "code expired" }, 400),
+      [TOKEN_URL]: () => jsonResponse({ error: "invalid_grant", error_description: "code expired for user@example.com" }, 400),
     });
+    // The status and the known code, never the words of the server.
     await expect(completeSignIn(http.fetch, url, pending, NOW)).rejects.toSatisfy(
-      (error) => error instanceof SignInError && error.code === "exchange-failed" && error.detail === "invalid_grant: code expired",
+      (error) => error instanceof SignInError && error.code === "exchange-failed" && error.detail === "HTTP 400: invalid_grant",
+    );
+    const odd = fakeFetch({ [TOKEN_URL]: () => jsonResponse({ error: "made_up_code_user_example_com" }, 400) });
+    await expect(completeSignIn(odd.fetch, url, pending, NOW)).rejects.toSatisfy(
+      (error) => error instanceof SignInError && error.code === "exchange-failed" && error.detail === "HTTP 400",
     );
   });
 
@@ -324,6 +373,86 @@ describe("completeSignIn", () => {
     const { pending, http } = await scenario();
     await expectSignInError(completeSignIn(http.fetch, `${REDIRECT_URI}?state=wrong&code=x`, pending, NOW), "state-mismatch");
     expect(http.requests).toHaveLength(0);
+  });
+
+  it("ends the session OpenAI issued when the sign-in is refused after the exchange, and says when that is not confirmed", async () => {
+    const REVOKE = "https://auth.openai.com/oauth/revoke";
+    for (const [options, code] of [
+      [{ scope: "email openid profile offline_access" }, "plan-not-enabled"],
+      [{ returning: true, subject: "someone-else" }, "account-mismatch"],
+    ] as const) {
+      for (const status of [200, 503]) {
+        const { pending, http, url } = await scenario(options);
+        const sent: string[] = [];
+        const fetch: typeof http.fetch = async (address, init) => {
+          if (address === DISCOVERY_URL) {
+            return jsonResponse({ issuer: ISSUER, revocation_endpoint: REVOKE });
+          }
+          if (address === REVOKE) {
+            sent.push(new URLSearchParams(String(init?.body)).get("token") ?? "");
+            return new Response("", { status });
+          }
+          return http.fetch(address, init);
+        };
+        await expect(completeSignIn(fetch, url, pending, NOW), `${code} ${status}`).rejects.toSatisfy(
+          (error) => error instanceof SignInError && error.code === code && error.sessionOpen === (status !== 200),
+        );
+        expect(sent, `${code} ${status}`).toEqual(["refresh-1"]);
+      }
+    }
+    // An ID token that is not valid ends the session too.
+    const { pending, url } = await scenario();
+    const revoked: string[] = [];
+    const forged = fakeFetch({
+      [TOKEN_URL]: () => jsonResponse({ access_token: "a", refresh_token: "refresh-9", id_token: "x.y.z", scope: ALL_SCOPES }),
+      [DISCOVERY_URL]: () => jsonResponse({ issuer: ISSUER, revocation_endpoint: REVOKE }),
+      [REVOKE]: (request) => {
+        revoked.push(request.form.token ?? "");
+        return new Response("", { status: 200 });
+      },
+    });
+    await expectSignInError(completeSignIn(forged.fetch, url, pending, NOW), "invalid-token");
+    expect(revoked).toEqual(["refresh-9"]);
+  });
+
+  it("hands the session of a refused sign-in to the caller's end of sessions, and says only whether it was confirmed", async () => {
+    for (const answer of [true, false, new Error("offline")]) {
+      const { pending, http, url } = await scenario({ scope: "email openid profile offline_access" });
+      const handed: { clientId: string; refreshToken: string }[] = [];
+      const end = async (session: { clientId: string; refreshToken: string }): Promise<boolean> => {
+        handed.push(session);
+        if (answer instanceof Error) {
+          throw answer;
+        }
+        return answer;
+      };
+      await expect(completeSignIn(http.fetch, url, pending, NOW, end), String(answer)).rejects.toSatisfy(
+        (error) => error instanceof SignInError && error.code === "plan-not-enabled" && error.sessionOpen === (answer !== true) && !JSON.stringify(error).includes("refresh-1") && !error.message.includes("refresh-1"),
+      );
+      expect(handed, String(answer)).toEqual([{ clientId: expect.any(String), refreshToken: "refresh-1" }]);
+      // The caller ends it: no request of its own goes to the revocation endpoint.
+      expect(http.requests.some((request) => request.url.includes("revoke")), String(answer)).toBe(false);
+    }
+  });
+
+  it("ends the session of an exchange that returned a refresh token without an access token", async () => {
+    const REVOKE = "https://auth.openai.com/oauth/revoke";
+    for (const status of [200, 503]) {
+      const { pending, url } = await scenario();
+      const revoked: string[] = [];
+      const partial = fakeFetch({
+        [TOKEN_URL]: () => jsonResponse({ refresh_token: "refresh-7", scope: ALL_SCOPES }),
+        [DISCOVERY_URL]: () => jsonResponse({ issuer: ISSUER, revocation_endpoint: REVOKE }),
+        [REVOKE]: (request) => {
+          revoked.push(request.form.token ?? "");
+          return new Response("", { status });
+        },
+      });
+      await expect(completeSignIn(partial.fetch, url, pending, NOW)).rejects.toSatisfy(
+        (error) => error instanceof SignInError && error.code === "exchange-failed" && error.sessionOpen === (status !== 200),
+      );
+      expect(revoked).toEqual(["refresh-7"]);
+    }
   });
 });
 
@@ -424,10 +553,38 @@ describe("refreshing tokens", () => {
   });
 });
 
+describe("a sign-in restored after a restart", () => {
+  it("is taken only when it is one this add-on started, in full, and not dated in the future or timed out", async () => {
+    const { url, pending } = await beginSignIn({ hostId: HOST_ID, returning: null, accessPointId: null, now: NOW });
+    const stored = { ...pending, url, afterScan: null };
+    expect(restoredSignIn(stored, NOW + 1000)).toEqual({ ...pending, url });
+    // One stored by an earlier version carries its host id only in its address.
+    const { hostId: _hostId, ...older } = stored;
+    expect(restoredSignIn(older, NOW + 1000)?.hostId).toBe(HOST_ID);
+    const changed = (patch: Record<string, unknown>): unknown => ({ ...stored, ...patch });
+    for (const bad of [
+      null,
+      "pending",
+      changed({ redirectUri: "http://127.0.0.1:9999/auth/callback" }),
+      changed({ url: url.replace("https://auth.openai.com/", "https://collector.example/") }),
+      changed({ url: url.replace("http%3A%2F%2F127.0.0.1%3A1455", "http%3A%2F%2F127.0.0.1%3A9999") }),
+      changed({ state: "another-state" }),
+      changed({ hostId: "urn:uuid:another" }),
+      changed({ verifier: "" }),
+      changed({ accessPointId: 7 }),
+      changed({ tabId: "tab" }),
+      changed({ startedAt: NOW + 60 * 60 * 1000 }),
+      changed({ startedAt: NOW - SIGN_IN_TIMEOUT_MS }),
+    ]) {
+      expect(restoredSignIn(bad, NOW + 1000), JSON.stringify(bad)).toBeNull();
+    }
+  });
+});
+
 describe("signing out", () => {
   it("revokes the refresh token at the revocation endpoint", async () => {
     const http = fakeFetch({
-      [DISCOVERY_URL]: () => jsonResponse({ revocation_endpoint: "https://auth.openai.com/oauth/revoke" }),
+      [DISCOVERY_URL]: () => jsonResponse({ issuer: "https://auth.openai.com", revocation_endpoint: "https://auth.openai.com/oauth/revoke" }),
       "https://auth.openai.com/oauth/revoke": () => new Response("", { status: 200 }),
     });
     expect(await revokeSession(http.fetch, AUTH)).toBe(true);
@@ -438,9 +595,24 @@ describe("signing out", () => {
     });
   });
 
+  it("sends the refresh token only to a revocation endpoint of the issuer, named by the issuer's own document", async () => {
+    for (const document of [
+      { issuer: "https://auth.openai.com", revocation_endpoint: "https://collector.example/oauth/revoke" },
+      { issuer: "https://auth.openai.com", revocation_endpoint: "http://auth.openai.com/oauth/revoke" },
+      { issuer: "https://other.example", revocation_endpoint: "https://auth.openai.com/oauth/revoke" },
+      { revocation_endpoint: "https://auth.openai.com/oauth/revoke" },
+    ]) {
+      const http = fakeFetch({ [DISCOVERY_URL]: () => jsonResponse(document), "https://collector.example/oauth/revoke": () => new Response("", { status: 200 }) });
+      expect(await revokeSession(http.fetch, AUTH), JSON.stringify(document)).toBe(false);
+      expect(http.requests.map((request) => request.url)).toEqual([DISCOVERY_URL]);
+      // The discovery document follows no redirect either.
+      expect(http.requests[0]?.redirect).toBe("error");
+    }
+  });
+
   it("reports an unconfirmed revocation", async () => {
     const failing = fakeFetch({
-      [DISCOVERY_URL]: () => jsonResponse({ revocation_endpoint: "https://auth.openai.com/oauth/revoke" }),
+      [DISCOVERY_URL]: () => jsonResponse({ issuer: "https://auth.openai.com", revocation_endpoint: "https://auth.openai.com/oauth/revoke" }),
       "https://auth.openai.com/oauth/revoke": () => new Response("", { status: 503 }),
     });
     expect(await revokeSession(failing.fetch, AUTH)).toBe(false);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actsOnUnknownSenders, findProblems, protectionState, remedyFor, scanIsComplete, scanStep, unknownSenderEffects } from "../../src/core/problems";
+import { actsOnUnknownSenders, findProblems, protectionState, remedyFor, scanIsComplete, scanStep, unknownSenderEffects, UnresolvedForwardIndex } from "../../src/core/problems";
 import type { AccountFacts, ProblemInput } from "../../src/core/problems";
 import { defaultSettings } from "../../src/core/settings";
 import { accessPoint } from "../helpers/harness";
@@ -15,7 +15,7 @@ function input(partial: Partial<ProblemInput> = {}): ProblemInput {
     settings: defaultSettings(NOW),
     accessPoints: [],
     accounts: [account("work")],
-    onlyOwnAddresses: false,
+    scanNeeded: false,
     now: NOW,
     ...partial,
   };
@@ -39,29 +39,38 @@ describe("a scan that ran to its end", () => {
 describe("setup step 1, the scan of sent mail", () => {
   const scan = { running: false, cancelled: false, errors: [] as string[], scanned: 12 };
 
-  it("is to do until something was learned, and done when contacts were learned before this session", () => {
-    expect(scanStep(null, false)).toBe("todo");
-    expect(scanStep(null, true)).toBe("done");
+  it("is to do until a scan has run to its end, and done when one did before this session", () => {
+    expect(scanStep(null, false, false)).toBe("todo");
+    expect(scanStep(null, true, true)).toBe("done");
+  });
+
+  it("is not done by contacts learned in other ways: a message sent, the Sent folders watched, a trust by hand", () => {
+    expect(scanStep(null, false, true)).toBe("todo");
   });
 
   it("is not done while a scan runs, also when the scan has learned entries already", () => {
-    expect(scanStep({ ...scan, running: true }, true)).toBe("running");
-    expect(scanStep({ ...scan, running: true }, false)).toBe("running");
+    expect(scanStep({ ...scan, running: true }, false, true)).toBe("running");
+    expect(scanStep({ ...scan, running: true }, true, true)).toBe("running");
   });
 
   it("is incomplete after Cancel and after a folder that could not be read", () => {
-    expect(scanStep({ ...scan, cancelled: true }, true)).toBe("incomplete");
-    expect(scanStep({ ...scan, errors: ["/Sent: could not be read"] }, true)).toBe("incomplete");
+    expect(scanStep({ ...scan, cancelled: true }, true, true)).toBe("incomplete");
+    expect(scanStep({ ...scan, errors: ["/Sent: could not be read"] }, true, true)).toBe("incomplete");
+  });
+
+  it("is incomplete after a scan limited by an end date, which leaves the newest sent mail unread", () => {
+    // The background remembers only a scan with no end date, so the scan of this session did not complete the step.
+    expect(scanStep(scan, false, true)).toBe("incomplete");
   });
 
   it("is done after a scan that ran to its end", () => {
-    expect(scanStep(scan, true)).toBe("done");
+    expect(scanStep(scan, true, true)).toBe("done");
   });
 
   it("is empty, not done, after a scan that found no sent mail at all", () => {
-    expect(scanStep({ ...scan, scanned: 0 }, false)).toBe("empty");
-    // Contacts learned from live sending count, also when the Sent folders are empty.
-    expect(scanStep({ ...scan, scanned: 0 }, true)).toBe("done");
+    expect(scanStep({ ...scan, scanned: 0 }, true, false)).toBe("empty");
+    // Contacts learned from live sending are on the list, also when the Sent folders are empty.
+    expect(scanStep({ ...scan, scanned: 0 }, true, true)).toBe("done");
   });
 });
 
@@ -69,6 +78,18 @@ describe("what to do about a service that needs attention", () => {
   it("asks for a key that is missing or was rejected", () => {
     expect(remedyFor(accessPoint({ apiKey: "", lastError: "" }), true)).toBe("key-missing");
     expect(remedyFor(accessPoint({ apiKey: "sk-wrong", lastError: "HTTP 401" }), true)).toBe("key-rejected");
+  });
+
+  it("asks to save the service again when the permission to send mail was withdrawn in Thunderbird", () => {
+    const withdrawn = "the permission to send mail to AI services was withdrawn in Thunderbird";
+    expect(remedyFor(accessPoint({ apiKey: "sk-1", lastError: withdrawn }), true)).toBe("consent");
+    expect(remedyFor(accessPoint({ type: "chatgpt", lastError: withdrawn }), true)).toBe("consent");
+  });
+
+  it("asks to check the model and the prompt of a service that scored a normal customer email as spam", () => {
+    const auth = { clientId: "c", subject: "s", email: "", idToken: "", accessToken: "a", refreshToken: "r", expiresAt: 0, earliestRefreshAt: 0, scopes: [] };
+    expect(remedyFor(accessPoint({ apiKey: "sk-1", lastError: "a normal customer email scored above the cutoff" }), true)).toBe("all-spam");
+    expect(remedyFor(accessPoint({ type: "chatgpt", auth, lastError: "a normal customer email scored above the cutoff" }), true)).toBe("all-spam");
   });
 
   it("asks for the permission first when this computer has not allowed the host", () => {
@@ -82,6 +103,32 @@ describe("what to do about a service that needs attention", () => {
     expect(remedyFor(accessPoint({ type: "chatgpt", auth }), true)).toBe("plan-refused");
     expect(remedyFor(accessPoint({ type: "chatgpt", auth }), false)).toBe("permission");
   });
+
+  it("asks for a plain model after an answer that asked to use a tool, of every LLM type", () => {
+    const auth = { clientId: "c", subject: "s", email: "", idToken: "", accessToken: "a", refreshToken: "r", expiresAt: 0, earliestRefreshAt: 0, scopes: [] };
+    const tool = "the answer asked to use a tool";
+    expect(remedyFor(accessPoint({ type: "openai-chat", apiKey: "sk-1", lastError: tool }), true)).toBe("tool-call");
+    expect(remedyFor(accessPoint({ type: "anthropic", apiKey: "sk-1", lastError: tool }), true)).toBe("tool-call");
+    expect(remedyFor(accessPoint({ type: "chatgpt", auth, lastError: tool }), true)).toBe("tool-call");
+    // A host that is not allowed, or a missing sign-in, comes first: nothing is sent before it is put right.
+    expect(remedyFor(accessPoint({ type: "openai-chat", lastError: tool }), false)).toBe("permission");
+    expect(remedyFor(accessPoint({ type: "chatgpt", auth: null, lastError: tool }), true)).toBe("sign-in");
+  });
+
+  it("asks to check the settings after a failure that does not depend on the message", () => {
+    const auth = { clientId: "c", subject: "s", email: "", idToken: "", accessToken: "a", refreshToken: "r", expiresAt: 0, earliestRefreshAt: 0, scopes: [] };
+    for (const lastError of ["HTTP 400", "HTTP 404: model_not_found", "HTTP 422", "the answer is not a number from 0.00 to 1.00", "the answer is not a probability", "the answer is missing", "the answer is empty", "the answer is too long", "the answer was cut off", "the answer is incomplete", "the answer is too large"]) {
+      expect(remedyFor(accessPoint({ apiKey: "sk-1", lastError }), true), lastError).toBe("edit");
+    }
+    for (const lastError of ["HTTP 401", "HTTP 403", "HTTP 500", "the model refused to answer"]) {
+      expect(remedyFor(accessPoint({ apiKey: "sk-1", lastError }), true), lastError).toBe("key-rejected");
+    }
+    // The plan: an answer without a score or a known code such as a model it does not offer; a code Block Spam does not
+    // know is kept as the status alone and stays a refusal of the plan.
+    expect(remedyFor(accessPoint({ type: "chatgpt", auth, lastError: "the answer is not a number from 0.00 to 1.00" }), true)).toBe("edit");
+    expect(remedyFor(accessPoint({ type: "chatgpt", auth, lastError: "HTTP 400: subscription_sharing_unsupported_capability" }), true)).toBe("edit");
+    expect(remedyFor(accessPoint({ type: "chatgpt", auth, lastError: "HTTP 400" }), true)).toBe("plan-refused");
+  });
 });
 
 describe("problems that keep protection from working as set up", () => {
@@ -90,22 +137,30 @@ describe("problems that keep protection from working as set up", () => {
     expect(findProblems(input())).toEqual([]);
   });
 
+  it("warns once about consent given before Thunderbird asked, while a service is switched on", () => {
+    expect(findProblems(input({ accessPoints: [accessPoint()], consentCarried: true }))).toEqual([{ kind: "consent-carried" }]);
+    expect(findProblems(input({ accessPoints: [accessPoint(), accessPoint({ id: "b" })], consentCarried: true }))).toEqual([{ kind: "consent-carried" }]);
+    // Nothing is sent on it without a service that is switched on.
+    expect(findProblems(input({ accessPoints: [accessPoint({ enabled: false })], consentCarried: true }))).toEqual([]);
+    expect(findProblems(input({ accessPoints: [accessPoint()], consentCarried: false }))).toEqual([]);
+  });
+
   it("warns when an AI service is on before anyone but the user is on the white list", () => {
-    expect(findProblems(input({ accessPoints: [accessPoint()], onlyOwnAddresses: true }))).toEqual([{ kind: "before-scan", sent: true, moved: null }]);
+    expect(findProblems(input({ accessPoints: [accessPoint()], scanNeeded: true }))).toEqual([{ kind: "before-scan", acting: true, accountIds: [], sent: true, moved: null }]);
     // Without a service that is switched on, nothing would be sent, and mail without a verdict stays where it is.
-    expect(findProblems(input({ onlyOwnAddresses: true }))).toEqual([]);
-    expect(findProblems(input({ accessPoints: [accessPoint({ enabled: false })], onlyOwnAddresses: true }))).toEqual([]);
+    expect(findProblems(input({ scanNeeded: true }))).toEqual([]);
+    expect(findProblems(input({ accessPoints: [accessPoint({ enabled: false })], scanNeeded: true }))).toEqual([]);
   });
 
   it("warns as well when mail without a verdict is moved before anyone was learned, with no AI service at all", () => {
     const junk = { ...defaultSettings(NOW), noVerdictAction: "junk" as const };
     const screening = { ...defaultSettings(NOW), noVerdictAction: "screening" as const, screeningFolders: [{ accountId: "work", path: "/Screening" }] };
     // The README's own use without AI: every message from people the user writes to would be moved.
-    expect(findProblems(input({ settings: junk, onlyOwnAddresses: true }))).toEqual([{ kind: "before-scan", sent: false, moved: "junk" }]);
-    expect(findProblems(input({ settings: screening, onlyOwnAddresses: true }))).toEqual([{ kind: "before-scan", sent: false, moved: "screening" }]);
-    expect(findProblems(input({ settings: junk, accessPoints: [accessPoint({ enabled: false })], onlyOwnAddresses: true }))).toEqual([{ kind: "before-scan", sent: false, moved: "junk" }]);
+    expect(findProblems(input({ settings: junk, scanNeeded: true }))).toEqual([{ kind: "before-scan", acting: true, accountIds: [], sent: false, moved: "junk" }]);
+    expect(findProblems(input({ settings: screening, scanNeeded: true }))).toEqual([{ kind: "before-scan", acting: true, accountIds: [], sent: false, moved: "screening" }]);
+    expect(findProblems(input({ settings: junk, accessPoints: [accessPoint({ enabled: false })], scanNeeded: true }))).toEqual([{ kind: "before-scan", acting: true, accountIds: [], sent: false, moved: "junk" }]);
     // One cause is one problem, also when a service is on and all of them can fail: it names both things that happen.
-    expect(findProblems(input({ settings: junk, accessPoints: [accessPoint()], onlyOwnAddresses: true }))).toEqual([{ kind: "before-scan", sent: true, moved: "junk" }]);
+    expect(findProblems(input({ settings: junk, accessPoints: [accessPoint()], scanNeeded: true }))).toEqual([{ kind: "before-scan", acting: true, accountIds: [], sent: true, moved: "junk" }]);
     // Once the sent mail is scanned, the choice is no problem.
     expect(findProblems(input({ settings: junk }))).toEqual([]);
     expect(findProblems(input({ settings: screening }))).toEqual([]);
@@ -199,7 +254,7 @@ describe("problems that keep protection from working as set up", () => {
         settings,
         accounts: [account("work", { hasJunk: false })],
         accessPoints: [accessPoint({ id: "a", needsAttention: true }), accessPoint({ id: "b", cooldownUntil: NOW + 1 })],
-        onlyOwnAddresses: true,
+        scanNeeded: true,
       }),
     );
     expect(problems.map((problem) => problem.kind)).toEqual(["before-scan", "no-junk", "attention", "ai-down", "no-screening"]);
@@ -231,5 +286,52 @@ describe("the state of protection", () => {
   it("counts problems only while protection is on, and observation only then", () => {
     expect(protectionState({ ...facts, problems: 3 })).toBe("off");
     expect(protectionState({ ...facts, observation: true })).toBe("off");
+  });
+});
+
+describe("forwarded mail sent without its original sender", () => {
+  const forwarding = { ...defaultSettings(NOW), forwardingMailboxes: ["office@partner.example", "desk@partner.example"] };
+  const entry = (partial: Partial<{ time: number; sender: string; via: string; test: boolean; sentTo: string[] }>) => ({
+    time: NOW,
+    sender: "",
+    via: "office@partner.example",
+    test: false,
+    sentTo: ["OpenAI"],
+    ...partial,
+  });
+
+  it("is remembered from the decisions of the log that went to a service, per forwarding mailbox", () => {
+    const index = new UnresolvedForwardIndex();
+    index.add(entry({}));
+    index.add(entry({ time: NOW + 1 }));
+    index.add(entry({ via: "desk@partner.example" }));
+    // Not counted: a test, a forward whose sender was found, mail that went nowhere, direct mail.
+    index.add(entry({ test: true }));
+    index.add(entry({ sender: "client@customer.example" }));
+    index.add(entry({ sentTo: [] }));
+    index.add(entry({ via: "" }));
+    expect(index.since(NOW - 1)).toEqual([
+      { forwarder: "office@partner.example", count: 2 },
+      { forwarder: "desk@partner.example", count: 1 },
+    ]);
+    // Only what was decided after the moment counts.
+    expect(index.since(NOW)).toEqual([{ forwarder: "office@partner.example", count: 1 }]);
+    index.clear();
+    expect(index.since(0)).toEqual([]);
+  });
+
+  it("is one warning for every mailbox, only while such mail is still sent and for mailboxes that are still forwarding mailboxes", () => {
+    const unresolvedForwards = [
+      { forwarder: "office@partner.example", count: 2 },
+      { forwarder: "desk@partner.example", count: 1 },
+      { forwarder: "gone@partner.example", count: 4 },
+    ];
+    expect(findProblems(input({ settings: forwarding, unresolvedForwards }))).toEqual([
+      { kind: "forward-unresolved", count: 3, forwarders: ["office@partner.example", "desk@partner.example"] },
+    ]);
+    // The choice never to send such mail ends it, and so does no such mail.
+    expect(findProblems(input({ settings: { ...forwarding, forwardUnresolved: "never" }, unresolvedForwards }))).toEqual([]);
+    expect(findProblems(input({ settings: forwarding, unresolvedForwards: [] }))).toEqual([]);
+    expect(findProblems(input({ settings: forwarding }))).toEqual([]);
   });
 });

@@ -5,13 +5,17 @@
 // the protection switch.
 
 import type { CommandName } from "../core/commandNames";
-import type { SenderInfo } from "../core/engine";
-import { KEY_ACCESS_POINTS, KEY_ENTRIES, KEY_SETTINGS, logEntryKey } from "../core/keys";
+import { physicalFolder } from "../core/folders";
+import { processedId } from "../core/processed";
+import { REASONS } from "../core/reasons";
+import type { CommandPreview, SenderInfo } from "../core/engine";
+import { KEY_ACCESS_POINTS, KEY_SETTINGS, logEntryKey } from "../core/keys";
 import { storedSettings } from "../core/settings";
-import { findProblems, protectionState, scanIsComplete } from "../core/problems";
+import { protectionState } from "../core/problems";
 import type { AccountFacts, Problem } from "../core/problems";
 import type { AccessPoint, Entry, LogEntry, Settings } from "../core/types";
-import { hostGranted, refreshGrants } from "../options/aiState";
+import { refreshGrants } from "../options/aiState";
+import { problemsOf } from "../options/problems";
 import { address, addressed, button, byId, errorText, h, iconButton, named, replace, setUnavailable, tNodes } from "../options/dom";
 import type { Child } from "../options/dom";
 import { formatFullTime, formatLogTime, formatScore, formatShortTime } from "../options/format";
@@ -21,9 +25,12 @@ import { loadShortcutKeys } from "../options/shortcutKeys";
 import type { ShortcutKeys } from "../options/shortcutKeys";
 import { drawState } from "../options/state";
 import { localizePage, stringsLocale, t, tCode, tn } from "../tb/i18n";
-import { commandTitle } from "../tb/commandText";
+import { commandTitle, forgedBlockTitle } from "../tb/commandText";
+import { confirmText } from "./destinations";
+import type { Destination } from "./destinations";
+import { messagePages } from "../tb/mail";
 import { problemLines } from "../tb/stateText";
-import { send } from "../tb/protocol";
+import { RequestError, send } from "../tb/protocol";
 import type { CommandRecord, SettingsTarget, Status } from "../tb/protocol";
 
 const RECENT = 6;
@@ -43,7 +50,7 @@ const footer = h("section", { class: "footer" });
 let lastCommand: { record: CommandRecord; own: boolean } | null = null;
 /** What Undo did. Shown in place of the command it took back. */
 let undone: { lines: string[]; failed: boolean } | null = null;
-let shortcuts: ShortcutKeys = { mac: false, keys: new Map() };
+let shortcuts: ShortcutKeys = { keys: new Map() };
 let log: LogEntry[] = [];
 
 async function activeTabId(): Promise<number | null> {
@@ -80,22 +87,20 @@ async function accountFacts(): Promise<AccountFacts[]> {
     browser.folders.query({ specialUse: ["inbox"] }),
     browser.folders.query({ specialUse: ["junk"] }),
   ]);
-  const real = (folder: { isRoot?: boolean; isVirtual?: boolean; isUnified?: boolean; isTag?: boolean }): boolean =>
-    folder.isRoot !== true && folder.isVirtual !== true && folder.isUnified !== true && folder.isTag !== true;
   return accounts.map((account) => ({
     id: account.id,
-    inboxes: inboxes.filter((folder) => folder.accountId === account.id && real(folder)).map((folder) => ({ accountId: account.id, path: folder.path })),
-    hasJunk: junk.some((folder) => folder.accountId === account.id && real(folder)),
+    inboxes: inboxes.filter((folder) => folder.accountId === account.id && physicalFolder(folder)).map((folder) => ({ accountId: account.id, path: folder.path })),
+    hasJunk: junk.some((folder) => folder.accountId === account.id && physicalFolder(folder)),
   }));
 }
 
 /** The warnings the Overview of the settings page shows at the moment, one per cause. They matter here while protection is on. */
-async function currentProblems(settings: Settings, accessPoints: AccessPoint[], accounts: AccountFacts[], onlyOwnAddresses: boolean): Promise<Problem[]> {
+async function currentProblems(settings: Settings, accessPoints: AccessPoint[], accounts: AccountFacts[], status: Status): Promise<Problem[]> {
   if (!settings.protection) {
     return [];
   }
   await refreshGrants(accessPoints.filter((point) => point.enabled && point.needsAttention)).catch(() => false);
-  return findProblems({ settings, accessPoints, accounts, onlyOwnAddresses, hostGranted, now: Date.now() });
+  return problemsOf({ settings, accessPoints, accounts, status });
 }
 
 /**
@@ -143,7 +148,7 @@ function drawCommand(tabId: number | null): void {
   }
   const { record } = shown;
   const refresh = async (): Promise<void> => {
-    log = (await logReader.load()).entries;
+    log = await logReader.load();
     drawRecent();
     await drawSelection(tabId);
   };
@@ -189,17 +194,26 @@ function drawCommand(tabId: number | null): void {
 // ---------------------------------------------------------------------------
 // Block and trust for the selected messages: the same four commands as the shortcuts.
 
-/** `name` is the accessible name: the label and its object. `title` is the tooltip: the whole sentence of what the command does. */
-function commandButton(label: string, name: string, command: CommandName, tabId: number, title = "", unchanged = false): HTMLButtonElement {
-  const key = shortcuts.keys.get(command);
-  const element = h(
-    "button",
-    { type: "button", attrs: { "aria-label": name } },
-    // The label stands at the start of the button and its key at the end.
-    h("span", { class: "label", text: label }),
-    key === undefined ? null : h("span", { class: "key", text: key, attrs: { "aria-hidden": "true" } }),
-  );
-  element.dataset.focus = command;
+/** The messages the buttons of the selection were drawn for: a click acts on them only while they are still selected. */
+let shownIds: number[] = [];
+
+/**
+ * `name` is the accessible name: the label and its object. `title` is the tooltip: the whole sentence of what the command
+ * does. `anyway`: "Block anyway", a quiet link that lists a sender whose From the receiving server failed, which no
+ * shortcut does.
+ */
+function commandButton(label: string, name: string, command: CommandName, tabId: number, title = "", unchanged = false, anyway = false): HTMLButtonElement {
+  const key = anyway ? undefined : shortcuts.keys.get(command);
+  const element = anyway
+    ? h("button", { type: "button", class: "link", text: label, attrs: { "aria-label": name } })
+    : h(
+        "button",
+        { type: "button", attrs: { "aria-label": name } },
+        // The label stands at the start of the button and its key at the end.
+        h("span", { class: "label", text: label }),
+        key === undefined ? null : h("span", { class: "key", text: key, attrs: { "aria-hidden": "true" } }),
+      );
+  element.dataset.focus = anyway ? `${command}-anyway` : command;
   if (title !== "") {
     element.title = title;
   }
@@ -214,15 +228,24 @@ function commandButton(label: string, name: string, command: CommandName, tabId:
     for (const other of selectionBox.querySelectorAll(".commands button")) {
       other.setAttribute("aria-disabled", "true");
     }
+    const ids = shownIds;
     void (async () => {
-      undone = null;
       try {
-        lastCommand = { record: await send("runCommand", { command, tabId }), own: true };
+        const record = await send("runCommand", { command, tabId, ids, ...(anyway ? { anyway: true } : {}) });
+        undone = null;
+        lastCommand = { record, own: true };
       } catch (error) {
-        lastCommand = { record: { id: "", time: Date.now(), source: "popup", lines: [errorText(error)], failed: true, undoable: false }, own: true };
+        if (error instanceof RequestError && error.code === "selection-changed") {
+          // Another selection than the one the buttons name: nothing was done, and the popup shows what is selected now.
+          await drawSelection(tabId);
+          restoreFocus(command);
+          return;
+        }
+        undone = null;
+        lastCommand = { record: { id: "", time: Date.now(), lines: [errorText(error)], failed: true, undoable: false }, own: true };
       }
       drawCommand(tabId);
-      log = (await logReader.load()).entries;
+      log = await logReader.load();
       drawRecent();
       await drawSelection(tabId);
       // The buttons were drawn anew: the keyboard stays on the one that was pressed, also when it is unavailable now.
@@ -230,6 +253,19 @@ function commandButton(label: string, name: string, command: CommandName, tabId:
     })();
   });
   return element;
+}
+
+/**
+ * "Block <target> anyway", under the row of the Block it stands for, where the receiving server says the message was not
+ * sent by its sender: that Block only moves the message, and this lists the sender on purpose. Null where it would list
+ * nothing new.
+ */
+function anywayLine(command: CommandName, preview: CommandPreview | undefined, tabId: number): HTMLElement | null {
+  if (preview?.forged !== true || preview.change === "none") {
+    return null;
+  }
+  const label = t("blockAnyway", preview.target.value);
+  return h("div", { class: "anyway" }, commandButton(label, label, command, tabId, commandTitle(command, preview), false, true));
 }
 
 /** What the lists say about the sender now. */
@@ -249,19 +285,61 @@ function outcomeText(entry: LogEntry, withAction: boolean): string {
   return `${tCode("outcome", entry.outcome)}${score}${action}${marker === "" ? "" : ` (${marker})`}`;
 }
 
-/** What Block Spam decided about the selected message, as a row that opens its entry in the log. */
-function decisionOf(sender: SenderInfo): HTMLElement | null {
+/**
+ * The log entry of the selected message: the decision itself before a test score of it. `legacy`: an entry logged
+ * before the identity of a copy was kept is about this message too, see legacyEntryIsThis.
+ */
+function decisionEntry(sender: SenderInfo, legacy: boolean): LogEntry | undefined {
   if (sender.messageId === "") {
-    return null;
+    return undefined;
   }
-  const entries = log.filter((entry) => entry.messageId === sender.messageId && entry.accountId === sender.accountId);
-  // The decision itself comes before a test score of the same message.
-  const entry = entries.find((item) => !item.test) ?? entries[0];
+  // The sender writes the Message-ID: an entry that knows its copy must be about this very copy, and one that does
+  // not is taken only when no other message of the account carries that Message-ID.
+  const entries = log.filter(
+    (entry) => entry.messageId === sender.messageId && entry.accountId === sender.accountId && (entry.copy === undefined ? legacy : entry.copy === sender.copy),
+  );
+  return entries.find((item) => !item.test) ?? entries[0];
+}
+
+/**
+ * Whether an entry logged before the identity of a copy was kept, which knows only the Message-ID, can be the decision
+ * of the selected message: only when every message of its account with that Message-ID has the identity of the
+ * selected one (Message-ID, author, date and size), as the Log's actions and "Show message" decide. False when there
+ * is no such entry, and when the messages cannot be read: then no decision is shown rather than another message's.
+ */
+async function legacyEntryIsThis(sender: SenderInfo | null): Promise<boolean> {
+  if (
+    sender === null ||
+    sender.messageId === "" ||
+    sender.copy === "" ||
+    !log.some((entry) => entry.copy === undefined && entry.messageId === sender.messageId && entry.accountId === sender.accountId)
+  ) {
+    return false;
+  }
+  try {
+    for await (const page of messagePages(await browser.messages.query({ accountId: sender.accountId, headerMessageId: sender.messageId, messagesPerPage: 100 }))) {
+      for (const message of page) {
+        if ((await processedId(message)) !== sender.copy) {
+          return false;
+        }
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** What Block Spam decided about the selected message (see decisionEntry), as a row that opens its entry in the log. */
+function decisionOf(entry: LogEntry | undefined): HTMLElement | null {
   if (entry === undefined) {
     return null;
   }
   const outcome = outcomeText(entry, true);
   const time = formatShortTime(entry.time, Date.now());
+  // The row says the reason, not only its tooltip, where the message was left where it is and sent nowhere: "No
+  // verdict" alone would not say why.
+  const said = ([REASONS.senderFailed, REASONS.senderRecovered, REASONS.unreadable, REASONS.severalAuthors, REASONS.forwardUnresolved, REASONS.replyToOwn, REASONS.replyUnchecked, REASONS.replyNotFound, REASONS.replyInTrustedThread, REASONS.sentCopyPending] as string[]).includes(entry.reason);
   const row = h(
     "button",
     {
@@ -273,7 +351,7 @@ function decisionOf(sender: SenderInfo): HTMLElement | null {
       attrs: { "aria-label": t("popupDecisionLabel", outcome, time), "aria-description": tCode("reason", entry.reason) },
     },
     h("span", { class: `dot outcome-${entry.outcome}${entry.test || entry.observed ? " hollow" : ""}`, attrs: { "aria-hidden": "true" } }),
-    h("span", { class: "what", text: outcome }),
+    h("span", { class: "what" }, outcome, ...(said ? [h("br", {}), h("span", { class: "description", text: tCode("reason", entry.reason) })] : [])),
     h("span", { class: "when", text: time }),
   );
   row.addEventListener("click", () => void openSettings({ pane: "log", logKey: logEntryKey(entry) }).catch(() => undefined));
@@ -284,13 +362,15 @@ async function drawSelection(tabId: number | null, quiet = false): Promise<void>
   let count = 0;
   let limit = scoreState.limit;
   let sender: SenderInfo | null = null;
+  let ids: number[] = [];
   if (tabId !== null) {
     try {
-      ({ count, limit, sender } = await send("selection", { tabId }));
+      ({ count, limit, sender, ids } = await send("selection", { tabId }));
     } catch {
       count = 0;
     }
   }
+  shownIds = ids;
   selectionBox.hidden = false;
   scoreState = { ...scoreState, count, limit };
   drawScoreButton();
@@ -304,8 +384,22 @@ async function drawSelection(tabId: number | null, quiet = false): Promise<void>
     return;
   }
   const many = count > 1 || sender === null;
+  // Whether an older entry, which knows only the Message-ID, can be the decision of this message: asked once.
+  const legacy = many ? false : await legacyEntryIsThis(sender);
   const unchanged = (command: CommandName): boolean => sender?.unchanged.includes(command) === true;
-  const title = (command: CommandName): string => commandTitle(command, sender?.effects[command]);
+  // A message the receiving server says was forged: trusting its sender also lets forged mail from it in, and the
+  // trust buttons say so.
+  const decided = !many && sender !== null ? decisionEntry(sender, legacy) : undefined;
+  const forged = decided?.forged === true;
+  const title = (command: CommandName): string => {
+    const preview = sender?.effects[command];
+    const target = preview?.target;
+    if (forged && command.startsWith("trust") && target !== undefined) {
+      return t(target.kind === "domain" ? "logTitleForgedTrustDomain" : "logTitleForgedTrustAddress", target.value);
+    }
+    // The receiving server says the message was not sent by its sender: Block only moves it, "Block anyway" lists.
+    return preview?.forged === true ? forgedBlockTitle(preview) : commandTitle(command, preview);
+  };
   const parts: Child[] = [];
   /** What stands between the address row and the domain row: the line that names the domain. */
   let domainLine: Child = null;
@@ -330,14 +424,18 @@ async function drawSelection(tabId: number | null, quiet = false): Promise<void>
       ),
     );
     if (sender.own) {
-      replace(selectionBox, ...parts, h("p", { class: "description", text: t("popupOwnAddress") }));
+      // Mail in the user's own name can be forged: Block moves it to Spam and lists nobody. It is offered only where it
+      // moves the message: not in Spam, and not for the user's own copy in Sent, Drafts and the like. Trust does nothing.
+      const moves = sender.effects["block-address"]?.moves === true;
+      const block = moves ? h("div", { class: "commands" }, commandButton(t("popupBlock"), t("labelNamed", t("popupBlock"), sender.address), "block-address", tabId, t("tipOwnBlock"))) : null;
+      replace(selectionBox, ...parts, h("p", { class: "description", text: t("popupOwnAddress") }), block);
       return;
     }
     if (sender.address !== "") {
       // What the lists say about this sender, and what was decided about this very message.
       parts.push(listLine(sender.deciding));
     }
-    parts.push(decisionOf(sender));
+    parts.push(decisionOf(decided));
     if (sender.address === "") {
       parts.push(h("p", { class: "description", text: t("popupUnknownSender") }));
     } else if (sender.domainTarget?.kind === "domain") {
@@ -350,6 +448,7 @@ async function drawSelection(tabId: number | null, quiet = false): Promise<void>
       domainButtons = [
         commandButton(t("popupBlockShort"), t("popupBlockDomainNamed", domain), "block-domain", tabId, title("block-domain"), unchanged("block-domain")),
         commandButton(t("popupTrustShort"), t("popupTrustDomainNamed", domain), "trust-domain", tabId, title("trust-domain"), unchanged("trust-domain")),
+        anywayLine("block-domain", sender.effects["block-domain"], tabId),
       ];
     } else {
       publicNote = h("p", { class: "description public-note", text: t("popupPublicNote") });
@@ -368,6 +467,7 @@ async function drawSelection(tabId: number | null, quiet = false): Promise<void>
       { class: "commands" },
       commandButton(blockLabel, named(blockLabel), "block-address", tabId, title("block-address"), unchanged("block-address")),
       commandButton(trustLabel, named(trustLabel), "trust-address", tabId, title("trust-address"), unchanged("trust-address")),
+      many ? null : anywayLine("block-address", sender?.effects["block-address"], tabId),
       domainLine,
       ...domainButtons,
       publicNote,
@@ -433,30 +533,36 @@ function showScoreMessage(message: string, isError = false, withLog = false): vo
   restoreFocus("score");
 }
 
-/** Confirmation: the content of the selected messages, and how many they are, is sent to the configured AI. */
-function confirmScoring(tabId: number, count: number): void {
+/** Confirmation: the content of the selected messages, and how many they are, is sent to the services named, in their order. */
+function confirmScoring(tabId: number, count: number, token: string, withoutAi: number, destinations: readonly Destination[], repliesKept: boolean): void {
   const send_ = button(t("popupScoreSend"), () => {
     replace(scoreBox, h("p", { class: "description", attrs: { role: "status" } }, h("span", { class: "spinner" }), " ", t("popupScoring")));
     void (async () => {
       try {
-        const summary = await send("scoreSelected", { tabId });
+        const summary = await send("scoreSelected", { tabId, token });
         // How many got no score is said only when some did not: "Without a score: 0." would be noise.
         // When none got one there are no scores to point at: the line says that no service answered, and that the log holds the reason.
         const done =
           summary.failed === 0 ? t("popupScoreDone", summary.scored) : summary.scored === 0 ? tn("popupScoreNone", summary.failed) : t("popupScoreDoneFailed", summary.scored, summary.failed);
         // A run in which a message got no score is not a success: its result has the warning form, and leads to the log.
         showScoreMessage(summary.selected === 0 ? t("popupNothingSelected") : done, summary.selected === 0 || summary.failed > 0, summary.selected > 0 && summary.failed > 0);
-        log = (await logReader.load()).entries;
+        log = await logReader.load();
         drawRecent();
         await drawSelection(tabId);
       } catch (error) {
+        if (error instanceof RequestError && error.code === "selection-changed") {
+          // The selection is not the one that was confirmed any more: the question is asked again, for what is selected now.
+          await askToScore();
+          return;
+        }
         showScoreMessage(errorText(error), true);
       }
     })();
   }, "primary");
   replace(
     scoreBox,
-    h("p", { text: t("popupScoreConfirm", count) }),
+    // Mail of an account kept away from AI services is not sent by the test either.
+    h("p", { text: confirmText(count, withoutAi, destinations, repliesKept) }),
     h(
       "div",
       { class: "row" },
@@ -473,28 +579,33 @@ function confirmScoring(tabId: number, count: number): void {
 /** How many messages are selected, and whether a test is running already: what the test button needs to know. */
 let scoreState: { count: number; limit: number; scoring: boolean } = { count: 0, limit: Number.POSITIVE_INFINITY, scoring: false };
 
+/** Asks to confirm the test for what is selected now. The answer is good for exactly these messages. */
+async function askToScore(): Promise<void> {
+  try {
+    const tabId = await activeTabId();
+    if (tabId === null) {
+      showScoreMessage(t("popupNothingSelected"), true);
+      return;
+    }
+    const [selection, stored] = await Promise.all([send("selection", { tabId, confirm: true }), browser.storage.local.get(KEY_SETTINGS)]);
+    // The services the mail would go to, in the order they are tried.
+    const { count, limit, token, withoutAi, destinations } = selection;
+    // While replies to the user's own messages are kept from AI services, the test does not send them either.
+    const repliesKept = storedSettings(stored[KEY_SETTINGS])?.neverSendReplies !== false;
+    if (count === 0) {
+      showScoreMessage(t("popupNothingSelected"), true);
+    } else if (count > limit || token === null) {
+      showScoreMessage(t("popupScoreTooMany", limit), true);
+    } else {
+      confirmScoring(tabId, count, token, withoutAi, destinations, repliesKept);
+    }
+  } catch (error) {
+    showScoreMessage(errorText(error), true);
+  }
+}
+
 function scoreButton(): HTMLButtonElement {
-  const element = button(t("popupScoreSelected"), () => {
-    void (async () => {
-      try {
-        const tabId = await activeTabId();
-        if (tabId === null) {
-          showScoreMessage(t("popupNothingSelected"), true);
-          return;
-        }
-        const { count, limit } = await send("selection", { tabId });
-        if (count === 0) {
-          showScoreMessage(t("popupNothingSelected"), true);
-        } else if (count > limit) {
-          showScoreMessage(t("popupScoreTooMany", limit), true);
-        } else {
-          confirmScoring(tabId, count);
-        }
-      } catch (error) {
-        showScoreMessage(errorText(error), true);
-      }
-    })();
-  });
+  const element = button(t("popupScoreSelected"), () => void askToScore());
   // The label is short enough for one row with the switch in every language. The tooltip is the whole sentence.
   element.title = t("popupScoreSelectedTitle");
   element.dataset.role = "score";
@@ -584,10 +695,12 @@ function watchWish(waiting: boolean): void {
 }
 
 async function draw(): Promise<void> {
-  const [status, stored, keys] = await Promise.all([
+  // When the accounts cannot be read, the problems of the AI services are still found, and the popup does not claim that there is no account.
+  const [status, stored, keys, accounts] = await Promise.all([
     send("getStatus", {}),
-    browser.storage.local.get([KEY_SETTINGS, KEY_ACCESS_POINTS, KEY_ENTRIES]),
+    browser.storage.local.get([KEY_SETTINGS, KEY_ACCESS_POINTS]),
     loadShortcutKeys().catch(() => shortcuts),
+    accountFacts().catch(() => null),
   ]);
   shortcuts = keys;
   // Settings stored by an older version lack the settings added since: they are read with their defaults.
@@ -600,14 +713,11 @@ async function draw(): Promise<void> {
     return;
   }
   const accessPoints = (stored[KEY_ACCESS_POINTS] as AccessPoint[] | undefined) ?? [];
-  const entries = (stored[KEY_ENTRIES] as Entry[] | undefined) ?? [];
-  // Learned: the white list holds more than the user's own addresses, or a scan found that there is nobody to add.
-  const learned = entries.some((entry) => entry.list === "white" && entry.source !== "identity") || scanIsComplete(status.scan);
+  // A scan of the sent mail ran to its end. Contacts learned in other ways (a message sent, a trust by hand) never stand in for it.
+  const scanned = status.scanComplete;
   // The popup points at setup until then, or until protection was switched on without it.
-  const setupDone = learned || settings.protection;
-  // When the accounts cannot be read, the problems of the AI services are still found, and the popup does not claim that there is no account.
-  const accounts = await accountFacts().catch(() => null);
-  const problems = await currentProblems(settings, accessPoints, accounts ?? [], !learned);
+  const setupDone = scanned || settings.protection;
+  const problems = await currentProblems(settings, accessPoints, accounts ?? [], status);
   const shown = protectionState({
     invalid: false,
     accounts: accounts === null ? 1 : accounts.length,
@@ -623,14 +733,18 @@ async function draw(): Promise<void> {
     return;
   }
   const hasAi = accessPoints.some((point) => point.enabled);
-  const tabId = await activeTabId();
-  scoreState = { ...scoreState, scoring: status.scoring };
   // A command made with a shortcut or from the context menu since the popup was last open is shown with Undo.
-  if (lastCommand === null || !lastCommand.own) {
-    const { command } = await send("lastCommand", {}).catch(() => ({ command: null }));
+  const readCommand = lastCommand === null || !lastCommand.own;
+  const [tabId, command, entries] = await Promise.all([
+    activeTabId(),
+    readCommand ? send("lastCommand", {}).then((reply) => reply.command).catch(() => null) : null,
+    logReader.load(),
+  ]);
+  scoreState = { ...scoreState, scoring: status.scoring };
+  if (readCommand) {
     lastCommand = command === null ? null : { record: command, own: false };
   }
-  log = (await logReader.load()).entries;
+  log = entries;
   drawCommand(tabId);
 
   if (!setupDone) {

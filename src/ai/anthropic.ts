@@ -5,13 +5,13 @@
 
 import { DIAGNOSTICS } from "../core/diagnostics";
 import { AccessPointError } from "../core/chain";
-import { llmInstructions, parseLlmScore } from "../core/score";
+import { llmInstructions, llmPayload, markerToken, parseLlmScore } from "../core/score";
 import type { AccessPoint } from "../core/types";
-import { postJson, statusError } from "./http";
+import { postMail, textOfParts } from "./http";
 import type { FetchLike } from "./http";
 
 export const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
-export const ANTHROPIC_VERSION = "2026-10-21";
+const ANTHROPIC_VERSION = "2026-10-21";
 /** Room for the model's thinking plus the short answer. A hard limit on total output. */
 const MAX_TOKENS = 16000;
 /**
@@ -38,53 +38,57 @@ export async function scoreAnthropic(
   point: AccessPoint,
   prompt: string,
   payload: string,
-  deps: { fetch: FetchLike; now: () => number },
+  deps: { fetch: FetchLike; now: () => number; beforeSend?: () => Promise<boolean> },
 ): Promise<number> {
+  // The key and the model are read together, before anything is awaited.
   const withFallback = FALLBACK_MODELS.has(point.model);
-  const response = await postJson(
-    deps.fetch,
-    ANTHROPIC_MESSAGES_URL,
-    {
-      "x-api-key": point.apiKey,
-      "anthropic-version": ANTHROPIC_VERSION,
-      // The request comes from an add-on page and carries an Origin header. The API
-      // accepts such requests only with this header.
-      "anthropic-dangerous-direct-browser-access": "true",
-      ...(withFallback ? { "anthropic-beta": FALLBACK_BETA } : {}),
-    },
-    {
-      model: point.model,
-      max_tokens: MAX_TOKENS,
-      system: llmInstructions(prompt),
-      messages: [{ role: "user", content: payload }],
-      output_config: { effort: EFFORT },
-      // "default" lets the API choose the fallback model by the kind of refusal.
-      ...(withFallback ? { fallbacks: "default" } : {}),
-    },
-  );
-  if (!response.ok) {
-    throw statusError(response.status, response.body, response.retryAfter, deps.now(), [point.apiKey]);
+  const token = markerToken();
+  const headers = {
+    "x-api-key": point.apiKey,
+    "anthropic-version": ANTHROPIC_VERSION,
+    // The request comes from an add-on page and carries an Origin header. The API
+    // accepts such requests only with this header.
+    "anthropic-dangerous-direct-browser-access": "true",
+    ...(withFallback ? { "anthropic-beta": FALLBACK_BETA } : {}),
+  };
+  const request = {
+    model: point.model,
+    max_tokens: MAX_TOKENS,
+    system: llmInstructions(prompt, token),
+    messages: [{ role: "user", content: llmPayload(payload, token) }],
+    output_config: { effort: EFFORT },
+    // "default" lets the API choose the fallback model by the kind of refusal.
+    ...(withFallback ? { fallbacks: "default" } : {}),
+  };
+  const body = (await postMail(deps, ANTHROPIC_MESSAGES_URL, headers, request)) as { stop_reason?: unknown; content?: unknown; role?: unknown } | null;
+  const blocks = Array.isArray(body?.content) ? body.content : [];
+  // No request offers tools. An answer that uses one (a client tool, a server tool or an MCP connector, or the result of
+  // one) never counts, whatever else it says. Every block is looked at first, before a refusal or a cut-off.
+  const usesTool = blocks.some((block) => {
+    const type = typeof block === "object" && block !== null ? (block as { type?: unknown }).type : null;
+    return typeof type === "string" && (type.endsWith("tool_use") || type.endsWith("tool_result"));
+  });
+  if (body?.stop_reason === "tool_use" || usesTool) {
+    throw new AccessPointError("tool", DIAGNOSTICS.toolCall);
   }
-  const body = response.body as { stop_reason?: unknown; content?: unknown } | null;
-  // Always check the stop reason before reading the content. A refusal here means that
-  // the model and, where one was asked for, its fallback both declined.
+  // Only the model's own message carries a score: an answer that declares another role is malformed.
+  if (body?.role !== undefined && body.role !== "assistant") {
+    throw new AccessPointError("setup", DIAGNOSTICS.malformed);
+  }
+  // Then the stop reason, before the text is read. A refusal here means that the model and, where one was asked for,
+  // its fallback both declined.
   if (body?.stop_reason === "refusal") {
     throw new AccessPointError("transient", DIAGNOSTICS.refused);
   }
-  if (body?.stop_reason === "max_tokens") {
-    throw new AccessPointError("transient", DIAGNOSTICS.cutOff);
+  // An answer that stopped before its end never counts, also when what came is a number, and no other service gets the
+  // message: it would most likely be billed to its cap too.
+  if (body?.stop_reason === "max_tokens" || body?.stop_reason === "pause_turn" || body?.stop_reason === "model_context_window_exceeded") {
+    throw new AccessPointError("cut-off", DIAGNOSTICS.cutOff);
   }
-  const blocks = Array.isArray(body?.content) ? body.content : [];
-  const text = blocks
-    .map((block) =>
-      typeof block === "object" && block !== null && (block as { type?: unknown }).type === "text"
-        ? String((block as { text?: unknown }).text ?? "")
-        : "",
-    )
-    .join("");
-  const score = parseLlmScore(text);
+  // Only text blocks carry the answer (a thinking block is left out); one with anything but text gives no score.
+  const score = parseLlmScore(textOfParts(blocks));
   if (score === null) {
-    throw new AccessPointError("transient", DIAGNOSTICS.notNumber);
+    throw new AccessPointError("setup", DIAGNOSTICS.notNumber);
   }
   return score;
 }

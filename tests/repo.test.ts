@@ -6,9 +6,9 @@ import path from "node:path";
 import { inflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { PRESET_GROUPS, PRESETS } from "../src/ai/presets";
-import { COMMANDS } from "../src/core/commands";
-import { REASONS } from "../src/core/decision";
+import { COMMANDS } from "../src/core/commandNames";
 import { DIAGNOSTIC_CODES } from "../src/core/diagnostics";
+import { REASON_SENT_UNREADABLE, REASON_UNCONFIRMED, REASON_UNDECIDED, REASONS } from "../src/core/reasons";
 import { PROBLEM_KINDS, PROTECTION_STATES } from "../src/core/problems";
 import { ACCESS_POINT_TYPES, DEFAULT_PROMPT } from "../src/core/settings";
 import { LOG_BACK, LOG_LABELS, LOG_RESULTS, LOG_TITLES, LOG_UNDONE } from "../src/options/logLabels";
@@ -69,12 +69,12 @@ describe("strings", () => {
 
   const codeKeys: Record<string, readonly string[]> = {
     source: ["identity", "sent", "scan", "ai", "manual"],
-    problem: ["name-missing", "endpoint-invalid", "endpoint-insecure", "endpoint-placeholder", "model-missing", "key-missing"],
+    problem: ["name-missing", "endpoint-invalid", "endpoint-insecure", "endpoint-placeholder", "endpoint-secret", "model-missing", "key-missing"],
     // Mistakes a user can make: the codes of ValidationError that the pages translate.
-    invalid: ["entry-invalid", "address-invalid", "account-unknown", "cutoff-range", "prompt-empty", "own-address", "no-sender", "import-invalid", "undo-gone", "folder-role"],
-    remedy: ["sign-in", "permission", "key-missing", "key-rejected", "plan-refused"],
+    invalid: ["entry-invalid", "address-invalid", "account-unknown", "cutoff-range", "prompt-empty", "own-address", "no-sender", "import-invalid", "undo-gone", "folder-role", "own-domain", "address-hidden"],
+    remedy: ["sign-in", "permission", "consent", "key-missing", "key-rejected", "plan-refused", "tool-call", "all-spam", "edit"],
     // The same for several services that share the cause.
-    remedyMany: ["sign-in", "permission", "key-missing", "key-rejected", "plan-refused"],
+    remedyMany: ["sign-in", "permission", "consent", "key-missing", "key-rejected", "plan-refused", "tool-call", "all-spam", "edit"],
     // The state of protection on the page and in the popup, and as the tooltip of the toolbar button. Problems are counted with a string of their own.
     state: PROTECTION_STATES.filter((state) => state !== "problems"),
     tooltip: PROTECTION_STATES.filter((state) => state !== "problems"),
@@ -106,7 +106,7 @@ describe("strings", () => {
     outcome: ["trusted", "blocked", "spam", "passed", "no-verdict", "released", "error"],
     action: ["junk", "screening", "inbox"],
     actionObserved: ["junk", "screening", "inbox"],
-    reason: [...Object.values(REASONS), "failed"],
+    reason: [...Object.values(REASONS), "failed", REASON_UNDECIDED, REASON_UNCONFIRMED, REASON_SENT_UNREADABLE],
     preset: PRESETS.map((preset) => preset.id),
     presetHint: PRESETS.map((preset) => preset.id),
     presetGroup: PRESET_GROUPS,
@@ -115,6 +115,7 @@ describe("strings", () => {
       "wrong-address",
       "denied",
       "provider-error",
+      "provider-unknown",
       "no-code",
       "registration-incomplete",
       "client-mismatch",
@@ -322,6 +323,21 @@ describe("manifest of the main add-on", () => {
     }
   });
 
+  it("has a strict content security policy for its pages: its own scripts and styles, requests only to the services", () => {
+    const policy = (manifest.content_security_policy as { extension_pages: string }).extension_pages;
+    const directives = new Map(policy.split(";").map((part) => part.trim().split(/\s+/)).map(([name = "", ...values]) => [name, values]));
+    expect(directives.get("default-src")).toEqual(["'none'"]);
+    expect(directives.get("script-src")).toEqual(["'self'"]);
+    expect(directives.get("style-src")).toEqual(["'self'"]);
+    expect(directives.get("object-src")).toEqual(["'none'"]);
+    expect(directives.get("base-uri")).toEqual(["'none'"]);
+    expect(directives.get("form-action")).toEqual(["'none'"]);
+    expect(directives.get("frame-ancestors")).toEqual(["'none'"]);
+    // The AI services: any host over https, http only on this computer, as the optional host permissions allow.
+    expect(directives.get("connect-src")).toEqual(["'self'", "https:", "http://localhost:*", "http://127.0.0.1:*"]);
+    expect(policy).not.toMatch(/unsafe-|blob:/);
+  });
+
   it("declares what can be sent to AI providers as optional data collection", () => {
     expect(gecko.data_collection_permissions).toEqual({
       required: ["none"],
@@ -389,10 +405,16 @@ describe("specification", () => {
     expect(match?.[1]).toBe(DEFAULT_PROMPT);
   });
 
-  it("uses the fixed output line of the specification", async () => {
-    const { OUTPUT_LINE } = await import("../src/core/score");
-    const match = /appends one fixed output line to the prompt:\n\n```\n([\s\S]*?)\n```/.exec(spec);
-    expect(match?.[1]).toBe(OUTPUT_LINE);
+  it("uses the fixed instructions of the specification", async () => {
+    const { FIXED_INSTRUCTIONS } = await import("../src/core/score");
+    const match = /appends these fixed instructions to the prompt:\n\n```\n([\s\S]*?)\n```/.exec(spec);
+    expect(match?.[1]).toBe(FIXED_INSTRUCTIONS);
+  });
+
+  it("puts the payload for LLMs between the markers of the specification, with the token of the request shown as a placeholder", async () => {
+    const { llmPayload, TOKEN_PLACEHOLDER } = await import("../src/core/score");
+    const match = /stands between two marker lines:\n\n```\n([\s\S]*?)\n```/.exec(spec);
+    expect(match?.[1]).toBe(llmPayload("<payload>", TOKEN_PLACEHOLDER));
   });
 });
 
