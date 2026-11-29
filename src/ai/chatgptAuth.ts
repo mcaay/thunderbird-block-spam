@@ -349,8 +349,9 @@ function decodeJson(part: string): Record<string, unknown> {
 
 /**
  * Verifies the ID token: signature against the published JWKS, issuer, audience
- * (the issued client id), expiry and the nonce of this attempt. Returns the
- * validated subject and the email claim.
+ * (the issued client id), the authorized party (`azp`, which may only name that
+ * client, and must with several audiences), expiry and the nonce of this attempt.
+ * Returns the validated subject and the email claim.
  */
 export async function verifyIdToken(
   fetchFn: FetchLike,
@@ -417,6 +418,11 @@ export async function verifyIdToken(
   const audience = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
   if (!audience.includes(expected.clientId)) {
     throw invalid("wrong audience");
+  }
+  // The party the token was issued to is this client: a token that names another one is not for this sign-in, and a
+  // token for several audiences has to name this client as the one it was issued to.
+  if ((payload.azp !== undefined || audience.length > 1) && payload.azp !== expected.clientId) {
+    throw invalid("wrong authorized party");
   }
   if (typeof payload.exp !== "number" || payload.exp * 1000 < expected.now - CLOCK_SKEW_MS) {
     throw invalid("it has expired");

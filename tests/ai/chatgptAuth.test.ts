@@ -219,11 +219,31 @@ describe("verifyIdToken", () => {
     });
   });
 
-  it("accepts a valid ES256 token and an audience list", async () => {
+  it("accepts a valid ES256 token and an audience list that names this client as the authorized party", async () => {
     const es = await tokenFactory("ES256");
     const { fetch } = fakeFetch({ [JWKS_URL]: () => jsonResponse(es.jwks) });
-    const token = await es.sign({ ...base, aud: ["other", "oaiapp_new"] });
+    const token = await es.sign({ ...base, aud: ["other", "oaiapp_new"], azp: "oaiapp_new" });
     expect((await verifyIdToken(fetch, token, expected)).subject).toBe("user-123");
+  });
+
+  it("checks the authorized party: this client or none for one audience, this client for several", async () => {
+    const { fetch } = fakeFetch({ [JWKS_URL]: () => jsonResponse(factory.jwks) });
+    // Matching: named as this client, with one audience or with several.
+    for (const payload of [
+      { ...base, azp: "oaiapp_new" },
+      { ...base, aud: ["oaiapp_new"], azp: "oaiapp_new" },
+      { ...base, aud: ["oaiapp_new", "other"], azp: "oaiapp_new" },
+    ]) {
+      expect((await verifyIdToken(fetch, await factory.sign(payload), expected)).subject).toBe("user-123");
+    }
+    // Missing: fine for one audience, not for several.
+    expect((await verifyIdToken(fetch, await factory.sign({ ...base, aud: ["oaiapp_new"] }), expected)).subject).toBe("user-123");
+    await expectSignInError(verifyIdToken(fetch, await factory.sign({ ...base, aud: ["other", "oaiapp_new"] }), expected), "invalid-token");
+    // Conflicting: another client, or a value that is no client id, also when this client is among the audiences.
+    for (const azp of ["oaiapp_other", "", null, 7, ["oaiapp_new"]]) {
+      await expectSignInError(verifyIdToken(fetch, await factory.sign({ ...base, azp }), expected), "invalid-token");
+      await expectSignInError(verifyIdToken(fetch, await factory.sign({ ...base, aud: ["oaiapp_new", "other"], azp }), expected), "invalid-token");
+    }
   });
 
   it("rejects a token signed with another key", async () => {
