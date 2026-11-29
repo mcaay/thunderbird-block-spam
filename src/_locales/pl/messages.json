@@ -2582,6 +2582,9 @@
   "cmdTrustDomain": {
     "message": "Zaufaj domenie nadawcy"
   },
+  "reason_ai_too_large": {
+    "message": "Ocena AI przekracza próg, ale wiadomość jest większa niż 5 MB, więc oceniono ją bez treści i nadawca nie trafia na czarną listę"
+  },
   "reason_ai_text_unread": {
     "message": "Ocena AI przekracza próg, ale Thunderbird nie mógł odczytać treści wiadomości, więc oceniono ją bez treści i nadawca nie trafia na czarną listę"
   },

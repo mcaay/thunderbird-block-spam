@@ -39,6 +39,8 @@ export const REASONS = {
   aiTextUnread: "ai-text-unread",
   /** Scored as spam on its headers alone, because its Content-Type headers name different types: nothing is put on the black list. */
   aiTypeUntold: "ai-type-untold",
+  /** Scored as spam on its headers alone, because the message is larger than 5 MB: nothing is put on the black list. */
+  aiTooLarge: "ai-too-large",
   /** Scored as spam, but no header of the account's server verifies senders: nothing is put on the black list. */
   aiNoHeader: "ai-no-header",
   /** Scored as spam, but the verification does not come from the account's server: nothing is put on the black list. */
@@ -95,7 +97,7 @@ interface Payload {
   withheld: "encrypted" | "unreadable" | null;
   /**
    * True when Thunderbird did not give the text of a message without encrypted parts (an error, or not in time):
-   * withheld, it waits; on the last try the text is left out, and a verdict on it lists nobody.
+   * withheld, it waits; on the last try the text is left out, and a verdict on it lists nobody and trusts nobody.
    */
   textUnread?: true;
   /**
@@ -103,6 +105,11 @@ interface Payload {
    * and left out at once, without waiting, and a verdict on it lists nobody.
    */
   untold?: true;
+  /**
+   * True, with textUnread, when the message is larger than 5 MB: its text is left out at once, without waiting, and a
+   * verdict on it lists nobody, as for a text that could not be read.
+   */
+  large?: true;
 }
 
 /** The first line of an OpenPGP message in ASCII armor, and its last line. */
@@ -474,13 +481,13 @@ interface Layout {
 }
 
 /**
- * The text of a message as read for an AI service: the text (empty for a message over 5 MB); "encrypted" when all of
- * it is encrypted; "unreadable" when the headers or the structure cannot be read, or the text outside the parts that
- * may be encrypted, so that whether it is all encrypted cannot be told; "unread" when Thunderbird did not give the text
- * of a message without such parts; "untold" when the type of the message cannot be told (see Layout.untold), so that
- * none of its text is read.
+ * The text of a message as read for an AI service: the text; "large" when the message is larger than 5 MB, so that its
+ * text is left out; "encrypted" when all of it is encrypted; "unreadable" when the headers or the structure cannot be
+ * read, or the text outside the parts that may be encrypted, so that whether it is all encrypted cannot be told;
+ * "unread" when Thunderbird did not give the text of a message without such parts; "untold" when the type of the
+ * message cannot be told (see Layout.untold), so that none of its text is read.
  */
-type ShownText = { kind: "text"; text: string } | { kind: "encrypted" } | { kind: "unreadable" } | { kind: "unread" } | { kind: "untold" };
+type ShownText = { kind: "text"; text: string } | { kind: "large" } | { kind: "encrypted" } | { kind: "unreadable" } | { kind: "unread" } | { kind: "untold" };
 
 /** How often the decision waits for a message whose encryption, sender or text cannot be read: the third time it decides. */
 const UNREADABLE_TRIES = 3;
@@ -752,10 +759,11 @@ export class MessageReader {
       if (text.trim() === "") {
         return { kind: "encrypted" };
       }
-      return { kind: "text", text: this.message.size > MAX_BODY_MESSAGE_SIZE ? "" : text };
+      // Read in full to tell whether it is all encrypted; only its text is left out.
+      return this.message.size > MAX_BODY_MESSAGE_SIZE ? { kind: "large" } : { kind: "text", text };
     }
     if (this.message.size > MAX_BODY_MESSAGE_SIZE) {
-      return { kind: "text", text: "" };
+      return { kind: "large" };
     }
     let text: string;
     try {
@@ -801,9 +809,10 @@ export class MessageReader {
   /**
    * Whether the message is OpenPGP or S/MIME encrypted as a whole: "encrypted" when no text stands outside the parts
    * that may be encrypted (an encrypted part at any depth, see sealedPart) and the armor of OpenPGP messages; "plain"
-   * when there is no such part, or text stands outside them, which goes as other text does, or when its type cannot be
-   * told (see Layout.untold), which is scored on its headers alone; "unreadable" when the headers or the structure
-   * cannot be read, or the text outside such parts, so that nothing can be said.
+   * when there is no such part, or text stands outside them, which goes as other text does (left out of a message
+   * larger than 5 MB), or when its type cannot be told (see Layout.untold), which is scored on its headers alone;
+   * "unreadable" when the headers or the structure cannot be read, or the text outside such parts, so that nothing can
+   * be said.
    */
   async encryption(): Promise<Encryption> {
     const layout = await this.layout();
@@ -814,7 +823,7 @@ export class MessageReader {
       return "plain";
     }
     const shown = await this.shownText();
-    return shown.kind === "text" || shown.kind === "untold" ? "plain" : shown.kind === "encrypted" ? "encrypted" : "unreadable";
+    return shown.kind === "text" || shown.kind === "large" || shown.kind === "untold" ? "plain" : shown.kind === "encrypted" ? "encrypted" : "unreadable";
   }
 
   /**
@@ -910,7 +919,7 @@ export class MessageReader {
    * withheld, and so is mail whose encryption cannot be told. A text that Thunderbird did not give (an error, or not
    * in time: a message still being downloaded) is withheld too, so that the message waits for it; `lastTry` leaves it
    * out instead, and the payload says so (`textUnread`). The text of a message whose type cannot be told is left out
-   * at once (`textUnread` and `untold`).
+   * at once (`textUnread` and `untold`), and so is that of a message larger than 5 MB (`textUnread` and `large`).
    */
   async payload(effective: EffectiveSender, lastTry = false): Promise<Payload> {
     const shown = await this.shownText();
@@ -940,7 +949,10 @@ export class MessageReader {
     if (shown.kind === "text") {
       return { text, withheld: null };
     }
-    return shown.kind === "untold" ? { text, withheld: null, textUnread: true, untold: true } : { text, withheld: null, textUnread: true };
+    if (shown.kind === "untold") {
+      return { text, withheld: null, textUnread: true, untold: true };
+    }
+    return shown.kind === "large" ? { text, withheld: null, textUnread: true, large: true } : { text, withheld: null, textUnread: true };
   }
 }
 
@@ -1442,9 +1454,10 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     return finish("passed", "none", direct ? REASONS.aiBelowTrusted : REASONS.aiBelow, "");
   }
   if (payload.textUnread === true) {
-    // Scored without its text, which Thunderbird did not give or which is never read for a message whose type cannot
-    // be told: the message goes to Spam, and nobody is listed.
-    return finish("spam", "junk", payload.untold === true ? REASONS.aiTypeUntold : REASONS.aiTextUnread, "");
+    // Scored without its text, which Thunderbird did not give, which is never read for a message whose type cannot be
+    // told, or which is left out of a message larger than 5 MB: the message goes to Spam, and nobody is listed.
+    const why = payload.untold === true ? REASONS.aiTypeUntold : payload.large === true ? REASONS.aiTooLarge : REASONS.aiTextUnread;
+    return finish("spam", "junk", why, "");
   }
 
   const sender = effective.sender;
