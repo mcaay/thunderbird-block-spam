@@ -13,7 +13,7 @@ import { Engine } from "../../src/core/engine";
 import { message, reload } from "../helpers/fakes";
 import { accessPoint, DAY, harness, HOUR, INBOX1, INBOX2, JUNK1, JUNK2, SCREEN1, SENT1, SENT2, sendThrough, unauthorized } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
-import type { AccessPoint, OutputCap } from "../../src/core/types";
+import type { AccessPoint, FolderRef, OutputCap } from "../../src/core/types";
 
 const MINUTE = 60 * 1000;
 
@@ -550,6 +550,97 @@ describe("fast path for new mail", () => {
     await h.engine.handleNewMail(INBOX1, await pages([old, delayed]));
     expect(h.mail.ids(INBOX1)).toEqual([old.id]);
     expect(h.mail.ids(JUNK1)).toEqual([delayed.id]);
+  });
+});
+
+describe("a monitored folder that is removed", () => {
+  const PROJECTS: FolderRef = { accountId: "account1", path: "/Projects" };
+
+  async function watching(): Promise<Harness> {
+    const h = await harness();
+    h.mail.addFolder(PROJECTS);
+    h.state.settings.monitoredFoldersAdded = [PROJECTS];
+    h.state.accessPoints = [accessPoint()];
+    h.protect();
+    return h;
+  }
+
+  /** Counts the pages of the folder that are read. */
+  function countPages(h: Harness): { read: number } {
+    const count = { read: 0 };
+    const since = h.mail.messagesSince.bind(h.mail);
+    h.mail.messagesSince = (folder, from, until) => {
+      const all = since(folder, from, until);
+      return (async function* () {
+        for await (const page of all) {
+          count.read += 1;
+          yield page;
+        }
+      })();
+    };
+    return count;
+  }
+
+  it("lets no verdict act once the folder is removed, and reads none of its remaining pages", async () => {
+    const h = await watching();
+    const first = h.mail.put(PROJECTS, { author: "x@cold.example", date: h.clock.now + MINUTE });
+    const others = [1, 2, 3, 4].map(() => h.mail.put(PROJECTS, { author: "y@cold.example", date: h.clock.now + MINUTE }));
+    const pagesRead = countPages(h);
+    // The user takes the folder off the list while the first message is scored.
+    h.ai.replies["*"] = () => {
+      h.state.settings.monitoredFoldersAdded = [];
+      return 0.99;
+    };
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.mail.ids(PROJECTS)).toEqual([first.id, ...others.map((item) => item.id)]);
+    expect(h.state.entries.has(entryKey("address", "x@cold.example", "all"))).toBe(false);
+    // Where the mail went stays on the record, and the message is not recorded as handled.
+    expect(h.log()).toMatchObject([{ outcome: "no-verdict", reason: "undecided", sentTo: ["Primary"] }]);
+    expect(pagesRead.read).toBe(1);
+  });
+
+  it("sends nothing of a message whose folder is removed while its text is read, and decides it once the folder is monitored again", async () => {
+    const h = await watching();
+    const msg = h.mail.put(PROJECTS, { author: "x@cold.example", date: h.clock.now + MINUTE });
+    const body = h.mail.bodyText.bind(h.mail);
+    h.mail.bodyText = async (id) => {
+      h.state.settings.monitoredFoldersAdded = [];
+      return body(id);
+    };
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.mail.bodyReads).toBe(1);
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.mail.ids(PROJECTS)).toEqual([msg.id]);
+    expect(h.log()).toEqual([]);
+    h.mail.bodyText = body;
+    h.state.settings.monitoredFoldersAdded = [PROJECTS];
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(1);
+  });
+
+  it("reads no further page of new mail once its folder is removed", async () => {
+    const h = await watching();
+    const first = h.mail.put(PROJECTS, { author: "x@cold.example", date: h.clock.now + MINUTE });
+    const second = h.mail.put(PROJECTS, { author: "y@cold.example", date: h.clock.now + MINUTE });
+    let pagesRead = 0;
+    const newMail = (async function* () {
+      for (const page of [[first], [second]]) {
+        pagesRead += 1;
+        yield page;
+      }
+    })();
+    h.ai.replies["*"] = () => {
+      h.state.settings.monitoredFoldersAdded = [];
+      return 0.2;
+    };
+    await h.engine.handleNewMail(PROJECTS, newMail);
+    expect(h.ai.calls).toHaveLength(1);
+    expect(pagesRead).toBe(1);
+    expect(h.log()).toMatchObject([{ outcome: "no-verdict", reason: "undecided" }]);
   });
 });
 

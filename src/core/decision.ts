@@ -5,7 +5,7 @@ import { addressLike, isPublic, normalizeAddress, parseSender, smartTarget } fro
 import { authSample, checkSender, explicitFailure } from "./authResults";
 import { isAvailable, runChain, verdictHolds } from "./chain";
 import type { ChainResult, Verdict } from "./chain";
-import { accountAsksAi, accountProtected, resolveSentFolders } from "./folders";
+import { accountAsksAi, accountProtected, resolveProtectedFolders, resolveSentFolders } from "./folders";
 import { forwardKeptAway, resolveEffectiveSender } from "./forward";
 import type { EffectiveSender } from "./forward";
 import { deliveredBy, learnRecipients, recipientsOf, sentByUser } from "./learning";
@@ -1025,8 +1025,13 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   const resolvedWith = forwardResolution(state.settings);
   const effective = await reader.effectiveSender(state);
   const observing = (): boolean => state.settings.observation;
-  /** Protection is on and the account still protected. */
-  const active = (): boolean => state.settings.protection && accountProtected(state.settings, message.accountId);
+  // With the settings as they are when asked, the Inbox folders tell which folders are monitored.
+  const inboxes = deps.specialFolders?.inbox ?? (await mail.specialFolders("inbox").catch(() => []));
+  /** Protection is on, the account still protected, and the message's own folder still one of its monitored folders. */
+  const active = (): boolean =>
+    state.settings.protection &&
+    accountProtected(state.settings, message.accountId) &&
+    resolveProtectedFolders(inboxes, state.settings).some((folder) => sameFolder(folder, message.folder));
   const listed = (): Entry | null =>
     effective.sender === null ? null : matchSender(state.entries, effective.sender, message.accountId);
 

@@ -10,7 +10,7 @@ import type { CommandMessage, CommandPlan, UndoneEntry } from "./commands";
 import { decideMessage, errorText, isDeferred, listedByVerdict, MessageReader, REASONS, scorePayload } from "./decision";
 import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
-import { accountAsksAi, accountProtected, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders } from "./folders";
+import { accountAsksAi, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders } from "./folders";
 import { forwardKeptAway } from "./forward";
 import type { EffectiveSender } from "./forward";
 import { learnRecipients, recipientsOf, sentByUser, syncIdentities } from "./learning";
@@ -467,6 +467,15 @@ export class Engine {
     };
   }
 
+  /**
+   * Whether new mail of this folder is handled now: protection is on, and the folder is a monitored folder of a
+   * protected account, as the settings are now.
+   */
+  private monitors(context: Context, folder: FolderRef): boolean {
+    const { settings } = this.deps.state;
+    return settings.protection && resolveProtectedFolders(context.inboxes, settings).some((candidate) => sameFolder(candidate, folder));
+  }
+
   private decisionDeps(context: Context, sent: Dispatch[]): DecisionDeps {
     return {
       state: this.deps.state,
@@ -762,6 +771,10 @@ export class Engine {
     const { state, mail } = this.deps;
     const sinceAll = Math.max(wholeSecond(state.settings.protectionOnAt ?? started), (state.lastTick ?? started) - WINDOW_MS);
     for (const folder of resolveProtectedFolders(context.inboxes, state.settings)) {
+      // A folder that stopped being monitored while the folders before it were handled is not read.
+      if (!this.monitors(context, folder)) {
+        continue;
+      }
       // An account that was switched on again by hand: mail that arrived in it before that moment is never touched.
       const protectedSince = Math.max(wholeSecond(state.settings.protectionOnAt ?? started), wholeSecond(accountProtectedSince(state.settings, folder.accountId)));
       const since = Math.max(sinceAll, protectedSince);
@@ -776,10 +789,16 @@ export class Engine {
         if (newest && reading) {
           const last: MessageInfo[] = [];
           for await (const page of mail.allMessages(folder)) {
+            if (!this.monitors(context, folder)) {
+              reading = false;
+              break;
+            }
             last.push(...page);
             last.splice(0, Math.max(0, last.length - NEWEST_COUNT));
           }
-          await this.handlePage(context, folder, last, protectedSince, started, true, since);
+          if (reading) {
+            await this.handlePage(context, folder, last, protectedSince, started, true, since);
+          }
         }
       } catch (error) {
         this.warn(`Folder ${folder.path} could not be read`, error);
@@ -811,8 +830,8 @@ export class Engine {
     const old: string[] = [];
     try {
       for (const message of page) {
-        // Switched off while its mail was being handled: the rest is left alone.
-        if (!state.settings.protection || !accountProtected(state.settings, folder.accountId)) {
+        // Switched off, or the folder no longer monitored, while its mail was being handled: the rest is left alone.
+        if (!this.monitors(context, folder)) {
           return false;
         }
         const seen = await this.seen("in", message);
@@ -836,7 +855,8 @@ export class Engine {
         }
         await this.handleIncoming(context, message, seen);
       }
-      return true;
+      // The next page is read only while the folder is still monitored.
+      return this.monitors(context, folder);
     } finally {
       await state.markProcessedMany("in", old, now());
     }
@@ -856,8 +876,7 @@ export class Engine {
     }
     const context = await this.context();
     // A folder of an account whose protection is switched off is not among them.
-    const monitored = resolveProtectedFolders(context.inboxes, state.settings);
-    if (!monitored.some((candidate) => sameFolder(candidate, folder))) {
+    if (!this.monitors(context, folder)) {
       return;
     }
     await this.watchSentFolders(context);
@@ -865,12 +884,16 @@ export class Engine {
     const protectionOnAt = Math.max(wholeSecond(state.settings.protectionOnAt ?? 0), wholeSecond(accountProtectedSince(state.settings, folder.accountId)));
     for await (const page of pages) {
       for (const message of page) {
-        if (!state.settings.protection || !accountProtected(state.settings, folder.accountId)) {
+        // Switched off, or the folder no longer monitored: the rest of its pages is not read.
+        if (!this.monitors(context, folder)) {
           return;
         }
         if (message.date === 0 || message.date >= protectionOnAt || (await this.arrivedSince(message, protectionOnAt))) {
           await this.handleIncoming(context, message);
         }
+      }
+      if (!this.monitors(context, folder)) {
+        return;
       }
     }
   }
