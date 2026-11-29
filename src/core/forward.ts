@@ -196,13 +196,15 @@ export async function resolveEffectiveSender(
   // The outer authors stay with the result, so that every one of them is checked against the lists.
   const outer = authors.length > 1 ? { authors } : {};
   /**
-   * The result for a source that names the original sender: its first mailbox that is no forwarding mailbox, and,
-   * when it gives several, every mailbox but this message's own forwarding mailbox, the sender first, so that one of
-   * them on a list is seen, also one that is a forwarding mailbox too.
+   * The result for a source that names the original sender: its first mailbox that is no forwarding mailbox (and,
+   * next to others, not one of the user's own addresses, as in From), and, when it gives several, every mailbox but
+   * this message's own forwarding mailbox, the sender first, so that one of them on a list is seen, also one that is a
+   * forwarding mailbox too.
    */
   const found = (values: readonly string[], source: SenderSource | ((sender: Sender) => SenderSource)): EffectiveSender | null => {
     const { senders: mailboxes, recovered } = sourceSenders(values);
-    const sender = mailboxes.find((item) => !forwardingMailboxes.has(item.address));
+    const candidates = mailboxes.filter((item) => !forwardingMailboxes.has(item.address));
+    const sender = (own === undefined ? undefined : candidates.find((item) => !own.has(item.address))) ?? candidates[0];
     if (sender === undefined) {
       return null;
     }

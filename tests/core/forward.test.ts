@@ -83,6 +83,12 @@ describe("effective sender", () => {
     // The first author that is not the user's own may be a forwarding mailbox: the forward is resolved as always.
     const forwarded = await resolveEffectiveSender("me@mycompany.example, office@partner.example", FORWARDERS, DEFAULT_FORWARD_LABELS, sources({ headers: { "x-original-from": ["cold@outreach.example"] } }), own);
     expect(forwarded).toMatchObject({ sender: { address: "cold@outreach.example" }, forwarder: "office@partner.example" });
+    // So is the source that names the original sender of a wrapped forward.
+    const original = await resolveEffectiveSender("office@partner.example", FORWARDERS, DEFAULT_FORWARD_LABELS, sources({ headers: { "x-original-from": ["me@mycompany.example, cold@outreach.example"] } }), own);
+    expect(original).toMatchObject({ sender: { address: "cold@outreach.example" }, forwarder: "office@partner.example" });
+    expect(original.originalAuthors?.map((author) => author.address)).toEqual(["cold@outreach.example", "me@mycompany.example"]);
+    const mine = await resolveEffectiveSender("office@partner.example", FORWARDERS, DEFAULT_FORWARD_LABELS, sources({ headers: { "x-original-from": ["me@mycompany.example"] } }), own);
+    expect(mine.sender?.address).toBe("me@mycompany.example");
     // Without the user's addresses, the first author is the sender, as before.
     expect((await resolve("me@mycompany.example, cold@outreach.example")).result.sender?.address).toBe("me@mycompany.example");
   });
