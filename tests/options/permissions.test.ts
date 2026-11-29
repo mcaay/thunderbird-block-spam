@@ -67,6 +67,15 @@ describe("permission support detection", () => {
 });
 
 describe("requestAccess", () => {
+  it("never asks for a pattern of many servers, whatever an address held", async () => {
+    for (const origin of ["https://*/*", "https://*.example.com/*", "<all_urls>", "*://api.example.com/*"]) {
+      await expect(requestAccess([origin]), origin).rejects.toThrow("permissionDeclined");
+    }
+    await expect(requestAccess(["https://api.example.com/*", "https://*/*"])).rejects.toThrow();
+    expect(requests).toHaveLength(0);
+    expect(await requestAccess([...OPENAI, LOOPBACK_ORIGIN], ["webRequest"])).toBe(true);
+  });
+
   it("asks synchronously, so the click is still being handled", () => {
     void requestAccess(["https://api.example.com/*"]);
     expect(requests).toHaveLength(1);

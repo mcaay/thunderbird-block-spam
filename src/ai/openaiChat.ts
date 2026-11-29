@@ -5,7 +5,7 @@ import { DIAGNOSTICS } from "../core/diagnostics";
 import { AccessPointError } from "../core/chain";
 import { llmInstructions, llmPayload, markerToken, parseLlmScore } from "../core/score";
 import type { AccessPoint } from "../core/types";
-import { confirmSend, postJson, request, statusError } from "./http";
+import { confirmSend, postJson, request, requestAddress, statusError } from "./http";
 import type { FetchLike } from "./http";
 
 export interface ModelOption {
@@ -13,8 +13,50 @@ export interface ModelOption {
   label: string;
 }
 
-function baseUrl(point: AccessPoint): string {
-  return point.endpoint.replace(/\/+$/, "");
+/** No model id or name of a real service comes near this length. */
+export const MODEL_TEXT_LIMIT = 200;
+/** A model list holds at most this many models; the settings page shows fewer at a time, with a search. */
+export const MODEL_LIST_LIMIT = 5000;
+
+/**
+ * The models of a list as the pages may show them: an id of at most MODEL_TEXT_LIMIT characters without control
+ * characters, each once (the first wins), a name that is too long or empty replaced by the id, and at most
+ * MODEL_LIST_LIMIT of them. A server that lists more, or longer ones, cannot make the settings page slow.
+ */
+export function boundedModels(options: readonly ModelOption[]): ModelOption[] {
+  const seen = new Set<string>();
+  const kept: ModelOption[] = [];
+  for (const option of options) {
+    if (kept.length >= MODEL_LIST_LIMIT) {
+      break;
+    }
+    const id = option.id;
+    if (id === "" || id.length > MODEL_TEXT_LIMIT || hasControl(id) || seen.has(id)) {
+      continue;
+    }
+    seen.add(id);
+    const label = option.label.trim();
+    kept.push({ id, label: label === "" || label.length > MODEL_TEXT_LIMIT || hasControl(label) ? id : label });
+  }
+  return kept;
+}
+
+function hasControl(text: string): boolean {
+  return /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(text);
+}
+
+/** The address of the service without the trailing slashes, which the adapter adds its own path to. */
+function baseUrl(endpoint: string): string {
+  return endpoint.trim().replace(/\/+$/, "");
+}
+
+/**
+ * The address a chat service posts the mail to, built once: <address>/chat/completions, the trailing slashes of the
+ * address dropped. The consent dialog names it, the agreement holds it and the request goes to it. Null when the
+ * address is not valid.
+ */
+export function chatRoute(endpoint: string): string | null {
+  return requestAddress(`${baseUrl(endpoint)}/chat/completions`);
 }
 
 function authHeaders(point: AccessPoint): Record<string, string> {
@@ -44,15 +86,22 @@ export async function scoreOpenAiChat(
   if (point.model === "") {
     throw new AccessPointError("transient", DIAGNOSTICS.noModelSet);
   }
+  // The address, the key and the model are read together, before anything is awaited.
+  const url = chatRoute(point.endpoint);
+  if (url === null) {
+    throw new AccessPointError("transient", DIAGNOSTICS.endpointInvalid);
+  }
+  const headers = authHeaders(point);
   const token = markerToken();
-  await confirmSend(deps.beforeSend);
-  const response = await postJson(deps.fetch, `${baseUrl(point)}/chat/completions`, authHeaders(point), {
+  const body = {
     model: point.model,
     messages: [
       { role: "system", content: llmInstructions(prompt, token) },
       { role: "user", content: llmPayload(payload, token) },
     ],
-  });
+  };
+  await confirmSend(deps.beforeSend);
+  const response = await postJson(deps.fetch, url, headers, body);
   if (!response.ok) {
     throw statusError(response.status, response.body, response.retryAfter, deps.now());
   }
@@ -92,7 +141,7 @@ export async function listOpenAiChatModels(
   point: AccessPoint,
   deps: { fetch: FetchLike; now: () => number },
 ): Promise<ModelOption[]> {
-  const response = await request(deps.fetch, `${baseUrl(point)}/models`, {
+  const response = await request(deps.fetch, `${baseUrl(point.endpoint)}/models`, {
     method: "GET",
     headers: { accept: "application/json", ...authHeaders(point) },
   });
@@ -103,8 +152,10 @@ export async function listOpenAiChatModels(
   if (!Array.isArray(data)) {
     return [];
   }
-  return data
-    .map((item) => (typeof item === "object" && item !== null ? (item as { id?: unknown }).id : null))
-    .filter((id): id is string => typeof id === "string" && id !== "")
-    .map((id) => ({ id: id.replace(/^models\//, ""), label: id.replace(/^models\//, "") }));
+  return boundedModels(
+    data
+      .map((item) => (typeof item === "object" && item !== null ? (item as { id?: unknown }).id : null))
+      .filter((id): id is string => typeof id === "string" && id !== "")
+      .map((id) => ({ id: id.replace(/^models\//, ""), label: id.replace(/^models\//, "") })),
+  );
 }

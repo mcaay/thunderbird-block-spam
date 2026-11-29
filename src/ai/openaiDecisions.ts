@@ -16,17 +16,15 @@ export async function scoreOpenAiDecisions(
   payload: string,
   deps: { fetch: FetchLike; now: () => number; beforeSend?: () => Promise<boolean> },
 ): Promise<number> {
+  // The key and the model are read together, before anything is awaited.
+  const headers = { authorization: `Bearer ${point.apiKey}` };
+  const body = {
+    model: point.model,
+    input: payload,
+    questions: [{ type: "predicate", name: QUESTION_NAME, instructions: prompt }],
+  };
   await confirmSend(deps.beforeSend);
-  const response = await postJson(
-    deps.fetch,
-    OPENAI_DECISIONS_URL,
-    { authorization: `Bearer ${point.apiKey}` },
-    {
-      model: point.model,
-      input: payload,
-      questions: [{ type: "predicate", name: QUESTION_NAME, instructions: prompt }],
-    },
-  );
+  const response = await postJson(deps.fetch, OPENAI_DECISIONS_URL, headers, body);
   if (!response.ok) {
     throw statusError(response.status, response.body, response.retryAfter, deps.now());
   }

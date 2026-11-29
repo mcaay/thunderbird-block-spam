@@ -40,30 +40,28 @@ export async function scoreAnthropic(
   payload: string,
   deps: { fetch: FetchLike; now: () => number; beforeSend?: () => Promise<boolean> },
 ): Promise<number> {
+  // The key and the model are read together, before anything is awaited.
   const withFallback = FALLBACK_MODELS.has(point.model);
   const token = markerToken();
+  const headers = {
+    "x-api-key": point.apiKey,
+    "anthropic-version": ANTHROPIC_VERSION,
+    // The request comes from an add-on page and carries an Origin header. The API
+    // accepts such requests only with this header.
+    "anthropic-dangerous-direct-browser-access": "true",
+    ...(withFallback ? { "anthropic-beta": FALLBACK_BETA } : {}),
+  };
+  const request = {
+    model: point.model,
+    max_tokens: MAX_TOKENS,
+    system: llmInstructions(prompt, token),
+    messages: [{ role: "user", content: llmPayload(payload, token) }],
+    output_config: { effort: EFFORT },
+    // "default" lets the API choose the fallback model by the kind of refusal.
+    ...(withFallback ? { fallbacks: "default" } : {}),
+  };
   await confirmSend(deps.beforeSend);
-  const response = await postJson(
-    deps.fetch,
-    ANTHROPIC_MESSAGES_URL,
-    {
-      "x-api-key": point.apiKey,
-      "anthropic-version": ANTHROPIC_VERSION,
-      // The request comes from an add-on page and carries an Origin header. The API
-      // accepts such requests only with this header.
-      "anthropic-dangerous-direct-browser-access": "true",
-      ...(withFallback ? { "anthropic-beta": FALLBACK_BETA } : {}),
-    },
-    {
-      model: point.model,
-      max_tokens: MAX_TOKENS,
-      system: llmInstructions(prompt, token),
-      messages: [{ role: "user", content: llmPayload(payload, token) }],
-      output_config: { effort: EFFORT },
-      // "default" lets the API choose the fallback model by the kind of refusal.
-      ...(withFallback ? { fallbacks: "default" } : {}),
-    },
-  );
+  const response = await postJson(deps.fetch, ANTHROPIC_MESSAGES_URL, headers, request);
   if (!response.ok) {
     throw statusError(response.status, response.body, response.retryAfter, deps.now());
   }

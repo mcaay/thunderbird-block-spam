@@ -6,7 +6,9 @@ import { CHATGPT_RESPONSES_URL } from "./chatgpt";
 import { CHATGPT_ORIGINS } from "./chatgptAuth";
 import { sha256Hex } from "./digest";
 import { isLoopbackHost, originPattern, validateEndpoint } from "./http";
+import { chatRoute } from "./openaiChat";
 import { OPENAI_DECISIONS_URL } from "./openaiDecisions";
+import { systemOneRoute } from "./systemOne";
 
 /**
  * How the settings page groups the presets, in the order it shows the groups. The groups say how the
@@ -175,57 +177,84 @@ export function requiredOrigins(point: Pick<AccessPoint, "type" | "endpoint">): 
 }
 
 /**
- * The exact route an access point with an editable address sends mail to, as its request really takes it: scheme,
- * host, port and path, for example http://localhost:11434/v1. A chat service posts to <address>/chat/completions with
- * the trailing slashes of the address dropped, so those do not count for it; a decision model posts to the address
- * itself, so its path counts as written. A query or a fragment, which only an older or an imported address can hold,
- * is part of the route too: it counts by its SHA-256 digest, so that no key that may stand in it is stored here. Null
- * for a provider-bound type, whose address is fixed (its host permission is then the whole record of consent), and
- * for an address that is not valid.
+ * The address the scoring request of an access point is posted to, built by its adapter: <address>/chat/completions
+ * for a chat service, the address as written for a decision model, the fixed address of a provider-bound type. The
+ * consent dialog names it, the agreement holds it (see destinationOf) and the request goes to it. Null when the address
+ * is not valid.
+ */
+export function routeOf(point: Pick<AccessPoint, "type" | "endpoint">): string | null {
+  const fixed = FIXED_ENDPOINTS[point.type];
+  if (fixed !== undefined) {
+    return fixed;
+  }
+  return point.type === "openai-chat" ? chatRoute(point.endpoint) : point.type === "systemone" ? systemOneRoute(point.endpoint) : null;
+}
+
+/**
+ * What the user agrees to in the consent dialog for an access point whose address can be edited: its type and the
+ * route its request really takes (routeOf), for example "openai-chat http://localhost:11434/v1/chat/completions". The
+ * type counts, because the dialog of an LLM says what to connect and that of a decision model does not, so a service of
+ * another type at the same route needs its own agreement. A query, which only an older or an imported address can
+ * hold, counts by its SHA-256 digest, so that no key that may stand in it is stored here. Null for a provider-bound
+ * type, whose address is fixed (its host permission is then the whole record of consent), and for an address that is
+ * not valid.
  */
 export function destinationOf(point: Pick<AccessPoint, "type" | "endpoint">): string | null {
-  if (FIXED_ENDPOINTS[point.type] !== undefined || !validateEndpoint(point.endpoint).ok) {
+  if (FIXED_ENDPOINTS[point.type] !== undefined) {
     return null;
+  }
+  const route = routeOf(point);
+  if (route === null) {
+    return null;
+  }
+  const url = new URL(route);
+  const site = `${url.protocol}//${url.host}${url.pathname}`;
+  return `${point.type} ${url.search === "" ? site : `${site}?sha256=${sha256Hex(url.search)}`}`;
+}
+
+/** True for an agreement in the form destinationOf writes, which names the type first. */
+export function isTypedDestination(destination: string): boolean {
+  return /^[a-z-]+ \S+$/.test(destination);
+}
+
+/**
+ * The forms in which earlier versions stored the agreement to the address of an access point: without its type, the
+ * address of a chat service without /chat/completions, a query or a fragment by the digest of both, a path "/" as
+ * none; and, before routes (`former`), scheme, host, port and path without trailing slashes, only for an address
+ * without a query or a fragment. An agreement carries over from them once, to the type and the real route of the
+ * access point (see loadApprovals in the background).
+ */
+export function earlierDestinationsOf(point: Pick<AccessPoint, "type" | "endpoint">, former: boolean): string[] {
+  const checked = validateEndpoint(point.endpoint);
+  if (FIXED_ENDPOINTS[point.type] !== undefined || !checked.ok) {
+    return [];
   }
   const chat = point.type === "openai-chat";
-  let url: URL;
+  const forms: string[] = [];
   try {
-    // The address as the adapter uses it before it adds its own path.
-    url = new URL(chat ? point.endpoint.trim().replace(/\/+$/, "") : point.endpoint.trim());
+    const url = new URL(chat ? point.endpoint.trim().replace(/\/+$/, "") : point.endpoint.trim());
+    const site = `${url.protocol}//${url.host}`;
+    const rest = url.search + url.hash;
+    forms.push(
+      rest !== ""
+        ? `${site}${url.pathname}?sha256=${sha256Hex(rest)}`
+        : `${site}${chat ? url.pathname.replace(/\/+$/, "") : url.pathname === "/" ? "" : url.pathname}`,
+    );
   } catch {
-    return null;
+    return [];
   }
-  const site = `${url.protocol}//${url.host}`;
-  const rest = url.search + url.hash;
-  if (rest !== "") {
-    return `${site}${url.pathname}?sha256=${sha256Hex(rest)}`;
+  if (former && checked.url.search === "" && checked.url.hash === "" && !/[?#]/.test(point.endpoint)) {
+    forms.push(`${checked.url.protocol}//${checked.url.host}${checked.url.pathname.replace(/\/+$/, "")}`);
   }
-  return `${site}${chat ? url.pathname.replace(/\/+$/, "") : url.pathname === "/" ? "" : url.pathname}`;
+  return forms;
 }
 
 /**
- * The destination as versions before routes stored it (scheme, host, port and path without trailing slashes), for an
- * address without a query or a fragment, the only one whose agreement carries over to its route. Null otherwise.
- */
-export function formerDestinationOf(point: Pick<AccessPoint, "type" | "endpoint">): string | null {
-  const checked = validateEndpoint(point.endpoint);
-  if (FIXED_ENDPOINTS[point.type] !== undefined || !checked.ok || checked.url.search !== "" || checked.url.hash !== "" || /[?#]/.test(point.endpoint)) {
-    return null;
-  }
-  return `${checked.url.protocol}//${checked.url.host}${checked.url.pathname.replace(/\/+$/, "")}`;
-}
-
-/**
- * What the consent dialog names as the place the mail goes to: the scheme, host, port, path and query of the address
- * it agrees to, as the editor holds it (the fixed address of a provider-bound type).
+ * What the consent dialog names as the place the mail goes to: the address the request is posted to (routeOf), its
+ * scheme, host, port, path and the query of an older address included.
  */
 export function destinationLabel(point: Pick<AccessPoint, "type" | "endpoint">): string {
-  const checked = validateEndpoint(FIXED_ENDPOINTS[point.type] ?? point.endpoint);
-  if (!checked.ok) {
-    return point.endpoint.trim();
-  }
-  const url = checked.url;
-  return `${url.protocol}//${url.host}${url.pathname === "/" ? "" : url.pathname}${url.search}`;
+  return routeOf(point) ?? point.endpoint.trim();
 }
 
 /** The origin (scheme, host and port) of an address, or null when it is not valid. */

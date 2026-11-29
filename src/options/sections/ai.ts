@@ -91,6 +91,8 @@ function definitionOf(point: AccessPoint, changes: Partial<AccessPointDefinition
 
 /** The item of the model menu that leads back to the text field. No model has this name. */
 const OTHER_MODEL = "\u0000other";
+/** The menu of loaded models shows at most this many at a time; a longer list gets a search under the menu. */
+const MODEL_MENU_LIMIT = 200;
 
 /** The editor of one service. Its element lives inside the row that is being edited. */
 interface Editor {
@@ -754,10 +756,30 @@ export function aiSection(shell: Shell): Section {
       },
     });
     const modelControl = (): HTMLElement => (modelMenu.hidden ? modelInput : modelMenu);
+    /** The models the service listed. The menu shows those that match the search, at most MODEL_MENU_LIMIT. */
+    let listedModels: readonly { id: string; label: string }[] = [];
+    const modelSearch = h("input", {
+      type: "search",
+      id: `${prefix}-model-search`,
+      hidden: true,
+      placeholder: t("modelSearch"),
+      attrs: { spellcheck: "false", autocomplete: "off", "aria-label": t("modelSearch"), "aria-controls": `${prefix}-model-menu` },
+      oninput: () => {
+        drawModelMenu();
+        modelStatus.set(t("modelsShown", shownModels().length, matchingModels().length));
+      },
+      onkeydown: (event) => {
+        // Enter in the search saves nothing.
+        if (event.key === "Enter") {
+          event.preventDefault();
+        }
+      },
+    });
 
     /** Back to the text field, for a model the service did not list. */
     function showModelField(): void {
       modelMenu.hidden = true;
+      modelSearch.hidden = true;
       modelMenu.removeAttribute("aria-invalid");
       modelInput.hidden = false;
       modelLabel.htmlFor = modelInput.id;
@@ -1079,6 +1101,33 @@ export function aiSection(shell: Shell): Section {
       );
     };
 
+    /** The listed models that match the search, by id or name, whatever the case. */
+    function matchingModels(): readonly { id: string; label: string }[] {
+      const query = modelSearch.value.trim().toLowerCase();
+      return query === "" ? listedModels : listedModels.filter((item) => item.id.toLowerCase().includes(query) || item.label.toLowerCase().includes(query));
+    }
+
+    function shownModels(): readonly { id: string; label: string }[] {
+      return matchingModels().slice(0, MODEL_MENU_LIMIT);
+    }
+
+    /** The menu: the model that is set, selected, then the models the search shows, and "Other…" as the way back to typing. */
+    function drawModelMenu(): void {
+      const current = modelInput.value.trim();
+      const listed = listedModels.find((item) => item.id === current);
+      const shown = shownModels();
+      replace(
+        modelMenu,
+        current === "" ? option("", t("modelChoose"), true) : null,
+        // A model the service did not list stays selected, because loading the list changes nothing by itself. The menu says that it is not on the list.
+        current !== "" && listed === undefined ? option(current, t("modelUnlisted", current), true) : null,
+        // The model that is set stays in the menu while the search hides it.
+        listed !== undefined && !shown.includes(listed) ? option(listed.id, listed.label, true) : null,
+        ...shown.map((item) => option(item.id, item.label, item.id === current)),
+        option(OTHER_MODEL, t("modelOther")),
+      );
+    }
+
     /** Shows the loaded models as a menu, with the model that is set selected and "Other…" as the way back to typing. */
     function showModels(options: { id: string; label: string }[]): void {
       if (options.length === 0) {
@@ -1086,22 +1135,21 @@ export function aiSection(shell: Shell): Section {
         modelControl().focus();
         return;
       }
+      listedModels = options;
+      modelSearch.value = "";
+      // A long list is searched: the menu never holds more than a bounded number of models.
+      modelSearch.hidden = options.length <= MODEL_MENU_LIMIT;
+      drawModelMenu();
       const current = modelInput.value.trim();
       const listed = options.some((item) => item.id === current);
-      replace(
-        modelMenu,
-        current === "" ? option("", t("modelChoose"), true) : null,
-        // A model the service did not list stays selected, because loading the list changes nothing by itself. The menu says that it is not on the list.
-        current !== "" && !listed ? option(current, t("modelUnlisted", current), true) : null,
-        ...options.map((item) => option(item.id, item.label, item.id === current)),
-        option(OTHER_MODEL, t("modelOther")),
-      );
       modelInput.hidden = true;
       modelMenu.hidden = false;
       modelLabel.htmlFor = modelMenu.id;
       if (current !== "" && !listed) {
         // Not a confirmation: a mistyped model would otherwise look confirmed until the test fails.
         modelStatus.set(t("loadModelsUnlisted", options.length));
+      } else if (options.length > MODEL_MENU_LIMIT) {
+        modelStatus.set(t("modelsShown", MODEL_MENU_LIMIT, options.length));
       } else {
         modelStatus.set(t("loadModelsDone", options.length), "ok");
       }
@@ -1162,6 +1210,7 @@ export function aiSection(shell: Shell): Section {
         { class: "field" },
         modelLabel,
         canLoadModels ? h("div", { class: "row tight" }, modelInput, modelMenu, loadButton) : modelInput,
+        canLoadModels ? modelSearch : null,
         canLoadModels ? modelStatus.element : null,
         errors.model.element,
         h("div", { class: "description", text: isChatModel(type) ? `${tCode("modelHint", type)} ${t("plainModelHint")}` : tCode("modelHint", type) }),

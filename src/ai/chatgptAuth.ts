@@ -52,12 +52,18 @@ export type SignInErrorCode =
 export class SignInError extends Error {
   readonly code: SignInErrorCode;
   readonly detail: string;
+  /**
+   * True when the sign-in was refused after OpenAI had issued a session and OpenAI did not confirm that the session
+   * ended: the page then says so, as it does when a service is removed.
+   */
+  readonly sessionOpen: boolean;
 
-  constructor(code: SignInErrorCode, detail = "") {
+  constructor(code: SignInErrorCode, detail = "", sessionOpen = false) {
     super(detail === "" ? code : `${code}: ${detail}`);
     this.name = "SignInError";
     this.code = code;
     this.detail = detail;
+    this.sessionOpen = sessionOpen;
   }
 }
 
@@ -427,6 +433,8 @@ export async function verifyIdToken(
 /**
  * Finishes a sign-in from the callback address: validates the callback, exchanges
  * the code, validates the ID token and checks that ChatGPT plan use was granted.
+ * A sign-in that fails these checks after OpenAI issued a session ends that session
+ * at once, so that no renewable grant stays behind without a service to remove it.
  */
 export async function completeSignIn(
   fetchFn: FetchLike,
@@ -444,17 +452,29 @@ export async function completeSignIn(
     resource: RESOURCE,
   });
   const tokens = response.ok ? readTokenResponse(response.body) : null;
+  /** Refuses the sign-in, ending the session OpenAI issued, through the issuer-checked revocation. */
+  const refuse = async (error: SignInError): Promise<never> => {
+    const refreshToken = tokens?.refreshToken ?? "";
+    const ended = refreshToken === "" ? true : await revokeSession(fetchFn, { clientId, refreshToken });
+    throw ended ? error : new SignInError(error.code, error.detail, true);
+  };
   if (tokens === null || tokens.refreshToken === "" || tokens.idToken === "") {
     // The status and a code the add-on knows, never the words of the server.
     const code = knownErrorCode(errorCodeFromBody(response.body));
-    throw new SignInError("exchange-failed", code === "" ? `HTTP ${response.status}` : `HTTP ${response.status}: ${code}`);
+    return refuse(new SignInError("exchange-failed", code === "" ? `HTTP ${response.status}` : `HTTP ${response.status}: ${code}`));
   }
-  const identity = await verifyIdToken(fetchFn, tokens.idToken, { clientId, nonce: pending.nonce, now });
+  let identity: { subject: string; email: string };
+  try {
+    identity = await verifyIdToken(fetchFn, tokens.idToken, { clientId, nonce: pending.nonce, now });
+  } catch (error) {
+    // Its only request is the one for the signing keys.
+    return refuse(error instanceof SignInError ? error : new SignInError("invalid-token", "the signing keys could not be loaded"));
+  }
   if (pending.expectedSubject !== null && identity.subject !== pending.expectedSubject) {
-    throw new SignInError("account-mismatch");
+    return refuse(new SignInError("account-mismatch"));
   }
   if (!tokens.scopes.includes(PLAN_SCOPE)) {
-    throw new SignInError("plan-not-enabled");
+    return refuse(new SignInError("plan-not-enabled"));
   }
   return {
     clientId,
@@ -516,6 +536,12 @@ export async function refreshTokens(fetchFn: FetchLike, auth: ChatGptAuth, now: 
   if (tokens === null) {
     throw new AccessPointError("transient", renewDiagnostic("unexpected answer"));
   }
+  // An answer that names its scopes without plan use leaves nothing that may score: the renewable session it holds is
+  // ended and the service needs a new sign-in, before any mail is posted. An answer without scopes keeps the earlier ones.
+  if (tokens.scopes.length > 0 && !tokens.scopes.includes(PLAN_SCOPE)) {
+    await revokeSession(fetchFn, { clientId: auth.clientId, refreshToken: tokens.refreshToken !== "" ? tokens.refreshToken : auth.refreshToken });
+    throw new AccessPointError("auth", renewDiagnostic("invalid_scope"));
+  }
   return {
     ...auth,
     accessToken: tokens.accessToken,
@@ -532,7 +558,7 @@ export async function refreshTokens(fetchFn: FetchLike, auth: ChatGptAuth, now: 
  * revocation was confirmed. An empty HTTP 200 is success, also for a token that
  * was already invalid.
  */
-export async function revokeSession(fetchFn: FetchLike, auth: ChatGptAuth): Promise<boolean> {
+export async function revokeSession(fetchFn: FetchLike, auth: Pick<ChatGptAuth, "clientId" | "refreshToken">): Promise<boolean> {
   if (auth.refreshToken === "") {
     return true;
   }
