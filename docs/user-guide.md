@@ -74,7 +74,7 @@ Nothing is ever deleted. Every failure leaves mail where it is.
 
 - create an extra folder on your email accounts and select it as the "screening folder" - this folder acts as something between `inbox` and `spam` - if sender is not on the white list and not on the black list, and no AI is used, put the email to this folder
     - this is so that `spam` always means "useless junk", and e.g. `screener` means "maybe junk, maybe not"
-    - when a sender is added to the white list, their messages move from the screening folder to the Inbox
+    - when a sender is added to the white list, their messages move from the screening folder to the Inbox, except one that your mail server says was not sent by that sender or that also names another author who is on a list
 
 
 ## Settings
