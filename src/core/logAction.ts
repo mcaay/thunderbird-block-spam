@@ -4,6 +4,7 @@ import { parseSender, smartTarget } from "./address";
 import { neverBlockedDomains } from "./commands";
 import { entryKey, keyOf, matchSender, senderEntries } from "./lists";
 import type { EntryMap } from "./lists";
+import { REASONS } from "./reasons";
 import { ValidationError } from "./settings";
 import type { AppState } from "./state";
 import type { Entry, ListName, LogEntry, Scope, Sender, Target } from "./types";
@@ -18,11 +19,11 @@ export function isLogAction(value: unknown): value is LogAction {
 
 /**
  * A decision whose Log row only moves the message to Junk and never lists anybody: the server failed the From of a
- * sender on the white list (REASONS.senderFailed of core/decision.ts, which the pages do not load), or the headers of
+ * sender on the white list (REASONS.senderFailed), or the headers of
  * such a message could not be read, so that it is not known to be the sender's either. Block does the same.
  */
 function onlyMovesMessage(entry: { outcome: LogEntry["outcome"]; reason?: string; unread?: boolean }): boolean {
-  return entry.reason === "sender-failed" || (entry.unread === true && entry.outcome === "trusted");
+  return entry.reason === REASONS.senderFailed || (entry.unread === true && entry.outcome === "trusted");
 }
 
 /**
@@ -65,10 +66,9 @@ export function secondAction(entry: Pick<LogEntry, "outcome" | "action" | "test"
     // Trusting the sender of a forged message stays possible, quietly: it also keeps forged mail from it out of Spam.
     return "trust";
   }
-  // REASONS.replyToOwn, replyUnchecked and replyNotFound of core/decision.ts: a reply to the user's own message (or one
-  // that may be, or one whose original message was not found) that was kept from AI services is decided by the user,
-  // with Block or Trust.
-  const keptReply = entry.reason === "reply-to-own" || entry.reason === "reply-unchecked" || entry.reason === "reply-not-found";
+  // A reply to the user's own message (or one that may be, or one whose original message was not found) that was kept
+  // from AI services is decided by the user, with Block or Trust.
+  const keptReply = entry.reason === REASONS.replyToOwn || entry.reason === REASONS.replyUnchecked || entry.reason === REASONS.replyNotFound;
   return (entry.outcome === "passed" || keptReply) && fittingAction(entry) === "block" ? "trust" : null;
 }
 

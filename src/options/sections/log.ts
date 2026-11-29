@@ -7,6 +7,7 @@ import { entriesFromArray } from "../../core/lists";
 import type { EntryMap } from "../../core/lists";
 import { logEntryKey } from "../../core/keys";
 import { deliveries } from "../../core/log";
+import { REASON_UNCONFIRMED, REASONS } from "../../core/reasons";
 import { neverBlockedDomains } from "../../core/commands";
 import { expectsMove, fittingAction, logOffer, secondAction } from "../../core/logAction";
 import type { LogAction } from "../../core/logAction";
@@ -205,7 +206,7 @@ export function logSection(): Section {
     // Neither a sender nor a forwarding mailbox: the From field could not be read, and the
     // message was handled as mail from an unknown sender. The row says why no sender is shown.
     // An entry about requests whose delivery is not confirmed keeps nothing of the message, the sender included.
-    const unread = entry.sender === "" && entry.via === "" && entry.reason !== "sender-unparsed" && entry.reason !== "unconfirmed";
+    const unread = entry.sender === "" && entry.via === "" && entry.reason !== REASONS.senderUnparsed && entry.reason !== REASON_UNCONFIRMED;
     // The services the mail was sent to, also one that failed before the next answered, and apart from them those
     // whose delivery is not confirmed: their request got no answer, or Block Spam stopped before the entry was logged.
     const { sent, unconfirmed } = deliveries(entry);
@@ -213,24 +214,24 @@ export function logSection(): Section {
       ...(sent.length > 0 ? [t("logSentTo", sent.map(isolated).join(", "))] : []),
       ...(unconfirmed.length > 0 ? [t("logUnconfirmedTo", unconfirmed.map(isolated).join(", "))] : []),
     ];
-    return [...(unread ? [...lines, tCode("reason", "sender-unparsed")] : lines), ...where];
+    return [...(unread ? [...lines, tCode("reason", REASONS.senderUnparsed)] : lines), ...where];
   }
 
   function decisionLines(entry: LogEntry): string[] {
     // A score names the service that gave it, in the sentence that says why: no column depends on the length of that name.
-    const above = entry.reason === "ai-above" || entry.reason === "ai-unverified";
-    const scored = entry.accessPoint !== "" && (above || entry.reason === "ai-below");
+    const above = entry.reason === REASONS.aiAbove || entry.reason === REASONS.aiUnverified;
+    const scored = entry.accessPoint !== "" && (above || entry.reason === REASONS.aiBelow);
     const reason = scored ? t(above ? "logScoredAbove" : "logScoredNotAbove", isolated(entry.accessPoint)) : tCode("reason", entry.reason);
-    if (entry.reason === "ai-unverified") {
+    if (entry.reason === REASONS.aiUnverified) {
       // The receiving server could not verify the sender: the detail is what it found, and nobody was listed.
-      return [scored ? reason : tCode("reason", "ai-above"), t(entry.observed ? "logUnverifiedObserved" : "logUnverified", isolated(entry.detail))];
+      return [scored ? reason : tCode("reason", REASONS.aiAbove), t(entry.observed ? "logUnverifiedObserved" : "logUnverified", isolated(entry.detail))];
     }
     const listed = parseEntryDetail(entry.detail);
     if (listed === null) {
       return entry.detail === "" ? [reason] : [reason, ...attemptsLines(entry.detail)];
     }
     const only = listed.scope === SCOPE_ALL || model === null ? null : t("scopeOnlyAccount", isolated(accountName(model, listed.scope)));
-    if (entry.reason === "ai-above") {
+    if (entry.reason === REASONS.aiAbove) {
       const added =
         only === null
           ? t(entry.observed ? "logWouldAdd" : "logAdded", listed.value)

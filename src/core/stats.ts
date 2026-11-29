@@ -1,7 +1,7 @@
 // Figures for the status line of the settings page, computed from the log and the AI services.
 
 import { isAvailable } from "./chain";
-import { REASON_SENT_UNREADABLE, REASON_UNCONFIRMED, REASON_UNDECIDED } from "./log";
+import { REASON_SENT_UNREADABLE, REASON_UNCONFIRMED, REASON_UNDECIDED } from "./reasons";
 import type { AccessPoint, LogEntry } from "./types";
 
 export interface DaySummary {

@@ -229,7 +229,7 @@ export interface LogEntry {
   action: Action;
   score: number | null;
   accessPoint: string;
-  /** Machine-readable reason code, see REASONS in decision.ts. */
+  /** Machine-readable reason code, see core/reasons.ts. */
   reason: string;
   detail: string;
   observed: boolean;

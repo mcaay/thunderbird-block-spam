@@ -7,14 +7,15 @@ import { COMMANDS } from "./commandNames";
 import type { CommandName } from "./commandNames";
 import { applyCommand, commandEffect, commandTarget, isOwnCopy, undoneEntries } from "./commands";
 import type { CommandMessage, CommandPlan, UndoneEntry } from "./commands";
-import { decideMessage, errorText, isDeferred, listedByVerdict, MessageReader, REASONS, repliesToOwn, scorePayload } from "./decision";
+import { decideMessage, errorText, isDeferred, listedByVerdict, MessageReader, repliesToOwn, scorePayload } from "./decision";
 import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders } from "./folders";
 import { coAuthorsOf, forwardKeptAway } from "./forward";
 import { learnRecipients, recipientsOf, sentByUser, syncIdentities } from "./learning";
 import { entryKey, keyOf, matchSender, sameEntry, writtenAt } from "./lists";
-import { logEntry, REASON_SENT_UNREADABLE, REASON_UNDECIDED } from "./log";
+import { logEntry } from "./log";
+import { REASON_SENT_UNREADABLE, REASON_UNDECIDED, REASONS } from "./reasons";
 import { applyLogAction, expectsMove } from "./logAction";
 import type { LogAction, LogChange } from "./logAction";
 import { moveMessages } from "./move";
@@ -955,7 +956,7 @@ export class Engine {
     } catch (error) {
       // Every failure leaves mail where it is. The message is not retried.
       entry = logEntry(message, now(), context.accountName(message.accountId), {
-        reason: "failed",
+        reason: REASONS.failed,
         detail: errorText(error),
         observed: state.settings.observation,
       });
@@ -1773,7 +1774,7 @@ export class Engine {
       } catch (error) {
         // The mail may have gone out before the failure: an entry says where, and the failure goes on as before.
         if (sent.length > 0) {
-          await state.log(tested({ outcome: "error", reason: "failed", detail: errorText(error) }));
+          await state.log(tested({ outcome: "error", reason: REASONS.failed, detail: errorText(error) }));
         } else {
           await state.settleDispatches(copy, true).catch(() => undefined);
         }

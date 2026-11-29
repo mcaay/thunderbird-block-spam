@@ -5,6 +5,7 @@
 import type { CommandName } from "../core/commandNames";
 import type { UndoneEntry } from "../core/commands";
 import type { CommandOutcome, CommandPreview, CommandUndoOutcome } from "../core/engine";
+import { REASONS } from "../core/reasons";
 import { t, tCode } from "./i18n";
 
 const NOTIFICATION_TARGETS = 5;
@@ -64,7 +65,7 @@ export function commandLines(outcome: CommandOutcome): string[] {
   }
   const failure = outcome.failures[0];
   if (failure !== undefined) {
-    const text = failure === "no-junk-folder" ? tCode("reason", failure) : failure === "no-inbox-folder" ? t("notifyNoInbox") : failure;
+    const text = failure === REASONS.noJunkFolder ? tCode("reason", failure) : failure === "no-inbox-folder" ? t("notifyNoInbox") : failure;
     lines.push(t("notifyMoveFailed", text));
   }
   if (lines.length === 0) {

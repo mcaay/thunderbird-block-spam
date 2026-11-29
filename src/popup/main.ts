@@ -7,6 +7,7 @@
 import type { CommandName } from "../core/commandNames";
 import { physicalFolder } from "../core/folders";
 import { processedId } from "../core/processed";
+import { REASONS } from "../core/reasons";
 import type { SenderInfo } from "../core/engine";
 import { KEY_ACCESS_POINTS, KEY_SETTINGS, logEntryKey } from "../core/keys";
 import { storedSettings } from "../core/settings";
@@ -327,7 +328,7 @@ function decisionOf(sender: SenderInfo, legacy: boolean): HTMLElement | null {
   const time = formatShortTime(entry.time, Date.now());
   // The row says the reason, not only its tooltip, where the message was left where it is and sent nowhere: "No
   // verdict" alone would not say why.
-  const said = ["sender-failed", "unreadable", "several-authors", "forward-unresolved", "reply-to-own", "reply-unchecked"].includes(entry.reason);
+  const said = ([REASONS.senderFailed, REASONS.unreadable, REASONS.severalAuthors, REASONS.forwardUnresolved, REASONS.replyToOwn, REASONS.replyUnchecked] as string[]).includes(entry.reason);
   const row = h(
     "button",
     {
