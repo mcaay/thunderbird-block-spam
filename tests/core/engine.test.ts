@@ -4,6 +4,7 @@ import { DIAGNOSTICS } from "../../src/core/diagnostics";
 import type { ScanProgress } from "../../src/core/engine";
 import { withAccountAi } from "../../src/core/folders";
 import { entryKey } from "../../src/core/lists";
+import { SendCancelled } from "../../src/core/ports";
 import { legacyProcessedId, processedId } from "../../src/core/processed";
 import { Engine } from "../../src/core/engine";
 import { reload } from "../helpers/fakes";
@@ -975,6 +976,22 @@ describe("test tools", () => {
     expect(h.ai.calls[0]?.payload).toContain("From: other@outreach.example");
     expect(h.mail.bodyReads).toBe(1);
     expect(h.log()[0]).toMatchObject({ test: true, outcome: "no-verdict", reason: "ai-off-account", score: null, accountId: "account2", sender: "cold@outreach.example" });
+    expect(h.log()[0]?.sentTo).toBeUndefined();
+  });
+
+  it("sends nothing more of a test once its account is kept away from AI services meanwhile", async () => {
+    const h = await harness();
+    h.state.accessPoints = [accessPoint()];
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example" });
+    h.ai.score = async (_point: unknown, _prompt: string, _payload: string, beforeSend?: () => Promise<boolean>) => {
+      h.state.settings.accountSwitches = withAccountAi(h.state.settings.accountSwitches, "account1", false);
+      if (beforeSend !== undefined && !(await beforeSend())) {
+        throw new SendCancelled();
+      }
+      return 0.9;
+    };
+    expect(await h.engine.scoreSelected([msg])).toEqual({ scored: 0, failed: 1 });
+    expect(h.log()).toMatchObject([{ test: true, outcome: "no-verdict", reason: "ai-off-account" }]);
     expect(h.log()[0]?.sentTo).toBeUndefined();
   });
 

@@ -1509,7 +1509,8 @@ export class Engine {
       const payload = await reader.payload(effective);
       let result: Awaited<ReturnType<typeof scorePayload>>;
       try {
-        result = await scorePayload({ state, ai: this.notingAi(sent), now }, payload, undefined, async () => true);
+        // Every request may go, unless the account is kept away from AI services meanwhile.
+        result = await scorePayload({ state, ai: this.notingAi(sent), now }, payload, undefined, async () => accountAsksAi(state.settings, message.accountId));
       } catch (error) {
         // The mail may have gone out before the failure: an entry says where, and the failure goes on as before.
         if (sent.length > 0) {
@@ -1519,8 +1520,9 @@ export class Engine {
       }
       const entry = await tested({
         outcome: "no-verdict",
-        reason:
-          result.withheld === "encrypted"
+        reason: !accountAsksAi(state.settings, message.accountId)
+          ? REASONS.aiOffAccount
+          : result.withheld === "encrypted"
             ? REASONS.encrypted
             : result.withheld === "unreadable"
               ? REASONS.unreadable
