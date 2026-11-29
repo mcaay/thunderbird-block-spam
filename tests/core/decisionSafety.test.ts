@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AccessPointError } from "../../src/core/chain";
-import { NO_HEADER } from "../../src/core/authResults";
+import { NO_HEADER, NO_ID } from "../../src/core/authResults";
 import { decideMessage } from "../../src/core/decision";
 import { parseSender } from "../../src/core/address";
 import { applyCommand, commandEffect } from "../../src/core/commands";
@@ -15,7 +15,7 @@ import { ValidationError } from "../../src/core/settings";
 import type { AccessPoint, LogEntry } from "../../src/core/types";
 import { logLabel, logResult } from "../../src/options/logLabels";
 import { reload } from "../helpers/fakes";
-import { accessPoint, DAY, harness, HOUR, INBOX1, JUNK1, SCREEN1, SENT1 } from "../helpers/harness";
+import { accessPoint, DAY, harness, HOUR, INBOX1, INBOX2, JUNK1, SCREEN1, SENT1 } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
 
 const SERVER = "mx.mycompany.example";
@@ -81,7 +81,7 @@ describe("an AI verdict never lists a service that carries other people's messag
     h.mail.put(INBOX1, { author: "deals@outlet.example", date: arrived(h), headers: { ...verifiedBy("outlet.example"), "reply-to": ["help@support.outlet.example"], sender: ["deals@mail.outlet.example"] } });
     await h.engine.tick();
     expect(h.log().map((entry) => entry.reason)).toEqual(["ai-relay", "ai-relay", "ai-relay", "ai-relay", "ai-relay", "ai-above"]);
-    expect(blackEntries(h)).toEqual(["outlet.example"]);
+    expect(blackEntries(h)).toEqual(["deals@outlet.example"]);
   });
 
   it("knows booking, contact form, marketplace, help desk and signing services", async () => {
@@ -345,7 +345,8 @@ describe("an AI verdict lists a sender only with the word of the account's serve
     h.mail.put(INBOX1, { author: "deals@mail.shop.example", date: arrived(h), headers: { "authentication-results": [`${SERVER}; dkim=pass header.d=shop.example; dmarc=pass header.from=mail.shop.example`] } });
     h.mail.put(INBOX1, { author: "deals@outlet.example", date: arrived(h), headers: { "authentication-results": [`${SERVER}; dmarc=pass header.from=www.outlet.example`] } });
     await h.engine.tick();
-    expect(blackEntries(h).sort()).toEqual(["deals@news.store.example", "shop.example"]);
+    // A first verdict on the domain lists the address all the same.
+    expect(blackEntries(h).sort()).toEqual(["deals@mail.shop.example", "deals@news.store.example"]);
     expect(h.log().map((entry) => entry.reason)).toEqual(["ai-above", "ai-above", "ai-unverified"]);
   });
 
@@ -361,8 +362,35 @@ describe("an AI verdict lists a sender only with the word of the account's serve
     h.mail.put(INBOX1, { author: "promo@news.brand.example", date: arrived(h), headers: signed("news.brand.example") });
     await h.engine.tick();
     expect(h.mail.ids(JUNK1)).toEqual(expect.arrayContaining([parent.id, sibling.id]));
-    expect(blackEntries(h).sort()).toEqual(["outlet.example", "promo@news.brand.example"]);
+    expect(blackEntries(h).sort()).toEqual(["offers@mail.outlet.example", "promo@news.brand.example"]);
     expect(h.log().map((entry) => entry.reason)).toEqual(["ai-unverified", "ai-unverified", "ai-above", "ai-above"]);
+  });
+
+  it("lists the address first, and the domain only once an AI verdict put another address of it on the black list", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    for (let index = 0; index < 5; index += 1) {
+      // The server of the second account writes headers that name no server.
+      await h.state.authServ.record("account2", { id: NO_ID, count: 1, domain: `client${index}.example`, time: index * DAY });
+    }
+    // Entries that are not an AI verdict on another address of the domain, for this account, change nothing.
+    h.state.addEntry({ list: "black", kind: "address", value: "manual@bulk.example", scope: "all", source: "manual" }, 1);
+    h.state.addEntry({ list: "black", kind: "address", value: "other@bulk.example", scope: "account2", source: "ai" }, 1);
+    h.mail.put(INBOX1, { author: "first@bulk.example", date: arrived(h), headers: deliveredBy("bulk.example") });
+    await h.engine.tick();
+    expect(h.state.entries.has(entryKey("address", "first@bulk.example", "all"))).toBe(true);
+    expect(h.state.entries.has(entryKey("domain", "bulk.example", "all"))).toBe(false);
+    // A header that names no server never lists the domain, whatever the black list holds.
+    const nameless = { "authentication-results": ["dkim=pass header.d=bulk.example; dmarc=pass header.from=bulk.example"] };
+    h.mail.put(INBOX2, { author: "third@bulk.example", date: arrived(h), headers: nameless });
+    await h.engine.tick();
+    expect(h.state.entries.has(entryKey("address", "third@bulk.example", "all"))).toBe(true);
+    expect(h.state.entries.has(entryKey("domain", "bulk.example", "all"))).toBe(false);
+    // A second address of the domain, also at a host of it, after an AI verdict listed the first: the domain.
+    h.mail.put(INBOX1, { author: "second@mail.bulk.example", date: arrived(h), headers: { "authentication-results": [`${SERVER}; dkim=pass header.d=bulk.example; dmarc=pass header.from=mail.bulk.example`] } });
+    await h.engine.tick();
+    expect(h.state.entries.get(entryKey("domain", "bulk.example", "all"))).toMatchObject({ list: "black", source: "ai" });
+    expect(h.log().map((entry) => entry.detail)).toEqual(["first@bulk.example [all]", "third@bulk.example [all]", "bulk.example [all]"]);
   });
 
   it("never puts the user's own domain on the black list, only the address", async () => {

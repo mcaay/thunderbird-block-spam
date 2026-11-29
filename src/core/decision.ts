@@ -10,7 +10,7 @@ import { resolveEffectiveSender } from "./forward";
 import type { EffectiveSender } from "./forward";
 import { DELIVERY_HEADERS, learnRecipients, sentByUser } from "./learning";
 import type { SentCopyContext } from "./learning";
-import { entryKey, keyOf, matchSender } from "./lists";
+import { aiListedAnotherAddress, entryKey, keyOf, matchSender } from "./lists";
 import { neverBlockedDomains } from "./logAction";
 import { logEntry } from "./log";
 import { processedId } from "./processed";
@@ -1141,6 +1141,11 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     if (own === null || neverBlockedDomains(own, state.publicDomains, state.entries).has(target.value)) {
       target = { kind: "address", value: sender.address };
     }
+  }
+  if (target.kind === "domain" && !aiListedAnotherAddress(state.entries, sender, message.accountId)) {
+    // One verdict on one message lists the sender's address. The whole domain only once an AI verdict put another
+    // address of it on the black list: an organization is never cut off for one message of one of its people.
+    target = { kind: "address", value: sender.address };
   }
   const scope = state.newEntryScope(message.accountId);
   const detail = `${target.value} [${scope}]`;

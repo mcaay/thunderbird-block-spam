@@ -59,7 +59,7 @@ describe("decision for one message", () => {
     expect(h.log()).toMatchObject([{ outcome: "blocked", action: "junk", reason: "black-address" }]);
   });
 
-  it("blacklists the smart target and moves the message when the score is above the cutoff", async () => {
+  it("blacklists the sender's address and moves the message when the score is above the cutoff, and the domain once an AI verdict listed another address of it", async () => {
     const h = await protectedHarness();
     h.state.accessPoints = [accessPoint()];
     h.ai.replies["*"] = 0.93;
@@ -69,9 +69,18 @@ describe("decision for one message", () => {
     const personal = h.mail.put(INBOX1, { author: "spammer@gmail.com", date: arrived(h), headers: verifiedBy("gmail.com") });
     await h.engine.tick();
     expect(h.mail.ids(JUNK1).sort()).toEqual([company.id, personal.id].sort());
-    expect(h.state.entries.get(entryKey("domain", "outreach.example", "all"))).toMatchObject({ list: "black", source: "ai" });
+    // One verdict on one message lists the address, even where the whole domain could be listed.
+    expect(h.state.entries.get(entryKey("address", "mike@mail.outreach.example", "all"))).toMatchObject({ list: "black", source: "ai" });
+    expect(h.state.entries.has(entryKey("domain", "outreach.example", "all"))).toBe(false);
     expect(h.state.entries.get(entryKey("address", "spammer@gmail.com", "all"))).toMatchObject({ list: "black", source: "ai" });
-    expect(h.log()[0]).toMatchObject({ outcome: "spam", action: "junk", score: 0.93, accessPoint: "Primary", reason: "ai-above", detail: "outreach.example [all]" });
+    expect(h.log()[0]).toMatchObject({ outcome: "spam", action: "junk", score: 0.93, accessPoint: "Primary", reason: "ai-above", detail: "mike@mail.outreach.example [all]" });
+    // A verdict on another address of the domain lists the domain; at a public provider it stays the address.
+    h.mail.put(INBOX1, { author: "anna@outreach.example", date: arrived(h), headers: verifiedBy("outreach.example") });
+    h.mail.put(INBOX1, { author: "other@gmail.com", date: arrived(h), headers: verifiedBy("gmail.com") });
+    await h.engine.tick();
+    expect(h.state.entries.get(entryKey("domain", "outreach.example", "all"))).toMatchObject({ list: "black", source: "ai" });
+    expect(h.state.entries.get(entryKey("address", "other@gmail.com", "all"))).toMatchObject({ list: "black", source: "ai" });
+    expect(h.log().slice(2).map((entry) => entry.detail)).toEqual(["outreach.example [all]", "other@gmail.com [all]"]);
   });
 
   it("moves spam from a sender the receiving server could not verify, but puts nobody on the black list", async () => {
@@ -96,7 +105,7 @@ describe("decision for one message", () => {
     h.mail.put(INBOX1, { author: "mike@outreach.example", date: arrived(h), headers: { "authentication-results": [verified] } });
     h.mail.put(INBOX1, { author: "anna@leadgen.example", date: arrived(h) });
     await h.engine.tick();
-    expect(h.state.entries.get(entryKey("domain", "outreach.example", "all"))).toMatchObject({ list: "black", source: "ai" });
+    expect(h.state.entries.get(entryKey("address", "mike@outreach.example", "all"))).toMatchObject({ list: "black", source: "ai" });
     expect(h.state.entries.has(entryKey("domain", "leadgen.example", "all"))).toBe(false);
     expect(h.mail.ids(JUNK1)).toHaveLength(2);
     expect(h.log().map((entry) => entry.reason)).toEqual(["ai-above", "ai-no-header"]);
@@ -115,7 +124,7 @@ describe("decision for one message", () => {
       await move(ids, target);
     };
     await h.engine.tick();
-    expect(storedAtMove.some((entry) => entry.value === "outreach.example" && entry.list === "black")).toBe(true);
+    expect(storedAtMove.some((entry) => entry.value === "mike@outreach.example" && entry.list === "black")).toBe(true);
   });
 
   it("leaves a message at or below the cutoff and remembers nothing about the sender", async () => {
@@ -151,8 +160,8 @@ describe("decision for one message", () => {
     await learnServer(h, "account2");
     h.mail.put(INBOX2, { author: "x@outreach.example", date: arrived(h), headers: verifiedBy("outreach.example") });
     await h.engine.tick();
-    expect(h.state.entries.get(entryKey("domain", "outreach.example", "account2"))?.list).toBe("black");
-    expect(h.state.entries.has(entryKey("domain", "outreach.example", "all"))).toBe(false);
+    expect(h.state.entries.get(entryKey("address", "x@outreach.example", "account2"))?.list).toBe("black");
+    expect(h.state.entries.has(entryKey("address", "x@outreach.example", "all"))).toBe(false);
   });
 
   it("sends the AI only the documented payload, with addresses and never names", async () => {
@@ -307,7 +316,7 @@ describe("decision for one message", () => {
       expect(h.state.entries.has(entryKey("domain", "outreach.example", "all"))).toBe(false);
       expect(h.log()).toMatchObject([
         { outcome: "blocked", action: "junk", observed: true },
-        { outcome: "spam", action: "junk", observed: true, score: 0.99, detail: "outreach.example [all]" },
+        { outcome: "spam", action: "junk", observed: true, score: 0.99, detail: "b@outreach.example [all]" },
       ]);
     });
 
@@ -348,7 +357,7 @@ describe("decision for one message", () => {
       await learnServer(h);
       h.mail.put(INBOX1, { author: "a@outreach.example", date: arrived(h), headers: verifiedBy("outreach.example") });
       await h.engine.tick();
-      expect(h.state.entries.get(entryKey("domain", "outreach.example", "all"))?.list).toBe("black");
+      expect(h.state.entries.get(entryKey("address", "a@outreach.example", "all"))?.list).toBe("black");
       expect(h.log()[0]).toMatchObject({ outcome: "spam", action: "none", reason: "move-failed" });
     });
 
@@ -531,7 +540,7 @@ describe("forwarded mail", () => {
     const msg = h.mail.put(INBOX1, { author: "cold@outreach.example", recipients: ["alias@partner.example"], date: arrived(h), headers: verifiedBy("outreach.example") });
     await h.engine.tick();
     expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
-    expect(h.state.entries.get(entryKey("domain", "outreach.example", "all"))?.list).toBe("black");
+    expect(h.state.entries.get(entryKey("address", "cold@outreach.example", "all"))?.list).toBe("black");
   });
 
   it("judges a wrapped forward by its original sender, not by the trusted forwarder, and never lists that sender", async () => {

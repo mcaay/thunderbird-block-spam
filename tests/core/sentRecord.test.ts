@@ -183,7 +183,7 @@ describe("the record of where the mail went", () => {
     await h.engine.tick();
     expect(h.mail.ids(INBOX1)).toEqual([msg.id]);
     // The Log names the entry, and Trust in its row takes it back.
-    expect(h.log()).toMatchObject([{ outcome: "spam", action: "none", reason: "ai-above", detail: "unknown.example [all]", score: 0.97, accessPoint: "A", sentTo: ["A"], sentToIds: ["a"] }]);
+    expect(h.log()).toMatchObject([{ outcome: "spam", action: "none", reason: "ai-above", detail: "x@unknown.example [all]", score: 0.97, accessPoint: "A", sentTo: ["A"], sentToIds: ["a"] }]);
     expect(h.state.isProcessed("in", await processedId(msg))).toBe(true);
   });
 

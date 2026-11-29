@@ -1,5 +1,6 @@
 // White list and black list: entries, uniqueness and matching.
 
+import { registrableDomain } from "./address";
 import { SCOPE_ALL } from "./types";
 import type { Entry, EntryKind, EntrySource, ListName, Scope, Sender } from "./types";
 
@@ -100,6 +101,27 @@ export function senderEntries(map: EntryMap, sender: Sender, accountId: string):
     const entry = map.get(key);
     return entry === undefined ? [] : [[key, entry] as const];
   }));
+}
+
+/**
+ * True when the black list holds an entry that an AI verdict made for another address than the sender's at the same
+ * registrable domain, in a scope that covers the account: only then does a further verdict list the whole domain.
+ */
+export function aiListedAnotherAddress(map: EntryMap, sender: Sender, accountId: string): boolean {
+  for (const entry of map.values()) {
+    if (
+      entry.list === "black" &&
+      entry.source === "ai" &&
+      entry.kind === "address" &&
+      entry.value !== sender.address &&
+      (entry.scope === SCOPE_ALL || entry.scope === accountId) &&
+      entry.value.slice(entry.value.lastIndexOf("@") + 1).endsWith(sender.domain) &&
+      registrableDomain(entry.value.slice(entry.value.lastIndexOf("@") + 1)) === sender.domain
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** True when the white list holds nothing but the user's own addresses. */
