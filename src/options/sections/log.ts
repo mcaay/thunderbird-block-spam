@@ -325,7 +325,12 @@ export function logSection(): Section {
     /** The accessible name: the label and what it acts on. */
     name: string;
     action: LogAction | null;
-    /** A second, quiet action: trusting a sender whose mail passed, so that its next messages stay on this computer. */
+    /** True when the action adds an entry or moves one to the other list. */
+    lists: boolean;
+    /**
+     * A second, quiet action: trusting a sender whose mail passed, so that its next messages stay on this computer, or
+     * "Block anyway" for a message whose From the receiving server failed.
+     */
     second?: Offer | null;
   }
 
@@ -341,19 +346,22 @@ export function logSection(): Section {
       return null;
     }
     const said = logLabel(offered, expectsMove(entry, action));
-    const label = tCode("logLabel", said.label);
     // An action that changes the lists is named by the entry it changes, one that only moves the message by the message.
     const object = offered.change === "none" ? (entry.subject === "" ? t("logNoSubject") : entry.subject) : offered.target.value;
     // Trusting the sender of a message the receiving server says was forged: the tooltip says what that also lets in.
-    // Blocking it lists the sender all the same, and its tooltip says that its real mail goes to Spam too.
+    // Blocking it is "Block anyway", which lists the sender on purpose, and its tooltip says that its real mail goes to
+    // Spam too.
     const forged = entry.forged === true && (offered.change === "add" || offered.change === "move");
+    const anyway = forged && action === "block";
+    const label = anyway ? t("blockAnyway", offered.target.value) : tCode("logLabel", said.label);
     const title =
       forged && action === "trust"
         ? t(offered.target.kind === "domain" ? "logTitleForgedTrustDomain" : "logTitleForgedTrustAddress", offered.target.value)
-        : forged && action === "block"
+        : anyway
           ? `${tCode("logTitle", said.title, ...said.titleArgs)} ${t("tipForgedBlock", offered.target.value)}`
           : tCode("logTitle", said.title, ...said.titleArgs);
-    return { label, title, name: t("labelNamed", label, object), action: said.acts ? action : null };
+    // "Block anyway" names its object in its label already.
+    return { label, title, name: anyway ? label : t("labelNamed", label, object), action: said.acts ? action : null, lists: offered.change === "add" || offered.change === "move" };
   }
 
   /** The action that fits a row, and for a sender that passed a second one that trusts it. */
@@ -365,7 +373,10 @@ export function logSection(): Section {
     }
     const quiet = secondAction(entry);
     const second = quiet === null ? null : offerOf(entry, quiet);
-    return second === null || second.action === null ? main : { ...main, second };
+    // "Block anyway" stands only where it lists somebody: one of the user's own addresses and a sender on the black list
+    // already are only moved, as the fitting action does.
+    const listsNobody = fitting === "spam" && quiet === "block" && second?.lists !== true;
+    return second === null || second.action === null || listsNobody ? main : { ...main, second };
   }
 
   /**

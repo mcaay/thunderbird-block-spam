@@ -827,8 +827,8 @@ export class MessageReader {
   /**
    * The sender the lists decide about. For a sender on the white list it also says whether the account's server
    * failed the message (see failedVerification), so that a block command never lists a sender the user writes to
-   * because somebody forged its address. `forgedToo`, for the commands: for any other sender too, so that a block
-   * command says that it lists a sender whose From the server failed (`forged`).
+   * because somebody forged its address. `forgedToo`, for the commands: for any other sender too (`forged`), so that a
+   * block command only moves such a message, and "Block anyway" says that it lists a sender whose From the server failed.
    */
   async effectiveSender(state: AppState, forgedToo = false): Promise<EffectiveSender> {
     const effective = await resolveEffectiveSender(await this.fromValue(), state.forwardingMailboxes, state.settings.forwardLabels, {

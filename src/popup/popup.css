@@ -251,6 +251,14 @@ section > p:last-child {
   margin: 2px 0 0;
 }
 
+/* "Block … anyway" stands under the row of the Block it lists for, quiet and small, as the second action of a Log row. */
+.commands > .anyway {
+  grid-column: 1 / -1;
+  margin: -2px 0 0;
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+
 .result {
   display: flex;
   gap: 6px;

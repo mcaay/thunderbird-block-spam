@@ -34,7 +34,8 @@ function onlyMovesMessage(entry: { outcome: LogEntry["outcome"]; reason?: string
  * A decision against the sender (the message was moved, or would have been in
  * observation mode) is undone by trusting, every other decision by blocking. A message whose From the account's
  * server failed although its sender is on the white list is only moved to Junk: blocking would put the real sender,
- * whom the user writes to, on the black list.
+ * whom the user writes to, on the black list. So is a message whose From the server failed while its sender is on no
+ * white list (LogEntry.forged): its row offers "Block anyway" as the second action (see secondAction).
  */
 export function fittingAction(entry: Pick<LogEntry, "outcome" | "action" | "test" | "sender" | "messageId"> & { reason?: string; forged?: boolean; observed?: boolean; unread?: boolean }): LogAction | null {
   if (entry.test || entry.sender === "" || entry.messageId === "" || entry.outcome === "error") {
@@ -51,10 +52,11 @@ export function fittingAction(entry: Pick<LogEntry, "outcome" | "action" | "test
   if (entry.outcome === "spam" || entry.outcome === "blocked") {
     return "trust";
   }
-  if (entry.outcome === "no-verdict") {
-    return entry.action === "junk" || entry.action === "screening" ? "trust" : "block";
+  if (entry.outcome === "no-verdict" && (entry.action === "junk" || entry.action === "screening")) {
+    return "trust";
   }
-  return "block";
+  // The server said the From was forged: the message goes to Junk, and nobody is blocked for it.
+  return entry.forged === true ? "spam" : "block";
 }
 
 /**
@@ -62,9 +64,14 @@ export function fittingAction(entry: Pick<LogEntry, "outcome" | "action" | "test
  * remembered, so each of its messages is sent again. Trusting it keeps its mail on this computer. Null otherwise.
  */
 export function secondAction(entry: Pick<LogEntry, "outcome" | "action" | "test" | "sender" | "messageId"> & { reason?: string; forged?: boolean; unread?: boolean }): LogAction | null {
-  if (fittingAction(entry) === "inbox") {
+  const fitting = fittingAction(entry);
+  if (fitting === "inbox") {
     // Trusting the sender of a forged message stays possible, quietly: it also keeps forged mail from it out of Spam.
     return "trust";
+  }
+  if (fitting === "spam" && entry.forged === true && !onlyMovesMessage(entry)) {
+    // "Block anyway": blocking the sender of a forged message stays possible, quietly, and says what it costs.
+    return "block";
   }
   // A reply to the user's own message (or one that may be, or one whose original message was not found) that was kept
   // from AI services is decided by the user, with Block or Trust.
@@ -105,6 +112,8 @@ export interface LogOffer {
   behind: Entry | null;
   /** For "message": the headers of the message could not be read (LogEntry.unread), rather than failed by the server. */
   unread?: boolean;
+  /** For "message": the server failed the From of a sender on no white list (LogEntry.forged), whom "Block anyway" lists. */
+  forged?: boolean;
   /** For "message": the sender is one of the user's own addresses, which is never blocked. */
   own?: boolean;
 }
@@ -145,7 +154,7 @@ function decidingWithout(entries: EntryMap, sender: Sender, accountId: string, w
  */
 export function logOffer(
   state: { entries: EntryMap; publicDomains: ReadonlySet<string>; newEntryScope: (accountId: string) => Scope; own: ReadonlySet<string>; ownDomains?: ReadonlySet<string> },
-  entry: Pick<LogEntry, "accountId" | "sender" | "outcome"> & { unread?: boolean },
+  entry: Pick<LogEntry, "accountId" | "sender" | "outcome"> & { unread?: boolean; forged?: boolean; reason?: string },
   action: LogAction,
 ): LogOffer | null {
   const sender = parseSender(entry.sender);
@@ -163,7 +172,10 @@ export function logOffer(
   if (action === "spam" || action === "inbox") {
     // Only the message moves: the sender keeps whatever the lists say about it.
     const offer: LogOffer = { action, change: "message", list, target: { kind: "address", value: sender.address }, scope: state.newEntryScope(entry.accountId), behind: null };
-    return entry.unread === true && action === "spam" ? { ...offer, unread: true } : offer;
+    if (action === "spam" && entry.unread === true) {
+      return { ...offer, unread: true };
+    }
+    return action === "spam" && entry.forged === true && !onlyMovesMessage(entry) ? { ...offer, forged: true } : offer;
   }
   const deciding = matchSender(state.entries, sender, entry.accountId);
   const of = (found: Entry): Target => ({ kind: found.kind, value: found.value });

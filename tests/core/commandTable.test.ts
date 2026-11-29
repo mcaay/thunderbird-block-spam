@@ -387,7 +387,22 @@ describe("a block of a message from one of the user's own addresses", () => {
 });
 
 describe("a block of a sender whose From the receiving server failed", () => {
-  it("says before and after that the sender's real mail goes to Spam too", async () => {
+  it("says before and after that it only moves the message and blocks nobody", async () => {
+    const { commandLines, forgedBlockTitle } = await import("../../src/tb/commandText");
+    const target = { kind: "domain", value: "supplier.example" } as const;
+    // The texts tie their last word with a no-break space.
+    const plain = (text: string): string => text.replace(/ /g, " ");
+    expect(plain(forgedBlockTitle({ target, change: "added", lifted: [], moves: true, kept: null, forged: true }))).toBe(message("logTitle_move_junk_forged", ["supplier.example"]));
+    // In Spam already, nothing moves either.
+    expect(plain(forgedBlockTitle({ target, change: "added", lifted: [], moves: false, kept: null, forged: true }))).toBe(message("notifyForgedKept", ["supplier.example"]));
+    const plan = { list: "black", targets: [], lifted: [], moves: [{ id: 1 }], ignoredOwn: 0, movedOwn: 0, unknownSenders: 0, failedSenders: [], unreadSenders: [], forgedTargets: [], ownDomain: [], entriesChanged: false, undo: { remove: [], restore: [], written: [] } };
+    const moved = commandLines({ plan: { ...plan, forgedSpared: [{ value: "supplier.example", moved: true }] }, moved: 1, failures: [], undo: { remove: [], restore: [], written: [], moves: [] } } as never);
+    expect(moved.map(plain)).toEqual([message("notifyForgedMoved", ["supplier.example"]), message("notifyMovedToJunk", [1])]);
+    const kept = commandLines({ plan: { ...plan, moves: [], forgedSpared: [{ value: "billing@supplier.example", moved: false }] }, moved: 0, failures: [], undo: { remove: [], restore: [], written: [], moves: [] } } as never);
+    expect(kept.map(plain)).toEqual([message("notifyForgedKept", ["billing@supplier.example"])]);
+  });
+
+  it("says before and after Block anyway that the sender's real mail goes to Spam too", async () => {
     const { commandLines, commandTitle } = await import("../../src/tb/commandText");
     const target = { kind: "domain", value: "supplier.example" } as const;
     // The texts tie their last word with a no-break space.

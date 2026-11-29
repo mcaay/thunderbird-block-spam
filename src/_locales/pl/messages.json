@@ -2615,6 +2615,18 @@
   "cmdTrustDomain": {
     "message": "Zaufaj domenie nadawcy"
   },
+  "blockAnyway": {
+    "message": "Zablokuj $1 mimo to"
+  },
+  "notifyForgedMoved": {
+    "message": "Serwer odbiorczy twierdzi, że ta wiadomość nie pochodzi od $1: trafiła do Spamu, a $1 nie trafia na czarną listę."
+  },
+  "notifyForgedKept": {
+    "message": "Serwer odbiorczy twierdzi, że ta wiadomość nie pochodzi od $1, więc $1 nie trafia na czarną listę."
+  },
+  "logTitle_move_junk_forged": {
+    "message": "Serwer odbiorczy twierdzi, że ta wiadomość nie pochodzi od $1: tylko ona trafi do Spamu i nikt nie trafi na czarną listę."
+  },
   "reason_ai_too_large": {
     "message": "Ocena AI przekracza próg, ale wiadomość jest większa niż 5 MB, więc oceniono ją bez treści i nadawca nie trafia na czarną listę"
   },

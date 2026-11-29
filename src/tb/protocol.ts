@@ -169,8 +169,9 @@ export interface Requests {
   /**
    * Runs one of the four shortcut commands on the selection of a tab. The lines say what was done. With `ids`, the
    * messages the popup showed: a selection that changed since is refused ("selection-changed") and nothing is done.
+   * `anyway`: "Block anyway", which lists a sender whose From the receiving server failed (see applyCommand).
    */
-  runCommand: { request: { command: CommandName; tabId: number; ids?: number[] }; result: CommandRecord };
+  runCommand: { request: { command: CommandName; tabId: number; ids?: number[]; anyway?: boolean }; result: CommandRecord };
   /** The last command made by hand that can still be taken back, from the popup, a shortcut or the context menu. */
   lastCommand: { request: Record<string, never>; result: { command: CommandRecord | null } };
   /** Takes that command back: the lists exactly as they were, and the messages to where they were. */

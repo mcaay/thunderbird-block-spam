@@ -1733,7 +1733,7 @@ describe("the decision must still be wanted", () => {
     expect([...h.state.entries]).toEqual(before);
   });
 
-  it("lists a sender on neither list whose From the server failed all the same, and its preview, result and Log say so", async () => {
+  it("only moves a message whose From the server failed while its sender is on neither list, and lists the sender with Block anyway", async () => {
     const h = await ready();
     h.ai.replies["*"] = 0.1;
     const failed = { "authentication-results": [`${SERVER}; spf=fail smtp.mailfrom=attacker.example; dmarc=fail header.from=supplier.example`] };
@@ -1742,22 +1742,45 @@ describe("the decision must still be wanted", () => {
     h.state.addEntry({ list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent" }, 1);
     h.mail.put(INBOX1, { author: "billing@supplier.example, anna@customer.example", date: arrived(h), headers: failed });
     await h.engine.tick();
-    // The entry says it whatever the outcome: here the message passed, and its Log row offers Block.
+    // The entry says it whatever the outcome: here the message passed. Its Log row moves only the message to Spam and
+    // offers "Block anyway" as its second action, which lists the sender on purpose.
     const [row, other, several] = h.log() as [LogEntry, LogEntry, LogEntry];
     expect(row).toMatchObject({ outcome: "passed", forged: true });
     expect(other.forged).toBeUndefined();
     expect(several).toMatchObject({ reason: "several-authors", forged: true });
-    expect(fittingAction(row)).toBe("block");
+    expect(fittingAction(row)).toBe("spam");
+    expect(secondAction(row)).toBe("block");
+    expect([offersAction(row, "spam"), offersAction(row, "block"), offersAction(row, "trust")]).toEqual([true, true, false]);
+    expect(fittingAction(other)).toBe("block");
+    const lists = { entries: h.state.entries, publicDomains: h.state.publicDomains, newEntryScope: () => "all", own: new Set<string>() };
+    const spam = logOffer(lists, row, "spam");
+    expect(spam).toMatchObject({ change: "message", forged: true });
+    expect(spam && logLabel(spam, expectsMove(row, "spam"))).toMatchObject({ label: "move-junk", title: "move-junk-forged", acts: true });
+    expect(logOffer(lists, row, "block")).toMatchObject({ change: "add", target: { kind: "domain", value: "supplier.example" } });
+    // The popup's previews: Block only moves the message; the rest of the preview is what "Block anyway" would add.
     const info = await h.engine.describeSender(msg);
-    expect(info.effects["block-domain"]).toMatchObject({ target: { kind: "domain", value: "supplier.example" }, forged: true });
+    expect(info.effects["block-domain"]).toMatchObject({ target: { kind: "domain", value: "supplier.example" }, change: "added", forged: true });
     expect(info.effects["block-address"]?.forged).toBe(true);
     expect(info.effects["trust-domain"]?.forged).toBeUndefined();
     expect((await h.engine.describeSender(plain)).effects["block-domain"]?.forged).toBeUndefined();
+    // Block (a shortcut, the context menu, the popup) moves both messages and lists only the sender that was not forged.
     const outcome = await h.engine.runCommand("block-domain", [msg, plain]);
-    expect(outcome.plan).toMatchObject({ forgedTargets: ["supplier.example"] });
-    expect(outcome.plan.targets.map((target) => target.value)).toEqual(["supplier.example", "other.example"]);
-    expect(blackEntries(h).sort()).toEqual(["other.example", "supplier.example"]);
+    expect(outcome.plan).toMatchObject({ forgedSpared: [{ value: "supplier.example", moved: true }], forgedTargets: [] });
+    expect(outcome.plan.targets.map((target) => target.value)).toEqual(["other.example"]);
+    expect(blackEntries(h)).toEqual(["other.example"]);
     expect(h.mail.ids(JUNK1).sort()).toEqual([msg.id, plain.id].sort());
+    // In Spam already (the fake moves the message itself): Block moves nothing and lists nobody, and says so.
+    expect(msg.folder).toEqual(JUNK1);
+    expect((await h.engine.runCommand("block-domain", [msg])).plan).toMatchObject({ forgedSpared: [{ value: "supplier.example", moved: false }], targets: [], moves: [], entriesChanged: false });
+    // "Block anyway" lists the sender on purpose, and says that its real mail goes to Spam too.
+    const anyway = await h.engine.runCommand("block-domain", [msg], true);
+    expect(anyway.plan).toMatchObject({ forgedSpared: [], forgedTargets: ["supplier.example"], entriesChanged: true });
+    expect(blackEntries(h).sort()).toEqual(["other.example", "supplier.example"]);
+    // A sender on the black list already: Block moves the message and lists nothing more, with no line about it.
+    const again = h.mail.put(INBOX1, { author: "sales@supplier.example", date: arrived(h), headers: failed });
+    const listed = await h.engine.runCommand("block-address", [again]);
+    expect(listed.plan).toMatchObject({ forgedSpared: [], targets: [], entriesChanged: false });
+    expect(h.mail.ids(JUNK1)).toContain(again.id);
   });
 
   it("moves nothing when the account is switched off while the body is read", async () => {

@@ -82,7 +82,8 @@ export interface EffectiveSender {
   unread?: true;
   /**
    * True when the account's server explicitly failed the From of a message whose sender is not on the white list: a
-   * block command lists it all the same and says so. Set by MessageReader.effectiveSender for the commands only.
+   * block command only moves the message and says so; "Block anyway" lists the sender. Set by
+   * MessageReader.effectiveSender for the commands only.
    */
   forged?: true;
 }

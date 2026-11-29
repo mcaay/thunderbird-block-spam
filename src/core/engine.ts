@@ -213,7 +213,10 @@ export interface CommandPreview {
   moves: boolean;
   /** The entry of the other list that decides the sender now and that the command would leave where it is. Null when there is none. */
   kept: { value: string; list: ListName } | null;
-  /** A block command on a message whose From the account's server failed: it lists the sender all the same. */
+  /**
+   * A block command on a message whose From the account's server failed while its sender is on no white list: it only
+   * moves the message, and the rest of this preview is what "Block anyway" would do.
+   */
   forged?: boolean;
 }
 
@@ -1264,14 +1267,14 @@ export class Engine {
     return progress;
   }
 
-  /** A shortcut command on the given messages: entries first, then the moves. */
-  async runCommand(command: CommandName, messages: readonly MessageInfo[]): Promise<CommandOutcome> {
+  /** A shortcut command on the given messages: entries first, then the moves. `anyway`: "Block anyway", see applyCommand. */
+  async runCommand(command: CommandName, messages: readonly MessageInfo[], anyway = false): Promise<CommandOutcome> {
     const { state, mail, now } = this.deps;
     const context = await this.context();
     const screening = new Set(state.settings.screeningFolders.map(folderKey));
     const selected: CommandMessage[] = [];
     for (const message of messages) {
-      // A sender whose From the server failed is listed all the same by Block, and the command says so: only Block reads it.
+      // A sender whose From the server failed is not listed by Block, only by "Block anyway", and the command says so: only Block reads it.
       const effective = await new MessageReader(mail, message).effectiveSender(state, command.startsWith("block"));
       const location = context.isJunk(message.folder)
         ? "junk"
@@ -1283,7 +1286,7 @@ export class Engine {
 
     // The plan holds what the command changed on the lists, read in the same turn as the change: a change made while
     // the entries are stored or the messages moved is never taken for the command's own.
-    const plan = applyCommand(state, command, selected, context.own, now());
+    const plan = applyCommand(state, command, selected, context.own, now(), anyway);
     const outcome: CommandOutcome = { plan, moved: 0, failures: [], undo: { ...plan.undo, moves: [] } };
     if (plan.entriesChanged) {
       // Entries that cannot be stored are put back, and nothing is moved: the command did not happen.
@@ -1465,7 +1468,7 @@ export class Engine {
         lifted: effect.lifted.map((entry) => ({ kind: entry.kind, value: entry.value })),
         moves: command.startsWith("block") ? !inJunk && !ownCopy : held,
         kept: effect.kept === null ? null : { value: effect.kept.value, list: effect.kept.list },
-        // The server says the message was not sent by its sender, whom Block lists all the same: the tooltip says so.
+        // The server says the message was not sent by its sender: Block only moves it, and "Block anyway" lists the sender.
         ...(effective.forged === true && command.startsWith("block") ? { forged: true } : {}),
       };
     }

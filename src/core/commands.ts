@@ -51,9 +51,16 @@ export interface CommandPlan {
    */
   unreadSenders: string[];
   /**
-   * What a block command listed for messages whose From the account's server failed while their sender was on no
-   * white list (see EffectiveSender.forged): the entries are written all the same, and the notification says that
-   * the sender's real mail goes to Spam too. In order, without duplicates.
+   * What a block command did not list for messages whose From the account's server failed while their sender was on no
+   * white list (see EffectiveSender.forged): listing it would send the real sender's mail to Spam too, so the command
+   * moved those messages to Junk and listed or lifted nothing for them. Each entry it would have added once, with
+   * whether one of its messages was moved now (a message in Junk already stays there). A sender that the black list
+   * decides already is not named. In order.
+   */
+  forgedSpared: { value: string; moved: boolean }[];
+  /**
+   * What "Block anyway" (see applyCommand) listed for such messages on purpose: the entries are written, and the
+   * notification says that the sender's real mail goes to Spam too. In order, without duplicates.
    */
   forgedTargets: string[];
   /**
@@ -164,6 +171,10 @@ export function commandTarget(
  *
  * The address commands always use the address. The domain commands use the smart
  * target when Smart is on, otherwise always the registrable domain.
+ *
+ * A block command only moves a message whose From the account's server failed (see EffectiveSender.forged and
+ * EffectiveSender.failed): listing its sender would send the real sender's mail to Spam too. `anyway` ("Block anyway",
+ * which the popup and the Log offer for such a message) lists a sender on no white list all the same.
  */
 export function applyCommand(
   state: AppState,
@@ -171,6 +182,7 @@ export function applyCommand(
   selected: readonly CommandMessage[],
   ownAddresses: ReadonlySet<string>,
   now: number,
+  anyway = false,
 ): CommandPlan {
   const list: ListName = command.startsWith("block") ? "black" : "white";
   const plan: CommandPlan = {
@@ -183,6 +195,7 @@ export function applyCommand(
     unknownSenders: 0,
     failedSenders: [],
     unreadSenders: [],
+    forgedSpared: [],
     forgedTargets: [],
     ownDomain: [],
     entriesChanged: false,
@@ -218,6 +231,24 @@ export function applyCommand(
       const said = item.effective.unread === true ? plan.unreadSenders : plan.failedSenders;
       if (!said.includes(sender.address)) {
         said.push(sender.address);
+      }
+      if (item.location !== "junk") {
+        plan.moves.push(item.message);
+      }
+      continue;
+    }
+    if (list === "black" && sender !== null && item.effective.forged === true && !anyway) {
+      // The account's server says that this message was not sent by its sender, who is on no white list: the message
+      // goes to Junk and nobody is listed, so that a forged message never blocks the real sender. "Block anyway" lists.
+      if (matchSender(state.entries, sender, item.message.accountId)?.list !== "black") {
+        const value = commandTarget(state, command, sender, own).value;
+        const moved = item.location !== "junk";
+        const said = plan.forgedSpared.find((spared) => spared.value === value);
+        if (said === undefined) {
+          plan.forgedSpared.push({ value, moved });
+        } else if (moved) {
+          said.moved = true;
+        }
       }
       if (item.location !== "junk") {
         plan.moves.push(item.message);
