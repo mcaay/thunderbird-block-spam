@@ -41,6 +41,11 @@ export interface CommandPlan {
    */
   failedSenders: string[];
   /**
+   * Senders on the white list of messages whose headers could not be read (see EffectiveSender.unread): a block
+   * command moved those messages to Junk and listed or lifted nothing for them. In order, without duplicates.
+   */
+  unreadSenders: string[];
+  /**
    * A domain command on a sender of one of the user's own domains: only the address was blocked, never the domain.
    * In order, without duplicates.
    */
@@ -158,6 +163,7 @@ export function applyCommand(
     ignoredOwn: 0,
     unknownSenders: 0,
     failedSenders: [],
+    unreadSenders: [],
     ownDomain: [],
     entriesChanged: false,
     undo: { remove: [], restore: [], written: [] },
@@ -182,10 +188,12 @@ export function applyCommand(
       continue;
     }
     if (list === "black" && sender !== null && item.effective.failed !== undefined) {
-      // The account's server says that this message was not sent by its sender, whom the user writes to: the message
-      // goes to Junk, and the sender stays on the white list.
-      if (!plan.failedSenders.includes(sender.address)) {
-        plan.failedSenders.push(sender.address);
+      // The account's server says that this message was not sent by its sender, whom the user writes to, or its
+      // headers cannot be read, so that nothing can be said: the message goes to Junk, and the sender stays on the
+      // white list.
+      const said = item.effective.unread === true ? plan.unreadSenders : plan.failedSenders;
+      if (!said.includes(sender.address)) {
+        said.push(sender.address);
       }
       if (item.location !== "junk") {
         plan.moves.push(item.message);

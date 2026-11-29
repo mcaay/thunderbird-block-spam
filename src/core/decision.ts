@@ -276,8 +276,12 @@ export class MessageReader {
     if (effective.sender === null || matchSender(state.entries, effective.sender, this.message.accountId)?.list !== "white") {
       return effective;
     }
-    const failed = await this.failedVerification(state, effective);
-    return failed === null ? effective : { ...effective, failed };
+    const verification = await this.failedVerification(state, effective);
+    if (verification === null) {
+      return effective;
+    }
+    // Headers that cannot be read say nothing: the sender is not released and not listed by a block command either.
+    return verification.kind === "failed" ? { ...effective, failed: verification.summary } : { ...effective, failed: "", unread: true };
   }
 
   /**
@@ -315,12 +319,17 @@ export class MessageReader {
   }
 
   /**
-   * The summary of the receiving server when its own header says DMARC failed for the From domain of the message:
-   * the white list then does not trust the sender. For a wrapped forward the headers describe the forwarding mailbox,
-   * so its original sender is trusted only while the server does not fail the forwarding mailbox. Null otherwise,
-   * also when the headers cannot be read or the account's server is not known yet.
+   * "failed", with the summary of the receiving server, when its own header says DMARC failed for the From domain of
+   * the message: the white list then does not trust the sender. For a wrapped forward the headers describe the
+   * forwarding mailbox, so its original sender is trusted only while the server does not fail the forwarding mailbox.
+   * "unreadable" when the headers cannot be read, so that nothing can be said: the screening sweep does not release
+   * such a message, and a block command only moves it. Null otherwise, also while the account's server is not known.
    */
-  async failedVerification(state: AppState, effective: EffectiveSender, usualId = state.authServ.usual(this.message.accountId)): Promise<string | null> {
+  async failedVerification(
+    state: AppState,
+    effective: EffectiveSender,
+    usualId = state.authServ.usual(this.message.accountId),
+  ): Promise<{ kind: "failed"; summary: string } | { kind: "unreadable" } | null> {
     const checked = effective.forwarder !== null ? parseSender(effective.forwarder) : effective.source === "from" ? effective.sender : null;
     if (checked === null) {
       return null;
@@ -329,9 +338,10 @@ export class MessageReader {
     try {
       headers = await this.headers();
     } catch {
-      return null;
+      return { kind: "unreadable" };
     }
-    return explicitFailure(headers["authentication-results"], checked, usualId);
+    const summary = explicitFailure(headers["authentication-results"], checked, usualId);
+    return summary === null ? null : { kind: "failed", summary };
   }
 
   /**
@@ -654,9 +664,15 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
     return lastUnreadableTry(state, `${message.accountId} ${message.id}`) ? finish("no-verdict", "none", REASONS.unreadable, "") : defer();
   }
 
-  // Several authors in From, one of them on a list although the first is not: whom the message is from is not clear,
+  /**
+   * The other authors From names: every outer author but the sender and the forwarding mailboxes, also of a wrapped
+   * forward. One of them on a list makes whom the message is from unclear.
+   */
+  const coAuthors = (effective.authors ?? []).filter((author) => author.address !== effective.sender?.address && !state.forwardingMailboxes.has(author.address));
+  const coAuthorListed = (): boolean => coAuthors.some((author) => matchSender(state.entries, author, message.accountId) !== null);
+  // Several authors in From, one of them on a list although the sender is not: whom the message is from is not clear,
   // so it is not sent anywhere, stays where it is, and nobody is listed.
-  if (listed() === null && (effective.authors ?? []).some((author) => matchSender(state.entries, author, message.accountId) !== null)) {
+  if (listed() === null && coAuthorListed()) {
     return finish("no-verdict", "none", REASONS.severalAuthors, "");
   }
 
@@ -669,8 +685,8 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
       // It is left where it is, whatever the setting for mail without a verdict, because a sender the user writes
       // to is never moved to Spam: a real message of a client can fail too, on a mailing list that changes it.
       const failure = await reader.failedVerification(state, effective, usualId);
-      if (failure !== null) {
-        return finish("no-verdict", "none", REASONS.senderFailed, failure);
+      if (failure?.kind === "failed") {
+        return finish("no-verdict", "none", REASONS.senderFailed, failure.summary);
       }
       // Only direct mail of a sender the user writes to teaches which server writes the account's headers: mail from
       // unknown senders, which anybody can send in bulk, never does. Nor does mail from the user's own addresses and
@@ -735,9 +751,17 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
   if (payload.withheld !== null) {
     return finish("no-verdict", "none", payload.withheld === "encrypted" ? REASONS.encrypted : REASONS.unreadable, "");
   }
-  /** Still to be scored by this service: nothing changed that would decide the message otherwise. */
+  /**
+   * Still to be scored by this service: nothing changed that would decide the message otherwise. Protection, the
+   * account's switch for AI services, the sender and every other author, and the service are checked right before
+   * every request.
+   */
   const wanted = (point: AccessPoint): boolean =>
-    active() && listed() === null && state.accessPoints.some((item) => item.id === point.id && item.enabled);
+    active() &&
+    accountAsksAi(state.settings, message.accountId) &&
+    listed() === null &&
+    !coAuthorListed() &&
+    state.accessPoints.some((item) => item.id === point.id && item.enabled);
   // The message counts against the hourly ceiling once, when the first service gets its mail: a failure before any
   // request costs nothing.
   let counted = false;
@@ -763,7 +787,11 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
   if (later !== null) {
     return byList(later);
   }
-  if (result.cancelled || !active()) {
+  if (coAuthorListed()) {
+    return finish("no-verdict", "none", REASONS.severalAuthors, "");
+  }
+  if (result.cancelled || !active() || !accountAsksAi(state.settings, message.accountId)) {
+    // The account kept away from AI services meanwhile: the next check takes the path without a verdict.
     return defer();
   }
   if (result.verdict === null) {
@@ -775,8 +803,9 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
   }
 
   const sender = effective.sender;
-  if (sender === null || effective.recovered === true) {
-    // No sender, or only an address found in a From that could not be parsed: nobody is listed.
+  if (sender === null || effective.recovered === true || effective.authors !== undefined) {
+    // No sender, only an address found in a From that could not be parsed, or a From of several authors, whose
+    // authorship is not clear: nobody is listed.
     return finish("spam", "junk", REASONS.aiAbove, "");
   }
   if (effective.forwarder !== null) {

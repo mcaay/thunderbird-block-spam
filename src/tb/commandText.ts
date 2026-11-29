@@ -41,6 +41,9 @@ export function commandLines(outcome: CommandOutcome): string[] {
   for (const address of plan.failedSenders) {
     lines.push(t("notifyFailedSender", address));
   }
+  for (const address of plan.unreadSenders) {
+    lines.push(t("notifyUnreadSender", address));
+  }
   if (plan.unknownSenders > 0) {
     lines.push(t("notifyUnknownSender", plan.unknownSenders));
   }

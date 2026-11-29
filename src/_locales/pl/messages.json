@@ -1355,6 +1355,9 @@
   "relearnServerDone": {
     "message": "Zostanie rozpoznany od nowa z kolejnych wiadomości"
   },
+  "notifyUnreadSender": {
+    "message": "Nie udało się odczytać nagłówków tej wiadomości: trafiła do Spamu, a $1 zostaje na białej liście."
+  },
   "reason_unreadable": {
     "message": "Thunderbird nie mógł odczytać wiadomości, więc została na miejscu i nie trafiła do usługi AI"
   },

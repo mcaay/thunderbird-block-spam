@@ -642,6 +642,80 @@ describe("the decision must still be wanted", () => {
     expect(h.state.accessPoints[0]?.lastError).toBe("");
   });
 
+  it("checks the account's switch for AI services right before every request", async () => {
+    const h = await ready();
+    h.state.accessPoints = [accessPoint({ id: "a", name: "A" }), accessPoint({ id: "b", name: "B" })];
+    const sent = askingAi(h, (point) => {
+      if (point.name === "A") {
+        // The user keeps the account away from AI services while the first service answers, and it fails.
+        h.state.settings.accountSwitches = [{ accountId: "account1", on: true, at: 0, ai: false }];
+        throw new AccessPointError("transient", "HTTP 500");
+      }
+      return 0.99;
+    });
+    h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+    await h.engine.tick();
+    expect(sent).toEqual(["A"]);
+    // The mail that went out stays on the record, and the next check takes the path without a verdict.
+    expect(h.log().map((entry) => [entry.reason, entry.sentTo])).toEqual([["undecided", ["A"]]]);
+    await h.engine.tick();
+    expect(h.log().map((entry) => entry.reason)).toEqual(["undecided", "ai-off-account"]);
+    expect(sent).toEqual(["A"]);
+  });
+
+  it("checks every other author right before every request, also the outer authors of a forward", async () => {
+    const h = await ready();
+    h.state.settings.forwardingMailboxes = ["fwd@team.example"];
+    h.state.refreshDerived();
+    const sent = askingAi(h, () => 0.99);
+    // An outer author of a forward on a list: the original sender found does not hide it.
+    h.mail.put(INBOX1, { author: "fwd@team.example, boss@client.example", date: arrived(h), headers: { "x-original-from": ["cold@outreach.example"] } });
+    h.state.addEntry({ list: "white", kind: "address", value: "boss@client.example", scope: "all", source: "sent" }, 1);
+    await h.engine.tick();
+    expect(sent).toEqual([]);
+    expect(h.log()[0]).toMatchObject({ sender: "cold@outreach.example", reason: "several-authors", action: "none" });
+    // A co-author put on a list while the message is prepared: nothing is sent.
+    const late = h.mail.put(INBOX1, { author: "first@unknown.example, second@other.example", date: arrived(h) });
+    const body = h.mail.bodyText.bind(h.mail);
+    h.mail.bodyText = async (id) => {
+      if (id === late.id) {
+        h.state.addEntry({ list: "black", kind: "address", value: "second@other.example", scope: "all", source: "manual" }, 1);
+      }
+      return body(id);
+    };
+    await h.engine.tick();
+    expect(sent).toEqual([]);
+    expect(h.log()[1]).toMatchObject({ sender: "first@unknown.example", reason: "several-authors", action: "none" });
+  });
+
+  it("lists nobody for a spam verdict on mail of several authors", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    const msg = h.mail.put(INBOX1, { author: "a@one.example, b@two.example", date: arrived(h), headers: verifiedBy("one.example") });
+    await h.engine.tick();
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+    expect(blackEntries(h)).toEqual([]);
+    expect(h.log()[0]).toMatchObject({ outcome: "spam", reason: "ai-above", detail: "" });
+  });
+
+  it("neither releases nor lists the sender on the white list of a message whose headers cannot be read", async () => {
+    const h = await ready();
+    h.state.addEntry({ list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent" }, 1);
+    h.state.settings.screeningFolders = [SCREEN1];
+    h.mail.addFolder(SCREEN1);
+    const screened = h.mail.put(SCREEN1, { author: "ceo@customer.example", date: arrived(h) });
+    const inbox = h.mail.put(INBOX1, { author: "ceo@customer.example", date: arrived(h) });
+    const headers = h.mail.headers.bind(h.mail);
+    h.mail.headers = async (id) => (id === screened.id || id === inbox.id ? Promise.reject(new Error("Timed out reading message headers")) : headers(id));
+    await h.engine.tick({ sweep: true });
+    expect(h.mail.ids(SCREEN1)).toContain(screened.id);
+    const before = structuredClone([...h.state.entries]);
+    const outcome = await h.engine.runCommand("block-domain", [inbox]);
+    expect(outcome.plan).toMatchObject({ targets: [], lifted: [], failedSenders: [], unreadSenders: ["ceo@customer.example"], entriesChanged: false });
+    expect(h.mail.ids(JUNK1)).toEqual([inbox.id]);
+    expect([...h.state.entries]).toEqual(before);
+  });
+
   it("moves nothing when the account is switched off while the body is read", async () => {
     const h = await ready();
     const body = h.mail.bodyText.bind(h.mail);

@@ -1355,6 +1355,9 @@
   "relearnServerDone": {
     "message": "It is learned again from the next messages"
   },
+  "notifyUnreadSender": {
+    "message": "The headers of this message could not be read: it was moved to Spam, and $1 stays on the white list."
+  },
   "reason_unreadable": {
     "message": "Thunderbird could not read the message, so it was left where it is and not sent to an AI service"
   },

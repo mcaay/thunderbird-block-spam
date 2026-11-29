@@ -22,7 +22,10 @@ export interface EffectiveSender {
   /** Normalized address of the forwarding mailbox for a wrapped forward, otherwise null. */
   forwarder: string | null;
   source: SenderSource;
-  /** Every author From names that is an address, the sender first, when there is more than one. */
+  /**
+   * Every author From names that is an address, in order, when there is more than one; for a wrapped forward these
+   * are the outer authors, kept apart from the original sender that was found.
+   */
   authors?: readonly Sender[];
   /**
    * True when no mailbox of From could be parsed and the sender is only an address found in its raw value: it is
@@ -32,9 +35,11 @@ export interface EffectiveSender {
   /**
    * What the account's server found when it failed the From of a message whose sender is on the white list (for a
    * wrapped forward, the forwarding mailbox): the white list does not trust it, and a block command only moves it.
-   * Set by MessageReader.effectiveSender.
+   * Empty, with `unread`, when the headers of such a message cannot be read. Set by MessageReader.effectiveSender.
    */
   failed?: string;
+  /** True when the headers of a message whose sender is on the white list cannot be read: see `failed`. */
+  unread?: true;
 }
 
 /** Lazy access to the parts of a message that only wrapped forwards need. */
@@ -120,6 +125,8 @@ export async function resolveEffectiveSender(
     return authors.length > 1 ? { sender: from, forwarder: null, source: "from", authors } : { sender: from, forwarder: null, source: "from" };
   }
 
+  // The outer authors stay with the result, so that every one of them is checked against the lists.
+  const outer = authors.length > 1 ? { authors } : {};
   const accept = (values: readonly string[]): Sender | null => {
     for (const raw of values) {
       const sender = parseSender(raw);
@@ -134,7 +141,7 @@ export async function resolveEffectiveSender(
    * A read that failed is not an absent source: the sender is not known now, and the decision waits. So is
    * Thunderbird's parser failing, which is not a malformed value.
    */
-  const unreadable: EffectiveSender = { sender: null, forwarder: from.address, source: "unreadable" };
+  const unreadable: EffectiveSender = { sender: null, forwarder: from.address, source: "unreadable", ...outer };
   let headers: Record<string, string[]>;
   try {
     headers = await sources.headers();
@@ -151,7 +158,7 @@ export async function resolveEffectiveSender(
       }
       const sender = accept(addresses);
       if (sender !== null) {
-        return { sender, forwarder: from.address, source: name };
+        return { sender, forwarder: from.address, source: name, ...outer };
       }
     }
   }
@@ -165,7 +172,7 @@ export async function resolveEffectiveSender(
   const line = extractForwardedFrom(body, labels);
   const inBody = line === null ? null : accept([line]);
   if (inBody !== null) {
-    return { sender: inBody, forwarder: from.address, source: "body" };
+    return { sender: inBody, forwarder: from.address, source: "body", ...outer };
   }
 
   let attachedFrom: string | null;
@@ -183,11 +190,11 @@ export async function resolveEffectiveSender(
     }
     const sender = accept(addresses);
     if (sender !== null) {
-      return { sender, forwarder: from.address, source: "attachment" };
+      return { sender, forwarder: from.address, source: "attachment", ...outer };
     }
   }
 
-  return { sender: null, forwarder: from.address, source: "none" };
+  return { sender: null, forwarder: from.address, source: "none", ...outer };
 }
 
 /** A line of a forwarded-header block: a short label, a colon and a value ("Subject: Hello", "Wysłano: wtorek"). */
