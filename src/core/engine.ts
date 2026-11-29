@@ -489,7 +489,8 @@ export class Engine {
     const folders = resolveSentFolders(context.sentDefaults, state.settings);
     const unread = new Set<string>();
     for (const folder of folders) {
-      const since = Math.max(installedAt, (state.sentWatched.get(folder.accountId) ?? state.lastTick ?? installedAt) - WINDOW_MS);
+      // A moment ahead of the clock (the clock was set back) counts as now.
+      const since = Math.max(installedAt, Math.min(state.sentWatched.get(folder.accountId) ?? state.lastTick ?? installedAt, started) - WINDOW_MS);
       try {
         for await (const page of mail.messagesSince(folder, since)) {
           const fresh: string[] = [];
@@ -522,7 +523,8 @@ export class Engine {
     }
     this.sentUnread = unread;
     const read = [...new Set(folders.map((folder) => folder.accountId))].filter((accountId) => !unread.has(accountId));
-    await state.recordSentWatch(read, started);
+    // A moment that cannot be stored only makes the next watch after a restart read further back.
+    await state.recordSentWatch(read, started).catch((error: unknown) => this.warn("The time of the Sent watch could not be stored", error));
   }
 
   /**
