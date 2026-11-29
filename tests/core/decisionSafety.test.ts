@@ -1071,11 +1071,14 @@ describe("the decision must still be wanted", () => {
     const failed = { "authentication-results": [`${SERVER}; spf=fail smtp.mailfrom=attacker.example; dmarc=fail header.from=supplier.example`] };
     const msg = h.mail.put(INBOX1, { author: "billing@supplier.example", date: arrived(h), headers: failed });
     const plain = h.mail.put(INBOX1, { author: "news@other.example", date: arrived(h), headers: verifiedBy("other.example") });
+    h.state.addEntry({ list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent" }, 1);
+    h.mail.put(INBOX1, { author: "billing@supplier.example, anna@customer.example", date: arrived(h), headers: failed });
     await h.engine.tick();
     // The entry says it whatever the outcome: here the message passed, and its Log row offers Block.
-    const [row, other] = h.log() as [LogEntry, LogEntry];
+    const [row, other, several] = h.log() as [LogEntry, LogEntry, LogEntry];
     expect(row).toMatchObject({ outcome: "passed", forged: true });
     expect(other.forged).toBeUndefined();
+    expect(several).toMatchObject({ reason: "several-authors", forged: true });
     expect(fittingAction(row)).toBe("block");
     const info = await h.engine.describeSender(msg);
     expect(info.effects["block-domain"]).toMatchObject({ target: { kind: "domain", value: "supplier.example" }, forged: true });

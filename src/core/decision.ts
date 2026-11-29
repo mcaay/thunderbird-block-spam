@@ -727,11 +727,15 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
 
   /**
    * Whatever the outcome, the entry says when the account's server explicitly failed the From of the message, so that
-   * the Log's Block says what listing the sender does. Only headers that the decision read anyway are looked at.
+   * the Log's Block says what listing the sender does. Mail of a sender on the black list is decided without its
+   * headers, and its row offers no Block: nothing more is read for it.
    */
   const markForged = async (): Promise<void> => {
-    const read = reader.headersIfRead();
-    if (entry.forged === true || read === null || effective.source !== "from" || effective.sender === null) {
+    if (entry.forged === true || effective.source !== "from" || effective.sender === null) {
+      return;
+    }
+    const read = reader.headersIfRead() ?? (listed()?.list === "black" ? null : reader.headers());
+    if (read === null) {
       return;
     }
     try {
