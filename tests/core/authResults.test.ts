@@ -198,6 +198,35 @@ describe("the Authentication-Results headers of the account's server", () => {
     expect(receivingDomains(["from filter (filter [fd00::5]) by store.corp; x", HOP])).toEqual(new Set(["mycompany.example"]));
   });
 
+  it("reads the address the receiving server recorded for a hop apart from the name the host announced", () => {
+    const below = "from x (x [10.0.0.9]) by mx.forged.example; Tue, 24 Nov 2026 09:00:00 +0000";
+    const forged = ["mx.forged.example; dmarc=pass header.from=supplier.example"];
+    // A name that looks like an address of a network of its own, chosen by the sender, never makes a hop internal.
+    for (const hop of [
+      "from 10.0.0.1 by mx.mycompany.example; x",
+      "from 10.0.0.1.attacker.example by mx.mycompany.example; x",
+      "from [10.0.0.1] by mx.mycompany.example; x",
+      "from 192.168.1.5-gw.attacker.example (helo 10.0.0.1) by mx.mycompany.example; x",
+      "from unknown (HELO [10.0.0.1]) by mx.mycompany.example; x",
+      "from [203.0.113.5] (helo=[10.0.0.1]) by mx.mycompany.example; x",
+      "from 10.0.0.1 (10-0-0-1.attacker.example [203.0.113.5]) by mx.mycompany.example; x",
+      "from mail.attacker.example (10.0.0.1-gw.attacker.example) by mx.mycompany.example; x",
+    ]) {
+      expect(receivingDomains([hop, below])).toEqual(new Set(["mycompany.example"]));
+      expect(authSample(forged, [hop, below])).toBeNull();
+    }
+    // The address the server recorded, in brackets, alone in a comment, or in place of the name, is read.
+    for (const hop of [
+      "from filter.mycompany.example (filter.mycompany.example [10.0.0.5]) by mx.mycompany.example; x",
+      "from filter.mycompany.example ([10.0.0.5] helo=filter) by mx.mycompany.example; x",
+      "from [10.0.0.5] (helo=filter) by mx.mycompany.example; x",
+      "from filter (10.0.0.5) by mx.mycompany.example; x",
+      "from filter (unknown [IPv6:fd00::5]) by mx.mycompany.example; x",
+    ]) {
+      expect(receivingDomains([hop, "from x (x [198.51.100.7]) by mx.inner.example; x"])).toEqual(new Set(["mycompany.example", "inner.example"]));
+    }
+  });
+
   it("reads headers that name no server, as some servers write them, and never lets them verify anybody", () => {
     const header = "spf=pass (sender IP is 192.0.2.1) smtp.mailfrom=supplier.example; dkim=pass (signature was verified) header.d=supplier.example;dmarc=pass action=none header.from=supplier.example;compauth=pass reason=100";
     expect(parseAuthenticationResults(header).authservId).toBeNull();

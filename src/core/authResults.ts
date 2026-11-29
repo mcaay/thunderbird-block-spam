@@ -303,14 +303,64 @@ function addressesIn(text: string): { external: boolean; internal: boolean } {
   return { external, internal };
 }
 
+/** A comment that holds nothing but a network address, as some servers record the peer: "(192.0.2.1)". */
+const BARE_ADDRESS = /^(?:\d{1,3}(?:\.\d{1,3}){3}|(?:ipv6:)?[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7})$/i;
+
+/**
+ * The network addresses that the receiving server recorded for the host a hop came from, read in the "from" part of
+ * the hop (`from`, up to "by"): an address in brackets in a comment after the name the host announced
+ * ("(mail.example [192.0.2.1])"), a comment that holds nothing but an address ("(192.0.2.1)"), and the address in
+ * brackets that stands in place of a name where the server writes the announced name in a comment of its own
+ * ("[192.0.2.1] (helo=mail.example)"). The name the host announced, also the one after "helo" in a comment, is never
+ * read for an address: the sender chooses it, digits, dots and brackets included.
+ */
+function recordedPeer(from: string, announced: string | undefined): { external: boolean; internal: boolean } {
+  const comments: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let index = 0; index < from.length; index += 1) {
+    const char = from.charAt(index);
+    if (char === "\\") {
+      index += 1;
+    } else if (char === "(") {
+      if (depth === 0) {
+        start = index + 1;
+      }
+      depth += 1;
+    } else if (char === ")" && depth > 0) {
+      depth -= 1;
+      if (depth === 0) {
+        comments.push(from.slice(start, index));
+      }
+    }
+  }
+  const recorded: string[] = [];
+  for (const comment of comments) {
+    if (BARE_ADDRESS.test(comment.trim())) {
+      recorded.push(comment.trim());
+    }
+    for (const match of comment.matchAll(/(helo\s*=?\s*)?\[(?:ipv6:)?([0-9a-f:.]+)\]/gi)) {
+      if (match[1] === undefined) {
+        recorded.push(match[2] ?? "");
+      }
+    }
+  }
+  if (announced !== undefined && /^\[(?:ipv6:)?[0-9a-f:.]+\]$/i.test(announced) && comments.some((comment) => /(?:^|\s)helo=/i.test(comment))) {
+    recorded.push(announced.replace(/^\[(?:ipv6:)?|\]$/gi, ""));
+  }
+  return addressesIn(recorded.join(" "));
+}
+
 /**
  * The registrable domains of the hosts that the receiving server's own hops name in their "by" part: the newest
  * Received headers, at most RECEIVED_HOPS of them, down to the hop at which the message came in from outside. The
  * newest hop is the account's server's own; an older one is read only while the hop above it took the message from
- * one of the account's own servers: it names no host it came from (a local hand-over), or the address it came from
- * is of a network of its own and none is of the Internet. A hop that came from an address of the Internet, or from a
- * host it names only by a name, which the sender chooses, is where the message came in: everything below it was
- * written before the message reached the account's server, by anybody.
+ * one of the account's own servers: it names no host it came from (a local hand-over), or the address the server
+ * recorded for the host it came from (see recordedPeer) is of a network of its own and none is of the Internet. A hop
+ * that came from an address of the Internet, or from a host whose address the server did not record, is where the
+ * message came in: the name a host announces, which the sender chooses, never makes a hop internal, also when it looks
+ * like an address of a network of its own. Everything below that hop was written before the message reached the
+ * account's server, by anybody.
  */
 export function receivingDomains(received: readonly string[] | undefined): Set<string> {
   const domains = new Set<string>();
@@ -328,7 +378,7 @@ export function receivingDomains(received: readonly string[] | undefined): Set<s
       domains.add(registrableDomain(host));
     }
     if (from) {
-      const came = addressesIn(text.slice(0, by?.at ?? text.length));
+      const came = recordedPeer(text.slice(0, by?.at ?? text.length), words[1]?.text);
       if (came.external || !came.internal) {
         break;
       }
