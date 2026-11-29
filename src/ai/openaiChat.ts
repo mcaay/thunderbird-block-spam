@@ -102,8 +102,9 @@ function choiceUsesTool(choice: unknown): boolean {
     return false;
   }
   const { tool_calls: toolCalls, function_call: functionCall, content } = message as Record<string, unknown>;
+  // An empty list, which some servers send with every answer, is no call; a list with a call, or a single call, is.
   return (
-    (Array.isArray(toolCalls) && toolCalls.length > 0) ||
+    (Array.isArray(toolCalls) ? toolCalls.length > 0 : typeof toolCalls === "object" && toolCalls !== null) ||
     (typeof functionCall === "object" && functionCall !== null) ||
     (Array.isArray(content) && content.some((part) => typeof part === "object" && part !== null && isToolType((part as { type?: unknown }).type)))
   );

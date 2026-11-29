@@ -482,8 +482,9 @@ describe("OpenAI-compatible chat adapter", () => {
       [{ index: 0, message: { role: "assistant", content: null, refusal: "No.", tool_calls: [call] }, finish_reason: "stop" }],
       [{ index: 0, message: { role: "assistant", content: "0", tool_calls: [call] }, finish_reason: "length" }],
       [{ index: 0, message: { role: "assistant", content: "0.10" }, finish_reason: "content_filter" }, { index: 1, message: { role: "assistant", content: null }, finish_reason: "function_call" }],
-      // A content part of a tool.
+      // A content part of a tool, or a single call where a list belongs.
       [{ index: 0, message: { role: "assistant", content: [{ type: "text", text: "0.10" }, { type: "tool_use", id: "t1", name: "x", input: {} }] }, finish_reason: "stop" }],
+      [{ index: 0, message: { role: "assistant", content: "0.10", tool_calls: call }, finish_reason: "stop" }],
     ]) {
       const error = await failure(scoreOpenAiChat(point, PROMPT, PAYLOAD, deps(() => jsonResponse({ choices })).deps));
       expect(error, JSON.stringify(choices)).toMatchObject({ kind: "tool", message: "the answer asked to use a tool" });
