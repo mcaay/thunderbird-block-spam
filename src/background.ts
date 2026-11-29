@@ -1588,14 +1588,15 @@ async function syncApprovals(points: readonly AccessPoint[], agreed: string | nu
 
 /**
  * Stores the services and, in the same write, the destination the consent dialog named: the approval is never read
- * back from a service that another request may have changed in the meantime. It counts once it is stored.
+ * back from a service that another request may have changed in the meantime. It counts at once, like the edit it was
+ * given for, so that a second Save while this one is stored keeps it.
  */
 async function saveWithApproval(state: AppState, agreed: string | null): Promise<void> {
   const next = approvalsWith(state.accessPoints, agreed);
-  await state.saveAccessPoints(next === null ? {} : { [KEY_APPROVED_DESTINATIONS]: [...next] });
   if (next !== null) {
     approved = next;
   }
+  await state.saveAccessPoints(next === null ? {} : { [KEY_APPROVED_DESTINATIONS]: [...next] });
 }
 
 /** No sign-in is being completed: the redirect is not read any more, and webRequest and the sign-in's hosts go back unless still needed. */
