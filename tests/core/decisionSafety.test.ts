@@ -365,6 +365,9 @@ describe("spam whose From the account's server explicitly failed", () => {
     expect(fittingAction(plain)).toBe("trust");
     expect(fittingAction(row)).toBe("inbox");
     expect(secondAction(row)).toBe("trust");
+    // A decision that moved nothing is undone as any other.
+    expect(fittingAction({ ...row, observed: true })).toBe("trust");
+    expect(fittingAction({ ...row, action: "none" })).toBe("trust");
     const offer = logOffer({ entries: h.state.entries, publicDomains: h.state.publicDomains, newEntryScope: () => "all" }, row, "inbox");
     expect(offer && logLabel(offer, expectsMove(row, "inbox"))).toMatchObject({ label: "move-inbox", title: "move-inbox-forged", acts: true });
     const before = structuredClone([...h.state.entries]);

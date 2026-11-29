@@ -271,7 +271,7 @@ export class AppState {
       authServ: raw[KEY_AUTHSERV],
       passed: raw[KEY_PASSED],
     });
-    if (!state.passed.restore(raw[KEY_PASSED])) {
+    if (!PassedIndex.valid(raw[KEY_PASSED])) {
       // Built from the log: stored, so that clearing the log keeps it.
       await store.set({ [KEY_PASSED]: state.passed.stored() });
     }

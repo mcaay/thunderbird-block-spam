@@ -33,15 +33,21 @@ export class PassedIndex {
   private readonly addresses = new Set<string>();
   private readonly domains = new Set<string>();
 
-  /** Takes the stored index. False when nothing valid was stored, so that it is built from the log. */
-  restore(raw: unknown): boolean {
+  /** Whether a stored index is valid. */
+  static valid(raw: unknown): raw is { addresses: string[]; domains: string[] } {
     if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
       return false;
     }
     const { addresses, domains } = raw as { addresses?: unknown; domains?: unknown };
-    if (!isDigests(addresses) || !isDigests(domains)) {
+    return isDigests(addresses) && isDigests(domains);
+  }
+
+  /** Takes the stored index. False when nothing valid was stored, so that it is built from the log. */
+  restore(raw: unknown): boolean {
+    if (!PassedIndex.valid(raw)) {
       return false;
     }
+    const { addresses, domains } = raw;
     this.clear();
     addresses.forEach((item) => this.addresses.add(item));
     domains.forEach((item) => this.domains.add(item));

@@ -858,14 +858,17 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
   }
 
   const sender = effective.sender;
-  if (sender === null || effective.recovered === true || effective.authors !== undefined) {
-    // No sender, only an address found in a From that could not be parsed, or a From of several authors, whose
-    // authorship is not clear: nobody is listed.
+  if (sender === null || effective.recovered === true) {
+    // No sender, or only an address found in a From that could not be parsed: nobody is listed.
     return finish("spam", "junk", REASONS.aiAbove, "");
   }
   if (effective.forwarder !== null) {
     // The Authentication-Results describe the forwarding mailbox, never the original sender.
     return finish("spam", "junk", REASONS.aiForward, "");
+  }
+  if (effective.authors !== undefined) {
+    // A From of several authors: whom the message is from is not clear, so nobody is listed.
+    return finish("spam", "junk", REASONS.aiAbove, "");
   }
   if (isRelay(sender) || (await reader.carriedForOthers(sender))) {
     return finish("spam", "junk", REASONS.aiRelay, "");

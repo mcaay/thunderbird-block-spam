@@ -35,7 +35,8 @@ export function fittingAction(entry: Pick<LogEntry, "outcome" | "action" | "test
     return "spam";
   }
   // The account's server said the From was forged: the message goes back to the Inbox, and nobody is trusted for it.
-  if (entry.forged === true && entry.outcome === "spam") {
+  // A decision that moved nothing (observed, or left in place) is undone as any other.
+  if (entry.forged === true && entry.outcome === "spam" && (entry.action === "junk" || entry.action === "screening") && entry.observed !== true) {
     return "inbox";
   }
   if (entry.outcome === "spam" || entry.outcome === "blocked") {
