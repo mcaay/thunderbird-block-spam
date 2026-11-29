@@ -1086,6 +1086,21 @@ describe("encrypted mail", () => {
     expect(h.mail.bodyReads).toBe(1);
   });
 
+  it("reads a message in which Thunderbird skipped decrypting from its structure: the text outside the armor goes, an armor alone stays", async () => {
+    const h = await ready();
+    // Thunderbird reports the root of such a message as skipped: it found the armor and left it as the message carries it.
+    const root = (body: string): MimePart => ({ contentType: "message/rfc822", decryption: "skipped", parts: [{ contentType: "text/plain; charset=utf-8", parts: [], body }] });
+    h.mail.put(INBOX1, { author: "a@unknown.example", date: arrived(h), structure: root("We sell SEO.\n-----BEGIN PGP MESSAGE-----\nhQEMA...\n-----END PGP MESSAGE-----\nBye") });
+    const alone = h.mail.put(INBOX1, { author: "b@unknown.example", date: arrived(h), structure: root("-----BEGIN PGP MESSAGE-----\nhQEMA...\n-----END PGP MESSAGE-----\n") });
+    // Without an armor or an encrypted part that the structure shows, its text goes too, read from the structure as well.
+    h.mail.put(INBOX1, { author: "c@unknown.example", date: arrived(h), body: "Read through a call that may decrypt", structure: root("Hello") });
+    await h.engine.tick();
+    expect(Object.fromEntries(h.log().map((entry) => [entry.sender, entry.reason]))).toEqual({ "a@unknown.example": "ai-below", "b@unknown.example": "encrypted", "c@unknown.example": "ai-below" });
+    expect(h.ai.calls.map((call) => call.payload.split("\n\n").slice(1).join("\n\n"))).toEqual(["We sell SEO.\n\nBye", "Hello"]);
+    expect(h.mail.bodyReads).toBe(0);
+    expect(h.mail.ids(INBOX1)).toContain(alone.id);
+  });
+
   it("scores spam that carries a dummy encrypted part, an armor line or a part of disagreeing types by the text outside", async () => {
     const h = await ready();
     h.ai.replies["*"] = 0.97;
@@ -1225,16 +1240,41 @@ describe("encrypted mail", () => {
     expect(Object.fromEntries(h.log().map((entry) => [entry.sender, entry.reason]))).toEqual({
       "top-name@unknown.example": "encrypted",
       "top-file@unknown.example": "encrypted",
-      "top-two@unknown.example": "encrypted",
+      // Headers of the message that name different types: it is scored on its headers alone, without any of its text.
+      "top-two@unknown.example": "ai-below",
       // Its text stands outside the .p7m file, and goes.
       "nested-name@unknown.example": "ai-below",
       "nested-file@unknown.example": "encrypted",
       "nested-parsed@unknown.example": "encrypted",
       "disagree@unknown.example": "encrypted",
-      "top-disagree@unknown.example": "encrypted",
+      "top-disagree@unknown.example": "ai-below",
       "plain@unknown.example": "ai-below",
     });
-    expect(h.ai.calls).toHaveLength(2);
+    const bodies = Object.fromEntries(h.ai.calls.map((call) => [/^From: (.*)$/m.exec(call.payload)?.[1], call.payload.split("\n\n").slice(1).join("\n\n")]));
+    expect(bodies).toEqual({ "top-two@unknown.example": "", "nested-name@unknown.example": "Hi", "top-disagree@unknown.example": "", "plain@unknown.example": "Hello" });
+  });
+
+  it("scores a message whose own Content-Type headers disagree at once on its headers alone: spam goes to Spam, and nobody is listed or trusted", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    // A plain type next to an encrypted one, and two plain ones: which one Thunderbird goes by cannot be told. The
+    // structure cannot be read, which would make the message wait if it were read.
+    const typed = (domain: string, types: string[]): Record<string, string[]> => ({ ...deliveredBy(domain), "content-type": types });
+    const hidden = h.mail.put(INBOX1, { author: "seo@spam1.example", date: arrived(h), headers: typed("spam1.example", ["text/plain; charset=utf-8", 'multipart/encrypted; protocol="application/pgp-encrypted"; boundary=x']), body: "We sell SEO.", structure: "unreadable" });
+    const two = h.mail.put(INBOX1, { author: "seo@spam2.example", date: arrived(h), headers: typed("spam2.example", ["text/html", "text/plain"]), body: "We sell SEO.", structure: "unreadable" });
+    await h.engine.tick();
+    expect(h.ai.calls.map((call) => call.payload.split("\n\n").slice(1).join("\n\n"))).toEqual(["", ""]);
+    expect(h.mail.bodyReads).toBe(0);
+    expect(h.log().map((entry) => [entry.outcome, entry.action, entry.reason])).toEqual(Array.from({ length: 2 }, () => ["spam", "junk", "ai-type-untold"]));
+    expect(h.mail.ids(JUNK1).sort()).toEqual([hidden.id, two.id].sort());
+    expect(blackEntries(h)).toEqual([]);
+    // A verified sender of such a message that passed is not trusted, also with the switch on.
+    (h.state.settings as unknown as Record<string, unknown>).trustPassedSenders = true;
+    h.ai.replies["*"] = 0.1;
+    h.mail.put(INBOX1, { author: "anna@newclient.example", date: arrived(h), headers: typed("newclient.example", ["text/plain", "application/pkcs7-mime; smime-type=enveloped-data"]), structure: "unreadable" });
+    await h.engine.tick();
+    expect(h.log().at(-1)).toMatchObject({ outcome: "passed", reason: "ai-below" });
+    expect([...h.state.entries.values()].filter((entry) => entry.source === "ai")).toEqual([]);
   });
 
   it("reads every Content-Disposition of a nested part, and counts a file name it cannot read or names that disagree as possibly encrypted", async () => {
@@ -1794,6 +1834,22 @@ describe("an address that hides a control or format character", () => {
     ]);
     expect(blackEntries(h)).toEqual(["blocked.example"]);
     expect(h.state.entries.has(entryKey("domain", "learned.example", "all"))).toBe(false);
+  });
+
+  it("keeps a blocked domain blocked behind a quoted local part with whitespace, as Thunderbird gives one it could not decode", async () => {
+    const h = await ready();
+    h.state.addEntry({ list: "black", kind: "domain", value: "blocked.example", scope: "all", source: "manual" }, 1);
+    h.state.addEntry({ list: "white", kind: "domain", value: "client.example", scope: "all", source: "manual" }, 1);
+    const quoted = h.mail.put(INBOX1, { author: '"x "@blocked.example', date: arrived(h), headers: verifiedBy("blocked.example") });
+    // An address of a trusted domain written into the quotes does not make the message trusted.
+    const inside = h.mail.put(INBOX1, { author: '"me@client.example x"@blocked.example', date: arrived(h), headers: verifiedBy("blocked.example") });
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.mail.ids(JUNK1)).toEqual([quoted.id, inside.id]);
+    expect(h.log().map((entry) => [entry.sender, entry.reason])).toEqual([
+      ['"x"@blocked.example', "black-domain"],
+      ['"me@client.examplex"@blocked.example', "black-domain"],
+    ]);
   });
 });
 

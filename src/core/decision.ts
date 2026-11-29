@@ -37,6 +37,8 @@ export const REASONS = {
   aiUnread: "ai-unread",
   /** Scored as spam without the text, which Thunderbird did not give three times: nothing is put on the black list. */
   aiTextUnread: "ai-text-unread",
+  /** Scored as spam on its headers alone, because its Content-Type headers name different types: nothing is put on the black list. */
+  aiTypeUntold: "ai-type-untold",
   /** Scored as spam, but no header of the account's server verifies senders: nothing is put on the black list. */
   aiNoHeader: "ai-no-header",
   /** Scored as spam, but the verification does not come from the account's server: nothing is put on the black list. */
@@ -96,6 +98,11 @@ interface Payload {
    * withheld, it waits; on the last try the text is left out, and a verdict on it lists nobody.
    */
   textUnread?: true;
+  /**
+   * True, with textUnread, when the Content-Type headers of the message name different types: its text is never read
+   * and left out at once, without waiting, and a verdict on it lists nobody.
+   */
+  untold?: true;
 }
 
 /** The first line of an OpenPGP message in ASCII armor, and its last line. */
@@ -322,22 +329,43 @@ function typeEncryption(type: string, names: readonly string[] = []): Encryption
   return kind === "signed-data" || kind === "certs-only" ? "plain" : "unreadable";
 }
 
+/** The media type of a Content-Type value as types are compared: an "x-" type is its registered one ("application/x-pkcs7-mime"). */
+const mediaKind = (type: string): string => mediaType(type).replace("/x-", "/");
+
+/**
+ * The Content-Type values that say something, lowercased: a value without parameters next to one of the same media
+ * type with parameters is that value without its detail, as Thunderbird reports a type, and adds nothing.
+ */
+function tellingTypes(types: readonly string[]): string[] {
+  const values = types.map((type) => type.trim().toLowerCase()).filter((type) => type !== "");
+  const detailed = new Set(values.filter((type) => type.includes(";")).map(mediaKind));
+  return values.filter((type) => type.includes(";") || !detailed.has(mediaKind(type)));
+}
+
+/**
+ * True when Content-Type values name different media types (see tellingTypes). message/rfc822 next to another type is
+ * the envelope of a message whose own header gives the other, and application/octet-stream next to another type is
+ * that type unnamed: neither disagrees.
+ */
+function typesDisagree(types: readonly string[]): boolean {
+  const media = new Set(tellingTypes(types).map(mediaKind));
+  for (const generic of ["message/rfc822", "application/octet-stream"]) {
+    if (media.size > 1) {
+      media.delete(generic);
+    }
+  }
+  return media.size > 1;
+}
+
 /**
  * What every Content-Type of one part says together (the values of its headers and the type Thunderbird parsed),
  * with its file names: "encrypted" when one of them says so; "unreadable" when one cannot be read or they name
- * different media types, so that a plain first value never hides an encrypted one; "plain" otherwise. A value
- * without parameters next to one of the same media type with parameters is that value without its detail, as
- * Thunderbird reports a type, and adds nothing; message/rfc822 next to another type is the envelope of a message
- * whose own header gives the other, and application/octet-stream next to another type is that type unnamed (each is
- * still read, so that a .p7m file counts). An "x-" type is its registered one ("application/x-pkcs7-mime").
+ * different media types (see typesDisagree), so that a plain first value never hides an encrypted one; "plain"
+ * otherwise. Each value is read, a generic one too, so that a .p7m file counts.
  */
 function typesEncryption(types: readonly string[], names: readonly string[]): Encryption {
-  const values = types.map((type) => type.trim().toLowerCase()).filter((type) => type !== "");
-  const kind = (type: string): string => mediaType(type).replace("/x-", "/");
-  const detailed = new Set(values.filter((type) => type.includes(";")).map(kind));
-  const telling = values.filter((type) => type.includes(";") || !detailed.has(kind(type)));
   let result: Encryption = "plain";
-  for (const type of telling) {
+  for (const type of tellingTypes(types)) {
     const said = typeEncryption(type, names);
     if (said === "encrypted") {
       return "encrypted";
@@ -346,13 +374,7 @@ function typesEncryption(types: readonly string[], names: readonly string[]): En
       result = "unreadable";
     }
   }
-  const media = new Set(telling.map(kind));
-  for (const generic of ["message/rfc822", "application/octet-stream"]) {
-    if (media.size > 1) {
-      media.delete(generic);
-    }
-  }
-  return media.size > 1 ? "unreadable" : result;
+  return typesDisagree(types) ? "unreadable" : result;
 }
 
 /** The file names a part gives: Thunderbird's name of the part and the names of every Content-Disposition value. */
@@ -360,24 +382,36 @@ function partNames(part: Pick<MimePart, "filename" | "dispositions">): string[] 
   return [...(part.filename === undefined ? [] : [part.filename.toLowerCase()]), ...(part.dispositions ?? []).flatMap(fileNames)];
 }
 
+/**
+ * What Thunderbird says of a message in which it found encrypted content and left it as the message carries it (an
+ * OpenPGP armor in a text part, an encrypted part): the parts keep their types and the text its armor, which tell what
+ * is encrypted, so that only the text outside them goes. The text is then read from the structure, never through a
+ * read that may decrypt.
+ */
+const DECRYPTION_SKIPPED = "skipped";
+
 /** Parts nested deeper than this are not looked at: they count as parts that may be encrypted. */
 const MAX_STRUCTURE_DEPTH = 64;
 
 /**
  * Whether a part may be encrypted, by what it says of itself: an encrypted type, a .p7m file, types or file names
- * that disagree or cannot be read, a part Thunderbird says it decrypted, or a part where the structure was cut at its
- * depth limit. Neither its text nor that of a part inside it is ever read for an AI service.
+ * that disagree or cannot be read, a part Thunderbird says it decrypted or failed to decrypt (not one where it skipped
+ * decrypting, see DECRYPTION_SKIPPED), or a part where the structure was cut at its depth limit. Neither its text nor
+ * that of a part inside it is ever read for an AI service.
  */
 function sealedPart(part: MimePart, depth: number): boolean {
-  if (depth >= MAX_STRUCTURE_DEPTH || part.truncated === true || (part.decryption !== undefined && part.decryption !== "none")) {
+  if (depth >= MAX_STRUCTURE_DEPTH || part.truncated === true || (part.decryption !== undefined && part.decryption !== "none" && part.decryption !== DECRYPTION_SKIPPED)) {
     return true;
   }
   return typesEncryption([part.contentType, ...(part.otherTypes ?? [])], partNames(part)) !== "plain";
 }
 
-/** True when a part at any depth may be encrypted (see sealedPart) or a text part holds the armor of an OpenPGP message. */
+/**
+ * True when a part at any depth may be encrypted (see sealedPart), a text part holds the armor of an OpenPGP message,
+ * or Thunderbird found encrypted content it did not decrypt.
+ */
 function holdsSealed(part: MimePart, depth: number): boolean {
-  if (sealedPart(part, depth) || (part.body !== undefined && part.body.includes(PGP_ARMOR))) {
+  if (sealedPart(part, depth) || part.decryption === DECRYPTION_SKIPPED || (part.body !== undefined && part.body.includes(PGP_ARMOR))) {
     return true;
   }
   return part.parts.some((inner) => holdsSealed(inner, depth + 1));
@@ -414,15 +448,22 @@ interface Layout {
   sealed: boolean;
   /** The structure, or null when the headers of the message already say that the message as a whole may be encrypted. */
   structure: MimePart | null;
+  /**
+   * True when the Content-Type headers of the message itself name different types (see typesDisagree), so that which
+   * of them Thunderbird goes by cannot be told: none of its text and nothing of its structure is read, and it is
+   * scored on its headers alone.
+   */
+  untold?: true;
 }
 
 /**
  * The text of a message as read for an AI service: the text (empty for a message over 5 MB); "encrypted" when all of
  * it is encrypted; "unreadable" when the headers or the structure cannot be read, or the text outside the parts that
  * may be encrypted, so that whether it is all encrypted cannot be told; "unread" when Thunderbird did not give the text
- * of a message without such parts.
+ * of a message without such parts; "untold" when the type of the message cannot be told (see Layout.untold), so that
+ * none of its text is read.
  */
-type ShownText = { kind: "text"; text: string } | { kind: "encrypted" } | { kind: "unreadable" } | { kind: "unread" };
+type ShownText = { kind: "text"; text: string } | { kind: "encrypted" } | { kind: "unreadable" } | { kind: "unread" } | { kind: "untold" };
 
 /** How often the decision waits for a message whose encryption, sender or text cannot be read: the third time it decides. */
 const UNREADABLE_TRIES = 3;
@@ -611,7 +652,12 @@ export class MessageReader {
     try {
       // Every Content-Type of the message, not only the first one.
       const headers = await this.headers();
-      top = typesEncryption(headers["content-type"] ?? [], (headers["content-disposition"] ?? []).flatMap(fileNames));
+      const types = headers["content-type"] ?? [];
+      if (typesDisagree(types)) {
+        // A plain one can stand next to an encrypted one: nothing that may decrypt is read, and nothing of the text.
+        return { sealed: true, structure: null, untold: true };
+      }
+      top = typesEncryption(types, (headers["content-disposition"] ?? []).flatMap(fileNames));
     } catch {
       return null;
     }
@@ -671,6 +717,9 @@ export class MessageReader {
     const layout = await this.layout();
     if (layout === null) {
       return { kind: "unreadable" };
+    }
+    if (layout.untold === true) {
+      return { kind: "untold" };
     }
     if (layout.sealed) {
       if (layout.structure === null) {
@@ -735,8 +784,9 @@ export class MessageReader {
   /**
    * Whether the message is OpenPGP or S/MIME encrypted as a whole: "encrypted" when no text stands outside the parts
    * that may be encrypted (an encrypted part at any depth, see sealedPart) and the armor of OpenPGP messages; "plain"
-   * when there is no such part, or text stands outside them, which goes as other text does; "unreadable" when the
-   * headers or the structure cannot be read, or the text outside such parts, so that nothing can be said.
+   * when there is no such part, or text stands outside them, which goes as other text does, or when its type cannot be
+   * told (see Layout.untold), which is scored on its headers alone; "unreadable" when the headers or the structure
+   * cannot be read, or the text outside such parts, so that nothing can be said.
    */
   async encryption(): Promise<Encryption> {
     const layout = await this.layout();
@@ -747,7 +797,7 @@ export class MessageReader {
       return "plain";
     }
     const shown = await this.shownText();
-    return shown.kind === "text" ? "plain" : shown.kind === "encrypted" ? "encrypted" : "unreadable";
+    return shown.kind === "text" || shown.kind === "untold" ? "plain" : shown.kind === "encrypted" ? "encrypted" : "unreadable";
   }
 
   /**
@@ -842,7 +892,8 @@ export class MessageReader {
    * encrypted is the text outside them, without the armor of OpenPGP messages; mail whose text is all encrypted is
    * withheld, and so is mail whose encryption cannot be told. A text that Thunderbird did not give (an error, or not
    * in time: a message still being downloaded) is withheld too, so that the message waits for it; `lastTry` leaves it
-   * out instead, and the payload says so (`textUnread`).
+   * out instead, and the payload says so (`textUnread`). The text of a message whose type cannot be told is left out
+   * at once (`textUnread` and `untold`).
    */
   async payload(effective: EffectiveSender, lastTry = false): Promise<Payload> {
     const shown = await this.shownText();
@@ -869,7 +920,10 @@ export class MessageReader {
       date: this.message.date,
       body,
     });
-    return shown.kind === "text" ? { text, withheld: null } : { text, withheld: null, textUnread: true };
+    if (shown.kind === "text") {
+      return { text, withheld: null };
+    }
+    return shown.kind === "untold" ? { text, withheld: null, textUnread: true, untold: true } : { text, withheld: null, textUnread: true };
   }
 }
 
@@ -1371,8 +1425,9 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     return finish("passed", "none", direct ? REASONS.aiBelowTrusted : REASONS.aiBelow, "");
   }
   if (payload.textUnread === true) {
-    // Scored without its text, which Thunderbird did not give: the message goes to Spam, and nobody is listed.
-    return finish("spam", "junk", REASONS.aiTextUnread, "");
+    // Scored without its text, which Thunderbird did not give or which is never read for a message whose type cannot
+    // be told: the message goes to Spam, and nobody is listed.
+    return finish("spam", "junk", payload.untold === true ? REASONS.aiTypeUntold : REASONS.aiTextUnread, "");
   }
 
   const sender = effective.sender;

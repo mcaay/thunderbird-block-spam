@@ -235,6 +235,18 @@ describe("addressLike", () => {
     expect(addressLike("a\tb@example.com")).toBe("b@example.com");
   });
 
+  it("keeps a quoted local part with whitespace at its own domain, and never takes an address from a quoted name", () => {
+    // Thunderbird gives a local part with characters it could not decode in a header as a quoted one with a space.
+    expect(addressLike('"x "@Blocked.example')).toBe('"x"@blocked.example');
+    expect(addressLike('Sales <"ad ofni"@blocked.example>')).toBe('"adofni"@blocked.example');
+    expect(parseSender(addressLike('"x y"@blocked.example') ?? "")?.domain).toBe("blocked.example");
+    // An address written inside the quotes, or inside a quoted name, is not the sender's.
+    expect(addressLike('"me@client.example x"@blocked.example')).toBe('"me@client.examplex"@blocked.example');
+    expect(addressLike('"me@client.example" <x y@blocked.example>')).toBe("y@blocked.example");
+    expect(addressLike('"<me@client.example>" <x y@blocked.example>')).toBe("y@blocked.example");
+    expect(addressLike('Name "a"@client.example <x y@blocked.example>')).toBe("y@blocked.example");
+  });
+
   it("searches only the first 998 characters, so a long value without an @ costs no time", () => {
     const started = performance.now();
     expect(addressLike("a".repeat(200000))).toBeNull();

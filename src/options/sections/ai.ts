@@ -1407,7 +1407,8 @@ export function aiSection(shell: Shell): Section {
       const until = formatLogTime(point.cooldownUntil, now);
       lines.push(h("div", { class: "service-state paused", text: others ? `${t("apCoolingDown", until)} ${t("apCoolingOthers")}` : t("apCoolingDown", until) }));
     }
-    if (point.lastError !== "") {
+    // A tool call and a withdrawn permission are named by the line above, with what to do: the last problem would say it twice.
+    if (point.lastError !== "" && remedy !== "tool-call" && remedy !== "consent") {
       // A failure that neither paused the service nor needs the user: say that it simply is tried again.
       const retried = point.enabled && !point.needsAttention && point.cooldownUntil <= now;
       lines.push(h("div", { class: "service-state detail", text: t(retried ? "apLastErrorRetry" : "apLastError", diagnosticSentence(point.lastError)) }));
