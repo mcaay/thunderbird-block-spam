@@ -305,6 +305,31 @@ export function screeningSince(state: AppState, accountId: string): number {
 }
 
 /**
+ * When a folder became one of the monitored folders (added on the Incoming mail pane, added again after a removal, or
+ * by an import), or 0 when that is not known: an Inbox, which is monitored from the start, or a folder added before the
+ * time was kept. Mail that arrived in it before then is never handled. The only place that reads the time: the state
+ * keeps it per folder, by its key (folderKey), in `monitoredSince`. Read leniently: a state without it knows no time.
+ */
+export function monitoredSince(state: AppState, folder: FolderRef): number {
+  const times: unknown = (state as { readonly monitoredSince?: unknown }).monitoredSince;
+  const time = typeof times === "object" && times !== null ? (times as Readonly<Record<string, unknown>>)[folderKey(folder)] : undefined;
+  return typeof time === "number" && Number.isFinite(time) ? time : 0;
+}
+
+/**
+ * The moment from which mail of a monitored folder is handled: the later second of three, when protection was last
+ * switched on, when the folder's account was switched on again by hand, and when the folder became a monitored folder.
+ * Mail that arrived before it is never touched. `fallback` stands in for a protection that was never switched on.
+ */
+function handledSince(state: AppState, folder: FolderRef, fallback: number): number {
+  return Math.max(
+    wholeSecond(state.settings.protectionOnAt ?? fallback),
+    wholeSecond(accountProtectedSince(state.settings, folder.accountId)),
+    wholeSecond(monitoredSince(state, folder)),
+  );
+}
+
+/**
  * The moment from which mail of a screening folder may be released: the second the folder became the screening folder
  * of its account. Mail that was there before was never put there by Block Spam. Null while protection is off.
  */
@@ -760,8 +785,9 @@ export class Engine {
       if (!this.monitors(context, folder)) {
         continue;
       }
-      // An account that was switched on again by hand: mail that arrived in it before that moment is never touched.
-      const protectedSince = Math.max(wholeSecond(state.settings.protectionOnAt ?? started), wholeSecond(accountProtectedSince(state.settings, folder.accountId)));
+      // An account that was switched on again by hand, or a folder that became a monitored folder later: mail that
+      // arrived there before that moment is never touched.
+      const protectedSince = handledSince(state, folder, started);
       const since = Math.max(sinceAll, protectedSince);
       try {
         let reading = true;
@@ -796,9 +822,9 @@ export class Engine {
 
   /**
    * Handles the messages of one page of a monitored folder that were not processed yet. The Date is the sender's:
-   * when the newest Received header says that a message arrived before protection was switched on, or that it was
-   * dated far ahead of its arrival and arrived so long ago that its record may have expired, it is left alone and
-   * recorded, so that it is not read again. Found among the newest messages, a message counts only when the server
+   * when the newest Received header says that a message arrived before protection was switched on or the folder became
+   * a monitored folder (`protectedSince`, see handledSince), or that it was dated far ahead of its arrival and arrived
+   * so long ago that its record may have expired, it is left alone and recorded, so that it is not read again. Found among the newest messages, a message counts only when the server
    * says when it arrived, and only when that was in the last 28 days; the others are recorded too. A message the check
    * decided already (`tried`) is not decided again. False when the folder is not to be read on.
    */
@@ -856,8 +882,8 @@ export class Engine {
    * folders first, so that a reply to mail the user sent from a phone or webmail comes from someone on the white list
    * once Thunderbird holds that mail in a Sent folder. They are read from the last watch that read them (see
    * watchSentFolders), so that each new message costs only what was sent since, also while the periodic check is off.
-   * Mail that arrived before protection was switched on, as a whole or again by hand for its account (the later second
-   * of the two), is never handled.
+   * Mail that arrived before protection was switched on, as a whole or again by hand for its account, or before the
+   * folder became a monitored folder (the latest second of these), is never handled.
    */
   async handleNewMail(folder: FolderRef, pages: AsyncIterable<MessageInfo[]>): Promise<void> {
     const { state } = this.deps;
@@ -871,8 +897,9 @@ export class Engine {
       return;
     }
     await this.watchSentFolders(context);
-    // The later of the two moments: protection as a whole, and this account when it was switched on again by hand.
-    const protectionOnAt = Math.max(wholeSecond(state.settings.protectionOnAt ?? 0), wholeSecond(accountProtectedSince(state.settings, folder.accountId)));
+    // The latest of the moments: protection as a whole, this account when it was switched on again by hand, and this
+    // folder when it became a monitored folder.
+    const protectionOnAt = handledSince(state, folder, 0);
     /** The messages this check decided, by identity: each is decided once in a check at most. */
     const tried = new Set<string>();
     for await (const page of pages) {

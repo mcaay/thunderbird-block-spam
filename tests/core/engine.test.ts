@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AccessPointError, onToolHold } from "../../src/core/chain";
-import { NEWEST_COUNT, receivedTime, WINDOW_MS } from "../../src/core/engine";
+import { monitoredSince, NEWEST_COUNT, receivedTime, WINDOW_MS } from "../../src/core/engine";
 import { DIAGNOSTICS } from "../../src/core/diagnostics";
 import type { ScanProgress } from "../../src/core/engine";
 import { withAccountAi } from "../../src/core/folders";
@@ -205,6 +205,44 @@ describe("tick", () => {
     expect(h.mail.ids(JUNK1).sort()).toEqual([a.id, c.id].sort());
     expect(h.mail.ids({ accountId: "account2", path: "/Junk" })).toEqual([b.id]);
     expect(h.mail.ids(other)).toEqual([d.id]);
+  });
+
+  it("leaves alone mail that was in a folder before it became a monitored folder: at a check, at the catch-up at start and on arrival", async () => {
+    const h = await harness();
+    h.state.addEntry({ list: "black", kind: "domain", value: "blocked.example", scope: "all", source: "manual" }, 1);
+    h.protect();
+    await h.engine.tick();
+    h.clock.now += 3 * HOUR;
+    const added = h.clock.now;
+    const received = (time: number) => ({ received: [`by mx.mycompany.example; ${new Date(time).toUTCString()}`] });
+    const projects = h.mail.addFolder({ accountId: "account1", path: "/Projects" });
+    // Mail that arrived in the folder an hour ago, while protection was on but the folder was not monitored yet.
+    const before = h.mail.put(projects, { author: "a@blocked.example", date: h.clock.now - HOUR, headers: received(h.clock.now - HOUR) });
+    const backdated = h.mail.put(projects, { author: "b@blocked.example", date: Date.UTC(2020, 0, 1), headers: received(h.clock.now - HOUR) });
+    // The folder is added now: the state keeps the time (see monitoredSince).
+    h.state.settings.monitoredFoldersAdded = [projects];
+    (h.state as unknown as { monitoredSince: Record<string, number> }).monitoredSince = { "account1 /Projects": h.clock.now };
+    const after = h.mail.put(projects, { author: "c@blocked.example", date: h.clock.now + MINUTE, headers: received(h.clock.now + MINUTE) });
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick({ sweep: true });
+    expect(h.mail.ids(JUNK1)).toEqual([after.id]);
+    expect(h.mail.ids(projects)).toEqual([before.id, backdated.id]);
+    // Left alone, also on the next day and by the event of new mail, and not read again.
+    h.clock.now += DAY;
+    await h.engine.tick();
+    await h.engine.handleNewMail(projects, await pages([before, backdated]));
+    expect(h.mail.ids(projects)).toEqual([before.id, backdated.id]);
+    // A message that arrives in the folder after it was added is handled on arrival.
+    const fresh = h.mail.put(projects, { author: "d@blocked.example", date: h.clock.now - 2 * DAY, headers: received(h.clock.now) });
+    // One that arrived elsewhere after protection was switched on but before the folder was added, and was moved there.
+    const moved = h.mail.put(projects, { author: "e@blocked.example", date: h.clock.now - 2 * DAY, headers: received(added - 30 * MINUTE) });
+    await h.engine.handleNewMail(projects, await pages([fresh, moved]));
+    expect(h.mail.ids(JUNK1)).toEqual([after.id, fresh.id]);
+    expect(h.mail.ids(projects)).toEqual([before.id, backdated.id, moved.id]);
+    expect(h.log().map((entry) => entry.sender)).toEqual(["c@blocked.example", "d@blocked.example"]);
+    // The Inbox, monitored from the start, knows no such time.
+    expect(monitoredSince(h.state, INBOX1)).toBe(0);
+    expect(monitoredSince(h.state, projects)).toBe(added);
   });
 
   it("keeps going when a folder cannot be read", async () => {

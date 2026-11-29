@@ -50,7 +50,7 @@ Nothing is ever deleted. Every failure leaves mail where it is.
 - Incoming mail is checked when it arrives, at startup and every 5 minutes, also when it was read on another device first. The check every 5 minutes is the safety net for what Thunderbird's own signals miss; it can be switched off under Settings, Incoming mail.
 - Mail moved to Spam is marked read, so the Spam folder shows no unread mail. Undo, and undoing the decision in the log, mark it unread again. You can switch this off under Settings, Incoming mail.
 - Block Spam speaks English and Polish and follows Thunderbird's language. You can choose the other one under Settings, Advanced, "Language".
-- Every account is protected until you untick it under Settings, Incoming mail. Block Spam then leaves the new mail of that account alone: it is never checked, sent to an AI service or moved. The same holds for a folder you remove from the monitored folders there, from that moment on, also for its mail that is being checked then.
+- Every account is protected until you untick it under Settings, Incoming mail. Block Spam then leaves the new mail of that account alone: it is never checked, sent to an AI service or moved. The same holds for a folder you remove from the monitored folders there, from that moment on, also for its mail that is being checked then. Mail that was already in a folder when you add it to the monitored folders, also with an import, stays where it is: only mail that arrives there afterwards is checked.
 - Block and trust a sender in one step, see [Block and trust](#block-and-trust):
 	- with the buttons of the toolbar popup, for the selected messages,
 	- with the "Block Spam" entry in the context menu of the message list,
