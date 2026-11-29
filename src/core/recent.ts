@@ -112,8 +112,10 @@ function remember(set: Set<string>, digest: string): boolean {
   return true;
 }
 
-/** How many messages the record of tries keeps at most: those touched longest ago go first. */
+/** How many messages the record of tries keeps at most, see MessageTries. */
 export const TRIES_LIMIT = 2000;
+/** When the record of tries is full, a message that no check touched for this long gives way to a new one. */
+export const TRIES_IDLE_MS = 60 * 60 * 1000;
 /** A message that no check touched for this many days is dropped from the record of tries. */
 export const TRIES_KEEP_DAYS = 30;
 
@@ -146,6 +148,10 @@ export type StoredTries = [id: string, time: number, counts: Record<string, numb
  * stored under its own key: with the decision it belongs to when the message is decided (see AppState.log), which
  * also drops what was counted for it, and by itself when the decision waits for the next check (see
  * AppState.saveTries). It keeps at most TRIES_LIMIT messages, and none that no check touched for TRIES_KEEP_DAYS.
+ * When it is full, a message that no check touched for TRIES_IDLE_MS gives way to a new one; while every message in it
+ * is still being counted, a new one is not taken in and waits uncounted until one of them is decided. Letting a
+ * counted message go instead would let a flood of waiting messages start every count anew at every check, so that
+ * none of them was ever decided.
  */
 export class MessageTries {
   /** Per message, in the order they were last touched. */
@@ -178,17 +184,22 @@ export class MessageTries {
     }
   }
 
-  /** The record of a message as the newest one, the one touched longest ago going once there are too many. */
-  private touch(id: string, now: number): Map<string, number> {
-    const counts = this.records.get(id)?.counts ?? new Map<string, number>();
+  /**
+   * The record of a message as the one touched last, or null when the record is full of messages that checks still
+   * touch, so that a new one cannot be taken in (see the class).
+   */
+  private touch(id: string, now: number): Map<string, number> | null {
+    const known = this.records.get(id);
+    if (known === undefined && this.records.size >= TRIES_LIMIT) {
+      const oldest = this.records.entries().next().value;
+      if (oldest === undefined || now - oldest[1].time < TRIES_IDLE_MS) {
+        return null;
+      }
+      this.records.delete(oldest[0]);
+    }
+    const counts = known?.counts ?? new Map<string, number>();
     this.records.delete(id);
     this.records.set(id, { time: now, counts });
-    if (this.records.size > TRIES_LIMIT) {
-      const oldest = this.records.keys().next().value;
-      if (oldest !== undefined) {
-        this.records.delete(oldest);
-      }
-    }
     this.changed = true;
     return counts;
   }
@@ -202,10 +213,14 @@ export class MessageTries {
 
   /**
    * Counts one more try of a kind for a message and says whether it was the last one (`limit` says which try that
-   * is), after which the count starts over.
+   * is), after which the count starts over. A message the full record cannot take in is not counted: it is not at
+   * its last try.
    */
   last(id: string, kind: TryKind, limit: number, now: number): boolean {
     const counts = this.touch(id, now);
+    if (counts === null) {
+      return false;
+    }
     const count = (counts.get(kind) ?? 0) + 1;
     if (count >= limit) {
       counts.delete(kind);
@@ -216,10 +231,10 @@ export class MessageTries {
     return false;
   }
 
-  /** Remembers something of a message. */
+  /** Remembers something of a message, unless the full record cannot take the message in. */
   mark(id: string, mark: TryMark, now: number): void {
     if (!this.marked(id, mark)) {
-      this.touch(id, now).set(mark, 1);
+      this.touch(id, now)?.set(mark, 1);
     }
   }
 

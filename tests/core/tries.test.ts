@@ -6,7 +6,7 @@ import { Engine } from "../../src/core/engine";
 import { KEY_TRIES } from "../../src/core/keys";
 import { processedId } from "../../src/core/processed";
 import { REASON_SENT_UNREADABLE } from "../../src/core/reasons";
-import { MessageTries, TRIES_KEEP_DAYS, TRIES_LIMIT } from "../../src/core/recent";
+import { MessageTries, TRIES_IDLE_MS, TRIES_KEEP_DAYS, TRIES_LIMIT } from "../../src/core/recent";
 import type { LogEntry } from "../../src/core/types";
 import { reload } from "../helpers/fakes";
 import { accessPoint, DAY, harness, HOUR, INBOX1, INBOX2, SENT1 } from "../helpers/harness";
@@ -219,25 +219,52 @@ describe("the stored record of tries", () => {
     expect(tries.changes(2)).toEqual([]);
   });
 
-  it("keeps at most its limit of messages, those touched longest ago going first, and none older than its days", () => {
+  it("keeps at most its limit of messages: one that no check touched for an hour gives way, and none is older than its days", () => {
     const tries = new MessageTries();
-    for (let index = 0; index <= TRIES_LIMIT; index += 1) {
+    for (let index = 0; index < TRIES_LIMIT; index += 1) {
       tries.last(`a1 =${index}`, "unreadable", 3, 1000 + index);
     }
-    // The first one is touched again, so the second one is the one touched longest ago.
-    tries.last("a1 =1", "unreadable", 3, 5000);
-    tries.last("a1 =new", "unreadable", 3, 5001);
-    const kept = (tries.changes(5002) ?? []).map(([id]) => id);
+    // Full of messages that checks still touch: a new one is not taken in, and nothing counted is lost.
+    expect(tries.last("a1 =new", "unreadable", 3, 5000)).toBe(false);
+    tries.mark("a1 =new", "own", 5000);
+    expect(tries.marked("a1 =new", "own")).toBe(false);
+    expect((tries.changes(5001) ?? []).map(([id]) => id)).not.toContain("a1 =new");
+    // The first one is touched again, so the second one is the one touched longest ago; an hour later it gives way.
+    tries.last("a1 =0", "unreadable", 3, 6000);
+    const later = 1001 + TRIES_IDLE_MS;
+    expect(tries.last("a1 =new", "unreadable", 3, later)).toBe(false);
+    const kept = (tries.changes(later) ?? []).map(([id]) => id);
     expect(kept).toHaveLength(TRIES_LIMIT);
-    expect(kept).not.toContain("a1 =0");
-    expect(kept).not.toContain("a1 =2");
-    expect(kept).toContain("a1 =1");
+    expect(kept).not.toContain("a1 =1");
+    expect(kept).toContain("a1 =0");
     expect(kept.at(-1)).toBe("a1 =new");
 
     const old = new MessageTries();
     old.last("a1 =old", "unreadable", 3, 0);
     old.last("a1 =fresh", "unreadable", 3, 2 * DAY);
     expect(old.changes(TRIES_KEEP_DAYS * DAY + DAY)).toEqual([["a1 =fresh", 2 * DAY, { unreadable: 1 }]]);
+  });
+
+  it("lets every message get to its last try when more wait than it keeps: those it cannot take in wait for room", () => {
+    const tries = new MessageTries();
+    const ids = Array.from({ length: TRIES_LIMIT + 500 }, (_item, index) => `a1 =${index}`);
+    const decided = new Set<string>();
+    // One check every five minutes: each message that is not decided yet is tried once, and one at its last try is
+    // decided, which drops what was counted for it.
+    for (let check = 1; check <= 6; check += 1) {
+      const now = check * 5 * 60 * 1000;
+      for (const id of ids.filter((item) => !decided.has(item))) {
+        if (tries.last(id, "reply-wait", 3, now)) {
+          decided.add(id);
+          tries.forget(id, ["reply-wait"]);
+        }
+      }
+      if (check === 3) {
+        expect(decided.size).toBe(TRIES_LIMIT);
+      }
+    }
+    expect(decided.size).toBe(ids.length);
+    expect(tries.changes(7 * 5 * 60 * 1000)).toEqual([]);
   });
 
   it("reads what is stored leniently: what is no record, or too old, is left out", () => {
