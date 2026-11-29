@@ -144,7 +144,8 @@ describe("host permissions", () => {
 
 describe("startup", () => {
   it("sweeps the screening folders when Thunderbird starts, not on every alarm", async () => {
-    const settings = { ...defaultSettings(Date.now()), screeningFolders: [{ accountId: "account1", path: "/Screening" }] };
+    // Protection is on: the sweep releases nothing while it is off.
+    const settings = { ...defaultSettings(Date.now()), protection: true, protectionOnAt: Date.UTC(2026, 10, 21, 11), screeningFolders: [{ accountId: "account1", path: "/Screening" }] };
     const entries = [
       { list: "white", kind: "domain", value: "mycompany.example", scope: "all", source: "identity", addedAt: 1 },
       { list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent", addedAt: 2 },

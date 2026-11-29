@@ -4,7 +4,7 @@ import { entryKey } from "../../src/core/lists";
 import { KEY_ENTRIES } from "../../src/core/keys";
 import type { Entry } from "../../src/core/types";
 import { reload } from "../helpers/fakes";
-import { harness, INBOX1, INBOX2, JUNK1, JUNK2, SCREEN1, SENT1 } from "../helpers/harness";
+import { harness, HOUR, INBOX1, INBOX2, JUNK1, JUNK2, SCREEN1, SENT1 } from "../helpers/harness";
 
 describe("command names", () => {
   it("accepts exactly the four commands", () => {
@@ -231,6 +231,9 @@ describe("trust", () => {
     const h = await harness();
     h.mail.addFolder(SCREEN1);
     h.state.settings.screeningFolders = [SCREEN1];
+    // The sweep releases nothing while protection is off.
+    h.state.settings.protection = true;
+    h.state.settings.protectionOnAt = h.clock.now - 2 * HOUR;
     const selected = h.mail.put(SCREEN1, { author: "anna@customer.example" });
     const sibling = h.mail.put(SCREEN1, { author: "boss@customer.example" });
     const stranger = h.mail.put(SCREEN1, { author: "x@unknown.example" });

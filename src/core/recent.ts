@@ -4,7 +4,7 @@
 
 import { parseSender, registrableDomain } from "./address";
 import { isAvailable } from "./chain";
-import type { AccessPoint, LogEntry, Settings, Target } from "./types";
+import type { AccessPoint, LogEntry, Sender, Settings, Target } from "./types";
 
 /** How many addresses, and how many domains, the index keeps: the oldest go first. */
 export const PASSED_LIMIT = 5000;
@@ -56,15 +56,24 @@ export class PassedIndex {
 
   /** Adds the sender of a real decision that passed. True when the index changed. */
   add(entry: Pick<LogEntry, "outcome" | "test" | "sender">): boolean {
-    if (entry.outcome !== "passed" || entry.test || entry.sender === "") {
-      return false;
-    }
-    const sender = parseSender(entry.sender);
+    const sender = passedSender(entry);
     if (sender === null) {
       return false;
     }
     const added = [remember(this.addresses, passedDigest(sender.address)), remember(this.domains, passedDigest(registrableDomain(sender.host)))];
     return added.some(Boolean);
+  }
+
+  /**
+   * Adds as add does, and returns what takes that back exactly, the oldest digests the add let go included, for a
+   * write that fails. Null when the index did not change.
+   */
+  added(entry: Pick<LogEntry, "outcome" | "test" | "sender">): (() => void) | null {
+    if (passedSender(entry) === null) {
+      return null;
+    }
+    const before = this.stored();
+    return this.add(entry) ? () => void this.restore(before) : null;
   }
 
   /** True when earlier mail of this target passed: of the address, or of any address of the domain. */
@@ -81,6 +90,11 @@ export class PassedIndex {
     this.addresses.clear();
     this.domains.clear();
   }
+}
+
+/** The sender a log entry gives the index: that of a real decision (not a test) that passed, or null. */
+function passedSender(entry: Pick<LogEntry, "outcome" | "test" | "sender">): Sender | null {
+  return entry.outcome !== "passed" || entry.test || entry.sender === "" ? null : parseSender(entry.sender);
 }
 
 /** Adds a digest as the newest one, the oldest going once there are too many. True when it was not there yet. */

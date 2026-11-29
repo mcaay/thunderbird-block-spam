@@ -5,15 +5,15 @@ import { DIAGNOSTICS } from "../../src/core/diagnostics";
 import type { ScanProgress } from "../../src/core/engine";
 import { withAccountAi } from "../../src/core/folders";
 import { KEY_ENTRIES } from "../../src/core/keys";
-import { REASON_SENT_UNREADABLE } from "../../src/core/log";
+import { logEntry, REASON_SENT_UNREADABLE } from "../../src/core/log";
 import { entryKey } from "../../src/core/lists";
 import type { SendGuard } from "../../src/core/ports";
 import { legacyProcessedId, processedId } from "../../src/core/processed";
 import { Engine } from "../../src/core/engine";
-import { reload } from "../helpers/fakes";
+import { message, reload } from "../helpers/fakes";
 import { accessPoint, DAY, harness, HOUR, INBOX1, INBOX2, JUNK1, JUNK2, SCREEN1, SENT1, SENT2, sendThrough, unauthorized } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
-import type { AccessPoint, OutputCap } from "../../src/core/types";
+import type { AccessPoint, FolderRef, OutputCap } from "../../src/core/types";
 
 const MINUTE = 60 * 1000;
 
@@ -553,6 +553,211 @@ describe("fast path for new mail", () => {
   });
 });
 
+describe("one check", () => {
+  it("decides a message at most once, also when it reads the newest messages of the folder too", async () => {
+    const h = await harness();
+    h.state.accessPoints = [accessPoint()];
+    h.protect();
+    const arrived = h.clock.now + MINUTE;
+    h.mail.put(INBOX1, {
+      author: "a@stalled.example",
+      date: arrived,
+      headers: { received: [`from mail.stalled.example by mx.mycompany.example; ${new Date(arrived).toUTCString()}`] },
+    });
+    h.mail.failBody = true;
+    h.clock.now += 5 * MINUTE;
+    // The first check after a start reads the newest messages of each folder too: the message is tried once there.
+    await h.engine.tick({ sweep: true });
+    expect(h.mail.bodyReads).toBe(1);
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.mail.bodyReads).toBe(2);
+    expect(h.ai.calls).toHaveLength(0);
+    // The third check scores it without its text.
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(1);
+  });
+
+  it("decides a message that two monitored folders hold at most once", async () => {
+    const h = await harness();
+    const projects = h.mail.addFolder({ accountId: "account1", path: "/Projects" });
+    h.state.settings.monitoredFoldersAdded = [projects];
+    h.state.accessPoints = [accessPoint()];
+    h.protect();
+    const copy = { author: "a@stalled.example", date: h.clock.now + MINUTE, headerMessageId: "same@stalled.example", size: 2000 };
+    h.mail.put(INBOX1, copy);
+    h.mail.put(projects, copy);
+    h.mail.failBody = true;
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.mail.bodyReads).toBe(1);
+  });
+});
+
+describe("a monitored folder that is removed", () => {
+  const PROJECTS: FolderRef = { accountId: "account1", path: "/Projects" };
+
+  async function watching(): Promise<Harness> {
+    const h = await harness();
+    h.mail.addFolder(PROJECTS);
+    h.state.settings.monitoredFoldersAdded = [PROJECTS];
+    h.state.accessPoints = [accessPoint()];
+    h.protect();
+    return h;
+  }
+
+  /** Counts the pages of the folder that are read. */
+  function countPages(h: Harness): { read: number } {
+    const count = { read: 0 };
+    const since = h.mail.messagesSince.bind(h.mail);
+    h.mail.messagesSince = (folder, from, until) => {
+      const all = since(folder, from, until);
+      return (async function* () {
+        for await (const page of all) {
+          count.read += 1;
+          yield page;
+        }
+      })();
+    };
+    return count;
+  }
+
+  it("lets no verdict act once the folder is removed, and reads none of its remaining pages", async () => {
+    const h = await watching();
+    const first = h.mail.put(PROJECTS, { author: "x@cold.example", date: h.clock.now + MINUTE });
+    const others = [1, 2, 3, 4].map(() => h.mail.put(PROJECTS, { author: "y@cold.example", date: h.clock.now + MINUTE }));
+    const pagesRead = countPages(h);
+    // The user takes the folder off the list while the first message is scored.
+    h.ai.replies["*"] = () => {
+      h.state.settings.monitoredFoldersAdded = [];
+      return 0.99;
+    };
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.mail.ids(PROJECTS)).toEqual([first.id, ...others.map((item) => item.id)]);
+    expect(h.state.entries.has(entryKey("address", "x@cold.example", "all"))).toBe(false);
+    // Where the mail went stays on the record, and the message is not recorded as handled.
+    expect(h.log()).toMatchObject([{ outcome: "no-verdict", reason: "undecided", sentTo: ["Primary"] }]);
+    expect(pagesRead.read).toBe(1);
+  });
+
+  it("sends nothing of a message whose folder is removed while its text is read, and decides it once the folder is monitored again", async () => {
+    const h = await watching();
+    const msg = h.mail.put(PROJECTS, { author: "x@cold.example", date: h.clock.now + MINUTE });
+    const body = h.mail.bodyText.bind(h.mail);
+    h.mail.bodyText = async (id) => {
+      h.state.settings.monitoredFoldersAdded = [];
+      return body(id);
+    };
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.mail.bodyReads).toBe(1);
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.mail.ids(PROJECTS)).toEqual([msg.id]);
+    expect(h.log()).toEqual([]);
+    h.mail.bodyText = body;
+    h.state.settings.monitoredFoldersAdded = [PROJECTS];
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(1);
+  });
+
+  it("reads no further page of new mail once its folder is removed", async () => {
+    const h = await watching();
+    const first = h.mail.put(PROJECTS, { author: "x@cold.example", date: h.clock.now + MINUTE });
+    const second = h.mail.put(PROJECTS, { author: "y@cold.example", date: h.clock.now + MINUTE });
+    let pagesRead = 0;
+    const newMail = (async function* () {
+      for (const page of [[first], [second]]) {
+        pagesRead += 1;
+        yield page;
+      }
+    })();
+    h.ai.replies["*"] = () => {
+      h.state.settings.monitoredFoldersAdded = [];
+      return 0.2;
+    };
+    await h.engine.handleNewMail(PROJECTS, newMail);
+    expect(h.ai.calls).toHaveLength(1);
+    expect(pagesRead).toBe(1);
+    expect(h.log()).toMatchObject([{ outcome: "no-verdict", reason: "undecided" }]);
+  });
+});
+
+describe("a decision whose write fails", () => {
+  /** Fails every write of the log while `failing.on` is set. */
+  function failLogWrites(h: Harness): { on: boolean } {
+    const failing = { on: true };
+    const set = h.store.set.bind(h.store);
+    h.store.set = async (items) => {
+      if (failing.on && Object.keys(items).some((key) => key.startsWith("log"))) {
+        throw new Error("disk full");
+      }
+      return set(items);
+    };
+    return failing;
+  }
+
+  async function ready(): Promise<Harness> {
+    const h = await harness();
+    h.state.accessPoints = [accessPoint()];
+    h.protect();
+    return h;
+  }
+
+  it("takes back the log row, the passed sender and the processed record, and the next check only writes them", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.2;
+    const msg = h.mail.put(INBOX1, { author: "x@prospect.example", date: h.clock.now + MINUTE });
+    const failing = failLogWrites(h);
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.log()).toEqual([]);
+    expect(h.state.passed.has({ kind: "address", value: "x@prospect.example" })).toBe(false);
+    // The message was handled all the same: it is not decided again.
+    expect(h.state.isProcessed("in", await processedId(msg))).toBe(true);
+    // Another entry written meanwhile does not bring the failed row along.
+    failing.on = false;
+    await h.state.log(logEntry(msg, h.clock.now, "Work", { outcome: "error", reason: "failed" }));
+    expect(h.log().map((entry) => entry.outcome)).toEqual(["error"]);
+
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.log().map((entry) => entry.outcome)).toEqual(["error", "passed"]);
+    expect(h.state.passed.has({ kind: "address", value: "x@prospect.example" })).toBe(true);
+    // Stored with it: a restart knows the message as handled.
+    expect((await reload(h.store)).isProcessed("in", await processedId(msg))).toBe(true);
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.log()).toHaveLength(2);
+  });
+
+  it("moves a message once although its decision is written only at a later check", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.99;
+    const msg = h.mail.put(INBOX1, { author: "x@cold.example", date: h.clock.now + MINUTE });
+    const failing = failLogWrites(h);
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+    // Still failing: the decision waits for the next check, and a copy of the message found again is not decided again.
+    h.mail.put(INBOX1, { ...msg, id: msg.id + 1000, folder: INBOX1 });
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    failing.on = false;
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.mail.moves).toHaveLength(1);
+    expect(h.log()).toMatchObject([{ outcome: "spam", action: "junk", copy: await processedId(msg) }]);
+    expect(h.log()).toHaveLength(1);
+  });
+});
+
 describe("learning from sent mail", () => {
   it("learns recipients of messages sent after installation, from To, Cc and Bcc", async () => {
     const h = await harness();
@@ -735,11 +940,37 @@ describe("learning from sent mail", () => {
   });
 });
 
+describe("a Sent folder taken off the list", () => {
+  it("teaches nothing more once it is taken off the list while it is read", async () => {
+    const h = await harness();
+    const shared = h.mail.addFolder({ accountId: "account1", path: "/Shared sent" });
+    h.state.settings.sentFoldersAdded = [shared];
+    for (const recipient of ["a@one.example", "b@two.example", "c@three.example"]) {
+      h.mail.put(shared, { author: "Me <me@mycompany.example>", recipients: [recipient], date: h.clock.now + MINUTE });
+    }
+    const parse = h.mail.parseAddresses.bind(h.mail);
+    h.mail.parseAddresses = async (raw) => {
+      if (raw === "a@one.example") {
+        h.state.settings.sentFoldersAdded = [];
+      }
+      return parse(raw);
+    };
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.state.entries.get(entryKey("domain", "one.example", "all"))).toMatchObject({ list: "white", source: "sent" });
+    expect(h.state.entries.has(entryKey("domain", "two.example", "all"))).toBe(false);
+    expect(h.state.entries.has(entryKey("domain", "three.example", "all"))).toBe(false);
+  });
+});
+
 describe("screening sweep", () => {
+  /** Protection is on: the sweep releases nothing while it is off. */
   async function screening(): Promise<Harness> {
     const h = await harness();
     h.mail.addFolder(SCREEN1);
     h.state.settings.screeningFolders = [SCREEN1];
+    h.state.settings.protection = true;
+    h.state.settings.protectionOnAt = h.clock.now - 2 * HOUR;
     return h;
   }
 
@@ -910,7 +1141,72 @@ describe("screening sweep", () => {
     };
     await h.engine.tick({ sweep: true });
     expect(h.mail.ids(SCREEN1)).toEqual([carl.id]);
-    expect(h.log()).toHaveLength(1);
+    expect(h.log().filter((entry) => entry.outcome === "released")).toHaveLength(1);
+  });
+
+  it("releases nothing while protection is off, and the first check after it is switched on again releases what was screened before", async () => {
+    const h = await screening();
+    const before = h.mail.put(SCREEN1, { author: "anna@customer.example" });
+    // Protection is paused, and the sender is trusted meanwhile.
+    h.state.settings.protection = false;
+    await h.engine.learnFromSend("account1", ["anna@customer.example"]);
+    await h.engine.tick({ sweep: true });
+    expect(h.mail.ids(SCREEN1)).toEqual([before.id]);
+    expect(h.log()).toEqual([]);
+    expect(h.state.whiteAdded).toBe(true);
+    // Switched on again: the first check sweeps, the mail that was screened before the pause included.
+    h.protect();
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.mail.ids(INBOX1)).toEqual([before.id]);
+    expect(h.state.whiteAdded).toBe(false);
+  });
+
+  it("releases only mail that arrived after the folder became the screening folder, by its newest Received header, else its Date", async () => {
+    const h = await screening();
+    const received = (time: number): Record<string, string[]> => ({ received: [`from mail.customer.example by mx.mycompany.example; ${new Date(time).toUTCString()}`] });
+    // The state keeps per account when its folder became the screening folder (meta.screeningSince).
+    const chosenAt = h.clock.now - 30 * MINUTE;
+    Object.defineProperty(h.state, "meta", { configurable: true, get: () => ({ screeningSince: { account1: chosenAt } }) });
+    const early = h.mail.put(SCREEN1, { author: "anna@customer.example", date: chosenAt - HOUR });
+    const backdated = h.mail.put(SCREEN1, { author: "anna@customer.example", date: chosenAt - HOUR, headers: received(chosenAt + MINUTE) });
+    const aheadOfArrival = h.mail.put(SCREEN1, { author: "anna@customer.example", date: chosenAt + MINUTE, headers: received(chosenAt - HOUR) });
+    const atTheSecond = h.mail.put(SCREEN1, { author: "anna@customer.example", date: Math.floor(chosenAt / 1000) * 1000 });
+    // Arrived before protection was switched on, after the folder was chosen: released all the same.
+    h.state.settings.protectionOnAt = chosenAt + 10 * MINUTE;
+    await h.engine.learnFromSend("account1", ["anna@customer.example"]);
+    expect([...h.mail.ids(INBOX1)].sort((a, b) => a - b)).toEqual([backdated.id, atTheSecond.id]);
+    expect(h.mail.ids(SCREEN1)).toEqual([early.id, aheadOfArrival.id]);
+
+    // Without a known time, the sweep releases what the folder holds.
+    Reflect.deleteProperty(h.state, "meta");
+    await h.engine.tick({ sweep: true });
+    expect(h.mail.ids(SCREEN1)).toEqual([]);
+  });
+
+  it("moves only messages that lie in the screening folder itself, never one a virtual folder shows there", async () => {
+    const h = await screening();
+    const own = h.mail.put(SCREEN1, { author: "anna@customer.example" });
+    // A saved search lists a message of another account's Inbox among its own.
+    const elsewhere = message({ accountId: "account2", folder: INBOX2, author: "anna@customer.example" });
+    h.mail.folder(SCREEN1).messages.push(elsewhere);
+    await h.engine.learnFromSend("account1", ["anna@customer.example"]);
+    expect(h.mail.moves).toEqual([{ ids: [own.id], to: INBOX1 }]);
+    expect(h.log()).toMatchObject([{ outcome: "released", copy: await processedId(own) }]);
+  });
+
+  it("moves nothing when protection is switched off while the folder is read, and sweeps again once it is on", async () => {
+    const h = await screening();
+    const anna = h.mail.put(SCREEN1, { author: "anna@customer.example" });
+    const read = h.mail.allMessages.bind(h.mail);
+    h.mail.allMessages = async function* (folder) {
+      yield* read(folder);
+      h.state.settings.protection = false;
+    };
+    await h.engine.learnFromSend("account1", ["anna@customer.example"]);
+    expect(h.mail.ids(SCREEN1)).toEqual([anna.id]);
+    expect(h.log()).toEqual([]);
+    expect(h.state.whiteAdded).toBe(true);
   });
 });
 
@@ -1063,6 +1359,9 @@ describe("manual scan", () => {
     const h = await harness();
     h.mail.addFolder(SCREEN1);
     h.state.settings.screeningFolders = [SCREEN1];
+    // The sweep releases nothing while protection is off.
+    h.state.settings.protection = true;
+    h.state.settings.protectionOnAt = h.clock.now - 2 * HOUR;
     const waiting = h.mail.put(SCREEN1, { author: "a@one.example" });
     h.mail.put(SENT1, { recipients: ["a@one.example"], date: h.clock.now - 5 * DAY });
     h.mail.put(SENT1, { recipients: ["b@two.example"], date: h.clock.now - 4 * DAY });

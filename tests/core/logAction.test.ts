@@ -8,7 +8,7 @@ import { KEY_ENTRIES } from "../../src/core/keys";
 import type { Entry, FolderRef, LogEntry } from "../../src/core/types";
 import { reload } from "../helpers/fakes";
 import type { FakeMessage } from "../helpers/fakes";
-import { harness, INBOX1, INBOX2, JUNK1, JUNK2, SCREEN1 } from "../helpers/harness";
+import { harness, HOUR, INBOX1, INBOX2, JUNK1, JUNK2, SCREEN1 } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
 
 /** The log entry of a decision about a message, as the pipeline would have written it. */
@@ -175,6 +175,9 @@ describe("trust from the log", () => {
     const h = await harness();
     h.mail.addFolder(SCREEN1);
     h.state.settings.screeningFolders = [SCREEN1];
+    // The sweep releases nothing while protection is off.
+    h.state.settings.protection = true;
+    h.state.settings.protectionOnAt = h.clock.now - 2 * HOUR;
     const msg = h.mail.put(SCREEN1, { author: "anna@customer.example" });
     const sibling = h.mail.put(SCREEN1, { author: "boss@customer.example" });
     const outcome = await h.engine.runLogAction(logged(msg, { outcome: "no-verdict", action: "screening", reason: "no-ai" }), "trust");

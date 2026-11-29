@@ -10,7 +10,7 @@ import type { CommandMessage, CommandPlan, UndoneEntry } from "./commands";
 import { decideMessage, errorText, isDeferred, listedByVerdict, MessageReader, REASONS, repliesToOwn, scorePayload } from "./decision";
 import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
-import { accountAsksAi, accountProtected, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders } from "./folders";
+import { accountAsksAi, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders } from "./folders";
 import { forwardKeptAway } from "./forward";
 import type { EffectiveSender } from "./forward";
 import { learnRecipients, recipientsOf, sentByUser, syncIdentities } from "./learning";
@@ -26,7 +26,7 @@ import { legacyProcessedId, PROCESSED_KEEP_DAYS, processedId } from "./processed
 import { forwardResolution, requestOf, reserveThenCheck, sameRequest, TryCounter } from "./recent";
 import { isSpam } from "./score";
 import type { AppState, ProcessedKind } from "./state";
-import type { AccessPoint, Entry, FolderRef, ListName, LogEntry, MessageInfo, OutputCap, Scope, Sender, Target } from "./types";
+import type { AccessPoint, Entry, FolderRef, ListName, LogEntry, MessageInfo, OutputCap, Scope, Sender, Settings, Target } from "./types";
 
 /** Queries reach back this far before the previous tick, to catch late arrivals. */
 export const WINDOW_MS = 48 * 60 * 60 * 1000;
@@ -304,6 +304,39 @@ function coAuthorsOf(effective: EffectiveSender): Sender[] {
   );
 }
 
+/** True while the screening sweep may release mail: protection is on. */
+function sweepsNow(settings: Settings): boolean {
+  return settings.protection;
+}
+
+/**
+ * When the folder of an account became its screening folder, as the state keeps it per account
+ * (`meta.screeningSince`), or 0 when that is not known. Read leniently: a state without the record knows no time.
+ */
+export function screeningSince(state: AppState, accountId: string): number {
+  return state.meta.screeningSince[accountId] ?? 0;
+}
+
+/**
+ * The moment from which mail of a screening folder may be released: the second the folder became the screening folder
+ * of its account. Mail that was there before was never put there by Block Spam. Null while protection is off.
+ */
+function releasedSince(state: AppState, folder: FolderRef): number | null {
+  return sweepsNow(state.settings) ? wholeSecond(screeningSince(state, folder.accountId)) : null;
+}
+
+/** When a message arrived: by its newest Received header, else by its Date. */
+function arrivedAt(message: MessageInfo, headers: Record<string, string[]> | null): number {
+  const received = headers?.["received"]?.[0];
+  const time = received === undefined ? 0 : receivedTime(received);
+  return time !== 0 ? time : message.date;
+}
+
+/** The message lies in this folder itself, in its account: not one a virtual folder or a unified view shows there. */
+function lies(message: MessageInfo, folder: FolderRef): boolean {
+  return message.accountId === folder.accountId && sameFolder(message.folder, folder);
+}
+
 /** The fields of a log entry that identify the exact copy it is about. */
 function copyOf(message: MessageInfo, id: string): Pick<LogEntry, "copy" | "folder"> {
   return message.folder === null ? { copy: id } : { copy: id, folder: { ...message.folder } };
@@ -432,6 +465,15 @@ export class Engine {
     };
   }
 
+  /**
+   * Whether new mail of this folder is handled now: protection is on, and the folder is a monitored folder of a
+   * protected account, as the settings are now.
+   */
+  private monitors(context: Context, folder: FolderRef): boolean {
+    const { settings } = this.deps.state;
+    return settings.protection && resolveProtectedFolders(context.inboxes, settings).some((candidate) => sameFolder(candidate, folder));
+  }
+
   private decisionDeps(context: Context, sent: Dispatch[]): DecisionDeps {
     return {
       state: this.deps.state,
@@ -498,6 +540,7 @@ export class Engine {
     if (options.sweep === true || (this.releasesWait && !state.settings.observation)) {
       state.whiteAdded = true;
     }
+    await this.writeUnwritten();
     const context = await this.context();
 
     if (syncIdentities(state.entries, context.own, state.publicDomains, started) > 0) {
@@ -519,6 +562,14 @@ export class Engine {
   }
 
   /**
+   * Writes the decisions whose write failed before, as writes only: their messages were handled, and nothing of them is
+   * sent or moved again. One that cannot be stored now waits for the next check.
+   */
+  private async writeUnwritten(): Promise<void> {
+    await this.deps.state.writeUnwritten().catch((error: unknown) => this.warn("Decisions whose write failed could not be stored yet", error));
+  }
+
+  /**
    * Learns from sent messages dated after the last watch that read every Sent folder of their account, minus 48 hours
    * for mail that reaches a Sent folder late (before such a watch: the previous tick). An account of which a folder
    * cannot be read keeps its moment, so that the next watch catches up, also beyond 48 hours, and its mail from
@@ -534,15 +585,25 @@ export class Engine {
     const held = new Set<string>();
     /** The moment each account was read from, plus the window: what the account keeps when it was not read in full. */
     const base = (accountId: string): number => Math.min(state.sentWatched.get(accountId) ?? state.lastTick ?? installedAt, started);
+    /** Still one of the Sent folders, as the settings are now: a folder taken off the list while it is read teaches no more. */
+    const watched = (folder: FolderRef): boolean => resolveSentFolders(context.sentDefaults, state.settings).some((item) => sameFolder(item, folder));
     for (const folder of folders) {
+      if (!watched(folder)) {
+        continue;
+      }
       // A moment ahead of the clock (the clock was set back) counts as now.
       const since = Math.max(installedAt, base(folder.accountId) - WINDOW_MS);
       try {
+        let reading = true;
         for await (const page of mail.messagesSince(folder, since)) {
           const fresh: string[] = [];
           const unreadable: { message: MessageInfo; id: string }[] = [];
           let changed = 0;
           for (const message of page) {
+            reading = watched(folder);
+            if (!reading) {
+              break;
+            }
             const seen = await this.seen("sent", message);
             if (seen.done) {
               continue;
@@ -571,6 +632,9 @@ export class Engine {
           await state.markProcessedMany("sent", fresh, now());
           for (const { message, id } of unreadable) {
             await state.log(this.sentUnreadableEntry(context, message, id), { kind: "sent", ids: [id], now: now() });
+          }
+          if (!reading || !watched(folder)) {
+            break;
           }
         }
       } catch (error) {
@@ -726,14 +790,20 @@ export class Engine {
   private async handleMonitoredFolders(context: Context, started: number, newest: boolean): Promise<void> {
     const { state, mail } = this.deps;
     const sinceAll = Math.max(wholeSecond(state.settings.protectionOnAt ?? started), (state.lastTick ?? started) - WINDOW_MS);
+    /** The messages this check decided, by identity: each is decided once in a check at most. */
+    const tried = new Set<string>();
     for (const folder of resolveProtectedFolders(context.inboxes, state.settings)) {
+      // A folder that stopped being monitored while the folders before it were handled is not read.
+      if (!this.monitors(context, folder)) {
+        continue;
+      }
       // An account that was switched on again by hand: mail that arrived in it before that moment is never touched.
       const protectedSince = Math.max(wholeSecond(state.settings.protectionOnAt ?? started), wholeSecond(accountProtectedSince(state.settings, folder.accountId)));
       const since = Math.max(sinceAll, protectedSince);
       try {
         let reading = true;
         for await (const page of mail.messagesSince(folder, since, started + FUTURE_MS)) {
-          reading = await this.handlePage(context, folder, page, protectedSince, started, false, since);
+          reading = await this.handlePage(context, folder, page, protectedSince, started, false, since, tried);
           if (!reading) {
             break;
           }
@@ -741,10 +811,16 @@ export class Engine {
         if (newest && reading) {
           const last: MessageInfo[] = [];
           for await (const page of mail.allMessages(folder)) {
+            if (!this.monitors(context, folder)) {
+              reading = false;
+              break;
+            }
             last.push(...page);
             last.splice(0, Math.max(0, last.length - NEWEST_COUNT));
           }
-          await this.handlePage(context, folder, last, protectedSince, started, true, since);
+          if (reading) {
+            await this.handlePage(context, folder, last, protectedSince, started, true, since, tried);
+          }
         }
       } catch (error) {
         this.warn(`Folder ${folder.path} could not be read`, error);
@@ -760,8 +836,8 @@ export class Engine {
    * when the newest Received header says that a message arrived before protection was switched on, or that it was
    * dated far ahead of its arrival and arrived so long ago that its record may have expired, it is left alone and
    * recorded, so that it is not read again. Found among the newest messages, a message counts only when the server
-   * says when it arrived, and only when that was in the last 28 days; the others are recorded too. False when the
-   * folder is not to be read on.
+   * says when it arrived, and only when that was in the last 28 days; the others are recorded too. A message the check
+   * decided already (`tried`) is not decided again. False when the folder is not to be read on.
    */
   private async handlePage(
     context: Context,
@@ -771,17 +847,20 @@ export class Engine {
     started: number,
     byArrival: boolean,
     windowSince: number,
+    tried: Set<string>,
   ): Promise<boolean> {
     const { state, now } = this.deps;
     const old: string[] = [];
     try {
       for (const message of page) {
-        // Switched off while its mail was being handled: the rest is left alone.
-        if (!state.settings.protection || !accountProtected(state.settings, folder.accountId)) {
+        // Switched off, or the folder no longer monitored, while its mail was being handled: the rest is left alone.
+        if (!this.monitors(context, folder)) {
           return false;
         }
         const seen = await this.seen("in", message);
-        if (seen.done) {
+        // One whose decision was not made waits for the next check, also when the newest messages or another
+        // monitored folder hold it again: each try of it counts for one check.
+        if (seen.done || tried.has(seen.id)) {
           continue;
         }
         const arrival = await this.arrival(message);
@@ -799,9 +878,11 @@ export class Engine {
           old.push(seen.id);
           continue;
         }
+        tried.add(seen.id);
         await this.handleIncoming(context, message, seen);
       }
-      return true;
+      // The next page is read only while the folder is still monitored.
+      return this.monitors(context, folder);
     } finally {
       await state.markProcessedMany("in", old, now());
     }
@@ -819,23 +900,34 @@ export class Engine {
     if (!state.settings.protection) {
       return;
     }
+    await this.writeUnwritten();
     const context = await this.context();
     // A folder of an account whose protection is switched off is not among them.
-    const monitored = resolveProtectedFolders(context.inboxes, state.settings);
-    if (!monitored.some((candidate) => sameFolder(candidate, folder))) {
+    if (!this.monitors(context, folder)) {
       return;
     }
     await this.watchSentFolders(context);
     // The later of the two moments: protection as a whole, and this account when it was switched on again by hand.
     const protectionOnAt = Math.max(wholeSecond(state.settings.protectionOnAt ?? 0), wholeSecond(accountProtectedSince(state.settings, folder.accountId)));
+    /** The messages this check decided, by identity: each is decided once in a check at most. */
+    const tried = new Set<string>();
     for await (const page of pages) {
       for (const message of page) {
-        if (!state.settings.protection || !accountProtected(state.settings, folder.accountId)) {
+        // Switched off, or the folder no longer monitored: the rest of its pages is not read.
+        if (!this.monitors(context, folder)) {
           return;
         }
-        if (message.date === 0 || message.date >= protectionOnAt || (await this.arrivedSince(message, protectionOnAt))) {
-          await this.handleIncoming(context, message);
+        const seen = await this.seen("in", message);
+        if (seen.done || tried.has(seen.id)) {
+          continue;
         }
+        if (message.date === 0 || message.date >= protectionOnAt || (await this.arrivedSince(message, protectionOnAt))) {
+          tried.add(seen.id);
+          await this.handleIncoming(context, message, seen);
+        }
+      }
+      if (!this.monitors(context, folder)) {
+        return;
       }
     }
   }
@@ -918,9 +1010,13 @@ export class Engine {
 
   /**
    * Moves messages from whitelisted senders out of screening folders, to the Inbox
-   * of their account.
+   * of their account. Nothing while protection is off: the reason to sweep stays, so that the first check after
+   * protection is switched on sweeps.
    */
   private async sweepScreening(context: Context): Promise<void> {
+    if (!sweepsNow(this.deps.state.settings)) {
+      return;
+    }
     if (this.sweeping) {
       this.sweepAgain = true;
       return;
@@ -947,17 +1043,36 @@ export class Engine {
       if (inbox === null || sameFolder(inbox, folder) || !configured(folder)) {
         continue;
       }
-      const release: { message: MessageInfo; sender: Sender; coAuthors: readonly Sender[]; entry: LogEntry }[] = [];
+      if (!sweepsNow(state.settings)) {
+        // Protection was switched off while the sweep ran: the first check after it is on again sweeps.
+        state.whiteAdded = true;
+        return;
+      }
+      const release: { message: MessageInfo; sender: Sender; coAuthors: readonly Sender[]; arrived: number; entry: LogEntry }[] = [];
       /** Another author of the message is on a list: whom it is from is unclear, and new mail then stays where it is too. */
       const otherAuthorListed = (item: { message: MessageInfo; coAuthors: readonly Sender[] }): boolean =>
         item.coAuthors.some((author) => matchSender(state.entries, author, item.message.accountId) !== null);
-      /** Released as the white list trusts new mail: the sender is on the white list, and no other author is on a list. */
-      const releases = (item: { message: MessageInfo; sender: Sender; coAuthors: readonly Sender[] }): boolean =>
-        matchSender(state.entries, item.sender, item.message.accountId)?.list === "white" && !otherAuthorListed(item);
+      /**
+       * It arrived after the folder became the screening folder, and protection is on, as the state is now: mail that
+       * was in the folder before was never put there by Block Spam.
+       */
+      const arrivedSince = (item: { arrived: number }): boolean => {
+        const since = releasedSince(state, folder);
+        return since !== null && item.arrived >= since;
+      };
+      /**
+       * Released as the white list trusts new mail: the sender is on the white list, no other author is on a list, and
+       * the message arrived since it may be released.
+       */
+      const releases = (item: { message: MessageInfo; sender: Sender; coAuthors: readonly Sender[]; arrived: number }): boolean =>
+        arrivedSince(item) && matchSender(state.entries, item.sender, item.message.accountId)?.list === "white" && !otherAuthorListed(item);
       try {
         for await (const page of mail.allMessages(folder)) {
           for (const message of page) {
-            // One reader, so that the headers are read once for the sender and its verification.
+            if (!lies(message, folder)) {
+              continue; // a virtual folder or a unified view shows a message of another folder: it is not this one's to release
+            }
+            // One reader, so that the headers are read once for the sender, its arrival and its verification.
             const reader = new MessageReader(mail, message, undefined, (raw) => this.parsedAddresses(raw));
             const effective = await reader.effectiveSender(state);
             if (effective.sender === null) {
@@ -968,11 +1083,16 @@ export class Engine {
             if (match === null || match.list !== "white" || otherAuthorListed(candidate)) {
               continue;
             }
+            const arrived = arrivedAt(message, await reader.headers().catch(() => null));
+            if (!arrivedSince({ arrived })) {
+              continue;
+            }
             if ((await reader.failedVerification(state, effective)) !== null) {
               continue; // the receiving server says the sender failed verification: the white list does not release it
             }
             release.push({
               ...candidate,
+              arrived,
               entry: logEntry(message, now(), context.accountName(message.accountId), {
                 sender: effective.sender.address,
                 via: effective.forwarder ?? "",
@@ -991,12 +1111,17 @@ export class Engine {
       for (let start = 0; start < release.length; start += MOVE_BATCH) {
         let slice = release.slice(start, start + MOVE_BATCH);
         if (!state.settings.observation && configured(folder) && slice.some(releases)) {
-          // Only the copies still in the folder are moved: one moved elsewhere meanwhile stays where it is now.
+          // Only the copies still in the folder itself are moved: one moved elsewhere meanwhile stays where it is now.
           const present = await this.messagesIn(folder);
           slice = slice.filter((item) => present.has(item.message.id));
         }
-        // Checked again right before the move, with nothing awaited in between: the folder is still the account's
-        // screening folder, and a block made in the meantime, of the sender or of another author, wins.
+        // Checked again right before the move, with nothing awaited in between: protection is still on, the folder is
+        // still the account's screening folder, and a block made in the meantime, of the sender or of another author,
+        // wins.
+        if (!sweepsNow(state.settings)) {
+          state.whiteAdded = true;
+          return;
+        }
         if (!configured(folder)) {
           break;
         }
@@ -1007,8 +1132,9 @@ export class Engine {
           for (const item of batch) {
             const copy = item.entry.copy ?? "";
             if (!this.observedReleases.has(copy)) {
-              this.observedReleases.add(copy);
+              // Remembered once it is stored: a release whose entry could not be stored is logged by a later sweep.
               await state.log({ ...item.entry, observed: true });
+              this.observedReleases.add(copy);
             }
           }
           continue;
@@ -1037,13 +1163,18 @@ export class Engine {
     }
   }
 
-  /** The ids of the messages a folder holds now. None when it cannot be read to its end, so that nothing is moved from it. */
+  /**
+   * The ids of the messages that lie in a folder now, in its account (see lies). None when it cannot be read to its end,
+   * so that nothing is moved from it.
+   */
   private async messagesIn(folder: FolderRef): Promise<Set<number>> {
     const ids = new Set<number>();
     try {
       for await (const page of this.deps.mail.allMessages(folder)) {
         for (const message of page) {
-          ids.add(message.id);
+          if (lies(message, folder)) {
+            ids.add(message.id);
+          }
         }
       }
     } catch (error) {
