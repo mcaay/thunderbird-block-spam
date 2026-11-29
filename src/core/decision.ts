@@ -1363,6 +1363,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
       effective.recovered !== true &&
       effective.authors === undefined &&
       effective.forwarder === null &&
+      payload.textUnread !== true &&
       headers !== null &&
       !isRelay(sender) &&
       !(await reader.carriedForOthers(sender)) &&
