@@ -7,6 +7,7 @@
 // alternative forms synchronously, and, when a form is refused later, remembers
 // that and asks the user to press the button again.
 
+import { isServicePattern } from "../ai/http";
 import { DATA_COLLECTION } from "../tb/dataCollection";
 import { t } from "../tb/i18n";
 
@@ -92,6 +93,10 @@ function requestForms(origins: readonly string[], permissions: readonly string[]
  * Resolves to false when the user declines.
  */
 export function requestAccess(origins: readonly string[], permissions: readonly string[] = []): Promise<boolean> {
+  // Only the host of one service is ever asked for: never a pattern for many servers, whatever an address held.
+  if (origins.some((origin) => !isServicePattern(origin))) {
+    return Promise.reject(new Error(t("permissionDeclined")));
+  }
   let chosen: tb.PermissionSet | null = null;
   let pending: Promise<boolean> | null = null;
   let firstError: unknown = null;

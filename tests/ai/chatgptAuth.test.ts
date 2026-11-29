@@ -354,6 +354,46 @@ describe("completeSignIn", () => {
     await expectSignInError(completeSignIn(http.fetch, `${REDIRECT_URI}?state=wrong&code=x`, pending, NOW), "state-mismatch");
     expect(http.requests).toHaveLength(0);
   });
+
+  it("ends the session OpenAI issued when the sign-in is refused after the exchange, and says when that is not confirmed", async () => {
+    const REVOKE = "https://auth.openai.com/oauth/revoke";
+    for (const [options, code] of [
+      [{ scope: "email openid profile offline_access" }, "plan-not-enabled"],
+      [{ returning: true, subject: "someone-else" }, "account-mismatch"],
+    ] as const) {
+      for (const status of [200, 503]) {
+        const { pending, http, url } = await scenario(options);
+        const sent: string[] = [];
+        const fetch: typeof http.fetch = async (address, init) => {
+          if (address === DISCOVERY_URL) {
+            return jsonResponse({ issuer: ISSUER, revocation_endpoint: REVOKE });
+          }
+          if (address === REVOKE) {
+            sent.push(new URLSearchParams(String(init?.body)).get("token") ?? "");
+            return new Response("", { status });
+          }
+          return http.fetch(address, init);
+        };
+        await expect(completeSignIn(fetch, url, pending, NOW), `${code} ${status}`).rejects.toSatisfy(
+          (error) => error instanceof SignInError && error.code === code && error.sessionOpen === (status !== 200),
+        );
+        expect(sent, `${code} ${status}`).toEqual(["refresh-1"]);
+      }
+    }
+    // An ID token that is not valid ends the session too.
+    const { pending, url } = await scenario();
+    const revoked: string[] = [];
+    const forged = fakeFetch({
+      [TOKEN_URL]: () => jsonResponse({ access_token: "a", refresh_token: "refresh-9", id_token: "x.y.z", scope: ALL_SCOPES }),
+      [DISCOVERY_URL]: () => jsonResponse({ issuer: ISSUER, revocation_endpoint: REVOKE }),
+      [REVOKE]: (request) => {
+        revoked.push(request.form.token ?? "");
+        return new Response("", { status: 200 });
+      },
+    });
+    await expectSignInError(completeSignIn(forged.fetch, url, pending, NOW), "invalid-token");
+    expect(revoked).toEqual(["refresh-9"]);
+  });
 });
 
 const AUTH: ChatGptAuth = {

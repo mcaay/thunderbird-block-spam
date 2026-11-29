@@ -364,6 +364,55 @@ describe("ChatGPT plan adapter", () => {
     expect(http.requests.some((request) => request.url === CHATGPT_RESPONSES_URL)).toBe(false);
   });
 
+  it("keeps the earlier scopes when a refresh names none, and sends nothing when it names them without plan use", async () => {
+    const revoke = "https://auth.openai.com/oauth/revoke";
+    let scope: string | undefined;
+    const { http, deps, persisted, target } = setup({
+      [TOKEN_URL]: () => jsonResponse({ access_token: "access-2", refresh_token: "refresh-2", expires_in: 3600, ...(scope === undefined ? {} : { scope }) }),
+      [DISCOVERY_URL]: () => jsonResponse({ issuer: "https://auth.openai.com", revocation_endpoint: revoke }),
+      [revoke]: () => new Response("", { status: 200 }),
+      [CHATGPT_RESPONSES_URL]: completed("0.5"),
+    });
+    const kept = point({ auth: auth({ expiresAt: NOW - 1, scopes: ["openid", "chatgpt.tokens.use.direct"] }) });
+    target.current = kept;
+    expect(await scoreChatGpt(kept, PROMPT, PAYLOAD, deps)).toBe(0.5);
+    expect(kept.auth?.scopes).toEqual(["openid", "chatgpt.tokens.use.direct"]);
+
+    // The grant was narrowed: the session it returned is ended at once, nothing usable is stored, and no mail goes out.
+    scope = "openid profile email offline_access";
+    http.requests.length = 0;
+    persisted.length = 0;
+    const narrowed = point({ auth: auth({ expiresAt: NOW - 1 }) });
+    target.current = narrowed;
+    expect(await failure(scoreChatGpt(narrowed, PROMPT, PAYLOAD, deps))).toMatchObject({ kind: "auth", message: "sign-in could not be renewed: invalid_scope" });
+    expect(narrowed.auth).toMatchObject({ accessToken: "", refreshToken: "" });
+    expect(persisted).toHaveLength(1);
+    expect(http.requests.find((request) => request.url === revoke)?.form.token).toBe("refresh-2");
+    expect(http.requests.some((request) => request.url === CHATGPT_RESPONSES_URL)).toBe(false);
+
+    // A sign-in stored with scopes that lack plan use sends nothing either; one stored without scopes keeps working.
+    http.requests.length = 0;
+    const stored = point({ auth: auth({ scopes: ["openid", "offline_access"] }) });
+    expect(await failure(scoreChatGpt(stored, PROMPT, PAYLOAD, deps))).toMatchObject({ kind: "auth", message: "not signed in" });
+    expect(http.requests).toHaveLength(0);
+    expect(await scoreChatGpt(point({ auth: auth({ scopes: [] }) }), PROMPT, PAYLOAD, deps)).toBe(0.5);
+  });
+
+  it("sends nothing when the model of the service is changed while its request is prepared", async () => {
+    const { http, deps } = setup({ [CHATGPT_RESPONSES_URL]: completed("0.5") });
+    const service = point();
+    const changing = {
+      ...deps,
+      beforeSend: async (): Promise<boolean> => {
+        service.model = "gpt-6-luna";
+        return true;
+      },
+      changed: () => service.model !== "gpt-6.2-sol",
+    };
+    await expect(scoreChatGpt(service, PROMPT, PAYLOAD, changing)).rejects.toBeInstanceOf(SendCancelled);
+    expect(http.requests).toHaveLength(0);
+  });
+
   it("keeps the tokens when the refresh fails for a temporary reason", async () => {
     const { deps, target } = setup({ [TOKEN_URL]: () => jsonResponse({ error: "server_error" }, 503) });
     const expired = point({ auth: auth({ expiresAt: NOW - 1 }) });
@@ -389,6 +438,24 @@ describe("ChatGPT plan adapter", () => {
     ]);
     expect(http.requests[0]).toMatchObject({ url: "https://api.openai.com/v1/models", method: "GET" });
     expect(http.requests[0]?.headers.authorization).toBe("Bearer access-1");
+  });
+
+  it("lists each model once, and never one whose id no model has", async () => {
+    const { deps } = setup({
+      [CHATGPT_MODELS_URL]: () =>
+        jsonResponse({
+          models: [
+            { slug: "gpt-6.2-sol", display_name: "GPT-6.2 Sol", visibility: "list" },
+            { slug: "gpt-6.2-sol", display_name: "Again", visibility: "list" },
+            { slug: "x".repeat(500), visibility: "list" },
+            { slug: "gpt-6-luna", display_name: "y".repeat(500), visibility: "list" },
+          ],
+        }),
+    });
+    expect(await listChatGptModels(point(), deps)).toEqual([
+      { id: "gpt-6.2-sol", label: "GPT-6.2 Sol" },
+      { id: "gpt-6-luna", label: "gpt-6-luna" },
+    ]);
   });
 });
 

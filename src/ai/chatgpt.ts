@@ -6,8 +6,9 @@ import { DIAGNOSTICS, httpDiagnostic, serviceDiagnostic, usageLimitDiagnostic } 
 import { AccessPointError, REQUEST_TIMEOUT_MS } from "../core/chain";
 import { llmInstructions, llmPayload, markerToken, parseLlmScore } from "../core/score";
 import type { AccessPoint, ChatGptAuth } from "../core/types";
-import { needsRefresh, refreshTokens, revokeSession } from "./chatgptAuth";
+import { needsRefresh, PLAN_SCOPE, refreshTokens, revokeSession } from "./chatgptAuth";
 import {
+  assertUnchanged,
   confirmSend,
   errorCodeFromBody,
   knownErrorCode,
@@ -21,6 +22,7 @@ import {
   withTimeout,
 } from "./http";
 import type { FetchLike } from "./http";
+import { boundedModels } from "./openaiChat";
 import type { ModelOption } from "./openaiChat";
 
 export const CHATGPT_RESPONSES_URL = "https://api.openai.com/v1/responses";
@@ -33,6 +35,13 @@ export interface ChatGptDeps {
   persist: () => Promise<void>;
   /** Asked right before each request that carries the mail, see AiPort.score. */
   beforeSend?: () => Promise<boolean>;
+  /** True when the service changed since its request was read: then nothing is sent, see assertUnchanged. */
+  changed?: () => boolean;
+}
+
+/** True when a sign-in names its scopes and plan use is not among them. A sign-in that names none keeps working. */
+export function lacksPlanScope(auth: ChatGptAuth): boolean {
+  return auth.scopes.length > 0 && !auth.scopes.includes(PLAN_SCOPE);
 }
 
 /** One refresh at a time per access point, so a rotating refresh token is never used twice. */
@@ -77,7 +86,8 @@ async function freshAccessToken(point: AccessPoint, deps: ChatGptDeps, renew = f
     await running;
   }
   const token = point.auth?.accessToken ?? "";
-  if (token === "") {
+  // A grant without plan use cannot score: no mail is posted for the API to refuse.
+  if (token === "" || (point.auth !== null && lacksPlanScope(point.auth))) {
     throw new AccessPointError("auth", DIAGNOSTICS.notSignedIn);
   }
   return token;
@@ -208,15 +218,17 @@ export async function readEventStream(
 }
 
 export async function scoreChatGpt(point: AccessPoint, prompt: string, payload: string, deps: ChatGptDeps): Promise<number> {
-  if (point.model === "") {
+  // The model is read once, before anything is awaited; the sign-in is the service's own and is renewed in place.
+  const model = point.model;
+  if (model === "") {
     throw new AccessPointError("transient", DIAGNOSTICS.noModelSelected);
   }
-  let text = await requestAnswer(point, prompt, payload, await freshAccessToken(point, deps), deps, true);
+  let text = await requestAnswer(model, prompt, payload, await freshAccessToken(point, deps), deps, true);
   if (text === null) {
     // An access token can end before its stored expiry (revoked early, or a local clock
     // that runs behind). It is renewed once before the access point needs attention. The
     // resend carries the mail again, so it is asked about again too.
-    text = await requestAnswer(point, prompt, payload, await freshAccessToken(point, deps, true), deps, false);
+    text = await requestAnswer(model, prompt, payload, await freshAccessToken(point, deps, true), deps, false);
   }
   const score = text === null ? null : parseLlmScore(text);
   if (score === null) {
@@ -227,7 +239,7 @@ export async function scoreChatGpt(point: AccessPoint, prompt: string, payload: 
 
 /** The answer text, or null after HTTP 401 when the caller may renew the token and ask again. */
 async function requestAnswer(
-  point: AccessPoint,
+  model: string,
   prompt: string,
   payload: string,
   token: string,
@@ -236,6 +248,7 @@ async function requestAnswer(
 ): Promise<string | null> {
   const marker = markerToken();
   await confirmSend(deps.beforeSend);
+  assertUnchanged(deps.changed);
   return withTimeout(REQUEST_TIMEOUT_MS, async (signal) => {
     const response = await deps.fetch(
       CHATGPT_RESPONSES_URL,
@@ -243,7 +256,7 @@ async function requestAnswer(
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "text/event-stream" },
         body: JSON.stringify({
-          model: point.model,
+          model,
           instructions: llmInstructions(prompt, marker),
           input: [{ role: "user", content: llmPayload(payload, marker) }],
           store: false,
@@ -326,21 +339,25 @@ export async function listChatGptModels(point: AccessPoint, deps: ChatGptDeps): 
   }
   const body = response.body as { models?: unknown; data?: unknown } | null;
   if (Array.isArray(body?.models)) {
-    return body.models
-      .filter((model): model is { slug: string; display_name?: unknown; visibility?: unknown } =>
-        typeof model === "object" && model !== null && typeof (model as { slug?: unknown }).slug === "string",
-      )
-      .filter((model) => model.visibility === "list")
-      .map((model) => ({
-        id: model.slug,
-        label: typeof model.display_name === "string" && model.display_name !== "" ? model.display_name : model.slug,
-      }));
+    return boundedModels(
+      body.models
+        .filter((model): model is { slug: string; display_name?: unknown; visibility?: unknown } =>
+          typeof model === "object" && model !== null && typeof (model as { slug?: unknown }).slug === "string",
+        )
+        .filter((model) => model.visibility === "list")
+        .map((model) => ({
+          id: model.slug,
+          label: typeof model.display_name === "string" && model.display_name !== "" ? model.display_name : model.slug,
+        })),
+    );
   }
   if (Array.isArray(body?.data)) {
-    return body.data
-      .map((model) => (typeof model === "object" && model !== null ? (model as { id?: unknown }).id : null))
-      .filter((id): id is string => typeof id === "string" && id !== "")
-      .map((id) => ({ id, label: id }));
+    return boundedModels(
+      body.data
+        .map((model) => (typeof model === "object" && model !== null ? (model as { id?: unknown }).id : null))
+        .filter((id): id is string => typeof id === "string" && id !== "")
+        .map((id) => ({ id, label: id })),
+    );
   }
   return [];
 }

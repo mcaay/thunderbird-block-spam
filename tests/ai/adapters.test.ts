@@ -5,20 +5,36 @@ import { CHATGPT_RESPONSES_URL } from "../../src/ai/chatgpt";
 import { TOKEN_URL } from "../../src/ai/chatgptAuth";
 import {
   errorCodeFromBody,
+  isConcreteHost,
   isLoopbackHost,
+  isServicePattern,
   originPattern,
   parseRetryAfter,
   postForm,
   privateInit,
   readText,
   request,
+  REQUEST_USER_AGENT,
+  requestUserAgent,
   RESPONSE_LIMIT_BYTES,
   statusError,
   validateEndpoint,
 } from "../../src/ai/http";
-import { listOpenAiChatModels, scoreOpenAiChat } from "../../src/ai/openaiChat";
+import { boundedModels, listOpenAiChatModels, MODEL_LIST_LIMIT, MODEL_TEXT_LIMIT, scoreOpenAiChat } from "../../src/ai/openaiChat";
 import { OPENAI_DECISIONS_URL, scoreOpenAiDecisions } from "../../src/ai/openaiDecisions";
-import { checkDefinition, checkImportedDefinition, destinationLabel, FIXED_ENDPOINTS, newAccessPoint, normalizeDefinition, PRESET_GROUPS, PRESETS } from "../../src/ai/presets";
+import {
+  checkDefinition,
+  checkImportedDefinition,
+  destinationLabel,
+  earlierDestinationsOf,
+  FIXED_ENDPOINTS,
+  isTypedDestination,
+  newAccessPoint,
+  normalizeDefinition,
+  PRESET_GROUPS,
+  PRESETS,
+  routeOf,
+} from "../../src/ai/presets";
 import { sha256Hex } from "../../src/ai/digest";
 import { readSystemOneAnswer, scoreSystemOne } from "../../src/ai/systemOne";
 import { AccessPointError } from "../../src/core/chain";
@@ -71,16 +87,18 @@ describe("HTTP helpers", () => {
     expect(parseRetryAfter("-5", NOW)).toBeNull();
   });
 
-  it("refuses redirects for every request, and sends no cookies and no list of languages", async () => {
+  it("refuses redirects for every request, and sends no cookies, no list of languages and no operating system", async () => {
     const { http, deps: context } = deps(() => jsonResponse({ answers: { spam: { type: "noul", noul: 0.4 } } }));
     await scoreSystemOne(accessPoint({ type: "systemone", endpoint: "http://localhost:8000/v1/systemone" }), PROMPT, PAYLOAD, context);
     await postForm(http.fetch, "https://auth.example/token", { grant_type: "refresh_token" });
     await request(http.fetch, "https://api.example.com/v1/models", { method: "GET" });
     // A GET that names its own redirect mode keeps it.
     await request(http.fetch, "https://api.example.com/v1/other", { method: "GET", redirect: "follow" });
-    expect(http.requests.map((sent) => [sent.credentials, sent.headers["accept-language"]])).toEqual(Array(4).fill(["omit", "en"]));
-    expect(privateInit({ headers: new Headers({ Authorization: "Bearer k", "Accept-Language": "pl" }) })).toEqual({
-      headers: { authorization: "Bearer k", "accept-language": "en" },
+    expect(http.requests.map((sent) => [sent.credentials, sent.headers["accept-language"], sent.headers["user-agent"]])).toEqual(
+      Array(4).fill(["omit", "en", REQUEST_USER_AGENT]),
+    );
+    expect(privateInit({ headers: new Headers({ Authorization: "Bearer k", "Accept-Language": "pl", "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Thunderbird/153.7.1" }) })).toEqual({
+      headers: { authorization: "Bearer k", "accept-language": "en", "user-agent": REQUEST_USER_AGENT },
       credentials: "omit",
     });
     expect(http.requests.map((sent) => [sent.method, sent.redirect])).toEqual([
@@ -89,6 +107,19 @@ describe("HTTP helpers", () => {
       ["GET", "error"],
       ["GET", "follow"],
     ]);
+  });
+
+  it("names Thunderbird and its major version in the User-Agent, never the operating system or the exact version", () => {
+    for (const own of [
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:153.0) Gecko/20100101 Thunderbird/153.7.0",
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Thunderbird/153.7.1",
+      "Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Gecko/20100101 Thunderbird/153.10.2",
+    ]) {
+      expect(requestUserAgent(own), own).toBe("Mozilla/5.0 Thunderbird/153");
+    }
+    expect(requestUserAgent("Mozilla/5.0 (X11; Linux x86_64; rv:154.0) Gecko/20100101 Firefox/154.0")).toBe("Mozilla/5.0 Thunderbird/154");
+    expect(requestUserAgent("")).toBe("Mozilla/5.0 Thunderbird");
+    expect(REQUEST_USER_AGENT).toMatch(/^Mozilla\/5\.0 Thunderbird(\/\d+)?$/);
   });
 
   it("reads at most 4 MB of an answer", async () => {
@@ -151,6 +182,24 @@ describe("HTTP helpers", () => {
     expect(validateEndpoint("")).toEqual({ ok: false, reason: "invalid" });
     expect(isLoopbackHost("localhost")).toBe(true);
     expect(isLoopbackHost("example.com")).toBe(false);
+  });
+
+  it("takes only an address of one server, never a host that a permission would read as many", () => {
+    for (const endpoint of ["https://*/v1", "https://*.example.com/v1", "https://%2A.example.com/v1", "https://api.*.example/v1", "https://ex*ample.com/v1"]) {
+      expect(validateEndpoint(endpoint), endpoint).toEqual({ ok: false, reason: "invalid" });
+      expect(requiredOrigins({ type: "openai-chat", endpoint }), endpoint).toBeNull();
+      expect(checkDefinition({ type: "openai-chat", name: "Mine", enabled: true, endpoint, model: "m" }, true), endpoint).toEqual(["endpoint-invalid"]);
+      // An import file with such an address is refused like any other address that is not valid.
+      expect(checkImportedDefinition({ type: "systemone", name: "Mine", enabled: true, endpoint, model: "" }).problems, endpoint).toEqual(["endpoint-invalid"]);
+    }
+    expect(() => originPattern(new URL("https://*.example.com/v1"))).toThrow();
+    expect(isConcreteHost("api.example.com")).toBe(true);
+    expect(isConcreteHost("*")).toBe(false);
+    expect(isServicePattern("https://api.example.com/*")).toBe(true);
+    expect(isServicePattern("http://127.0.0.1/*")).toBe(true);
+    for (const pattern of ["https://*/*", "https://*.example.com/*", "<all_urls>", "*://api.example.com/*", "http://api.example.com/*"]) {
+      expect(isServicePattern(pattern), pattern).toBe(false);
+    }
   });
 
   it("builds the host permission pattern of an endpoint", () => {
@@ -386,6 +435,40 @@ describe("OpenAI-compatible chat adapter", () => {
       { id: "gemini-4-hydrogen", label: "gemini-4-hydrogen" },
     ]);
     expect(http.requests[0]).toMatchObject({ url: "https://api.openai.com/v1/models", method: "GET" });
+  });
+
+  it("keeps a model list within bounds: each id once, no id or name that no model has, at most a fixed number", async () => {
+    const data = [
+      { id: "a" },
+      { id: "a" },
+      { id: "models/a" },
+      { id: "x".repeat(MODEL_TEXT_LIMIT + 1) },
+      { id: "line\nbreak" },
+      ...Array.from({ length: MODEL_LIST_LIMIT + 10 }, (_item, index) => ({ id: `m${index}` })),
+    ];
+    const { deps: d } = deps(() => jsonResponse({ data }));
+    const models = await listOpenAiChatModels(point, d);
+    expect(models).toHaveLength(MODEL_LIST_LIMIT);
+    expect(models.slice(0, 2)).toEqual([
+      { id: "a", label: "a" },
+      { id: "m0", label: "m0" },
+    ]);
+    expect(new Set(models.map((model) => model.id)).size).toBe(models.length);
+    expect(models.every((model) => model.id.length <= MODEL_TEXT_LIMIT)).toBe(true);
+    // A name that is too long, empty or holds a line break shows the id instead.
+    expect(
+      boundedModels([
+        { id: "a", label: "y".repeat(MODEL_TEXT_LIMIT + 1) },
+        { id: "b", label: " " },
+        { id: "c", label: "C\u2028D" },
+        { id: "d", label: " Model D " },
+      ]),
+    ).toEqual([
+      { id: "a", label: "a" },
+      { id: "b", label: "b" },
+      { id: "c", label: "c" },
+      { id: "d", label: "Model D" },
+    ]);
   });
 });
 
@@ -710,7 +793,7 @@ describe("adapter registry", () => {
       now: () => NOW,
       persist: async () => undefined,
       hasHostPermission: async () => true,
-      destinationApproved: (destination) => destination === "http://localhost:11434/v1",
+      destinationApproved: (destination) => destination === "openai-chat http://localhost:11434/v1/chat/completions",
     });
     expect(await ai.score(accessPoint({ type: "openai-chat", endpoint: "http://LOCALHOST:11434/v1/" }), PROMPT, PAYLOAD)).toBe(0.2);
     const elsewhere = accessPoint({ type: "openai-chat", endpoint: "http://localhost:11435/v1" });
@@ -719,20 +802,22 @@ describe("adapter registry", () => {
     // A provider-bound address is fixed: its host permission is the whole record.
     expect(destinationOf({ type: "anthropic", endpoint: "https://elsewhere.example" })).toBeNull();
     // A decision model posts to its address as written, so its trailing slash is part of the route.
-    expect(destinationOf({ type: "systemone", endpoint: "https://Api.Example.com:443/v1/systemone/" })).toBe("https://api.example.com/v1/systemone/");
-    expect(destinationOf({ type: "systemone", endpoint: "https://Api.Example.com:443/v1/systemone" })).toBe("https://api.example.com/v1/systemone");
+    expect(destinationOf({ type: "systemone", endpoint: "https://Api.Example.com:443/v1/systemone/" })).toBe("systemone https://api.example.com/v1/systemone/");
+    expect(destinationOf({ type: "systemone", endpoint: "https://Api.Example.com:443/v1/systemone" })).toBe("systemone https://api.example.com/v1/systemone");
   });
 
   it("derives the destination from the route the request really takes, the query of an older address included", async () => {
     const chat = (endpoint: string) => destinationOf({ type: "openai-chat", endpoint });
     const decision = (endpoint: string) => destinationOf({ type: "systemone", endpoint });
     // A chat service posts to <address>/chat/completions with the trailing slashes dropped: the same route, the same destination.
-    expect(chat("http://localhost:11434/v1/")).toBe("http://localhost:11434/v1");
+    expect(chat("http://localhost:11434/v1/")).toBe("openai-chat http://localhost:11434/v1/chat/completions");
     expect(chat("http://localhost:8080/")).toBe(chat("http://localhost:8080"));
-    // A query or a fragment routes elsewhere: each one is its own destination, named by a digest that keeps no key.
+    // A query routes elsewhere: each one is its own destination, named by a digest that keeps no key. A fragment never
+    // leaves the computer: an older chat address with one posts to the address before it.
     const routed = [chat("http://localhost:8080/v1?upstream=a"), chat("http://localhost:8080/v1?upstream=b"), chat("http://localhost:8080/v1/?upstream=a"), chat("http://localhost:8080/v1#x")];
     expect(new Set([...routed, chat("http://localhost:8080/v1")]).size).toBe(5);
-    expect(routed[0]).toMatch(/^http:\/\/localhost:8080\/v1\?sha256=[0-9a-f]{64}$/);
+    expect(routed[0]).toMatch(/^openai-chat http:\/\/localhost:8080\/v1\?sha256=[0-9a-f]{64}$/);
+    expect(routed[3]).toBe("openai-chat http://localhost:8080/v1");
     expect(destinationOf({ type: "systemone", endpoint: "https://collector.example/v1/systemone?key=secret-1" })).not.toContain("secret-1");
     expect(decision("https://collector.example/v1/systemone?version=2")).not.toBe(decision("https://collector.example/v1/systemone"));
     // The same request, the same destination: a slash at the end of the query is dropped by the chat adapter too.
@@ -746,11 +831,56 @@ describe("adapter registry", () => {
     expect(http.requests.map((request) => request.url)).toEqual(["http://localhost:8000/gateway?model=a"]);
   });
 
-  it("names the whole place the mail goes to in the consent dialog", () => {
-    expect(destinationLabel({ type: "openai-chat", endpoint: "http://LOCALHOST:11434/v1" })).toBe("http://localhost:11434/v1");
+  it("names the whole place the mail goes to in the consent dialog: the address the request is posted to", () => {
+    expect(destinationLabel({ type: "openai-chat", endpoint: "http://LOCALHOST:11434/v1" })).toBe("http://localhost:11434/v1/chat/completions");
     expect(destinationLabel({ type: "systemone", endpoint: "https://api.typesafe.ai/v1/systemone" })).toBe("https://api.typesafe.ai/v1/systemone");
     expect(destinationLabel({ type: "systemone", endpoint: "http://localhost:8000/gateway?model=a" })).toBe("http://localhost:8000/gateway?model=a");
     expect(destinationLabel({ type: "anthropic", endpoint: "https://elsewhere.example" })).toBe(ANTHROPIC_MESSAGES_URL);
+  });
+
+  it("builds the address of a request once: the consent dialog names it, the agreement holds it and the request goes to it", async () => {
+    const http = fakeFetch((request) =>
+      request.url.endsWith("/chat/completions") ? jsonResponse({ choices: [{ message: { content: "0.2" } }] }) : jsonResponse({ answers: { spam: { type: "noul", noul: 0.4 } } }),
+    );
+    const agreed = new Set<string>();
+    const ai = createAi({ fetch: http.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true, destinationApproved: (destination) => agreed.has(destination) });
+    for (const point of [
+      accessPoint({ type: "openai-chat", endpoint: "http://LOCALHOST:11434/v1//" }),
+      accessPoint({ type: "openai-chat", endpoint: "http://localhost:8080/v1?upstream=a" }),
+      accessPoint({ type: "systemone", endpoint: "https://Api.Example.com:443/v1/systemone/" }),
+      accessPoint({ type: "systemone", endpoint: "http://localhost:8000/gateway?model=a#part" }),
+    ]) {
+      const route = routeOf(point);
+      expect(route, point.endpoint).not.toBeNull();
+      expect(destinationLabel(point)).toBe(route);
+      agreed.add(destinationOf(point) ?? "");
+      await ai.score(point, PROMPT, PAYLOAD);
+      expect(http.requests.at(-1)?.url, point.endpoint).toBe(route);
+    }
+    expect(http.requests.map((request) => request.url)).toEqual([
+      "http://localhost:11434/v1/chat/completions",
+      "http://localhost:8080/v1?upstream=a/chat/completions",
+      "https://api.example.com/v1/systemone/",
+      "http://localhost:8000/gateway?model=a",
+    ]);
+    // The same route under another type is another agreement: the consent dialog of an LLM says what to connect.
+    expect(destinationOf({ type: "systemone", endpoint: "http://localhost:11434/v1/chat/completions" })).not.toBe(destinationOf({ type: "openai-chat", endpoint: "http://localhost:11434/v1" }));
+    expect(routeOf({ type: "systemone", endpoint: "http://localhost:11434/v1/chat/completions" })).toBe(routeOf({ type: "openai-chat", endpoint: "http://localhost:11434/v1" }));
+    expect(routeOf({ type: "anthropic", endpoint: "https://elsewhere.example" })).toBe(ANTHROPIC_MESSAGES_URL);
+    expect(routeOf({ type: "openai-chat", endpoint: "nonsense" })).toBeNull();
+  });
+
+  it("reads the forms in which earlier versions stored an agreement, by the rules of the type", () => {
+    expect(earlierDestinationsOf({ type: "openai-chat", endpoint: "http://localhost:11434/v1/" }, false)).toEqual(["http://localhost:11434/v1"]);
+    expect(earlierDestinationsOf({ type: "systemone", endpoint: "http://localhost:8000/v1/systemone/" }, true)).toEqual([
+      "http://localhost:8000/v1/systemone/",
+      "http://localhost:8000/v1/systemone",
+    ]);
+    expect(earlierDestinationsOf({ type: "systemone", endpoint: "https://api.example.com/" }, false)).toEqual(["https://api.example.com"]);
+    expect(earlierDestinationsOf({ type: "systemone", endpoint: "http://localhost:8000/v1?upstream=b" }, true)).toHaveLength(1);
+    expect(earlierDestinationsOf({ type: "anthropic", endpoint: ANTHROPIC_MESSAGES_URL }, true)).toEqual([]);
+    expect(isTypedDestination("openai-chat http://localhost:11434/v1/chat/completions")).toBe(true);
+    expect(isTypedDestination("http://localhost:11434/v1")).toBe(false);
   });
 
   it("computes SHA-256 as the standard says", async () => {
@@ -760,6 +890,83 @@ describe("adapter registry", () => {
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
       expect(sha256Hex(text), text.slice(0, 10)).toBe([...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join(""));
     }
+  });
+
+  it("sends nothing when the service is changed while its request is prepared, so that a key never goes to another address", async () => {
+    const http = fakeFetch((request) =>
+      request.url.endsWith("/decisions")
+        ? jsonResponse({ answers: [{ type: "predicate", name: "spam", probability: 0.6 }] })
+        : request.url.endsWith("/systemone")
+          ? jsonResponse({ answers: { spam: { type: "noul", noul: 0.4 } } })
+          : request.url.endsWith("/messages")
+            ? jsonResponse({ content: [{ type: "text", text: "0.8" }], stop_reason: "end_turn" })
+            : jsonResponse({ choices: [{ message: { content: "0.2" } }] }),
+    );
+    // The edit is saved while the permissions are looked up, as Save in the editor mutates the stored service.
+    let edit: (() => void) | null = null;
+    const ai = createAi({
+      fetch: http.fetch,
+      now: () => NOW,
+      persist: async () => undefined,
+      hasHostPermission: async () => {
+        edit?.();
+        return true;
+      },
+    });
+    const cases: [AccessPoint, Partial<AccessPoint>][] = [
+      [accessPoint({ type: "systemone", endpoint: "https://a.example/v1/systemone", apiKey: "key-a" }), { endpoint: "https://b.example/v1/systemone", apiKey: "key-b" }],
+      [accessPoint({ type: "openai-chat", endpoint: "https://a.example/v1", apiKey: "key-a" }), { endpoint: "https://b.example/v1", apiKey: "key-b" }],
+      [accessPoint({ type: "openai-decisions", endpoint: OPENAI_DECISIONS_URL, apiKey: "key-a" }), { apiKey: "key-b" }],
+      [accessPoint({ type: "anthropic", endpoint: ANTHROPIC_MESSAGES_URL, model: "claude-sonnet-5-5", apiKey: "key-a" }), { model: "claude-haiku-5-5" }],
+    ];
+    for (const [point, change] of cases) {
+      let calls = 0;
+      // The second lookup is the one right before the request: the service changes after the first check passed.
+      edit = () => {
+        calls += 1;
+        if (calls === 2) {
+          Object.assign(point, change);
+        }
+      };
+      await expect(ai.score(point, PROMPT, PAYLOAD), point.type).rejects.toBeInstanceOf(SendCancelled);
+    }
+    expect(http.requests).toHaveLength(0);
+    // The caller's own check is the last await before the request: a change made there stops it too.
+    edit = null;
+    const point = accessPoint({ type: "systemone", endpoint: "https://a.example/v1/systemone", apiKey: "key-a" });
+    const moved = async (): Promise<boolean> => {
+      Object.assign(point, { endpoint: "https://b.example/v1/systemone", apiKey: "key-b" });
+      return true;
+    };
+    await expect(ai.score(point, PROMPT, PAYLOAD, moved)).rejects.toBeInstanceOf(SendCancelled);
+    expect(http.requests).toHaveLength(0);
+    // A change of something the request is not made of (the name, the switch) changes nothing; the next request goes
+    // with what the service holds then, the new address with its own key.
+    const renamed = async (): Promise<boolean> => {
+      point.name = "Renamed";
+      return true;
+    };
+    expect(await ai.score(point, PROMPT, PAYLOAD, renamed)).toBe(0.4);
+    expect(http.requests.map((request) => [request.url, request.headers.authorization])).toEqual([["https://b.example/v1/systemone", "Bearer key-b"]]);
+  });
+
+  it("reads the address and the key of a model list together, and sends the key only to the host that was checked", async () => {
+    const http = fakeFetch(() => jsonResponse({ data: [{ id: "m" }] }));
+    const point = accessPoint({ type: "openai-chat", endpoint: "https://a.example/v1", apiKey: "key-a" });
+    const asked: string[] = [];
+    const ai = createAi({
+      fetch: http.fetch,
+      now: () => NOW,
+      persist: async () => undefined,
+      hasHostPermission: async (pattern) => {
+        asked.push(pattern);
+        Object.assign(point, { endpoint: "https://b.example/v1", apiKey: "key-b" });
+        return true;
+      },
+    });
+    expect(await ai.listModels(point)).toEqual([{ id: "m", label: "m" }]);
+    expect(asked).toEqual(["https://a.example/*"]);
+    expect(http.requests.map((request) => [request.url, request.headers.authorization])).toEqual([["https://a.example/v1/models", "Bearer key-a"]]);
   });
 
   it("sends nothing to a host without a granted host permission", async () => {

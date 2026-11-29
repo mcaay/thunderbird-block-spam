@@ -4,7 +4,7 @@ import { DIAGNOSTICS } from "../core/diagnostics";
 import { AccessPointError } from "../core/chain";
 import { parseProbability } from "../core/score";
 import type { AccessPoint } from "../core/types";
-import { confirmSend, postJson, statusError } from "./http";
+import { assertUnchanged, confirmSend, postJson, statusError } from "./http";
 import type { FetchLike } from "./http";
 
 export const OPENAI_DECISIONS_URL = "https://api.openai.com/v1/decisions";
@@ -14,19 +14,18 @@ export async function scoreOpenAiDecisions(
   point: AccessPoint,
   prompt: string,
   payload: string,
-  deps: { fetch: FetchLike; now: () => number; beforeSend?: () => Promise<boolean> },
+  deps: { fetch: FetchLike; now: () => number; beforeSend?: () => Promise<boolean>; changed?: () => boolean },
 ): Promise<number> {
+  // The key and the model are read together, before anything is awaited.
+  const headers = { authorization: `Bearer ${point.apiKey}` };
+  const body = {
+    model: point.model,
+    input: payload,
+    questions: [{ type: "predicate", name: QUESTION_NAME, instructions: prompt }],
+  };
   await confirmSend(deps.beforeSend);
-  const response = await postJson(
-    deps.fetch,
-    OPENAI_DECISIONS_URL,
-    { authorization: `Bearer ${point.apiKey}` },
-    {
-      model: point.model,
-      input: payload,
-      questions: [{ type: "predicate", name: QUESTION_NAME, instructions: prompt }],
-    },
-  );
+  assertUnchanged(deps.changed);
+  const response = await postJson(deps.fetch, OPENAI_DECISIONS_URL, headers, body);
   if (!response.ok) {
     throw statusError(response.status, response.body, response.retryAfter, deps.now());
   }

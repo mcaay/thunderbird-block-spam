@@ -43,6 +43,19 @@ export interface Ai extends AiPort {
   listModels(point: AccessPoint): Promise<ModelOption[]>;
 }
 
+/**
+ * The fields a request of an access point is made of: its type, address, key and model. A request reads them once,
+ * before anything is awaited, and is sent only while the service still holds them all, so that an edit saved while
+ * the request was prepared (another address with another key) never pairs the key of one address with another one.
+ */
+function requestFields(point: AccessPoint): Pick<AccessPoint, "type" | "endpoint" | "apiKey" | "model"> {
+  return { type: point.type, endpoint: point.endpoint, apiKey: point.apiKey, model: point.model };
+}
+
+function sameFields(a: Pick<AccessPoint, "type" | "endpoint" | "apiKey" | "model">, b: Pick<AccessPoint, "type" | "endpoint" | "apiKey" | "model">): boolean {
+  return a.type === b.type && a.endpoint === b.endpoint && a.apiKey === b.apiKey && a.model === b.model;
+}
+
 export function createAi(deps: AiDeps): Ai {
   /**
    * The host permission is the record of the user's consent on this computer: it is
@@ -88,29 +101,36 @@ export function createAi(deps: AiDeps): Ai {
 
   return {
     async score(point, prompt, payload, beforeSend) {
+      // The request is read before anything is awaited: the checks below are about it, and it is what is sent. The
+      // ChatGPT plan renews its sign-in in the service itself, so it gets the service, with the same check.
+      const fields = requestFields(point);
+      const fixed: AccessPoint = { ...point, ...fields };
+      const changed = (): boolean => !sameFields(point, fields);
       // Asked first, so that nothing is prepared for a request that may not go, a renewed sign-in for example.
       await checkConsent();
-      await checkAccess(point, true);
+      await checkAccess(fixed, true);
       // And again right before each request that carries the mail, a resend after a renewed sign-in and a test of
       // selected messages included: a permission withdrawn in the meantime stops it. The caller is asked last, because
-      // a request it lets go counts as sent.
+      // a request it lets go counts as sent. Last of all, with nothing awaited before the request, the service must
+      // still be as it was read (changed).
       const send = {
         ...deps,
         beforeSend: async (): Promise<boolean> => {
           await checkConsent();
-          await checkAccess(point, true);
+          await checkAccess(fixed, true);
           return beforeSend === undefined ? true : beforeSend();
         },
+        changed,
       };
-      switch (point.type) {
+      switch (fixed.type) {
         case "systemone":
-          return scoreSystemOne(point, prompt, payload, send);
+          return scoreSystemOne(fixed, prompt, payload, send);
         case "openai-decisions":
-          return scoreOpenAiDecisions(point, prompt, payload, send);
+          return scoreOpenAiDecisions(fixed, prompt, payload, send);
         case "openai-chat":
-          return scoreOpenAiChat(point, prompt, payload, send);
+          return scoreOpenAiChat(fixed, prompt, payload, send);
         case "anthropic":
-          return scoreAnthropic(point, prompt, payload, send);
+          return scoreAnthropic(fixed, prompt, payload, send);
         case "chatgpt":
           return scoreChatGpt(point, prompt, payload, send);
       }
@@ -121,8 +141,10 @@ export function createAi(deps: AiDeps): Ai {
         return listChatGptModels(point, deps);
       }
       if (point.type === "openai-chat" && validateEndpoint(point.endpoint).ok) {
-        await checkAccess(point, false);
-        return listOpenAiChatModels(point, deps);
+        // The address and the key are read together: the key goes only to the host that was checked.
+        const fixed: AccessPoint = { ...point, ...requestFields(point) };
+        await checkAccess(fixed, false);
+        return listOpenAiChatModels(fixed, deps);
       }
       return [];
     },

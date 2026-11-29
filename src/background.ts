@@ -18,11 +18,12 @@ import {
   SignInError,
 } from "./ai/chatgptAuth";
 import type { PendingSignIn } from "./ai/chatgptAuth";
-import { isLoopbackHost, privateInit, validateEndpoint } from "./ai/http";
+import { isLoopbackHost, isServicePattern, privateInit, validateEndpoint } from "./ai/http";
 import {
   checkImportedDefinition,
   destinationOf,
-  formerDestinationOf,
+  earlierDestinationsOf,
+  isTypedDestination,
   KEY_REQUIRED_TYPES,
   keyFor,
   newAccessPoint,
@@ -1161,17 +1162,18 @@ async function completeAttempt(pending: StoredSignIn, callbackUrl: string): Prom
   const current = (): boolean => signIn?.state === pending.state;
   try {
     const auth = await withKeepAlive(() => completeSignIn(httpFetch, callbackUrl, pending, Date.now()));
+    /** The reason the new session is not used, and, when OpenAI did not confirm that it ended, that too. */
+    const refused = async (reason: string): Promise<Error> =>
+      new Error((await revoke(auth).catch(() => false)) ? reason : `${reason} ${t("signInSessionOpen")}`);
     if (!current()) {
       // The user cancelled or started again while the code was exchanged: end the new
       // session, and report that this attempt is over rather than a success.
-      await revoke(auth).catch(() => false);
-      throw new Error(t("signInNoneInProgress"));
+      throw await refused(t("signInNoneInProgress"));
     }
     let point = pending.accessPointId === null ? undefined : state.accessPoints.find((item) => item.id === pending.accessPointId);
     if (pending.accessPointId !== null && point?.type !== "chatgpt") {
       // A sign-in again completes only for the service it was started for. That one is gone: nothing is created.
-      await revoke(auth).catch(() => false);
-      throw new Error(t("errorAccessPointGone"));
+      throw await refused(t("errorAccessPointGone"));
     }
     /** A new service that has to wait for the scan of the sent mail before it is switched on. */
     let waits = false;
@@ -1222,7 +1224,12 @@ async function completeAttempt(pending: StoredSignIn, callbackUrl: string): Prom
       }
     }
   } catch (error) {
-    const message = error instanceof SignInError ? tCode("signInError", error.code, error.detail) : errorText(error);
+    // A sign-in refused after OpenAI issued its session ended that session; when OpenAI did not confirm it, the page
+    // says so, as it does when a service is removed.
+    const message =
+      error instanceof SignInError
+        ? `${tCode("signInError", error.code, error.detail)}${error.sessionOpen ? ` ${t("signInSessionOpen")}` : ""}`
+        : errorText(error);
     if (current()) {
       signInError = message;
       // A wrong pasted address can be corrected. Any other failure ends the attempt.
@@ -1406,15 +1413,18 @@ function asKept(value: unknown): string[] {
  * Nothing else that Thunderbird may list among the granted origins is ever given back by these.
  */
 function isServiceHost(origin: string): boolean {
-  return /^https:\/\/[^*/]+\/\*$/.test(origin) || origin === "http://localhost/*" || origin === LOOPBACK_ORIGIN;
+  return isServicePattern(origin);
 }
 
 /**
  * Reads the approved destinations. Before this was stored (the first start after an update), the destinations of the
- * services there are count as approved. At the first start of the version that reads destinations as routes
- * (`routesNew`), a service whose address differs from an agreed destination only by a trailing slash keeps it, because
- * the destination was stored without one; an address with a query or a fragment does not, because no agreement ever
- * named its query.
+ * services there count as approved. An agreement in a form of an earlier version, which named no type and, for a chat
+ * service, not its real route (see earlierDestinationsOf), carries over once to the type and the real route of each
+ * stored service whose earlier form it is, and only while no service of another type has that form too: a service of
+ * another type at the same address, as a replacing import could bring, was never agreed to. At the first start of the
+ * version that reads destinations as routes (`routesNew`), the form before routes counts as well, so that a service
+ * whose address differs from an agreed destination only by a trailing slash keeps it; an address with a query or a
+ * fragment does not, because no agreement ever named its query.
  */
 async function loadApprovals(value: unknown, points: readonly AccessPoint[], routesNew: boolean): Promise<void> {
   if (value === undefined) {
@@ -1422,18 +1432,25 @@ async function loadApprovals(value: unknown, points: readonly AccessPoint[], rou
     await store.set({ [KEY_APPROVED_DESTINATIONS]: [...approved] });
     return;
   }
-  approved = new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
-  if (!routesNew) {
+  const stored = Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+  approved = new Set(stored.filter(isTypedDestination));
+  const earlier = new Set(stored.filter((item) => !isTypedDestination(item)));
+  if (earlier.size === 0) {
     return;
   }
-  const carried = points
-    .filter((point) => formerDestinationOf(point) !== null && approved.has(formerDestinationOf(point) ?? ""))
-    .map((point) => destinationOf(point))
-    .filter((destination): destination is string => destination !== null && !approved.has(destination));
-  if (carried.length > 0) {
-    approved = new Set([...approved, ...carried]);
-    await store.set({ [KEY_APPROVED_DESTINATIONS]: [...approved] });
+  const typesAt = new Map<string, Set<string>>();
+  for (const point of points) {
+    for (const form of earlierDestinationsOf(point, routesNew)) {
+      typesAt.set(form, (typesAt.get(form) ?? new Set<string>()).add(point.type));
+    }
   }
+  for (const point of points) {
+    const destination = destinationOf(point);
+    if (destination !== null && earlierDestinationsOf(point, routesNew).some((form) => earlier.has(form) && typesAt.get(form)?.size === 1)) {
+      approved.add(destination);
+    }
+  }
+  await store.set({ [KEY_APPROVED_DESTINATIONS]: [...approved] });
 }
 
 /** Records the destination the user agreed to with Save, and forgets those no service has any more. */

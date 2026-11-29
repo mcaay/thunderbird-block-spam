@@ -175,8 +175,21 @@ async function readBody(response: Response): Promise<unknown> {
 export const REQUEST_LANGUAGE = "en";
 
 /**
+ * The User-Agent of a request to an AI service or the sign-in, made from Thunderbird's own: the name and the major
+ * version only, for example "Mozilla/5.0 Thunderbird/153". The operating system and the exact version, which
+ * Thunderbird's own User-Agent names, are no business of an AI service either.
+ */
+export function requestUserAgent(own: string): string {
+  const major = /\bThunderbird\/(\d+)/.exec(own)?.[1] ?? /\brv:(\d+)/.exec(own)?.[1];
+  return major === undefined ? "Mozilla/5.0 Thunderbird" : `Mozilla/5.0 Thunderbird/${major}`;
+}
+
+export const REQUEST_USER_AGENT = requestUserAgent(typeof navigator === "undefined" ? "" : navigator.userAgent);
+
+/**
  * What every request to an AI service or the sign-in carries: no cookies or stored logins of Thunderbird
- * (`credentials: "omit"`), and "en" in place of the user's list of languages. Plain header objects stay plain.
+ * (`credentials: "omit"`), "en" in place of the user's list of languages, and the User-Agent above in place of
+ * Thunderbird's own. Plain header objects stay plain.
  */
 export function privateInit(init: RequestInit = {}): RequestInit {
   const headers: Record<string, string> = {};
@@ -184,12 +197,24 @@ export function privateInit(init: RequestInit = {}): RequestInit {
     headers[name] = value;
   });
   headers["accept-language"] = REQUEST_LANGUAGE;
+  headers["user-agent"] = REQUEST_USER_AGENT;
   return { ...init, headers, credentials: "omit" };
 }
 
 /** Asked right before a request that carries the mail: when the answer is false, nothing is sent. */
 export async function confirmSend(beforeSend: (() => Promise<boolean>) | undefined): Promise<void> {
   if (beforeSend !== undefined && !(await beforeSend())) {
+    throw new SendCancelled();
+  }
+}
+
+/**
+ * Called with nothing awaited between it and the request that carries the mail: when the service changed since its
+ * request was read (another address, key or model saved meanwhile), nothing is sent. A key read for one address
+ * never goes to another one.
+ */
+export function assertUnchanged(changed: (() => boolean) | undefined): void {
+  if (changed?.() === true) {
     throw new SendCancelled();
   }
 }
@@ -283,7 +308,9 @@ export function postForm(
 
 /**
  * Endpoints on loopback addresses may use http. All others must use https. An address with a user name or a
- * password is refused ("secret"): a key belongs in the key field, never in an address that is exported.
+ * password is refused ("secret"): a key belongs in the key field, never in an address that is exported. An address
+ * must name one server: a host with "*" (also written as %2A), which a host permission would read as every server of
+ * a domain or every server at all, is not valid.
  */
 export function validateEndpoint(raw: string): { ok: true; url: URL } | { ok: false; reason: "invalid" | "insecure" | "secret" } {
   let url: URL;
@@ -295,6 +322,9 @@ export function validateEndpoint(raw: string): { ok: true; url: URL } | { ok: fa
   if (url.username !== "" || url.password !== "") {
     return { ok: false, reason: "secret" };
   }
+  if (!isConcreteHost(url.hostname)) {
+    return { ok: false, reason: "invalid" };
+  }
   if (url.protocol === "https:") {
     return { ok: true, url };
   }
@@ -304,11 +334,44 @@ export function validateEndpoint(raw: string): { ok: true; url: URL } | { ok: fa
   return { ok: false, reason: "invalid" };
 }
 
+/** True for a host name that names one server: not empty, and no "*", which a match pattern reads as any host. */
+export function isConcreteHost(hostname: string): boolean {
+  return hostname !== "" && !hostname.includes("*");
+}
+
 export function isLoopbackHost(hostname: string): boolean {
   return hostname === "localhost" || hostname === "127.0.0.1";
 }
 
-/** The host permission pattern for an endpoint, for example https://api.openai.com/*. */
+/**
+ * The host permission pattern for an endpoint, for example https://api.openai.com/*. Only for one server: a host
+ * that is not one is refused here too, so that no request for every host can be built from an address.
+ */
 export function originPattern(url: URL): string {
+  if (!isConcreteHost(url.hostname)) {
+    throw new TypeError("the address names no single server");
+  }
   return `${url.protocol}//${url.hostname}/*`;
+}
+
+/**
+ * True for the host permission of one AI service as the add-on builds it: https on one server, or a loopback address
+ * over http. A pattern for many servers is never one.
+ */
+export function isServicePattern(origin: string): boolean {
+  return /^https:\/\/[^*/?#@\s]+\/\*$/.test(origin) || origin === "http://localhost/*" || origin === "http://127.0.0.1/*";
+}
+
+/**
+ * The address a request is posted to, as fetch sends it: valid by the rules above, with its fragment, which never
+ * leaves the computer, dropped. Null when it is not valid. The consent dialog names this address, the agreement
+ * holds it and the request goes to it.
+ */
+export function requestAddress(raw: string): string | null {
+  const checked = validateEndpoint(raw);
+  if (!checked.ok) {
+    return null;
+  }
+  checked.url.hash = "";
+  return checked.url.href;
 }

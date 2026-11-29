@@ -2093,6 +2093,15 @@
   "plainModelHint": {
     "message": "Użyj zwykłego modelu, bez narzędzi i konektorów do poczty, plików czy internetu, bo trafia do niego treść poczty od nieznanych nadawców."
   },
+  "signInSessionOpen": {
+    "message": "OpenAI nie potwierdziło zakończenia sesji tego logowania. Aplikację możesz odłączyć w ustawieniach ChatGPT."
+  },
+  "modelSearch": {
+    "message": "Szukaj modelu"
+  },
+  "modelsShown": {
+    "message": "Menu pokazuje $1 z $2 modeli. Wpisz część nazwy, aby znaleźć inny."
+  },
   "signInError_provider_unknown": {
     "message": "OpenAI zgłosiło błąd, którego Block Spam nie zna. Rozpocznij logowanie ponownie."
   },

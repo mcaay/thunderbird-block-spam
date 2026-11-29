@@ -1818,6 +1818,29 @@ describe("ChatGPT sign-in", () => {
     return { fake, openai, background };
   }
 
+  it("ends the session of a sign-in refused after the exchange, and says so when OpenAI does not confirm it", async () => {
+    for (const status of [200, 503]) {
+      const { fake, openai, background } = await setup();
+      const exchange = openai.handlers[TOKEN_URL];
+      // Plan use was not granted: the sign-in is refused after OpenAI issued its session.
+      openai.handlers[TOKEN_URL] = async (request) => {
+        const answer = await (exchange as Handler)(request);
+        const body = (await answer.json()) as Record<string, unknown>;
+        return jsonResponse({ ...body, scope: "openid profile email offline_access" });
+      };
+      openai.handlers[REVOKE_URL] = () => new Response("", { status });
+      const callback = await startSignIn(background, openai.session);
+      openai.release();
+      const reply = await background.send("finishSignIn", { url: callback });
+      expect(reply).toMatchObject({ ok: false });
+      const error = reply.ok ? "" : reply.error;
+      expect(error).toContain("signInError_plan_not_enabled");
+      expect(error.includes("signInSessionOpen"), String(status)).toBe(status !== 200);
+      expect(openai.revoked()).toEqual(["refresh-new"]);
+      expect(chatgptPoints(fake)).toEqual([]);
+    }
+  });
+
   it("exchanges a code once when the capture and a pasted address both arrive", async () => {
     const { fake, openai, background } = await setup();
     const callback = await startSignIn(background, openai.session);
@@ -2546,7 +2569,7 @@ describe("the destinations agreed to", () => {
     const http = fakeFetch(answer);
     const background = await loadBackground(fake, http.fetch);
     await settle();
-    expect(fake.storage.approvedDestinations).toEqual(["http://localhost:11434/v1"]);
+    expect(fake.storage.approvedDestinations).toEqual(["openai-chat http://localhost:11434/v1/chat/completions"]);
     expect(await background.send("testAccessPoint", { id: "ollama" })).toMatchObject({ ok: true, result: { ok: true } });
   });
 
@@ -2577,7 +2600,57 @@ describe("the destinations agreed to", () => {
     expect(http.requests.map((request) => request.url)).toEqual(["http://localhost:9999/v1/chat/completions"]);
     // A destination no service has any more is forgotten.
     await background.send("removeAccessPoint", { id: "imported" });
-    expect(fake.storage.approvedDestinations).toEqual(["http://localhost:11434/v1"]);
+    expect(fake.storage.approvedDestinations).toEqual(["openai-chat http://localhost:11434/v1/chat/completions"]);
+  });
+
+  it("carry an agreement of an earlier version over only to the type and the real route it was given for", async () => {
+    // The earlier form named neither the type nor /chat/completions. A decision model and a chat service at the same
+    // address share it, so it cannot tell which of them was agreed to: neither keeps it.
+    const decision = accessPoint({ id: "decision", type: "systemone", endpoint: "http://localhost:8000/v1", model: "", apiKey: "" });
+    const chat = accessPoint({ id: "chat", type: "openai-chat", endpoint: "http://localhost:8000/v1", model: "m", apiKey: "" });
+    const fake = new FakeBrowser({
+      [KEY_SETTINGS]: defaultSettings(Date.now()),
+      [KEY_ACCESS_POINTS]: [ollama, decision, chat],
+      consentBeforePrompt: false,
+      approvedDestinations: ["http://localhost:11434/v1", "http://localhost:8000/v1"],
+    });
+    fake.granted.add("http://localhost/*");
+    const http = fakeFetch(answer);
+    const background = await loadBackground(fake, http.fetch);
+    await settle();
+    expect(fake.storage.approvedDestinations).toEqual(["openai-chat http://localhost:11434/v1/chat/completions"]);
+    for (const id of ["decision", "chat"]) {
+      expect(await background.send("testAccessPoint", { id }), id).toMatchObject({ ok: true, result: { ok: false } });
+    }
+    expect(await background.send("testAccessPoint", { id: "ollama" })).toMatchObject({ ok: true, result: { ok: true } });
+    expect(http.requests.map((request) => request.url)).toEqual(["http://localhost:11434/v1/chat/completions"]);
+  });
+
+  it("never stay with an import that changes the type of a service at the same address", async () => {
+    // A decision model at a gateway was agreed to. A chat service at the same address posts to another route
+    // (/chat/completions), and a decision model at the chat route reads another consent dialog.
+    const gateway = accessPoint({ id: "gateway", name: "Gateway", type: "systemone", endpoint: "http://localhost:8000/v1", model: "", apiKey: "" });
+    for (const [points, imported] of [
+      [[gateway], { type: "openai-chat", name: "Gateway", enabled: true, endpoint: "http://localhost:8000/v1", model: "m" }],
+      [[ollama], { type: "systemone", name: "Decision", enabled: true, endpoint: "http://localhost:11434/v1/chat/completions", model: "" }],
+    ] as const) {
+      const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [...points] });
+      fake.granted.add("http://localhost/*");
+      const http = fakeFetch((request) => (request.url.endsWith("/chat/completions") && imported.type === "openai-chat" ? answer() : jsonResponse({ answers: { spam: { type: "noul", noul: 0.9 } } })));
+      const background = await loadBackground(fake, http.fetch);
+      await settle();
+      expect(fake.storage.approvedDestinations).toHaveLength(1);
+      const exported = await background.send("exportData", {});
+      if (!exported.ok) {
+        throw new Error(exported.error);
+      }
+      const file = { ...(exported.result.file as unknown as Record<string, unknown>), accessPoints: [imported] };
+      expect(await background.send("importData", { file, mode: "replace" })).toMatchObject({ ok: true });
+      expect(fake.storage.approvedDestinations, imported.type).toEqual([]);
+      const id = stored(fake)[0]?.id ?? "";
+      expect(await background.send("testAccessPoint", { id })).toMatchObject({ ok: true, result: { ok: false } });
+      expect(http.requests, imported.type).toHaveLength(0);
+    }
   });
 
   it("carry over once to the route of a stored service that only adds a trailing slash, never to one with a query", async () => {

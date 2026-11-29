@@ -7,7 +7,7 @@ import { DIAGNOSTICS } from "../core/diagnostics";
 import { AccessPointError } from "../core/chain";
 import { llmInstructions, llmPayload, markerToken, parseLlmScore } from "../core/score";
 import type { AccessPoint } from "../core/types";
-import { confirmSend, postJson, statusError } from "./http";
+import { assertUnchanged, confirmSend, postJson, statusError } from "./http";
 import type { FetchLike } from "./http";
 
 export const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
@@ -38,32 +38,31 @@ export async function scoreAnthropic(
   point: AccessPoint,
   prompt: string,
   payload: string,
-  deps: { fetch: FetchLike; now: () => number; beforeSend?: () => Promise<boolean> },
+  deps: { fetch: FetchLike; now: () => number; beforeSend?: () => Promise<boolean>; changed?: () => boolean },
 ): Promise<number> {
+  // The key and the model are read together, before anything is awaited.
   const withFallback = FALLBACK_MODELS.has(point.model);
   const token = markerToken();
+  const headers = {
+    "x-api-key": point.apiKey,
+    "anthropic-version": ANTHROPIC_VERSION,
+    // The request comes from an add-on page and carries an Origin header. The API
+    // accepts such requests only with this header.
+    "anthropic-dangerous-direct-browser-access": "true",
+    ...(withFallback ? { "anthropic-beta": FALLBACK_BETA } : {}),
+  };
+  const request = {
+    model: point.model,
+    max_tokens: MAX_TOKENS,
+    system: llmInstructions(prompt, token),
+    messages: [{ role: "user", content: llmPayload(payload, token) }],
+    output_config: { effort: EFFORT },
+    // "default" lets the API choose the fallback model by the kind of refusal.
+    ...(withFallback ? { fallbacks: "default" } : {}),
+  };
   await confirmSend(deps.beforeSend);
-  const response = await postJson(
-    deps.fetch,
-    ANTHROPIC_MESSAGES_URL,
-    {
-      "x-api-key": point.apiKey,
-      "anthropic-version": ANTHROPIC_VERSION,
-      // The request comes from an add-on page and carries an Origin header. The API
-      // accepts such requests only with this header.
-      "anthropic-dangerous-direct-browser-access": "true",
-      ...(withFallback ? { "anthropic-beta": FALLBACK_BETA } : {}),
-    },
-    {
-      model: point.model,
-      max_tokens: MAX_TOKENS,
-      system: llmInstructions(prompt, token),
-      messages: [{ role: "user", content: llmPayload(payload, token) }],
-      output_config: { effort: EFFORT },
-      // "default" lets the API choose the fallback model by the kind of refusal.
-      ...(withFallback ? { fallbacks: "default" } : {}),
-    },
-  );
+  assertUnchanged(deps.changed);
+  const response = await postJson(deps.fetch, ANTHROPIC_MESSAGES_URL, headers, request);
   if (!response.ok) {
     throw statusError(response.status, response.body, response.retryAfter, deps.now());
   }
