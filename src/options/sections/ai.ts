@@ -88,7 +88,6 @@ function isLocal(endpoint: string): boolean {
   return checked.ok && isLoopbackHost(checked.url.hostname);
 }
 
-
 /** The item of the model menu that leads back to the text field. No model has this name. */
 const OTHER_MODEL = "\u0000other";
 /** The menu of loaded models shows at most this many at a time; a longer list gets a search under the menu. */
