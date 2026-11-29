@@ -7,7 +7,7 @@ import { COMMANDS } from "./commandNames";
 import type { CommandName } from "./commandNames";
 import { applyCommand, commandEffect, commandTarget, isOwnCopy, undoneEntries } from "./commands";
 import type { CommandMessage, CommandPlan, UndoneEntry } from "./commands";
-import { decideMessage, errorText, isDeferred, MessageReader, REASONS, scorePayload } from "./decision";
+import { decideMessage, errorText, isDeferred, listedByVerdict, MessageReader, REASONS, scorePayload } from "./decision";
 import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtected, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders } from "./folders";
@@ -868,7 +868,7 @@ export class Engine {
     }
     this.readHeaders = null;
     if (isDeferred(entry)) {
-      if (!this.listedByVerdict(entry)) {
+      if (!listedByVerdict(entry, state.entries)) {
         // The decision was not made (something changed meanwhile): the message is not recorded as processed, so that
         // the next check decides it by the state then. Checked before the copy is added, since a new object is no
         // longer the deferred one. Mail that went to a service before that stays on the record: an entry says where
@@ -891,23 +891,6 @@ export class Engine {
     entry = { ...entry, ...sentFields(sent), ...copyOf(message, id) };
     // One write: the decision is logged and the message recorded as processed together.
     await state.log(entry, { kind: "in", ids: [id], now: now() });
-  }
-
-  /**
-   * Whether a decision that was called off had already put its sender on the black list by an AI verdict: the entry
-   * its detail names ("<value> [<scope>]") is on the black list as one the AI added.
-   */
-  private listedByVerdict(entry: LogEntry): boolean {
-    if (entry.outcome !== "spam" || entry.reason !== REASONS.aiAbove) {
-      return false;
-    }
-    const at = entry.detail.lastIndexOf(" [");
-    if (at === -1 || !entry.detail.endsWith("]")) {
-      return false;
-    }
-    const value = entry.detail.slice(0, at);
-    const listed = this.deps.state.entries.get(entryKey(value.includes("@") ? "address" : "domain", value, entry.detail.slice(at + 2, -1)));
-    return listed?.list === "black" && listed.source === "ai";
   }
 
   /** Runs the screening sweep when a white list entry was added since the last one. */

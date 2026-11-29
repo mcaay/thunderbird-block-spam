@@ -11,6 +11,7 @@ import type { EffectiveSender } from "./forward";
 import { DELIVERY_HEADERS, learnRecipients, recipientsOf, sentByUser } from "./learning";
 import type { SentCopyContext } from "./learning";
 import { aiListedAnotherAddress, entryKey, keyOf, matchSender } from "./lists";
+import type { EntryMap } from "./lists";
 import { neverBlockedDomains } from "./logAction";
 import { logEntry } from "./log";
 import { processedId } from "./processed";
@@ -387,6 +388,18 @@ export function repliedIds(headers: Record<string, string[]>): string[] {
 
 /** Decisions that were not made: the message is left for the next check. See isDeferred. */
 const deferredEntries = new WeakSet<LogEntry>();
+/** The key of the black list entry an AI verdict names in the detail of its decision, see listedByVerdict. */
+const verdictEntries = new WeakMap<LogEntry, string>();
+
+/**
+ * Whether a decision that was called off had already put its sender on the black list by an AI verdict: the entry
+ * the verdict named is on the black list as one the AI added.
+ */
+export function listedByVerdict(entry: LogEntry, entries: EntryMap): boolean {
+  const key = entry.outcome === "spam" && entry.reason === REASONS.aiAbove ? verdictEntries.get(entry) : undefined;
+  const listed = key === undefined ? undefined : entries.get(key);
+  return listed?.list === "black" && listed.source === "ai";
+}
 
 /**
  * True for an entry of a decision that was not made, because something changed while the message was handled
@@ -1128,6 +1141,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   }
   const scope = state.newEntryScope(message.accountId);
   const detail = `${target.value} [${scope}]`;
+  verdictEntries.set(entry, entryKey(target.kind, target.value, scope));
   if (!observing()) {
     if (!active()) {
       return defer();
