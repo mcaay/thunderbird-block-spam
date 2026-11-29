@@ -332,6 +332,8 @@ export interface DecisionDeps {
   now: () => number;
   accountName(accountId: string): string;
   junkFolder(accountId: string): Promise<FolderRef | null>;
+  /** True when the last watch could not read every Sent folder of the account: its mail from unknown senders waits. */
+  sentUnread?(accountId: string): boolean;
 }
 
 /** What scoring gave. `withheld`: the payload was never sent, see Payload. */
@@ -586,6 +588,11 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
     return byList(match);
   }
   unlisted = true;
+  if (deps.sentUnread?.(message.accountId) === true) {
+    // A Sent folder of the account could not be read: someone the user wrote to from another device may not be on the
+    // white list yet. Mail from unknown senders waits, neither sent nor moved, until the Sent folders are read.
+    return defer();
+  }
   if (!accountAsksAi(state.settings, message.accountId)) {
     // The user keeps this account away from AI services: nothing more of the message is read.
     return noVerdict(REASONS.aiOffAccount, "");
@@ -645,7 +652,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
     const go = wanted(point);
     if (go && !counted) {
       counted = true;
-      state.ceiling.record(now());
+      await state.ceiling.record(now());
     }
     return go;
   });

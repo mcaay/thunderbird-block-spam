@@ -48,6 +48,14 @@ export interface MimePart {
   parts: MimePart[];
 }
 
+/** Thrown by the mail layer for a folder that does not exist (any more): it holds nothing to read. */
+export class FolderNotFound extends Error {
+  constructor(folder: FolderRef) {
+    super(`folder not found: ${folderKey(folder)}`);
+    this.name = "FolderNotFound";
+  }
+}
+
 /** Thrown by the AI layer when `beforeSend` answers false: nothing was sent. */
 export class SendCancelled extends Error {
   constructor() {

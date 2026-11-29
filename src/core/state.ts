@@ -14,6 +14,8 @@ import {
   KEY_ENTRIES,
   KEY_LOG_META,
   KEY_META,
+  KEY_SCORING_LEDGER,
+  KEY_SENT_WATCHED,
   KEY_SETTINGS,
   logChunkKey,
   PREFIX_PROCESSED_IN,
@@ -74,6 +76,22 @@ function validateScanned(value: unknown): ScannedAccount[] | null {
   });
 }
 
+/**
+ * The stored moments of the Sent watch, read leniently: a value that is not a time is left out, and then the watch
+ * reads from the previous tick, as before the moments were kept.
+ */
+function sentWatchedFrom(value: unknown): Map<string, number> {
+  const watched = new Map<string, number>();
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    for (const [accountId, time] of Object.entries(value)) {
+      if (typeof time === "number" && Number.isFinite(time)) {
+        watched.set(accountId, time);
+      }
+    }
+  }
+  return watched;
+}
+
 /** Entries that only a scan of the sent mail writes. */
 function holdsScanEntries(entries: EntryMap): boolean {
   return [...entries.values()].some((entry) => entry.source === "scan");
@@ -106,6 +124,11 @@ export class AppState {
    * permissions, that permission missing after this means the user withdrew it, and nothing is sent.
    */
   mailConsentSeen: boolean;
+  /**
+   * Per account, when a watch that read every Sent folder of it started. The next watch reads from there (minus the
+   * window for late arrivals), so that a time in which the folders could not be read is caught up, however long.
+   */
+  readonly sentWatched: Map<string, number>;
   /** Set when a white list entry was added. Cleared by the screening sweep. */
   whiteAdded = false;
 
@@ -115,8 +138,8 @@ export class AppState {
   readonly authServ: AuthServMemory;
   /** The senders whose mail passed in a real decision of the log. */
   readonly passed = new PassedIndex();
-  /** How many messages were sent for scoring in the last hour. */
-  readonly ceiling = new ScoringCeiling();
+  /** How many messages were sent for scoring in the last hour, kept under its own key, apart from the log. */
+  readonly ceiling: ScoringCeiling;
 
   private readonly processed: Record<ProcessedKind, ProcessedSet>;
   private logMeta: LogMeta;
@@ -139,6 +162,7 @@ export class AppState {
       lastLogChunk: LogEntry[];
       logEntries: LogEntry[];
       authServ: unknown;
+      sentWatched: unknown;
     },
   ) {
     this.settings = parts.settings;
@@ -154,6 +178,8 @@ export class AppState {
     this.logMeta = parts.logMeta;
     this.lastLogChunk = parts.lastLogChunk;
     this.authServ = new AuthServMemory(store, KEY_AUTHSERV, parts.authServ);
+    this.sentWatched = sentWatchedFrom(parts.sentWatched);
+    this.ceiling = new ScoringCeiling((times) => this.put({ [KEY_SCORING_LEDGER]: times }));
     for (const entry of parts.logEntries) {
       this.passed.add(entry);
     }
@@ -259,9 +285,15 @@ export class AppState {
       lastLogChunk,
       logEntries,
       authServ: raw[KEY_AUTHSERV],
+      sentWatched: raw[KEY_SENT_WATCHED],
     });
-    // The messages sent for scoring in the last hour, by the log: the ceiling holds across an unload of the background.
-    state.ceiling.seed(logEntries, now);
+    // The messages sent for scoring in the last hour: the ceiling holds across an unload of the background, whatever
+    // happens to the log. Before its ledger was kept, the log tells them, once.
+    if (raw[KEY_SCORING_LEDGER] === undefined) {
+      state.ceiling.seed(logEntries, now);
+    } else {
+      state.ceiling.load(raw[KEY_SCORING_LEDGER], now);
+    }
     return state;
   }
 
@@ -347,6 +379,17 @@ export class AppState {
   async setLastTick(time: number): Promise<void> {
     this.lastTick = time;
     await this.saveMeta();
+  }
+
+  /** Remembers that a watch which started at `time` read every Sent folder of these accounts, see sentWatched. One write. */
+  async recordSentWatch(accountIds: readonly string[], time: number): Promise<void> {
+    if (accountIds.length === 0) {
+      return;
+    }
+    for (const accountId of accountIds) {
+      this.sentWatched.set(accountId, time);
+    }
+    await this.put({ [KEY_SENT_WATCHED]: Object.fromEntries(this.sentWatched) });
   }
 
   /** Remembers a scan of the sent mail that ran to its end, see sentScanAt and scanned: what it read joins the record. */

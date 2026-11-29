@@ -1,7 +1,7 @@
 // Orchestration of learning, the incoming pipeline, sweeps, scans and commands.
 // Everything here works against ports, so it runs unchanged under test.
 
-import { normalizeAddress } from "./address";
+import { isPublic, normalizeAddress, ownDomains, parseSender } from "./address";
 import { AccessPointError } from "./chain";
 import { applyCommand, commandEffect, COMMANDS, commandTarget, undoneEntries } from "./commands";
 import type { CommandMessage, CommandName, CommandPlan, UndoneEntry } from "./commands";
@@ -18,7 +18,7 @@ import type { LogAction, LogChange } from "./logAction";
 import { moveMessages } from "./move";
 import { SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort } from "./ports";
-import { folderKey, sameFolder } from "./ports";
+import { folderKey, FolderNotFound, sameFolder } from "./ports";
 import { legacyProcessedId, PROCESSED_KEEP_DAYS, processedId } from "./processed";
 import { isSpam } from "./score";
 import type { AppState, ProcessedKind } from "./state";
@@ -89,6 +89,11 @@ export interface ScanProgress {
   folder: FolderRef | null;
   scanned: number;
   added: number;
+  /**
+   * Messages read that the user did not write (see Engine.writtenByUser), so that nobody was learned from them. Missing
+   * before the scan reports for the first time.
+   */
+  skipped?: number;
   errors: string[];
   /**
    * How many messages the scan will read, when that is known: the Sent folders say how
@@ -329,6 +334,12 @@ export class Engine {
   private releasesWait = false;
   /** Parsed recipient header values, to spare one parser call per repeated recipient. */
   private readonly parsedRecipients = new Map<string, string[]>();
+  /**
+   * The accounts of which the last watch could not read every Sent folder: someone the user wrote to from another
+   * device may not be on the white list yet, so mail from unknown senders of these accounts waits. Set by each watch,
+   * which runs before every decision of a job.
+   */
+  private sentUnread = new Set<string>();
   /** The headers the tick read to tell when a message arrived, so that its decision does not read them again. */
   private readHeaders: { id: number; headers: Promise<Record<string, string[]>> } | null = null;
   /** The mail layer for decisions: the headers of the message just read come from readHeaders. */
@@ -389,6 +400,7 @@ export class Engine {
       now: this.deps.now,
       accountName: context.accountName,
       junkFolder: async (accountId) => context.junk(accountId),
+      sentUnread: (accountId) => this.sentUnread.has(accountId),
     };
   }
 
@@ -455,12 +467,20 @@ export class Engine {
     await state.pruneProcessed(started);
   }
 
-  /** Learns from sent messages dated after the previous tick minus 48 hours, and not before `notBefore`. */
-  private async watchSentFolders(context: Context, notBefore = 0): Promise<void> {
+  /**
+   * Learns from sent messages dated after the last watch that read every Sent folder of their account, minus 48 hours
+   * for mail that reaches a Sent folder late (before such a watch: the previous tick). An account of which a folder
+   * cannot be read keeps its moment, so that the next watch catches up, also beyond 48 hours, and its mail from
+   * unknown senders waits until then (sentUnread). A folder that no longer exists holds nothing to learn.
+   */
+  private async watchSentFolders(context: Context): Promise<void> {
     const { state, mail, now } = this.deps;
+    const started = now();
     const installedAt = state.settings.installedAt;
-    const since = Math.max(installedAt, (state.lastTick ?? installedAt) - WINDOW_MS, notBefore);
-    for (const folder of resolveSentFolders(context.sentDefaults, state.settings)) {
+    const folders = resolveSentFolders(context.sentDefaults, state.settings);
+    const unread = new Set<string>();
+    for (const folder of folders) {
+      const since = Math.max(installedAt, (state.sentWatched.get(folder.accountId) ?? state.lastTick ?? installedAt) - WINDOW_MS);
       try {
         for await (const page of mail.messagesSince(folder, since)) {
           const fresh: string[] = [];
@@ -472,7 +492,8 @@ export class Engine {
             }
             const learned = await this.learnMessage(message, context.own, "sent");
             changed += learned.changed;
-            // A message whose recipients the parser could not read is tried again with the next tick.
+            // A message whose recipients the parser could not read is tried again with the next tick. One the user
+            // did not write is recorded: it teaches nothing, now or later.
             if (learned.unreadable === null) {
               fresh.push(seen.id);
             }
@@ -484,9 +505,15 @@ export class Engine {
           await state.markProcessedMany("sent", fresh, now());
         }
       } catch (error) {
+        if (!(error instanceof FolderNotFound)) {
+          unread.add(folder.accountId);
+        }
         this.warn(`Sent folder ${folder.path} could not be read`, error);
       }
     }
+    this.sentUnread = unread;
+    const read = [...new Set(folders.map((folder) => folder.accountId))].filter((accountId) => !unread.has(accountId));
+    await state.recordSentWatch(read, started);
   }
 
   /**
@@ -502,16 +529,56 @@ export class Engine {
     return { id, done: state.holdsLegacyProcessed(kind) && state.isProcessed(kind, await legacyProcessedId(message)) };
   }
 
+  /** The addresses of a header value by Thunderbird's parser. The same values appear again and again in a Sent folder. */
+  private async parsedAddresses(raw: string): Promise<string[]> {
+    let parsed = this.parsedRecipients.get(raw);
+    if (parsed === undefined) {
+      parsed = await this.deps.mail.parseAddresses(raw);
+      if (this.parsedRecipients.size >= RECIPIENT_CACHE_LIMIT) {
+        this.parsedRecipients.clear();
+      }
+      this.parsedRecipients.set(raw, parsed);
+    }
+    return parsed;
+  }
+
   /**
-   * Learns the To, Cc and Bcc recipients of one sent message. Returns the number of changed entries, and the first
-   * failure of the address parser (an exception, not a value that holds no address), or null.
+   * Whether the user wrote a message of a Sent folder: every author in its From is one of the user's addresses or at
+   * a domain of the user's own (not at a public provider). A server rule or an address with a tag can file mail of
+   * someone else there, and its recipients are not the user's contacts. The error when Thunderbird's parser fails.
+   */
+  private async writtenByUser(message: MessageInfo, own: ReadonlySet<string>): Promise<boolean | { error: unknown }> {
+    let authors: string[];
+    try {
+      authors = message.author.trim() === "" ? [] : await this.parsedAddresses(message.author);
+    } catch (error) {
+      this.warn("An author could not be parsed", error);
+      return { error };
+    }
+    const { publicDomains } = this.deps.state;
+    const domains = ownDomains(own, publicDomains);
+    const senders = authors.map(parseSender);
+    return senders.length > 0 && senders.every((sender) => sender !== null && (own.has(sender.address) || (!isPublic(sender, publicDomains) && domains.has(sender.domain))));
+  }
+
+  /**
+   * Learns the To, Cc and Bcc recipients of one sent message. A message of a Sent folder (`live` false) teaches only
+   * when the user wrote it, see writtenByUser; `skipped` says that it did not. Returns the number of changed entries,
+   * and the first failure of the address parser (an exception, not a value that holds no address), or null.
    */
   private async learnMessage(
     message: MessageInfo,
     own: ReadonlySet<string>,
     source: "sent" | "scan",
-  ): Promise<{ changed: number; unreadable: { error: unknown } | null }> {
-    const { state, mail, now } = this.deps;
+    live = false,
+  ): Promise<{ changed: number; unreadable: { error: unknown } | null; skipped: boolean }> {
+    const { state, now } = this.deps;
+    if (!live) {
+      const written = await this.writtenByUser(message, own);
+      if (written !== true) {
+        return { changed: 0, unreadable: written === false ? null : written, skipped: written === false };
+      }
+    }
     const addresses: string[] = [];
     let unreadable: { error: unknown } | null = null;
     for (const raw of [...message.recipients, ...message.ccList, ...message.bccList]) {
@@ -519,16 +586,7 @@ export class Engine {
         continue;
       }
       try {
-        // The same recipients appear again and again in a Sent folder.
-        let parsed = this.parsedRecipients.get(raw);
-        if (parsed === undefined) {
-          parsed = await mail.parseAddresses(raw);
-          if (this.parsedRecipients.size >= RECIPIENT_CACHE_LIMIT) {
-            this.parsedRecipients.clear();
-          }
-          this.parsedRecipients.set(raw, parsed);
-        }
-        addresses.push(...parsed);
+        addresses.push(...(await this.parsedAddresses(raw)));
       } catch (error) {
         this.warn("A recipient could not be parsed", error);
         unreadable ??= { error };
@@ -546,7 +604,7 @@ export class Engine {
       },
       addresses,
     );
-    return { changed, unreadable };
+    return { changed, unreadable, skipped: false };
   }
 
   /** Live send: teaches the recipients immediately. */
@@ -567,7 +625,7 @@ export class Engine {
       size: 0,
       read: true,
     };
-    if ((await this.learnMessage(message, context.own, "sent")).changed > 0) {
+    if ((await this.learnMessage(message, context.own, "sent", true)).changed > 0) {
       state.whiteAdded = true;
       await state.saveEntries();
       await this.sweepScreening(context);
@@ -665,8 +723,8 @@ export class Engine {
   /**
    * Fast path for messages.onNewMailReceived. Uses the same handler as the tick, and like the tick it reads the Sent
    * folders first, so that a reply to mail the user sent from a phone or webmail comes from someone on the white list
-   * once Thunderbird holds that mail in a Sent folder. They are read back 48 hours at most, so that the cost of every
-   * new message does not grow while the periodic check is off; the tick reaches further back.
+   * once Thunderbird holds that mail in a Sent folder. They are read from the last watch that read them (see
+   * watchSentFolders), so that each new message costs only what was sent since, also while the periodic check is off.
    * Mail that arrived before the second in which protection was switched on is never handled.
    */
   async handleNewMail(folder: FolderRef, pages: AsyncIterable<MessageInfo[]>): Promise<void> {
@@ -680,7 +738,7 @@ export class Engine {
     if (!monitored.some((candidate) => sameFolder(candidate, folder))) {
       return;
     }
-    await this.watchSentFolders(context, this.deps.now() - WINDOW_MS);
+    await this.watchSentFolders(context);
     // The later of the two moments: protection as a whole, and this account when it was switched on again by hand.
     const protectionOnAt = Math.max(wholeSecond(state.settings.protectionOnAt ?? 0), wholeSecond(accountProtectedSince(state.settings, folder.accountId)));
     for await (const page of pages) {
@@ -928,6 +986,7 @@ export class Engine {
       folder: null,
       scanned: 0,
       added: 0,
+      skipped: 0,
       errors: [],
       total: null,
       untilEndDate: stopsBeforeNow(options, this.deps.now()),
@@ -962,6 +1021,9 @@ export class Engine {
             }
             const learned = await this.learnMessage(message, context.own, "scan");
             changed += learned.changed;
+            if (learned.skipped) {
+              progress.skipped = (progress.skipped ?? 0) + 1;
+            }
             if (learned.unreadable !== null && !unreadable) {
               unreadable = true;
               // Said in the language of the page; the platform's own words go to the console.

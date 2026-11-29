@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import { AccessPointError } from "../../src/core/chain";
-import { KEY_ACCESS_POINTS, KEY_ENTRIES } from "../../src/core/keys";
+import { KEY_ACCESS_POINTS, KEY_ENTRIES, KEY_SCORING_LEDGER } from "../../src/core/keys";
 import { REASON_UNDECIDED, validateLogEntry } from "../../src/core/log";
 import { SendCancelled } from "../../src/core/ports";
 import type { AiPort } from "../../src/core/ports";
@@ -222,21 +222,21 @@ describe("the record of where the mail went", () => {
 
 describe("the hourly ceiling", () => {
   /** Fills the ceiling up to `count` messages sent now. */
-  function fill(h: Harness, count: number): void {
+  async function fill(h: Harness, count: number): Promise<void> {
     for (let index = 0; index < count; index += 1) {
-      h.state.ceiling.record(h.clock.now);
+      await h.state.ceiling.record(h.clock.now);
     }
   }
 
   it("counts a message once, when the first service gets its mail, whichever services get it", async () => {
     const h = await ready();
     askingAi(h, failsFirst);
-    fill(h, SCORING_PER_HOUR - 2);
+    await fill(h, SCORING_PER_HOUR - 2);
     h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
     await h.engine.tick();
     expect(h.log()).toMatchObject([{ sentTo: ["A", "B"] }]);
     expect(h.state.ceiling.pausedUntil(h.clock.now)).toBeNull();
-    fill(h, 1);
+    await fill(h, 1);
     expect(h.state.ceiling.pausedUntil(h.clock.now)).not.toBeNull();
   });
 
@@ -245,14 +245,14 @@ describe("the hourly ceiling", () => {
     h.ai.score = async () => {
       throw new AccessPointError("auth", "the host is not allowed");
     };
-    fill(h, SCORING_PER_HOUR - 1);
+    await fill(h, SCORING_PER_HOUR - 1);
     h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
     await h.engine.tick();
     expect(h.log()).toMatchObject([{ outcome: "no-verdict", reason: "ai-failed" }]);
     expect(h.state.ceiling.pausedUntil(h.clock.now)).toBeNull();
   });
 
-  it("holds across an unload of the background: the log of the last hour counts again, without tests", async () => {
+  it("counts the log of the last hour once, without tests, at the first start before its own ledger was kept", async () => {
     const h = await ready();
     const entry: LogEntry = {
       time: h.clock.now,
@@ -282,8 +282,41 @@ describe("the hourly ceiling", () => {
     await h.state.log({ ...entry, outcome: "trusted", reason: "white-address" });
     const loaded = await reload(h.store, h.clock.now);
     expect(loaded.ceiling.pausedUntil(h.clock.now)).toBeNull();
-    loaded.ceiling.record(h.clock.now);
+    await loaded.ceiling.record(h.clock.now);
     // The oldest of them leaves the count an hour after it was sent.
     expect(loaded.ceiling.pausedUntil(h.clock.now)).toBe(h.clock.now + 30 * 60 * 1000);
+  });
+
+  it("keeps its own ledger of times, so that neither an unload nor clearing the log starts the count anew", async () => {
+    const h = await ready();
+    askingAi(h, () => 0.2);
+    h.clock.now -= 20 * 60 * 1000;
+    await fill(h, SCORING_PER_HOUR - 1);
+    h.clock.now += 20 * 60 * 1000;
+    h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+    await h.engine.tick();
+    expect(h.log()).toMatchObject([{ outcome: "passed", sentTo: ["A"] }]);
+    const pausedUntil = h.clock.now - 20 * 60 * 1000 + HOUR;
+    expect(h.state.ceiling.pausedUntil(h.clock.now)).toBe(pausedUntil);
+    await h.state.clearLog();
+    // Times only, the newest of the hour, at most as many as the ceiling counts.
+    const ledger = h.store.data[KEY_SCORING_LEDGER] as unknown[];
+    expect(ledger).toHaveLength(SCORING_PER_HOUR);
+    expect(ledger.every((time) => typeof time === "number")).toBe(true);
+    const loaded = await reload(h.store, h.clock.now);
+    expect(loaded.ceiling.pausedUntil(h.clock.now)).toBe(pausedUntil);
+    expect(loaded.ceiling.pausedUntil(pausedUntil)).toBeNull();
+  });
+
+  it("reads a damaged ledger leniently and keeps no time from outside the last hour", async () => {
+    const h = await ready();
+    h.store.data[KEY_SCORING_LEDGER] = [h.clock.now - 10, "x", null, h.clock.now - HOUR - 1, h.clock.now + HOUR];
+    const loaded = await reload(h.store, h.clock.now);
+    for (let index = 0; index < SCORING_PER_HOUR - 2; index += 1) {
+      await loaded.ceiling.record(h.clock.now);
+    }
+    expect(loaded.ceiling.pausedUntil(h.clock.now)).toBeNull();
+    await loaded.ceiling.record(h.clock.now);
+    expect(loaded.ceiling.pausedUntil(h.clock.now)).toBe(h.clock.now - 10 + HOUR);
   });
 });

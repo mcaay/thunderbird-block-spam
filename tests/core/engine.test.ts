@@ -392,20 +392,33 @@ describe("fast path for new mail", () => {
     expect(h.log()).toHaveLength(1);
   });
 
-  it("reads the Sent folders back 48 hours at most for new mail, and leaves older sent mail to the tick", async () => {
+  it("reads the Sent folders for new mail from the last watch that read them, also beyond 48 hours, and then only what is new", async () => {
     const h = await ready();
     await h.engine.tick();
-    // The periodic check is off and Thunderbird ran for days: the last tick is long ago.
+    // The periodic check is off and Thunderbird ran for days: the last watch is long ago.
     h.clock.now += 5 * DAY;
     h.mail.put(SENT1, { recipients: ["old@history.example"], date: h.clock.now - 3 * DAY });
     h.mail.put(SENT1, { recipients: ["anna@customer.example"], date: h.clock.now - HOUR });
     const reply = h.mail.put(INBOX1, { author: "anna@customer.example", date: h.clock.now + MINUTE });
     h.clock.now += 2 * MINUTE;
+    const since: number[] = [];
+    const read = h.mail.messagesSince.bind(h.mail);
+    h.mail.messagesSince = (folder, from, until) => {
+      if (folder.path === "/Sent") {
+        since.push(from);
+      }
+      return read(folder, from, until);
+    };
     await h.engine.handleNewMail(INBOX1, await pages([reply]));
     expect(h.log()).toMatchObject([{ outcome: "trusted" }]);
-    expect(h.state.entries.has(entryKey("domain", "history.example", "all"))).toBe(false);
-    await h.engine.tick();
     expect(h.state.entries.get(entryKey("domain", "history.example", "all"))).toMatchObject({ list: "white", source: "sent" });
+    // The next new message reads only from this watch on, minus the window for mail that reaches a Sent folder late.
+    since.length = 0;
+    const next = h.mail.put(INBOX1, { author: "anna@customer.example", date: h.clock.now + MINUTE });
+    h.clock.now += 2 * MINUTE;
+    await h.engine.handleNewMail(INBOX1, await pages([next]));
+    expect(since.every((from) => from >= h.clock.now - 2 * MINUTE - 48 * HOUR)).toBe(true);
+    expect((await reload(h.store)).sentWatched.get("account1")).toBe(h.clock.now);
   });
 
   it("reads the Sent folders before it judges new mail, so a reply to mail sent from a phone is never sent for scoring", async () => {
@@ -419,6 +432,50 @@ describe("fast path for new mail", () => {
     expect(h.ai.calls).toEqual([]);
     expect(h.log()).toMatchObject([{ outcome: "trusted", reason: "white-domain", detail: "customer.example [all]" }]);
     expect(h.state.entries.get(entryKey("domain", "customer.example", "all"))).toMatchObject({ list: "white", source: "sent" });
+  });
+
+  it("keeps mail from unknown senders of an account waiting while its Sent folder cannot be read, and catches up when it can", async () => {
+    const h = await ready();
+    h.state.accessPoints = [accessPoint()];
+    await h.engine.tick();
+    h.clock.now += 3 * DAY;
+    const read = h.mail.messagesSince.bind(h.mail);
+    let broken = true;
+    h.mail.messagesSince = (folder, from, until) => {
+      if (broken && folder.path === "/Sent" && folder.accountId === "account1") {
+        throw new Error("IMAP connection lost");
+      }
+      return read(folder, from, until);
+    };
+    // Sent from the phone two days ago; Thunderbird cannot read the Sent folder now.
+    h.mail.put(SENT1, { recipients: ["anna@customer.example"], date: h.clock.now - 2 * DAY });
+    const reply = h.mail.put(INBOX1, { author: "anna@customer.example", date: h.clock.now + MINUTE });
+    const blocked = h.mail.put(INBOX1, { author: "x@blocked.example", date: h.clock.now + MINUTE });
+    const other = h.mail.put(INBOX2, { author: "stranger@unknown.example", date: h.clock.now + MINUTE });
+    h.clock.now += 2 * MINUTE;
+    await h.engine.handleNewMail(INBOX1, await pages([reply, blocked]));
+    await h.engine.handleNewMail(INBOX2, await pages([other]));
+    // Not sent, not moved, not recorded; the lists still decide, and another account is not held up.
+    expect(h.ai.calls.map((call) => call.payload.split("\n")[0])).toEqual(["From: stranger@unknown.example"]);
+    expect(h.log()).toMatchObject([{ outcome: "blocked", sender: "x@blocked.example" }, { outcome: "passed", accountId: "account2" }]);
+    expect(h.mail.ids(INBOX1)).toEqual([reply.id]);
+
+    // Readable again: the watch reads from the last one that read the folder, three days back, and learns Anna.
+    broken = false;
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.state.entries.get(entryKey("domain", "customer.example", "all"))?.list).toBe("white");
+    expect(h.log().at(-1)).toMatchObject({ outcome: "trusted", sender: "anna@customer.example" });
+    expect(h.ai.calls).toHaveLength(1);
+  });
+
+  it("does not hold mail back for a chosen Sent folder that no longer exists", async () => {
+    const h = await ready();
+    h.state.accessPoints = [accessPoint()];
+    h.state.settings.sentFoldersAdded = [{ accountId: "account1", path: "/Gone" }];
+    const msg = h.mail.put(INBOX1, { author: "stranger@unknown.example", date: h.clock.now + MINUTE });
+    await h.engine.handleNewMail(INBOX1, await pages([msg]));
+    expect(h.log()).toMatchObject([{ outcome: "passed" }]);
   });
 
   it("ignores folders that are not monitored, and everything while protection is off", async () => {
@@ -550,12 +607,31 @@ describe("learning from sent mail", () => {
     const archive = h.mail.addFolder({ accountId: "account1", path: "/Sent/Clients" });
     h.state.settings.sentFoldersAdded = [archive];
     h.state.settings.sentFoldersRemoved = [SENT2];
-    h.mail.put(archive, { recipients: ["a@clients.example"], date: h.clock.now + MINUTE });
+    h.mail.put(archive, { author: "Me <me@mycompany.example>", recipients: ["a@clients.example"], date: h.clock.now + MINUTE });
     h.mail.put(SENT2, { recipients: ["b@ignored.example"], date: h.clock.now + MINUTE });
     h.clock.now += 5 * MINUTE;
     await h.engine.tick();
     expect(h.state.entries.has(entryKey("domain", "clients.example", "all"))).toBe(true);
     expect(h.state.entries.has(entryKey("domain", "ignored.example", "all"))).toBe(false);
+  });
+
+  it("learns from a Sent folder only mail the user wrote, and records the rest so that it is not read again", async () => {
+    const h = await harness();
+    // Filed into Sent by a server rule: written by a stranger, at a public provider and at a domain of the user's own.
+    const stranger = h.mail.put(SENT1, { author: "Eve <eve@evil.example>", recipients: ["friend@evil-partner.example"], date: h.clock.now + MINUTE });
+    h.mail.put(SENT1, { author: "eve@gmail.com", recipients: ["x@other.example"], date: h.clock.now + MINUTE });
+    h.mail.put(SENT1, { author: "eve@evil.example, me@mycompany.example", recipients: ["y@other.example"], date: h.clock.now + MINUTE });
+    h.mail.put(SENT1, { author: "Colleague <colleague@mycompany.example>", recipients: ["a@client.example"], date: h.clock.now + MINUTE });
+    h.mail.put(SENT2, { author: "Me <ME@gmail.com>", recipients: ["b@partner.example"], date: h.clock.now + MINUTE });
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect([...h.state.entries.values()].filter((entry) => entry.source === "sent").map((entry) => entry.value).sort()).toEqual(["client.example", "partner.example"]);
+    expect(h.state.isProcessed("sent", await processedId(stranger))).toBe(true);
+
+    // The scan says how many it read that the user did not write.
+    const result = await h.engine.scan({ from: null, to: null }, () => undefined, () => false);
+    expect(result).toMatchObject({ scanned: 5, skipped: 3, errors: [] });
+    expect(h.state.entries.has(entryKey("domain", "evil-partner.example", "all"))).toBe(false);
   });
 
   it("learns at once from a live send, in observation mode and with protection off", async () => {
@@ -811,7 +887,8 @@ describe("manual scan", () => {
     }
     const result = await h.engine.scan({ from: null, to: null }, () => undefined, () => false);
     expect(result).toMatchObject({ scanned: 30, added: 2 });
-    expect(h.mail.parseCalls).toBe(2);
+    // The author once, and each recipient value once.
+    expect(h.mail.parseCalls).toBe(3);
   });
 
   it("reports a folder that cannot be read and continues", async () => {

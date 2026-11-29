@@ -4,7 +4,7 @@
 import { normalizeAddress } from "../core/address";
 import { isForwardWrapper } from "../core/forward";
 import type { MailPort, MimePart, SpecialUse } from "../core/ports";
-import { folderKey } from "../core/ports";
+import { FolderNotFound } from "../core/ports";
 import type { AccountInfo, FolderRef, Identity, MessageInfo } from "../core/types";
 
 const PAGE_SIZE = 100;
@@ -114,7 +114,7 @@ export class ThunderbirdMail implements MailPort {
     const id = (await ids).get(folder.path);
     if (id === undefined) {
       this.folderIds.delete(folder.accountId);
-      throw new Error(`folder not found: ${folderKey(folder)}`);
+      throw new FolderNotFound(folder);
     }
     return id;
   }
