@@ -153,10 +153,15 @@ export async function runChain(
       point.lastError = failure.message;
       if (PROBED.has(failure.kind) && options.probe !== undefined) {
         // The failure counts for this message only, unless the sample fails too.
-        failure = await options.probe(point).then(
-          () => new AccessPointError("transient", failure.message),
+        const sample = await options.probe(point).then(
+          () => null,
           (probeError: unknown) => asFailure(probeError),
         );
+        failure = sample ?? new AccessPointError("transient", failure.message);
+        if (sample !== null && ATTENTION.has(sample.kind)) {
+          // What the sample got is why the service needs the user: its remedy is read from it.
+          point.lastError = sample.message;
+        }
       }
       if (failure.kind === "quota") {
         point.cooldownUntil = now() + cooldownMs(failure.retryAfterMs);

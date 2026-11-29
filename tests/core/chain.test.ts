@@ -182,6 +182,10 @@ describe("chain", () => {
     const again = points();
     await runChain(again, scorer({ a: noNumber(), b: 0.6 }).score, () => NOW, { probe: async () => Promise.reject(transient()) });
     expect(again[0]).toMatchObject({ needsAttention: false, cooldownUntil: 0 });
+    // A sample that fails in another way that needs the user: that is the last error, which the remedy is read from.
+    const other = points();
+    await runChain(other, scorer({ a: unauthorized(), b: 0.6 }).score, () => NOW, { probe: async () => Promise.reject(new AccessPointError("setup", "HTTP 404")) });
+    expect(other[0]).toMatchObject({ needsAttention: true, lastError: "HTTP 404" });
   });
 
   it("applies the quota of a refused sample instead of needing attention", async () => {
