@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { AccessPointError, capRefused, DEFAULT_COOLDOWN_MS, isAvailable, MAX_COOLDOWN_MS, onHold, onToolHold, OUTPUT_CAPS, REQUEST_TIMEOUT_MS, runChain } from "../../src/core/chain";
+import { AccessPointError, capRefused, DEFAULT_COOLDOWN_MS, isAvailable, MAX_COOLDOWN_MS, onHold, onToolHold, OUTPUT_CAPS, REQUEST_TIMEOUT_MS, runChain, verdictHolds } from "../../src/core/chain";
+import { requestOf } from "../../src/core/recent";
 import { validateAccessPoints } from "../../src/core/settings";
 import type { AccessPoint } from "../../src/core/types";
 import { accessPoint, harness, HOUR, INBOX1, quota, transient, unauthorized } from "../helpers/harness";
@@ -35,7 +36,14 @@ describe("chain", () => {
     const list = points();
     const { calls, score } = scorer({ a: 0.91, b: 0.1 });
     const result = await runChain(list, score, () => NOW);
-    expect(result).toEqual({ verdict: { score: 0.91, accessPoint: "A" }, available: true, attempts: [], stateChanged: false, cancelled: false });
+    // The verdict names the service by its id too, with the fields of the request that got the answer.
+    expect(result).toEqual({
+      verdict: { score: 0.91, accessPoint: "A", service: "a", request: requestOf(list[0] as AccessPoint) },
+      available: true,
+      attempts: [],
+      stateChanged: false,
+      cancelled: false,
+    });
     expect(calls).toEqual(["a"]);
   });
 
@@ -44,7 +52,7 @@ describe("chain", () => {
     const { calls, score } = scorer({ c: transient(), b: transient(), a: 0.3 });
     const result = await runChain(list, score, () => NOW);
     expect(calls).toEqual(["c", "b", "a"]);
-    expect(result.verdict).toEqual({ score: 0.3, accessPoint: "A" });
+    expect(result.verdict).toMatchObject({ score: 0.3, accessPoint: "A", service: "a" });
     expect(result.attempts).toEqual([
       { accessPoint: "C", error: "HTTP 500" },
       { accessPoint: "B", error: "HTTP 500" },
@@ -65,7 +73,7 @@ describe("chain", () => {
     const list = points();
     const { score } = scorer({ a: 1.7, b: Number.NaN, c: 0.2 });
     const result = await runChain(list, score, () => NOW);
-    expect(result.verdict).toEqual({ score: 0.2, accessPoint: "C" });
+    expect(result.verdict).toMatchObject({ score: 0.2, accessPoint: "C", service: "c" });
     expect(result.attempts.map((attempt) => attempt.error)).toEqual(["invalid score", "invalid score"]);
   });
 
@@ -206,6 +214,24 @@ describe("chain", () => {
     const tool = new AccessPointError("tool", "the answer asked to use a tool");
     await runChain(list, scorer({ a: unauthorized(), b: 0.6 }).score, () => NOW, { probe: async () => Promise.reject(tool) });
     expect(list[0]).toMatchObject({ needsAttention: true, hold: "tool", lastError: "the answer asked to use a tool" });
+  });
+
+  it("carries the service of a verdict, which counts only while that service is switched on, not held and unchanged", async () => {
+    const list = points();
+    const result = await runChain(list, scorer({ a: 0.95 }).score, () => NOW);
+    const verdict = result.verdict;
+    if (verdict === null) {
+      throw new Error("no verdict");
+    }
+    expect(verdictHolds(verdict, list)).toBe(true);
+    // A cool-down or a new name changes nothing of the request.
+    expect(verdictHolds(verdict, [{ ...(list[0] as AccessPoint), cooldownUntil: NOW + HOUR, name: "Renamed" }])).toBe(true);
+    for (const change of [{ enabled: false }, { needsAttention: true }, { endpoint: "https://other.example/v1" }, { apiKey: "other-key" }, { model: "model-2" }, { type: "anthropic" as const }]) {
+      expect(verdictHolds(verdict, [{ ...(list[0] as AccessPoint), ...change }]), JSON.stringify(change)).toBe(false);
+    }
+    // Removed, or replaced by a service with another id.
+    expect(verdictHolds(verdict, [])).toBe(false);
+    expect(verdictHolds(verdict, [{ ...(list[0] as AccessPoint), id: "new" }])).toBe(false);
   });
 
   it("tries the output caps in a fixed order and goes on after a refusal of a cap only", () => {

@@ -2,6 +2,7 @@
 
 import { DIAGNOSTICS } from "./diagnostics";
 import { SendCancelled } from "./ports";
+import { requestOf, sameRequest } from "./recent";
 import type { AccessPoint, HoldKind, OutputCap } from "./types";
 
 export const DEFAULT_COOLDOWN_MS = 10 * 60 * 1000;
@@ -85,9 +86,30 @@ interface ChainAttempt {
   error: string;
 }
 
+/**
+ * A score and the service that gave it: its name for the Log, its id, and the fields of the request that got the
+ * answer (type, address, key and model), read when the request was made. Kept in memory only.
+ */
+export interface Verdict {
+  score: number;
+  accessPoint: string;
+  service: string;
+  request: ReturnType<typeof requestOf>;
+}
+
+/**
+ * True while the answer of a verdict still counts: its service is there, switched on, not held or otherwise in need of
+ * attention, and holds the request that got the answer. A service switched off, edited, replaced or removed while it
+ * answered, or held meanwhile, gave an answer that decides nothing: the message is decided again by a later check.
+ */
+export function verdictHolds(verdict: Verdict, points: readonly AccessPoint[]): boolean {
+  const current = points.find((point) => point.id === verdict.service);
+  return current !== undefined && current.enabled && !current.needsAttention && sameRequest(current, verdict.request);
+}
+
 export interface ChainResult {
   /** Null when no access point is enabled or all of them failed. */
-  verdict: { score: number; accessPoint: string } | null;
+  verdict: Verdict | null;
   /** True when at least one access point is enabled. */
   available: boolean;
   attempts: ChainAttempt[];
@@ -172,6 +194,8 @@ export async function runChain(
       break;
     }
     try {
+      // The fields the request is made of, read with it, before anything is awaited (see createAi.score).
+      const request = requestOf(point);
       const value = await score(point);
       if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
         throw new AccessPointError("transient", DIAGNOSTICS.invalidScore);
@@ -181,7 +205,7 @@ export async function runChain(
         point.cooldownUntil = 0;
         result.stateChanged = true;
       }
-      result.verdict = { score: value, accessPoint: point.name };
+      result.verdict = { score: value, accessPoint: point.name, service: point.id, request };
       return result;
     } catch (error) {
       if (error instanceof SendCancelled) {
