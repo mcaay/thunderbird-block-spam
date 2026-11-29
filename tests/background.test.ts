@@ -259,6 +259,28 @@ describe("reset", () => {
     expect(openai.http.requests.filter((request) => request.url === CHATGPT_RESPONSES_URL)).toHaveLength(0);
   });
 
+  it("is not the only one: removing or signing out a service whose renewal runs ends the renewed session too, and says so when it may be open", async () => {
+    for (const request of ["removeAccessPoint", "signOut"] as const) {
+      const auth = { clientId: "oaiapp_1", subject: "s", email: "e@example.com", idToken: "i", accessToken: "a", refreshToken: "refresh-1", expiresAt: 1, earliestRefreshAt: 0, scopes: [] };
+      const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [accessPoint({ id: "plan", name: "Work plan", type: "chatgpt", model: "gpt-6-luna", auth })] });
+      for (const origin of CHATGPT_ORIGINS) {
+        fake.granted.add(origin);
+      }
+      const openai = await fakeOpenAi();
+      openai.handlers[REVOKE_URL] = (call) => new Response("", { status: call.form.token === "refresh-2" ? 503 : 200 });
+      const background = await loadBackground(fake, openai.http.fetch);
+      await settle();
+      const test = background.send("testAccessPoint", { id: "plan" });
+      await settleUntil(() => openai.http.requests.some((call) => call.url === TOKEN_URL));
+      const ended = background.send(request, { id: "plan" });
+      await settle();
+      openai.release();
+      expect(await ended, request).toEqual({ ok: true, result: { revocationConfirmed: false } });
+      await test;
+      expect([...openai.revoked()].sort(), request).toEqual(["refresh-1", "refresh-2"]);
+    }
+  });
+
   it("ends a session whose code exchange completes after it started, and names it when OpenAI does not confirm the end", async () => {
     const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()) });
     for (const origin of CHATGPT_ORIGINS) {
