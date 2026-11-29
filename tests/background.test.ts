@@ -2897,6 +2897,21 @@ describe("the destinations agreed to", () => {
     expect((await background.send("setAccessPointEnabled", { id: "ollama", enabled: "no" } as never)).ok).toBe(false);
   });
 
+  it("switch a service on with the checkbox only when it holds what it needs, as Save checks it", async () => {
+    // An imported Claude service comes without its key and needs attention until the key is entered.
+    const keyless = accessPoint({ id: "claude", type: "anthropic", endpoint: "https://api.anthropic.com/v1/messages", model: "claude-sonnet-5-5", apiKey: "", enabled: false, needsAttention: true });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [keyless] });
+    fake.granted.add("https://api.anthropic.com/*");
+    const http = fakeFetch(() => jsonResponse({}));
+    const background = await loadBackground(fake, http.fetch);
+    await settle();
+    expect(await background.send("setAccessPointEnabled", { id: "claude", enabled: true })).toMatchObject({ ok: false, error: "problem_key_missing" });
+    expect(stored(fake)[0]).toMatchObject({ enabled: false, needsAttention: true });
+    // Switching off needs nothing.
+    expect(await background.send("setAccessPointEnabled", { id: "claude", enabled: false })).toMatchObject({ ok: true });
+    expect(http.requests).toHaveLength(0);
+  });
+
   it("carry an agreement of an earlier version over only to the type and the real route it was given for", async () => {
     // The earlier form named neither the type nor /chat/completions. A decision model and a chat service at the same
     // address share it, so it cannot tell which of them was agreed to: neither keeps it.

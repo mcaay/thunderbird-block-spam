@@ -2211,6 +2211,13 @@ const handlers: Handlers = {
     const point = findPoint(state, asId(args.id, "id"));
     const enabled = asBoolean(args.enabled, "enabled");
     const keep = asKept(args.keep);
+    if (enabled) {
+      // Checked as Save checks the service as it is stored: one that lacks what it needs (a key, a model) stays off.
+      const problems = saveProblems({ type: point.type, name: point.name, enabled, endpoint: point.endpoint, model: point.model }, point, null);
+      if (problems.length > 0) {
+        throw new Error(problems.map((problem) => tCode("problem", problem)).join(" "));
+      }
+    }
     const switched = point.enabled !== enabled;
     // Only the switch changes: what the service is and where it sends its mail stay as stored. Switching clears
     // "needs attention" and the cool-down, as saving does.
