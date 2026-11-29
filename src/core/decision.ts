@@ -1,7 +1,7 @@
 // The decision for one incoming message (design section 5.2).
 
 import { RELAY_BRANDS, RELAY_SERVICES } from "../data/relayServices";
-import { addressLike, isPublic, normalizeAddress, ownDomains, parseSender, smartTarget } from "./address";
+import { addressLike, isPublic, normalizeAddress, parseSender, smartTarget } from "./address";
 import { authSample, checkSender, explicitFailure } from "./authResults";
 import { isAvailable, runChain } from "./chain";
 import type { ChainResult } from "./chain";
@@ -10,6 +10,7 @@ import { resolveEffectiveSender } from "./forward";
 import type { EffectiveSender } from "./forward";
 import { learnRecipients } from "./learning";
 import { entryKey, keyOf, matchSender } from "./lists";
+import { neverBlockedDomains } from "./logAction";
 import { logEntry } from "./log";
 import { processedId } from "./processed";
 import { MoveCancelled, moveMessages } from "./move";
@@ -412,6 +413,11 @@ export class MessageReader {
     return this.headersPromise;
   }
 
+  /** The headers when they were read already (or are being read), or null: nothing is read for this. */
+  headersIfRead(): Promise<Record<string, string[]>> | null {
+    return this.headersPromise;
+  }
+
   /** Empty for messages over 5 MB. */
   bodyText(): Promise<string> {
     this.bodyPromise ??=
@@ -422,17 +428,24 @@ export class MessageReader {
   /**
    * The sender the lists decide about. For a sender on the white list it also says whether the account's server
    * failed the message (see failedVerification), so that a block command never lists a sender the user writes to
-   * because somebody forged its address.
+   * because somebody forged its address. `forgedToo`, for the commands: for any other sender too, so that a block
+   * command says that it lists a sender whose From the server failed (`forged`).
    */
-  async effectiveSender(state: AppState): Promise<EffectiveSender> {
+  async effectiveSender(state: AppState, forgedToo = false): Promise<EffectiveSender> {
     const effective = await resolveEffectiveSender(this.message.author, state.forwardingMailboxes, state.settings.forwardLabels, {
       parseAddresses: (raw) => this.mail.parseAddresses(raw),
       headers: () => this.headers(),
       attachedMessageFrom: () => this.mail.attachedMessageFrom(this.message.id, this.message.subject),
       bodyText: () => this.bodyText(),
     });
-    if (effective.sender === null || matchSender(state.entries, effective.sender, this.message.accountId)?.list !== "white") {
+    if (effective.sender === null) {
       return effective;
+    }
+    if (matchSender(state.entries, effective.sender, this.message.accountId)?.list !== "white") {
+      if (!forgedToo || effective.forwarder !== null) {
+        return effective;
+      }
+      return (await this.failedVerification(state, effective))?.kind === "failed" ? { ...effective, forged: true } : effective;
     }
     const verification = await this.failedVerification(state, effective);
     if (verification === null) {
@@ -609,6 +622,11 @@ export interface DecisionDeps {
   junkFolder(accountId: string): Promise<FolderRef | null>;
   /** True when the last watch could not read every Sent folder of the account: its mail from unknown senders waits. */
   sentUnread?(accountId: string): boolean;
+  /**
+   * The user's own addresses, normalized, as the engine read them for this check. Without them they are looked up;
+   * when that fails, whose domain is the user's own is not known, and an AI verdict lists the address only.
+   */
+  own?: ReadonlySet<string>;
 }
 
 /** What scoring gave. `withheld`: the payload was never sent, see Payload. */
@@ -707,6 +725,29 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     }
   };
 
+  /**
+   * Whatever the outcome, the entry says when the account's server explicitly failed the From of the message, so that
+   * the Log's Block says what listing the sender does. Only headers that the decision read anyway are looked at.
+   */
+  const markForged = async (): Promise<void> => {
+    const read = reader.headersIfRead();
+    if (entry.forged === true || read === null || effective.source !== "from" || effective.sender === null) {
+      return;
+    }
+    try {
+      if (explicitFailure((await read)["authentication-results"], effective.sender, usualId) !== null) {
+        entry.forged = true;
+      }
+    } catch {
+      // Headers that cannot be read say nothing.
+    }
+  };
+  if (effective.unread === true) {
+    // The headers of a message from a sender on the white list cannot be read: whether its From is forged is not
+    // known, so its Log row only moves the message, as Block does.
+    entry.unread = true;
+  }
+
   /** The decision is about a sender on neither list: one that is listed by the time of the move is decided by the list. */
   let unlisted = false;
   /** The folder a decision moves the message to, as the settings say now. */
@@ -720,6 +761,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     entry.detail = detail;
     entry.action = action;
     entry.observed = observing();
+    await markForged();
     if (!active()) {
       return defer();
     }
@@ -1008,9 +1050,11 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     target = { kind: "address", value: sender.address };
   }
   if (target.kind === "domain" && !isPublic(sender, state.publicDomains)) {
-    // The domain of one of the user's own addresses is never put on the black list: only the address is.
-    const own = ownDomains((await mail.identities().catch(() => [])).map((identity) => normalizeAddress(identity.email) ?? ""), state.publicDomains);
-    if (own.has(target.value)) {
+    // The domain of one of the user's own addresses is never put on the black list: only the address is. The engine
+    // hands the addresses it read for this check; when they cannot be read, whose domain this is is not known, and
+    // only the address is listed too.
+    const own = deps.own ?? (await mail.identities().then((identities) => identities.map((identity) => normalizeAddress(identity.email) ?? ""), () => null));
+    if (own === null || neverBlockedDomains(own, state.publicDomains, state.entries).has(target.value)) {
       target = { kind: "address", value: sender.address };
     }
   }

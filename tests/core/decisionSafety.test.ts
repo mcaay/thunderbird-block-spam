@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { AccessPointError } from "../../src/core/chain";
 import { NO_HEADER } from "../../src/core/authResults";
+import { decideMessage } from "../../src/core/decision";
 import { parseSender } from "../../src/core/address";
 import { applyCommand, commandEffect } from "../../src/core/commands";
-import { expectsMove, fittingAction, logOffer, secondAction } from "../../src/core/logAction";
+import { applyLogAction, expectsMove, fittingAction, logOffer, offersAction, secondAction } from "../../src/core/logAction";
 import { manualEntry } from "../../src/core/edit";
 import { entryKey } from "../../src/core/lists";
 import { SendCancelled } from "../../src/core/ports";
@@ -376,6 +377,37 @@ describe("an AI verdict lists a sender only with the word of the account's serve
     })());
     expect(h.state.entries.has(entryKey("domain", "mycompany.example", "all"))).toBe(false);
     expect(h.state.entries.get(entryKey("address", "it@mycompany.example", "all"))).toMatchObject({ list: "black", source: "ai" });
+  });
+
+  it("knows the user's own domain from the identities the check read, and lists only the address when they cannot be read", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    await h.engine.tick();
+    h.state.entries.delete(entryKey("domain", "mycompany.example", "all"));
+    // The identities can be read when the check starts, and fail right after: the decision uses what the check read.
+    const identities = h.mail.identities.bind(h.mail);
+    let reads = 0;
+    h.mail.identities = async () => {
+      reads += 1;
+      if (reads > 1) {
+        throw new Error("identities unavailable");
+      }
+      return identities();
+    };
+    const first = h.mail.put(INBOX1, { author: "it@mycompany.example", date: arrived(h), headers: verifiedBy("mycompany.example") });
+    await h.engine.handleNewMail(INBOX1, (async function* () {
+      yield [first];
+    })());
+    expect(h.state.entries.has(entryKey("domain", "mycompany.example", "all"))).toBe(false);
+    expect(h.state.entries.get(entryKey("address", "it@mycompany.example", "all"))).toMatchObject({ list: "black", source: "ai" });
+    // A decision without them that cannot read them does not know whose domain it is: it lists the address alone.
+    h.mail.identities = async () => {
+      throw new Error("identities unavailable");
+    };
+    const other = h.mail.put(INBOX1, { author: "sales@vendor.example", date: arrived(h), headers: verifiedBy("vendor.example") });
+    await decideMessage({ state: h.state, mail: h.mail, ai: h.ai, now: () => h.clock.now, accountName: (id) => id, junkFolder: async () => JUNK1 }, other);
+    expect(h.state.entries.has(entryKey("domain", "vendor.example", "all"))).toBe(false);
+    expect(h.state.entries.get(entryKey("address", "sales@vendor.example", "all"))).toMatchObject({ list: "black", source: "ai" });
   });
 });
 
@@ -1017,10 +1049,44 @@ describe("the decision must still be wanted", () => {
     await h.engine.tick({ sweep: true });
     expect(h.mail.ids(SCREEN1)).toContain(screened.id);
     const before = structuredClone([...h.state.entries]);
+    // The decision trusted the sender, and says that the headers could not be read: its Log row only moves the message.
+    const row = h.log().find((entry) => entry.outcome === "trusted") as LogEntry;
+    expect(row).toMatchObject({ sender: "ceo@customer.example", unread: true });
+    expect(fittingAction(row)).toBe("spam");
+    expect(secondAction(row)).toBeNull();
+    expect(offersAction(row, "block")).toBe(false);
+    const offer = logOffer({ entries: h.state.entries, publicDomains: h.state.publicDomains, newEntryScope: () => "all" }, row, "spam");
+    expect(offer).toMatchObject({ change: "message", unread: true });
+    expect(offer && logLabel(offer, expectsMove(row, "spam"))).toMatchObject({ label: "move-junk", title: "move-junk-unread", acts: true });
+    expect(() => applyLogAction(h.state, row, "block", new Set(), h.clock.now)).toThrow(ValidationError);
     const outcome = await h.engine.runCommand("block-domain", [inbox]);
     expect(outcome.plan).toMatchObject({ targets: [], lifted: [], failedSenders: [], unreadSenders: ["ceo@customer.example"], entriesChanged: false });
     expect(h.mail.ids(JUNK1)).toEqual([inbox.id]);
     expect([...h.state.entries]).toEqual(before);
+  });
+
+  it("lists a sender on neither list whose From the server failed all the same, and its preview, result and Log say so", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.1;
+    const failed = { "authentication-results": [`${SERVER}; spf=fail smtp.mailfrom=attacker.example; dmarc=fail header.from=supplier.example`] };
+    const msg = h.mail.put(INBOX1, { author: "billing@supplier.example", date: arrived(h), headers: failed });
+    const plain = h.mail.put(INBOX1, { author: "news@other.example", date: arrived(h), headers: verifiedBy("other.example") });
+    await h.engine.tick();
+    // The entry says it whatever the outcome: here the message passed, and its Log row offers Block.
+    const [row, other] = h.log() as [LogEntry, LogEntry];
+    expect(row).toMatchObject({ outcome: "passed", forged: true });
+    expect(other.forged).toBeUndefined();
+    expect(fittingAction(row)).toBe("block");
+    const info = await h.engine.describeSender(msg);
+    expect(info.effects["block-domain"]).toMatchObject({ target: { kind: "domain", value: "supplier.example" }, forged: true });
+    expect(info.effects["block-address"]?.forged).toBe(true);
+    expect(info.effects["trust-domain"]?.forged).toBeUndefined();
+    expect((await h.engine.describeSender(plain)).effects["block-domain"]?.forged).toBeUndefined();
+    const outcome = await h.engine.runCommand("block-domain", [msg, plain]);
+    expect(outcome.plan).toMatchObject({ forgedTargets: ["supplier.example"] });
+    expect(outcome.plan.targets.map((target) => target.value)).toEqual(["supplier.example", "other.example"]);
+    expect(blackEntries(h).sort()).toEqual(["other.example", "supplier.example"]);
+    expect(h.mail.ids(JUNK1).sort()).toEqual([msg.id, plain.id].sort());
   });
 
   it("moves nothing when the account is switched off while the body is read", async () => {

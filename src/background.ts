@@ -46,7 +46,7 @@ import { KEY_ACCESS_POINTS, KEY_APPROVED_DESTINATIONS, KEY_ATTENTION_NOTIFIED, K
 import { KEY_CONSENT_BEFORE_PROMPT, KEY_PENDING_SIGN_IN } from "./core/keys";
 import { keyOf, sameEntry, writtenAt } from "./core/lists";
 import { validateLogEntry } from "./core/log";
-import { isLogAction } from "./core/logAction";
+import { isLogAction, offersAction } from "./core/logAction";
 import { folderKey } from "./core/ports";
 import { findProblems, protectionState, remedyFor, scanIsComplete } from "./core/problems";
 import type { Remedy } from "./core/problems";
@@ -1988,6 +1988,11 @@ const handlers: Handlers = {
     const entry = validateLogEntry(raw, "entry");
     if (!isLogAction(action)) {
       throw new ValidationError("action: expected trust or block");
+    }
+    // Only what the row offers: a row whose message only moves (its From failed, or its headers could not be read)
+    // never lists anybody, whatever a page sends.
+    if (!offersAction(entry, action)) {
+      throw new ValidationError("action: not one this decision offers");
     }
     mail.resetCache();
     return withKeepAlive(() => engine.runLogAction(entry, action));

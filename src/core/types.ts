@@ -209,10 +209,16 @@ export interface LogEntry {
   /** Block Spam marked the message read when it moved it to Junk. Trust from the log marks it unread again. */
   markedRead?: boolean;
   /**
-   * The account's server explicitly failed the From of the message (DMARC failed for its domain): the message was
-   * forged, and its Log row moves it back without listing anybody. Missing otherwise.
+   * The account's server explicitly failed the From of the message (DMARC failed for its domain), whatever the
+   * outcome: the message was forged. A spam verdict's Log row moves it back without listing anybody, and the Log's
+   * Block says that it lists the sender all the same. Missing otherwise.
    */
   forged?: boolean;
+  /**
+   * The headers of a message from a sender on the white list could not be read, so whether its From was forged is
+   * not known: its Log row only moves the message, as Block does, and never lists anybody. Missing otherwise.
+   */
+  unread?: boolean;
   /** The AI services the mail was sent to, in order, also those that failed before another answered. */
   sentTo?: string[];
   /**

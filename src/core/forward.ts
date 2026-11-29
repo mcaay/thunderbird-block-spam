@@ -72,6 +72,11 @@ export interface EffectiveSender {
   failed?: string;
   /** True when the headers of a message whose sender is on the white list cannot be read: see `failed`. */
   unread?: true;
+  /**
+   * True when the account's server explicitly failed the From of a message whose sender is not on the white list: a
+   * block command lists it all the same and says so. Set by MessageReader.effectiveSender for the commands only.
+   */
+  forged?: true;
 }
 
 /** Lazy access to the parts of a message that only wrapped forwards need. */

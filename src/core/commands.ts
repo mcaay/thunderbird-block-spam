@@ -43,6 +43,12 @@ export interface CommandPlan {
    */
   unreadSenders: string[];
   /**
+   * What a block command listed for messages whose From the account's server failed while their sender was on no
+   * white list (see EffectiveSender.forged): the entries are written all the same, and the notification says that
+   * the sender's real mail goes to Spam too. In order, without duplicates.
+   */
+  forgedTargets: string[];
+  /**
    * A domain command on a sender of one of the user's own domains: only the address was blocked, never the domain.
    * In order, without duplicates.
    */
@@ -161,6 +167,7 @@ export function applyCommand(
     unknownSenders: 0,
     failedSenders: [],
     unreadSenders: [],
+    forgedTargets: [],
     ownDomain: [],
     entriesChanged: false,
     undo: { remove: [], restore: [], written: [] },
@@ -232,6 +239,9 @@ export function applyCommand(
       if (!seen.has(label)) {
         seen.add(label);
         plan.targets.push(target);
+      }
+      if (list === "black" && item.effective.forged === true && !plan.forgedTargets.includes(target.value)) {
+        plan.forgedTargets.push(target.value);
       }
     }
 
