@@ -9,6 +9,7 @@ import { AccessPointError, clearFailure, onHold, onToolHold } from "./core/chain
 import { DIAGNOSTICS } from "./core/diagnostics";
 import {
   beginSignIn,
+  CALLBACK_PATTERNS,
   CHATGPT_ORIGINS,
   completeSignIn,
   isCallbackUrl,
@@ -1463,11 +1464,14 @@ function onLoopbackRequest(details: { url: string }): void {
   })().catch((error) => console.warn("Block Spam: sign-in failed", error));
 }
 
-/** Registers the redirect listener once the optional webRequest permission is present. */
+/**
+ * Registers the redirect listener once the optional webRequest permission is present. It is given only the path of the
+ * callback (CALLBACK_PATTERNS), never another address on this computer, and checks its origin and state.
+ */
 function ensureRedirectListener(): void {
   const api = browser.webRequest;
   if (api !== undefined && !api.onBeforeRequest.hasListener(onLoopbackRequest)) {
-    api.onBeforeRequest.addListener(onLoopbackRequest, { urls: ["http://127.0.0.1/*"], types: ["main_frame"] });
+    api.onBeforeRequest.addListener(onLoopbackRequest, { urls: [...CALLBACK_PATTERNS], types: ["main_frame"] });
   }
 }
 

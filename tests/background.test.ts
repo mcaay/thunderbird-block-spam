@@ -3,7 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHATGPT_MODELS_URL, CHATGPT_RESPONSES_URL } from "../src/ai/chatgpt";
-import { CHATGPT_ORIGINS, DISCOVERY_URL, ISSUER, JWKS_URL, TOKEN_URL } from "../src/ai/chatgptAuth";
+import { CALLBACK_PATTERNS, CHATGPT_ORIGINS, DISCOVERY_URL, ISSUER, JWKS_URL, TOKEN_URL } from "../src/ai/chatgptAuth";
 import { destinationOf } from "../src/ai/presets";
 import { KEY_ACCESS_POINTS, KEY_ATTENTION_NOTIFIED, KEY_ENTRIES, KEY_LAST_COMMAND, KEY_META, KEY_PROTECTION_WISH, KEY_SETTINGS } from "../src/core/keys";
 import { rawDataWithoutSecrets } from "../src/core/rawData";
@@ -2973,6 +2973,26 @@ describe("optional permissions, given back when nothing needs them", () => {
     expect(fake.grantedApis.has("webRequest")).toBe(false);
     // No ChatGPT service needs the hosts of OpenAI; the local service needs the loopback address.
     expect(fake.granted).toEqual(new Set(["http://127.0.0.1/*"]));
+  });
+
+  it("gives the sign-in listener only the path of the callback, never another address on this computer", async () => {
+    const onBeforeRequest = new FakeEvent();
+    const filters: unknown[] = [];
+    const add = onBeforeRequest.addListener.bind(onBeforeRequest);
+    onBeforeRequest.addListener = (listener: (...args: never[]) => unknown, filter?: unknown): void => {
+      filters.push(filter);
+      add(listener);
+    };
+    const { fake, background } = await setup([], []);
+    (fake.api as { webRequest?: unknown }).webRequest = { onBeforeRequest };
+    for (const origin of [...CHATGPT_ORIGINS, "http://127.0.0.1/*"]) {
+      fake.granted.add(origin);
+    }
+    fake.grantedApis.add("webRequest");
+    await startSignIn(background, { nonce: "" });
+    // The callback with its query, or without one; the port, the path and the state are checked when it comes.
+    expect(filters).toEqual([{ urls: ["http://127.0.0.1/auth/callback", "http://127.0.0.1/auth/callback?*"], types: ["main_frame"] }]);
+    expect(CALLBACK_PATTERNS).toEqual(["http://127.0.0.1/auth/callback", "http://127.0.0.1/auth/callback?*"]);
   });
 
   it("keeps the hosts of OpenAI for the service a completed sign-in adds, and gives back webRequest and the loopback address", async () => {
