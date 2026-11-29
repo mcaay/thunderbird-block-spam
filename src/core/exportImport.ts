@@ -503,7 +503,8 @@ export function replacePreview(
     forwardNever: settings.forwardUnresolved === "never",
     // Said only when it changes something: replies stay on this computer by default.
     repliesNever: settings.neverSendReplies === true && here.settings.neverSendReplies === false,
-    unfoundKept: settings.keepUnfoundReplies === true && here.settings.keepUnfoundReplies === false,
+    // An option of the switch for replies: said only when that switch is on after the import, where it counts.
+    unfoundKept: settings.keepUnfoundReplies === true && here.settings.keepUnfoundReplies === false && (settings.neverSendReplies === true || here.settings.neverSendReplies !== false),
     // Said in both directions: on, the white list grows by AI verdicts; off, the mail of such senders is sent again.
     trustPassed: typeof settings.trustPassedSenders === "boolean" && settings.trustPassedSenders !== (here.settings.trustPassedSenders ?? false) ? settings.trustPassedSenders : null,
     movesMail: (action === "junk" || action === "screening") && action !== here.settings.noVerdictAction && !kept ? action : null,
@@ -980,7 +981,7 @@ export function applyImport(
   }
   report.forwardNever = file.settings.forwardUnresolved === "never";
   report.repliesNever = file.settings.neverSendReplies === true && !target.settings.neverSendReplies;
-  report.unfoundKept = file.settings.keepUnfoundReplies === true && !target.settings.keepUnfoundReplies;
+  report.unfoundKept = file.settings.keepUnfoundReplies === true && !target.settings.keepUnfoundReplies && (file.settings.neverSendReplies === true || target.settings.neverSendReplies);
   // The choice to trust senders whose mail passed comes with the file, as the other choices of the AI pane do; a file of
   // an earlier version without it leaves the one here.
   const trustPassedSenders = file.settings.trustPassedSenders ?? patched.trustPassedSenders;

@@ -241,6 +241,18 @@ describe("export", () => {
     const merged = target();
     expect(applyImport(merged, structuredClone(file), "merge", context()).unfoundKept).toBe(false);
     expect(merged.settings.keepUnfoundReplies).toBe(false);
+    // It counts only while the switch for replies is on: with that switch off on both computers it is carried, not said.
+    const sending = source();
+    sending.settings.keepUnfoundReplies = true;
+    sending.settings.neverSendReplies = false;
+    const loose = buildExport(sending, ACCOUNTS, NOW).file;
+    expect(replacePreview(structuredClone(loose), { settings: { ...defaultSettings(NOW), neverSendReplies: false }, accounts: ACCOUNTS }).unfoundKept).toBe(false);
+    expect(replacePreview(structuredClone(loose), { settings: defaultSettings(NOW), accounts: ACCOUNTS }).unfoundKept).toBe(true);
+    const sendingHere = target();
+    sendingHere.settings.neverSendReplies = false;
+    expect(applyImport(sendingHere, structuredClone(loose), "replace", context()).unfoundKept).toBe(false);
+    expect(sendingHere.settings.keepUnfoundReplies).toBe(true);
+    expect(applyImport(target(), structuredClone(loose), "replace", context()).unfoundKept).toBe(true);
     const { keepUnfoundReplies: _kept, ...older } = file.settings;
     const earlier = target();
     applyImport(earlier, { ...structuredClone(file), settings: older }, "replace", context());

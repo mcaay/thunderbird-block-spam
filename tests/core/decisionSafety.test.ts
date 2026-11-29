@@ -776,6 +776,22 @@ describe("a reply from an unknown sender", () => {
     expect(h.ai.calls).toHaveLength(1);
     expect(h.log().at(-1)).toMatchObject({ sender: "zed@third.example", reason: "reply-not-found" });
   });
+
+  it("scores a reply whose original message is not found after its three checks while the switch for replies is off, even with the option to keep such replies on", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    h.state.settings.neverSendReplies = false;
+    (h.state.settings as unknown as Record<string, unknown>).keepUnfoundReplies = true;
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example", date: arrived(h), headers: { references: ["<never-sent@outreach.example>"] } });
+    await h.engine.tick();
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.mail.ids(INBOX1)).not.toContain(msg.id);
+    expect(h.log().at(-1)).toMatchObject({ sender: "cold@outreach.example", outcome: "spam" });
+    expect(h.log().at(-1)?.reason).not.toBe("reply-not-found");
+  });
 });
 
 describe("spam whose From the account's server explicitly failed", () => {

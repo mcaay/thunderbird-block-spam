@@ -251,6 +251,11 @@ details.more > .more-body p {
   margin-top: 4px;
 }
 
+/* The label of an option that is unavailable is as pale as an unavailable field, as in Thunderbird's Settings. */
+.check:has(> input:disabled) > label {
+  opacity: 0.4;
+}
+
 /* A note about an option: an icon and a sentence. A long sentence wraps next to the icon, not under it. */
 .option-note {
   display: flex;
@@ -1672,6 +1677,12 @@ dialog.modal p {
   /* "Learn more" looks like the links next to it. */
   details.more > summary {
     color: LinkText;
+  }
+
+  /* An unavailable option says so in the system's gray text at full strength, as its box does. */
+  .check:has(> input:disabled) > label {
+    opacity: 1;
+    color: GrayText;
   }
 
   table.log tr.highlight {

@@ -1023,7 +1023,7 @@
     "message": "Services whose address held a user name, a password, a query or a fragment: $1. The file has these addresses without them, with the services switched off."
   },
   "revocationUnconfirmedOf": {
-    "message": "OpenAI did not confirm that the sessions of these services ended: $1. Their sign\u2011ins were removed from this computer; you can disconnect the app in ChatGPT settings."
+    "message": "OpenAI did not confirm that the sessions of these services ended: $1. Block Spam no longer uses their sign\u2011ins; you can disconnect the app in ChatGPT settings."
   },
   "importReplaceScanned": {
     "message": "The file counts the sent mail as scanned for: $1. No scan will run, and people you write to who are not on its white list will count as unknown senders."

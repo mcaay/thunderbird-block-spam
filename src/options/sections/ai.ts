@@ -342,7 +342,11 @@ export function aiSection(shell: Shell): Section {
     type: "checkbox",
     id: "never-send-replies",
     attrs: { "aria-describedby": "never-send-replies-hint" },
-    onchange: () => void guard(() => send("updateSettings", { patch: { neverSendReplies: neverReplies.checked } })),
+    onchange: () => {
+      // The option for replies whose original is not found counts only while this switch is on.
+      keepUnfound.disabled = !neverReplies.checked;
+      void guard(() => send("updateSettings", { patch: { neverSendReplies: neverReplies.checked } }));
+    },
   });
   /** Off by default: a verified sender whose mail an AI service let pass joins the white list, so its next mail stays here. */
   const trustPassed: HTMLInputElement = h("input", {
@@ -410,10 +414,16 @@ export function aiSection(shell: Shell): Section {
     h("h2", { text: t("privacyTitle") }),
     h("div", { class: "check" }, neverReplies, h("label", { for: "never-send-replies", text: t("neverSendRepliesLabel") })),
     h("div", { class: "description indent", id: "never-send-replies-hint", text: t("neverSendRepliesHint") }),
+    // An option of the switch for replies, which it widens: indented under it, as dependent options are in
+    // Thunderbird's Settings, and unavailable while that switch is off.
+    h(
+      "div",
+      { class: "sub-option" },
+      h("div", { class: "check" }, keepUnfound, h("label", { for: "keep-unfound-replies", text: t("keepUnfoundRepliesLabel") })),
+      h("div", { class: "description indent", id: "keep-unfound-replies-hint", text: t("keepUnfoundRepliesHint") }),
+    ),
     h("div", { class: "check" }, trustPassed, h("label", { for: "trust-passed-senders", text: t("trustPassedLabel") })),
     h("div", { class: "description indent", id: "trust-passed-senders-hint", text: t("trustPassedHint") }),
-    h("div", { class: "check" }, keepUnfound, h("label", { for: "keep-unfound-replies", text: t("keepUnfoundRepliesLabel") })),
-    h("div", { class: "description indent", id: "keep-unfound-replies-hint", text: t("keepUnfoundRepliesHint") }),
   );
 
   function drawPresetHint(): void {
@@ -1781,6 +1791,7 @@ export function aiSection(shell: Shell): Section {
       neverReplies.checked = settings.neverSendReplies;
       trustPassed.checked = settings.trustPassedSenders;
       keepUnfound.checked = settings.keepUnfoundReplies;
+      keepUnfound.disabled = !settings.neverSendReplies;
       maybeWelcome();
     },
     grantsChanged(next) {

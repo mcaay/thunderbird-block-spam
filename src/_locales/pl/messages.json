@@ -1023,7 +1023,7 @@
     "message": "Usługi, których adres zawierał nazwę użytkownika, hasło, zapytanie lub fragment: $1. W pliku te adresy są bez nich, a usługi są wyłączone."
   },
   "revocationUnconfirmedOf": {
-    "message": "OpenAI nie potwierdziło zakończenia sesji tych usług: $1. Ich dane logowania usunięto z tego komputera; aplikację możesz odłączyć w ustawieniach ChatGPT."
+    "message": "OpenAI nie potwierdziło zakończenia sesji tych usług: $1. Block Spam nie używa już ich logowań; aplikację możesz odłączyć w ustawieniach ChatGPT."
   },
   "importReplaceScanned": {
     "message": "Plik uznaje wysłaną pocztę za zeskanowaną dla: $1. Skanowanie się nie odbędzie, a osoby, do których piszesz, a których nie ma na białej liście z pliku, będą nieznanymi nadawcami."
