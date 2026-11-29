@@ -60,7 +60,7 @@ export async function scoreAnthropic(
     // "default" lets the API choose the fallback model by the kind of refusal.
     ...(withFallback ? { fallbacks: "default" } : {}),
   };
-  const body = (await postMail(deps, ANTHROPIC_MESSAGES_URL, headers, request)) as { stop_reason?: unknown; content?: unknown } | null;
+  const body = (await postMail(deps, ANTHROPIC_MESSAGES_URL, headers, request)) as { stop_reason?: unknown; content?: unknown; role?: unknown } | null;
   const blocks = Array.isArray(body?.content) ? body.content : [];
   // No request offers tools. An answer that uses one (a client tool, a server tool or an MCP connector, or the result of
   // one) never counts, whatever else it says. Every block is looked at first, before a refusal or a cut-off.
@@ -70,6 +70,10 @@ export async function scoreAnthropic(
   });
   if (body?.stop_reason === "tool_use" || usesTool) {
     throw new AccessPointError("tool", DIAGNOSTICS.toolCall);
+  }
+  // Only the model's own message carries a score: an answer that declares another role is malformed.
+  if (body?.role !== undefined && body.role !== "assistant") {
+    throw new AccessPointError("setup", DIAGNOSTICS.malformed);
   }
   // Then the stop reason, before the text is read. A refusal here means that the model and, where one was asked for,
   // its fallback both declined.

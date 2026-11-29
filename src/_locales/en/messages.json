@@ -2408,6 +2408,9 @@
   "plainModelHint": {
     "message": "Use a plain model, without tools or connectors to mail, files or the web, because the text of mail from unknown senders goes to it."
   },
+  "diag_answer_error": {
+    "message": "The service ended its answer with an error."
+  },
   "reason_ai_cut_off": {
     "message": "An AI service’s answer was cut off or far too long, so the message was sent to no other service"
   },

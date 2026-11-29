@@ -535,6 +535,35 @@ describe("OpenAI-compatible chat adapter", () => {
     }
   });
 
+  it("reads a score only from the model's own message, and never from an answer the server says failed", async () => {
+    // A message in the role of a tool or a function is tool activity, in any choice: the service is held.
+    for (const choices of [
+      [{ index: 0, message: { role: "tool", content: "0.10", tool_call_id: "call_1" }, finish_reason: "stop" }],
+      [{ index: 0, message: { role: "Function", content: "0.10", name: "score" }, finish_reason: "stop" }],
+      [
+        { index: 0, message: { role: "assistant", content: "0.10" }, finish_reason: "stop" },
+        { index: 1, message: { role: "tool", content: "0.10" }, finish_reason: "stop" },
+      ],
+    ]) {
+      const error = await failure(scoreOpenAiChat(point, PROMPT, PAYLOAD, deps(() => jsonResponse({ choices })).deps));
+      expect(error, JSON.stringify(choices)).toMatchObject({ kind: "tool", message: "the answer asked to use a tool" });
+    }
+    // Another role, or one that is not text, is no answer of the model: malformed, probed with the sample.
+    for (const role of ["user", "system", "developer", 7]) {
+      const error = await failure(scoreOpenAiChat(point, PROMPT, PAYLOAD, deps(() => jsonResponse({ choices: [{ message: { role, content: "0.10" }, finish_reason: "stop" }] })).deps));
+      expect(error, String(role)).toMatchObject({ kind: "setup", message: "the answer is malformed" });
+    }
+    // A finish reason that says the answer failed fails it, whatever number came with it: the next service is asked.
+    for (const finish of ["error", "provider_error"]) {
+      const error = await failure(scoreOpenAiChat(point, PROMPT, PAYLOAD, deps(() => jsonResponse({ choices: [{ message: { role: "assistant", content: "0.10" }, finish_reason: finish }] })).deps));
+      expect(error, finish).toMatchObject({ kind: "transient", message: "the service ended its answer with an error" });
+    }
+    // A server that leaves the role out, or sends null, still works, and so does the role of the model in any case.
+    for (const message of [{ content: "0.30" }, { role: null, content: "0.30" }, { role: "Assistant", content: "0.30" }]) {
+      expect(await scoreOpenAiChat(point, PROMPT, PAYLOAD, deps(() => jsonResponse({ choices: [{ message, finish_reason: "stop" }] })).deps), JSON.stringify(message)).toBe(0.3);
+    }
+  });
+
   it("needs a model", async () => {
     const { http, deps: d } = deps(reply("0.5"));
     expect((await failure(scoreOpenAiChat({ ...point, model: "" }, PROMPT, PAYLOAD, d))).message).toBe("no model is set");
@@ -610,6 +639,15 @@ describe("Anthropic adapter", () => {
       output_config: { effort: "medium" },
       fallbacks: "default",
     });
+  });
+
+  it("reads a score only from the model's own message", async () => {
+    const answer = (role: unknown): Handler => () => jsonResponse({ id: "msg_1", type: "message", role, content: [{ type: "text", text: "0.10" }], stop_reason: "end_turn" });
+    for (const role of ["user", 7, null]) {
+      const error = await failure(scoreAnthropic(point, PROMPT, PAYLOAD, deps(answer(role)).deps));
+      expect(error, String(role)).toMatchObject({ kind: "setup", message: "the answer is malformed" });
+    }
+    expect(await scoreAnthropic(point, PROMPT, PAYLOAD, deps(() => jsonResponse({ content: [{ type: "text", text: "0.10" }], stop_reason: "end_turn" })).deps)).toBe(0.1);
   });
 
   it("asks for a refusal fallback only from the models that accept one", async () => {
