@@ -193,7 +193,7 @@ Local servers reject requests from add-ons unless told otherwise. The editor of 
 
 ### What the AI receives
 
-While mail is filtered, only this, and only for senders on neither list; a message you score yourself as a test is sent whoever sent it, unless its account is kept away from AI services, it is a forward or a reply you keep on this computer, or it is encrypted:
+While mail is filtered, only this, and only for senders on neither list; a message you score yourself as a test is sent whoever sent it, unless its account is kept away from AI services, it is a forward or a reply to your own message that you keep on this computer, or it is encrypted:
 
 ```
 From: <address of the sender>
