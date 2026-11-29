@@ -11,10 +11,11 @@ import { REASONS } from "../core/reasons";
 import type { SenderInfo } from "../core/engine";
 import { KEY_ACCESS_POINTS, KEY_SETTINGS, logEntryKey } from "../core/keys";
 import { storedSettings } from "../core/settings";
-import { findProblems, protectionState } from "../core/problems";
-import type { AccountFacts, Problem, UnresolvedForwards } from "../core/problems";
+import { protectionState } from "../core/problems";
+import type { AccountFacts, Problem } from "../core/problems";
 import type { AccessPoint, Entry, LogEntry, Settings } from "../core/types";
-import { hostGranted, refreshGrants } from "../options/aiState";
+import { refreshGrants } from "../options/aiState";
+import { problemsOf } from "../options/problems";
 import { address, addressed, button, byId, errorText, h, iconButton, named, replace, setUnavailable, tNodes } from "../options/dom";
 import type { Child } from "../options/dom";
 import { formatFullTime, formatLogTime, formatScore, formatShortTime } from "../options/format";
@@ -94,20 +95,12 @@ async function accountFacts(): Promise<AccountFacts[]> {
 }
 
 /** The warnings the Overview of the settings page shows at the moment, one per cause. They matter here while protection is on. */
-async function currentProblems(
-  settings: Settings,
-  accessPoints: AccessPoint[],
-  accounts: AccountFacts[],
-  scanNeeded: boolean,
-  scoringPausedUntil: number | null,
-  unresolvedForwards: readonly UnresolvedForwards[],
-  consentCarried: boolean,
-): Promise<Problem[]> {
+async function currentProblems(settings: Settings, accessPoints: AccessPoint[], accounts: AccountFacts[], status: Status): Promise<Problem[]> {
   if (!settings.protection) {
     return [];
   }
   await refreshGrants(accessPoints.filter((point) => point.enabled && point.needsAttention)).catch(() => false);
-  return findProblems({ settings, accessPoints, accounts, scanNeeded, hostGranted, now: Date.now(), scoringPausedUntil, unresolvedForwards, consentCarried });
+  return problemsOf({ settings, accessPoints, accounts, status });
 }
 
 /**
@@ -701,7 +694,7 @@ async function draw(): Promise<void> {
   const setupDone = scanned || settings.protection;
   // When the accounts cannot be read, the problems of the AI services are still found, and the popup does not claim that there is no account.
   const accounts = await accountFacts().catch(() => null);
-  const problems = await currentProblems(settings, accessPoints, accounts ?? [], !scanned, status.scoringPausedUntil, status.unresolvedForwards, status.consentCarried);
+  const problems = await currentProblems(settings, accessPoints, accounts ?? [], status);
   const shown = protectionState({
     invalid: false,
     accounts: accounts === null ? 1 : accounts.length,

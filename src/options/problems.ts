@@ -2,7 +2,7 @@
 // pane and the category list read them from here, so that they cannot disagree.
 
 import { actsOnUnknownSenders, findProblems, protectionState, unknownSenderEffects } from "../core/problems";
-import type { Problem, ProtectionState, UnknownSenderEffects } from "../core/problems";
+import type { AccountFacts, Problem, ProtectionState, UnknownSenderEffects } from "../core/problems";
 import { hostGranted } from "./aiState";
 import type { Model } from "./model";
 
@@ -15,7 +15,7 @@ export function learned(model: Model): boolean {
  * No scan of the sent mail has run to its end, so the people the user writes to still count as unknown senders.
  * Contacts learned in other ways (a message sent, the Sent folders watched, a trust by hand) never stand in for it.
  */
-export function scanNeeded(model: Model): boolean {
+export function scanNeeded(model: Pick<Model, "status">): boolean {
   return !model.status.scanComplete;
 }
 
@@ -33,8 +33,10 @@ export function beforeScan(model: Model): UnknownSenderEffects | null {
   return scanNeeded(model) && actsOnUnknownSenders(effects) ? effects : null;
 }
 
-/** The problems the Overview warns about, one per cause. None while stored data is invalid. */
-export function problemsOf(model: Model): Problem[] {
+/** The problems the Overview warns about, one per cause, also for the popup. None while stored data is invalid. */
+export function problemsOf(
+  model: Pick<Model, "settings" | "accessPoints" | "status"> & { accounts: readonly AccountFacts[] },
+): Problem[] {
   if (model.settings === null) {
     return [];
   }
