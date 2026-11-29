@@ -86,6 +86,12 @@ describe("what to do about a service that needs attention", () => {
     expect(remedyFor(accessPoint({ type: "chatgpt", lastError: withdrawn }), true)).toBe("consent");
   });
 
+  it("asks to check the model and the prompt of a service that scored a normal customer email as spam", () => {
+    const auth = { clientId: "c", subject: "s", email: "", idToken: "", accessToken: "a", refreshToken: "r", expiresAt: 0, earliestRefreshAt: 0, scopes: [] };
+    expect(remedyFor(accessPoint({ apiKey: "sk-1", lastError: "a normal customer email scored above the cutoff" }), true)).toBe("all-spam");
+    expect(remedyFor(accessPoint({ type: "chatgpt", auth, lastError: "a normal customer email scored above the cutoff" }), true)).toBe("all-spam");
+  });
+
   it("asks for the permission first when this computer has not allowed the host", () => {
     expect(remedyFor(accessPoint({ apiKey: "" }), false)).toBe("permission");
   });

@@ -479,12 +479,15 @@ export async function verifyIdToken(
  * the code, validates the ID token and checks that ChatGPT plan use was granted.
  * A sign-in that fails these checks after OpenAI issued a session ends that session
  * at once, so that no renewable grant stays behind without a service to remove it.
+ * `endSession` ends it and answers whether OpenAI confirmed that: the background keeps
+ * a session OpenAI did not confirm to try it again, and the error only says so.
  */
 export async function completeSignIn(
   fetchFn: FetchLike,
   callbackUrl: string,
   pending: PendingSignIn,
   now: number,
+  endSession: (session: Pick<ChatGptAuth, "clientId" | "refreshToken">) => Promise<boolean> = (session) => revokeSession(fetchFn, session),
 ): Promise<ChatGptAuth> {
   const { code, clientId } = parseCallback(callbackUrl, pending);
   const response = await postForm(fetchFn, TOKEN_URL, {
@@ -502,7 +505,7 @@ export async function completeSignIn(
    */
   const refuse = async (error: SignInError): Promise<never> => {
     const refreshToken = returnedRefreshToken(response.body);
-    const ended = refreshToken === "" ? true : await revokeSession(fetchFn, { clientId, refreshToken });
+    const ended = refreshToken === "" ? true : await endSession({ clientId, refreshToken }).catch(() => false);
     throw ended ? error : new SignInError(error.code, error.detail, true);
   };
   if (tokens === null || tokens.refreshToken === "" || tokens.idToken === "") {

@@ -106,8 +106,24 @@ function isToolType(type: unknown): boolean {
 }
 
 /**
+ * The role a message of the answer declares, in lower case: "" when it declares none (some compatible servers leave
+ * it out), null when it is not text at all.
+ */
+function declaredRole(message: Record<string, unknown>): string | null {
+  const role = message.role;
+  if (role === undefined || role === null) {
+    return "";
+  }
+  return typeof role === "string" ? role.trim().toLowerCase() : null;
+}
+
+/** The roles of a message that a tool or a function wrote: such a message is tool activity, whatever it holds. */
+const TOOL_ROLES: ReadonlySet<string> = new Set(["tool", "function"]);
+
+/**
  * True when a choice of the answer asks for a tool or a function, in any of the forms compatible servers use: tool
- * calls, a legacy function call, a finish reason that says so, or a content part of a tool.
+ * calls, a legacy function call, a finish reason that says so, a content part of a tool, or a message in the role of a
+ * tool or a function.
  */
 function choiceUsesTool(choice: unknown): boolean {
   if (typeof choice !== "object" || choice === null) {
@@ -123,10 +139,16 @@ function choiceUsesTool(choice: unknown): boolean {
   const { tool_calls: toolCalls, function_call: functionCall, content } = message as Record<string, unknown>;
   // An empty list, which some servers send with every answer, is no call; a list with a call, or a single call, is.
   return (
+    TOOL_ROLES.has(declaredRole(message as Record<string, unknown>) ?? "") ||
     (Array.isArray(toolCalls) ? toolCalls.length > 0 : typeof toolCalls === "object" && toolCalls !== null) ||
     (typeof functionCall === "object" && functionCall !== null) ||
     (Array.isArray(content) && content.some((part) => typeof part === "object" && part !== null && isToolType((part as { type?: unknown }).type)))
   );
+}
+
+/** True for a finish reason that says the answer failed (OpenRouter and other compatible servers send "error"). */
+function finishedWithError(finish: unknown): boolean {
+  return typeof finish === "string" && finish.toLowerCase().includes("error");
 }
 
 /**
@@ -189,6 +211,16 @@ export async function scoreOpenAiChat(
   const message = choice?.message as Record<string, unknown> | undefined;
   if (typeof message !== "object" || message === null) {
     throw new AccessPointError("setup", DIAGNOSTICS.answerMissing);
+  }
+  // Only the model's own message carries a score. A message in another role (the user's, the system's) is no answer
+  // of the model, and an answer the server says failed counts for nothing either, whatever text came with it. A
+  // message that declares no role, as some compatible servers send it, is the model's.
+  const role = declaredRole(message);
+  if (role !== "" && role !== "assistant") {
+    throw new AccessPointError("setup", DIAGNOSTICS.malformed);
+  }
+  if (finishedWithError(choice?.finish_reason)) {
+    throw new AccessPointError("transient", DIAGNOSTICS.answerError);
   }
   if ((typeof message.refusal === "string" && message.refusal !== "") || choice?.finish_reason === "content_filter") {
     throw new AccessPointError("transient", DIAGNOSTICS.refused);

@@ -127,10 +127,12 @@ const NEW_SERVICE = "\u0000new";
 
 interface TestState {
   text: string;
-  /** caution: the service answers, but it would have let the sample spam email pass. */
+  /** caution: the service answers, but it would have let the sample spam email pass or sent ordinary mail to Spam. */
   kind: "busy" | "ok" | "caution" | "error";
   /** The score the sample spam email got. The line compares it with the cutoff as it is set now. */
   score?: number;
+  /** The score the sample that is not spam got (a customer asking about an order), compared the same way. */
+  notSpam?: number;
   /** The state of the service the result belongs to. A result is dropped when the service has changed since. */
   stamp: string | null;
 }
@@ -1345,7 +1347,7 @@ export function aiSection(shell: Shell): Section {
       let result: Omit<TestState, "stamp">;
       try {
         const outcome = await send("testAccessPoint", { id });
-        result = outcome.ok ? { text: "", kind: "ok", score: outcome.score } : { text: t("apTestFailed", diagnosticSentence(outcome.error)), kind: "error" };
+        result = outcome.ok ? { text: "", kind: "ok", score: outcome.score, notSpam: outcome.notSpam } : { text: t("apTestFailed", diagnosticSentence(outcome.error)), kind: "error" };
       } catch (error) {
         result = { text: t("apTestFailed", diagnosticSentence(errorText(error))), kind: "error" };
       }
@@ -1364,9 +1366,16 @@ export function aiSection(shell: Shell): Section {
     })();
   }
 
-  /** What a test that got an answer says: "Works" only when the sample spam email scored above the cutoff. Numbers are written as the page writes them. */
-  function testVerdict(score: number, cutoffNow: number): { text: string; kind: "ok" | "caution" } {
+  /**
+   * What a test that got answers says: "Works" only when the sample spam email scored above the cutoff and the sample
+   * that is not spam did not. A sample that is not spam above the cutoff is said first: real mail would go to Spam.
+   * Numbers are written as the page writes them.
+   */
+  function testVerdict(score: number, notSpam: number | undefined, cutoffNow: number): { text: string; kind: "ok" | "caution" } {
     const locale = stringsLocale();
+    if (notSpam !== undefined && isSpam(notSpam, cutoffNow)) {
+      return { text: t("apTestNotSpamHigh", formatScore(notSpam, locale), formatScore(cutoffNow, locale)), kind: "caution" };
+    }
     return isSpam(score, cutoffNow)
       ? { text: t("apTestScore", formatScore(score, locale), formatScore(cutoffNow, locale)), kind: "ok" }
       : { text: t("apTestScoreLow", formatScore(score, locale), formatScore(cutoffNow, locale)), kind: "caution" };
@@ -1435,7 +1444,7 @@ export function aiSection(shell: Shell): Section {
     }
     // A tool call, a withdrawn permission and a missing permission to connect are named by the line above, with what to
     // do: the last problem would say it twice.
-    const saidAbove = remedy === "tool-call" || remedy === "consent" || (remedy === "permission" && parseDiagnostic(point.lastError)?.code === "no-permission");
+    const saidAbove = remedy === "tool-call" || remedy === "all-spam" || remedy === "consent" || (remedy === "permission" && parseDiagnostic(point.lastError)?.code === "no-permission");
     if (point.lastError !== "" && !saidAbove) {
       // A failure that neither paused the service nor needs the user: say that it simply is tried again.
       const retried = point.enabled && !point.needsAttention && point.cooldownUntil <= now;
@@ -1446,7 +1455,7 @@ export function aiSection(shell: Shell): Section {
       // The sample is spam: the service works for this add-on only when its score is above the cutoff, as the cutoff is
       // set now. A score that is not would have let the sample pass: said as a caution, in the warning color.
       const cutoffNow = model?.settings?.cutoff ?? null;
-      const said = test.score === undefined || cutoffNow === null ? { text: test.text, kind: test.kind } : testVerdict(test.score, cutoffNow);
+      const said = test.score === undefined || cutoffNow === null ? { text: test.text, kind: test.kind } : testVerdict(test.score, test.notSpam, cutoffNow);
       lines.push(
         h(
           "div",

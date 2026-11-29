@@ -202,6 +202,12 @@ export interface AccessPoint {
    * Missing until then: a request to OpenAI's own API carries `max_completion_tokens` 16,000, any other none.
    */
   outputCap?: OutputCap;
+  /**
+   * How many answers of the service in a row, to mail, were above the cutoff, while fewer than SPAM_STREAK (see
+   * core/chain.ts): at that many the service is checked with the built-in sample that is not spam, and the count starts
+   * again. Missing after an answer at or below the cutoff and after Save; never exported.
+   */
+  spamStreak?: number;
 }
 
 export type Outcome =

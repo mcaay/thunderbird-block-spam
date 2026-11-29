@@ -2,6 +2,7 @@
 
 import { DIAGNOSTICS } from "./diagnostics";
 import { SendCancelled } from "./ports";
+import { isSpam } from "./score";
 import type { AccessPoint, HoldKind, OutputCap } from "./types";
 
 /**
@@ -68,6 +69,13 @@ export const CUT_OFF_DIAGNOSTICS: readonly string[] = [DIAGNOSTICS.cutOff, DIAGN
 
 /** The failure kinds after which the built-in sample is scored to tell a failure of one message from one of the service. */
 const PROBED: ReadonlySet<FailureKind> = new Set(["auth", "setup", "cut-off"]);
+
+/**
+ * The failure kinds of the built-in sample itself that hold a service ("sample") at its Test and the test right after
+ * Save, as after a message whose sample failed so: they do not depend on what a request carries, so every message would
+ * fail the same way, after it went out.
+ */
+export const SAMPLE_HOLDS: ReadonlySet<FailureKind> = PROBED;
 
 /** The failure kinds that need the user, once the sample failed too where one is sent. */
 const ATTENTION: ReadonlySet<FailureKind> = new Set(["auth", "setup", "tool"]);
@@ -160,6 +168,15 @@ export function onToolHold(point: Pick<AccessPoint, "needsAttention" | "hold">):
 }
 
 /**
+ * True while a service is held because it scored the built-in sample that is not spam above the cutoff
+ * (DIAGNOSTICS.allSpam): its model or the prompt is the remedy, not its sign-in, so signing out and a new sign-in keep
+ * the hold. Save ends it, and so does a Test whose sample that is not spam scores at or below the cutoff.
+ */
+export function onAllSpamHold(point: Pick<AccessPoint, "needsAttention" | "hold" | "lastError">): boolean {
+  return point.needsAttention && point.hold === "sample" && point.lastError === DIAGNOSTICS.allSpam;
+}
+
+/**
  * True while a service is held for either reason (see HoldKind): the switch of the service keeps it. A "sample" hold
  * also ends with a Test that passes, which shows that the service works again.
  */
@@ -176,6 +193,20 @@ export function clearFailure(point: Pick<AccessPoint, "needsAttention" | "hold" 
   }
 }
 
+/**
+ * Answers to mail in a row above the cutoff after which a service is checked with the built-in sample that is not
+ * spam (ChainOptions.notSpam): at most one such request per this many verdicts that would send mail to Spam.
+ */
+export const SPAM_STREAK = 20;
+
+/**
+ * True when a service scored the built-in sample that is not spam above the cutoff and gave both samples the same
+ * score: its score does not depend on the email, and every message from an unknown sender would go to Spam.
+ */
+export function callsAllSpam(spam: number, notSpam: number, cutoff: number): boolean {
+  return isSpam(notSpam, cutoff) && notSpam === spam;
+}
+
 export interface ChainOptions {
   /**
    * Scores the built-in sample email. Some services answer 401 or 403 because of the
@@ -184,6 +215,13 @@ export interface ChainOptions {
    * needs attention only when the sample fails with a failure that needs the user too.
    */
   probe?: (point: AccessPoint) => Promise<number>;
+  /**
+   * The check of a service that calls every email spam. Each answer above `cutoff` counts (`spamStreak`), any other
+   * one ends the count; after SPAM_STREAK in a row the built-in sample that is not spam is scored with `probe`, no mail
+   * going out. When that scores above the cutoff too, the service is held ("sample") with DIAGNOSTICS.allSpam, so that
+   * the answer of this message counts for nothing (verdictHolds) and a later check asks the next service.
+   */
+  notSpam?: { cutoff: number; probe: (point: AccessPoint) => Promise<number> };
   /**
    * Asked before each access point. True ends the chain without a verdict, for example once the sender is on a list
    * or protection was paused: the result is then cancelled.
@@ -202,6 +240,43 @@ function asFailure(error: unknown): AccessPointError {
   return error instanceof AccessPointError
     ? error
     : new AccessPointError("transient", error instanceof Error ? error.message : String(error));
+}
+
+/**
+ * Counts an answer to mail for the check of ChainOptions.notSpam and runs the check once the count is reached. True
+ * when the service changed and must be stored. `mayChange` is asked before a hold, after the sample came back.
+ */
+async function countSpam(
+  point: AccessPoint,
+  score: number,
+  check: NonNullable<ChainOptions["notSpam"]>,
+  mayChange: (kind: FailureKind) => boolean,
+): Promise<boolean> {
+  if (!isSpam(score, check.cutoff)) {
+    if (point.spamStreak === undefined) {
+      return false;
+    }
+    delete point.spamStreak;
+    return true;
+  }
+  const streak = (point.spamStreak ?? 0) + 1;
+  if (streak < SPAM_STREAK) {
+    point.spamStreak = streak;
+    return true;
+  }
+  // The count starts again whatever the sample shows, so that the check costs one request per SPAM_STREAK answers.
+  delete point.spamStreak;
+  const failure = await check.probe(point).then(
+    (notSpam) => (isSpam(notSpam, check.cutoff) ? new AccessPointError("setup", DIAGNOSTICS.allSpam) : null),
+    // Only a tool call of the sample holds, as with the sample spam email: any other failure says nothing about scores.
+    (error: unknown) => (asFailure(error).kind === "tool" ? asFailure(error) : null),
+  );
+  if (failure !== null && mayChange(failure.kind)) {
+    point.needsAttention = true;
+    point.hold = failure.kind === "tool" ? "tool" : "sample";
+    point.lastError = failure.message;
+  }
+  return true;
 }
 
 /**
@@ -256,6 +331,11 @@ export async function runChain(
       if (mayChange(null) && !point.needsAttention && (point.lastError !== "" || point.cooldownUntil !== 0)) {
         point.lastError = "";
         point.cooldownUntil = 0;
+        result.stateChanged = true;
+      }
+      // A service that scored many messages in a row above the cutoff is checked with the sample that is not spam: held
+      // before its verdict is used, the answer of this message counts for nothing.
+      if (options.notSpam !== undefined && point.enabled && mayChange(null) && !point.needsAttention && (await countSpam(point, value, options.notSpam, mayChange))) {
         result.stateChanged = true;
       }
       result.verdict = { score: value, accessPoint: point.name, service: point.id, request };

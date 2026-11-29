@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { AccessPointError, capRefused, DEFAULT_COOLDOWN_MS, isAvailable, MAX_COOLDOWN_MS, onHold, onToolHold, OUTPUT_CAPS, REQUEST_TIMEOUT_MS, runChain, verdictHolds } from "../../src/core/chain";
+import { AccessPointError, capRefused, DEFAULT_COOLDOWN_MS, isAvailable, MAX_COOLDOWN_MS, onHold, onToolHold, OUTPUT_CAPS, REQUEST_TIMEOUT_MS, runChain, SPAM_STREAK, verdictHolds } from "../../src/core/chain";
+import { DIAGNOSTICS } from "../../src/core/diagnostics";
+import { NOT_SPAM_SAMPLE_PAYLOAD } from "../../src/core/payload";
 import { requestOf } from "../../src/core/chain";
 import { validateAccessPoints } from "../../src/core/settings";
 import type { AccessPoint } from "../../src/core/types";
-import { accessPoint, harness, HOUR, INBOX1, quota, transient, unauthorized } from "../helpers/harness";
+import { accessPoint, harness, HOUR, INBOX1, JUNK1, quota, transient, unauthorized } from "../helpers/harness";
 
 const NOW = 1_000_000;
 
@@ -448,5 +450,100 @@ describe("chain in the pipeline", () => {
     await h.engine.tick();
     expect(h.log().map((entry) => entry.outcome)).toEqual(["no-verdict", "spam"]);
     expect(h.state.accessPoints[0]?.needsAttention).toBe(false);
+  });
+});
+
+describe("the check of a service that calls every email spam", () => {
+  /** Runs the chain with one service `times` times, every message scoring `score`; the sample that is not spam scores `notSpam`. */
+  async function scored(point: AccessPoint, score: number, notSpam: number | Error, times: number) {
+    const probed: string[] = [];
+    const results = [];
+    for (let index = 0; index < times; index += 1) {
+      results.push(
+        await runChain([point], async () => score, () => NOW, {
+          notSpam: {
+            cutoff: 0.85,
+            probe: async (item) => {
+              probed.push(item.id);
+              if (notSpam instanceof Error) {
+                throw notSpam;
+              }
+              return notSpam;
+            },
+          },
+        }),
+      );
+    }
+    return { probed, results };
+  }
+
+  it("scores the sample that is not spam after SPAM_STREAK answers in a row above the cutoff, and holds the service when it scores above too", async () => {
+    const point = accessPoint();
+    const { probed, results } = await scored(point, 0.99, 0.95, SPAM_STREAK - 1);
+    expect(probed).toEqual([]);
+    expect(point.spamStreak).toBe(SPAM_STREAK - 1);
+    expect(results.every((result) => result.stateChanged)).toBe(true);
+    const last = await scored(point, 0.99, 0.95, 1);
+    expect(last.probed).toEqual(["ap1"]);
+    expect(point).toMatchObject({ needsAttention: true, hold: "sample", lastError: DIAGNOSTICS.allSpam });
+    expect(point.spamStreak).toBeUndefined();
+    // Held before its verdict is used: the answer of this message counts for nothing.
+    const verdict = last.results[0]?.verdict;
+    expect(verdict).not.toBeNull();
+    expect(verdictHolds(verdict as NonNullable<typeof verdict>, [point])).toBe(false);
+    // The count survives a restart of the background page.
+    expect(validateAccessPoints([{ ...accessPoint(), spamStreak: 7 }])[0]?.spamStreak).toBe(7);
+    for (const odd of [-1, 2.5, SPAM_STREAK, "3"]) {
+      expect(validateAccessPoints([{ ...accessPoint(), spamStreak: odd }])[0]?.spamStreak, String(odd)).toBeUndefined();
+    }
+  });
+
+  it("checks at most once per SPAM_STREAK answers, and holds nothing when the sample that is not spam passes or fails", async () => {
+    const point = accessPoint();
+    const passes = await scored(point, 0.99, 0.1, 2 * SPAM_STREAK);
+    expect(passes.probed).toEqual(["ap1", "ap1"]);
+    expect(point).toMatchObject({ needsAttention: false, lastError: "" });
+    const fails = await scored(point, 0.99, new AccessPointError("transient", "HTTP 500"), SPAM_STREAK);
+    expect(fails.probed).toEqual(["ap1"]);
+    expect(point).toMatchObject({ needsAttention: false, lastError: "" });
+    // A tool call of that sample holds as one of the sample spam email does.
+    await scored(point, 0.99, new AccessPointError("tool", DIAGNOSTICS.toolCall), SPAM_STREAK);
+    expect(point).toMatchObject({ needsAttention: true, hold: "tool", lastError: DIAGNOSTICS.toolCall });
+  });
+
+  it("starts the count again with an answer at or below the cutoff, and counts nothing without the check", async () => {
+    const point = accessPoint();
+    await scored(point, 0.99, 0.95, SPAM_STREAK - 1);
+    const passed = await scored(point, 0.85, 0.95, 1);
+    expect(point.spamStreak).toBeUndefined();
+    expect(passed.results[0]?.stateChanged).toBe(true);
+    const again = await scored(point, 0.99, 0.95, SPAM_STREAK - 1);
+    expect(again.probed).toEqual([]);
+    expect(point.needsAttention).toBe(false);
+    // Without the check (the sample of a failure, for example), nothing is counted.
+    const other = accessPoint();
+    const result = await runChain([other], async () => 0.99, () => NOW);
+    expect(other.spamStreak).toBeUndefined();
+    expect(result.stateChanged).toBe(false);
+  });
+
+  it("keeps the message of the check out of Spam and asks the next service at the next check", async () => {
+    const h = await harness();
+    h.protect();
+    h.state.accessPoints = [accessPoint({ id: "eager", name: "Eager", spamStreak: SPAM_STREAK - 1 }), accessPoint({ id: "plain", name: "Plain" })];
+    h.ai.replies = { eager: 0.99, plain: 0.1 };
+    h.ai.notSpam = null;
+    h.clock.now += HOUR;
+    h.mail.put(INBOX1, { author: "client@customer.example", date: h.clock.now - 60_000 });
+    await h.engine.tick();
+    // The message, then the sample that is not spam: no mail in it, and the service is held.
+    expect(h.ai.calls.map((call) => call.point)).toEqual(["eager", "eager"]);
+    expect(h.ai.calls[1]?.payload).toBe(NOT_SPAM_SAMPLE_PAYLOAD);
+    expect((h.store.data.accessPoints as AccessPoint[])[0]).toMatchObject({ needsAttention: true, hold: "sample", lastError: DIAGNOSTICS.allSpam });
+    expect(h.mail.ids(JUNK1)).toEqual([]);
+    h.clock.now += 5 * 60_000;
+    await h.engine.tick();
+    expect(h.ai.calls.map((call) => call.point)).toEqual(["eager", "eager", "plain"]);
+    expect(h.log().at(-1)).toMatchObject({ outcome: "passed", accessPoint: "Plain" });
   });
 });

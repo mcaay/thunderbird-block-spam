@@ -5,7 +5,7 @@
 import { createAi } from "./ai";
 import type { Ai } from "./ai";
 import { CHATGPT_RESPONSES_URL, settleRefreshes, settleRefreshOf } from "./ai/chatgpt";
-import { AccessPointError, clearFailure, onHold, onToolHold, requestOf, sameRequest } from "./core/chain";
+import { AccessPointError, clearFailure, onAllSpamHold, onHold, onToolHold, requestOf, sameRequest } from "./core/chain";
 import type { RequestFields } from "./core/chain";
 import { DIAGNOSTICS } from "./core/diagnostics";
 import {
@@ -1389,11 +1389,20 @@ async function completeAttempt(pending: StoredSignIn, callbackUrl: string): Prom
   const { state, ai } = need();
   /** False once the attempt was cancelled, timed out or replaced by a new one. */
   const current = (): boolean => signIn?.state === pending.state;
+  /**
+   * Ends a session OpenAI issued for this attempt that is not used (refused, or the attempt was called off): one that
+   * OpenAI does not confirm stays in the private record of sessions to end, under the service signed in again or as a
+   * new ChatGPT plan, and is tried again; the page only hears that it was not confirmed.
+   */
+  const endUnused = (session: Pick<ChatGptAuth, "clientId" | "refreshToken">): Promise<boolean> => {
+    const again = pending.accessPointId === null ? undefined : state.accessPoints.find((item) => item.id === pending.accessPointId);
+    return endSessionKept(pending.accessPointId ?? "", again?.name ?? t("chatgptDefaultName"), session);
+  };
   try {
-    const auth = await withKeepAlive(() => completeSignIn(httpFetch, callbackUrl, pending, Date.now()));
+    const auth = await withKeepAlive(() => completeSignIn(httpFetch, callbackUrl, pending, Date.now(), endUnused));
     /** The reason the new session is not used, and, when OpenAI did not confirm that it ended, that too. */
     const refused = async (reason: string): Promise<Error> => {
-      const ended = await revoke(auth).catch(() => false);
+      const ended = await endUnused(auth).catch(() => false);
       return new SignInFailed(ended ? reason : `${reason} ${t("signInSessionOpen")}`, !ended);
     };
     if (!current()) {
@@ -1437,8 +1446,9 @@ async function completeAttempt(pending: StoredSignIn, callbackUrl: string): Prom
     const replacedKept = revocations.some((item) => item.clientId === auth.clientId);
     revocations = revocations.filter((item) => item.clientId !== auth.clientId);
     // A new sign-in clears what a missing or refused sign-in left, a hold after a failure that the sample got too
-    // included, but not the hold after an answer that asked to use a tool: only Save in the editor clears that.
-    clearFailure(point, onToolHold(point));
+    // included, but not the hold after an answer that asked to use a tool: only Save in the editor clears that. Nor
+    // the hold of a service that scored a normal customer email as spam, whose model or prompt is the remedy.
+    clearFailure(point, onToolHold(point) || onAllSpamHold(point));
     point.cooldownUntil = 0;
     await state.saveAccessPoints(replacedKept ? { [KEY_PENDING_REVOCATIONS]: revocations } : {});
     if (waits) {
@@ -1876,17 +1886,23 @@ async function endKeptSessions(which: (item: Revocation) => boolean): Promise<vo
 }
 
 /**
- * Ends a session that a renewal got after its sign-in had ended (signed out, removed or replaced meanwhile): kept in the
- * record like the one signing out ended, until OpenAI confirms it. While Reset runs it is only ended, and Reset names it.
+ * Ends a session that no service uses, kept in the record like the one signing out ended until OpenAI confirms its end,
+ * so that the next start, Reset and a Sign out or removal of the service `id` try it again. True when OpenAI confirmed
+ * it now. While Reset runs it is only ended, and Reset names it.
  */
-async function endRenewedSession(point: AccessPoint, session: Pick<ChatGptAuth, "clientId" | "refreshToken">): Promise<boolean> {
+async function endSessionKept(id: string, name: string, session: Pick<ChatGptAuth, "clientId" | "refreshToken">): Promise<boolean> {
   if (resetting) {
     return revoke(session);
   }
-  revocations = keptWith(point.id, point.name, session);
+  revocations = keptWith(id, name, session);
   await storeRevocations().catch((error: unknown) => console.warn("Block Spam: the session to end could not be stored", errorText(error)));
   await endKeptSessions((item) => item.refreshToken === session.refreshToken);
   return !revocations.some((item) => item.refreshToken === session.refreshToken);
+}
+
+/** Ends a session that a renewal got after its sign-in had ended (signed out, removed or replaced meanwhile). */
+async function endRenewedSession(point: AccessPoint, session: Pick<ChatGptAuth, "clientId" | "refreshToken">): Promise<boolean> {
+  return endSessionKept(point.id, point.name, session);
 }
 
 /** A sign-in to end, with the id and the name of its service. */
@@ -2480,6 +2496,9 @@ const handlers: Handlers = {
         const cleared = (point: AccessPoint): void => {
           Object.assign(point, definition, { enabled: existing.enabled, apiKey, needsAttention: false, cooldownUntil: 0, lastError: "" });
           delete point.hold;
+          // The answers counted for the check of a service that calls every email spam were of the service before: the
+          // test right after this Save scores both samples anyway.
+          delete point.spamStreak;
           if (!capKept) {
             delete point.outputCap;
           }
@@ -2752,10 +2771,11 @@ const handlers: Handlers = {
     if (auth !== null) {
       point.auth = signedOut(auth);
     }
-    // A hold after an answer that asked to use a tool stays until the service is saved, also across a new sign-in.
-    // Any other hold is the sign-in's now: signing in again clears it.
+    // A hold after an answer that asked to use a tool stays until the service is saved, also across a new sign-in, and
+    // so does the hold of a service that scored a normal customer email as spam. Any other hold is the sign-in's now:
+    // signing in again clears it.
     const needsSignIn = (): void => {
-      if (!onToolHold(point)) {
+      if (!onToolHold(point) && !onAllSpamHold(point)) {
         point.lastError = "";
         delete point.hold;
       }

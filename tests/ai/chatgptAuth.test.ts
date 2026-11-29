@@ -415,6 +415,26 @@ describe("completeSignIn", () => {
     expect(revoked).toEqual(["refresh-9"]);
   });
 
+  it("hands the session of a refused sign-in to the caller's end of sessions, and says only whether it was confirmed", async () => {
+    for (const answer of [true, false, new Error("offline")]) {
+      const { pending, http, url } = await scenario({ scope: "email openid profile offline_access" });
+      const handed: { clientId: string; refreshToken: string }[] = [];
+      const end = async (session: { clientId: string; refreshToken: string }): Promise<boolean> => {
+        handed.push(session);
+        if (answer instanceof Error) {
+          throw answer;
+        }
+        return answer;
+      };
+      await expect(completeSignIn(http.fetch, url, pending, NOW, end), String(answer)).rejects.toSatisfy(
+        (error) => error instanceof SignInError && error.code === "plan-not-enabled" && error.sessionOpen === (answer !== true) && !JSON.stringify(error).includes("refresh-1") && !error.message.includes("refresh-1"),
+      );
+      expect(handed, String(answer)).toEqual([{ clientId: expect.any(String), refreshToken: "refresh-1" }]);
+      // The caller ends it: no request of its own goes to the revocation endpoint.
+      expect(http.requests.some((request) => request.url.includes("revoke")), String(answer)).toBe(false);
+    }
+  });
+
   it("ends the session of an exchange that returned a refresh token without an access token", async () => {
     const REVOKE = "https://auth.openai.com/oauth/revoke";
     for (const status of [200, 503]) {
