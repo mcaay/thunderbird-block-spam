@@ -1320,7 +1320,7 @@
     "message": "Automatyczne ocenianie było wstrzymane, bo do oceny trafia najwyżej 2000 wiadomości w ciągu doby; „Przetestuj AI na zaznaczonych” nadal wysyła wiadomości, które potwierdzisz"
   },
   "warnAiLimitDay": {
-    "message": "Automatyczne ocenianie wysyła najwyżej 2000 wiadomości w ciągu doby i ten limit został osiągnięty. Jest wstrzymane do $1; do tego czasu poczta od nieznanych nadawców jest traktowana jak poczta bez oceny AI. „Przetestuj AI na zaznaczonych” nadal wysyła wiadomości, które potwierdzisz."
+    "message": "Do automatycznej oceny trafia najwyżej 2000 wiadomości w ciągu doby i ten limit został osiągnięty. Automatyczne ocenianie jest wstrzymane do $1; do tego czasu poczta od nieznanych nadawców jest traktowana jak poczta bez oceny AI. „Przetestuj AI na zaznaczonych” nadal wysyła wiadomości, które potwierdzisz."
   },
   "logUnconfirmedTo": {
     "message": "Dostarczenie niepotwierdzone: $1"
@@ -1686,7 +1686,7 @@
     "message": "automatyczne ocenianie AI jest wstrzymane do $1"
   },
   "warnAiLimit": {
-    "message": "Automatyczne ocenianie wysyła najwyżej 300 wiadomości na godzinę i ten limit został osiągnięty. Jest wstrzymane do $1; do tego czasu poczta od nieznanych nadawców jest traktowana jak poczta bez oceny AI. „Przetestuj AI na zaznaczonych” nadal wysyła wiadomości, które potwierdzisz."
+    "message": "Do automatycznej oceny trafia najwyżej 300 wiadomości na godzinę i ten limit został osiągnięty. Automatyczne ocenianie jest wstrzymane do $1; do tego czasu poczta od nieznanych nadawców jest traktowana jak poczta bez oceny AI. „Przetestuj AI na zaznaczonych” nadal wysyła wiadomości, które potwierdzisz."
   },
   "logWouldAddScoped": {
     "message": "Do czarnej listy trafiłby wpis: $1 ($2)"
