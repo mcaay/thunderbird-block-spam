@@ -342,13 +342,14 @@ describe("a request is reserved, then checked again", () => {
     };
   }
 
-  it("sends nothing when the sender, the account, the choice for forwards or the service changed while it was reserved, and decides the message later", async () => {
+  it("sends nothing when the sender, the account, the forwarding mailboxes or the service changed while it was reserved, and decides the message later", async () => {
     const cases: [string, (h: Harness) => void, Partial<LogEntry>][] = [
       ["trusted", (h) => h.state.addEntry({ list: "white", kind: "address", value: "x@unknown.example", scope: "all", source: "manual" }, 1), { outcome: "trusted" }],
       ["account", (h) => (h.state.settings.accountSwitches = withAccountAi(h.state.settings.accountSwitches, "account1", false)), { reason: "ai-off-account" }],
       ["edited", (h) => ((h.state.accessPoints[0] as AccessPoint).endpoint = "https://other.example/v1"), { outcome: "passed", sentToIds: ["a"] }],
       ["replaced", (h) => (h.state.accessPoints = h.state.accessPoints.map((point) => ({ ...point, apiKey: "another-key" }))), { outcome: "passed" }],
       ["off", (h) => (h.state.accessPoints = h.state.accessPoints.map((point) => ({ ...point, enabled: false }))), { reason: "no-ai" }],
+      ["mailboxes", (h) => (h.state.settings = { ...h.state.settings, forwardingMailboxes: ["office@partner.example"] }), { outcome: "passed" }],
     ];
     for (const [name, change, later] of cases) {
       const h = await ready();
@@ -363,7 +364,7 @@ describe("a request is reserved, then checked again", () => {
       }
       expect(h.log(), name).toMatchObject([later]);
       // Only a later request, made with what the service holds then, carries the mail.
-      expect(sent, name).toEqual(name === "edited" || name === "replaced" ? ["a"] : []);
+      expect(sent, name).toEqual(["edited", "replaced", "mailboxes"].includes(name) ? ["a"] : []);
       expect(h.store.data[KEY_PENDING_DISPATCHES], name).toEqual([]);
     }
   });

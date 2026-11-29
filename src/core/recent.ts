@@ -2,7 +2,7 @@
 // scoring in the last hour.
 
 import { parseSender, registrableDomain } from "./address";
-import type { AccessPoint, LogEntry, Target } from "./types";
+import type { AccessPoint, LogEntry, Settings, Target } from "./types";
 
 /** The storage key of the PassedIndex. */
 export const KEY_PASSED = "passedSenders";
@@ -266,4 +266,12 @@ export function sendsAsChecked(
   const now = requestOf(live);
   const same = now.type === request.type && now.endpoint === request.endpoint && now.apiKey === request.apiKey && now.model === request.model;
   return same && (routeApproved?.(live) ?? true);
+}
+
+/**
+ * The settings that tell who sent a forwarded message: the forwarding mailboxes and the labels of their header lines.
+ * A request whose sender was resolved with others is not sent.
+ */
+export function forwardResolution(settings: Pick<Settings, "forwardingMailboxes" | "forwardLabels">): string {
+  return JSON.stringify([settings.forwardingMailboxes, settings.forwardLabels]);
 }

@@ -21,7 +21,7 @@ import { SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort } from "./ports";
 import { folderKey, FolderNotFound, sameFolder } from "./ports";
 import { legacyProcessedId, PROCESSED_KEEP_DAYS, processedId } from "./processed";
-import { requestOf, sendsAsChecked } from "./recent";
+import { forwardResolution, requestOf, sendsAsChecked } from "./recent";
 import { isSpam } from "./score";
 import type { AppState, ProcessedKind } from "./state";
 import type { AccessPoint, Entry, FolderRef, ListName, LogEntry, MessageInfo, Scope, Sender, Target } from "./types";
@@ -1512,6 +1512,7 @@ export class Engine {
         break;
       }
       const reader = new MessageReader(mail, message);
+      const resolvedWith = forwardResolution(state.settings);
       const effective = await reader.effectiveSender(state);
       // The user asked for the test, so every request may go, and each service that gets the mail is on the record.
       const sent: Dispatch[] = [];
@@ -1541,7 +1542,8 @@ export class Engine {
       const payload = await reader.payload(effective);
       const copy = await processedId(message);
       /** The lists do not count for a test; the account, the choice for forwards, the service and a reset do. */
-      const mayGo = (point: AccessPoint): boolean => !stopped() && allowed(message) && !forwardKept() && state.accessPoints.some((item) => item.id === point.id && item.enabled);
+      const mayGo = (point: AccessPoint): boolean =>
+        !stopped() && allowed(message) && !forwardKept() && forwardResolution(state.settings) === resolvedWith && state.accessPoints.some((item) => item.id === point.id && item.enabled);
       let result: Awaited<ReturnType<typeof scorePayload>>;
       try {
         result = await scorePayload({ state, ai: this.notingAi(sent), now }, payload, undefined, async (point) => {

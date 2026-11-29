@@ -16,7 +16,7 @@ import { MoveCancelled, moveMessages } from "./move";
 import { buildPayload, MAX_BODY_MESSAGE_SIZE, SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort, MimePart } from "./ports";
 import { sameFolder } from "./ports";
-import { requestOf, sendsAsChecked } from "./recent";
+import { forwardResolution, requestOf, sendsAsChecked } from "./recent";
 import { isSpam } from "./score";
 import type { AppState } from "./state";
 import type { AccessPoint, Action, Entry, FolderRef, LogEntry, MessageInfo, Outcome, Sender, Target } from "./types";
@@ -568,6 +568,8 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   const reader = new MessageReader(mail, message, readAlready);
   // The server the account's mail usually comes from, as known before this message.
   const usualId = state.authServ.usual(message.accountId);
+  // What tells who sent a forwarded message, as the sender is resolved: a request goes only while it holds.
+  const resolvedWith = forwardResolution(state.settings);
   const effective = await reader.effectiveSender(state);
   const observing = (): boolean => state.settings.observation;
   /** Protection is on and the account still protected. */
@@ -801,8 +803,9 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   }
   /**
    * Still to be scored by this service: nothing changed that would decide the message otherwise. Protection, the
-   * account's switch for AI services, the sender and every other author, the choice for forwards whose original
-   * sender cannot be found, and the service are checked right before every request.
+   * account's switch for AI services, the sender and every other author, the forwarding mailboxes with their labels
+   * and the choice for forwards whose original sender cannot be found, and the service are checked right before every
+   * request.
    */
   const wanted = (point: AccessPoint): boolean =>
     active() &&
@@ -810,6 +813,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     listed() === null &&
     !coAuthorListed() &&
     !(effective.sender === null && effective.forwarder !== null && state.settings.forwardUnresolved === "never") &&
+    forwardResolution(state.settings) === resolvedWith &&
     state.accessPoints.some((item) => item.id === point.id && item.enabled);
   // The message counts against the hourly ceiling once, when the first service gets its mail: a failure before any
   // request costs nothing.
