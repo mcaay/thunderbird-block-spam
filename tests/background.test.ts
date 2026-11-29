@@ -2670,6 +2670,33 @@ describe("the permission to send mail, withdrawn in Thunderbird", () => {
     expect(http.requests).toHaveLength(2);
   });
 
+  it("warns about consent given before Thunderbird asked until Thunderbird records it, and sends meanwhile", async () => {
+    const { fake, background, http } = await setup(new Set());
+    expect(fake.storage.consentBeforePrompt).toBe(true);
+    expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { consentCarried: true } });
+    // One problem like the others: the toolbar button counts it.
+    expect(fake.badge.title).toContain("cause_consent_carried");
+    expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: true } });
+    expect(http.requests).toHaveLength(1);
+    // The button of the warning asks Thunderbird for both permissions; once they are granted, both are needed.
+    fake.dataCollection?.add("personalCommunications");
+    fake.dataCollection?.add("personallyIdentifyingInfo");
+    background.fire(fake.api.permissions.onAdded as unknown as FakeEvent, { data_collection: ["personalCommunications", "personallyIdentifyingInfo"] });
+    await settle();
+    expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { consentCarried: false } });
+    fake.dataCollection?.delete("personallyIdentifyingInfo");
+    expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: false } });
+    expect(http.requests).toHaveLength(1);
+    // Where Thunderbird has no data collection permissions, or on a new installation, there is nothing to record.
+    for (const [dataCollection, extra] of [
+      [null, {}],
+      [new Set<string>(), { consentBeforePrompt: false }],
+    ] as const) {
+      const other = await setup(dataCollection === null ? null : new Set(dataCollection), extra);
+      expect(await other.background.send("getStatus", {}), JSON.stringify(extra)).toMatchObject({ ok: true, result: { consentCarried: false } });
+    }
+  });
+
   it("is noted when Thunderbird grants it, so that withdrawing it later is noticed before the first request", async () => {
     const { fake, background, http } = await setup(new Set());
     fake.dataCollection?.add("personalCommunications");

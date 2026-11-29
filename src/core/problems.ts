@@ -37,7 +37,13 @@ export type Problem =
    * Forwarded mail whose original sender was not found went to AI services in the last days: `count` messages
    * forwarded by these mailboxes, which may write a label that is not in the table.
    */
-  | { kind: "forward-unresolved"; count: number; forwarders: string[] };
+  | { kind: "forward-unresolved"; count: number; forwarders: string[] }
+  /**
+   * Mail goes to AI services on consent given in the add-on before Thunderbird asked for the permissions to send it,
+   * and this Thunderbird has those permissions now: they are to be granted there, so that it shows them and they can
+   * be withdrawn there. Sending goes on meanwhile.
+   */
+  | { kind: "consent-carried" };
 
 /**
  * What acts on mail from unknown senders, the senders on neither list.
@@ -59,7 +65,7 @@ export function actsOnUnknownSenders(effects: UnknownSenderEffects): boolean {
 }
 
 /** The kinds of problems, as the codes of their short names. */
-export const PROBLEM_KINDS = ["before-scan", "no-junk", "attention", "ai-down", "ai-limit", "no-screening", "forward-unresolved"] as const;
+export const PROBLEM_KINDS = ["before-scan", "no-junk", "attention", "ai-down", "ai-limit", "no-screening", "forward-unresolved", "consent-carried"] as const;
 
 /** How far back the Log is read for forwarded mail whose original sender was not found. */
 export const UNRESOLVED_FORWARD_DAYS = 7;
@@ -116,6 +122,11 @@ export interface ProblemInput {
   unresolvedForwards?: readonly UnresolvedForwards[];
   /** False only for a service whose host this computer is known not to allow. Without it every host counts as allowed. */
   hostGranted?: (point: AccessPoint) => boolean;
+  /**
+   * True while mail goes to AI services on consent given before Thunderbird asked for the permissions to send it, and
+   * Thunderbird has those permissions now without both granted (see the problem `consent-carried`).
+   */
+  consentCarried?: boolean;
   now: number;
 }
 
@@ -248,6 +259,10 @@ export function findProblems(input: ProblemInput): Problem[] {
   }
   for (const [remedy, accessPointIds] of byRemedy) {
     problems.push({ kind: "attention", remedy, accessPointIds });
+  }
+  // Only while a service is switched on: without one, nothing is sent on that consent.
+  if (input.consentCarried === true && accessPoints.some((point) => point.enabled)) {
+    problems.push({ kind: "consent-carried" });
   }
   // A paused service comes back by itself. It is a problem only when no service is left.
   const health = aiHealth(accessPoints, now);

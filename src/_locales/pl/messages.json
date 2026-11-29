@@ -2210,6 +2210,15 @@
   "resetGrantsUnread": {
     "message": "Wszystko inne zostało zresetowane, ale Thunderbird nie podał, jakie uprawnienia Block Spam nadal ma. Sprawdź je w sekcji Dodatki i motywy, w uprawnieniach Block Spam."
   },
+  "warnConsentCarried": {
+    "message": "Wysyłanie poczty do usług AI zostało dozwolone w Block Spam, zanim Thunderbird zaczął o to pytać. Teraz Thunderbird sam przechowuje to uprawnienie: zezwól na nie, aby było tam widoczne i można je było tam cofnąć."
+  },
+  "consentCarriedAllow": {
+    "message": "Zezwól w Thunderbirdzie"
+  },
+  "cause_consent_carried": {
+    "message": "uprawnienie do wysyłania poczty nie jest zapisane w Thunderbirdzie"
+  },
   "signInSessionOpen": {
     "message": "OpenAI nie potwierdziło zakończenia sesji tego logowania. Aplikację możesz odłączyć w ustawieniach ChatGPT."
   },

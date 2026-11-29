@@ -2210,6 +2210,15 @@
   "resetGrantsUnread": {
     "message": "Everything else was reset, but Thunderbird could not say which permissions Block Spam still has. Check them under Add\u2011ons and Themes, in the permissions of Block Spam."
   },
+  "warnConsentCarried": {
+    "message": "Sending mail to AI services was allowed in Block Spam before Thunderbird asked about it. Thunderbird now keeps this permission itself: allow it so that it shows there and can be withdrawn there."
+  },
+  "consentCarriedAllow": {
+    "message": "Allow in Thunderbird"
+  },
+  "cause_consent_carried": {
+    "message": "the permission to send mail is not recorded in Thunderbird"
+  },
   "signInSessionOpen": {
     "message": "OpenAI did not confirm that the session of this sign\u2011in ended. You can disconnect the app in ChatGPT settings."
   },

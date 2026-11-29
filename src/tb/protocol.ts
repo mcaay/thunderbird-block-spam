@@ -287,6 +287,8 @@ export interface Status {
   scoringPausedUntil: number | null;
   /** Forwarded mail of the last days whose original sender was not found and that went to AI services, per forwarding mailbox. */
   unresolvedForwards: UnresolvedForwards[];
+  /** Mail goes to AI services on consent given before Thunderbird asked for it, and Thunderbird can record it now (the problem `consent-carried`). */
+  consentCarried: boolean;
   /** "Switch protection on" that waits for the scan: whether one is waiting, and what the last one came to until the user has seen it. */
   wish: {
     waiting: boolean;

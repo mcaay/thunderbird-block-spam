@@ -6,6 +6,7 @@ import {
   permissionSupport,
   refreshMailConsent,
   requestAccess,
+  requestMailConsent,
   resetPermissionSupport,
 } from "../../src/options/permissions";
 import { DATA_COLLECTION } from "../../src/tb/dataCollection";
@@ -74,6 +75,14 @@ describe("requestAccess", () => {
     await expect(requestAccess(["https://api.example.com/*", "https://*/*"])).rejects.toThrow();
     expect(requests).toHaveLength(0);
     expect(await requestAccess([...OPENAI, LOOPBACK_ORIGIN], ["webRequest"])).toBe(true);
+  });
+
+  it("asks Thunderbird for both permissions to send mail alone, synchronously, for consent given before it asked", async () => {
+    const answer = requestMailConsent();
+    expect(requests).toEqual([{ data_collection: [...DATA_COLLECTION] }]);
+    expect(await answer).toBe(true);
+    behaviour = async () => false;
+    expect(await requestMailConsent()).toBe(false);
   });
 
   it("asks synchronously, so the click is still being handled", () => {

@@ -472,6 +472,7 @@ async function updateAttention(mode: AttentionMode): Promise<void> {
         now: Date.now(),
         scoringPausedUntil: state.ceiling.pausedUntil(Date.now()),
         unresolvedForwards: state.unresolvedForwards(Date.now()),
+        consentCarried: await consentCarried(state),
       })
     : [];
   const shown = protectionState({
@@ -1407,6 +1408,19 @@ async function maySendMail(state: AppState): Promise<boolean> {
   return DATA_COLLECTION.every((name) => collection.includes(name)) || (consentBeforePrompt && !state.mailConsentSeen);
 }
 
+/**
+ * True while mail goes to AI services on consent given in the add-on before Thunderbird asked for the permissions to
+ * send it, on a Thunderbird that has those permissions now without both granted: the Overview offers to grant them
+ * there, so that Thunderbird shows the consent and it can be withdrawn there. Sending goes on meanwhile.
+ */
+async function consentCarried(state: AppState): Promise<boolean> {
+  if (!consentBeforePrompt || state.mailConsentSeen || !state.accessPoints.some((point) => point.enabled)) {
+    return false;
+  }
+  const collection = (await browser.permissions.getAll().catch(() => null))?.data_collection;
+  return Array.isArray(collection) && !DATA_COLLECTION.every((name) => collection.includes(name));
+}
+
 browser.permissions.onAdded.addListener((added) => {
   if (added.data_collection?.some((name) => DATA_COLLECTION.includes(name)) === true) {
     void (async () => {
@@ -1885,6 +1899,7 @@ const handlers: Handlers = {
       scoring,
       scoringPausedUntil: app === null ? null : app.state.ceiling.pausedUntil(Date.now()),
       unresolvedForwards: app === null ? [] : app.state.unresolvedForwards(Date.now()),
+      consentCarried: app === null ? false : await consentCarried(app.state),
       wish: {
         waiting: wish.waiting !== null,
         outcome: wish.outcome,

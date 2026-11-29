@@ -131,6 +131,14 @@ describe("problems that keep protection from working as set up", () => {
     expect(findProblems(input())).toEqual([]);
   });
 
+  it("warns once about consent given before Thunderbird asked, while a service is switched on", () => {
+    expect(findProblems(input({ accessPoints: [accessPoint()], consentCarried: true }))).toEqual([{ kind: "consent-carried" }]);
+    expect(findProblems(input({ accessPoints: [accessPoint(), accessPoint({ id: "b" })], consentCarried: true }))).toEqual([{ kind: "consent-carried" }]);
+    // Nothing is sent on it without a service that is switched on.
+    expect(findProblems(input({ accessPoints: [accessPoint({ enabled: false })], consentCarried: true }))).toEqual([]);
+    expect(findProblems(input({ accessPoints: [accessPoint()], consentCarried: false }))).toEqual([]);
+  });
+
   it("warns when an AI service is on before anyone but the user is on the white list", () => {
     expect(findProblems(input({ accessPoints: [accessPoint()], scanNeeded: true }))).toEqual([{ kind: "before-scan", acting: true, accountIds: [], sent: true, moved: null }]);
     // Without a service that is switched on, nothing would be sent, and mail without a verdict stays where it is.

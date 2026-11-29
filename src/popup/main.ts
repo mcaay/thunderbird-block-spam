@@ -97,12 +97,13 @@ async function currentProblems(
   scanNeeded: boolean,
   scoringPausedUntil: number | null,
   unresolvedForwards: readonly UnresolvedForwards[],
+  consentCarried: boolean,
 ): Promise<Problem[]> {
   if (!settings.protection) {
     return [];
   }
   await refreshGrants(accessPoints.filter((point) => point.enabled && point.needsAttention)).catch(() => false);
-  return findProblems({ settings, accessPoints, accounts, scanNeeded, hostGranted, now: Date.now(), scoringPausedUntil, unresolvedForwards });
+  return findProblems({ settings, accessPoints, accounts, scanNeeded, hostGranted, now: Date.now(), scoringPausedUntil, unresolvedForwards, consentCarried });
 }
 
 /**
@@ -653,7 +654,7 @@ async function draw(): Promise<void> {
   const setupDone = scanned || settings.protection;
   // When the accounts cannot be read, the problems of the AI services are still found, and the popup does not claim that there is no account.
   const accounts = await accountFacts().catch(() => null);
-  const problems = await currentProblems(settings, accessPoints, accounts ?? [], !scanned, status.scoringPausedUntil, status.unresolvedForwards);
+  const problems = await currentProblems(settings, accessPoints, accounts ?? [], !scanned, status.scoringPausedUntil, status.unresolvedForwards, status.consentCarried);
   const shown = protectionState({
     invalid: false,
     accounts: accounts === null ? 1 : accounts.length,
