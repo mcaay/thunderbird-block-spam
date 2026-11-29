@@ -1061,7 +1061,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     counted = true;
     return release;
   };
-  const result = await scorePayload(deps, payload, (point) => !wanted(point), (point, checks) => reserveThenCheck(point, checks, wanted, reserve, state, deps.routeApproved));
+  const result = await scorePayload(deps, payload, (point) => !wanted(point), (point, checks) => reserveThenCheck(point, checks, wanted, reserve, state, deps.routeApproved, now));
   if (result.verdict !== null) {
     entry.score = result.verdict.score;
     entry.accessPoint = result.verdict.accessPoint;
