@@ -921,6 +921,20 @@ describe("a wrapped forward", () => {
     expect(blackEntries(h)).toEqual([]);
   });
 
+  it("looks up an original sender whose mailbox is no address by the address in it, and never lists it", async () => {
+    const h = await forwarding();
+    h.ai.replies["*"] = 0.97;
+    h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), headers: { "x-original-from": ["Anna anna@customer.example"] } });
+    h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), headers: { "x-original-from": ["Cold cold@outreach.example"] } });
+    await h.engine.tick();
+    expect(h.log().map((entry) => [entry.sender, entry.outcome, entry.reason])).toEqual([
+      ["anna@customer.example", "trusted", "white-domain"],
+      ["cold@outreach.example", "spam", "ai-above"],
+    ]);
+    expect(h.ai.calls).toHaveLength(1);
+    expect(blackEntries(h)).toEqual([]);
+  });
+
   it("finds its original sender in the text whatever the size of the message, as attachments make it large", async () => {
     const h = await forwarding();
     h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), size: 20 * 1024 * 1024, body: "---------- Forwarded message ---------\nFrom: Anna <anna@customer.example>\nSubject: Order" });

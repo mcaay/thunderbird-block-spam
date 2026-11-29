@@ -83,6 +83,19 @@ describe("effective sender", () => {
     expect(same.result).toEqual({ sender: { address: "cold@outreach.example", host: "outreach.example", domain: "outreach.example" }, forwarder: "office@partner.example", source: "x-original-from" });
   });
 
+  it("looks up the address in a mailbox of a source that is no address, as for a From, and marks it as recovered", async () => {
+    // The parser gives a mailbox that is no address: the address in it is still looked up.
+    const odd = await resolve("office@partner.example", { headers: { "x-original-from": ["Anna anna@customer.example"] }, parse: (raw) => [raw] });
+    expect(odd.result).toMatchObject({ sender: { address: "anna@customer.example" }, forwarder: "office@partner.example", source: "x-original-from", recovered: true });
+    // The parser finds no mailbox in the value at all: the address in the value is looked up.
+    const none = await resolve("office@partner.example", { headers: { "x-original-sender": ["Anna <anna@customer.example>"] }, parse: (raw) => (raw.includes("Anna") ? [] : fakeParseAddresses(raw)) });
+    expect(none.result).toMatchObject({ sender: { address: "anna@customer.example" }, source: "x-original-sender", recovered: true });
+    const attached = await resolve("office@partner.example", { attached: "Anna <anna@customer.example>", parse: (raw) => (raw.includes("Anna") ? [] : fakeParseAddresses(raw)) });
+    expect(attached.result).toMatchObject({ sender: { address: "anna@customer.example" }, source: "attachment", recovered: true });
+    // A mailbox that is an address is not recovered.
+    expect((await resolve("office@partner.example", { headers: { "x-original-from": ["anna@customer.example"] } })).result).not.toHaveProperty("recovered");
+  });
+
   it("falls back to X-Original-Sender", async () => {
     const { result } = await resolve("office@partner.example", {
       headers: { "x-original-sender": ["cold@outreach.example"] },

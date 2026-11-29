@@ -66,8 +66,9 @@ export interface EffectiveSender {
    */
   originalAuthors?: readonly Sender[];
   /**
-   * True when no mailbox of From could be parsed and the sender is only an address found in its raw value: it is
-   * looked up on the lists, and an AI verdict never lists it.
+   * True when no mailbox of From could be parsed and the sender is only an address found in its raw value, or, for a
+   * wrapped forward, when the original sender was found that way in the source that names it: it is looked up on the
+   * lists, and an AI verdict never lists it.
    */
   recovered?: boolean;
   /**
@@ -171,14 +172,21 @@ export async function resolveEffectiveSender(
    * them on a list is seen, also one that is a forwarding mailbox too.
    */
   const found = (values: readonly string[], source: SenderSource | ((sender: Sender) => SenderSource)): EffectiveSender | null => {
-    const mailboxes = distinctSenders(values);
+    const { senders: mailboxes, recovered } = sourceSenders(values);
     const sender = mailboxes.find((item) => !forwardingMailboxes.has(item.address));
     if (sender === undefined) {
       return null;
     }
     const others = mailboxes.filter((item) => item !== sender && item.address !== from.address);
     const named = typeof source === "string" ? source : source(sender);
-    return { sender, forwarder: from.address, source: named, ...outer, ...(others.length > 0 ? { originalAuthors: [sender, ...others] } : {}) };
+    return {
+      sender,
+      forwarder: from.address,
+      source: named,
+      ...outer,
+      ...(others.length > 0 ? { originalAuthors: [sender, ...others] } : {}),
+      ...(recovered.has(sender.address) ? { recovered: true } : {}),
+    };
   };
 
   /**
@@ -198,13 +206,15 @@ export async function resolveEffectiveSender(
   for (const name of ["x-original-from", "x-original-sender"] as const) {
     for (const value of headers[name] ?? []) {
       try {
-        named[name].push(...(await sources.parseAddresses(value)));
+        // A value the parser finds no mailbox in is kept as it is, for the address it may still hold.
+        const mailboxes = await sources.parseAddresses(value);
+        named[name].push(...(mailboxes.length > 0 ? mailboxes : [value]));
       } catch {
         return unreadable;
       }
     }
   }
-  const originalFrom = new Set(distinctSenders(named["x-original-from"]).map((item) => item.address));
+  const originalFrom = new Set(sourceSenders(named["x-original-from"]).senders.map((item) => item.address));
   const inHeaders = found([...named["x-original-from"], ...named["x-original-sender"]], (sender) =>
     originalFrom.has(sender.address) ? "x-original-from" : "x-original-sender",
   );
@@ -233,6 +243,7 @@ export async function resolveEffectiveSender(
     let addresses: string[];
     try {
       addresses = await sources.parseAddresses(attachedFrom);
+      addresses = addresses.length > 0 ? addresses : [attachedFrom];
     } catch {
       return unreadable;
     }
@@ -243,6 +254,33 @@ export async function resolveEffectiveSender(
   }
 
   return { sender: null, forwarder: from.address, source: "none", ...outer };
+}
+
+/**
+ * The senders a source that names the original sender of a wrapped forward gives, in order, each once. A value that
+ * is no address gives the address addressLike finds in it, as for a From without a readable mailbox, and that sender
+ * is `recovered`: it is looked up on the lists, so that one the parser refuses is still seen.
+ */
+function sourceSenders(values: readonly string[]): { senders: Sender[]; recovered: Set<string> } {
+  const seen = new Set<string>();
+  const senders: Sender[] = [];
+  const recovered = new Set<string>();
+  for (const raw of values) {
+    let sender = parseSender(raw);
+    const fallback = sender === null;
+    if (fallback) {
+      const address = addressLike(raw);
+      sender = address === null ? null : parseSender(address);
+    }
+    if (sender !== null && !seen.has(sender.address)) {
+      seen.add(sender.address);
+      senders.push(sender);
+      if (fallback) {
+        recovered.add(sender.address);
+      }
+    }
+  }
+  return { senders, recovered };
 }
 
 /** The senders of mailbox values that are addresses, in order, each once (a Set keeps a long From linear). */
@@ -357,7 +395,9 @@ function addressesInText(text: string): string[] {
   const found = new Set<string>();
   for (const pattern of ADDRESS_SHAPES) {
     for (const match of text.matchAll(pattern)) {
-      const address = match[1] === undefined ? null : normalizeAddress(match[1].replace(/^mailto:/i, "").replace(/[.*_]+$/, ""));
+      const candidate = match[1] === undefined ? null : match[1].replace(/^mailto:/i, "").replace(/[.*_]+$/, "");
+      // One that is no address is kept as written when addressLike finds one in it: sourceSenders recovers it.
+      const address = candidate === null ? null : (normalizeAddress(candidate) ?? (addressLike(candidate) === null ? null : candidate));
       if (address !== null) {
         found.add(address);
       }
