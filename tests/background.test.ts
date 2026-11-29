@@ -2554,10 +2554,13 @@ describe("optional permissions, given back when nothing needs them", () => {
   });
 
   it("gives everything back on Reset", async () => {
-    const { fake, background } = await setup([openai], ["https://api.openai.com/*"]);
+    const { fake, background } = await setup([openai], ["https://api.openai.com/*", "moz-extension://block-spam/*"]);
     fake.grantedApis.add("accountsFolders");
     fake.dataCollection = new Set(["personalCommunications", "personallyIdentifyingInfo"]);
     expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: [], kept: [] } });
+    // What the add-on can ask for goes back; an origin it never asks for is neither handed to Thunderbird nor named.
+    expect(fake.removedPermissions.flatMap((set) => set.origins ?? [])).not.toContain("moz-extension://block-spam/*");
+    fake.granted.delete("moz-extension://block-spam/*");
     expect(fake.granted).toEqual(new Set());
     expect(fake.grantedApis).toEqual(new Set());
     expect(fake.dataCollection).toEqual(new Set());

@@ -1611,12 +1611,15 @@ async function releaseSignInAccess(): Promise<void> {
   await releaseHosts(SIGN_IN_ORIGINS, app?.state.accessPoints ?? []);
 }
 
-/** The optional permissions Thunderbird grants now: the hosts, webRequest, creating folders and data collection. */
+/**
+ * The optional permissions Thunderbird grants now: the hosts (https, or http on this computer, the only ones the
+ * manifest lets the add-on ask for), webRequest, creating folders and data collection.
+ */
 async function optionalGrants(): Promise<{ origins: string[]; permissions: string[]; data_collection: string[] }> {
   const granted = await browser.permissions.getAll();
   const optional = new Set(browser.runtime.getManifest().optional_permissions ?? []);
   return {
-    origins: granted.origins ?? [],
+    origins: (granted.origins ?? []).filter((origin) => /^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)\/)/.test(origin)),
     permissions: (granted.permissions ?? []).filter((name) => optional.has(name)),
     data_collection: (Array.isArray(granted.data_collection) ? granted.data_collection : []).filter((name) => DATA_COLLECTION.includes(name)),
   };
