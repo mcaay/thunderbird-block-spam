@@ -5,7 +5,7 @@
 import { createAi } from "./ai";
 import type { Ai } from "./ai";
 import { CHATGPT_RESPONSES_URL, settleRefreshes, settleRefreshOf } from "./ai/chatgpt";
-import { onHold, onToolHold } from "./core/chain";
+import { AccessPointError, onHold, onToolHold } from "./core/chain";
 import { DIAGNOSTICS } from "./core/diagnostics";
 import {
   beginSignIn,
@@ -1328,6 +1328,11 @@ function newChatGptName(points: readonly AccessPoint[]): string {
   return t("chatgptNumberedName", String(number));
 }
 
+/** What the console gets of a failure of a service: its kind and its diagnostic, which hold no secret, or the message. */
+function failureText(error: unknown): string {
+  return error instanceof AccessPointError ? `${error.kind}: ${error.message}` : errorText(error);
+}
+
 async function finishSignIn(callbackUrl: string): Promise<void> {
   need();
   const pending = signIn;
@@ -1417,7 +1422,8 @@ async function completeAttempt(pending: StoredSignIn, callbackUrl: string): Prom
           await state.saveAccessPoints();
         }
       } catch (error) {
-        console.warn("Block Spam: the model list could not be loaded", error);
+        // The kind of the failure and its diagnostic, never the error itself: an error of a renewal could carry a token.
+        console.warn("Block Spam: the model list could not be loaded", failureText(error));
       }
     }
   } catch (error) {

@@ -2364,6 +2364,38 @@ describe("ChatGPT sign-in", () => {
       expect(openai.http.requests.some((request) => request.url.endsWith("/v1/responses"))).toBe(false);
     }
   });
+
+  it("hands the console no token when the first model list renews the sign-in and only a new refresh token comes back", async () => {
+    const { fake, openai, background } = await setup();
+    const exchange = openai.handlers[TOKEN_URL] as Handler;
+    openai.handlers[TOKEN_URL] = async (request) => {
+      if (request.form.grant_type === "refresh_token") {
+        return jsonResponse({ refresh_token: "refresh-kept-secret" });
+      }
+      // An access token that is due for renewal at once.
+      const body = (await (await exchange(request)).json()) as Record<string, unknown>;
+      return jsonResponse({ ...body, expires_in: 60 });
+    };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const callback = await startSignIn(background, openai.session);
+      openai.release();
+      expect(await background.send("finishSignIn", { url: callback })).toEqual({ ok: true, result: null });
+      // The token is kept, so that the session can be ended later.
+      expect(chatgptPoints(fake)[0]?.auth).toMatchObject({ accessToken: "", refreshToken: "refresh-kept-secret" });
+      expect(warn.mock.calls.some((args) => String(args[0]).includes("model list"))).toBe(true);
+      const text = (value: unknown): string =>
+        value instanceof Error ? JSON.stringify({ ...value, message: value.message, stack: value.stack }) : typeof value === "string" ? value : JSON.stringify(value);
+      for (const args of warn.mock.calls) {
+        for (const arg of args) {
+          expect(text(arg)).not.toContain("refresh-kept-secret");
+          expect(text(arg)).not.toContain("refresh-new");
+        }
+      }
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });
 
 describe("forwarded mail sent without its original sender", () => {

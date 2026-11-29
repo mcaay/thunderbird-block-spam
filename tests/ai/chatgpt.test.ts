@@ -113,6 +113,27 @@ describe("ChatGPT plan adapter", () => {
     }
   });
 
+  it("never reads a score from a stream with a data event that cannot be read, also when the answer completes after it", async () => {
+    const delta = (text: string): string => `event: response.output_text.delta\ndata: ${JSON.stringify({ type: "response.output_text.delta", delta: text })}\n\n`;
+    const done = `event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response: { id: "resp_1", status: "completed" } })}\n\n`;
+    for (const damaged of ['data: {"type":"response.output_text.delta","delta":"0.9', "data: [1]", "data: 7", "data: null"]) {
+      const { deps } = setup({
+        [CHATGPT_RESPONSES_URL]: () => new Response(`${delta("0.")}${damaged}\n\n${delta("1")}${done}`, { status: 200, headers: { "content-type": "text/event-stream" } }),
+      });
+      expect(await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, deps)), damaged).toMatchObject({ kind: "setup", message: "the answer is malformed" });
+    }
+    // Comments, other fields and the end marker are no events: the answer counts.
+    const { deps } = setup({
+      [CHATGPT_RESPONSES_URL]: () => new Response(`: keep-alive\n\nid: 1\nretry: 100\n\n${delta("0.")}${delta("1")}${done}data: [DONE]\n\n`, { status: 200, headers: { "content-type": "text/event-stream" } }),
+    });
+    expect(await scoreChatGpt(point(), PROMPT, PAYLOAD, deps)).toBe(0.1);
+    // A tool after a damaged event still wins.
+    const tool = setup({
+      [CHATGPT_RESPONSES_URL]: () => new Response(`data: {broken\n\ndata: ${JSON.stringify({ type: "response.function_call_arguments.delta", delta: "{}" })}\n\n${done}`, { status: 200, headers: { "content-type": "text/event-stream" } }),
+    });
+    expect(await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, tool.deps))).toMatchObject({ kind: "tool" });
+  });
+
   it("fails when the stream ends without response.completed", async () => {
     const { deps } = setup({
       [CHATGPT_RESPONSES_URL]: () => sseResponse([{ type: "response.output_text.delta", delta: "0.9" }]),
@@ -455,7 +476,11 @@ describe("ChatGPT plan adapter", () => {
     });
     const narrowed = point({ auth: auth({ expiresAt: NOW - 1 }) });
     target.current = narrowed;
-    expect(await failure(scoreChatGpt(narrowed, PROMPT, PAYLOAD, deps))).toMatchObject({ kind: "auth", message: "sign-in could not be renewed: invalid_scope" });
+    const error = await failure(scoreChatGpt(narrowed, PROMPT, PAYLOAD, deps));
+    expect(error).toMatchObject({ kind: "auth", message: "sign-in could not be renewed: invalid_scope" });
+    // What is thrown on holds the kind and the diagnostic, never the token that was kept.
+    expect(error.constructor).toBe(AccessPointError);
+    expect(JSON.stringify({ ...error, message: error.message, stack: error.stack })).not.toContain("refresh-2");
     // Nothing usable, and no mail: but the session is still there to be ended by signing out, removal or Reset.
     expect(narrowed.auth).toMatchObject({ accessToken: "", refreshToken: "refresh-2", scopes: ["openid", "offline_access"] });
     expect(persisted).toHaveLength(1);
@@ -580,12 +605,13 @@ describe("event stream parser", () => {
     await expect(readEventStream(stream(chunks), () => false, 1000)).rejects.toMatchObject({ kind: "transient", message: "the answer is too large" });
   });
 
-  it("stops when the handler says so and ignores lines that are not JSON", async () => {
+  it("stops when the handler says so, ignores comments and hands a data event that is not a JSON object over as null", async () => {
     const events: unknown[] = [];
     await readEventStream(stream([': comment\n\ndata: not json\n\ndata: {"type":"one"}\n\ndata: {"type":"two"}\n\n']), (event) => {
       events.push(event);
-      return true;
+      return event !== null;
     });
-    expect(events).toEqual([{ type: "one" }]);
+    // The damaged event is handed over, so that the answer fails; a comment is none.
+    expect(events).toEqual([null, { type: "one" }]);
   });
 });
