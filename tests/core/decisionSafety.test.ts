@@ -531,6 +531,79 @@ describe("a reply from an unknown sender", () => {
     expect(h.log().at(-1)).toMatchObject({ sender: "zed@third.example", outcome: "spam" });
   });
 
+  it("with replies kept from AI services, keeps a reply to the user's message local also when a recipient of that message cannot be read, and across the tries", async () => {
+    const h = await ready();
+    (h.state.settings as unknown as Record<string, unknown>).neverSendReplies = true;
+    const parse = h.mail.parseAddresses.bind(h.mail);
+    h.mail.parseAddresses = async (raw) => (raw.includes("broken") ? Promise.reject(new Error("parser failed")) : parse(raw));
+    const mine = h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["broken <x"], date: h.clock.now - 30 * DAY });
+    h.mail.put(INBOX1, { author: "eve@other.example", date: arrived(h), headers: { "in-reply-to": [`<${mine.headerMessageId}>`] } });
+    // The third try decides: the message answers the user's own all the same.
+    for (let tick = 0; tick < 3; tick += 1) {
+      await h.engine.tick();
+    }
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.log().map((entry) => [entry.sender, entry.reason])).toEqual([["eve@other.example", "reply-to-own"]]);
+    // Found once, it stays found: a later lookup that fails does not let the message go.
+    const second = h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["broken <y"], date: h.clock.now - 30 * DAY });
+    h.mail.put(INBOX1, { author: "zed@third.example", date: arrived(h), headers: { "in-reply-to": [`<${second.headerMessageId}>`] } });
+    await h.engine.tick();
+    h.mail.findByMessageId = () => {
+      throw new Error("lookup failed");
+    };
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.log().at(-1)).toMatchObject({ sender: "zed@third.example", reason: "reply-to-own" });
+  });
+
+  it("with replies kept from AI services, keeps a reply local when the lookup of the message it answers fails, and says so on the third try", async () => {
+    const h = await ready();
+    (h.state.settings as unknown as Record<string, unknown>).neverSendReplies = true;
+    h.mail.findByMessageId = () => {
+      throw new Error("lookup failed");
+    };
+    h.mail.put(INBOX1, { author: "eve@other.example", date: arrived(h), headers: { "in-reply-to": ["<unknown@mycompany.example>"] } });
+    await h.engine.tick();
+    await h.engine.tick();
+    expect(h.log()).toEqual([]);
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    const [row] = h.log() as [LogEntry];
+    expect(row).toMatchObject({ sender: "eve@other.example", outcome: "no-verdict", action: "none", reason: "reply-unchecked" });
+    expect(fittingAction(row)).toBe("block");
+    expect(secondAction(row)).toBe("trust");
+    // Off, a lookup that fails is a message not found, as before: it waits once and is scored.
+    delete (h.state.settings as unknown as Record<string, unknown>).neverSendReplies;
+    h.mail.put(INBOX1, { author: "zed@third.example", date: arrived(h), headers: { "in-reply-to": ["<unknown@mycompany.example>"] } });
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(1);
+  });
+
+  it("checks the switch for replies to the user's own messages right before every request", async () => {
+    const h = await ready();
+    h.state.accessPoints = [accessPoint({ id: "a", name: "A" }), accessPoint({ id: "b", name: "B" })];
+    const sent = askingAi(h, (point) => {
+      if (point.name === "A") {
+        // The user switches it on while the first service answers, and that one fails: the next one gets nothing.
+        (h.state.settings as unknown as Record<string, unknown>).neverSendReplies = true;
+        throw new AccessPointError("transient", "HTTP 500");
+      }
+      return 0.99;
+    });
+    const mine = h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["anna@client.example"], date: h.clock.now - 30 * DAY });
+    h.mail.put(INBOX1, { author: "eve@other.example", date: arrived(h), headers: { "in-reply-to": [`<${mine.headerMessageId}>`] } });
+    await h.engine.tick();
+    expect(sent).toEqual(["A"]);
+    await h.engine.tick();
+    expect(sent).toEqual(["A"]);
+    expect(h.log().map((entry) => [entry.sender, entry.reason])).toEqual([
+      ["eve@other.example", "undecided"],
+      ["eve@other.example", "reply-to-own"],
+    ]);
+  });
+
   it("waits once when the message it answers is not found, then is scored as before", async () => {
     const h = await ready();
     h.mail.put(INBOX1, { author: "cold@outreach.example", date: arrived(h), headers: { "in-reply-to": ["<never-sent@outreach.example>"] } });

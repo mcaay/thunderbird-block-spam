@@ -63,6 +63,8 @@ export const REASONS = {
   forwardUnresolved: "forward-unresolved",
   /** A reply to a message of the user's own from a sender on neither list, and the user keeps such replies from AI services. */
   replyToOwn: "reply-to-own",
+  /** Whether the message answers one of the user's own could not be checked three times, and the user keeps such replies from AI services. */
+  replyUnchecked: "reply-unchecked",
   senderUnparsed: "sender-unparsed",
   noJunkFolder: "no-junk-folder",
   noScreeningFolder: "no-screening-folder",
@@ -346,6 +348,15 @@ function lastUnreadableTry(state: AppState, key: string): boolean {
 
 /** How many of the ids a reply names (In-Reply-To first, then the newest References) are looked up. */
 export const REPLY_LOOKUPS = 5;
+/** How many copies of one id are looked at: more are not read, and the lookup counts as not checked. */
+const REPLY_COPIES = 10;
+
+/** What the lookup of the messages a reply names found, see learnRepliedTo. */
+interface ReplyLookup {
+  found: boolean;
+  incomplete: boolean;
+  unchecked: boolean;
+}
 
 /** The messages whose replied-to mail was not found once: the next check scores them. In memory, like the tries above. */
 const replyWaits = new WeakMap<AppState, Set<string>>();
@@ -368,6 +379,29 @@ function firstReplyWait(state: AppState, key: string): boolean {
     }
   }
   waits.add(key);
+  return true;
+}
+
+/** The messages found to answer one of the user's own, so that a later try whose lookup fails still knows it. In memory. */
+const confirmedReplies = new WeakMap<AppState, Set<string>>();
+
+/** Remembers that a message answers one of the user's own (`found`), and says whether it was found now or before. */
+function answersOwnMessage(state: AppState, key: string, found: boolean): boolean {
+  let confirmed = confirmedReplies.get(state);
+  if (confirmed === undefined) {
+    confirmed = new Set();
+    confirmedReplies.set(state, confirmed);
+  }
+  if (!found) {
+    return confirmed.has(key);
+  }
+  if (!confirmed.has(key) && confirmed.size >= 1000) {
+    const oldest = confirmed.values().next().value;
+    if (oldest !== undefined) {
+      confirmed.delete(oldest);
+    }
+  }
+  confirmed.add(key);
   return true;
 }
 
@@ -877,25 +911,40 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
 
   // A reply from an unknown sender to mail of the user's own: the user's message may not have been learned yet (sent
   // from a phone or webmail, a Sent folder not loaded). Its recipients are learned first, and the lists decide.
+  /** The message answers one of the user's own messages, found now or at an earlier try of it. */
+  let answersOwn = false;
+  /** Whether the message answers one of the user's own could not be checked: the lookup failed. */
+  let replyUnchecked = false;
   if (listed() === null && effective.sender !== null) {
     const headers = await readHeaders();
     const ids = headers === null ? [] : repliedIds(headers);
-    const replied = ids.length > 0 ? await learnRepliedTo(deps, message, ids) : false;
-    if (replied === "incomplete" && listed() === null && !lastUnreadableTry(state, `reply ${message.accountId} ${message.id}`)) {
+    const lookup = ids.length > 0 ? await learnRepliedTo(deps, message, ids) : { found: false, incomplete: false, unchecked: false };
+    const key = `${message.accountId} ${message.id}`;
+    answersOwn = answersOwnMessage(state, key, lookup.found);
+    replyUnchecked = lookup.unchecked && !answersOwn;
+    if (lookup.incomplete && listed() === null && !lastUnreadableTry(state, `reply ${key}`)) {
       // The user's message was found, but a recipient of it could not be read, and it may be this sender: the decision
-      // waits, at most three times, as for a sent message of a Sent folder whose recipients cannot be read.
+      // waits, at most three times, as for a sent message of a Sent folder whose recipients cannot be read. The
+      // message answers the user's own all the same.
       return defer();
     }
-    const answersOwn = replied === true;
-    if (ids.length > 0 && replied === false && listed() === null && firstReplyWait(state, `${message.accountId} ${message.id}`)) {
+    if (listed() === null && neverSendsReplies(state)) {
+      if (answersOwn) {
+        // The user keeps replies to their own messages away from AI services: nothing is sent, and the message stays.
+        return finish("no-verdict", "none", REASONS.replyToOwn, "");
+      }
+      if (replyUnchecked) {
+        // Whether it answers the user's own message is not known: it waits, and the third time it stays, not sent.
+        return lastUnreadableTry(state, `reply-check ${key}`) ? finish("no-verdict", "none", REASONS.replyUnchecked, "") : defer();
+      }
+    }
+    if (ids.length > 0 && !answersOwn && listed() === null && firstReplyWait(state, key)) {
       // None of them is the user's own message yet: the decision waits once, then scores as before.
       return defer();
     }
-    if (answersOwn && listed() === null && neverSendsReplies(state)) {
-      // The user keeps replies to their own messages away from AI services: nothing is sent, and the message stays.
-      return finish("no-verdict", "none", REASONS.replyToOwn, "");
-    }
   }
+  /** The user keeps replies to their own messages away from AI services, and this one is such a reply or may be. */
+  const keptAsReply = (): boolean => (answersOwn || replyUnchecked) && neverSendsReplies(state);
 
   // For a wrapped forward whose original sender is unknown, the forwarding
   // mailbox's own list status is never used: the sender is simply unknown.
@@ -982,15 +1031,16 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   }
   /**
    * Still to be scored by this service: nothing changed that would decide the message otherwise. Protection, the
-   * account's switch for AI services, the sender and every other author, the forwarding mailboxes with their labels
-   * and the choice for forwards whose original sender cannot be found, and the service are checked right before every
-   * request.
+   * account's switch for AI services, the sender and every other author, the switch for replies to the user's own
+   * messages, the forwarding mailboxes with their labels and the choice for forwards whose original sender cannot be
+   * found, and the service are checked right before every request.
    */
   const wanted = (point: AccessPoint): boolean =>
     active() &&
     accountAsksAi(state.settings, message.accountId) &&
     listed() === null &&
     !coAuthorListed() &&
+    !keptAsReply() &&
     !(effective.sender === null && effective.forwarder !== null && state.settings.forwardUnresolved === "never") &&
     forwardResolution(state.settings) === resolvedWith &&
     state.accessPoints.some((item) => item.id === point.id && item.enabled);
@@ -1126,10 +1176,12 @@ const RECEIVED_HEADERS = ["received", ...DELIVERY_HEADERS] as const;
  * Spam, a screening folder), never handled as incoming mail, and with headers that can be read and carry nothing a
  * receiving server writes (Received, Authentication-Results, Delivered-To, X-Original-To): a forged message filed in
  * an archive, in the trash or by a server rule, also one older than the record of handled mail, arrived like any
- * other. True when one was found, "incomplete" when a recipient of it could not be read. A lookup that fails finds
- * nothing.
+ * other. What it found: `found` when one of the user's own was found, `incomplete` when a recipient of it could not be
+ * read (it is the user's own all the same), and `unchecked` when the lookup failed somewhere (the folders or the
+ * user's addresses could not be read, the copies of an id could not all be read or were too many, or the headers of a
+ * copy could not be read where they decide), so that a message not found may still answer the user's own.
  */
-async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: readonly string[]): Promise<boolean | "incomplete"> {
+async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: readonly string[]): Promise<ReplyLookup> {
   const { state, mail, now } = deps;
   let sent: FolderRef[] = [];
   let receiving: FolderRef[] = [];
@@ -1139,14 +1191,16 @@ async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: rea
     receiving = [...(await mail.specialFolders("inbox")), ...(await mail.specialFolders("junk")), ...state.settings.monitoredFoldersAdded, ...state.settings.screeningFolders];
     own = new Set((await mail.identities()).map((identity) => normalizeAddress(identity.email) ?? "").filter((address) => address !== ""));
   } catch {
-    return false;
+    return { found: false, incomplete: false, unchecked: true };
   }
   const sentCopy: SentCopyContext = { own, publicDomains: state.publicDomains, usualId: state.authServ.usual(message.accountId), usualCount: state.authServ.usualCount(message.accountId) };
-  /** Whether the user wrote a copy by one of the user's addresses; `headers` reads its headers once. */
-  const usersCopy = async (copy: MessageInfo, author: Sender, headers: () => Promise<Record<string, string[]>>): Promise<boolean> => {
+  /**
+   * Whether a copy by one of the user's addresses is the user's own; "unknown" when its headers decide and cannot be
+   * read. `headers` reads them once.
+   */
+  const usersCopy = async (copy: MessageInfo, author: Sender, headers: () => Promise<Record<string, string[]>>): Promise<boolean | "unknown"> => {
     if (sent.some((folder) => sameFolder(folder, copy.folder))) {
-      // Headers that cannot be read say nothing of where the copy came from.
-      return sentByUser([author], headers, sentCopy).catch(() => false);
+      return sentByUser([author], headers, sentCopy).catch(() => "unknown" as const);
     }
     if (receiving.some((folder) => sameFolder(folder, copy.folder)) || state.isProcessed("in", await processedId(copy))) {
       return false;
@@ -1155,22 +1209,27 @@ async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: rea
       const read = await headers();
       return !RECEIVED_HEADERS.some((name) => (read[name] ?? []).some((value) => value.trim() !== ""));
     } catch {
-      return false;
+      // Headers that cannot be read say nothing of where the copy came from: it counts as received.
+      return "unknown";
     }
   };
   let found = false;
   let incomplete = false;
+  let unchecked = false;
   for (const id of ids) {
     const copies: MessageInfo[] = [];
     try {
       // The lookup pages; a handful of copies is enough to find the user's own one.
       for await (const page of mail.findByMessageId(message.accountId, id)) {
         copies.push(...page);
-        if (copies.length >= 10) {
+        if (copies.length >= REPLY_COPIES) {
+          // Pages left unread may hold the user's own copy.
+          unchecked = true;
           break;
         }
       }
     } catch {
+      unchecked = true;
       continue;
     }
     for (const copy of copies) {
@@ -1178,8 +1237,9 @@ async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: rea
       let read: Promise<Record<string, string[]>> | null = null;
       const headers = (): Promise<Record<string, string[]>> => (read ??= mail.headers(copy.id));
       // Written by one of the user's addresses, and either kept in a Sent folder as the user's or never received.
-      const mine = author !== null && own.has(author.address) && (await usersCopy(copy, author, headers));
-      if (!mine) {
+      const mine = author !== null && own.has(author.address) ? await usersCopy(copy, author, headers) : false;
+      if (mine !== true) {
+        unchecked ||= mine === "unknown";
         continue;
       }
       found = true;
@@ -1205,10 +1265,10 @@ async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: rea
       }
     }
     if (found) {
-      return incomplete ? "incomplete" : true;
+      return { found, incomplete, unchecked: false };
     }
   }
-  return found;
+  return { found: false, incomplete: false, unchecked };
 }
 
 export function errorText(error: unknown): string {
