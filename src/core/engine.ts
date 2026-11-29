@@ -853,8 +853,9 @@ export class Engine {
         if (sent.length > 0) {
           await state.log({ ...undecided(message, entry, sent), ...copyOf(message, id) });
         } else {
-          // A request reserved and then called off went nowhere: its note goes.
-          await state.settleDispatches(id, false);
+          // A request reserved and then called off went nowhere: its note goes. One that stays is shown as not
+          // confirmed after a restart, which is no worse than the truth.
+          await state.settleDispatches(id, false).catch((error: unknown) => this.warn("The note of a request could not be removed", error));
         }
         return;
       }
