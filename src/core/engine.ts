@@ -1549,9 +1549,10 @@ export class Engine {
     if (sender === null) {
       return { address: "", via: effective.forwarder ?? "", own: false, domainTarget: null, deciding: null, ...where, unchanged: [], effects: {} };
     }
-    // A sender recovered from a From without a plain address is never decided by the white list, and Block never lists it.
+    // A sender recovered from a From without a plain address: the popup shows what the lists hold for the address the
+    // From shows, and that Block changes nothing on them (see applyCommand).
     const recovered = effective.recovered === true;
-    const deciding = matchRead(state.entries, sender, message.accountId, recovered);
+    const deciding = matchSender(state.entries, sender, message.accountId);
     const inJunk = context.isJunk(message.folder);
     // Block leaves the user's own copy of the user's own message where it is (Sent, Drafts and the like).
     const ownCopy = context.own.has(sender.address) && isOwnCopy(state, message);

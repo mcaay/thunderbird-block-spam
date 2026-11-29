@@ -147,10 +147,11 @@ describe("a recovered address that is on the white list", () => {
     const second = h.mail.put(INBOX1, { author: '"anna smith"@customer.example', date: arrived(h) });
     await h.engine.tick();
     const before = lists(h);
-    // What the popup says beforehand: the white list does not decide this sender, and Block changes nothing on the lists.
+    // What the popup says beforehand: what the lists hold for the address the From shows, and that Block changes
+    // nothing on them.
     const described = await h.engine.describeSender(first);
-    expect(described.deciding).toBeNull();
-    expect(described.effects["block-address"]).toMatchObject({ change: "none", lifted: [], moves: true });
+    expect(described.deciding).toMatchObject({ list: "white", value: "anna@client.example" });
+    expect(described.effects["block-address"]).toMatchObject({ change: "none", lifted: [], moves: true, kept: { list: "white", value: "anna@client.example" } });
     expect(described.effects["block-address"]?.forged).toBeUndefined();
     const outcome = await h.engine.runCommand("block-address", [first]);
     expect(outcome.plan).toMatchObject({ targets: [], lifted: [], recoveredSenders: 1, entriesChanged: false, undo: { remove: [], restore: [] } });
