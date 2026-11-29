@@ -96,7 +96,7 @@ export function commandTitle(command: CommandName, preview: CommandPreview | und
     // The entry that decides the sender now is not changed: the sentence says so, so that the next sender it decides is no surprise.
     parts.push(t(preview.kept.list === "black" ? "tipKeptBlack" : "tipKeptWhite", preview.kept.value));
   }
-  if (block && preview.forged === true) {
+  if (block && preview.forged === true && preview.change !== "none") {
     // The server says the message was not sent by its sender, whom Block lists all the same.
     parts.push(t("tipForgedBlock", preview.target.value));
   }
