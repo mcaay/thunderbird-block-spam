@@ -8,7 +8,7 @@ import type { Settings } from "../../core/types";
 import { BUNDLED_PUBLIC_DOMAINS } from "../../data/publicDomains";
 import { stringsLocale, t, tCode, thunderbirdStringsLocale } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
-import { address, addressed, button, byId, description, dialog, fieldError, guard, h, inlineStatus, learnMore, named, option, paneLink, reconcile, removeButton, removedRows, replace, tNodes } from "../dom";
+import { address, addressed, button, byId, description, fieldError, guard, h, inlineStatus, learnMore, named, option, paneLink, reconcile, removeButton, removedRows, replace, resetDialog, tNodes } from "../dom";
 import { icon } from "../icons";
 import type { Keyed } from "../dom";
 import { mayRedraw, sameLabels } from "../fields";
@@ -358,20 +358,9 @@ export function advancedSection(): Section {
       "div",
       { class: "row" },
       button(t("fatalReset"), () =>
-        void dialog({
-          title: t("fatalResetTitle"),
-          body: [t("resetText")],
-          confirmLabel: t("fatalResetConfirm"),
-          danger: true,
-          onConfirm: async () => {
-            const { unconfirmed } = await send("resetData", {});
-            // Everything is gone: the Overview starts again with setup.
-            location.hash = "overview";
-            if (unconfirmed.length > 0) {
-              // As when one service is removed: the sign-in is gone here, the session at OpenAI may not be.
-              await dialog({ title: t("chatgptRevocationTitle"), body: [t("revocationUnconfirmedOf", unconfirmed.join(", "))], confirmLabel: t("ok"), hideCancel: true });
-            }
-          },
+        resetDialog(t("resetText"), () => {
+          // Everything is gone: the Overview starts again with setup.
+          location.hash = "overview";
         }),
       ),
     ),

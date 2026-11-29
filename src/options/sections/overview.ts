@@ -15,7 +15,7 @@ import { stringsLocale, t, tCode, thunderbirdStringsLocale, tn } from "../../tb/
 import { send } from "../../tb/protocol";
 import { beforeScanText, noVerdictOutcomeText, scanFirstReason, scanWaitReason, servicesOutcomeText, wishOutcomeText } from "../../tb/stateText";
 import { refreshGrants } from "../aiState";
-import { announce, bar, button, byId, checkRow, closeButton, description, dialog, download, guard, h, iconButton, learnMore, named, notice, paneLink, reconcile, replace, setUnavailable, tNodes, whileBusy, withMore } from "../dom";
+import { announce, bar, button, byId, checkRow, closeButton, description, download, guard, h, learnMore, named, notice, paneLink, reconcile, replace, resetDialog, scanQuestion, setUnavailable, tNodes, whileBusy, withMore } from "../dom";
 import type { Child, Keyed } from "../dom";
 import { formatDate, formatLogTime, formatScore, formatShortTime } from "../format";
 import { icon } from "../icons";
@@ -231,12 +231,8 @@ export function overviewSection(shell: Shell): Section {
       if (effects !== null && (scanning || unscanned !== null)) {
         // Nothing is switched on before the answer, and the box says so while the question is open.
         protection.input.checked = false;
-        const choice = await dialog(
-          scanning
-            ? // A scan is running and has not learned everyone yet, also when it has learned some: the question is whether to wait for it.
-              { title: t("scanWaitTitle"), body: [scanWaitReason(effects)], confirmLabel: t("scanWait"), extraLabel: t("switchOnAnyway"), focus: "confirm" }
-            : { title: t("scanFirstTitle"), body: [scanFirstReason(effects), t("scanFirstText")], confirmLabel: t("scanFirst"), extraLabel: t("switchOnAnyway"), focus: "confirm" },
-        );
+        // A scan is running and has not learned everyone yet, also when it has learned some: the question is whether to wait for it.
+        const choice = await scanQuestion(scanning, scanning ? [scanWaitReason(effects)] : [scanFirstReason(effects), t("scanFirstText")], t("switchOnAnyway"));
         if (choice === "confirm") {
           await protectAfterScan();
           const active = document.activeElement;
@@ -295,22 +291,7 @@ export function overviewSection(shell: Shell): Section {
             download("block-spam-raw-data.json", JSON.stringify(rawDataWithoutSecrets(raw), null, 2));
           }),
         ),
-        button(t("fatalReset"), () =>
-          void dialog({
-            title: t("fatalResetTitle"),
-            body: [t("fatalResetText")],
-            confirmLabel: t("fatalResetConfirm"),
-            danger: true,
-            onConfirm: async () => {
-              const { unconfirmed } = await send("resetData", {});
-              await shell.refresh();
-              if (unconfirmed.length > 0) {
-                // As when one service is removed: the sign-in is gone here, the session at OpenAI may not be.
-                await dialog({ title: t("chatgptRevocationTitle"), body: [t("revocationUnconfirmedOf", unconfirmed.join(", "))], confirmLabel: t("ok"), hideCancel: true });
-              }
-            },
-          }),
-        ),
+        button(t("fatalReset"), () => resetDialog(t("fatalResetText"), () => shell.refresh())),
       ),
       description(t("fatalDownloadHint")),
     );
@@ -471,92 +452,71 @@ export function overviewSection(shell: Shell): Section {
     if (wishNote.hidden === waiting) {
       wishNote.hidden = !waiting;
     }
-    const signature = outcome === null ? "" : JSON.stringify(outcome);
-    if (wishOutcome.dataset.signature === signature) {
-      return;
-    }
-    wishOutcome.dataset.signature = signature;
-    if (outcome === null) {
-      wishOutcome.removeAttribute("aria-label");
-      replace(wishOutcome);
-      return;
-    }
-    const text = wishOutcomeText(outcome);
-    const box = bar(outcome.kind === "on" ? "success" : "warning", [text], [
-      iconButton("close", t("dismiss"), () =>
-        void guard(async () => {
-          // The bar goes away: the keyboard goes back to the switch it was about.
-          protection.input.focus();
-          await send("clearProtectionWish", {});
-          await shell.refresh();
-        }),
-      ),
-    ]);
-    box.setAttribute("role", "status");
-    wishOutcome.setAttribute("aria-label", text);
-    replace(wishOutcome, box);
+    renderOutcome(wishOutcome, outcome, JSON.stringify(outcome), (done) => ({ text: wishOutcomeText(done), buttons: [] }), () => send("clearProtectionWish", {}));
   }
 
   /** AI services that waited for the scan: what became of them, with the way to them. */
   function renderServicesOutcome(current: Model): void {
     const outcome = current.status.wish.servicesOutcome;
     const names = outcome === null ? [] : outcome.ids.map((id) => current.accessPoints.find((point) => point.id === id)?.name).filter((name): name is string => name !== undefined);
-    const signature = outcome === null || names.length === 0 ? "" : JSON.stringify([outcome, names]);
-    if (servicesOutcome.dataset.signature === signature) {
-      return;
-    }
-    servicesOutcome.dataset.signature = signature;
-    if (outcome === null || signature === "") {
-      servicesOutcome.removeAttribute("aria-label");
-      replace(servicesOutcome);
-      return;
-    }
-    const text = servicesOutcomeText(outcome, names);
-    const box = bar(outcome.kind === "on" ? "success" : "warning", [text], [
-      button(t("openAi"), () => shell.go("ai", { kind: "ai-service", id: outcome.ids[0] ?? "" })),
-      iconButton("close", t("dismiss"), () =>
-        void guard(async () => {
-          // The bar goes away: the keyboard goes back to the switch of the group.
-          protection.input.focus();
-          await send("clearServiceWish", { id: null });
-          await shell.refresh();
-        }),
-      ),
-    ]);
-    box.setAttribute("role", "status");
-    servicesOutcome.setAttribute("aria-label", text);
-    replace(servicesOutcome, box);
+    renderOutcome(
+      servicesOutcome,
+      outcome,
+      names.length === 0 ? "" : JSON.stringify([outcome, names]),
+      (done) => ({ text: servicesOutcomeText(done, names), buttons: [button(t("openAi"), () => shell.go("ai", { kind: "ai-service", id: done.ids[0] ?? "" }))] }),
+      () => send("clearServiceWish", { id: null }),
+    );
   }
 
   /** The choice to move mail without an AI verdict that waited for the scan: what became of it, with the way to the menu. */
   function renderChoiceOutcome(current: Model): void {
     const outcome = current.status.wish.noVerdictOutcome;
-    const signature = outcome === null ? "" : JSON.stringify(outcome);
-    if (choiceOutcome.dataset.signature === signature) {
-      return;
-    }
-    choiceOutcome.dataset.signature = signature;
-    if (outcome === null) {
-      choiceOutcome.removeAttribute("aria-label");
-      replace(choiceOutcome);
-      return;
-    }
-    const text = noVerdictOutcomeText(outcome, outcome.action);
-    const box = bar(outcome.kind === "on" ? "success" : "warning", [text], [
+    renderOutcome(
+      choiceOutcome,
+      outcome,
+      JSON.stringify(outcome),
       // The button says what it shows: the menu of this choice, on the pane it is set on.
-      button(t("showSetting"), () => shell.go("incoming", { kind: "no-verdict" })),
+      (done) => ({ text: noVerdictOutcomeText(done, done.action), buttons: [button(t("showSetting"), () => shell.go("incoming", { kind: "no-verdict" }))] }),
+      () => send("clearNoVerdictWish", {}),
+    );
+  }
+
+  /**
+   * What became of something that waited for the scan, as a bar with the way to it, until it is dismissed. Drawn again
+   * only when what it says changed (`signature`); no outcome, or an empty signature, takes the bar away.
+   */
+  function renderOutcome<T extends { kind: string }>(
+    holder: HTMLElement,
+    outcome: T | null,
+    signature: string,
+    content: (outcome: T) => { text: string; buttons: HTMLElement[] },
+    clear: () => Promise<unknown>,
+  ): void {
+    const signed = outcome === null ? "" : signature;
+    if (holder.dataset.signature === signed) {
+      return;
+    }
+    holder.dataset.signature = signed;
+    if (outcome === null || signed === "") {
+      holder.removeAttribute("aria-label");
+      replace(holder);
+      return;
+    }
+    const { text, buttons } = content(outcome);
+    const box = bar(outcome.kind === "on" ? "success" : "warning", [text], [
+      ...buttons,
       closeButton(() =>
         void guard(async () => {
           // The bar goes away: the keyboard goes back to the switch of the group.
           protection.input.focus();
-          await send("clearNoVerdictWish", {});
+          await clear();
           await shell.refresh();
         }),
       ),
     ]);
     box.setAttribute("role", "status");
-    choiceOutcome.setAttribute("aria-label", text);
-    replace(choiceOutcome, box);
+    holder.setAttribute("aria-label", text);
+    replace(holder, box);
   }
 
   function renderStatusLine(current: Model): void {

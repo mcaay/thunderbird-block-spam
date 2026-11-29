@@ -2,7 +2,7 @@
 // text, never as HTML.
 
 import { t, tCode } from "../tb/i18n";
-import { RequestError } from "../tb/protocol";
+import { RequestError, send } from "../tb/protocol";
 import { addressPieces, breakableParts } from "./format";
 import { icon } from "./icons";
 import type { IconName } from "./icons";
@@ -909,6 +909,42 @@ export function dialog(options: DialogOptions): Promise<DialogResult> {
     document.body.appendChild(box);
     box.showModal();
     (options.focus === "confirm" || cancel === null ? confirm : cancel).focus();
+  });
+}
+
+/** Asks "Scan first?", or "Wait for the scan?" while one runs: confirming waits for it, `anyway` goes ahead without it. */
+export function scanQuestion(scanning: boolean, body: string[], anyway: string): Promise<DialogResult> {
+  return dialog({
+    title: scanning ? t("scanWaitTitle") : t("scanFirstTitle"),
+    body,
+    confirmLabel: scanning ? t("scanWait") : t("scanFirst"),
+    extraLabel: anyway,
+    focus: "confirm",
+  });
+}
+
+/** Says that OpenAI did not confirm the end of a session: the sign-in is gone here, the session there may not be. */
+export function revocationUnconfirmed(text: string): Promise<DialogResult> {
+  return dialog({ title: t("chatgptRevocationTitle"), body: [text], confirmLabel: t("ok"), hideCancel: true });
+}
+
+/**
+ * Asks before everything is erased, and erases it: `body` says what goes, `after` is what the page does next. The
+ * services whose end of session OpenAI did not confirm are named afterwards, as when one service is removed.
+ */
+export function resetDialog(body: string, after: () => unknown): void {
+  void dialog({
+    title: t("fatalResetTitle"),
+    body: [body],
+    confirmLabel: t("fatalResetConfirm"),
+    danger: true,
+    onConfirm: async () => {
+      const { unconfirmed } = await send("resetData", {});
+      await after();
+      if (unconfirmed.length > 0) {
+        await revocationUnconfirmed(t("revocationUnconfirmedOf", unconfirmed.join(", ")));
+      }
+    },
   });
 }
 

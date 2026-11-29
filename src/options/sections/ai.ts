@@ -39,6 +39,8 @@ import {
   paneLink,
   reconcile,
   replace,
+  revocationUnconfirmed,
+  scanQuestion,
   setUnavailable,
   tNodes,
   whileBusy,
@@ -515,11 +517,7 @@ export function aiSection(shell: Shell): Section {
     if (!waiting && status.wish.services.length > 0) {
       return { answer: "after-scan", asked: false };
     }
-    const choice = await dialog(
-      scanning
-        ? { title: t("scanWaitTitle"), body: [t("serviceScanWaitText")], confirmLabel: t("scanWait"), extraLabel: t("useAnyway"), focus: "confirm" }
-        : { title: t("scanFirstTitle"), body: [t("serviceScanFirstWarn"), t("serviceScanFirstText")], confirmLabel: t("scanFirst"), extraLabel: t("useAnyway"), focus: "confirm" },
-    );
+    const choice = await scanQuestion(scanning, scanning ? [t("serviceScanWaitText")] : [t("serviceScanFirstWarn"), t("serviceScanFirstText")], t("useAnyway"));
     return { answer: choice === "confirm" ? "after-scan" : choice === "extra" ? "on" : "cancel", asked: true };
   }
 
@@ -1453,7 +1451,7 @@ export function aiSection(shell: Shell): Section {
               tests.delete(point.id);
               forgetDiscarded();
               if (!revocationConfirmed) {
-                await dialog({ title: t("chatgptRevocationTitle"), body: [t("chatgptRevocationUnconfirmed")], confirmLabel: t("ok"), hideCancel: true });
+                await revocationUnconfirmed(t("chatgptRevocationUnconfirmed"));
               }
             },
           }),
@@ -1525,7 +1523,7 @@ export function aiSection(shell: Shell): Section {
           group.hidden = true;
           back();
           if (!revocationConfirmed) {
-            await dialog({ title: t("chatgptRevocationTitle"), body: [t("chatgptRevocationUnconfirmed")], confirmLabel: t("ok"), hideCancel: true });
+            await revocationUnconfirmed(t("chatgptRevocationUnconfirmed"));
           }
         }),
       ),

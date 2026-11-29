@@ -12,7 +12,7 @@ import type { Settings } from "../../core/types";
 import { t, tCode } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
 import { beforeScanText, noVerdictOutcomeText, whereText } from "../../tb/stateText";
-import { addressed, bar, button, byId, checkRow, closeButton, description, dialog, errorText, guard, h, inlineStatus, option, reconcile, removedRows, replace, setUnavailable, whileBusy } from "../dom";
+import { addressed, bar, button, byId, checkRow, closeButton, description, errorText, guard, h, inlineStatus, option, reconcile, removedRows, replace, scanQuestion, setUnavailable, whileBusy } from "../dom";
 import { icon } from "../icons";
 import { chosenIn, folderRef, folderView, forgetAccounts, hasFolder, monitoredFolders, withoutFolder } from "../model";
 import type { Model } from "../model";
@@ -255,11 +255,7 @@ export function incomingSection(shell: Shell): Section {
     // Nothing changes before the answer, and the menu says so while the question is open.
     noVerdict.value = settings.noVerdictAction;
     const where = whereText(chosen);
-    const choice = await dialog(
-      scanning
-        ? { title: t("scanWaitTitle"), body: [t("noVerdictScanWaitText", where)], confirmLabel: t("scanWait"), extraLabel: t("noVerdictAnyway"), focus: "confirm" }
-        : { title: t("scanFirstTitle"), body: [t("scanFirstMoved", where), t("noVerdictScanFirstText")], confirmLabel: t("scanFirst"), extraLabel: t("noVerdictAnyway"), focus: "confirm" },
-    );
+    const choice = await scanQuestion(scanning, scanning ? [t("noVerdictScanWaitText", where)] : [t("scanFirstMoved", where), t("noVerdictScanFirstText")], t("noVerdictAnyway"));
     if (choice === "confirm") {
       // The menu keeps showing the stored value, and the note under it says which choice waits.
       await send("noVerdictAfterScan", { action: chosen });
