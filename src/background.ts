@@ -12,6 +12,7 @@ import {
   CHATGPT_ORIGINS,
   completeSignIn,
   isCallbackUrl,
+  ISSUER,
   newHostId,
   restoredSignIn,
   revokeSession,
@@ -1611,6 +1612,8 @@ async function releaseMailConsent(state: AppState): Promise<void> {
 
 /** Read with webRequest to capture the ChatGPT sign-in redirect; also the host of local services on 127.0.0.1. */
 const LOOPBACK_ORIGIN = "http://127.0.0.1/*";
+/** The host of the issuer, where a session is renewed and ended. */
+const ISSUER_ORIGIN = `${ISSUER}/*`;
 /** Everything a sign-in asks for besides webRequest. */
 const SIGN_IN_ORIGINS: readonly string[] = [...CHATGPT_ORIGINS, LOOPBACK_ORIGIN];
 
@@ -1639,6 +1642,10 @@ function neededOrigins(points: readonly AccessPoint[]): Set<string> {
     for (const origin of SIGN_IN_ORIGINS) {
       needed.add(origin);
     }
+  }
+  if (revocations.length > 0) {
+    // A session kept to end is ended at the issuer, also after its service is gone.
+    needed.add(ISSUER_ORIGIN);
   }
   return needed;
 }

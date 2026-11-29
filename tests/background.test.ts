@@ -3776,6 +3776,8 @@ describe("a sign-in and its service", () => {
       let confirms = false;
       openai.handlers[REVOKE_URL] = () => new Response("", { status: confirms ? 200 : 503 });
       expect(await background.send(how, { id: "plan" }), how).toEqual({ ok: true, result: { revocationConfirmed: false } });
+      // The host of the issuer stays while a session waits to be ended there, also when its service is gone.
+      expect(fake.granted.has("https://auth.openai.com/*"), how).toBe(true);
       // The service holds no token any more; the private record does, and the raw data and the export leave it out.
       expect(JSON.stringify(fake.storage[KEY_ACCESS_POINTS]), how).not.toContain("refresh-kept");
       expect(fake.storage.pendingRevocations, how).toEqual([{ id: "plan", name: "Plan plan", clientId: "oaiapp_old", refreshToken: "refresh-kept" }]);
