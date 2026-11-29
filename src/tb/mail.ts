@@ -80,10 +80,29 @@ export async function* messagePages(first: tb.MessageList): AsyncIterable<Messag
 export class ThunderbirdMail implements MailPort {
   /** Folder ids per account. Folder ids are only valid within a session, so they are never stored. */
   private folderIds = new Map<string, Promise<Map<string, string>>>();
+  /** The inline text parts of the message read last, so that its text and the text of a wrapped forward are one read. */
+  private inline: { messageId: number; parts: Promise<tb.InlineTextPart[]> } | null = null;
 
-  /** Forgets cached folder ids. Called when a job starts. */
+  /** Forgets cached folder ids and text parts. Called when a job starts. */
   resetCache(): void {
     this.folderIds.clear();
+    this.inline = null;
+  }
+
+  /** The inline text parts of a message that hold text, kept while it is the message read last; a read that fails is not kept. */
+  private inlineParts(messageId: number): Promise<tb.InlineTextPart[]> {
+    if (this.inline !== null && this.inline.messageId === messageId) {
+      return this.inline.parts;
+    }
+    const parts = browser.messages.listInlineTextParts(messageId).then((list) => list.filter((part) => part.content.trim() !== ""));
+    const kept = { messageId, parts };
+    this.inline = kept;
+    parts.catch(() => {
+      if (this.inline === kept) {
+        this.inline = null;
+      }
+    });
+    return parts;
   }
 
   async accounts(): Promise<AccountInfo[]> {
@@ -197,7 +216,7 @@ export class ThunderbirdMail implements MailPort {
    * written, while the conversion of the HTML can quote it (Apple Mail puts it in a cited block).
    */
   private async forwarderText(messageId: number): Promise<string> {
-    const parts = (await browser.messages.listInlineTextParts(messageId)).filter((part) => part.content.trim() !== "");
+    const parts = await this.inlineParts(messageId);
     const plain = parts.find((part) => part.contentType.toLowerCase().startsWith("text/plain"));
     if (plain !== undefined) {
       return plain.content;
@@ -212,7 +231,7 @@ export class ThunderbirdMail implements MailPort {
    * none. Remote content is never loaded: the conversion keeps the text alone.
    */
   private async shownText(messageId: number): Promise<string> {
-    const parts = (await browser.messages.listInlineTextParts(messageId)).filter((part) => part.content.trim() !== "");
+    const parts = await this.inlineParts(messageId);
     const ofType = (type: string) => parts.filter((part) => part.contentType.toLowerCase().startsWith(type));
     const html = ofType("text/html");
     if (html.length > 0) {
