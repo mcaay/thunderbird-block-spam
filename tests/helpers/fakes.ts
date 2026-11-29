@@ -196,6 +196,18 @@ export class FakeMail implements MailPort {
     return this.find(messageId).body ?? "Hello";
   }
 
+  /** How often the text a wrapped forward is searched in was read. */
+  forwardReads = 0;
+
+  /** The fake has one text: a wrapped forward is searched in it, and it fails as the body fails. */
+  async forwardText(messageId: number): Promise<string> {
+    this.forwardReads += 1;
+    if (this.failBody) {
+      throw new Error("body unavailable");
+    }
+    return this.find(messageId).body ?? "Hello";
+  }
+
   /** Set for a Thunderbird that fails to convert HTML to plain text. */
   failConversion = false;
 

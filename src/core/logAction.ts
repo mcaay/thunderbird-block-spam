@@ -144,7 +144,7 @@ function decidingWithout(entries: EntryMap, sender: Sender, accountId: string, w
  * many rows of the same lists; read here otherwise.
  */
 export function logOffer(
-  state: { entries: EntryMap; publicDomains: ReadonlySet<string>; newEntryScope: (accountId: string) => Scope; own?: ReadonlySet<string>; ownDomains?: ReadonlySet<string> },
+  state: { entries: EntryMap; publicDomains: ReadonlySet<string>; newEntryScope: (accountId: string) => Scope; own: ReadonlySet<string>; ownDomains?: ReadonlySet<string> },
   entry: Pick<LogEntry, "accountId" | "sender" | "outcome"> & { unread?: boolean },
   action: LogAction,
 ): LogOffer | null {
@@ -152,7 +152,7 @@ export function logOffer(
   if (sender === null) {
     return null;
   }
-  if (state.own?.has(sender.address) === true) {
+  if (state.own.has(sender.address)) {
     // Mail in the user's own name, forged or not: Block only moves the message to Junk, because the user's own
     // address is never put on the black list, and nothing else is offered.
     return action === "block" || action === "spam"
@@ -186,7 +186,7 @@ export function logOffer(
   const target = smartTarget(sender, state.publicDomains);
   if (action === "block" && target.kind === "domain") {
     // The domain of one of the user's own addresses is never put on the black list as a whole: only the address is.
-    const own = state.ownDomains ?? neverBlockedDomains(state.own ?? [], state.publicDomains, state.entries);
+    const own = state.ownDomains ?? neverBlockedDomains(state.own, state.publicDomains, state.entries);
     if (own.has(target.value)) {
       return { action, change: "add", list, target: { kind: "address", value: sender.address }, scope, behind: null };
     }

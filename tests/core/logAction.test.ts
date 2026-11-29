@@ -89,7 +89,7 @@ describe("the action that fits a log entry", () => {
 
 /** What a row would offer, as the page computes it. */
 function offered(h: Harness, row: LogEntry, action: LogAction) {
-  return logOffer({ entries: h.state.entries, publicDomains: h.state.publicDomains, newEntryScope: (accountId) => h.state.newEntryScope(accountId) }, row, action);
+  return logOffer({ entries: h.state.entries, publicDomains: h.state.publicDomains, newEntryScope: (accountId) => h.state.newEntryScope(accountId), own: new Set() }, row, action);
 }
 
 describe("trust from the log", () => {

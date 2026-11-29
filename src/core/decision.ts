@@ -695,7 +695,7 @@ export class MessageReader {
     if (layout.sealed || layout.filed === true) {
       return layout.structure === null ? "" : this.textOutside(layout.structure, true);
     }
-    return this.mail.forwardText === undefined ? this.inlineText() : this.mail.forwardText(this.message.id);
+    return this.mail.forwardText(this.message.id);
   }
 
   /**
@@ -999,16 +999,16 @@ export interface DecisionDeps {
   routeApproved(point: AccessPoint): boolean;
   now: () => number;
   accountName(accountId: string): string;
-  junkFolder(accountId: string): Promise<FolderRef | null>;
+  junkFolder(accountId: string): FolderRef | null;
   /** True when the last watch could not read every Sent folder of the account: its mail from unknown senders waits. */
-  sentUnread?(accountId: string): boolean;
+  sentUnread(accountId: string): boolean;
   /**
    * The user's own addresses, normalized, as the engine read them for this check. Without them they are looked up;
    * when that fails, whose domain is the user's own is not known, and an AI verdict lists the address only.
    */
   own?: ReadonlySet<string>;
-  /** The Sent, Inbox and Junk folders of Thunderbird, as the engine read them for this check. Without them they are looked up. */
-  specialFolders?: Readonly<Record<"sent" | "inbox" | "junk", readonly FolderRef[]>>;
+  /** The Sent, Inbox and Junk folders of Thunderbird, as the engine read them for this check. */
+  specialFolders: Readonly<Record<"sent" | "inbox" | "junk", readonly FolderRef[]>>;
 }
 
 /** What scoring gave. `withheld`: the payload was never sent, see Payload. */
@@ -1026,15 +1026,15 @@ interface ScoreResult extends ChainResult {
 export async function scorePayload(
   deps: Pick<DecisionDeps, "state" | "ai" | "now">,
   payload: Payload,
-  stop?: (point: AccessPoint) => boolean,
-  beforeSend?: (point: AccessPoint, checks: () => Promise<void>) => Promise<boolean>,
+  stop: ((point: AccessPoint) => boolean) | undefined,
+  beforeSend: (point: AccessPoint, checks: () => Promise<void>) => Promise<boolean>,
   only?: (point: AccessPoint) => boolean,
 ): Promise<ScoreResult> {
   const { state, ai, now } = deps;
   if (payload.withheld !== null) {
     return { verdict: null, available: state.accessPoints.some((point) => point.enabled), attempts: [], stateChanged: false, cancelled: false, withheld: payload.withheld };
   }
-  const asked = (point: AccessPoint): SendGuard | undefined => (beforeSend === undefined ? undefined : { beforeSend: (checks) => beforeSend(point, checks) });
+  const asked = (point: AccessPoint): SendGuard => ({ beforeSend: (checks) => beforeSend(point, checks) });
   const points = only === undefined ? state.accessPoints : state.accessPoints.filter(only);
   const result = await runChain(points, (point) => ai.score(point, state.settings.prompt, payload.text, asked(point)), now, {
     probe: (point) => ai.score(point, state.settings.prompt, SAMPLE_PAYLOAD),
@@ -1096,7 +1096,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   const effective = await reader.effectiveSender(state);
   const observing = (): boolean => state.settings.observation;
   // With the settings as they are when asked, the Inbox folders tell which folders are monitored.
-  const inboxes = deps.specialFolders?.inbox ?? (await mail.specialFolders("inbox").catch(() => []));
+  const inboxes = deps.specialFolders.inbox;
   /** Protection is on, the account still protected, and the message's own folder still one of its monitored folders. */
   const active = (): boolean =>
     state.settings.protection &&
@@ -1179,10 +1179,8 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
    */
   const counts = (): boolean => verdict === null || verdictHolds(verdict, state.accessPoints);
   /** The folder a decision moves the message to, as the settings say now. */
-  const targetOf = async (action: Action): Promise<FolderRef | null> =>
-    action === "junk"
-      ? await deps.junkFolder(message.accountId)
-      : (state.settings.screeningFolders.find((folder) => folder.accountId === message.accountId) ?? null);
+  const targetOf = (action: Action): FolderRef | null =>
+    action === "junk" ? deps.junkFolder(message.accountId) : (state.settings.screeningFolders.find((folder) => folder.accountId === message.accountId) ?? null);
   const finish = async (outcome: Outcome, action: Action, reason: string, detail: string): Promise<LogEntry> => {
     entry.outcome = outcome;
     entry.reason = reason;
@@ -1198,7 +1196,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     }
     // The entry that decides the sender as the decision is made: none for a sender on neither list.
     const decidedBy = unlisted ? null : (listedBy ?? listed());
-    const target = await targetOf(action);
+    const target = targetOf(action);
     if (target === null) {
       entry.action = "none";
       entry.reason = action === "junk" ? REASONS.noJunkFolder : REASONS.noScreeningFolder;
@@ -1221,10 +1219,10 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
      * protection still on, the same entry (or none) deciding the sender, no other author that disagrees with it, the
      * verdict still counting, the same folder to move to.
      */
-    const proceed = async (): Promise<boolean> => {
+    const proceed = (): boolean => {
       const now = listed();
       const same = now === null || decidedBy === null ? now === decidedBy : keyOf(now) === keyOf(decidedBy) && now.list === decidedBy.list;
-      return !observing() && active() && same && !authorsDisagree(decidedBy) && counts() && sameFolder(await targetOf(action), target);
+      return !observing() && active() && same && !authorsDisagree(decidedBy) && counts() && sameFolder(targetOf(action), target);
     };
     try {
       // Mail moved to Junk is marked read, when the user wants that.
@@ -1385,7 +1383,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     return byList(match);
   }
   unlisted = true;
-  if (deps.sentUnread?.(message.accountId) === true) {
+  if (deps.sentUnread(message.accountId)) {
     // A Sent folder of the account could not be read: someone the user wrote to from another device may not be on the
     // white list yet. Mail from unknown senders waits, neither sent nor moved, until the Sent folders are read.
     return defer();
@@ -1678,14 +1676,12 @@ function receivedBy(headers: Record<string, string[]>): boolean {
  */
 async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readonly string[], learn = true): Promise<ReplyLookup> {
   const { state, mail, now } = deps;
-  let sent: FolderRef[] = [];
-  let receiving: FolderRef[] = [];
+  const special = deps.specialFolders;
+  // The Sent folders as the Sent watch and the scan read them: with the folders the user added, without those removed.
+  const sent = resolveSentFolders(special.sent, state.settings);
+  const receiving = [...special.inbox, ...special.junk, ...state.settings.monitoredFoldersAdded, ...state.settings.screeningFolders];
   let own: ReadonlySet<string> = new Set();
-  const special = async (use: "sent" | "inbox" | "junk"): Promise<readonly FolderRef[]> => deps.specialFolders?.[use] ?? mail.specialFolders(use);
   try {
-    // The Sent folders as the Sent watch and the scan read them: with the folders the user added, without those removed.
-    sent = resolveSentFolders(await special("sent"), state.settings);
-    receiving = [...(await special("inbox")), ...(await special("junk")), ...state.settings.monitoredFoldersAdded, ...state.settings.screeningFolders];
     own = deps.own ?? new Set((await mail.identities()).map((identity) => normalizeAddress(identity.email) ?? "").filter((address) => address !== ""));
   } catch {
     return { found: false, incomplete: false, unchecked: true };

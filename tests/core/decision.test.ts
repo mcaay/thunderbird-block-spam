@@ -685,6 +685,7 @@ describe("forwarded mail", () => {
     await h.engine.tick();
     expect(h.mail.headerReads).toBe(1);
     expect(h.mail.bodyReads).toBe(1);
+    expect(h.mail.forwardReads).toBe(1);
   });
 });
 

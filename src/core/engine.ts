@@ -469,7 +469,7 @@ export class Engine {
       routeApproved: this.deps.routeApproved,
       now: this.deps.now,
       accountName: context.accountName,
-      junkFolder: async (accountId) => context.junk(accountId),
+      junkFolder: (accountId) => context.junk(accountId),
       sentUnread: (accountId) => this.sentUnread.has(accountId),
       own: context.own,
       specialFolders: { sent: context.sentDefaults, inbox: context.inboxes, junk: context.junkFolders },

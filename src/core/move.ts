@@ -26,7 +26,7 @@ export async function moveMessages(
   messages: readonly MessageInfo[],
   target: FolderRef,
   read: boolean | null,
-  proceed?: () => Promise<boolean>,
+  proceed?: () => boolean | Promise<boolean>,
 ): Promise<Set<number>> {
   const changing = read === null ? [] : messages.filter((message) => message.read !== read).map((message) => message.id);
   if (changing.length > 0 && proceed !== undefined && !(await proceed())) {

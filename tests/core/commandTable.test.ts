@@ -259,7 +259,7 @@ describe("the action of a log row", () => {
           if (action === null) {
             throw new Error("no action");
           }
-          const scoped = { entries: h.state.entries, publicDomains: h.state.publicDomains, newEntryScope: (accountId: string) => h.state.newEntryScope(accountId) };
+          const scoped = { entries: h.state.entries, publicDomains: h.state.publicDomains, newEntryScope: (accountId: string) => h.state.newEntryScope(accountId), own: new Set<string>() };
           const offer = logOffer(scoped, entry, action);
           if (offer === null) {
             throw new Error("no offer");
