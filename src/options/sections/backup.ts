@@ -277,7 +277,9 @@ function reportLines(report: ImportReply, accounts: readonly AccountView[]): (st
         ? t("importSkippedOwnDomain", item.item)
         : item.ownAddress === true
           ? t("importSkippedOwnAddress", item.item)
-          : item.refused === true
+          : item.unmatchable !== undefined
+            ? t(item.unmatchable === "hidden" ? "importSkippedHidden" : "importSkippedTooLong", item.item)
+            : item.refused === true
             ? t("importSkippedRefused", item.item)
             : item.account === ""
               ? t("importSkippedFolder", item.item)

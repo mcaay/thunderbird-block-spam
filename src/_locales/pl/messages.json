@@ -809,6 +809,18 @@
   "consentForwardsNever": {
     "message": "Poczta przekazana przez $1, której pierwotnego nadawcy nie można znaleźć, zostaje na tym komputerze."
   },
+  "invalid_address_hidden": {
+    "message": "Ten adres zawiera niewidoczny znak, więc nigdy nie pasowałby do nadawcy. Wpisz go bez tego znaku."
+  },
+  "importSkippedHidden": {
+    "message": "Pominięto $1: zawiera niewidoczny znak, więc nigdy nie pasowałby do nadawcy."
+  },
+  "importSkippedTooLong": {
+    "message": "Pominięto $1: jest dłuższy, niż może być adres e\u2011mail."
+  },
+  "listsHiddenCharacter": {
+    "message": "Zawiera niewidoczny znak, więc nigdy nie pasuje do poczty. Usuń wpis i dodaj adres ponownie."
+  },
   "importPublicRemoved": {
     "message": "Plik traktuje $1 jako domeny firmowe: każdy nadawca z takiej domeny jest wtedy zaufany lub blokowany razem z całą domeną, a Twój adres w niej sprawia, że zaufany jest cały dostawca."
   },

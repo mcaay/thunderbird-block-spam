@@ -1,6 +1,7 @@
 // Lists: the white list and the black list with add and remove, and the table of all
 // entries: filters by list and by source, a search, and a sort by every column.
 
+import { hidesCharacter, shownHidden } from "../../core/edit";
 import { keyOf } from "../../core/lists";
 import { SCOPE_ALL } from "../../core/types";
 import type { Entry, EntrySource } from "../../core/types";
@@ -349,10 +350,13 @@ export function listsSection(): Section {
   }
 
   function row(entry: Entry): HTMLElement {
+    // An address with an invisible character, stored before such entries were refused, looks like another address and
+    // never matches mail: the character is shown, and the row says so.
+    const hidden = entry.kind === "address" && hidesCharacter(entry.value);
     const element = h(
       "tr",
       { tabIndex: -1 },
-      h("td", { class: "value" }, address(entry.value)),
+      h("td", { class: "value" }, address(hidden ? shownHidden(entry.value) : entry.value), hidden ? h("div", { class: "field-error", text: t("listsHiddenCharacter") }) : null),
       h("td", { class: "nowrap", text: listLabel(entry) }),
       showScope ? h("td", { class: "nowrap ellipsis", text: scopeLabel(entry), title: scopeLabel(entry) }) : null,
       h("td", { class: "nowrap", text: tCode("source", entry.source) }),

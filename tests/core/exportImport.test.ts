@@ -621,6 +621,29 @@ describe("import: merge", () => {
     }
   });
 
+  it("skips an address entry that no sender can have, in a merge or a replace, with the invisible character shown", () => {
+    const { file } = buildExport(source(), ACCOUNTS, NOW);
+    const long = `${"a".repeat(250)}@b.example`;
+    const unmatchable = [
+      { list: "white", kind: "address", value: "anna​@client.example", scope: "all", source: "manual", addedAt: 1 },
+      { list: "black", kind: "address", value: "pay‮pal@client.example", scope: "all", source: "manual", addedAt: 1 },
+      { list: "white", kind: "address", value: long, scope: "all", source: "manual", addedAt: 1 },
+      { list: "white", kind: "address", value: "anna@client.example", scope: "all", source: "manual", addedAt: 1 },
+    ];
+    for (const mode of ["merge", "replace"] as const) {
+      const local = target();
+      const report = applyImport(local, { ...structuredClone(file), entries: [...file.entries, ...unmatchable] }, mode, context());
+      expect(report.skipped.filter((item) => item.unmatchable !== undefined), mode).toEqual([
+        { kind: "entry", item: "anna[U+200B]@client.example", account: "", unmatchable: "hidden" },
+        { kind: "entry", item: "pay[U+202E]pal@client.example", account: "", unmatchable: "hidden" },
+        { kind: "entry", item: long, account: "", unmatchable: "too-long" },
+      ]);
+      expect(local.entries.has(entryKey("address", "anna​@client.example", "all")), mode).toBe(false);
+      expect(local.entries.has(entryKey("address", long, "all")), mode).toBe(false);
+      expect(local.entries.get(entryKey("address", "anna@client.example", "all"))?.list, mode).toBe("white");
+    }
+  });
+
   it("attaches account-scoped entries to the local account with the same email address", () => {
     const { file } = buildExport(source(), ACCOUNTS, NOW);
     const elsewhere: AccountInfo[] = [
@@ -939,6 +962,14 @@ describe("edits from the settings page", () => {
     expect(codeOf(() => manualEntry({ list: "black", kind: "address", value: "me@mycompany.example", scope: "account1" }, accounts, new Set(), own))).toBe("own-address");
     expect(manualEntry({ list: "white", value: "me@mycompany.example", scope: "all" }, accounts, new Set(), own)).toMatchObject({ list: "white", kind: "address" });
     expect(manualEntry({ list: "black", value: "colleague@mycompany.example", scope: "all" }, accounts, new Set(), own)).toMatchObject({ list: "black" });
+    // The checks of incoming mail: an address that hides a character, or is longer than an address can be, never matches.
+    for (const hidden of ["anna​@client.example", "an‮na@client.example", "anna­@client.example", "anna\u0007@client.example"]) {
+      expect(codeOf(() => manualEntry({ list: "white", value: hidden, scope: "all" }, accounts)), hidden).toBe("address-hidden");
+    }
+    expect(codeOf(() => manualEntry({ list: "white", value: `${"a".repeat(250)}@b.example`, scope: "all" }, accounts))).toBe("entry-invalid");
+    expect(manualEntry({ list: "white", value: `${"a".repeat(244)}@b.example`, scope: "all" }, accounts)).toMatchObject({ kind: "address" });
+    // A domain never holds one: it is written in ASCII.
+    expect(manualEntry({ list: "white", value: "client.example", scope: "all" }, accounts)).toMatchObject({ kind: "domain", value: "client.example" });
     expect(codeOf(() => applySettingsPatch(base, { cutoff: 1.01 }))).toBe("cutoff-range");
     expect(codeOf(() => applySettingsPatch(base, { prompt: " " }))).toBe("prompt-empty");
     // A wrong type is a programming error, not a mistake of the user: it has no code.

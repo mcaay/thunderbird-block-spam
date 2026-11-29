@@ -1,7 +1,7 @@
 // Validation of edits that arrive from the settings page. The background applies
 // them; the page never writes storage itself.
 
-import { normalizeAddress, normalizeDomain, registrableDomain } from "./address";
+import { MAX_ADDRESS_LENGTH, normalizeAddress, normalizeDomain, registrableDomain } from "./address";
 import type { NewEntry } from "./lists";
 import { uniqueFolders } from "./folders";
 import { roundScore } from "./score";
@@ -171,6 +171,36 @@ interface ManualEntryInput {
   scope: unknown;
 }
 
+/** A control or format character: invisible, or one that turns the text around it (a bidi override, a zero-width space). */
+const HIDDEN_CHARACTER = /[\p{Cc}\p{Cf}]/u;
+
+/**
+ * True for an address whose local part holds a control or format character. Mail never has such a sender (the address
+ * of a message is looked up by what it shows, see parseSender and addressLike), so a list entry of it never matches,
+ * while it looks like the address without the character.
+ */
+export function hidesCharacter(address: string): boolean {
+  const at = address.lastIndexOf("@");
+  return HIDDEN_CHARACTER.test(at === -1 ? address : address.slice(0, at));
+}
+
+/** The address with each control or format character written as its code point, such as [U+200B], so that it is seen. */
+export function shownHidden(address: string): string {
+  return address.replace(/[\p{Cc}\p{Cf}]/gu, (char) => `[U+${(char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}]`);
+}
+
+/**
+ * Why an address of a list entry can never match the sender of a message, as the checks of incoming mail decide it
+ * (parseSender): longer than an address can be, or with a control or format character in its local part. Null when
+ * it can match.
+ */
+export function unmatchableAddress(address: string): "too-long" | "hidden" | null {
+  if (address.length > MAX_ADDRESS_LENGTH) {
+    return "too-long";
+  }
+  return hidesCharacter(address) ? "hidden" : null;
+}
+
 /**
  * The kind of a value typed by the user: with a name before an "@" it is an address,
  * anything else is a domain, also "@example.com".
@@ -202,8 +232,12 @@ export function manualEntry(
   let value: string | null;
   if (kind === "address") {
     value = normalizeAddress(raw);
-    if (value === null) {
+    if (value === null || unmatchableAddress(value) === "too-long") {
       throw new ValidationError("value: not an email address", "entry-invalid");
+    }
+    // The checks of incoming mail: an entry that holds an invisible character would look right and never match.
+    if (hidesCharacter(value)) {
+      throw new ValidationError("value: an invisible character in the address", "address-hidden");
     }
     if (list === "black" && ownAddresses.has(value)) {
       throw new ValidationError("value: one of your own addresses", "own-address");

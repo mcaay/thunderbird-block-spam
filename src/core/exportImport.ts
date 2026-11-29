@@ -26,7 +26,7 @@ import {
   ValidationError,
 } from "./settings";
 import { onToolHold } from "./chain";
-import { applySettingsPatch } from "./edit";
+import { applySettingsPatch, shownHidden, unmatchableAddress } from "./edit";
 import type { SettingsPatch } from "./edit";
 import { SCOPE_ALL } from "./types";
 import type { AccessPoint, AccessPointType, AccountInfo, Entry, FolderRef, ForwardUnresolved, NoVerdictAction, Settings } from "./types";
@@ -623,6 +623,11 @@ interface SkippedItem {
   ownAddress?: boolean;
   /** True when more than one account here has the reference: what belongs to one account is not guessed. */
   ambiguous?: boolean;
+  /**
+   * An address entry that no sender can have (see unmatchableAddress): longer than an address can be, or with an invisible
+   * character, which `item` then shows as its code point.
+   */
+  unmatchable?: "too-long" | "hidden";
 }
 
 /** An entry a merge added, as the report names it. */
@@ -984,6 +989,12 @@ export function applyImport(
     }
     if (entry.list === "black" && entry.kind === "address" && ownAddresses.has(entry.value)) {
       report.skipped.push({ kind: "entry", item: entry.value, account: "", ownAddress: true });
+      continue;
+    }
+    // The checks of incoming mail: an address that no sender can have would look right on the list and never match.
+    const unmatchable = entry.kind === "address" ? unmatchableAddress(entry.value) : null;
+    if (unmatchable !== null) {
+      report.skipped.push({ kind: "entry", item: shownHidden(entry.value), account: "", unmatchable });
       continue;
     }
     if (entry.scope === "all") {

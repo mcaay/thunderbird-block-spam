@@ -809,6 +809,18 @@
   "consentForwardsNever": {
     "message": "Mail forwarded by $1 whose original sender cannot be found stays on this computer."
   },
+  "invalid_address_hidden": {
+    "message": "This address holds an invisible character, so it would never match a sender. Type it without that character."
+  },
+  "importSkippedHidden": {
+    "message": "Skipped $1: it holds an invisible character, so it would never match a sender."
+  },
+  "importSkippedTooLong": {
+    "message": "Skipped $1: it is longer than an email address can be."
+  },
+  "listsHiddenCharacter": {
+    "message": "Holds an invisible character, so it never matches mail. Remove it and add the address again."
+  },
   "importPublicRemoved": {
     "message": "The file treats $1 as company domains: every sender there is then trusted or blocked as one domain, and your own address there makes the whole provider trusted."
   },
