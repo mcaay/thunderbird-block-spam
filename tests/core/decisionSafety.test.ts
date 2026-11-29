@@ -564,6 +564,32 @@ describe("a reply from an unknown sender", () => {
     expect(h.log().map((entry) => [entry.sender, entry.reason])).toEqual(replies.map(([author]) => [author, "ai-below"]));
   });
 
+  it("takes a copy for the user's own only when every author of its From header is the user's, whatever Thunderbird's author says", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.1;
+    h.state.settings.neverSendReplies = false;
+    h.mail.addFolder(ARCHIVE);
+    const old = h.clock.now - 30 * DAY;
+    // Thunderbird's author names the user alone, the From header a stranger too: in Sent and in a folder that receives no mail.
+    const sent = h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["eve@evil.example"], date: old, headers: { from: ["me@mycompany.example, Eve <eve@evil.example>"] } });
+    const filed = h.mail.put(ARCHIVE, { author: "me@mycompany.example", recipients: ["mallory@crook.example"], date: old, headers: { from: ["me@mycompany.example", "mallory@crook.example"] } });
+    // The user's own message names a colleague as a second author.
+    const shared = h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["anna@client.example"], date: old, headers: { from: ["me@mycompany.example, colleague@mycompany.example"] } });
+    h.mail.put(INBOX1, { author: "eve@evil.example", date: arrived(h), headers: { "in-reply-to": [`<${sent.headerMessageId}>`] } });
+    h.mail.put(INBOX1, { author: "mallory@crook.example", date: arrived(h), headers: { "in-reply-to": [`<${filed.headerMessageId}>`] } });
+    h.mail.put(INBOX1, { author: "anna@client.example", date: arrived(h), headers: { "in-reply-to": [`<${shared.headerMessageId}>`] } });
+    for (let tick = 0; tick < 3; tick += 1) {
+      await h.engine.tick();
+    }
+    expect(h.state.entries.has(entryKey("domain", "evil.example", "all"))).toBe(false);
+    expect(h.state.entries.has(entryKey("domain", "crook.example", "all"))).toBe(false);
+    expect(h.log().map((entry) => [entry.sender, entry.reason])).toEqual([
+      ["anna@client.example", "white-domain"],
+      ["eve@evil.example", "ai-below"],
+      ["mallory@crook.example", "ai-below"],
+    ]);
+  });
+
   it("takes a copy in Sent that a receiving server delivered for the user's own only when the account's server verified the user's From", async () => {
     const h = await ready();
     h.ai.replies["*"] = 0.1;

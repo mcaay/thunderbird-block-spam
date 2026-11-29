@@ -135,6 +135,41 @@ export function deliveredBy(headers: Record<string, string[]>): boolean {
   );
 }
 
+/**
+ * True for a message that a mail program or a server wrote by itself: an automatic reply or notice (an Auto-Submitted
+ * value other than "no", RFC 3834) or a return receipt (a multipart/report of report-type disposition-notification).
+ * The user did not write it to its recipients, so it teaches nothing.
+ */
+export function automatic(headers: Record<string, string[]>): boolean {
+  const submitted = (headers["auto-submitted"] ?? []).some((value) => {
+    const keyword = (value.replace(/\([^()]*\)/g, " ").split(";")[0] ?? "").trim().toLowerCase();
+    return keyword !== "" && keyword !== "no";
+  });
+  const receipt = (headers["content-type"] ?? []).some(
+    (value) => /^\s*multipart\/report\s*(;|$)/i.test(value) && /;\s*report-type\s*=\s*"?disposition-notification"?\s*(;|$)/i.test(value),
+  );
+  return submitted || receipt;
+}
+
+/**
+ * Every author of a message by its From header: the mailboxes of every value of From in its headers, by Thunderbird's
+ * parser, or, when the headers hold no From, those of Thunderbird's author of the message (`author`). That author
+ * keeps only the first mailbox of a From that names several, so it can tell that a message is not the user's, never
+ * that it is. A value that names no mailbox is an author nobody can tell (null). Rejects when the parser fails.
+ */
+export async function fromAuthors(headers: Record<string, string[]>, author: string, parse: (raw: string) => Promise<string[]>): Promise<(Sender | null)[]> {
+  const values = (headers["from"] ?? []).filter((value) => value.trim() !== "");
+  const authors: (Sender | null)[] = [];
+  for (const raw of values.length > 0 ? values : [author]) {
+    if (raw.trim() === "") {
+      continue;
+    }
+    const mailboxes = await parse(raw);
+    authors.push(...(mailboxes.length > 0 ? mailboxes.map(parseSender) : [null]));
+  }
+  return authors;
+}
+
 /** What tells whether a copy in a Sent folder is the user's own. */
 export interface SentCopyContext {
   /** The user's own addresses, normalized. */
@@ -151,10 +186,17 @@ export interface SentCopyContext {
  * an address with a tag can file someone else's mail there. A copy that a receiving server delivered (it carries one of
  * DELIVERY_HEADERS) came in from outside, where anybody can write a From: it counts only when every author is one of
  * the user's addresses and the account's own server verified it, so that a message forged in the user's name or a
- * colleague's mail filed in Sent teaches nothing. `headers` is read only when the authors allow the copy to count, and
- * rejects when the headers cannot be read.
+ * colleague's mail filed in Sent teaches nothing. An automatic reply or a return receipt (see automatic) teaches
+ * nothing either. `authors` are those Thunderbird's author of the copy gives; `every`, when given, reads every author
+ * of its From from the headers (see fromAuthors), and those decide. `headers` is read only when the authors allow the
+ * copy to count, and rejects when the headers cannot be read; `every` rejects when the parser fails.
  */
-export async function sentByUser(authors: readonly (Sender | null)[], headers: () => Promise<Record<string, string[]>>, context: SentCopyContext): Promise<boolean> {
+export async function sentByUser(
+  authors: readonly (Sender | null)[],
+  headers: () => Promise<Record<string, string[]>>,
+  context: SentCopyContext,
+  every?: (headers: Record<string, string[]>) => Promise<readonly (Sender | null)[]>,
+): Promise<boolean> {
   const { own, publicDomains } = context;
   const domains = ownDomainsOf(own, publicDomains);
   const mine = (sender: Sender | null): sender is Sender => sender !== null && (own.has(sender.address) || (!isPublic(sender, publicDomains) && domains.has(sender.domain)));
@@ -162,23 +204,35 @@ export async function sentByUser(authors: readonly (Sender | null)[], headers: (
     return false;
   }
   const read = await headers();
+  const all = every === undefined ? authors : await every(read);
+  if (all.length === 0 || !all.every(mine) || automatic(read)) {
+    return false;
+  }
   if (!deliveredBy(read)) {
     return true;
   }
-  return authors.every(
+  return all.every(
     (author) => author !== null && own.has(author.address) && checkSender(read["authentication-results"], author, true, context.usualId, context.usualCount).kind === "verified",
   );
 }
 
-/** sentByUser for a copy in a Sent folder of an account, with what is known now of the server of that account. */
-export function sentCopyByUser(
+/**
+ * sentByUser for a copy in a Sent folder of an account, with what is known now of the server of that account, by every
+ * author of its From header (see fromAuthors): Thunderbird's author of the copy (`author`) only tells, without a read,
+ * that it is not the user's. Rejects when the parser fails or the headers cannot be read.
+ */
+export async function sentCopyByUser(
   state: Pick<AppState, "publicDomains" | "authServ">,
   own: ReadonlySet<string>,
   accountId: string,
-  authors: readonly (Sender | null)[],
+  author: string,
   headers: () => Promise<Record<string, string[]>>,
+  parse: (raw: string) => Promise<string[]>,
 ): Promise<boolean> {
-  return sentByUser(authors, headers, { own, publicDomains: state.publicDomains, usualId: state.authServ.usual(accountId), usualCount: state.authServ.usualCount(accountId) });
+  const first = author.trim() === "" ? [] : (await parse(author)).map(parseSender);
+  return sentByUser(first, headers, { own, publicDomains: state.publicDomains, usualId: state.authServ.usual(accountId), usualCount: state.authServ.usualCount(accountId) }, (read) =>
+    fromAuthors(read, author, parse),
+  );
 }
 
 /** ownDomains, kept per set of the user's addresses while the public domains stay the same: a scan asks for every message. */

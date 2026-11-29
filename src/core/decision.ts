@@ -8,7 +8,7 @@ import type { ChainResult, Verdict } from "./chain";
 import { accountAsksAi, accountProtected, resolveProtectedFolders, resolveSentFolders } from "./folders";
 import { coAuthorsOf, forwardKeptAway, resolveEffectiveSender } from "./forward";
 import type { EffectiveSender } from "./forward";
-import { deliveredBy, learnRecipientsOf, recipientsOf, sentCopyByUser } from "./learning";
+import { automatic, deliveredBy, fromAuthors, learnRecipientsOf, recipientsOf, sentCopyByUser } from "./learning";
 import { aiListedAnotherAddress, entryKey, keyOf, matchSender } from "./lists";
 import type { EntryMap, NewEntry } from "./lists";
 import { neverBlockedDomains } from "./commands";
@@ -1717,22 +1717,23 @@ async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readon
     if (!candidate(copy)) {
       return false;
     }
-    let authors: (Sender | null)[];
-    try {
-      authors = copy.author.trim() === "" ? [] : (await mail.parseAddresses(copy.author)).map(parseSender);
-    } catch {
-      return "unknown";
-    }
+    const parse = (raw: string): Promise<string[]> => mail.parseAddresses(raw);
     if (kept) {
-      return sentCopyByUser(state, own, copy.accountId, authors, headers).catch(() => "unknown" as const);
+      return sentCopyByUser(state, own, copy.accountId, copy.author, headers, parse).catch(() => "unknown" as const);
     }
-    if (authors.length === 0 || !authors.every((author) => author !== null && own.has(author.address)) || state.isProcessed("in", await processedId(copy))) {
-      return false;
-    }
+    const ownAuthors = (authors: readonly (Sender | null)[]): boolean => authors.length > 0 && authors.every((author) => author !== null && own.has(author.address));
     try {
-      return !receivedBy(await headers());
+      // Thunderbird's author of the copy keeps only the first mailbox of its From: it tells without a read that the copy
+      // is somebody else's, and every author of the From header decides that it is the user's.
+      if (!ownAuthors(copy.author.trim() === "" ? [] : (await parse(copy.author)).map(parseSender)) || state.isProcessed("in", await processedId(copy))) {
+        return false;
+      }
+      const read = await headers();
+      // An automatic reply or a return receipt is no message the user wrote, and one that a server received arrived
+      // from somebody else.
+      return ownAuthors(await fromAuthors(read, copy.author, parse)) && !automatic(read) && !receivedBy(read);
     } catch {
-      // Headers that cannot be read say nothing of where the copy came from: it counts as received.
+      // Authors or headers that cannot be read say nothing of who wrote the copy or where it came from.
       return "unknown";
     }
   };

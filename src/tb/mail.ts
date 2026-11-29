@@ -195,7 +195,19 @@ export class ThunderbirdMail implements MailPort {
       message: attachment.message !== undefined && attachment.contentType.toLowerCase().startsWith("message/rfc822"),
       subject: attachment.message?.subject ?? "",
     }));
-    return isForwardWrapper(subject, described) ? (attachments[0]?.message?.author ?? null) : null;
+    const attached = attachments[0]?.message;
+    if (!isForwardWrapper(subject, described) || attached === undefined) {
+      return null;
+    }
+    // Thunderbird's author of the attached message keeps only the first mailbox of a From that names several: every
+    // value of its From header is read, as for the message itself. A read that fails rejects, so that the sender is
+    // not known now and the decision waits; only a From the attached message does not carry falls back to the author.
+    if (typeof attached.id !== "number") {
+      throw new Error("The attached message cannot be read");
+    }
+    const headers = await this.headers(attached.id);
+    const values = (headers["from"] ?? []).filter((value) => value.trim() !== "");
+    return values.length > 0 ? values.join(", ") : (attached.author ?? null);
   }
 
   async bodyText(messageId: number): Promise<string> {

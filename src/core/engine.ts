@@ -681,22 +681,17 @@ export class Engine {
    * Whether the user wrote a message of a Sent folder (see sentByUser in core/learning.ts): every author in its From is
    * one of the user's addresses or at a domain of the user's own, and a copy that a receiving server delivered counts
    * only when the account's server verified it as one of the user's addresses. A server rule or an address with a tag
-   * can file mail of someone else there, and its recipients are not the user's contacts. Its headers are read once.
-   * The error when Thunderbird's parser fails or the headers cannot be read.
+   * can file mail of someone else there, and its recipients are not the user's contacts. Every author of its From
+   * header decides, not Thunderbird's author of the message, which keeps only the first one; an automatic reply or a
+   * return receipt was not written by the user. Its headers are read once. The error when Thunderbird's parser fails
+   * or the headers cannot be read: who wrote it is not known then.
    */
   private async writtenByUser(message: MessageInfo, own: ReadonlySet<string>): Promise<boolean | { error: unknown }> {
-    let authors: string[];
-    try {
-      authors = message.author.trim() === "" ? [] : await this.parsedAddresses(message.author);
-    } catch (error) {
-      this.warn("An author could not be parsed", error);
-      return { error };
-    }
     const { state, mail } = this.deps;
     try {
-      return await sentCopyByUser(state, own, message.accountId, authors.map(parseSender), () => mail.headers(message.id));
+      return await sentCopyByUser(state, own, message.accountId, message.author, () => mail.headers(message.id), (raw) => this.parsedAddresses(raw));
     } catch (error) {
-      this.warn("The headers of a sent message could not be read", error);
+      this.warn("The authors or the headers of a sent message could not be read", error);
       return { error };
     }
   }
