@@ -41,6 +41,8 @@ export interface Section {
   unsaved?(): boolean;
   /** Called when another pane is opened instead of this one. */
   leave?(): void;
+  /** Called when the host permissions the page knows of changed after `model` was drawn (see refreshGrants). */
+  grantsChanged?(model: Model): void;
 }
 
 /** What the page offers its panes. */

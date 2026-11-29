@@ -14,7 +14,7 @@ import type { AccessPoint } from "../../core/types";
 import { stringsLocale, t, tCode } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
 import { beforeScanText } from "../../tb/stateText";
-import { hostGranted, refreshGrants, remedyOf } from "../aiState";
+import { hostGranted, remedyOf } from "../aiState";
 import { diagnosticSentence } from "../diagnostic";
 import {
   address,
@@ -1706,11 +1706,6 @@ export function aiSection(shell: Shell): Section {
       }
       drawSignIn();
       drawList();
-      void refreshGrants(next.accessPoints).then((changed) => {
-        if (changed && model === next) {
-          drawList();
-        }
-      });
       // Never overwrite text the user is typing.
       if (prompt.value === promptStored) {
         prompt.value = settings.prompt;
@@ -1725,6 +1720,12 @@ export function aiSection(shell: Shell): Section {
       }
       sayCutoff();
       maybeWelcome();
+    },
+    grantsChanged(next) {
+      // The rows say which services this computer allows.
+      if (model === next && next.settings !== null) {
+        drawList();
+      }
     },
     reveal(intent: Intent) {
       if (intent.kind === "ai-add") {

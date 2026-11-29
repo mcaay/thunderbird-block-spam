@@ -186,11 +186,15 @@ function renderAll(next: Model): void {
     showPane(paneOfAddress(), false);
   }
   renderState(next);
-  // What a service needs depends on the host permissions, which are asked for: when the answer changes the problems, the state follows.
+  // What a service needs depends on the host permissions, which are asked for once per redraw: when the answer changes
+  // the problems, the state and the panes that show them follow.
   void refreshGrants(next.accessPoints)
     .then((changed) => {
       if (changed && model === next) {
         renderState(next);
+        for (const section of Object.values(sections)) {
+          section.grantsChanged?.(next);
+        }
       }
     })
     .catch(() => undefined);

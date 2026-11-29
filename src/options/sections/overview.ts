@@ -14,7 +14,6 @@ import type { DaySummary } from "../../core/stats";
 import { stringsLocale, t, tCode, thunderbirdStringsLocale, tn } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
 import { beforeScanText, noVerdictOutcomeText, scanFirstReason, scanWaitReason, servicesOutcomeText, wishOutcomeText } from "../../tb/stateText";
-import { refreshGrants } from "../aiState";
 import { announce, bar, button, byId, checkRow, closeButton, description, download, guard, h, learnMore, named, notice, paneLink, reconcile, replace, resetDialog, scanQuestion, setUnavailable, tNodes, whileBusy, withMore } from "../dom";
 import type { Child, Keyed } from "../dom";
 import { formatDate, formatLogTime, formatScore, formatShortTime } from "../format";
@@ -745,16 +744,21 @@ export function overviewSection(shell: Shell): Section {
       fatalBox.hidden = true;
       body.hidden = false;
       renderBody(next);
-      // Today's figures come from the log, and the remedies from the host permissions.
+      // Today's figures come from the log.
       void (async () => {
-        const [log, grantsChanged] = await Promise.all([logReader.load(), refreshGrants(next.accessPoints)]);
-        const summary = summarizeDay(log, startOfToday());
+        const summary = summarizeDay(await logReader.load(), startOfToday());
         const changed = today === null || JSON.stringify(summary) !== JSON.stringify(today);
         today = summary;
-        if ((changed || grantsChanged) && model === next) {
+        if (changed && model === next) {
           renderBody(next);
         }
       })().catch((error: unknown) => console.error("Block Spam: the status line could not be drawn", error));
+    },
+    grantsChanged(next) {
+      // The remedies of the warnings follow the host permissions.
+      if (model === next && next.status.fatal === null && next.settings !== null) {
+        renderBody(next);
+      }
     },
     reveal(intent) {
       if (intent.kind === "protect") {
