@@ -3,7 +3,7 @@
 import { ownDomains, smartTarget } from "./address";
 import type { CommandName } from "./commandNames";
 import type { EffectiveSender } from "./forward";
-import { entryKey, keyOf, matchSender, writtenAt } from "./lists";
+import { entryKey, keyOf, matchSender, senderEntries, writtenAt } from "./lists";
 import type { EntryMap } from "./lists";
 import type { AppState } from "./state";
 import { SCOPE_ALL } from "./types";
@@ -92,7 +92,7 @@ export function commandEffect(
   }
   const key = entryKey(target.kind, target.value, scope);
   const existing = state.entries.get(key);
-  const after: EntryMap = new Map(state.entries);
+  const after = senderEntries(state.entries, sender, accountId);
   after.set(key, { list, kind: target.kind, value: target.value, scope, source: "manual", addedAt: 0 });
   const lifted: Entry[] = [];
   for (;;) {

@@ -76,18 +76,30 @@ export function removeEntry(map: EntryMap, key: string): boolean {
 }
 
 /**
- * Finds the entry that decides a sender in an account. Order: address scoped to the
+ * The keys of the entries that can decide a sender in an account, in the order they do: address scoped to the
  * account, address scoped to all, domain scoped to the account, domain scoped to all.
- * Returns null when the sender is unknown.
  */
+function senderKeys(sender: Sender, accountId: string): string[] {
+  return [entryKey("address", sender.address, accountId), entryKey("address", sender.address, SCOPE_ALL), entryKey("domain", sender.domain, accountId), entryKey("domain", sender.domain, SCOPE_ALL)];
+}
+
+/** Finds the entry that decides a sender in an account (see senderKeys). Returns null when the sender is unknown. */
 export function matchSender(map: EntryMap, sender: Sender, accountId: string): Entry | null {
-  return (
-    map.get(entryKey("address", sender.address, accountId)) ??
-    map.get(entryKey("address", sender.address, SCOPE_ALL)) ??
-    map.get(entryKey("domain", sender.domain, accountId)) ??
-    map.get(entryKey("domain", sender.domain, SCOPE_ALL)) ??
-    null
-  );
+  for (const key of senderKeys(sender, accountId)) {
+    const entry = map.get(key);
+    if (entry !== undefined) {
+      return entry;
+    }
+  }
+  return null;
+}
+
+/** The entries that can decide a sender in an account, as a map of their own: matchSender finds the same in it, without a copy of the lists. */
+export function senderEntries(map: EntryMap, sender: Sender, accountId: string): EntryMap {
+  return new Map(senderKeys(sender, accountId).flatMap((key) => {
+    const entry = map.get(key);
+    return entry === undefined ? [] : [[key, entry] as const];
+  }));
 }
 
 /** True when the white list holds nothing but the user's own addresses. */

@@ -6,7 +6,7 @@ import type { LogActionOutcome, LogActionUndo } from "../../core/engine";
 import { entriesFromArray } from "../../core/lists";
 import type { EntryMap } from "../../core/lists";
 import { logEntryKey } from "../../core/keys";
-import { expectsMove, fittingAction, logOffer, secondAction } from "../../core/logAction";
+import { expectsMove, fittingAction, logOffer, neverBlockedDomains, secondAction } from "../../core/logAction";
 import type { LogAction } from "../../core/logAction";
 import { SCOPE_ALL } from "../../core/types";
 import type { LogEntry, Outcome, Settings } from "../../core/types";
@@ -66,6 +66,8 @@ interface Lists {
   entries: EntryMap;
   publicDomains: Set<string>;
   own: Set<string>;
+  /** Read once per redraw, see logOffer. */
+  ownDomains: Set<string>;
   newEntryScope: (accountId: string) => string;
 }
 
@@ -623,12 +625,10 @@ export function logSection(): Section {
         return;
       }
       const scopeSetting: Settings["newEntryScope"] = settings.newEntryScope;
-      lists = {
-        entries: entriesFromArray(next.entries),
-        publicDomains: buildPublicDomains(BUNDLED_PUBLIC_DOMAINS, settings.publicDomainsAdded, settings.publicDomainsRemoved),
-        own: ownAddresses(next),
-        newEntryScope: (accountId) => (scopeSetting === "shared" ? SCOPE_ALL : accountId),
-      };
+      const entries = entriesFromArray(next.entries);
+      const publicDomains = buildPublicDomains(BUNDLED_PUBLIC_DOMAINS, settings.publicDomainsAdded, settings.publicDomainsRemoved);
+      const own = ownAddresses(next);
+      lists = { entries, publicDomains, own, ownDomains: neverBlockedDomains(own, publicDomains, entries), newEntryScope: (accountId) => (scopeSetting === "shared" ? SCOPE_ALL : accountId) };
       void guard(load);
     },
     reveal(intent: Intent) {

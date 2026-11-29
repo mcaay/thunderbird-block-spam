@@ -2,7 +2,7 @@
 
 import { ownDomains, parseSender, smartTarget } from "./address";
 import { identityDomains } from "./commands";
-import { entryKey, keyOf, matchSender } from "./lists";
+import { entryKey, keyOf, matchSender, senderEntries } from "./lists";
 import type { EntryMap } from "./lists";
 import { ValidationError } from "./settings";
 import type { AppState } from "./state";
@@ -95,7 +95,7 @@ export interface LogOffer {
 
 /** The entry that decides the sender when the given entry is left out. */
 function decidingWithout(entries: EntryMap, sender: Sender, accountId: string, without: Entry): Entry | null {
-  const rest: EntryMap = new Map(entries);
+  const rest = senderEntries(entries, sender, accountId);
   rest.delete(keyOf(without));
   return matchSender(rest, sender, accountId);
 }
@@ -116,8 +116,14 @@ function decidingWithout(entries: EntryMap, sender: Sender, accountId: string, w
  *   at a public provider alone.
  * Null when the entry has no sender to act on.
  */
+/** The domains never put on the black list as a whole: those of the user's own addresses and of the identity entries of the lists. */
+export function neverBlockedDomains(own: Iterable<string>, publicDomains: ReadonlySet<string>, entries: EntryMap): Set<string> {
+  return new Set([...ownDomains(own, publicDomains), ...identityDomains(entries)]);
+}
+
+/** `ownDomains`: neverBlockedDomains of `own`, for a caller that asks about many rows of the same lists; read here otherwise. */
 export function logOffer(
-  state: { entries: EntryMap; publicDomains: ReadonlySet<string>; newEntryScope: (accountId: string) => Scope; own?: ReadonlySet<string> },
+  state: { entries: EntryMap; publicDomains: ReadonlySet<string>; newEntryScope: (accountId: string) => Scope; own?: ReadonlySet<string>; ownDomains?: ReadonlySet<string> },
   entry: Pick<LogEntry, "accountId" | "sender" | "outcome">,
   action: LogAction,
 ): LogOffer | null {
@@ -151,8 +157,8 @@ export function logOffer(
   const target = smartTarget(sender, state.publicDomains);
   if (action === "block" && target.kind === "domain") {
     // The domain of one of the user's own addresses is never put on the black list as a whole: only the address is.
-    const own = ownDomains(state.own ?? [], state.publicDomains);
-    if (own.has(target.value) || identityDomains(state.entries).has(target.value)) {
+    const own = state.ownDomains ?? neverBlockedDomains(state.own ?? [], state.publicDomains, state.entries);
+    if (own.has(target.value)) {
       return { action, change: "add", list, target: { kind: "address", value: sender.address }, scope, behind: null };
     }
   }
