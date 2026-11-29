@@ -83,6 +83,12 @@ export interface Settings {
    */
   neverSendReplies: boolean;
   /**
+   * True: a reply from a sender on neither list whose original message is not found (sent from another device, its
+   * Sent folder not loaded by Thunderbird) is not sent to an AI service either, at the cost that spam posing as a reply
+   * then also stays. False by default, also for settings stored before it existed.
+   */
+  keepUnfoundReplies: boolean;
+  /**
    * True: the address of a sender whose mail an AI service let pass, sent directly and verified by the account's own
    * server, joins the white list, so that its next messages stay on this computer. False by default, also for
    * settings stored before it existed.

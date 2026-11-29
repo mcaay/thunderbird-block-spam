@@ -9,7 +9,7 @@ import { accountAsksAi, accountProtected, accountWaitsForScan, folderCandidates,
 import { folderKey } from "../../core/ports";
 import { aiHealth } from "../../core/stats";
 import type { Settings } from "../../core/types";
-import { t, tCode } from "../../tb/i18n";
+import { t, tCode, tn } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
 import { beforeScanText, noVerdictOutcomeText, whereText } from "../../tb/stateText";
 import { addressed, bar, button, byId, checkRow, closeButton, description, errorText, guard, h, inlineStatus, option, reconcile, removedRows, replace, scanQuestion, setUnavailable, whileBusy } from "../dom";
@@ -36,8 +36,11 @@ export function incomingSection(shell: Shell): Section {
     }
   });
   const screening = h("div", { class: "screening", attrs: { role: "group", "aria-labelledby": "screening-title" } });
-  /** What "Create folder" did, per account. Kept across redraws. */
-  const created = new Map<string, { text: string; ok: boolean }>();
+  /**
+   * What "Create folder" did, per account, or that the folder chosen in the menu holds messages already, which stay
+   * where they are. Kept across redraws until the menu changes again.
+   */
+  const created = new Map<string, { text: string; kind: "ok" | "error" | "plain" }>();
   const noVerdict = h(
     "select",
     {
@@ -129,16 +132,16 @@ export function incomingSection(shell: Shell): Section {
     void (async () => {
       try {
         if (!(await request)) {
-          created.set(accountId, { text: t("permissionDeclined"), ok: false });
+          created.set(accountId, { text: t("permissionDeclined"), kind: "error" });
         } else {
           forgetAccounts();
           const { path } = await send("createScreeningFolder", { accountId });
           await shell.refresh();
           const name = model === null ? path.replace(/^\//, "") : folderView(model, { accountId, path }).name;
-          created.set(accountId, { text: t("screeningCreated", name), ok: true });
+          created.set(accountId, { text: t("screeningCreated", name), kind: "ok" });
         }
       } catch (error) {
-        created.set(accountId, { text: errorText(error), ok: false });
+        created.set(accountId, { text: errorText(error), kind: "error" });
       }
       creating.delete(accountId);
       if (model !== null) {
@@ -191,7 +194,17 @@ export function incomingSection(shell: Shell): Section {
                 onchange: () => {
                   const folder = account.folders.find((candidate) => candidate.path === select.value);
                   created.delete(account.id);
-                  void guard(() => update({ screeningFolders: folder === undefined ? others : [...others, folderRef(folder)] }));
+                  void guard(async () => {
+                    const { screeningHeld } = await send("updateSettings", { patch: { screeningFolders: folder === undefined ? others : [...others, folderRef(folder)] } });
+                    // The messages the folder holds already are not the screening folder's: they stay where they are, and the menu says so.
+                    const held = screeningHeld.find((item) => item.accountId === account.id);
+                    if (held !== undefined) {
+                      created.set(account.id, { text: tn("screeningHolds", held.count), kind: "plain" });
+                      if (model !== null) {
+                        drawScreening(model);
+                      }
+                    }
+                  });
                 },
               },
               option("", t("screeningNone"), chosen === null),
@@ -201,7 +214,7 @@ export function incomingSection(shell: Shell): Section {
             );
             const status = inlineStatus();
             if (note !== undefined) {
-              status.set(note.text, note.ok ? "ok" : "error");
+              status.set(note.text, note.kind);
             }
             // The button is there only while the account has no folder of that name: a folder that exists is chosen in the menu.
             let create: HTMLButtonElement | null = null;

@@ -42,6 +42,7 @@ export interface SettingsPatch {
   forwardLabels?: string[];
   forwardUnresolved?: ForwardUnresolved;
   neverSendReplies?: boolean;
+  keepUnfoundReplies?: boolean;
   trustPassedSenders?: boolean;
   sentFoldersAdded?: FolderRef[];
   sentFoldersRemoved?: FolderRef[];
@@ -106,6 +107,9 @@ export function applySettingsPatch(current: Settings, patch: unknown): { setting
         break;
       case "neverSendReplies":
         settings.neverSendReplies = asBoolean(value, key);
+        break;
+      case "keepUnfoundReplies":
+        settings.keepUnfoundReplies = asBoolean(value, key);
         break;
       case "trustPassedSenders":
         settings.trustPassedSenders = asBoolean(value, key);

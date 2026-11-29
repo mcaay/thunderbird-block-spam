@@ -53,6 +53,14 @@ describe("the question before the AI test of selected messages", () => {
     expect(confirmText(4, 1, [cloud("OpenAI", "api.openai.com")])).toBe("popupScoreConfirm(4, popupScoreDestination(OpenAI, api.openai.com)) popupScoreWithoutAi_one(1)");
   });
 
+  it("says that replies to the user's own messages are not sent while the switch that keeps them is on, by its label", async () => {
+    const { confirmText } = await texts();
+    expect(confirmText(2, 1, [cloud("OpenAI", "api.openai.com")], true)).toBe(
+      "popupScoreConfirm(2, popupScoreDestination(OpenAI, api.openai.com)) popupScoreWithoutAi_one(1) popupScoreReplies(neverSendRepliesLabel)",
+    );
+    expect(confirmText(2, 0, [cloud("OpenAI", "api.openai.com")], false)).toBe("popupScoreConfirm(2, popupScoreDestination(OpenAI, api.openai.com))");
+  });
+
   it("reads the services of the background leniently, with or without their hosts", async () => {
     const { readDestinations } = await texts();
     expect(readDestinations([{ name: "OpenAI", local: false, host: "api.openai.com" }, { name: "Ollama", local: true }])).toEqual([

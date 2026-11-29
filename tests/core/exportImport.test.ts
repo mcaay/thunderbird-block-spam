@@ -120,6 +120,7 @@ describe("export", () => {
       forwardUnresolved: "score",
       accountsWithoutAi: [],
       neverSendReplies: true,
+      keepUnfoundReplies: false,
       trustPassedSenders: false,
     });
     expect(skipped).toBe(1);
@@ -217,6 +218,76 @@ describe("export", () => {
     expect(earlierSending.settings.neverSendReplies).toBe(false);
     expect(() => applyImport(target(), { ...structuredClone(file), settings: { ...older, forwardUnresolved: "always" } }, "replace", context())).toThrow(ValidationError);
     expect(() => applyImport(target(), { ...structuredClone(file), settings: { ...older, neverSendReplies: "yes" } }, "replace", context())).toThrow(ValidationError);
+  });
+
+  it("carries the choice to keep replies whose original is not found: a file can switch it on, never off", () => {
+    const keeping = source();
+    keeping.settings.keepUnfoundReplies = true;
+    const { file } = buildExport(keeping, ACCOUNTS, NOW);
+    expect(file.settings.keepUnfoundReplies).toBe(true);
+    // Said before Replace and in its report only where it changes something here.
+    expect(replacePreview(structuredClone(file), { settings: defaultSettings(NOW), accounts: ACCOUNTS }).unfoundKept).toBe(true);
+    expect(replacePreview(structuredClone(file), { settings: { ...defaultSettings(NOW), keepUnfoundReplies: true }, accounts: ACCOUNTS }).unfoundKept).toBe(false);
+    const replaced = target();
+    expect(applyImport(replaced, structuredClone(file), "replace", context()).unfoundKept).toBe(true);
+    expect(replaced.settings.keepUnfoundReplies).toBe(true);
+    // Kept here, a file without it keeps it; a merge and a file of an earlier version leave it as it is.
+    const strict = target();
+    strict.settings.keepUnfoundReplies = true;
+    const open = buildExport(source(), ACCOUNTS, NOW).file;
+    expect(open.settings.keepUnfoundReplies).toBe(false);
+    expect(applyImport(strict, structuredClone(open), "replace", context()).unfoundKept).toBe(false);
+    expect(strict.settings.keepUnfoundReplies).toBe(true);
+    const merged = target();
+    expect(applyImport(merged, structuredClone(file), "merge", context()).unfoundKept).toBe(false);
+    expect(merged.settings.keepUnfoundReplies).toBe(false);
+    const { keepUnfoundReplies: _kept, ...older } = file.settings;
+    const earlier = target();
+    applyImport(earlier, { ...structuredClone(file), settings: older }, "replace", context());
+    expect(earlier.settings.keepUnfoundReplies).toBe(false);
+    expect(() => applyImport(target(), { ...structuredClone(file), settings: { ...older, keepUnfoundReplies: "yes" } }, "replace", context())).toThrow(ValidationError);
+  });
+
+  it("names the folders a replacing file starts to check and the screening folders it sets, before and after, as the import takes them", () => {
+    const { file } = buildExport(source(), ACCOUNTS, NOW);
+    // The file monitors /Projects and the Inbox, and makes /Screening the screening folder; /Gone is not here.
+    file.settings.monitoredFoldersAdded = [...file.settings.monitoredFoldersAdded, { account: "me@mycompany.example", path: "/INBOX" }, { account: "me@mycompany.example", path: "/Gone" }];
+    const inboxes = [{ accountId: "account1", path: "/INBOX" }];
+    const folders = new Set([...(context().folders as Set<string>), folderKey({ accountId: "account1", path: "/INBOX" })]);
+    const here = { settings: defaultSettings(NOW), accounts: ACCOUNTS, folders, inboxes, sentDefaults: [] };
+    const preview = replacePreview(structuredClone(file), here);
+    expect(preview.monitoredAdded).toEqual([{ accountId: "account1", path: "/Projects" }]);
+    expect(preview.screeningSet).toEqual([{ accountId: "account1", path: "/Screening" }]);
+    const replaced = target();
+    const report = applyImport(replaced, structuredClone(file), "replace", context({ folders, inboxes }));
+    expect(report.monitoredAdded).toEqual(preview.monitoredAdded);
+    expect(report.screeningSet).toEqual(preview.screeningSet);
+    // What is monitored or the screening folder here already is not named again.
+    const same = { ...defaultSettings(NOW), monitoredFoldersAdded: [{ accountId: "account1", path: "/Projects" }], screeningFolders: [{ accountId: "account1", path: "/Screening" }] };
+    expect(replacePreview(structuredClone(file), { ...here, settings: same })).toMatchObject({ monitoredAdded: [], screeningSet: [] });
+    const kept = { ...target(), settings: same };
+    expect(applyImport(kept, structuredClone(file), "replace", context({ folders, inboxes }))).toMatchObject({ monitoredAdded: [], screeningSet: [] });
+    // A folder whose role rules it out is named by neither, as the import skips it.
+    const roles = [{ accountId: "account1", path: "/Screening", specialUse: ["archives"] }, { accountId: "account1", path: "/Projects", specialUse: ["trash"] }];
+    expect(replacePreview(structuredClone(file), { ...here, folderFacts: roles })).toMatchObject({ monitoredAdded: [], screeningSet: [] });
+    expect(applyImport(target(), structuredClone(file), "replace", context({ folders, inboxes, folderFacts: roles }))).toMatchObject({ monitoredAdded: [], screeningSet: [] });
+  });
+
+  it("skips a folder of the file that is no real folder here, such as a saved search, as the settings page offers none", () => {
+    const { file } = buildExport(source(), ACCOUNTS, NOW);
+    const views = [
+      { accountId: "account1", path: "/Screening", specialUse: [], physical: false },
+      { accountId: "account1", path: "/Projects", specialUse: [], physical: false },
+    ];
+    const replaced = target();
+    const report = applyImport(replaced, structuredClone(file), "replace", context({ folderFacts: views }));
+    expect(replaced.settings.screeningFolders).toEqual([]);
+    expect(replaced.settings.monitoredFoldersAdded).toEqual([]);
+    expect(report.skipped).toEqual(expect.arrayContaining([
+      { kind: "monitoredFolder", item: "/Projects", account: "", refused: true },
+      { kind: "screeningFolder", item: "/Screening", account: "", refused: true },
+    ]));
+    expect(report).toMatchObject({ monitoredAdded: [], screeningSet: [] });
   });
 
   it("never contains secrets, temporary state or local switches", () => {

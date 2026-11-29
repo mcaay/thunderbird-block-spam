@@ -47,8 +47,20 @@ function destinationsText(destinations: readonly Destination[] | undefined): { t
   };
 }
 
-/** The question before the test: how many messages, where they go, and what of them is not sent. */
-export function confirmText(count: number, withoutAi: number, destinations: readonly Destination[] | undefined): string {
+/**
+ * The question before the test: how many messages, where they go, and what of them is not sent: the mail of accounts
+ * kept away from AI services, and while `repliesKept` (the switch "Never send replies to my own messages to AI
+ * services" is on) the replies to the user's own messages.
+ */
+export function confirmText(count: number, withoutAi: number, destinations: readonly Destination[] | undefined, repliesKept = false): string {
   const { to, local } = destinationsText(destinations);
-  return [t("popupScoreConfirm", count, to), local, withoutAi === 0 ? "" : tn("popupScoreWithoutAi", withoutAi)].filter((part) => part !== "").join(" ");
+  return [
+    t("popupScoreConfirm", count, to),
+    local,
+    withoutAi === 0 ? "" : tn("popupScoreWithoutAi", withoutAi),
+    // The name of the switch is its label itself, so that the two cannot drift apart.
+    repliesKept ? t("popupScoreReplies", t("neverSendRepliesLabel")) : "",
+  ]
+    .filter((part) => part !== "")
+    .join(" ");
 }

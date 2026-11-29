@@ -38,8 +38,8 @@ function forwardingText(added: readonly ForwardingAdded[]): string {
   return more === 0 ? t("importForwarding", names) : t("importForwardingMore", names, more);
 }
 
-/** Sent folders by account, as the Outgoing mail pane names them: "Work (Sent, Clients)". */
-function sentFoldersText(folders: readonly FolderRef[], accounts: readonly AccountView[]): string {
+/** Folders by account, as the panes name them: "Work (Sent, Clients)". */
+function foldersText(folders: readonly FolderRef[], accounts: readonly AccountView[]): string {
   const byAccount = new Map<string, string[]>();
   for (const folder of folders) {
     const account = accounts.find((candidate) => candidate.id === folder.accountId);
@@ -58,7 +58,12 @@ function replaceSummary(
   file: unknown,
   settings:
     | (Pick<Settings, "prompt" | "cutoff" | "noVerdictAction" | "observation" | "protection"> &
-        Partial<Pick<Settings, "neverSendReplies" | "trustPassedSenders" | "forwardingMailboxes" | "sentFoldersAdded" | "sentFoldersRemoved">>)
+        Partial<
+          Pick<
+            Settings,
+            "neverSendReplies" | "keepUnfoundReplies" | "trustPassedSenders" | "forwardingMailboxes" | "sentFoldersAdded" | "sentFoldersRemoved" | "monitoredFoldersAdded" | "screeningFolders"
+          >
+        >)
     | null,
   accounts: readonly AccountView[] = [],
   here: readonly Pick<AccessPoint, "type" | "endpoint" | "model">[] = [],
@@ -108,6 +113,9 @@ function replaceSummary(
     accounts: accounts.map((account) => ({ id: account.id, name: account.name, email: account.emails[0] ?? null })),
     sentDefaults: accounts.flatMap((account) => account.sentDefaults),
     folders: new Set(accounts.flatMap((account) => account.folders.map(folderKey))),
+    // The rules the import applies to the folders of the file, with the folders and their roles as the menus have them.
+    folderFacts: accounts.flatMap((account) => account.folders),
+    inboxes: accounts.flatMap((account) => account.inboxes),
   });
   const names = (ids: readonly string[]): string => ids.map((id) => accounts.find((account) => account.id === id)?.name ?? id).join(", ");
   // What the file says about the scan of the sent mail: with it no scan runs, so the people the user writes to who
@@ -123,6 +131,9 @@ function replaceSummary(
   if (preview.repliesNever) {
     lines.push(t("importRepliesNever"));
   }
+  if (preview.unfoundKept) {
+    lines.push(t("importUnfoundKept"));
+  }
   if (preview.trustPassed !== null) {
     lines.push(t(preview.trustPassed ? "importTrustPassedOn" : "importTrustPassedOff"));
   }
@@ -131,7 +142,14 @@ function replaceSummary(
     lines.push(forwardingText(preview.forwarding));
   }
   if (preview.sentRemoved.length > 0) {
-    lines.push(t("importSentRemoved", sentFoldersText(preview.sentRemoved, accounts)));
+    lines.push(t("importSentRemoved", foldersText(preview.sentRemoved, accounts)));
+  }
+  // The folders the file starts to act on: more folders whose new mail is checked, and the screening folders it sets.
+  if (preview.monitoredAdded.length > 0) {
+    lines.push(t("importMonitoredAdded", foldersText(preview.monitoredAdded, accounts)));
+  }
+  if (preview.screeningSet.length > 0) {
+    lines.push(t("importScreeningSet", foldersText(preview.screeningSet, accounts)));
   }
   // What starts acting on mail with the file.
   if (preview.movesMail !== null) {
@@ -188,6 +206,9 @@ function reportLines(report: ImportReply, accounts: readonly AccountView[]): (st
     if (report.repliesNever) {
       lines.push(t("importRepliesNever"));
     }
+    if (report.unfoundKept) {
+      lines.push(t("importUnfoundKept"));
+    }
     if (report.trustPassed !== null) {
       lines.push(t(report.trustPassed ? "importTrustPassedOn" : "importTrustPassedOff"));
     }
@@ -195,7 +216,13 @@ function reportLines(report: ImportReply, accounts: readonly AccountView[]): (st
       lines.push(forwardingText(report.forwarding));
     }
     if (report.sentRemoved.length > 0) {
-      lines.push(t("importSentRemoved", sentFoldersText(report.sentRemoved, accounts)));
+      lines.push(t("importSentRemoved", foldersText(report.sentRemoved, accounts)));
+    }
+    if (report.monitoredAdded.length > 0) {
+      lines.push(t("importMonitoredAdded", foldersText(report.monitoredAdded, accounts)));
+    }
+    if (report.screeningSet.length > 0) {
+      lines.push(t("importScreeningSet", foldersText(report.screeningSet, accounts)));
     }
     if (report.movesMail !== null) {
       lines.push(t(report.movesMail === "junk" ? "importMovesMail_junk" : "importMovesMail_screening"));

@@ -351,6 +351,13 @@ export function aiSection(shell: Shell): Section {
     attrs: { "aria-describedby": "trust-passed-senders-hint" },
     onchange: () => void guard(() => send("updateSettings", { patch: { trustPassedSenders: trustPassed.checked } })),
   });
+  /** Off by default: a reply whose original message is not found stays here too, and so does spam posing as a reply. */
+  const keepUnfound: HTMLInputElement = h("input", {
+    type: "checkbox",
+    id: "keep-unfound-replies",
+    attrs: { "aria-describedby": "keep-unfound-replies-hint" },
+    onchange: () => void guard(() => send("updateSettings", { patch: { keepUnfoundReplies: keepUnfound.checked } })),
+  });
 
   replace(
     root,
@@ -412,6 +419,8 @@ export function aiSection(shell: Shell): Section {
     h("div", { class: "description indent", id: "never-send-replies-hint", text: t("neverSendRepliesHint") }),
     h("div", { class: "check" }, trustPassed, h("label", { for: "trust-passed-senders", text: t("trustPassedLabel") })),
     h("div", { class: "description indent", id: "trust-passed-senders-hint", text: t("trustPassedHint") }),
+    h("div", { class: "check" }, keepUnfound, h("label", { for: "keep-unfound-replies", text: t("keepUnfoundRepliesLabel") })),
+    h("div", { class: "description indent", id: "keep-unfound-replies-hint", text: t("keepUnfoundRepliesHint") }),
   );
 
   function drawPresetHint(): void {
@@ -1777,6 +1786,7 @@ export function aiSection(shell: Shell): Section {
       sayCutoff();
       neverReplies.checked = settings.neverSendReplies;
       trustPassed.checked = settings.trustPassedSenders;
+      keepUnfound.checked = settings.keepUnfoundReplies;
       maybeWelcome();
     },
     grantsChanged(next) {

@@ -1684,13 +1684,68 @@ describe("folders that cannot be right in a list", () => {
     expect(await background.send("updateSettings", { patch: { sentFoldersAdded: [folder("/Screening"), folder("/INBOX")] } })).toMatchObject({ ok: false, code: "folder-role" });
   });
 
+  it("refuses a folder that is no real folder (a saved search, a unified folder, a tag) for every list, and the import skips it", async () => {
+    const { fake, background, saved } = await setup();
+    fake.extraFolders.push({ ...FakeBrowser.folder("/Clients"), isVirtual: true }, { ...FakeBrowser.folder("/Starred"), isTag: true });
+    for (const path of ["/Clients", "/Starred"]) {
+      expect(await background.send("updateSettings", { patch: { sentFoldersAdded: [folder(path)] } })).toMatchObject({ ok: false, code: "folder-role" });
+      expect(await background.send("updateSettings", { patch: { monitoredFoldersAdded: [folder(path)] } })).toMatchObject({ ok: false, code: "folder-role" });
+      expect(await background.send("updateSettings", { patch: { screeningFolders: [folder(path)] } })).toMatchObject({ ok: false, code: "folder-role" });
+    }
+    expect(saved()).toMatchObject({ sentFoldersAdded: [], monitoredFoldersAdded: [], screeningFolders: [] });
+    const exported = await background.send("exportData", {});
+    if (!exported.ok) {
+      throw new Error(exported.error);
+    }
+    const file = structuredClone(exported.result.file);
+    file.settings.screeningFolders = [{ account: "me@mycompany.example", path: "/Clients" }];
+    file.settings.monitoredFoldersAdded = [{ account: "me@mycompany.example", path: "/Starred" }];
+    const reply = await background.send("importData", { file, mode: "replace" });
+    expect(reply).toMatchObject({ ok: true, result: { monitoredAdded: [], screeningSet: [] } });
+    expect(saved()).toMatchObject({ monitoredFoldersAdded: [], screeningFolders: [] });
+  });
+
+  it("says how many messages the folder chosen in the menu holds already, and keeps when it was chosen, also by an import", async () => {
+    const { fake, background, saved } = await setup();
+    fake.folderMessages.set("f-screening", [FakeBrowser.header(1, "a@x.example", "f-screening"), FakeBrowser.header(2, "b@x.example", "f-screening")]);
+    const before = Date.now();
+    expect(await background.send("updateSettings", { patch: { screeningFolders: [folder("/Screening")] } })).toEqual({
+      ok: true,
+      result: { invalid: [], screeningHeld: [{ accountId: "account1", path: "/Screening", count: 2 }] },
+    });
+    const since = (fake.storage[KEY_META] as { screeningSince: Record<string, number> }).screeningSince.account1 ?? 0;
+    expect(since).toBeGreaterThanOrEqual(before);
+    // Another change keeps the folder and its time, and says nothing about the messages again.
+    expect(await background.send("updateSettings", { patch: { cutoff: 0.5 } })).toEqual({ ok: true, result: { invalid: [], screeningHeld: [] } });
+    expect((fake.storage[KEY_META] as { screeningSince: Record<string, number> }).screeningSince).toEqual({ account1: since });
+    // An empty folder is chosen without a word; with none, the account has no time.
+    fake.extraFolders.push(FakeBrowser.folder("/Later"));
+    expect(await background.send("updateSettings", { patch: { screeningFolders: [folder("/Later")] } })).toMatchObject({ ok: true, result: { screeningHeld: [] } });
+    expect(await background.send("updateSettings", { patch: { screeningFolders: [] } })).toMatchObject({ ok: true });
+    expect((fake.storage[KEY_META] as { screeningSince: Record<string, number> }).screeningSince).toEqual({});
+    // "Replace everything" with a file that sets the folder names it, and the folder counts from the import.
+    const exported = await background.send("exportData", {});
+    if (!exported.ok) {
+      throw new Error(exported.error);
+    }
+    const file = structuredClone(exported.result.file);
+    file.settings.screeningFolders = [{ account: "me@mycompany.example", path: "/Screening" }];
+    const imported = Date.now();
+    expect(await background.send("importData", { file, mode: "replace" })).toMatchObject({ ok: true, result: { screeningSet: [folder("/Screening")] } });
+    expect(saved().screeningFolders).toEqual([folder("/Screening")]);
+    expect((fake.storage[KEY_META] as { screeningSince: Record<string, number> }).screeningSince.account1).toBeGreaterThanOrEqual(imported);
+  });
+
   it("makes an existing folder of that name the screening folder, unless it has another job", async () => {
     // The fake answers a message key with the key itself, so that is the name of the folder.
     const name = "/screeningFolderName";
     const free = await setup();
     free.fake.extraFolders.push(FakeBrowser.folder(name));
+    const creating = Date.now();
     expect(await free.background.send("createScreeningFolder", { accountId: "account1" })).toEqual({ ok: true, result: { path: name } });
     expect(free.saved().screeningFolders).toEqual([folder(name)]);
+    // It is the screening folder from now on: what it held before stays where it is.
+    expect((free.fake.storage[KEY_META] as { screeningSince: Record<string, number> }).screeningSince.account1).toBeGreaterThanOrEqual(creating);
 
     const monitored = await setup({ monitoredFoldersAdded: [folder(name)] });
     monitored.fake.extraFolders.push(FakeBrowser.folder(name));
@@ -2538,6 +2593,8 @@ describe("the scan of the sent mail, remembered", () => {
       // Protected again, not newly: nothing is announced.
       joinedAi: [],
       joinedNotice: [],
+      // No screening folder was chosen since the time is kept.
+      screeningSince: {},
     });
     // Protected again from the moment it was before, so that mail that came during the scan is handled after it.
     expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toEqual([{ accountId: "account1", on: true, at: 0 }]);

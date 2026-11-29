@@ -2,7 +2,7 @@
 // folder facts from Thunderbird. Every change goes through the background.
 
 import { normalizeAddress } from "../core/address";
-import { chosenFolders, resolveMonitoredFolders, resolveSentFolders } from "../core/folders";
+import { chosenFolders, physicalFolder, resolveMonitoredFolders, resolveSentFolders } from "../core/folders";
 import type { ChosenFolders } from "../core/folders";
 import { folderKey } from "../core/ports";
 import { KEY_ACCESS_POINTS, KEY_ENTRIES, KEY_META, KEY_SETTINGS } from "../core/keys";
@@ -80,9 +80,7 @@ async function readAccounts(): Promise<AccountView[]> {
   const accounts = await browser.accounts.list(false);
   const views: AccountView[] = [];
   for (const account of accounts) {
-    const folders = (await browser.folders.query({ accountId: account.id })).filter(
-      (folder) => !folder.isRoot && !folder.isVirtual && !folder.isUnified && !folder.isTag,
-    );
+    const folders = (await browser.folders.query({ accountId: account.id })).filter(physicalFolder);
     const names = new Map(folders.map((folder) => [folder.path, folder.name]));
     const withUse = (use: string): FolderRef[] =>
       folders.filter((folder) => folder.specialUse.includes(use)).map((folder) => ({ accountId: account.id, path: folder.path }));

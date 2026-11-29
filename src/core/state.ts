@@ -4,7 +4,7 @@
 import { buildPublicDomains } from "./address";
 import { AuthServMemory } from "./authResults";
 import { isDeferred, trustOnPass } from "./decision";
-import { withCoverage } from "./folders";
+import { screeningSinceAfter, withCoverage } from "./folders";
 import { DEFAULT_FORWARD_LABELS, EARLIER_FORWARD_LABELS } from "./forward";
 import type { ScannedAccount } from "./folders";
 import { addEntry, entriesFromArray, keyOf, removeEntry } from "./lists";
@@ -49,7 +49,7 @@ import type { AccessPoint, Entry, LogEntry, Settings } from "./types";
 
 export type ProcessedKind = "in" | "sent";
 
-interface Meta {
+export interface Meta {
   /** Time of the previous tick. Null before the first tick. */
   lastTick: number | null;
   /** Stable, opaque host id for ChatGPT plan sign-in (ext_agent_host_id). */
@@ -66,11 +66,26 @@ interface Meta {
   joinedAi: string[];
   /** See AppState.joinedNotice. Missing in meta stored before it. */
   joinedNotice: string[];
+  /** See AppState.screeningSince. Missing in meta stored before it. */
+  screeningSince: Record<string, number>;
 }
 
 /** A list of account ids of the meta, read leniently: what is not one is left out, and a missing list is empty. */
 function accountIdList(value: unknown): string[] {
   return Array.isArray(value) ? [...new Set(value.filter((item): item is string => typeof item === "string"))] : [];
+}
+
+/** Moments per account of the meta, read leniently: what is not a time is left out, and a missing record is empty. */
+function accountTimes(value: unknown): Record<string, number> {
+  const times: Record<string, number> = {};
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    for (const [accountId, time] of Object.entries(value)) {
+      if (typeof time === "number" && Number.isFinite(time)) {
+        times[accountId] = time;
+      }
+    }
+  }
+  return times;
 }
 
 /** The settings of forwarded mail: the forwarding mailboxes, the labels of their header lines, and the choice for mail without its original sender. */
@@ -158,6 +173,13 @@ export class AppState {
   joinedAi: string[];
   /** The accounts of joinedAi whose notice the Overview still shows: until the user dismisses it. */
   joinedNotice: string[];
+  /**
+   * Per account, when its screening folder was chosen: in its menu, by "Create folder" or by an import that set it. The
+   * sweep releases only mail that arrived after it, so that messages that were in the folder before stay where they are.
+   * An account whose folder was chosen before this was kept has no time: it counts as 0. Read it as
+   * `state.meta.screeningSince[accountId] ?? 0`.
+   */
+  screeningSince: Record<string, number>;
   /** Set when a white list entry was added. Cleared by the screening sweep. */
   whiteAdded = false;
 
@@ -219,6 +241,7 @@ export class AppState {
     this.forwardingChangedAt = parts.meta.forwardingChangedAt;
     this.joinedAi = parts.meta.joinedAi;
     this.joinedNotice = parts.meta.joinedNotice;
+    this.screeningSince = parts.meta.screeningSince;
     this.processed = { in: parts.processedIn, sent: parts.processedSent };
     this.logMeta = parts.logMeta;
     this.lastLogChunk = parts.lastLogChunk;
@@ -280,6 +303,7 @@ export class AppState {
         forwardingChangedAt: null,
         joinedAi: [],
         joinedNotice: [],
+        screeningSince: {},
       };
       fresh[KEY_META] = meta;
     } else {
@@ -301,6 +325,7 @@ export class AppState {
         forwardingChangedAt,
         joinedAi: accountIdList(record.joinedAi),
         joinedNotice: accountIdList(record.joinedNotice),
+        screeningSince: accountTimes(record.screeningSince),
       };
       if (record.scanned === undefined) {
         fresh[KEY_META] = meta;
@@ -623,6 +648,8 @@ export class AppState {
     const scanned = next.scanned === undefined ? this.scanned : withCoverage([], next.scanned);
     const scanFrom = next.scanned === undefined || (scanned !== null && scanned.length > 0) ? this.scanFrom : null;
     const forwardingChangedAt = forwardingOf(next.settings) === forwardingOf(this.settings) ? this.forwardingChangedAt : now;
+    // A screening folder the commit sets (an import) counts from now; one an account keeps keeps its time.
+    const screeningSince = screeningSinceAfter(this.screeningSince, this.settings, next.settings, now);
     const base = structuredClone(this.settings);
     // Entries are replaced, never changed in place: a key that holds another entry after the write was changed meanwhile.
     const baseEntries = new Map(this.entries);
@@ -634,11 +661,14 @@ export class AppState {
       [KEY_SETTINGS]: next.settings,
       [KEY_ENTRIES]: [...next.entries.values()],
       [KEY_ACCESS_POINTS]: next.accessPoints,
-      [KEY_META]: this.meta({ scanned, scanFrom, forwardingChangedAt }),
+      [KEY_META]: this.metaWith({ scanned, scanFrom, forwardingChangedAt, screeningSince }),
     });
     this.forwardingChangedAt = forwardingChangedAt;
     const changedMeanwhile = JSON.stringify(this.settings) !== JSON.stringify(base);
     const settings = changedMeanwhile ? rebaseSettings(this.settings, base, next.settings) : next.settings;
+    // A screening folder chosen meanwhile, which the rebase keeps, counts from now too.
+    this.screeningSince = changedMeanwhile ? screeningSinceAfter(screeningSince, next.settings, settings, now) : screeningSince;
+    const sinceMeanwhile = JSON.stringify(this.screeningSince) !== JSON.stringify(screeningSince);
     let entriesMeanwhile = false;
     for (const key of new Set([...baseEntries.keys(), ...this.entries.keys()])) {
       const entry = this.entries.get(key);
@@ -663,6 +693,9 @@ export class AppState {
     if (changedMeanwhile) {
       // What was written meanwhile holds the earlier settings with the change: the settings in force replace it.
       await this.saveSettings();
+    }
+    if (sinceMeanwhile) {
+      await this.saveMeta();
     }
     if (entriesMeanwhile) {
       await this.saveEntries();
@@ -689,13 +722,22 @@ export class AppState {
     }
   }
 
-  /** Stores the settings, and when the settings of forwarded mail changed with them, the time of that change (see forwardingChangedAt). */
+  /**
+   * Stores the settings, and with them in the same write what their change from `before` started: the time the
+   * settings of forwarded mail changed (see forwardingChangedAt) and the time a screening folder was chosen (see
+   * screeningSince).
+   */
   async saveSettingsChanged(before: Settings, now: number): Promise<void> {
-    await this.saveSettings();
-    if (forwardingOf(before) !== forwardingOf(this.settings)) {
-      this.forwardingChangedAt = now;
-      await this.saveMeta();
+    this.refreshDerived();
+    const forwardingChangedAt = forwardingOf(before) !== forwardingOf(this.settings) ? now : this.forwardingChangedAt;
+    const screeningSince = screeningSinceAfter(this.screeningSince, before, this.settings, now);
+    if (forwardingChangedAt === this.forwardingChangedAt && JSON.stringify(screeningSince) === JSON.stringify(this.screeningSince)) {
+      await this.put({ [KEY_SETTINGS]: this.settings });
+      return;
     }
+    await this.put({ [KEY_SETTINGS]: this.settings, [KEY_META]: this.metaWith({ forwardingChangedAt, screeningSince }) });
+    this.forwardingChangedAt = forwardingChangedAt;
+    this.screeningSince = screeningSince;
   }
 
   /**
@@ -707,7 +749,7 @@ export class AppState {
   }
 
   /** The record of `meta` as it is now, with `changes`. */
-  private meta(changes: Partial<Meta> = {}): Meta {
+  private metaWith(changes: Partial<Meta> = {}): Meta {
     return {
       lastTick: this.lastTick,
       hostId: this.hostId,
@@ -717,12 +759,18 @@ export class AppState {
       forwardingChangedAt: this.forwardingChangedAt,
       joinedAi: this.joinedAi,
       joinedNotice: this.joinedNotice,
+      screeningSince: this.screeningSince,
       ...changes,
     };
   }
 
+  /** The meta as it is now, to read: for example `state.meta.screeningSince[accountId] ?? 0`. */
+  get meta(): Readonly<Meta> {
+    return this.metaWith();
+  }
+
   private async saveMeta(): Promise<void> {
-    await this.put({ [KEY_META]: this.meta() });
+    await this.put({ [KEY_META]: this.metaWith() });
   }
 
   /**
