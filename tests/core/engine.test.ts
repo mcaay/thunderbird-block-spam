@@ -1705,6 +1705,54 @@ describe("test tools", () => {
     expect(h.state.entries.size).toBe(before);
   });
 
+  it("keeps a reply whose original message is not found away from AI services in a test while both reply switches keep it so, as filtering does", async () => {
+    const h = await harness();
+    h.state.accessPoints = [accessPoint()];
+    h.state.settings.neverSendReplies = true;
+    (h.state.settings as unknown as Record<string, unknown>).keepUnfoundReplies = true;
+    const missing = h.mail.put(INBOX1, { author: "cold@outreach.example", headers: { "in-reply-to": ["<never-sent@outreach.example>"] } });
+    // A message that names no other one is no reply: it is scored.
+    const plain = h.mail.put(INBOX1, { author: "new@prospect.example" });
+    expect(await h.engine.scoreSelected([missing, plain])).toEqual({ scored: 1, failed: 1 });
+    expect(h.ai.calls.map((call) => call.payload.split("\n")[0])).toEqual(["From: new@prospect.example"]);
+    expect(h.log()[0]).toMatchObject({ test: true, outcome: "no-verdict", reason: "reply-not-found", sender: "cold@outreach.example" });
+    expect(h.log()[0]?.sentTo).toBeUndefined();
+    // Without the option, or without the switch for replies, the option counting only under it, such a reply is scored.
+    (h.state.settings as unknown as Record<string, unknown>).keepUnfoundReplies = false;
+    expect(await h.engine.scoreSelected([missing])).toEqual({ scored: 1, failed: 0 });
+    (h.state.settings as unknown as Record<string, unknown>).keepUnfoundReplies = true;
+    h.state.settings.neverSendReplies = false;
+    expect(await h.engine.scoreSelected([missing])).toEqual({ scored: 1, failed: 0 });
+    expect(h.ai.calls).toHaveLength(3);
+    // The option ticked after the lookup: the check right before the request sees it, and nothing is sent.
+    h.state.settings.neverSendReplies = true;
+    (h.state.settings as unknown as Record<string, unknown>).keepUnfoundReplies = false;
+    h.ai.score = async (_point: unknown, _prompt: string, _payload: string, guard?: SendGuard) => {
+      (h.state.settings as unknown as Record<string, unknown>).keepUnfoundReplies = true;
+      await sendThrough(guard);
+      return 0.9;
+    };
+    expect(await h.engine.scoreSelected([missing])).toEqual({ scored: 0, failed: 1 });
+    expect(h.log().at(-1)).toMatchObject({ test: true, outcome: "no-verdict", reason: "undecided" });
+    expect(h.log().at(-1)?.sentTo).toBeUndefined();
+  });
+
+  it("keeps a reply in a conversation with a trusted sender away from AI services in a test while the switch for replies is on", async () => {
+    const h = await harness();
+    h.state.accessPoints = [accessPoint()];
+    h.state.settings.neverSendReplies = true;
+    h.state.addEntry({ list: "white", kind: "domain", value: "client.example", scope: "all", source: "sent" }, 1);
+    const client = h.mail.put(INBOX1, { author: "anna@client.example", date: h.clock.now - 30 * DAY });
+    const reply = h.mail.put(INBOX1, { author: "eve@other.example", headers: { "in-reply-to": [`<${client.headerMessageId}>`] } });
+    const before = h.state.entries.size;
+    expect(await h.engine.scoreSelected([reply])).toEqual({ scored: 0, failed: 1 });
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.state.entries.size).toBe(before);
+    expect(h.log()[0]).toMatchObject({ test: true, outcome: "no-verdict", reason: "reply-in-trusted-thread", sender: "eve@other.example" });
+    h.state.settings.neverSendReplies = false;
+    expect(await h.engine.scoreSelected([reply])).toEqual({ scored: 1, failed: 0 });
+  });
+
   it("sends nothing more of a test once a reset began or its service was switched off, and says that it was not decided", async () => {
     const h = await harness();
     h.state.accessPoints = [accessPoint()];

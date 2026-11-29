@@ -320,7 +320,7 @@ function decisionOf(entry: LogEntry | undefined): HTMLElement | null {
   const time = formatShortTime(entry.time, Date.now());
   // The row says the reason, not only its tooltip, where the message was left where it is and sent nowhere: "No
   // verdict" alone would not say why.
-  const said = ([REASONS.senderFailed, REASONS.unreadable, REASONS.severalAuthors, REASONS.forwardUnresolved, REASONS.replyToOwn, REASONS.replyUnchecked, REASONS.replyNotFound] as string[]).includes(entry.reason);
+  const said = ([REASONS.senderFailed, REASONS.unreadable, REASONS.severalAuthors, REASONS.forwardUnresolved, REASONS.replyToOwn, REASONS.replyUnchecked, REASONS.replyNotFound, REASONS.replyInTrustedThread] as string[]).includes(entry.reason);
   const row = h(
     "button",
     {

@@ -66,9 +66,9 @@ export function secondAction(entry: Pick<LogEntry, "outcome" | "action" | "test"
     // Trusting the sender of a forged message stays possible, quietly: it also keeps forged mail from it out of Spam.
     return "trust";
   }
-  // A reply to the user's own message (or one that may be, or one whose original message was not found) that was kept
-  // from AI services is decided by the user, with Block or Trust.
-  const keptReply = entry.reason === REASONS.replyToOwn || entry.reason === REASONS.replyUnchecked || entry.reason === REASONS.replyNotFound;
+  // A reply to the user's own message (or one that may be, one in a conversation with a trusted sender, or one whose
+  // original message was not found) that was kept from AI services is decided by the user, with Block or Trust.
+  const keptReply = ([REASONS.replyToOwn, REASONS.replyUnchecked, REASONS.replyNotFound, REASONS.replyInTrustedThread] as string[]).includes(entry.reason ?? "");
   return (entry.outcome === "passed" || keptReply) && fittingAction(entry) === "block" ? "trust" : null;
 }
 
