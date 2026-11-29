@@ -2484,7 +2484,7 @@
     "message": "The session may still be open"
   },
   "chatgptRevocationUnconfirmed": {
-    "message": "Block Spam no longer uses this sign\u2011in, but OpenAI did not confirm that its session ended. Block Spam asks OpenAI again when Thunderbird starts. You can also disconnect the app in ChatGPT settings."
+    "message": "Block Spam no longer uses this sign\u2011in, but OpenAI did not confirm that its session ended. Block Spam asks OpenAI again the next time Thunderbird starts. You can also disconnect the app in ChatGPT settings."
   },
   "chatgptWelcomeTitle": {
     "message": "You’re using your ChatGPT plan"

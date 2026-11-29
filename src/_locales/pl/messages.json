@@ -2484,7 +2484,7 @@
     "message": "Sesja może być nadal otwarta"
   },
   "chatgptRevocationUnconfirmed": {
-    "message": "Block Spam nie używa już tego logowania, ale OpenAI nie potwierdziło zakończenia jego sesji. Block Spam zapyta o to OpenAI ponownie przy uruchomieniu Thunderbirda. Aplikację możesz też odłączyć w ustawieniach ChatGPT."
+    "message": "Block Spam nie używa już tego logowania, ale OpenAI nie potwierdziło zakończenia jego sesji. Block Spam zapyta o to OpenAI ponownie przy następnym uruchomieniu Thunderbirda. Aplikację możesz też odłączyć w ustawieniach ChatGPT."
   },
   "chatgptWelcomeTitle": {
     "message": "Używasz swojego planu ChatGPT"
