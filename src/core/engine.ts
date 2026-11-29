@@ -10,7 +10,7 @@ import type { CommandMessage, CommandPlan, UndoneEntry } from "./commands";
 import { attemptsDetail, decideMessage, entryDetail, errorText, isDeferred, listedByVerdict, MessageReader, replyOf, scorePayload } from "./decision";
 import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
-import { accountAsksAi, accountProtected, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders, uniqueFolders } from "./folders";
+import { accountAsksAi, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders, uniqueFolders } from "./folders";
 import { coAuthorsOf, forwardKeptAway } from "./forward";
 import { learnRecipientsOf, recipientsOf, sentCopyByUser, syncIdentities } from "./learning";
 import { entryKey, keyOf, matchSender, sameEntry, writtenAt } from "./lists";
@@ -567,7 +567,7 @@ export class Engine {
   async tick(options: { sweep?: boolean } = {}): Promise<void> {
     const { state, now } = this.deps;
     const started = now();
-    if (options.sweep === true || (this.releasesWait && !state.settings.observation) || this.accountSwitchedOn()) {
+    if (options.sweep === true || (this.releasesWait && !state.settings.observation)) {
       state.whiteAdded = true;
     }
     await this.writeUnwritten();
@@ -587,18 +587,6 @@ export class Engine {
     await this.sweepIfNeeded(context);
     await state.setLastTick(started);
     await state.pruneProcessed(started);
-  }
-
-  /**
-   * True when an account with a screening folder was switched on again by hand since the previous check: the sweep
-   * left its folder alone while its protection was off, so the first check after that sweeps, as the first check after
-   * protection as a whole is switched on does. Read from the stored switches and the time of the last check, so that it
-   * holds also after the background page was suspended.
-   */
-  private accountSwitchedOn(): boolean {
-    const { state } = this.deps;
-    const last = state.lastTick;
-    return last !== null && state.settings.screeningFolders.some((folder) => accountProtectedSince(state.settings, folder.accountId) >= last);
   }
 
   /**
@@ -1039,8 +1027,7 @@ export class Engine {
   /**
    * Moves messages from whitelisted senders out of screening folders, to the Inbox
    * of their account. Nothing while protection is off: the reason to sweep stays, so that the first check after
-   * protection is switched on sweeps. Nothing out of the folder of an account whose protection is off: the first check
-   * after it is switched on again sweeps (see accountSwitchedOn).
+   * protection is switched on sweeps.
    */
   private async sweepScreening(context: Context): Promise<void> {
     if (!sweepsNow(this.deps.state.settings)) {
@@ -1065,22 +1052,17 @@ export class Engine {
 
   private async sweepOnce(context: Context): Promise<void> {
     const { state, mail, now } = this.deps;
-    /**
-     * Still the screening folder of its account, and the account still protected: a change of either while the sweep
-     * runs drops what it collected there. An account switched on again is swept at the next check (see accountSwitchedOn).
-     */
-    const configured = (folder: FolderRef): boolean =>
-      state.settings.screeningFolders.some((item) => sameFolder(item, folder)) && accountProtected(state.settings, folder.accountId);
+    /** Still the screening folder of its account: a change of that setting while the sweep runs drops what it collected there. */
+    const configured = (folder: FolderRef): boolean => state.settings.screeningFolders.some((item) => sameFolder(item, folder));
     for (const folder of [...state.settings.screeningFolders]) {
       const inbox = context.inbox(folder.accountId);
+      if (inbox === null || sameFolder(inbox, folder) || !configured(folder)) {
+        continue;
+      }
       if (!sweepsNow(state.settings)) {
         // Protection was switched off while the sweep ran: the first check after it is on again sweeps.
         state.whiteAdded = true;
         return;
-      }
-      // The folder of an account whose protection is off is not read: Block Spam leaves the account alone.
-      if (inbox === null || sameFolder(inbox, folder) || !configured(folder)) {
-        continue;
       }
       const release: { message: MessageInfo; sender: Sender; coAuthors: readonly Sender[]; arrived: number; entry: LogEntry }[] = [];
       /** Another author of the message is on a list: whom it is from is unclear, and new mail then stays where it is too. */
@@ -1149,9 +1131,9 @@ export class Engine {
           const present = await this.messagesIn(folder);
           slice = slice.filter((item) => present.has(item.message.id));
         }
-        // Checked again right before the move, with nothing awaited in between: protection is still on, as a whole and for
-        // the account, the folder is still the account's screening folder, and a block made in the meantime, of the
-        // sender or of another author, wins.
+        // Checked again right before the move, with nothing awaited in between: protection is still on, the folder is
+        // still the account's screening folder, and a block made in the meantime, of the sender or of another author,
+        // wins.
         if (!sweepsNow(state.settings)) {
           state.whiteAdded = true;
           return;
