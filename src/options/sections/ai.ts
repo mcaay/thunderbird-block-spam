@@ -1632,7 +1632,8 @@ export function aiSection(shell: Shell): Section {
           editing !== null
             ? `editing:${editing.serial}:${index}:${points.length}:${signingIn}`
             : JSON.stringify([
-                point,
+                // What the row shows of the service: the signature is an attribute of the page, so no key or token goes in.
+                { ...point, apiKey: point.apiKey !== "", auth: point.auth === null ? null : [point.auth.email, signedIn(point)] },
                 index,
                 points.length,
                 tests.get(point.id) ?? null,
