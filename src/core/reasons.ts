@@ -62,6 +62,8 @@ export const REASONS = {
   replyNotFound: "reply-not-found",
   /** A reply to a message of a sender on the white list, from a sender on neither list, and the user keeps replies from AI services. */
   replyInTrustedThread: "reply-in-trusted-thread",
+  /** The sender may be a recipient of a copy in a Sent folder that waits for the server of its account (see PendingSentCopies). */
+  sentCopyPending: "sent-copy-pending",
   senderUnparsed: "sender-unparsed",
   noJunkFolder: "no-junk-folder",
   noScreeningFolder: "no-screening-folder",

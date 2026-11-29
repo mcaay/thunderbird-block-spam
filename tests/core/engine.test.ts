@@ -14,7 +14,8 @@ import { Engine } from "../../src/core/engine";
 import { message, reload } from "../helpers/fakes";
 import { accessPoint, DAY, harness, HOUR, INBOX1, INBOX2, JUNK1, JUNK2, SCREEN1, SENT1, SENT2, sendThrough, unauthorized } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
-import type { AccessPoint, FolderRef, OutputCap } from "../../src/core/types";
+import type { AccessPoint, FolderRef, LogEntry, OutputCap } from "../../src/core/types";
+import { fittingAction, secondAction } from "../../src/core/logAction";
 
 const MINUTE = 60 * 1000;
 
@@ -1043,6 +1044,67 @@ describe("learning from sent mail", () => {
     h.clock.now += 5 * MINUTE;
     await h.engine.tick();
     expect(h.state.entries.has(entryKey("domain", "later.example", "all"))).toBe(true);
+  });
+
+  it("keeps a delivered copy of the user's own in Sent while the account's server is not known, holds the mail of its recipients, and decides it once the server is learned", async () => {
+    const h = await harness();
+    h.protect();
+    h.state.accessPoints = [accessPoint()];
+    h.ai.replies["*"] = 0.1;
+    const verified = { "authentication-results": ["mx.mycompany.example; dkim=pass header.d=mycompany.example; dmarc=pass header.from=mycompany.example"] };
+    const failed = { "authentication-results": ["mx.mycompany.example; dkim=fail header.d=mycompany.example; dmarc=fail header.from=mycompany.example"] };
+    const copy = h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["Anna <anna@client.example>", "me@mycompany.example"], date: h.clock.now + MINUTE, headers: verified });
+    h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["eve@forged.example"], date: h.clock.now + MINUTE, headers: failed });
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    // Neither taught nor refused: both wait, recorded as read by the watch, with digests of their recipients only.
+    expect(h.state.entries.has(entryKey("domain", "client.example", "all"))).toBe(false);
+    expect(h.state.pendingSent.all()).toHaveLength(2);
+    expect(h.state.isProcessed("sent", await processedId(copy))).toBe(true);
+    expect(JSON.stringify(h.store.data.pendingSentCopies)).not.toContain("client");
+    expect((await reload(h.store)).pendingSent.all()).toHaveLength(2);
+    // Meanwhile the mail of a recipient, also of another address of its company, stays where it is and goes nowhere.
+    const first = h.mail.put(INBOX1, { author: "anna@client.example", date: h.clock.now - MINUTE });
+    h.mail.put(INBOX1, { author: "bob@client.example", date: h.clock.now - MINUTE, headers: { "list-id": ["<x>"] } });
+    h.mail.put(INBOX1, { author: "carl@stranger.example", date: h.clock.now - MINUTE });
+    await h.engine.tick();
+    expect(h.ai.calls.map((call) => call.payload.includes("carl@stranger.example"))).toEqual([true]);
+    expect(h.log().filter((entry) => entry.reason === "sent-copy-pending").map((entry) => [entry.sender, entry.outcome, entry.action])).toEqual([
+      ["anna@client.example", "no-verdict", "none"],
+      ["bob@client.example", "no-verdict", "none"],
+    ]);
+    expect(h.mail.ids(INBOX1)).toContain(first.id);
+    const row = h.log().find((entry) => entry.sender === "anna@client.example") as LogEntry;
+    expect([fittingAction(row), secondAction(row)]).toEqual(["block", "trust"]);
+    // Once the account's server is learned, the copy it verifies teaches, and the other one teaches nothing.
+    for (let index = 0; index < 5; index += 1) {
+      await h.state.authServ.record("account1", { id: "mx.mycompany.example", count: 1, domain: `client${index}.example`, time: index * DAY });
+    }
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.state.entries.get(entryKey("domain", "client.example", "all"))).toMatchObject({ list: "white", source: "sent" });
+    expect(h.state.entries.has(entryKey("domain", "forged.example", "all"))).toBe(false);
+    expect(h.state.pendingSent.all()).toEqual([]);
+    expect(h.store.data.pendingSentCopies).toEqual([]);
+    // "Learn the server again" forgets the copies that still wait.
+    h.mail.put(SENT2, { author: "me@gmail.com", recipients: ["dan@shop.example"], date: h.clock.now + MINUTE, headers: verified });
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.state.pendingSent.all()).toHaveLength(1);
+    await h.state.pendingSent.clear();
+    expect((await reload(h.store)).pendingSent.all()).toEqual([]);
+  });
+
+  it("counts a copy that waits for the account's server as read by the scan", async () => {
+    const h = await harness();
+    h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["anna@client.example"], date: h.clock.now - DAY, headers: { "delivered-to": ["me@mycompany.example"] } });
+    h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["bob@partner.example"], date: h.clock.now - DAY });
+    // A message sent to oneself holds nobody: it is not kept.
+    h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["me@mycompany.example"], date: h.clock.now - DAY, headers: { "delivered-to": ["me@mycompany.example"] } });
+    const progress = await h.engine.scan({ from: null, to: null }, () => undefined, () => false);
+    expect(progress).toMatchObject({ scanned: 3, skipped: 0, added: 1, errors: [] });
+    expect(h.state.pendingSent.all()).toHaveLength(1);
+    expect(h.state.entries.has(entryKey("domain", "client.example", "all"))).toBe(false);
   });
 
   it("learns at once from a live send, in observation mode and with protection off", async () => {

@@ -260,6 +260,13 @@ export interface LogEntry {
    */
   unread?: boolean;
   /**
+   * A real decision that passed a direct sender (the From itself, one author, no wrapped forward, no relay service, not
+   * carried for others) whose message the account's server verified, with its text read and not forged, outside
+   * observation mode: the only kind of pass that counts as the first one when senders whose mail passed are trusted
+   * (see trustOnPass). Missing otherwise.
+   */
+  verifiedPass?: boolean;
+  /**
    * The AI services a request with the mail went to, in order, also those that failed before another answered. Those
    * in `unanswered` may not have got it.
    */

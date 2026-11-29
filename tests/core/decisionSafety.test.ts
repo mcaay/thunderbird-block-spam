@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { AccessPointError } from "../../src/core/chain";
 import { NO_HEADER, NO_ID } from "../../src/core/authResults";
 import { decideMessage, trustOnPass } from "../../src/core/decision";
-import { parseSender } from "../../src/core/address";
+import { parseSender, registrableDomain } from "../../src/core/address";
+import { RELAY_SERVICES } from "../../src/data/relayServices";
 import { applyCommand, commandEffect } from "../../src/core/commands";
 import { applyLogAction, expectsMove, fittingAction, logOffer, offersAction, secondAction } from "../../src/core/logAction";
 import { manualEntry } from "../../src/core/edit";
@@ -90,6 +91,32 @@ describe("an AI verdict never lists a service that carries other people's messag
     await h.engine.tick();
     expect(h.log().map((entry) => entry.reason)).toEqual(Array.from({ length: 6 }, () => "ai-relay"));
     expect(blackEntries(h)).toEqual([]);
+  });
+
+  it("knows the work and community platforms that pass on messages of others from an address of their own", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    const hosts = ["mail.notion.so", "email.figma.com", "engage.canva.com", "trello.com", "asana.com", "acme.atlassian.net", "miro.com", "writer.substack.com", "meetup.com", "discord.com"];
+    for (const host of hosts) {
+      h.mail.put(INBOX1, { author: `notify@${host}`, date: arrived(h), headers: verifiedBy(host) });
+    }
+    await h.engine.tick();
+    expect(h.log().map((entry) => entry.reason)).toEqual(hosts.map(() => "ai-relay"));
+    expect(blackEntries(h)).toEqual([]);
+  });
+
+  it("holds a maintained set of relay services: registrable domains, each once, with the platforms that must stay", () => {
+    const must = [
+      "paypal.com", "google.com", "github.com", "microsoft.com", "slack.com", "zoom.us", "booking.com", "calendly.com", "typeform.com", "zendesk.com", "docusign.com",
+      "notion.so", "figma.com", "canva.com", "trello.com", "asana.com", "atlassian.com", "atlassian.net", "miro.com", "substack.com", "meetup.com", "discord.com",
+      "gitlab.com", "bitbucket.org", "clickup.com", "monday.com", "airtable.com", "basecamp.com", "loom.com", "medium.com", "patreon.com", "wordpress.com",
+    ];
+    expect(RELAY_SERVICES).toEqual(expect.arrayContaining(must));
+    expect(new Set(RELAY_SERVICES).size).toBe(RELAY_SERVICES.length);
+    for (const domain of RELAY_SERVICES) {
+      expect(domain).toMatch(/^[a-z0-9.-]+$/);
+      expect(registrableDomain(domain)).toBe(domain);
+    }
   });
 
   it("keeps the senders whose mail passed under their own key, as digests, when the log is cleared or full", async () => {
@@ -2483,9 +2510,9 @@ describe("trusting senders whose mail passed", () => {
 
   it("trusts nobody who is not a direct, verified sender, nor anybody while it is off, in observation mode or for a spam verdict", async () => {
     const h = await trusting();
-    // Earlier mail of every one of them passed, so that only what this test is about keeps them off the white list.
+    // Earlier verified mail of every one of them passed, so that only what this test is about keeps them off the white list.
     for (const sender of ["a@unverified.example", "b@noheader.example", "c@list.example", "service@paypal.com", "d@two.example", "f@four.example", "g@one.example", "j@delegated.example", "orig@client5.example", "h@observed.example", "i@off.example"]) {
-      h.state.passed.add({ outcome: "passed", test: false, sender });
+      h.state.trustPasses.add({ outcome: "passed", test: false, sender });
     }
     const nameless = { "authentication-results": ["dkim=pass header.d=one.example; dmarc=pass header.from=one.example"] };
     h.mail.put(INBOX1, { author: "a@unverified.example", date: arrived(h), headers: { "authentication-results": [`${SERVER}; dkim=none; dmarc=none`] } });
@@ -2520,7 +2547,7 @@ describe("trusting senders whose mail passed", () => {
 
   it("trusts nobody whose message was scored without its text, which Thunderbird did not give", async () => {
     const h = await trusting();
-    h.state.passed.add({ outcome: "passed", test: false, sender: "anna@newclient.example" });
+    h.state.trustPasses.add({ outcome: "passed", test: false, sender: "anna@newclient.example" });
     h.mail.failBody = true;
     h.mail.put(INBOX1, { author: "anna@newclient.example", date: arrived(h), headers: verifiedBy("newclient.example") });
     for (let tick = 0; tick < 3; tick += 1) {
@@ -2578,6 +2605,47 @@ describe("trusting senders whose mail passed", () => {
     expect(later.reason).toBe("ai-below");
     const again = { ...(h.log().at(-1) as LogEntry), sender: "carl@newclient.example", reason: "ai-below-trusted" };
     expect(trustOnPass(again, h.state)).toMatchObject({ list: "white", kind: "address", value: "carl@newclient.example", source: "ai" });
+  });
+
+  it("counts as the first pass only a passed message that met the same checks as the second", async () => {
+    const h = await trusting();
+    // Passed messages that were not verified, not direct, carried for others, without their text or observed: none
+    // counts as the first pass, though each of them is in the index of senders whose mail passed.
+    h.mail.put(INBOX1, { author: "anna@newclient.example", date: arrived(h), headers: { "authentication-results": [`${SERVER}; dkim=none; dmarc=none`] } });
+    h.mail.put(INBOX1, { author: "bob@vendor.example", date: arrived(h), headers: { ...deliveredBy("vendor.example"), "list-id": ["<news.vendor.example>"] } });
+    h.mail.put(INBOX1, { author: "carl@supplier.example", date: arrived(h), headers: { "authentication-results": [`${SERVER}; dkim=pass header.d=supplier.example; dmarc=fail header.from=supplier.example`], received: [hop("supplier.example")] } });
+    await h.engine.tick();
+    h.state.settings.observation = true;
+    h.mail.put(INBOX1, { author: "dora@agency.example", date: arrived(h), headers: deliveredBy("agency.example") });
+    await h.engine.tick();
+    h.state.settings.observation = false;
+    for (const sender of ["anna@newclient.example", "bob@vendor.example", "dora@agency.example"]) {
+      expect(h.state.passed.has({ kind: "address", value: sender })).toBe(true);
+      expect(h.state.trustPasses.has({ kind: "address", value: sender })).toBe(false);
+    }
+    expect(h.log().some((entry) => entry.verifiedPass === true)).toBe(false);
+    // Their next message, direct and verified, is the first pass that counts: it trusts nobody.
+    for (const [sender, domain] of [["anna@newclient.example", "newclient.example"], ["bob@vendor.example", "vendor.example"], ["dora@agency.example", "agency.example"]] as const) {
+      h.mail.put(INBOX1, { author: sender, date: arrived(h), headers: deliveredBy(domain) });
+    }
+    await h.engine.tick();
+    expect(whiteBy(h, "ai")).toEqual([]);
+    expect(h.log().slice(-3).map((entry) => [entry.reason, entry.verifiedPass])).toEqual([
+      ["ai-below", true],
+      ["ai-below", true],
+      ["ai-below", true],
+    ]);
+    expect(JSON.stringify(h.store.data.trustPasses)).not.toContain("newclient");
+    // The record is stored under its own key with the decisions, so that a restart keeps it.
+    expect((await reload(h.store)).trustPasses.has({ kind: "address", value: "anna@newclient.example" })).toBe(true);
+    // The second one that counts trusts the address.
+    h.mail.put(INBOX1, { author: "anna@newclient.example", date: arrived(h), headers: deliveredBy("newclient.example") });
+    await h.engine.tick();
+    expect(whiteBy(h, "ai")).toEqual(["address all anna@newclient.example"]);
+    // Forgetting the senders whose mail passed forgets these passes too.
+    await h.state.clearLog({ passed: true });
+    expect(h.state.trustPasses.has({ kind: "address", value: "bob@vendor.example" })).toBe(false);
+    expect((await reload(h.store)).trustPasses.has({ kind: "address", value: "bob@vendor.example" })).toBe(false);
   });
 });
 

@@ -1601,6 +1601,9 @@
   "logUnverifiedObserved": {
     "message": "Serwer odbiorczy nie potwierdził nadawcy ($1), więc nic nie trafiłoby na czarną listę"
   },
+  "reason_sent_copy_pending": {
+    "message": "Ten nadawca może być adresatem Twojej wysłanej poczty, która czeka, aż Block Spam rozpozna serwer tego konta, więc wiadomość została na miejscu i nie trafiła do usługi AI"
+  },
   "reason_reply_in_trusted_thread": {
     "message": "To odpowiedź na wiadomość nadawcy z Twojej białej listy, więc została na miejscu i nie trafiła do usługi AI"
   },

@@ -12,7 +12,7 @@ import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders, uniqueFolders } from "./folders";
 import { coAuthorsOf, forwardKeptAway } from "./forward";
-import { learnRecipientsOf, recipientsOf, sentCopyByUser, syncIdentities } from "./learning";
+import { learnRecipientsOf, pendingTargets, recipientsOf, sentCopyByUser, syncIdentities } from "./learning";
 import { entryKey, keyOf, matchSender, sameEntry, writtenAt } from "./lists";
 import { LOG_MESSAGE_ID_LIMIT, logEntry } from "./log";
 import { REASON_SENT_UNREADABLE, REASON_UNDECIDED, REASONS } from "./reasons";
@@ -683,6 +683,7 @@ export class Engine {
     for (const accountId of behind) {
       await state.recordSentWatch([accountId], base(accountId)).catch((error: unknown) => this.warn("The time of the Sent watch could not be stored", error));
     }
+    await this.recheckPendingSent(context).catch((error: unknown) => this.warn("The sent messages that waited for the server could not be checked again", error));
   }
 
   /** The Log's line about a sent message whose recipients could not be read: nobody was learned from it. */
@@ -729,9 +730,10 @@ export class Engine {
    * can file mail of someone else there, and its recipients are not the user's contacts. Every author of its From
    * header decides, not Thunderbird's author of the message, which keeps only the first one; an automatic reply or a
    * return receipt was not written by the user. Its headers are read once. The error when Thunderbird's parser fails
-   * or the headers cannot be read: who wrote it is not known then.
+   * or the headers cannot be read: who wrote it is not known then. "pending": a delivered copy of the user's own
+   * addresses while the account's server is not learned yet, which waits for it (see PendingSentCopies).
    */
-  private async writtenByUser(message: MessageInfo, own: ReadonlySet<string>): Promise<boolean | { error: unknown }> {
+  private async writtenByUser(message: MessageInfo, own: ReadonlySet<string>): Promise<boolean | "pending" | { error: unknown }> {
     const { state, mail } = this.deps;
     try {
       return await sentCopyByUser(state, own, message.accountId, message.author, () => mail.headers(message.id), (raw) => this.parsedAddresses(raw));
@@ -744,7 +746,9 @@ export class Engine {
   /**
    * Learns the To, Cc and Bcc recipients of one message of a Sent folder, only when the user wrote it, see
    * writtenByUser; `skipped` says that it did not. Returns the number of changed entries, and the first failure of the
-   * address parser (an exception, not a value that holds no address), or null.
+   * address parser (an exception, not a value that holds no address), or null. A copy that waits for the server of its
+   * account teaches nobody yet: it is kept with its recipients (see PendingSentCopies), counts as read, and is decided
+   * again once that server is learned (see recheckPendingSent).
    */
   private async learnMessage(
     message: MessageInfo,
@@ -752,10 +756,65 @@ export class Engine {
     source: "sent" | "scan",
   ): Promise<{ changed: number; unreadable: { error: unknown } | null; skipped: boolean }> {
     const written = await this.writtenByUser(message, own);
+    if (written === "pending") {
+      return { changed: 0, unreadable: await this.keepPending(message, own), skipped: false };
+    }
     if (written !== true) {
       return { changed: 0, unreadable: written === false ? null : written, skipped: written === false };
     }
     return { ...(await this.learnRecipientsOf(message, own, source)), skipped: false };
+  }
+
+  /**
+   * Keeps a Sent copy that waits for the server of its account, with the smart targets of its recipients, so that their
+   * mail is sent nowhere meanwhile. Returns the first failure of the address parser, or null, as learning does.
+   */
+  private async keepPending(message: MessageInfo, own: ReadonlySet<string>): Promise<{ error: unknown } | null> {
+    const { state } = this.deps;
+    const { addresses, unreadable } = await recipientsOf(message, (raw) => this.parsedAddresses(raw));
+    const targets = pendingTargets(addresses, own, state.publicDomains);
+    // A message only to the user's own addresses (one sent to oneself) holds nobody and would teach nobody.
+    if (targets.length > 0) {
+      const folder = message.folder === null ? null : { ...message.folder };
+      await state.pendingSent.add({ accountId: message.accountId, messageId: message.headerMessageId, copy: await processedId(message), folder }, targets);
+    }
+    return unreadable;
+  }
+
+  /**
+   * Decides again the Sent copies that waited for the server of their account, once it is learned: a copy the server's
+   * header verifies teaches its recipients, any other one teaches nothing, and one that is no longer in a Sent folder
+   * of its account is forgotten. A copy whose authors or headers cannot be read now waits for the next watch.
+   */
+  private async recheckPendingSent(context: Context): Promise<void> {
+    const { state } = this.deps;
+    const due = state.pendingSent.all().filter((item) => state.authServ.usual(item.accountId) !== null);
+    if (due.length === 0) {
+      return;
+    }
+    const sent = resolveSentFolders(context.sentDefaults, state.settings);
+    const decided: string[] = [];
+    let changed = 0;
+    for (const item of due) {
+      try {
+        const found = await this.matchingCopies(item.accountId, item.messageId, item.copy, (folder) => sent.some((candidate) => sameFolder(candidate, folder)), 1);
+        const message = found === "ambiguous" ? undefined : (found.find((copy) => sameFolder(copy.folder, item.folder)) ?? found[0]);
+        const written = message === undefined ? false : await this.writtenByUser(message, context.own);
+        if (written === true && message !== undefined) {
+          changed += (await this.learnRecipientsOf(message, context.own, "sent")).changed;
+        }
+        if (typeof written === "boolean") {
+          decided.push(item.copy);
+        }
+      } catch (error) {
+        this.warn("A sent message that waited for the server of its account could not be checked again", error);
+      }
+    }
+    if (changed > 0) {
+      state.whiteAdded = true;
+      await state.saveEntries();
+    }
+    await state.pendingSent.remove(decided);
   }
 
   /** Learns the To, Cc and Bcc recipients of a message the user sent, see learnMessage. */

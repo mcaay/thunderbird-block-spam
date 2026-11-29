@@ -150,6 +150,7 @@ export function validateLogEntry(value: unknown, path: string): LogEntry {
     ...(record.markedRead === undefined ? {} : { markedRead: asBoolean(record.markedRead, `${path}.markedRead`) }),
     ...(record.forged === undefined ? {} : { forged: asBoolean(record.forged, `${path}.forged`) }),
     ...(record.unread === undefined ? {} : { unread: asBoolean(record.unread, `${path}.unread`) }),
+    ...(record.verifiedPass === undefined ? {} : { verifiedPass: asBoolean(record.verifiedPass, `${path}.verifiedPass`) }),
     ...(record.sentTo === undefined ? {} : { sentTo: asArray(record.sentTo, `${path}.sentTo`, asString) }),
     ...sentToIds(record, path),
   };

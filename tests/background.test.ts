@@ -164,13 +164,15 @@ describe("startup", () => {
 });
 
 describe("learning the server that checks senders again", () => {
-  it("forgets what was learned of every account, also in storage", async () => {
+  it("forgets what was learned of every account, also in storage, with the sent messages that waited for it", async () => {
     const day = 24 * 60 * 60 * 1000;
     const samples = [0, 1, 2, 3, 4].map((index) => ["mx.mycompany.example", 1, "0000000" + String(index), index * day]);
-    const fake = new FakeBrowser({ authservIds: { account1: { usual: "", samples }, account2: { usual: "mx.other.example", samples: [] } } });
+    const waiting = [{ accountId: "account1", messageId: "m1@mycompany.example", copy: "account1 =1", folder: null, targets: ["0123456789abcdef"] }];
+    const fake = new FakeBrowser({ authservIds: { account1: { usual: "", samples }, account2: { usual: "mx.other.example", samples: [] } }, pendingSentCopies: waiting });
     const background = await loadBackground(fake, fakeFetch({}).fetch);
     expect(await background.send("relearnServer", {})).toEqual({ ok: true, result: null });
     expect(fake.storage.authservIds).toEqual({});
+    expect(fake.storage.pendingSentCopies).toEqual([]);
   });
 });
 
