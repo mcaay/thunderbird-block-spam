@@ -101,6 +101,7 @@ export function validateLogEntry(value: unknown, path: string): LogEntry {
     ...(record.copy === undefined ? {} : { copy: asString(record.copy, `${path}.copy`) }),
     ...(record.folder === undefined ? {} : { folder: asFolder(record.folder, `${path}.folder`) }),
     ...(record.markedRead === undefined ? {} : { markedRead: asBoolean(record.markedRead, `${path}.markedRead`) }),
+    ...(record.forged === undefined ? {} : { forged: asBoolean(record.forged, `${path}.forged`) }),
     ...(record.sentTo === undefined ? {} : { sentTo: asArray(record.sentTo, `${path}.sentTo`, asString) }),
     ...sentToIds(record, path),
   };

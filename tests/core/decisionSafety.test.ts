@@ -3,7 +3,7 @@ import { AccessPointError } from "../../src/core/chain";
 import { NO_HEADER } from "../../src/core/authResults";
 import { parseSender } from "../../src/core/address";
 import { applyCommand, commandEffect } from "../../src/core/commands";
-import { expectsMove, fittingAction, logOffer } from "../../src/core/logAction";
+import { expectsMove, fittingAction, logOffer, secondAction } from "../../src/core/logAction";
 import { manualEntry } from "../../src/core/edit";
 import { entryKey } from "../../src/core/lists";
 import { SendCancelled } from "../../src/core/ports";
@@ -314,6 +314,37 @@ describe("an AI verdict lists a sender only with the word of the account's serve
     })());
     expect(h.state.entries.has(entryKey("domain", "mycompany.example", "all"))).toBe(false);
     expect(h.state.entries.get(entryKey("address", "it@mycompany.example", "all"))).toMatchObject({ list: "black", source: "ai" });
+  });
+});
+
+describe("spam whose From the account's server explicitly failed", () => {
+  it("is stored as forged, moves back to the Inbox from its Log row without listing anybody, and offers Trust quietly", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    const forgedHeader = { "authentication-results": [`${SERVER}; spf=fail smtp.mailfrom=attacker.example; dmarc=fail header.from=supplier.example`] };
+    const msg = h.mail.put(INBOX1, { author: "billing@supplier.example", date: arrived(h), headers: forgedHeader });
+    h.mail.put(INBOX1, { author: "news@unsigned.example", date: arrived(h), headers: { "authentication-results": [`${SERVER}; dkim=none; dmarc=none header.from=unsigned.example`] } });
+    await h.engine.tick();
+    const [row, plain] = h.log() as [LogEntry, LogEntry];
+    expect(row).toMatchObject({ outcome: "spam", reason: "ai-unverified", forged: true });
+    expect(plain).toMatchObject({ outcome: "spam", reason: "ai-unverified" });
+    expect(plain.forged).toBeUndefined();
+    expect(fittingAction(plain)).toBe("trust");
+    expect(fittingAction(row)).toBe("inbox");
+    expect(secondAction(row)).toBe("trust");
+    const offer = logOffer({ entries: h.state.entries, publicDomains: h.state.publicDomains, newEntryScope: () => "all" }, row, "inbox");
+    expect(offer && logLabel(offer, expectsMove(row, "inbox"))).toMatchObject({ label: "move-inbox", title: "move-inbox-forged", acts: true });
+    const before = structuredClone([...h.state.entries]);
+    const outcome = await h.engine.runLogAction(row, "inbox");
+    expect(outcome).toMatchObject({ change: "message", move: "moved" });
+    expect(logResult(outcome).code).toBe("message-only-white");
+    expect(h.mail.ids(INBOX1)).toContain(msg.id);
+    expect([...h.state.entries]).toEqual(before);
+    await h.engine.undoLogAction(outcome.undo);
+    expect(h.mail.ids(JUNK1)).toContain(msg.id);
+    // The quiet second action still trusts the domain, as before.
+    const trust = await h.engine.runLogAction(row, "trust");
+    expect(trust).toMatchObject({ change: "add", target: { kind: "domain", value: "supplier.example" }, move: "moved" });
   });
 });
 

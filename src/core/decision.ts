@@ -834,6 +834,10 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
   }
   const check = checkSender(headers["authentication-results"], sender, true, usualId, state.authServ.usualCount(message.accountId));
   if (check.kind === "unverified") {
+    if (explicitFailure(headers["authentication-results"], sender, usualId) !== null) {
+      // The server says the From was forged: the Log row moves the message back without trusting anybody.
+      entry.forged = true;
+    }
     return finish("spam", "junk", REASONS.aiUnverified, check.summary);
   }
   if (check.kind === "unknown") {

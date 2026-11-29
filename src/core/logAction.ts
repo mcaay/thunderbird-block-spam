@@ -8,8 +8,8 @@ import { ValidationError } from "./settings";
 import type { AppState } from "./state";
 import type { Entry, ListName, LogEntry, Scope, Sender, Target } from "./types";
 
-/** "spam": only the message goes to Junk, nothing changes on the lists. */
-export const LOG_ACTIONS = ["trust", "block", "spam"] as const;
+/** "spam": only the message goes to Junk, "inbox": only the message goes back to the Inbox; nothing changes on the lists. */
+export const LOG_ACTIONS = ["trust", "block", "spam", "inbox"] as const;
 export type LogAction = (typeof LOG_ACTIONS)[number];
 
 export function isLogAction(value: unknown): value is LogAction {
@@ -26,13 +26,17 @@ export function isLogAction(value: unknown): value is LogAction {
  * server failed although its sender is on the white list is only moved to Junk: blocking would put the real sender,
  * whom the user writes to, on the black list.
  */
-export function fittingAction(entry: Pick<LogEntry, "outcome" | "action" | "test" | "sender" | "messageId"> & { reason?: string }): LogAction | null {
+export function fittingAction(entry: Pick<LogEntry, "outcome" | "action" | "test" | "sender" | "messageId"> & { reason?: string; forged?: boolean; observed?: boolean }): LogAction | null {
   if (entry.test || entry.sender === "" || entry.messageId === "" || entry.outcome === "error") {
     return null;
   }
   // REASONS.senderFailed of core/decision.ts, which the pages do not load.
   if (entry.reason === "sender-failed") {
     return "spam";
+  }
+  // The account's server said the From was forged: the message goes back to the Inbox, and nobody is trusted for it.
+  if (entry.forged === true && entry.outcome === "spam") {
+    return "inbox";
   }
   if (entry.outcome === "spam" || entry.outcome === "blocked") {
     return "trust";
@@ -47,7 +51,11 @@ export function fittingAction(entry: Pick<LogEntry, "outcome" | "action" | "test
  * A second action a row offers, next to the fitting one: a sender whose mail passed the AI service is not
  * remembered, so each of its messages is sent again. Trusting it keeps its mail on this computer. Null otherwise.
  */
-export function secondAction(entry: Pick<LogEntry, "outcome" | "action" | "test" | "sender" | "messageId"> & { reason?: string }): LogAction | null {
+export function secondAction(entry: Pick<LogEntry, "outcome" | "action" | "test" | "sender" | "messageId"> & { reason?: string; forged?: boolean }): LogAction | null {
+  if (fittingAction(entry) === "inbox") {
+    // Trusting the sender of a forged message stays possible, quietly: it also keeps forged mail from it out of Spam.
+    return "trust";
+  }
   return entry.outcome === "passed" && fittingAction(entry) === "block" ? "trust" : null;
 }
 
@@ -60,7 +68,7 @@ export function expectsMove(entry: Pick<LogEntry, "action" | "observed" | "test"
   if (entry.test) {
     return false;
   }
-  return action !== "trust" || ((entry.action === "junk" || entry.action === "screening") && !entry.observed);
+  return (action !== "trust" && action !== "inbox") || ((entry.action === "junk" || entry.action === "screening") && !entry.observed);
 }
 
 /**
@@ -116,8 +124,8 @@ export function logOffer(
   if (sender === null) {
     return null;
   }
-  const list: ListName = action === "trust" ? "white" : "black";
-  if (action === "spam") {
+  const list: ListName = action === "trust" || action === "inbox" ? "white" : "black";
+  if (action === "spam" || action === "inbox") {
     // Only the message moves: the sender keeps whatever the lists say about it.
     return { action, change: "message", list, target: { kind: "address", value: sender.address }, scope: state.newEntryScope(entry.accountId), behind: null };
   }

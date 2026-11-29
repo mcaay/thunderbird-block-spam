@@ -1331,7 +1331,7 @@ export class Engine {
     let target: FolderRef | null = null;
     let read: boolean | null = null;
     if (expectsMove(entry, action)) {
-      if (action === "trust") {
+      if (action === "trust" || action === "inbox") {
         target = context.inbox(entry.accountId);
         // Mail that Block Spam marked read when it moved it to Junk is unread again.
         read = entry.markedRead === true ? false : null;
