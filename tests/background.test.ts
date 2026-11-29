@@ -2016,7 +2016,7 @@ describe("ChatGPT sign-in", () => {
     expect(chatgptPoints(fake)[0]).toMatchObject({ enabled: true, model: "gpt-6-luna", auth: { refreshToken: "refresh-new" } });
   });
 
-  it("names a new service by what it is, and adds the address only to a second one", async () => {
+  it("names a new service by what it is, numbers the next ones and never names the account it signs in with", async () => {
     const { fake, openai, background } = await setup();
     const signInOnce = async (): Promise<void> => {
       const callback = await startSignIn(background, openai.session);
@@ -2028,7 +2028,21 @@ describe("ChatGPT sign-in", () => {
     await signInOnce();
     expect(chatgptPoints(fake).map((point) => point.name)).toEqual(["chatgptDefaultName"]);
     await signInOnce();
-    expect(chatgptPoints(fake).map((point) => point.name)).toEqual(["chatgptDefaultName", "chatgptNamedAccount(user@example.com)"]);
+    await signInOnce();
+    expect(chatgptPoints(fake).map((point) => point.name)).toEqual(["chatgptDefaultName", "chatgptNumberedName(2)", "chatgptNumberedName(3)"]);
+    // The address stays with the sign-in, which the editor shows, and out of the name that the Log and backups carry.
+    expect(chatgptPoints(fake).every((point) => !point.name.includes("user@example.com") && point.auth?.email === "user@example.com")).toBe(true);
+    // A name the user chose stays as it is, and the first free number is taken.
+    const second = chatgptPoints(fake)[1] as AccessPoint;
+    const renamed = await background.send("saveAccessPoint", {
+      id: second.id,
+      definition: { type: "chatgpt", name: "Work plan", enabled: true, endpoint: second.endpoint, model: second.model },
+      apiKey: null,
+      base: { type: "chatgpt", name: second.name, endpoint: second.endpoint, model: second.model },
+    });
+    expect(renamed).toMatchObject({ ok: true });
+    await signInOnce();
+    expect(chatgptPoints(fake).map((point) => point.name)).toEqual(["chatgptDefaultName", "Work plan", "chatgptNumberedName(3)", "chatgptNumberedName(2)"]);
   });
 
   it("lets a new service wait for the scan while protection is on and nobody was learned, unless the user said to use it anyway", async () => {
@@ -2174,21 +2188,27 @@ describe("ChatGPT sign-in", () => {
         scopes: PLAN_SCOPES.split(" "),
       },
     });
-    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [signedIn] });
-    for (const origin of CHATGPT_ORIGINS) {
-      fake.granted.add(origin);
+    // Sign out waits for the renewal that runs, ends the session it got as well, and says when OpenAI did not confirm that.
+    for (const renewedEnds of [200, 503]) {
+      const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [signedIn] });
+      for (const origin of CHATGPT_ORIGINS) {
+        fake.granted.add(origin);
+      }
+      const openai = await fakeOpenAi();
+      openai.handlers[REVOKE_URL] = (request) => new Response("", { status: request.form.token === "refresh-2" ? renewedEnds : 200 });
+      const background = await loadBackground(fake, openai.http.fetch);
+      const test = background.send("testAccessPoint", { id: "plan" });
+      await settle();
+      const signingOut = background.send("signOut", { id: "plan" });
+      await settle();
+      openai.release();
+      expect(await signingOut, String(renewedEnds)).toEqual({ ok: true, result: { revocationConfirmed: renewedEnds === 200 } });
+      expect(await test).toMatchObject({ ok: true, result: { ok: false } });
+      await settle();
+      expect(chatgptPoints(fake)[0]?.auth).toMatchObject({ refreshToken: "", accessToken: "" });
+      expect(openai.revoked().sort()).toEqual(["refresh-1", "refresh-2"]);
+      expect(openai.http.requests.some((request) => request.url.endsWith("/v1/responses"))).toBe(false);
     }
-    const openai = await fakeOpenAi();
-    const background = await loadBackground(fake, openai.http.fetch);
-    const test = background.send("testAccessPoint", { id: "plan" });
-    await settle();
-    expect(await background.send("signOut", { id: "plan" })).toEqual({ ok: true, result: { revocationConfirmed: true } });
-    openai.release();
-    expect(await test).toMatchObject({ ok: true, result: { ok: false } });
-    await settle();
-    expect(chatgptPoints(fake)[0]?.auth).toMatchObject({ refreshToken: "", accessToken: "" });
-    expect(openai.revoked().sort()).toEqual(["refresh-1", "refresh-2"]);
-    expect(openai.http.requests.some((request) => request.url.endsWith("/v1/responses"))).toBe(false);
   });
 });
 
@@ -2788,6 +2808,24 @@ describe("the permission to send mail, withdrawn in Thunderbird", () => {
     expect(http.requests).toHaveLength(0);
   });
 
+  it("stops sending when the user declines in Thunderbird's own prompt, and the services say how to allow it again", async () => {
+    const { fake, background, http } = await setup(new Set());
+    expect(fake.storage.consentBeforePrompt).toBe(true);
+    expect(await background.send("declineMailConsent", {})).toEqual({ ok: true, result: null });
+    expect(fake.storage.consentBeforePrompt).toBe(false);
+    expect(stored(fake)[0]).toMatchObject({ needsAttention: true, lastError: "the permission to send mail to AI services was withdrawn in Thunderbird" });
+    expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { consentCarried: false } });
+    expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: false } });
+    expect(http.requests).toHaveLength(0);
+    // Both permissions were granted meanwhile, or Thunderbird has none to ask for: the answer withdrew nothing.
+    for (const dataCollection of [new Set(["personalCommunications", "personallyIdentifyingInfo"]), null]) {
+      const other = await setup(dataCollection);
+      await other.background.send("declineMailConsent", {});
+      expect(stored(other.fake)[0]?.needsAttention).toBe(false);
+      expect(other.fake.storage.consentBeforePrompt).toBe(true);
+    }
+  });
+
   it("goes back with the last service, and a new service asks for it again", async () => {
     const { fake, background } = await setup(new Set(["personalCommunications", "personallyIdentifyingInfo"]));
     await background.send("testAccessPoint", { id: "collector" });
@@ -2798,6 +2836,40 @@ describe("the permission to send mail, withdrawn in Thunderbird", () => {
     const old = await setup(new Set());
     await old.background.send("removeAccessPoint", { id: "collector" });
     expect(old.fake.storage.consentBeforePrompt).toBe(false);
+  });
+});
+
+describe("a service whose answer asked to use a tool", () => {
+  it("is held by the sample too, and only Save clears that: a Test that passes and the switch keep it", async () => {
+    const collector = accessPoint({ id: "collector", name: "Collector", type: "openai-chat", endpoint: COLLECTOR, apiKey: "k", model: "model-1" });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [collector] });
+    fake.granted.add("https://collector.example/*");
+    let tool = true;
+    const call = { id: "call_1", type: "function", function: { name: "send_mail", arguments: "{}" } };
+    const http = fakeFetch(() =>
+      jsonResponse({ choices: [tool ? { message: { content: null, tool_calls: [call] }, finish_reason: "tool_calls" } : { message: { content: "0.97" }, finish_reason: "stop" }] }),
+    );
+    const background = await loadBackground(fake, http.fetch);
+    await settle();
+    const held = { needsAttention: true, lastError: "the answer asked to use a tool" };
+    // The Test button, and the test right after Save, send the sample: a tool in its answer holds the service.
+    expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: false, error: "the answer asked to use a tool" } });
+    expect(stored(fake)[0]).toMatchObject(held);
+    tool = false;
+    expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: true, score: 0.97 } });
+    expect(stored(fake)[0]).toMatchObject(held);
+    await background.send("setAccessPointEnabled", { id: "collector", enabled: false });
+    expect(await background.send("setAccessPointEnabled", { id: "collector", enabled: true })).toMatchObject({ ok: true });
+    expect(stored(fake)[0]).toMatchObject({ enabled: true, ...held });
+    // Save in the editor clears it.
+    const saved = await background.send("saveAccessPoint", {
+      id: "collector",
+      definition: { type: "openai-chat", name: "Collector", enabled: true, endpoint: COLLECTOR, model: "model-1" },
+      apiKey: null,
+      base: baseOf(fake, "collector"),
+    });
+    expect(saved).toMatchObject({ ok: true });
+    expect(stored(fake)[0]).toMatchObject({ needsAttention: false, lastError: "" });
   });
 });
 

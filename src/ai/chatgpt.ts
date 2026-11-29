@@ -4,9 +4,10 @@
 
 import { DIAGNOSTICS, httpDiagnostic, serviceDiagnostic, usageLimitDiagnostic } from "../core/diagnostics";
 import { AccessPointError, REQUEST_TIMEOUT_MS } from "../core/chain";
+import { SendCancelled } from "../core/ports";
 import { llmInstructions, llmPayload, markerToken, parseLlmScore } from "../core/score";
 import type { AccessPoint, ChatGptAuth } from "../core/types";
-import { needsRefresh, PLAN_SCOPE, refreshTokens, revokeSession } from "./chatgptAuth";
+import { needsRefresh, PLAN_SCOPE, refreshTokens, RenewalKept, revokeSession } from "./chatgptAuth";
 import {
   confirmSend,
   errorCodeFromBody,
@@ -78,6 +79,21 @@ export async function settleRefreshes(): Promise<string[]> {
   return [...open];
 }
 
+/**
+ * Waits for the refresh of one access point, if one runs, and says whether it renewed a sign-in that had ended
+ * meanwhile without OpenAI confirming that the new session ended: signing out and removing the service say so then.
+ */
+export async function settleRefreshOf(id: string): Promise<boolean> {
+  const running = refreshes.get(id);
+  if (running === undefined) {
+    return false;
+  }
+  return running.then(
+    () => false,
+    (error: unknown) => error instanceof RenewedAfterEnd && error.sessionOpen,
+  );
+}
+
 /** The access token to use, renewed first when it is due, or always with renew. */
 async function freshAccessToken(point: AccessPoint, deps: ChatGptDeps, renew = false): Promise<string> {
   if (point.auth === null || point.auth.refreshToken === "") {
@@ -95,7 +111,16 @@ async function freshAccessToken(point: AccessPoint, deps: ChatGptDeps, renew = f
         try {
           refreshed = await refreshTokens(deps.fetch, current, deps.now());
         } catch (error) {
-          if (error instanceof AccessPointError && error.kind === "auth" && point.auth === current) {
+          if (error instanceof RenewalKept) {
+            if (point.auth !== current) {
+              // The sign-in ended while the renewal ran: the session the token holds is ended too.
+              throw new RenewedAfterEnd(!(await revokeSession(deps.fetch, { clientId: current.clientId, refreshToken: error.refreshToken })));
+            }
+            // A session that is still there, without a usable access token: its token is kept, so that it can be renewed
+            // or ended later, by signing out, removing the service or Reset.
+            point.auth = { ...current, accessToken: "", refreshToken: error.refreshToken, expiresAt: 0, scopes: error.scopes ?? current.scopes };
+            await deps.persist();
+          } else if (error instanceof AccessPointError && error.kind === "auth" && point.auth === current) {
             // The refresh token is unusable. Clear it and ask for a new sign-in.
             point.auth = { ...current, accessToken: "", refreshToken: "", expiresAt: 0 };
             await deps.persist();
@@ -253,12 +278,12 @@ export async function scoreChatGpt(point: AccessPoint, prompt: string, payload: 
   if (model === "") {
     throw new AccessPointError("transient", DIAGNOSTICS.noModelSelected);
   }
-  let text = await requestAnswer(model, prompt, payload, await freshAccessToken(point, deps), deps, true);
+  let text = await requestAnswer(point, model, prompt, payload, await freshAccessToken(point, deps), deps, true);
   if (text === null) {
     // An access token can end before its stored expiry (revoked early, or a local clock
     // that runs behind). It is renewed once before the access point needs attention. The
     // resend carries the mail again, so it is asked about again too.
-    text = await requestAnswer(model, prompt, payload, await freshAccessToken(point, deps, true), deps, false);
+    text = await requestAnswer(point, model, prompt, payload, await freshAccessToken(point, deps, true), deps, false);
   }
   const score = text === null ? null : parseLlmScore(text);
   if (score === null) {
@@ -269,6 +294,7 @@ export async function scoreChatGpt(point: AccessPoint, prompt: string, payload: 
 
 /** The answer text, or null after HTTP 401 when the caller may renew the token and ask again. */
 async function requestAnswer(
+  point: AccessPoint,
   model: string,
   prompt: string,
   payload: string,
@@ -278,6 +304,11 @@ async function requestAnswer(
 ): Promise<string | null> {
   const marker = markerToken();
   await confirmSend(deps.beforeSend);
+  // Signing out, removing the service and Reset take the sign-in out of the service before anything else: a request
+  // prepared before them never starts after them. Checked with nothing awaited before the request goes.
+  if (point.auth === null || point.auth.accessToken !== token) {
+    throw new SendCancelled();
+  }
   return withTimeout(REQUEST_TIMEOUT_MS, async (signal) => {
     const response = await deps.fetch(
       CHATGPT_RESPONSES_URL,
@@ -314,24 +345,27 @@ async function requestAnswer(
     }
     let output = "";
     let completed = false;
+    let tool = false;
+    /** The first failure of the answer. A refusal or an answer too long to be a score is read on to its end, because a tool in it wins. */
     let failure: AccessPointError | null = null;
     await readEventStream(response.body, (event) => {
       if (usesTool(event)) {
         // No request offers tools. An answer that uses one never counts, whatever else it says, and the service needs
         // attention: its model is steered by the mail or runs with tools of its own.
-        failure = new AccessPointError("tool", DIAGNOSTICS.toolCall);
+        tool = true;
         return true;
       }
       if (typeof event.type === "string" && event.type.startsWith("response.refusal.")) {
         // A refusal is about this one message: the next service is tried, and this one stays in use.
-        failure = new AccessPointError("transient", DIAGNOSTICS.refused);
-        return true;
+        failure ??= new AccessPointError("transient", DIAGNOSTICS.refused);
+        return false;
       }
       if (event.type === "response.output_text.delta" && typeof event.delta === "string") {
-        output += event.delta;
-        if (output.length > ANSWER_LIMIT) {
-          failure = new AccessPointError("setup", DIAGNOSTICS.tooLong);
-          return true;
+        if (failure === null) {
+          output += event.delta;
+          if (output.length > ANSWER_LIMIT) {
+            failure = new AccessPointError("setup", DIAGNOSTICS.tooLong);
+          }
         }
         return false;
       }
@@ -343,15 +377,18 @@ async function requestAnswer(
         const error = (event.type === "error" ? event : (event.response as { error?: unknown } | undefined)?.error) as
           | { code?: unknown }
           | undefined;
-        failure = planError(typeof error?.code === "string" ? error.code : "", 500, null, deps.now());
+        failure ??= planError(typeof error?.code === "string" ? error.code : "", 500, null, deps.now());
         return true;
       }
       if (event.type === "response.incomplete") {
-        failure = new AccessPointError("transient", DIAGNOSTICS.incomplete);
+        failure ??= new AccessPointError("transient", DIAGNOSTICS.incomplete);
         return true;
       }
       return false;
     });
+    if (tool) {
+      throw new AccessPointError("tool", DIAGNOSTICS.toolCall);
+    }
     if (failure !== null) {
       throw failure as AccessPointError;
     }

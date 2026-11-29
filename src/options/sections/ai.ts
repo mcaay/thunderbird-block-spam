@@ -1,9 +1,10 @@
 // AI: what is sent and when, the AI services (add from a preset, edit in place,
 // remove, reorder, enable, test), the ChatGPT plan sign-in, the cutoff and the prompt.
 
-import { CHATGPT_ORIGINS, USAGE_URL } from "../../ai/chatgptAuth";
+import { AUTHORIZE_URL, CHATGPT_ORIGINS, USAGE_URL } from "../../ai/chatgptAuth";
 import { isLoopbackHost, originPattern, validateEndpoint } from "../../ai/http";
-import { checkDefinition, destinationLabel, destinationOf, endpointOrigin, FIXED_ENDPOINTS, normalizeDefinition, PRESET_GROUPS, PRESETS, saveProblems } from "../../ai/presets";
+import { checkDefinition, destinationLabel, destinationOf, endpointOrigin, FIXED_ENDPOINTS, normalizeDefinition, PRESET_GROUPS, PRESETS, routeOf, saveProblems } from "../../ai/presets";
+import { onToolHold } from "../../core/chain";
 import type { AccessPointDefinition, DefinitionProblem, Preset } from "../../ai/presets";
 import { DIAGNOSTICS } from "../../core/diagnostics";
 import { KEY_APPROVED_DESTINATIONS } from "../../core/keys";
@@ -533,10 +534,26 @@ export function aiSection(shell: Shell): Section {
 
   /** Explains what is sent and asks for consent before sign-in. The terms of the programme require it. */
   function startChatGpt(accessPointId: string | null, afterScan: boolean | null = null): void {
+    // Where the mail goes: the address every scoring request posts to, and the host of the sign-in.
+    const scoring = routeOf({ type: "chatgpt", endpoint: "" }) ?? "";
+    const signInHost = new URL(AUTHORIZE_URL).host;
     void dialog({
       title: t("chatgptConsentTitle"),
-      // Removing the add-on alone leaves the session at OpenAI open: said where the sign-in is agreed to, and in the editor.
-      body: [t("chatgptConsentText"), t("consentWhat"), t("consentNever"), t("plainModelHint"), `${t("chatgptConsentManage")} ${t("chatgptRemoveFirst")}`],
+      body: [
+        h("p", {}, ...withDestination(t("chatgptConsentText", scoring), scoring)),
+        t("consentWhat"),
+        t("consentNever"),
+        t("plainModelHint"),
+        // Removing the add-on alone leaves the session at OpenAI open: said where the sign-in is agreed to, and in the
+        // editor. What a sign-in sends besides what the user types on OpenAI's page is in its details.
+        h(
+          "p",
+          {},
+          ...withDestination(t("chatgptConsentManage", signInHost), signInHost),
+          " ",
+          ...withMore(t("chatgptRemoveFirst"), learnMore(t("signInTitle"), t("chatgptSignInHints"))),
+        ),
+      ],
       confirmLabel: t("chatgptContinue"),
       onConfirm: async () => {
         // webRequest on the loopback address lets the add-on read the sign-in redirect.
@@ -837,7 +854,8 @@ export function aiSection(shell: Shell): Section {
     /** What the address field expects. The sentence about the placeholder is shown only while the address holds one. */
     const endpointHint = h("div", { class: "description" });
     const drawEndpointHint = (): void => {
-      const text = fixed ? t("endpointFixed") : tCode("endpointHint", type);
+      // An address that can be edited is exported as entered: a key never belongs in it.
+      const text = fixed ? t("endpointFixed") : `${tCode("endpointHint", type)} ${t("endpointKeyHint")}`;
       const whole = !fixed && /<[^<>]*>/.test(endpoint.value) ? `${text} ${t("endpointPlaceholder")}` : text;
       if (endpointHint.textContent !== whole) {
         endpointHint.textContent = whole;
@@ -1298,6 +1316,9 @@ export function aiSection(shell: Shell): Section {
       const point = model?.accessPoints.find((item) => item.id === id);
       if (point === undefined) {
         tests.delete(id);
+      } else if (result.kind === "ok" && result.score !== undefined && onToolHold(point)) {
+        // An answer of the service asked to use a tool: a sample that passes changes nothing, and the line says so.
+        tests.set(id, { text: t("apTestHeld", formatScore(result.score, stringsLocale())), kind: "caution", stamp: stateStamp(point) });
       } else {
         tests.set(id, { ...result, stamp: stateStamp(point) });
       }

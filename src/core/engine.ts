@@ -2,7 +2,7 @@
 // Everything here works against ports, so it runs unchanged under test.
 
 import { addressLike, normalizeAddress, parseSender } from "./address";
-import { AccessPointError } from "./chain";
+import { AccessPointError, onToolHold } from "./chain";
 import { COMMANDS } from "./commandNames";
 import type { CommandName } from "./commandNames";
 import { applyCommand, commandEffect, commandTarget, undoneEntries } from "./commands";
@@ -1603,19 +1603,30 @@ export class Engine {
     return summary;
   }
 
-  /** The Test button: scores the built-in sample email with one access point. */
+  /**
+   * The Test button, and the test right after Save: scores the built-in sample email with one access point. An answer
+   * that asks to use a tool holds the service, as it does with real mail. A test that passes clears what the service
+   * showed before, except that hold: only Save of the service clears it.
+   */
   async testAccessPoint(point: AccessPoint): Promise<AccessPointTestResult> {
     const { state, ai } = this.deps;
     try {
       const score = await ai.score(point, state.settings.prompt, SAMPLE_PAYLOAD);
-      if (point.needsAttention || point.cooldownUntil !== 0 || point.lastError !== "") {
-        point.needsAttention = false;
+      const held = onToolHold(point);
+      if ((point.needsAttention && !held) || point.cooldownUntil !== 0 || (point.lastError !== "" && !held)) {
+        point.needsAttention = held;
         point.cooldownUntil = 0;
-        point.lastError = "";
+        point.lastError = held ? point.lastError : "";
         await state.saveAccessPoints();
       }
       return { ok: true, score };
     } catch (error) {
+      if (error instanceof AccessPointError && error.kind === "tool") {
+        // A harmless sample proves nothing about the next message: the service gets no mail until it is edited and saved.
+        point.needsAttention = true;
+        point.lastError = error.message;
+        await state.saveAccessPoints();
+      }
       const message = error instanceof AccessPointError ? error.message : errorText(error);
       return { ok: false, error: message };
     }

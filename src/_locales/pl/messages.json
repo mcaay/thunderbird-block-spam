@@ -2231,6 +2231,18 @@
   "plainModelHint": {
     "message": "Użyj zwykłego modelu, bez narzędzi i konektorów do poczty, plików czy internetu, bo trafia do niego treść poczty od nieznanych nadawców."
   },
+  "chatgptNumberedName": {
+    "message": "Plan ChatGPT $1"
+  },
+  "chatgptSignInHints": {
+    "message": "Każde logowanie wysyła do OpenAI losowy identyfikator tej usługi, za każdym razem ten sam, a pierwsze także nazwę Block Spam. Ponowne logowanie w karcie otwartej przez Block Spam wskazuje też Twoje konto, aby OpenAI je zaproponowało: podaje jego adres w OpenAI, a jeśli nie było wylogowania, także token ID ostatniego logowania. Adres, który kopiujesz lub otwierasz w innej przeglądarce, nie zawiera żadnego z nich."
+  },
+  "apTestHeld": {
+    "message": "Przykładowa wiadomość otrzymała ocenę $1, ale usługa nie będzie używana, dopóki jej nie edytujesz i nie naciśniesz „Zapisz”."
+  },
+  "endpointKeyHint": {
+    "message": "Nie wpisuj klucza w adresie: eksport zachowuje adres tak, jak go wpisano, a na klucz jest pole „Klucz API”."
+  },
   "chatgptRemoveFirst": {
     "message": "Zanim usuniesz Block Spam, usuń tę usługę albo użyj „Zresetuj wszystko…”: wtedy OpenAI kończy logowanie, a samo usunięcie dodatku tego nie robi."
   },
@@ -2259,7 +2271,7 @@
     "message": "Wszystko inne zostało zresetowane, ale Thunderbird nie podał, jakie uprawnienia Block Spam nadal ma. Sprawdź je w sekcji Dodatki i motywy, w uprawnieniach Block Spam."
   },
   "warnConsentCarried": {
-    "message": "Wysyłanie poczty do usług AI zostało dozwolone w Block Spam, zanim Thunderbird zaczął o to pytać. Teraz Thunderbird sam przechowuje to uprawnienie: zezwól na nie, aby było tam widoczne i można je było tam cofnąć."
+    "message": "Wysyłanie poczty do usług AI zostało dozwolone w Block Spam, zanim Thunderbird zaczął o to pytać. Teraz Thunderbird sam przechowuje to uprawnienie: zezwól na nie, aby było tam widoczne i można je było tam cofnąć. Jeśli tam odmówisz, wysyłanie się zatrzyma."
   },
   "consentCarriedAllow": {
     "message": "Zezwól w Thunderbirdzie"
@@ -2343,19 +2355,16 @@
     "message": "Użycie własnego planu ChatGPT"
   },
   "chatgptConsentText": {
-    "message": "Block Spam będzie w tle wysyłać pocztę od nieznanych nadawców, czyli tych spoza obu list, do OpenAI, aby uzyskać prawdopodobieństwo spamu. Te żądania są wliczane do planu ChatGPT."
+    "message": "Block Spam będzie w tle wysyłać pocztę od nieznanych nadawców, czyli tych spoza obu list, do OpenAI na adres $1, aby uzyskać prawdopodobieństwo spamu. Te żądania są wliczane do planu ChatGPT."
   },
   "chatgptConsentManage": {
-    "message": "Logujesz się na stronie OpenAI. Block Spam nigdy nie widzi hasła. Użycie możesz w każdej chwili sprawdzić i ograniczyć w ustawieniach ChatGPT."
+    "message": "Logujesz się na stronie OpenAI pod adresem $1. Block Spam nigdy nie widzi hasła. Użycie możesz w każdej chwili sprawdzić i ograniczyć w ustawieniach ChatGPT."
   },
   "chatgptContinue": {
     "message": "Kontynuuj z ChatGPT"
   },
   "chatgptDefaultName": {
     "message": "Plan ChatGPT"
-  },
-  "chatgptNamedAccount": {
-    "message": "Plan ChatGPT ($1)"
   },
   "chatgptSignedOut": {
     "message": "Brak zalogowania."

@@ -10,6 +10,7 @@
 import { isServicePattern } from "../ai/http";
 import { DATA_COLLECTION } from "../tb/dataCollection";
 import { t } from "../tb/i18n";
+import { send } from "../tb/protocol";
 
 /** Needed with webRequest to read the ChatGPT sign-in redirect. */
 export const LOOPBACK_ORIGIN = "http://127.0.0.1/*";
@@ -143,7 +144,8 @@ export function requestAccess(origins: readonly string[], permissions: readonly 
 /**
  * Asks Thunderbird for both permissions to send mail, for consent given in the add-on before Thunderbird asked for
  * them: Thunderbird then records it, shows it and lets it be withdrawn. Must be called synchronously from a click
- * handler. Resolves to false when the user declines.
+ * handler. Resolves to false when the user declines: that answer counts, so the background stops sending (the
+ * consent carried over is cleared and the services say how to allow it again).
  */
 export function requestMailConsent(): Promise<boolean> {
   let pending: Promise<boolean>;
@@ -152,9 +154,11 @@ export function requestMailConsent(): Promise<boolean> {
   } catch (error) {
     return Promise.reject(error);
   }
-  return pending.then((granted) => {
+  return pending.then(async (granted) => {
     if (granted) {
       support.mailConsent = true;
+    } else {
+      await send("declineMailConsent", {});
     }
     return granted;
   });

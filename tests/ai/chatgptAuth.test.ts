@@ -414,6 +414,26 @@ describe("completeSignIn", () => {
     await expectSignInError(completeSignIn(forged.fetch, url, pending, NOW), "invalid-token");
     expect(revoked).toEqual(["refresh-9"]);
   });
+
+  it("ends the session of an exchange that returned a refresh token without an access token", async () => {
+    const REVOKE = "https://auth.openai.com/oauth/revoke";
+    for (const status of [200, 503]) {
+      const { pending, url } = await scenario();
+      const revoked: string[] = [];
+      const partial = fakeFetch({
+        [TOKEN_URL]: () => jsonResponse({ refresh_token: "refresh-7", scope: ALL_SCOPES }),
+        [DISCOVERY_URL]: () => jsonResponse({ issuer: ISSUER, revocation_endpoint: REVOKE }),
+        [REVOKE]: (request) => {
+          revoked.push(request.form.token ?? "");
+          return new Response("", { status });
+        },
+      });
+      await expect(completeSignIn(partial.fetch, url, pending, NOW)).rejects.toSatisfy(
+        (error) => error instanceof SignInError && error.code === "exchange-failed" && error.sessionOpen === (status !== 200),
+      );
+      expect(revoked).toEqual(["refresh-7"]);
+    }
+  });
 });
 
 const AUTH: ChatGptAuth = {

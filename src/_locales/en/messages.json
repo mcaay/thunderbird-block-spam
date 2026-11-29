@@ -2231,6 +2231,18 @@
   "plainModelHint": {
     "message": "Use a plain model, without tools or connectors to mail, files or the web, because the text of mail from unknown senders goes to it."
   },
+  "chatgptNumberedName": {
+    "message": "ChatGPT plan $1"
+  },
+  "chatgptSignInHints": {
+    "message": "Each sign\u2011in sends OpenAI a random identifier of this service, the same every time, and the first one also the name Block Spam. Signing in again in the tab that Block Spam opens also names your account, so that OpenAI offers it: its address at OpenAI and, unless you signed out, the ID token of the last sign\u2011in. The address you copy or open in another browser carries neither."
+  },
+  "apTestHeld": {
+    "message": "The sample scored $1, but the service stays out of use until you edit it and press “Save”."
+  },
+  "endpointKeyHint": {
+    "message": "Never put a key in the address: an export keeps the address as entered, and the field “API key” is for the key."
+  },
   "chatgptRemoveFirst": {
     "message": "Before you remove Block Spam, remove this service or use Reset: that ends the sign\u2011in at OpenAI, removing the add\u2011on alone does not."
   },
@@ -2259,7 +2271,7 @@
     "message": "Everything else was reset, but Thunderbird could not say which permissions Block Spam still has. Check them under Add\u2011ons and Themes, in the permissions of Block Spam."
   },
   "warnConsentCarried": {
-    "message": "Sending mail to AI services was allowed in Block Spam before Thunderbird asked about it. Thunderbird now keeps this permission itself: allow it so that it shows there and can be withdrawn there."
+    "message": "Sending mail to AI services was allowed in Block Spam before Thunderbird asked about it. Thunderbird now keeps this permission itself: allow it so that it shows there and can be withdrawn there. If you decline there, sending stops."
   },
   "consentCarriedAllow": {
     "message": "Allow in Thunderbird"
@@ -2343,19 +2355,16 @@
     "message": "Use your ChatGPT plan"
   },
   "chatgptConsentText": {
-    "message": "Block Spam will send mail from unknown senders, those on neither list, to OpenAI, in the background, to get a spam probability. These requests use your ChatGPT plan."
+    "message": "Block Spam will send mail from unknown senders, those on neither list, to OpenAI at $1, in the background, to get a spam probability. These requests use your ChatGPT plan."
   },
   "chatgptConsentManage": {
-    "message": "You sign in on the page of OpenAI. Block Spam never sees your password. You can review and limit the usage in ChatGPT settings at any time."
+    "message": "You sign in on the page of OpenAI, at $1. Block Spam never sees your password. You can review and limit the usage in ChatGPT settings at any time."
   },
   "chatgptContinue": {
     "message": "Continue with ChatGPT"
   },
   "chatgptDefaultName": {
     "message": "ChatGPT plan"
-  },
-  "chatgptNamedAccount": {
-    "message": "ChatGPT plan ($1)"
   },
   "chatgptSignedOut": {
     "message": "Not signed in."

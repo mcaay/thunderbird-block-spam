@@ -121,6 +121,11 @@ export interface Requests {
   giveBackHosts: { request: { origins: string[]; editor?: string }; result: null };
   /** Every host an open editor agreed to in its consent dialog: nothing gives them back while it is open. */
   holdHosts: { request: { editor: string; origins: string[] }; result: null };
+  /**
+   * The user declined Thunderbird's own prompt for the permissions to send mail ("Allow in Thunderbird"): the consent
+   * given in the add-on before Thunderbird asked no longer counts, so sending stops and the services say how to allow it.
+   */
+  declineMailConsent: { request: Record<string, never>; result: null };
   moveAccessPoint: { request: { id: string; direction: -1 | 1 }; result: null };
   testAccessPoint: { request: { id: string }; result: AccessPointTestResult };
   listModels: { request: { id: string }; result: ModelOption[] };

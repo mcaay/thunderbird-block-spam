@@ -4,7 +4,9 @@
 
 import { createAi } from "./ai";
 import type { Ai } from "./ai";
-import { CHATGPT_RESPONSES_URL, settleRefreshes } from "./ai/chatgpt";
+import { CHATGPT_RESPONSES_URL, settleRefreshes, settleRefreshOf } from "./ai/chatgpt";
+import { onToolHold } from "./core/chain";
+import { DIAGNOSTICS } from "./core/diagnostics";
 import {
   beginSignIn,
   CHATGPT_ORIGINS,
@@ -1251,6 +1253,23 @@ class SignInFailed extends Error {
   }
 }
 
+/**
+ * The name of a new ChatGPT plan service: what it is ("ChatGPT plan"), numbered from 2 on when a service has that name,
+ * never the address it signs in with, which the editor shows apart: the name goes into the Log and into backups.
+ */
+function newChatGptName(points: readonly AccessPoint[]): string {
+  const taken = new Set(points.map((point) => point.name));
+  const plain = t("chatgptDefaultName");
+  if (!taken.has(plain)) {
+    return plain;
+  }
+  let number = 2;
+  while (taken.has(t("chatgptNumberedName", String(number)))) {
+    number += 1;
+  }
+  return t("chatgptNumberedName", String(number));
+}
+
 async function finishSignIn(callbackUrl: string): Promise<void> {
   need();
   const pending = signIn;
@@ -1298,14 +1317,11 @@ async function completeAttempt(pending: StoredSignIn, callbackUrl: string): Prom
     if (point === undefined) {
       // Protection is on and nobody was learned yet: unless the user said "use it anyway", the service waits for the scan.
       waits = state.settings.protection && scanStillNeeded(state) && pending.afterScan !== false && !state.accessPoints.some((item) => item.enabled);
-      // The name says what the service is. Only a second such service carries the address, so that the two can be told apart.
-      const plain = t("chatgptDefaultName");
-      const taken = state.accessPoints.some((item) => item.name === plain);
       point = newAccessPoint(
         crypto.randomUUID(),
         {
           type: "chatgpt",
-          name: taken && auth.email !== "" ? t("chatgptNamedAccount", auth.email) : plain,
+          name: newChatGptName(state.accessPoints),
           enabled: !waits,
           endpoint: CHATGPT_RESPONSES_URL,
           model: "",
@@ -1321,9 +1337,13 @@ async function completeAttempt(pending: StoredSignIn, callbackUrl: string): Prom
     const ended = clearSignIn(true);
     ended.catch(() => undefined); // awaited below; this only keeps an early failure from going unhandled
     point.auth = auth;
-    point.needsAttention = false;
+    // A new sign-in clears what a missing or refused sign-in left, but not the hold after an answer that asked to use a
+    // tool: only Save in the editor clears that.
+    if (!onToolHold(point)) {
+      point.needsAttention = false;
+      point.lastError = "";
+    }
     point.cooldownUntil = 0;
-    point.lastError = "";
     await state.saveAccessPoints();
     if (waits) {
       await serviceAfterScan(state, need().engine, point);
@@ -2247,8 +2267,10 @@ const handlers: Handlers = {
     }
     const switched = point.enabled !== enabled;
     // Only the switch changes: what the service is and where it sends its mail stay as stored. Switching clears
-    // "needs attention" and the cool-down, as saving does.
-    Object.assign(point, { enabled, needsAttention: false, cooldownUntil: 0, lastError: "" });
+    // "needs attention" and the cool-down, as saving does, but not the hold after an answer that asked to use a tool:
+    // only Save in the editor clears that.
+    const held = onToolHold(point);
+    Object.assign(point, { enabled, needsAttention: held, cooldownUntil: 0, lastError: held ? point.lastError : "" });
     await state.saveAccessPoints();
     await releaseUnneededHosts(state.accessPoints, keep);
     if (switched) {
@@ -2271,7 +2293,8 @@ const handlers: Handlers = {
     await settleServiceWish(id);
     // A sign-in started again for this service ends with it.
     await cancelSignInOf([id]);
-    const revocationConfirmed = await revoke(auth);
+    // A renewal that ran meanwhile got a session of its own: it is ended too, and said when OpenAI did not confirm it.
+    const revocationConfirmed = (await revoke(auth)) && !(await settleRefreshOf(id));
     await syncApprovals(state.accessPoints, null);
     await releaseHosts((requiredOrigins(point) ?? []).filter((origin) => !keep.includes(origin)), state.accessPoints);
     await releaseUnneededHosts(state.accessPoints, keep);
@@ -2306,6 +2329,35 @@ const handlers: Handlers = {
     editorHolds.set(editor, new Set(origins));
     for (const oldest of [...editorHolds.keys()].slice(0, Math.max(0, editorHolds.size - EDITOR_HOLDS_LIMIT))) {
       editorHolds.delete(oldest);
+    }
+    return null;
+  },
+
+  async declineMailConsent() {
+    const { state } = need();
+    const granted = await browser.permissions.getAll().catch(() => null);
+    const collection = granted?.data_collection;
+    if (granted !== null && (!Array.isArray(collection) || DATA_COLLECTION.every((name) => collection.includes(name)))) {
+      // Thunderbird asks for no such permissions here, or grants both by now: the answer withdrew nothing.
+      return null;
+    }
+    // Declined in Thunderbird's own prompt: the consent given in Block Spam before Thunderbird asked counts no more.
+    // From now on both permissions are needed, as on a new installation, and the services say how to allow them again.
+    if (consentBeforePrompt) {
+      consentBeforePrompt = false;
+      await store.set({ [KEY_CONSENT_BEFORE_PROMPT]: false });
+    }
+    let changed = false;
+    for (const point of state.accessPoints) {
+      // A hold after an answer that asked to use a tool stays as it is: it gets no mail either, until it is saved.
+      if (!onToolHold(point) && (!point.needsAttention || point.lastError !== DIAGNOSTICS.consentWithdrawn)) {
+        point.needsAttention = true;
+        point.lastError = DIAGNOSTICS.consentWithdrawn;
+        changed = true;
+      }
+    }
+    if (changed) {
+      await state.saveAccessPoints();
     }
     return null;
   },
@@ -2422,17 +2474,21 @@ const handlers: Handlers = {
   async signOut(args) {
     const { state } = need();
     const point = findPoint(state, asId(args.id, "id"));
-    await cancelSignInOf([point.id]);
-    // Cleared before revoking, so that a token refresh still running is not installed.
+    // Taken out of the service before anything is awaited: a request prepared with it never starts (see
+    // requestAnswer in ai/chatgpt.ts), and a token refresh still running is not installed but ends its session.
     const auth = point.auth;
     if (auth !== null) {
       point.auth = signedOut(auth);
     }
+    // A hold after an answer that asked to use a tool stays until the service is saved, also across a new sign-in.
+    point.lastError = onToolHold(point) ? point.lastError : "";
     point.needsAttention = true;
-    point.lastError = "";
+    await cancelSignInOf([point.id]);
     await state.saveAccessPoints();
-    const revocationConfirmed = await revoke(auth);
-    return { revocationConfirmed };
+    const ended = await revoke(auth);
+    // A renewal that ran meanwhile got a session of its own: it is ended too, and said when OpenAI did not confirm it.
+    const renewedOpen = await settleRefreshOf(point.id);
+    return { revocationConfirmed: ended && !renewedOpen };
   },
 
   async clearLog() {

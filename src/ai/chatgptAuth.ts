@@ -6,6 +6,7 @@
 
 import { DIAGNOSTICS, httpDiagnostic, renewDiagnostic } from "../core/diagnostics";
 import { AccessPointError } from "../core/chain";
+import type { FailureKind } from "../core/chain";
 import type { ChatGptAuth } from "../core/types";
 import { errorCodeFromBody, knownErrorCode, postForm, request } from "./http";
 import type { FetchLike } from "./http";
@@ -293,6 +294,33 @@ interface TokenResponse {
   earliestRefreshAt: number;
 }
 
+/**
+ * The refresh token an answer of the token endpoint holds, read apart from the access token: an answer without a
+ * usable access token can still have opened a session, which is then ended or kept so that it can be. Empty without one.
+ */
+function returnedRefreshToken(body: unknown): string {
+  const token = typeof body === "object" && body !== null ? (body as { refresh_token?: unknown }).refresh_token : undefined;
+  return typeof token === "string" ? token : "";
+}
+
+/**
+ * A renewal that left no usable access token but a session to end: the refresh token it returned without an access
+ * token (rotation may have spent the old one), or the one whose end OpenAI did not confirm after the answer lost plan
+ * use. The caller keeps it in place of the old one, so that signing out, removing the service and Reset can still end
+ * that session and say when OpenAI does not confirm it.
+ */
+export class RenewalKept extends AccessPointError {
+  readonly refreshToken: string;
+  /** The scopes of the answer, or null to keep those of the sign-in. */
+  readonly scopes: string[] | null;
+
+  constructor(kind: FailureKind, message: string, refreshToken: string, scopes: string[] | null) {
+    super(kind, message);
+    this.refreshToken = refreshToken;
+    this.scopes = scopes;
+  }
+}
+
 function readTokenResponse(body: unknown): TokenResponse | null {
   if (typeof body !== "object" || body === null) {
     return null;
@@ -458,9 +486,12 @@ export async function completeSignIn(
     resource: RESOURCE,
   });
   const tokens = response.ok ? readTokenResponse(response.body) : null;
-  /** Refuses the sign-in, ending the session OpenAI issued, through the issuer-checked revocation. */
+  /**
+   * Refuses the sign-in, ending the session OpenAI issued, through the issuer-checked revocation: also the session of
+   * an answer that holds a refresh token without an access token.
+   */
   const refuse = async (error: SignInError): Promise<never> => {
-    const refreshToken = tokens?.refreshToken ?? "";
+    const refreshToken = returnedRefreshToken(response.body);
     const ended = refreshToken === "" ? true : await revokeSession(fetchFn, { clientId, refreshToken });
     throw ended ? error : new SignInError(error.code, error.detail, true);
   };
@@ -540,12 +571,23 @@ export async function refreshTokens(fetchFn: FetchLike, auth: ChatGptAuth, now: 
   }
   const tokens = readTokenResponse(response.body);
   if (tokens === null) {
+    // No access token. A new refresh token in the answer replaces the old one, which rotation may have spent, so that
+    // the sign-in can be renewed again, or ended.
+    const returned = returnedRefreshToken(response.body);
+    if (returned !== "" && returned !== auth.refreshToken) {
+      throw new RenewalKept("transient", renewDiagnostic("unexpected answer"), returned, null);
+    }
     throw new AccessPointError("transient", renewDiagnostic("unexpected answer"));
   }
   // An answer that names its scopes without plan use leaves nothing that may score: the renewable session it holds is
   // ended and the service needs a new sign-in, before any mail is posted. An answer without scopes keeps the earlier ones.
   if (tokens.scopes.length > 0 && !tokens.scopes.includes(PLAN_SCOPE)) {
-    await revokeSession(fetchFn, { clientId: auth.clientId, refreshToken: tokens.refreshToken !== "" ? tokens.refreshToken : auth.refreshToken });
+    const session = tokens.refreshToken !== "" ? tokens.refreshToken : auth.refreshToken;
+    if (!(await revokeSession(fetchFn, { clientId: auth.clientId, refreshToken: session }))) {
+      // OpenAI did not confirm the end: the token stays, without plan use, until signing out, removing the service or
+      // Reset ends the session, and they say so when OpenAI does not confirm it then either.
+      throw new RenewalKept("auth", renewDiagnostic("invalid_scope"), session, tokens.scopes);
+    }
     throw new AccessPointError("auth", renewDiagnostic("invalid_scope"));
   }
   return {

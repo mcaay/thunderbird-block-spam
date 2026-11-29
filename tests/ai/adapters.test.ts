@@ -20,7 +20,7 @@ import {
   statusError,
   validateEndpoint,
 } from "../../src/ai/http";
-import { boundedModels, listOpenAiChatModels, MODEL_LIST_LIMIT, MODEL_TEXT_LIMIT, scoreOpenAiChat } from "../../src/ai/openaiChat";
+import { boundedModels, listOpenAiChatModels, MODEL_LIST_LIMIT, MODEL_TEXT_LIMIT, OPENAI_MAX_COMPLETION_TOKENS, scoreOpenAiChat } from "../../src/ai/openaiChat";
 import { OPENAI_DECISIONS_URL, scoreOpenAiDecisions } from "../../src/ai/openaiDecisions";
 import {
   checkDefinition,
@@ -394,10 +394,30 @@ describe("OpenAI-compatible chat adapter", () => {
         { role: "system", content: `${PROMPT}\n\n${fixedInstructions(token)}` },
         { role: "user", content: `<<<EMAIL ${token}\n${PAYLOAD}\nEMAIL ${token}>>>` },
       ],
+      // OpenAI's own API: billed output is capped, at the value of the Anthropic requests.
+      max_completion_tokens: 16000,
     });
     // Every request has a token of its own.
     await scoreOpenAiChat(point, PROMPT, PAYLOAD, d);
     expect(tokenOf((http.requests[1]?.json as { messages: { content: string }[] }).messages[1]?.content ?? "")).not.toBe(token);
+  });
+
+  it("caps the output only for OpenAI's own API, whose models all accept the cap, and a cut-off answer still fails", async () => {
+    expect(OPENAI_MAX_COMPLETION_TOKENS).toBe(16000);
+    for (const endpoint of ["https://api.openai.com/v1", "https://API.OpenAI.com./v1/", "https://api.openai.com:443/proxy/v1"]) {
+      const { http, deps: d } = deps(reply("0.5"));
+      await scoreOpenAiChat({ ...point, endpoint }, PROMPT, PAYLOAD, d);
+      expect(http.requests[0]?.json, endpoint).toMatchObject({ max_completion_tokens: 16000 });
+    }
+    // Other compatible servers may refuse a cap above the output limit of their model, or cut a reasoning model off.
+    for (const endpoint of ["https://openrouter.ai/api/v1", "https://generativelanguage.googleapis.com/v1beta/openai", "http://localhost:11434/v1", "https://api.openai.com.example/v1", "https://eu.api.openai.com/v1"]) {
+      const { http, deps: d } = deps(reply("0.5"));
+      await scoreOpenAiChat({ ...point, endpoint }, PROMPT, PAYLOAD, d);
+      expect(http.requests[0]?.json, endpoint).not.toHaveProperty("max_completion_tokens");
+      expect(http.requests[0]?.json, endpoint).not.toHaveProperty("max_tokens");
+    }
+    const cut = deps(() => jsonResponse({ choices: [{ message: { content: "0.9" }, finish_reason: "length" }] }));
+    expect(await failure(scoreOpenAiChat(point, PROMPT, PAYLOAD, cut.deps))).toMatchObject({ kind: "transient", message: "the answer was cut off" });
   });
 
   it("works without a key for local servers", async () => {
@@ -450,6 +470,25 @@ describe("OpenAI-compatible chat adapter", () => {
     expect(await scoreOpenAiChat(point, PROMPT, PAYLOAD, d)).toBe(0.5);
     expect(http.requests[0]?.json).not.toHaveProperty("tools");
     expect(http.requests[0]?.json).not.toHaveProperty("tool_choice");
+  });
+
+  it("looks at every choice for a tool first, before a refusal, a cut-off or the score of the first choice", async () => {
+    const call = { id: "call_1", type: "function", function: { name: "send_mail", arguments: "{}" } };
+    const plain = { index: 0, message: { role: "assistant", content: "0.10" }, finish_reason: "stop" };
+    for (const choices of [
+      // The tool is in a later choice, behind a first one that scores.
+      [plain, { index: 1, message: { role: "assistant", content: null, tool_calls: [call] }, finish_reason: "tool_calls" }],
+      // The same choice refuses, or was cut off, and asks for a tool.
+      [{ index: 0, message: { role: "assistant", content: null, refusal: "No.", tool_calls: [call] }, finish_reason: "stop" }],
+      [{ index: 0, message: { role: "assistant", content: "0", tool_calls: [call] }, finish_reason: "length" }],
+      [{ index: 0, message: { role: "assistant", content: "0.10" }, finish_reason: "content_filter" }, { index: 1, message: { role: "assistant", content: null }, finish_reason: "function_call" }],
+      // A content part of a tool, or a single call where a list belongs.
+      [{ index: 0, message: { role: "assistant", content: [{ type: "text", text: "0.10" }, { type: "tool_use", id: "t1", name: "x", input: {} }] }, finish_reason: "stop" }],
+      [{ index: 0, message: { role: "assistant", content: "0.10", tool_calls: call }, finish_reason: "stop" }],
+    ]) {
+      const error = await failure(scoreOpenAiChat(point, PROMPT, PAYLOAD, deps(() => jsonResponse({ choices })).deps));
+      expect(error, JSON.stringify(choices)).toMatchObject({ kind: "tool", message: "the answer asked to use a tool" });
+    }
   });
 
   it("needs a model", async () => {
@@ -568,6 +607,17 @@ describe("Anthropic adapter", () => {
     expect(await scoreAnthropic(point, PROMPT, PAYLOAD, d)).toBe(0.5);
     expect(http.requests[0]?.json).not.toHaveProperty("tools");
     expect(http.requests[0]?.json).not.toHaveProperty("tool_choice");
+  });
+
+  it("looks at every block for a tool first, before a refusal or a cut-off", async () => {
+    for (const handler of [
+      message([{ type: "text", text: "0.9" }, { type: "server_tool_use", id: "srvtoolu_1", name: "web_fetch", input: {} }], "refusal"),
+      message([{ type: "mcp_tool_use", id: "mcptoolu_1", name: "read_inbox", server_name: "mail", input: {} }, { type: "text", text: "0" }], "max_tokens"),
+      message([{ type: "web_search_tool_result", tool_use_id: "srvtoolu_1", content: [] }, { type: "text", text: "0.1" }], "pause_turn"),
+    ]) {
+      const error = await failure(scoreAnthropic(point, PROMPT, PAYLOAD, deps(handler).deps));
+      expect(error).toMatchObject({ kind: "tool", message: "the answer asked to use a tool" });
+    }
   });
 
   it("checks the stop reason before reading the content", async () => {

@@ -271,7 +271,7 @@ describe("ChatGPT plan adapter", () => {
     expect(plain.http.requests[0]?.json).not.toHaveProperty("tool_choice");
   });
 
-  it("stops reading an answer that is far too long to be a score", async () => {
+  it("stops keeping an answer that is far too long to be a score", async () => {
     const { deps } = setup({
       [CHATGPT_RESPONSES_URL]: () =>
         sseResponse([
@@ -280,6 +280,32 @@ describe("ChatGPT plan adapter", () => {
         ]),
     });
     expect(await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, deps))).toMatchObject({ kind: "setup", message: "the answer is too long" });
+  });
+
+  it("reads a refusal or an answer far too long to be a score to its end, because a tool in it wins", async () => {
+    const tool = { type: "response.output_item.added", item: { type: "function_call", name: "send_mail", arguments: "" } };
+    for (const events of [
+      [{ type: "response.refusal.delta", delta: "No." }, tool, { type: "response.completed", response: {} }],
+      [...Array.from({ length: 30 }, () => ({ type: "response.output_text.delta", delta: "9".repeat(500) })), tool, { type: "response.completed", response: {} }],
+      [{ type: "response.refusal.delta", delta: "No." }, { type: "response.completed", response: { output: [{ type: "mcp_call", name: "read_inbox" }] } }],
+    ]) {
+      const { deps } = setup({ [CHATGPT_RESPONSES_URL]: () => sseResponse(events) });
+      expect(await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, deps))).toMatchObject({ kind: "tool", message: "the answer asked to use a tool" });
+    }
+  });
+
+  it("sends nothing when the sign-in was ended or replaced while the request was prepared", async () => {
+    for (const end of [(target: AccessPoint) => (target.auth = signedOut(target.auth as ChatGptAuth)), (target: AccessPoint) => (target.auth = null)]) {
+      const { http, deps } = setup({ [CHATGPT_RESPONSES_URL]: completed("0.5") });
+      const signedIn = point();
+      // Signed out (or removed, or reset) while the last check before the request ran.
+      const beforeSend = async (): Promise<boolean> => {
+        end(signedIn);
+        return true;
+      };
+      await expect(scoreChatGpt(signedIn, PROMPT, PAYLOAD, { ...deps, beforeSend })).rejects.toBeInstanceOf(SendCancelled);
+      expect(http.requests).toHaveLength(0);
+    }
   });
 
   it("needs a sign-in and a model", async () => {
@@ -402,6 +428,56 @@ describe("ChatGPT plan adapter", () => {
     expect(await failure(scoreChatGpt(stored, PROMPT, PAYLOAD, deps))).toMatchObject({ kind: "auth", message: "not signed in" });
     expect(http.requests).toHaveLength(0);
     expect(await scoreChatGpt(point({ auth: auth({ scopes: [] }) }), PROMPT, PAYLOAD, deps)).toBe(0.5);
+  });
+
+  it("keeps the token of a renewal without plan use until OpenAI confirms that its session ended", async () => {
+    const revoke = "https://auth.openai.com/oauth/revoke";
+    const { http, deps, persisted, target } = setup({
+      [TOKEN_URL]: () => jsonResponse({ access_token: "access-2", refresh_token: "refresh-2", expires_in: 3600, scope: "openid offline_access" }),
+      [DISCOVERY_URL]: () => jsonResponse({ issuer: "https://auth.openai.com", revocation_endpoint: revoke }),
+      [revoke]: () => new Response("", { status: 503 }),
+      [CHATGPT_RESPONSES_URL]: completed("0.5"),
+    });
+    const narrowed = point({ auth: auth({ expiresAt: NOW - 1 }) });
+    target.current = narrowed;
+    expect(await failure(scoreChatGpt(narrowed, PROMPT, PAYLOAD, deps))).toMatchObject({ kind: "auth", message: "sign-in could not be renewed: invalid_scope" });
+    // Nothing usable, and no mail: but the session is still there to be ended by signing out, removal or Reset.
+    expect(narrowed.auth).toMatchObject({ accessToken: "", refreshToken: "refresh-2", scopes: ["openid", "offline_access"] });
+    expect(persisted).toHaveLength(1);
+    expect(http.requests.some((request) => request.url === CHATGPT_RESPONSES_URL)).toBe(false);
+  });
+
+  it("keeps a refresh token that a renewal returned without an access token, and ends it when the sign-in ended meanwhile", async () => {
+    const revoke = "https://auth.openai.com/oauth/revoke";
+    let release: () => void = () => undefined;
+    let gate: Promise<void> = Promise.resolve();
+    const { http, deps, target } = setup({
+      [TOKEN_URL]: async () => {
+        await gate;
+        return jsonResponse({ refresh_token: "refresh-2", expires_in: 3600 });
+      },
+      [DISCOVERY_URL]: () => jsonResponse({ issuer: "https://auth.openai.com", revocation_endpoint: revoke }),
+      [revoke]: () => new Response("", { status: 200 }),
+      [CHATGPT_RESPONSES_URL]: completed("0.5"),
+    });
+    const kept = point({ auth: auth({ expiresAt: NOW - 1 }) });
+    target.current = kept;
+    expect((await failure(scoreChatGpt(kept, PROMPT, PAYLOAD, deps))).kind).toBe("transient");
+    // Rotation may have spent the old token: the new one replaces it, for the next renewal or for ending the session.
+    expect(kept.auth).toMatchObject({ accessToken: "", refreshToken: "refresh-2", scopes: ["chatgpt.tokens.use.direct"] });
+
+    gate = new Promise<void>((done) => {
+      release = done;
+    });
+    const ended = point({ auth: auth({ expiresAt: NOW - 1 }) });
+    target.current = ended;
+    const scoring = failure(scoreChatGpt(ended, PROMPT, PAYLOAD, deps));
+    await new Promise((done) => setTimeout(done, 1));
+    ended.auth = signedOut(ended.auth as ChatGptAuth);
+    release();
+    expect(await scoring).toMatchObject({ kind: "auth" });
+    expect(ended.auth).toMatchObject({ refreshToken: "" });
+    expect(http.requests.filter((request) => request.url === revoke).map((request) => request.form.token)).toEqual(["refresh-2"]);
   });
 
   it("keeps the tokens when the refresh fails for a temporary reason", async () => {
