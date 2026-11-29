@@ -3,6 +3,7 @@ import { NEWEST_COUNT, receivedTime, WINDOW_MS } from "../../src/core/engine";
 import { DIAGNOSTICS } from "../../src/core/diagnostics";
 import type { ScanProgress } from "../../src/core/engine";
 import { withAccountAi } from "../../src/core/folders";
+import { KEY_ENTRIES } from "../../src/core/keys";
 import { entryKey } from "../../src/core/lists";
 import { SendCancelled } from "../../src/core/ports";
 import { legacyProcessedId, processedId } from "../../src/core/processed";
@@ -867,6 +868,54 @@ describe("manual scan", () => {
     expect(result.scanned).toBe(4);
     expect(h.state.entries.size).toBe(4);
     expect((await reload(h.store)).entries.size).toBe(4);
+  });
+
+  /** Counts the writes of the lists, and fails them while `failing` says so. */
+  function watchEntryWrites(h: Harness, failing = false): { writes: number } {
+    const seen = { writes: 0 };
+    const set = h.store.set.bind(h.store);
+    h.store.set = async (items) => {
+      if (KEY_ENTRIES in items) {
+        seen.writes += 1;
+        if (failing) {
+          throw new Error("disk full");
+        }
+      }
+      await set(items);
+    };
+    return seen;
+  }
+
+  it("stores what it learned every few seconds and at the end of each folder, not after every page", async () => {
+    const h = await harness();
+    for (let index = 0; index < 6; index += 1) {
+      h.mail.put(SENT1, { recipients: [`a@domain${index}.example`], date: h.clock.now - index * DAY });
+    }
+    h.mail.put(SENT2, { recipients: ["b@other.example"] });
+    const seen = watchEntryWrites(h);
+    const result = await h.engine.scan({ from: null, to: null }, () => undefined, () => false);
+    expect(result).toMatchObject({ scanned: 7, added: 7, errors: [] });
+    // Three pages in the first folder and one in the second: one write for each folder.
+    expect(seen.writes).toBe(2);
+    expect((await reload(h.store)).entries.size).toBe(7);
+    // Once five seconds have passed, the next page is stored too.
+    h.mail.put(SENT1, { recipients: ["c@third.example"] });
+    h.mail.put(SENT1, { recipients: ["d@fourth.example"] });
+    h.mail.put(SENT1, { recipients: ["e@fifth.example"] });
+    const later = watchEntryWrites(h);
+    await h.engine.scan({ from: null, to: null }, () => {
+      h.clock.now += 6000;
+    }, () => false);
+    expect(later.writes).toBeGreaterThan(1);
+  });
+
+  it("is not complete when what it learned cannot be stored", async () => {
+    const h = await harness();
+    h.mail.put(SENT1, { recipients: ["a@one.example"] });
+    watchEntryWrites(h, true);
+    const result = await h.engine.scan({ from: null, to: null }, () => undefined, () => false);
+    expect(result.errors.length).toBeGreaterThan(0);
+    expect(result.errors.at(-1)).toBe("disk full");
   });
 
   it("runs the screening sweep once, at the end", async () => {

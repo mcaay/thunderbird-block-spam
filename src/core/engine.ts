@@ -45,6 +45,8 @@ export const RECENT_MS = (PROCESSED_KEEP_DAYS - 2) * 24 * 60 * 60 * 1000;
 export const NEWEST_COUNT = 100;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MOVE_BATCH = 100;
+/** How often a scan stores the entries it learned, besides at the end of each folder and at its end. */
+const SCAN_SAVE_MS = 5000;
 const RECIPIENT_CACHE_LIMIT = 5000;
 
 export interface EngineDeps {
@@ -957,6 +959,16 @@ export class Engine {
       }
     }
 
+    // Every store writes the whole lists, so the learned entries are stored now and then, not after every page.
+    let unsaved = false;
+    let savedAt = this.deps.now();
+    const save = async (): Promise<void> => {
+      if (unsaved) {
+        await state.saveEntries();
+        unsaved = false;
+        savedAt = this.deps.now();
+      }
+    };
     scanning: for (const [index, folder] of folders.entries()) {
       progress.folderIndex = index + 1;
       progress.folder = folder;
@@ -990,7 +1002,10 @@ export class Engine {
           }
           if (changed > 0) {
             progress.added += changed;
-            await state.saveEntries();
+            unsaved = true;
+          }
+          if (this.deps.now() - savedAt >= SCAN_SAVE_MS) {
+            await save();
           }
           onProgress({ ...progress });
           if (isCancelled()) {
@@ -998,10 +1013,19 @@ export class Engine {
             break scanning;
           }
         }
+        await save();
       } catch (error) {
         progress.errors.push(`${folder.path}: ${errorText(error)}`);
         this.warn(`Sent folder ${folder.path} could not be scanned`, error);
       }
+    }
+
+    try {
+      // Also after Cancel and errors: what was learned is kept. A scan whose entries could not be stored is not complete.
+      await save();
+    } catch (error) {
+      progress.errors.push(errorText(error));
+      this.warn("The entries the scan learned could not be stored", error);
     }
 
     // After a scan the screening sweep runs once, at the end.
