@@ -1,7 +1,7 @@
 // Log: the last 5000 decisions, newest first, with filters by decision, by time and by
 // account, a search, and one action per row that undoes the decision where it is seen.
 
-import { buildPublicDomains, parseSender } from "../../core/address";
+import { buildPublicDomains } from "../../core/address";
 import type { LogActionOutcome, LogActionUndo } from "../../core/engine";
 import { entriesFromArray } from "../../core/lists";
 import type { EntryMap } from "../../core/lists";
@@ -89,28 +89,25 @@ export function logSection(): Section {
   const gone = new Map<string, "gone" | "ambiguous">();
 
   const undoHint = h("span");
+  /** Another filter, period, account or search: the first page of what matches, nothing marked. */
+  const refilter = (): void => {
+    limit = LOG_PAGE;
+    highlighted = null;
+    draw();
+  };
   const filter = h(
     "select",
     {
       id: "log-filter",
       // The label next to it says "Show:". The name says what is shown.
       attrs: { "aria-label": t("logFilterName") },
-      onchange: () => {
-        limit = LOG_PAGE;
-        highlighted = null;
-        draw();
-      },
+      onchange: refilter,
     },
     option("all", t("logAll")),
     ...OUTCOMES.map((outcome) => option(outcome, tCode("outcome", outcome))),
     option("tests", t("logTests")),
     option("observed", t("logObserved")),
   );
-  const refilter = (): void => {
-    limit = LOG_PAGE;
-    highlighted = null;
-    draw();
-  };
   const period = h(
     "select",
     { id: "log-period", onchange: refilter, attrs: { "aria-label": t("logPeriodLabel") } },
@@ -123,11 +120,7 @@ export function logSection(): Section {
     id: "log-search",
     placeholder: t("logSearch"),
     attrs: { "aria-label": t("logSearchLabel") },
-    oninput: () => {
-      limit = LOG_PAGE;
-      highlighted = null;
-      draw();
-    },
+    oninput: refilter,
   });
   const rows = h("tbody", { attrs: { role: "rowgroup" } });
   /** The table body is one tab stop: the arrow keys move between its rows and between the controls of a row, and Tab leaves it for what follows. */
@@ -252,16 +245,23 @@ export function logSection(): Section {
     const parts = [listedForged ? t("notifyForgedBlocked", outcome.target.value) : tCode("logResult", said.code, ...said.args)];
     if (outcome.move === "moved") {
       parts.push(t(white ? "logMovedInbox" : "logMovedJunk"));
-    } else if (outcome.move === "not-found") {
-      parts.push(t("logMoveNotFound"));
-    } else if (outcome.move === "ambiguous") {
-      parts.push(t("logMoveAmbiguous"));
     } else if (outcome.move === "no-folder") {
       parts.push(t(white ? "logMoveNoInbox" : "logMoveNoJunk"));
-    } else if (outcome.move === "failed") {
-      parts.push(t("logMoveFailed", isolated(outcome.failure)));
+    } else {
+      parts.push(...missedMove(outcome));
     }
     return parts.join(" ");
+  }
+
+  /** What a row says about a move that did not happen: the message is gone, there are several, or the move failed. */
+  function missedMove(outcome: { move: string; failure: string }): string[] {
+    if (outcome.move === "not-found") {
+      return [t("logMoveNotFound")];
+    }
+    if (outcome.move === "ambiguous") {
+      return [t("logMoveAmbiguous")];
+    }
+    return outcome.move === "failed" ? [t("logMoveFailed", isolated(outcome.failure))] : [];
   }
 
   function act(entry: LogEntry, key: string, action: LogAction): void {
@@ -295,12 +295,8 @@ export function logSection(): Section {
       const folder = model === null ? null : folderView(model, data.move.from);
       const place = folder === null ? "folder" : backPlace(folder.specialUse);
       parts.push(place === "folder" ? tCode("logBack", place, isolated(folder?.name ?? data.move.from.path.replace(/^\//, ""))) : tCode("logBack", place));
-    } else if (outcome.move === "not-found") {
-      parts.push(t("logMoveNotFound"));
-    } else if (outcome.move === "ambiguous") {
-      parts.push(t("logMoveAmbiguous"));
-    } else if (outcome.move === "failed") {
-      parts.push(t("logMoveFailed", isolated(outcome.failure)));
+    } else {
+      parts.push(...missedMove(outcome));
     }
     return parts.join(" ");
   }
@@ -335,11 +331,11 @@ export function logSection(): Section {
 
   /** What one action of a row would do, given the decision and the lists as they are now. Its label names exactly what it changes. */
   function offerOf(entry: LogEntry, action: LogAction): Offer | null {
-    const sender = parseSender(entry.sender);
-    if (sender === null || lists === null) {
+    if (lists === null) {
       return null;
     }
-    // One of the user's own addresses: logOffer offers only Block, which moves the message and lists nobody.
+    // Null without a sender to act on. One of the user's own addresses: logOffer offers only Block, which moves the
+    // message and lists nobody.
     const offered = logOffer(lists, entry, action);
     if (offered === null) {
       return null;
