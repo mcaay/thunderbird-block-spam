@@ -244,40 +244,43 @@ export function sameRequest(a: RequestFields, b: RequestFields): boolean {
 }
 
 /**
- * What follows the reservation of a request: the checks of the AI layer (consent, the host and the agreed
- * destination), then `go`, the caller's own check, which awaits nothing, so that nothing is awaited between the last
- * check and the request. A request that is not to go, or whose check failed, takes back its note (`release`), so that
- * nothing says it was sent; the failure is passed on.
+ * The check right before a request goes, for a decision and for a test of selected messages: the request as the AI
+ * layer read it, read before anything is awaited, is `wanted`; it is reserved (`reserve`; a reservation that cannot be
+ * stored sends nothing); the checks of the AI layer pass (consent, the host and the agreed destination); and then, with
+ * nothing awaited before it goes, it is `wanted` again, the service is still there, switched on and holds the request
+ * that was checked, and the user's agreement still covers its route. A service saved or replaced while the reservation
+ * was stored sends nothing. A request that is not to go, or whose check failed, takes back its note (`release`), so
+ * that nothing says it was sent; the failure is passed on.
  */
-export async function afterReservation(checks: () => Promise<void>, go: () => boolean, release: () => Promise<void>): Promise<boolean> {
+export async function reserveThenCheck(
+  point: AccessPoint,
+  checks: () => Promise<void>,
+  wanted: (point: AccessPoint) => boolean,
+  reserve: (point: AccessPoint) => Promise<() => Promise<void>>,
+  live: { readonly accessPoints: readonly AccessPoint[] },
+  routeApproved?: (point: AccessPoint) => boolean,
+): Promise<boolean> {
+  const request = requestOf(point);
+  if (!wanted(point)) {
+    return false;
+  }
+  let release: () => Promise<void>;
+  try {
+    release = await reserve(point);
+  } catch {
+    return false;
+  }
   let sends = false;
   try {
     await checks();
-    sends = go();
+    const current = live.accessPoints.find((item) => item.id === point.id);
+    sends = wanted(point) && current !== undefined && current.enabled && sameRequest(current, request) && (routeApproved?.(current) ?? true);
     return sends;
   } finally {
     if (!sends) {
       await release();
     }
   }
-}
-
-/**
- * Asked last before a request goes, after its reservation was stored: the service is still there, switched on and
- * holds the request that was checked, and the user's agreement still covers its route. A service saved or replaced
- * while the reservation was stored sends nothing.
- */
-export function sendsAsChecked(
-  points: readonly AccessPoint[],
-  point: AccessPoint,
-  request: RequestFields,
-  routeApproved?: (point: AccessPoint) => boolean,
-): boolean {
-  const live = points.find((item) => item.id === point.id);
-  if (live === undefined || !live.enabled) {
-    return false;
-  }
-  return sameRequest(live, request) && (routeApproved?.(live) ?? true);
 }
 
 /**

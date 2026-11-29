@@ -11,6 +11,7 @@ import { decideMessage, errorText, isDeferred, MessageReader, REASONS, scorePayl
 import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtected, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders } from "./folders";
+import { forwardKeptAway } from "./forward";
 import { learnRecipients, sentByUser, syncIdentities } from "./learning";
 import { entryKey, keyOf, matchSender, sameEntry, writtenAt } from "./lists";
 import { logEntry, REASON_SENT_UNREADABLE, REASON_UNDECIDED } from "./log";
@@ -21,7 +22,7 @@ import { SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort } from "./ports";
 import { folderKey, FolderNotFound, sameFolder } from "./ports";
 import { legacyProcessedId, PROCESSED_KEEP_DAYS, processedId } from "./processed";
-import { afterReservation, forwardResolution, requestOf, sendsAsChecked } from "./recent";
+import { forwardResolution, reserveThenCheck } from "./recent";
 import { isSpam } from "./score";
 import type { AppState, ProcessedKind } from "./state";
 import type { AccessPoint, Entry, FolderRef, ListName, LogEntry, MessageInfo, Scope, Sender, Target } from "./types";
@@ -1603,7 +1604,7 @@ export class Engine {
         continue;
       }
       /** A forward whose original sender cannot be found, which the user keeps away from AI services: a test keeps it too. */
-      const forwardKept = (): boolean => effective.sender === null && effective.forwarder !== null && state.settings.forwardUnresolved === "never";
+      const forwardKept = (): boolean => forwardKeptAway(effective, state.settings);
       if (forwardKept()) {
         summary.failed += 1;
         await state.log(await tested({ outcome: "no-verdict", reason: REASONS.forwardUnresolved, detail: "" }));
@@ -1623,24 +1624,11 @@ export class Engine {
         state.accessPoints.some((item) => item.id === point.id && item.enabled && confirmed(item));
       let result: Awaited<ReturnType<typeof scorePayload>>;
       try {
-        const asked = async (point: AccessPoint, checks: () => Promise<void>): Promise<boolean> => {
-          // As for a decision: the request as read, reserved, then consent and the grants, then checked again with
-          // nothing awaited before it goes.
-          const request = requestOf(point);
-          if (!mayGo(point)) {
-            return false;
-          }
-          let release: () => Promise<void>;
-          try {
-            const dispatch = { accountId: message.accountId, account: context.accountName(message.accountId), copy, service: point.id, name: point.name, time: now(), test: true };
-            release = await state.reserveDispatch(dispatch, false, now());
-          } catch {
-            return false;
-          }
-          return afterReservation(checks, () => mayGo(point) && sendsAsChecked(state.accessPoints, point, request, this.deps.routeApproved), release);
-        };
+        // As for a decision: the request as read, reserved, then consent and the grants, then checked again.
+        const reserve = (point: AccessPoint): Promise<() => Promise<void>> =>
+          state.reserveDispatch({ accountId: message.accountId, account: context.accountName(message.accountId), copy, service: point.id, name: point.name, time: now(), test: true }, false, now());
         // A service the user did not confirm is left out of the chain, so that the others are still asked.
-        result = await scorePayload({ state, ai: this.notingAi(sent), now }, payload, undefined, asked, confirmed);
+        result = await scorePayload({ state, ai: this.notingAi(sent), now }, payload, undefined, (point, checks) => reserveThenCheck(point, checks, mayGo, reserve, state, this.deps.routeApproved), confirmed);
       } catch (error) {
         // The mail may have gone out before the failure: an entry says where, and the failure goes on as before.
         if (sent.length > 0) {

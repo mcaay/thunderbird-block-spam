@@ -1,7 +1,7 @@
 // Effective sender resolution, including wrapped forwards.
 
 import { addressLike, normalizeAddress, parseSender } from "./address";
-import type { Sender } from "./types";
+import type { Sender, Settings } from "./types";
 
 /** The default labels of earlier versions: settings that still hold exactly these get the labels of more languages. */
 export const EARLIER_FORWARD_LABELS: readonly string[] = ["From:", "Od:", "Nadawca:"];
@@ -38,6 +38,11 @@ export const FORWARD_BODY_LIMIT = 20000;
  * keeps the address patterns fast on one long line written by a sender.
  */
 export const FORWARD_LINE_LIMIT = 998;
+
+/** A forward whose original sender cannot be found, which the user keeps away from AI services. */
+export function forwardKeptAway(effective: Pick<EffectiveSender, "sender" | "forwarder">, settings: Pick<Settings, "forwardUnresolved">): boolean {
+  return effective.sender === null && effective.forwarder !== null && settings.forwardUnresolved === "never";
+}
 
 /** "unreadable": Thunderbird's parser failed (an exception, not a malformed value), so the sender is not known now. */
 export type SenderSource = "from" | "x-original-from" | "x-original-sender" | "attachment" | "body" | "none" | "unreadable";

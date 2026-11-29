@@ -6,7 +6,7 @@ import { authSample, checkSender, explicitFailure } from "./authResults";
 import { isAvailable, runChain } from "./chain";
 import type { ChainResult } from "./chain";
 import { accountAsksAi, accountProtected, resolveSentFolders } from "./folders";
-import { resolveEffectiveSender } from "./forward";
+import { forwardKeptAway, resolveEffectiveSender } from "./forward";
 import type { EffectiveSender } from "./forward";
 import { DELIVERY_HEADERS, learnRecipients, sentByUser } from "./learning";
 import type { SentCopyContext } from "./learning";
@@ -18,7 +18,7 @@ import { MoveCancelled, moveMessages } from "./move";
 import { buildPayload, MAX_BODY_MESSAGE_SIZE, SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort, MimePart, SendGuard } from "./ports";
 import { ReadTimedOut, sameFolder } from "./ports";
-import { afterReservation, forwardResolution, requestOf, sendsAsChecked } from "./recent";
+import { forwardResolution, reserveThenCheck } from "./recent";
 import { isSpam } from "./score";
 import type { AppState } from "./state";
 import type { AccessPoint, Action, Entry, FolderRef, LogEntry, MessageInfo, Outcome, Sender, Target } from "./types";
@@ -668,7 +668,7 @@ export interface DecisionDeps {
   state: AppState;
   mail: MailPort;
   ai: AiPort;
-  /** True while the user's agreement covers the route a request of this service takes, see sendsAsChecked. */
+  /** True while the user's agreement covers the route a request of this service takes, see reserveThenCheck. */
   routeApproved?(point: AccessPoint): boolean;
   now: () => number;
   accountName(accountId: string): string;
@@ -1017,7 +1017,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     return withoutVerdict(REASONS.aiOffAccount);
   }
 
-  if (effective.sender === null && effective.forwarder !== null && state.settings.forwardUnresolved === "never") {
+  if (forwardKeptAway(effective, state.settings)) {
     // The user keeps forwarded mail whose original sender cannot be found away from AI services.
     return finish("no-verdict", "none", REASONS.forwardUnresolved, "");
   }
@@ -1060,32 +1060,22 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     listed() === null &&
     !coAuthorListed() &&
     !keptAsReply() &&
-    !(effective.sender === null && effective.forwarder !== null && state.settings.forwardUnresolved === "never") &&
+    !forwardKeptAway(effective, state.settings) &&
     forwardResolution(state.settings) === resolvedWith &&
     state.accessPoints.some((item) => item.id === point.id && item.enabled);
   // The message counts against the hourly ceiling once, when its first request is reserved: a failure before that
   // costs nothing, and a request called off after it still counts, which errs on the side of sending less.
   let counted = false;
-  const result = await scorePayload(deps, payload, (point) => !wanted(point), async (point, checks) => {
-    // The request as the AI layer read it, read before anything here is awaited.
-    const request = requestOf(point);
-    if (!wanted(point)) {
-      return false;
-    }
-    // Reserved first: the request is on the record, and the message counted at its first request, before anything
-    // goes. A reservation that cannot be stored sends nothing.
-    let release: () => Promise<void>;
-    try {
-      const dispatch = { accountId: message.accountId, account: deps.accountName(message.accountId), copy: await processedId(message), service: point.id, name: point.name, time: now(), test: false };
-      release = await state.reserveDispatch(dispatch, !counted, now());
-    } catch {
-      return false;
-    }
+  // Reserved first: the request is on the record, and the message counted at its first request, before anything goes.
+  // Then consent and the grants, and then everything again: a change cancels, the note goes, and the message is decided
+  // again by a later check.
+  const reserve = async (point: AccessPoint): Promise<() => Promise<void>> => {
+    const dispatch = { accountId: message.accountId, account: deps.accountName(message.accountId), copy: await processedId(message), service: point.id, name: point.name, time: now(), test: false };
+    const release = await state.reserveDispatch(dispatch, !counted, now());
     counted = true;
-    // Then consent and the grants, and then everything again, with nothing awaited before the request goes: a change
-    // cancels, the note goes, and the message is decided again by a later check.
-    return afterReservation(checks, () => wanted(point) && sendsAsChecked(state.accessPoints, point, request, deps.routeApproved), release);
-  });
+    return release;
+  };
+  const result = await scorePayload(deps, payload, (point) => !wanted(point), (point, checks) => reserveThenCheck(point, checks, wanted, reserve, state, deps.routeApproved));
   if (result.verdict !== null) {
     entry.score = result.verdict.score;
     entry.accessPoint = result.verdict.accessPoint;
