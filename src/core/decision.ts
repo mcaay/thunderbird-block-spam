@@ -8,7 +8,8 @@ import type { ChainResult } from "./chain";
 import { accountAsksAi, accountProtected } from "./folders";
 import { resolveEffectiveSender } from "./forward";
 import type { EffectiveSender } from "./forward";
-import { learnRecipients } from "./learning";
+import { DELIVERY_HEADERS, learnRecipients, sentByUser } from "./learning";
+import type { SentCopyContext } from "./learning";
 import { entryKey, keyOf, matchSender } from "./lists";
 import { neverBlockedDomains } from "./logAction";
 import { logEntry } from "./log";
@@ -1114,17 +1115,19 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
  * The headers a server writes when it receives a message. A copy of the user's own message outside a Sent folder
  * holds none of them: one that holds one, or whose headers cannot be read, arrived from somebody else.
  */
-const RECEIVED_HEADERS = ["received", "authentication-results", "delivered-to"] as const;
+const RECEIVED_HEADERS = ["received", ...DELIVERY_HEADERS] as const;
 
 /**
  * Looks up the messages a reply names in its account and learns the recipients of each one that is the user's own:
- * in a Sent folder, or written by one of the user's addresses. A From is written by whoever sends a message, so a
- * copy written by one of the user's addresses counts outside a Sent folder only when it was never received: not in a
- * folder that receives mail (an Inbox, a monitored folder, Spam, a screening folder), never handled as incoming mail,
- * and with headers that can be read and carry nothing a receiving server writes (Received, Authentication-Results,
- * Delivered-To): a forged message filed in an archive, in the trash or by a server rule, also one older than the
- * record of handled mail, arrived like any other. True when one was found, "incomplete" when a recipient of it could
- * not be read. A lookup that fails finds nothing.
+ * written by one of the user's addresses, and kept in a Sent folder or never received. A copy in a Sent folder counts
+ * as the Sent watch counts it (see sentByUser in core/learning.ts): one that a receiving server delivered counts only
+ * when the account's server verified its From. A From is written by whoever sends a message, so a copy outside a Sent
+ * folder counts only when it was never received: not in a folder that receives mail (an Inbox, a monitored folder,
+ * Spam, a screening folder), never handled as incoming mail, and with headers that can be read and carry nothing a
+ * receiving server writes (Received, Authentication-Results, Delivered-To, X-Original-To): a forged message filed in
+ * an archive, in the trash or by a server rule, also one older than the record of handled mail, arrived like any
+ * other. True when one was found, "incomplete" when a recipient of it could not be read. A lookup that fails finds
+ * nothing.
  */
 async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: readonly string[]): Promise<boolean | "incomplete"> {
   const { state, mail, now } = deps;
@@ -1138,17 +1141,23 @@ async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: rea
   } catch {
     return false;
   }
-  const stamped = async (copy: MessageInfo): Promise<boolean> => {
-    try {
-      const headers = await mail.headers(copy.id);
-      return RECEIVED_HEADERS.some((name) => (headers[name] ?? []).some((value) => value.trim() !== ""));
-    } catch {
+  const sentCopy: SentCopyContext = { own, publicDomains: state.publicDomains, usualId: state.authServ.usual(message.accountId), usualCount: state.authServ.usualCount(message.accountId) };
+  /** Whether the user wrote a copy by one of the user's addresses; `headers` reads its headers once. */
+  const usersCopy = async (copy: MessageInfo, author: Sender, headers: () => Promise<Record<string, string[]>>): Promise<boolean> => {
+    if (sent.some((folder) => sameFolder(folder, copy.folder))) {
       // Headers that cannot be read say nothing of where the copy came from.
-      return true;
+      return sentByUser([author], headers, sentCopy).catch(() => false);
+    }
+    if (receiving.some((folder) => sameFolder(folder, copy.folder)) || state.isProcessed("in", await processedId(copy))) {
+      return false;
+    }
+    try {
+      const read = await headers();
+      return !RECEIVED_HEADERS.some((name) => (read[name] ?? []).some((value) => value.trim() !== ""));
+    } catch {
+      return false;
     }
   };
-  const received = async (copy: MessageInfo): Promise<boolean> =>
-    receiving.some((folder) => sameFolder(folder, copy.folder)) || state.isProcessed("in", await processedId(copy)) || (await stamped(copy));
   let found = false;
   let incomplete = false;
   for (const id of ids) {
@@ -1166,8 +1175,10 @@ async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: rea
     }
     for (const copy of copies) {
       const author = parseSender(copy.author) ?? parseSender(addressLike(copy.author) ?? "");
-      // Written by the user, as the Sent watch requires, and either kept in a Sent folder or never received by a server.
-      const mine = author !== null && own.has(author.address) && (sent.some((folder) => sameFolder(folder, copy.folder)) || !(await received(copy)));
+      let read: Promise<Record<string, string[]>> | null = null;
+      const headers = (): Promise<Record<string, string[]>> => (read ??= mail.headers(copy.id));
+      // Written by one of the user's addresses, and either kept in a Sent folder as the user's or never received.
+      const mine = author !== null && own.has(author.address) && (await usersCopy(copy, author, headers));
       if (!mine) {
         continue;
       }

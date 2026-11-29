@@ -481,6 +481,29 @@ describe("a reply from an unknown sender", () => {
     expect(h.log().map((entry) => [entry.sender, entry.reason])).toEqual(replies.map(([author]) => [author, "ai-below"]));
   });
 
+  it("takes a copy in Sent that a receiving server delivered for the user's own only when the account's server verified the user's From", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.1;
+    const old = h.clock.now - 30 * DAY;
+    // Forged in the user's name, delivered and filed into Sent by a server rule; then the attacker answers it.
+    const forged = h.mail.put(SENT1, {
+      author: "me@mycompany.example",
+      recipients: ["attacker@evil.example"],
+      date: old,
+      headers: { "delivered-to": ["me@mycompany.example"], "authentication-results": [`${SERVER}; dmarc=fail header.from=mycompany.example`] },
+    });
+    const copied = h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["anna@verified.example"], date: old, headers: { "x-original-to": ["me@mycompany.example"], ...verifiedBy("mycompany.example") } });
+    h.mail.put(INBOX1, { author: "attacker@evil.example", date: arrived(h), headers: { "in-reply-to": [`<${forged.headerMessageId}>`] } });
+    h.mail.put(INBOX1, { author: "anna@verified.example", date: arrived(h), headers: { "in-reply-to": [`<${copied.headerMessageId}>`] } });
+    await h.engine.tick();
+    await h.engine.tick();
+    expect(h.state.entries.get(entryKey("domain", "evil.example", "all"))).toBeUndefined();
+    expect(h.log().map((entry) => [entry.sender, entry.outcome, entry.reason])).toEqual([
+      ["anna@verified.example", "trusted", "white-domain"],
+      ["attacker@evil.example", "passed", "ai-below"],
+    ]);
+  });
+
   it("with replies to the user's own messages kept from AI services, leaves such a reply from a sender on neither list where it is and offers Block and Trust", async () => {
     const h = await ready();
     h.ai.replies["*"] = 0.97;

@@ -1,10 +1,11 @@
 // White list learning from recipients and identities. Headers only, no AI.
 
-import { parseSender, smartTarget } from "./address";
+import { isPublic, ownDomains, parseSender, smartTarget } from "./address";
+import { checkSender } from "./authResults";
 import { addEntry, entryKey, keyOf, matchSender } from "./lists";
 import type { EntryMap } from "./lists";
 import { SCOPE_ALL } from "./types";
-import type { Scope } from "./types";
+import type { Scope, Sender } from "./types";
 
 export interface LearnContext {
   entries: EntryMap;
@@ -93,6 +94,47 @@ export function learnRecipients(ctx: LearnContext, rawAddresses: readonly string
     }
   }
   return { changed };
+}
+
+/**
+ * The headers a receiving server writes when it delivers a message to a mailbox. The copy a mail program keeps of a
+ * message it sent carries none of them; a copy that holds one came in from outside.
+ */
+export const DELIVERY_HEADERS = ["delivered-to", "x-original-to", "authentication-results"] as const;
+
+/** What tells whether a copy in a Sent folder is the user's own. */
+export interface SentCopyContext {
+  /** The user's own addresses, normalized. */
+  own: ReadonlySet<string>;
+  publicDomains: ReadonlySet<string>;
+  /** The server that writes the Authentication-Results of the copy's account (AuthServMemory.usual), and how many it usually writes. */
+  usualId: string | null;
+  usualCount: number;
+}
+
+/**
+ * Whether a copy in a Sent folder counts as written by the user, so that its recipients may be learned: every author
+ * is one of the user's addresses or at a domain of the user's own (not at a public provider), since a server rule or
+ * an address with a tag can file someone else's mail there. A copy that a receiving server delivered (it carries one of
+ * DELIVERY_HEADERS) came in from outside, where anybody can write a From: it counts only when every author is one of
+ * the user's addresses and the account's own server verified it, so that a message forged in the user's name or a
+ * colleague's mail filed in Sent teaches nothing. `headers` is read only when the authors allow the copy to count, and
+ * rejects when the headers cannot be read.
+ */
+export async function sentByUser(authors: readonly (Sender | null)[], headers: () => Promise<Record<string, string[]>>, context: SentCopyContext): Promise<boolean> {
+  const { own, publicDomains } = context;
+  const domains = ownDomains(own, publicDomains);
+  const mine = (sender: Sender | null): sender is Sender => sender !== null && (own.has(sender.address) || (!isPublic(sender, publicDomains) && domains.has(sender.domain)));
+  if (authors.length === 0 || !authors.every(mine)) {
+    return false;
+  }
+  const read = await headers();
+  if (!DELIVERY_HEADERS.some((name) => (read[name] ?? []).some((value) => value.trim() !== ""))) {
+    return true;
+  }
+  return authors.every(
+    (author) => author !== null && own.has(author.address) && checkSender(read["authentication-results"], author, true, context.usualId, context.usualCount).kind === "verified",
+  );
 }
 
 /**
