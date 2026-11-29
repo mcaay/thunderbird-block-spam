@@ -1604,35 +1604,6 @@ function undoChanges(state: AppState, remove: readonly string[], restore: readon
   return { removed, restored, changedSince };
 }
 
-/**
- * Stores the lists after a change of the Lists pane, whose keys held `before` until then. When the write fails, each
- * of those keys gets back what it held, unless it changed again meanwhile, and the error is passed on: nothing was
- * changed, and the page can try again.
- */
-async function saveListsOrPutBack(state: AppState, before: ReadonlyMap<string, Entry | undefined>): Promise<void> {
-  const after = new Map([...before.keys()].map((key) => [key, state.entries.get(key)]));
-  try {
-    await state.saveEntries();
-  } catch (error) {
-    for (const [key, entry] of before) {
-      if (state.entries.get(key) !== after.get(key)) {
-        continue;
-      }
-      if (entry === undefined) {
-        state.entries.delete(key);
-      } else {
-        state.entries.set(key, entry);
-      }
-    }
-    throw error;
-  }
-}
-
-/** What the keys hold now, for saveListsOrPutBack. */
-function heldAt(state: AppState, keys: Iterable<string>): Map<string, Entry | undefined> {
-  return new Map([...keys].map((key) => [key, state.entries.get(key)]));
-}
-
 function asLogActionUndo(value: unknown): LogActionUndo {
   const record = asRecord(value, "undo");
   const move = record.move === null ? null : asRecord(record.move, "undo.move");
@@ -1904,7 +1875,7 @@ const handlers: Handlers = {
     );
     const key = keyOf(entry);
     const previous = state.entries.get(key);
-    const held = new Map([[key, previous]]);
+    const held = state.entriesAt([key]);
     const result = state.addEntry(entry, Date.now());
     // How the page takes the add back exactly: a new entry is removed, one that was moved or marked as made by hand is put back as it was.
     // `wrote` is what the add left: Undo changes the key only while it still holds that. Both are copies read in the
@@ -1915,7 +1886,7 @@ const handlers: Handlers = {
       restore: previous !== undefined && (result === "moved" || result === "source-updated") ? [{ ...previous }] : [],
       wrote: written === undefined ? [] : [{ ...written }],
     };
-    await saveListsOrPutBack(state, held);
+    await state.saveEntriesOrPutBack(held);
     mail.resetCache();
     await withKeepAlive(() => engine.sweepIfNeeded());
     return { value: entry.value, kind: entry.kind, list: entry.list, result, undo };
@@ -1926,9 +1897,9 @@ const handlers: Handlers = {
     const keys = asArray(rawKeys, "keys", asString);
     // For an Undo: what the change left under these keys. A key that holds something else now is left alone.
     const wrote = rawWrote === undefined ? undefined : asArray(rawWrote, "wrote", validateEntry);
-    const held = heldAt(state, keys);
+    const held = state.entriesAt(keys);
     const undone = undoChanges(state, keys, [], wrote);
-    await saveListsOrPutBack(state, held);
+    await state.saveEntriesOrPutBack(held);
     return { removed: undone.removed, changedSince: undone.changedSince };
   },
 
@@ -1937,9 +1908,9 @@ const handlers: Handlers = {
     const restore = asArray(entries, "entries", validateEntry);
     // For an Undo: what the change left under these keys (none for a removal). A key that holds something else now is left alone.
     const wrote = rawWrote === undefined ? undefined : asArray(rawWrote, "wrote", validateEntry);
-    const held = heldAt(state, restore.map(keyOf));
+    const held = state.entriesAt(restore.map(keyOf));
     const undone = undoChanges(state, [], restore, wrote);
-    await saveListsOrPutBack(state, held);
+    await state.saveEntriesOrPutBack(held);
     mail.resetCache();
     await withKeepAlive(() => engine.sweepIfNeeded());
     return { restored: undone.restored, changedSince: undone.changedSince };
@@ -2365,9 +2336,11 @@ const handlers: Handlers = {
     if (stored.id !== asString(id, "id")) {
       throw new ValidationError("undo: another import was made since", "undo-gone");
     }
-    await store.remove([KEY_LAST_IMPORT]);
+    const held = state.entriesAt([...stored.remove, ...stored.restore.map(keyOf)]);
     const undone = undoChanges(state, stored.remove, stored.restore, stored.wrote.length === 0 && Array.isArray(asRecord(raw, "lastImport").wrote) === false ? undefined : stored.wrote);
-    await state.saveEntries();
+    // One write: the lists as they were and the record, consumed. When it fails, the lists are put back and the record
+    // stays, so that Undo can be pressed again, also after a restart.
+    await state.saveEntriesOrPutBack(held, { [KEY_LAST_IMPORT]: null });
     mail.resetCache();
     await withKeepAlive(() => engine.sweepIfNeeded());
     return { removed: undone.removed, restored: undone.restored, changedSince: undone.changedSince };

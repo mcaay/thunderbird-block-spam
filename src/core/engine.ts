@@ -284,6 +284,15 @@ function writtenAt(entries: EntryMap, undo: { remove: readonly string[]; restore
   });
 }
 
+/** What the keys of a change held before it, read from its undo: a key it filled was empty, and the others held what is to be restored. */
+function heldBefore(undo: { remove: readonly string[]; restore: readonly Entry[] }): Map<string, Entry | undefined> {
+  const before = new Map<string, Entry | undefined>(undo.remove.map((key) => [key, undefined]));
+  for (const entry of undo.restore) {
+    before.set(keyOf(entry), { ...entry });
+  }
+  return before;
+}
+
 /** The fields of a log entry that identify the exact copy it is about. */
 function copyOf(message: MessageInfo, id: string): Pick<LogEntry, "copy" | "folder"> {
   return message.folder === null ? { copy: id } : { copy: id, folder: { ...message.folder } };
@@ -1080,7 +1089,8 @@ export class Engine {
     const plan = applyCommand(state, command, selected, context.own, now());
     const outcome: CommandOutcome = { plan, moved: 0, failures: [], undo: { ...plan.undo, moves: [] } };
     if (plan.entriesChanged) {
-      await state.saveEntries();
+      // Entries that cannot be stored are put back, and nothing is moved: the command did not happen.
+      await state.saveEntriesOrPutBack(heldBefore(plan.undo));
     }
 
     // Mail moved to Junk is marked read, when the user wants that.
@@ -1187,26 +1197,10 @@ export class Engine {
    */
   private async takeBackStored(undo: { remove: readonly string[]; restore: readonly Entry[]; written?: readonly Entry[] }): Promise<ReturnType<Engine["takeBack"]>> {
     const { state } = this.deps;
-    const keys = [...undo.remove, ...undo.restore.map(keyOf)];
-    const before = new Map(keys.map((key) => [key, state.entries.get(key)]));
+    const before = state.entriesAt([...undo.remove, ...undo.restore.map(keyOf)]);
     const lists = this.takeBack(undo);
-    const after = new Map(keys.map((key) => [key, state.entries.get(key)]));
     if (lists.changed) {
-      try {
-        await state.saveEntries();
-      } catch (error) {
-        for (const [key, entry] of before) {
-          if (state.entries.get(key) !== after.get(key)) {
-            continue;
-          }
-          if (entry === undefined) {
-            state.entries.delete(key);
-          } else {
-            state.entries.set(key, entry);
-          }
-        }
-        throw error;
-      }
+      await state.saveEntriesOrPutBack(before);
     }
     return lists;
   }
@@ -1396,7 +1390,8 @@ export class Engine {
     // Read in the same turn as the change, as copies: what to put back, and what the action left at those keys.
     const lists = { remove: [...plan.undo.remove], restore: plan.undo.restore.map((item) => ({ ...item })), written: writtenAt(state.entries, plan.undo) };
     if (plan.change !== "none") {
-      await state.saveEntries();
+      // Entries that cannot be stored are put back, and nothing is moved: the action did not happen.
+      await state.saveEntriesOrPutBack(heldBefore(lists));
     }
 
     const screening = new Set(state.settings.screeningFolders.map(folderKey));

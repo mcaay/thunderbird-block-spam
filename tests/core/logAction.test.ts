@@ -93,6 +93,25 @@ function offered(h: Harness, row: LogEntry, action: LogAction) {
 }
 
 describe("trust from the log", () => {
+  it("puts the lists back and moves nothing when the change cannot be stored, so that it can be tried again", async () => {
+    const h = await harness();
+    h.state.addEntry({ list: "black", kind: "domain", value: "leadgen.example", scope: "all", source: "ai" }, 5);
+    const before = [...h.state.entries.values()].map((item) => ({ ...item }));
+    const msg = h.mail.put(JUNK1, { author: "growth@mail.leadgen.example" });
+    const set = h.store.set.bind(h.store);
+    h.store.set = async (items) => {
+      if (KEY_ENTRIES in items) {
+        throw new Error("disk full");
+      }
+      await set(items);
+    };
+    await expect(h.engine.runLogAction(logged(msg, { sender: "growth@mail.leadgen.example" }), "trust")).rejects.toThrow("disk full");
+    expect([...h.state.entries.values()]).toEqual(before);
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+    h.store.set = set;
+    expect(await h.engine.runLogAction(logged(msg, { sender: "growth@mail.leadgen.example" }), "trust")).toMatchObject({ change: "move", move: "moved" });
+  });
+
   it("moves the black entry that decided to the white list and moves the message back to the Inbox", async () => {
     const h = await harness();
     h.state.addEntry({ list: "black", kind: "domain", value: "leadgen.example", scope: "all", source: "ai" }, 5);

@@ -361,6 +361,36 @@ export class AppState {
     }
   }
 
+  /** What the keys hold now, for saveEntriesOrPutBack. */
+  entriesAt(keys: Iterable<string>): Map<string, Entry | undefined> {
+    return new Map([...keys].map((key) => [key, this.entries.get(key)]));
+  }
+
+  /**
+   * Stores both lists after a change of keys that held `before` until then, with `extra` in the same write when given.
+   * When the write fails, each of those keys gets back what it held, unless it changed again meanwhile, and the error
+   * is passed on: the change did not happen, so that what follows from it (mail moved by a new entry, a consumed
+   * Undo) does not either, and it can be tried again.
+   */
+  async saveEntriesOrPutBack(before: ReadonlyMap<string, Entry | undefined>, extra?: Record<string, unknown>): Promise<void> {
+    const after = this.entriesAt(before.keys());
+    try {
+      await (extra === undefined ? this.saveEntries() : this.put({ ...extra, [KEY_ENTRIES]: [...this.entries.values()] }));
+    } catch (error) {
+      for (const [key, entry] of before) {
+        if (this.entries.get(key) !== after.get(key)) {
+          continue;
+        }
+        if (entry === undefined) {
+          this.entries.delete(key);
+        } else {
+          this.entries.set(key, entry);
+        }
+      }
+      throw error;
+    }
+  }
+
   /** Stores both lists. Calls made in the same turn share one write. */
   saveEntries(): Promise<void> {
     if (this.entriesSave === null) {

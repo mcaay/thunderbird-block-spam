@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { AccessPointError } from "../../src/core/chain";
 import { KEY_ACCESS_POINTS, KEY_ENTRIES, KEY_SCORING_LEDGER } from "../../src/core/keys";
+import { entryKey } from "../../src/core/lists";
 import { REASON_UNDECIDED, validateLogEntry } from "../../src/core/log";
 import { SendCancelled } from "../../src/core/ports";
 import type { AiPort } from "../../src/core/ports";
@@ -159,6 +160,9 @@ describe("the record of where the mail went", () => {
     });
     await h.engine.tick();
     expect(h.log()).toMatchObject([{ outcome: "error", reason: "failed", detail: "disk full", sentTo: ["A"], sentToIds: ["a"] }]);
+    // The entry that could not be stored is not in use either, and the message stays where it is.
+    expect(h.state.entries.has(entryKey("domain", "unknown.example", "all"))).toBe(false);
+    expect(h.mail.ids(INBOX1)).toHaveLength(1);
   });
 
   it("logs a verdict that put the sender on the black list as it was carried out, when the move is called off", async () => {

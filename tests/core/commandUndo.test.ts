@@ -379,6 +379,28 @@ describe("undo that moves only the exact copy", () => {
   });
 });
 
+describe("a command that cannot be stored", () => {
+  it("puts the lists back and moves nothing, so that it can be tried again", async () => {
+    const h = await harness();
+    h.state.addEntry({ list: "white", kind: "domain", value: "outreach.example", scope: "all", source: "sent" }, 5);
+    const before = entries(h);
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example" });
+    const set = h.store.set.bind(h.store);
+    h.store.set = async (items) => {
+      if (KEY_ENTRIES in items) {
+        throw new Error("disk full");
+      }
+      await set(items);
+    };
+    await expect(h.engine.runCommand("block-domain", [msg])).rejects.toThrow("disk full");
+    expect(entries(h)).toEqual(before);
+    expect(h.mail.moves).toEqual([]);
+    h.store.set = set;
+    expect(await h.engine.runCommand("block-domain", [msg])).toMatchObject({ moved: 1 });
+    expect(h.state.entries.get(entryKey("domain", "outreach.example", "all"))).toMatchObject({ list: "black", source: "manual" });
+  });
+});
+
 describe("finding the copy that Undo moves back", () => {
   it("reads every page of the Message-ID, so that a second matching copy behind other messages makes Undo ambiguous", async () => {
     const h = await harness();

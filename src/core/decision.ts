@@ -8,7 +8,7 @@ import type { ChainResult } from "./chain";
 import { accountAsksAi, accountProtected } from "./folders";
 import { resolveEffectiveSender } from "./forward";
 import type { EffectiveSender } from "./forward";
-import { keyOf, matchSender } from "./lists";
+import { entryKey, keyOf, matchSender } from "./lists";
 import { MoveCancelled, moveMessages } from "./move";
 import { buildPayload, MAX_BODY_MESSAGE_SIZE, SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort, MimePart } from "./ports";
@@ -725,10 +725,12 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
     if (listed() !== null) {
       return byList(listed() as Entry);
     }
-    // The black list entry is always written before the move.
+    // The black list entry is always written before the move. One that cannot be stored is put back, and the message
+    // is not moved.
     unlisted = false;
+    const held = state.entriesAt([entryKey(target.kind, target.value, scope)]);
     state.addEntry({ list: "black", kind: target.kind, value: target.value, scope, source: "ai" }, now());
-    await state.saveEntries();
+    await state.saveEntriesOrPutBack(held);
   }
   return finish("spam", "junk", REASONS.aiAbove, detail);
 }
