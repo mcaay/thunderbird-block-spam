@@ -6,7 +6,7 @@ import { isLoopbackHost, originPattern, validateEndpoint } from "../../ai/http";
 import { checkDefinition, destinationLabel, destinationOf, endpointOrigin, FIXED_ENDPOINTS, normalizeDefinition, PRESET_GROUPS, PRESETS, routeOf, saveProblems } from "../../ai/presets";
 import { onToolHold } from "../../core/chain";
 import type { AccessPointDefinition, DefinitionProblem, Preset } from "../../ai/presets";
-import { DIAGNOSTICS } from "../../core/diagnostics";
+import { DIAGNOSTICS, parseDiagnostic } from "../../core/diagnostics";
 import { approvedDestinations, KEY_APPROVED_DESTINATIONS } from "../../core/keys";
 import { remedyFor, signedIn } from "../../core/problems";
 import { FIXED_INSTRUCTIONS, isSpam } from "../../core/score";
@@ -342,7 +342,11 @@ export function aiSection(shell: Shell): Section {
     type: "checkbox",
     id: "never-send-replies",
     attrs: { "aria-describedby": "never-send-replies-hint" },
-    onchange: () => void guard(() => send("updateSettings", { patch: { neverSendReplies: neverReplies.checked } })),
+    onchange: () => {
+      // The option for replies whose original is not found counts only while this switch is on.
+      keepUnfound.disabled = !neverReplies.checked;
+      void guard(() => send("updateSettings", { patch: { neverSendReplies: neverReplies.checked } }));
+    },
   });
   /** Off by default: a verified sender whose mail an AI service let pass joins the white list, so its next mail stays here. */
   const trustPassed: HTMLInputElement = h("input", {
@@ -410,10 +414,16 @@ export function aiSection(shell: Shell): Section {
     h("h2", { text: t("privacyTitle") }),
     h("div", { class: "check" }, neverReplies, h("label", { for: "never-send-replies", text: t("neverSendRepliesLabel") })),
     h("div", { class: "description indent", id: "never-send-replies-hint", text: t("neverSendRepliesHint") }),
+    // An option of the switch for replies, which it widens: indented under it, as dependent options are in
+    // Thunderbird's Settings, and unavailable while that switch is off.
+    h(
+      "div",
+      { class: "sub-option" },
+      h("div", { class: "check" }, keepUnfound, h("label", { for: "keep-unfound-replies", text: t("keepUnfoundRepliesLabel") })),
+      h("div", { class: "description indent", id: "keep-unfound-replies-hint", text: t("keepUnfoundRepliesHint") }),
+    ),
     h("div", { class: "check" }, trustPassed, h("label", { for: "trust-passed-senders", text: t("trustPassedLabel") })),
     h("div", { class: "description indent", id: "trust-passed-senders-hint", text: t("trustPassedHint") }),
-    h("div", { class: "check" }, keepUnfound, h("label", { for: "keep-unfound-replies", text: t("keepUnfoundRepliesLabel") })),
-    h("div", { class: "description indent", id: "keep-unfound-replies-hint", text: t("keepUnfoundRepliesHint") }),
   );
 
   function drawPresetHint(): void {
@@ -1409,8 +1419,10 @@ export function aiSection(shell: Shell): Section {
       const until = formatLogTime(point.cooldownUntil, now);
       lines.push(h("div", { class: "service-state paused", text: others ? `${t("apCoolingDown", until)} ${t("apCoolingOthers")}` : t("apCoolingDown", until) }));
     }
-    // A tool call and a withdrawn permission are named by the line above, with what to do: the last problem would say it twice.
-    if (point.lastError !== "" && remedy !== "tool-call" && remedy !== "consent") {
+    // A tool call, a withdrawn permission and a missing permission to connect are named by the line above, with what to
+    // do: the last problem would say it twice.
+    const saidAbove = remedy === "tool-call" || remedy === "consent" || (remedy === "permission" && parseDiagnostic(point.lastError)?.code === "no-permission");
+    if (point.lastError !== "" && !saidAbove) {
       // A failure that neither paused the service nor needs the user: say that it simply is tried again.
       const retried = point.enabled && !point.needsAttention && point.cooldownUntil <= now;
       lines.push(h("div", { class: "service-state detail", text: t(retried ? "apLastErrorRetry" : "apLastError", diagnosticSentence(point.lastError)) }));
@@ -1781,6 +1793,7 @@ export function aiSection(shell: Shell): Section {
       neverReplies.checked = settings.neverSendReplies;
       trustPassed.checked = settings.trustPassedSenders;
       keepUnfound.checked = settings.keepUnfoundReplies;
+      keepUnfound.disabled = !settings.neverSendReplies;
       maybeWelcome();
     },
     grantsChanged(next) {

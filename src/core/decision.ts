@@ -672,6 +672,20 @@ export class MessageReader {
   }
 
   /**
+   * The From the lists decide by. Thunderbird's author of a message keeps only the first mailbox of a From that names
+   * several, so the From header itself is read: every author it names is looked up (see authorsDisagree). Thunderbird's
+   * author stands for it when the headers cannot be read or hold no From.
+   */
+  private async fromValue(): Promise<string> {
+    try {
+      const values = ((await this.headers()).from ?? []).filter((value) => value.trim() !== "");
+      return values.length > 0 ? values.join(", ") : this.message.author;
+    } catch {
+      return this.message.author;
+    }
+  }
+
+  /**
    * The text the user sees as Thunderbird gives it, see MailPort.bodyText: read only for a message without a part that
    * may be encrypted, because Thunderbird can decrypt for that read, and without a multipart attachment that holds
    * text (see Layout.filed).
@@ -817,7 +831,7 @@ export class MessageReader {
    * command says that it lists a sender whose From the server failed (`forged`).
    */
   async effectiveSender(state: AppState, forgedToo = false): Promise<EffectiveSender> {
-    const effective = await resolveEffectiveSender(this.message.author, state.forwardingMailboxes, state.settings.forwardLabels, {
+    const effective = await resolveEffectiveSender(await this.fromValue(), state.forwardingMailboxes, state.settings.forwardLabels, {
       parseAddresses: this.parse,
       headers: () => this.headers(),
       attachedMessageFrom: () => this.mail.attachedMessageFrom(this.message.id, this.message.subject),

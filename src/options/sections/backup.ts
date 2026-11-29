@@ -214,7 +214,7 @@ function reportLines(report: ImportReply, accounts: readonly AccountView[]): (st
     lines.push(tNodes("importServicesOff", String(report.servicesOff), pane("ai", t("catAi"))));
   }
   if (report.unconfirmed.length > 0) {
-    // The replaced sign-ins are gone here; that OpenAI ended their sessions is not certain.
+    // Block Spam no longer uses the replaced sign-ins; that OpenAI ended their sessions is not certain, and the next start asks again.
     lines.push(t("revocationUnconfirmedOf", report.unconfirmed.join(", ")));
   }
   if (report.noVerdictKept) {

@@ -1023,7 +1023,7 @@
     "message": "Services whose address held a user name, a password, a query or a fragment: $1. The file has these addresses without them, with the services switched off."
   },
   "revocationUnconfirmedOf": {
-    "message": "OpenAI did not confirm that the sessions of these services ended: $1. Their sign\u2011ins were removed from this computer; you can disconnect the app in ChatGPT settings."
+    "message": "OpenAI did not confirm that the sessions of these services ended: $1. Block Spam no longer uses their sign\u2011ins; you can disconnect the app in ChatGPT settings."
   },
   "importReplaceScanned": {
     "message": "The file counts the sent mail as scanned for: $1. No scan will run, and people you write to who are not on its white list will count as unknown senders."
@@ -2802,7 +2802,7 @@
     "message": "Replace lists, settings and AI services?"
   },
   "importReplaceText": {
-    "message": "Your current lists, settings and AI services are replaced by the file. Keys and sign\u2011ins are removed from this computer. This cannot be undone."
+    "message": "Your current lists, settings and AI services are replaced by the file. Keys are removed from this computer and sign\u2011ins are ended. This cannot be undone."
   },
   "importReplaceConfirm": {
     "message": "Replace"
@@ -3006,13 +3006,13 @@
     "message": "Scored: $1. Without a score: $2. The scores and the reasons are in the log."
   },
   "popupScoreNone_one": {
-    "message": "No AI service answered: the message got no score. The log says why."
+    "message": "The message got no score. The log says why."
   },
   "popupScoreNone_few": {
-    "message": "No AI service answered: none of the $1 messages got a score. The log says why."
+    "message": "None of the $1 messages got a score. The log says why."
   },
   "popupScoreNone_many": {
-    "message": "No AI service answered: none of the $1 messages got a score. The log says why."
+    "message": "None of the $1 messages got a score. The log says why."
   },
   "popupNothingSelected": {
     "message": "Select one or more messages in the message list first."

@@ -776,6 +776,22 @@ describe("a reply from an unknown sender", () => {
     expect(h.ai.calls).toHaveLength(1);
     expect(h.log().at(-1)).toMatchObject({ sender: "zed@third.example", reason: "reply-not-found" });
   });
+
+  it("scores a reply whose original message is not found after its three checks while the switch for replies is off, even with the option to keep such replies on", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    h.state.settings.neverSendReplies = false;
+    (h.state.settings as unknown as Record<string, unknown>).keepUnfoundReplies = true;
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example", date: arrived(h), headers: { references: ["<never-sent@outreach.example>"] } });
+    await h.engine.tick();
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.mail.ids(INBOX1)).not.toContain(msg.id);
+    expect(h.log().at(-1)).toMatchObject({ sender: "cold@outreach.example", outcome: "spam" });
+    expect(h.log().at(-1)?.reason).not.toBe("reply-not-found");
+  });
 });
 
 describe("spam whose From the account's server explicitly failed", () => {
@@ -958,6 +974,27 @@ describe("a From with more than one mailbox or none", () => {
       ["pitch@outreach.example", "spam", "ai-above", "junk"],
     ]);
     expect(blackEntries(h)).toEqual(["blocked.example"]);
+  });
+
+  it("reads every author from the From header, because Thunderbird's author keeps only the first mailbox", async () => {
+    const h = await ready();
+    white(h);
+    h.ai.replies["*"] = 0.97;
+    h.state.addEntry({ list: "black", kind: "domain", value: "blocked.example", scope: "all", source: "manual" }, 1);
+    // As Thunderbird 153 gives them: the author names the first mailbox, the From header all of them.
+    const blocked = h.mail.put(INBOX1, { author: "spam@blocked.example", date: arrived(h), headers: { from: ["spam@blocked.example, anna@customer.example"] } });
+    const unknown = h.mail.put(INBOX1, { author: "cold@outreach.example", date: arrived(h), headers: { from: ["cold@outreach.example, anna@customer.example"] } });
+    // Headers that hold no From leave Thunderbird's author to decide, as before.
+    const plain = h.mail.put(INBOX1, { author: "spam@blocked.example", date: arrived(h), headers: {} });
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.mail.ids(INBOX1)).toEqual(expect.arrayContaining([blocked.id, unknown.id]));
+    expect(h.mail.ids(INBOX1)).not.toContain(plain.id);
+    expect(h.log().map((entry) => [entry.sender, entry.outcome, entry.reason])).toEqual([
+      ["spam@blocked.example", "no-verdict", "several-authors"],
+      ["cold@outreach.example", "no-verdict", "several-authors"],
+      ["spam@blocked.example", "blocked", "black-domain"],
+    ]);
   });
 
   it("stays where it is, not sent, when one author is blocked and another trusted, in either order, also when they are listed while it is handled", async () => {

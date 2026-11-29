@@ -1023,7 +1023,7 @@
     "message": "Usługi, których adres zawierał nazwę użytkownika, hasło, zapytanie lub fragment: $1. W pliku te adresy są bez nich, a usługi są wyłączone."
   },
   "revocationUnconfirmedOf": {
-    "message": "OpenAI nie potwierdziło zakończenia sesji tych usług: $1. Ich dane logowania usunięto z tego komputera; aplikację możesz odłączyć w ustawieniach ChatGPT."
+    "message": "OpenAI nie potwierdziło zakończenia sesji tych usług: $1. Block Spam nie używa już ich logowań; aplikację możesz odłączyć w ustawieniach ChatGPT."
   },
   "importReplaceScanned": {
     "message": "Plik uznaje wysłaną pocztę za zeskanowaną dla: $1. Skanowanie się nie odbędzie, a osoby, do których piszesz, a których nie ma na białej liście z pliku, będą nieznanymi nadawcami."
@@ -2802,7 +2802,7 @@
     "message": "Zastąpić listy, ustawienia i usługi AI?"
   },
   "importReplaceText": {
-    "message": "Obecne listy, ustawienia i usługi AI zostaną zastąpione zawartością pliku. Klucze i dane logowania zostaną usunięte z tego komputera. Tej czynności nie można cofnąć."
+    "message": "Obecne listy, ustawienia i usługi AI zostaną zastąpione zawartością pliku. Klucze zostaną usunięte z tego komputera, a logowania zakończone. Tej czynności nie można cofnąć."
   },
   "importReplaceConfirm": {
     "message": "Zastąp"
@@ -3006,13 +3006,13 @@
     "message": "Ocenione wiadomości: $1. Bez oceny: $2. Oceny i przyczyny są w logu."
   },
   "popupScoreNone_one": {
-    "message": "Żadna usługa AI nie odpowiedziała: wiadomość nie otrzymała oceny. Przyczynę podaje log."
+    "message": "Wiadomość nie otrzymała oceny. Przyczynę podaje log."
   },
   "popupScoreNone_few": {
-    "message": "Żadna usługa AI nie odpowiedziała: żadna z $1 wiadomości nie otrzymała oceny. Przyczynę podaje log."
+    "message": "Żadna z $1 wiadomości nie otrzymała oceny. Przyczynę podaje log."
   },
   "popupScoreNone_many": {
-    "message": "Żadna usługa AI nie odpowiedziała: żadna z $1 wiadomości nie otrzymała oceny. Przyczynę podaje log."
+    "message": "Żadna z $1 wiadomości nie otrzymała oceny. Przyczynę podaje log."
   },
   "popupNothingSelected": {
     "message": "Najpierw zaznacz jedną lub kilka wiadomości na liście wiadomości."
