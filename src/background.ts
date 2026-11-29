@@ -227,6 +227,7 @@ async function start(): Promise<void> {
   let raw: Record<string, unknown> | null = null;
   try {
     raw = await store.all();
+    revocations = readRevocations(raw[KEY_PENDING_REVOCATIONS]);
     const state = await AppState.load(raw, store, BUNDLED_PUBLIC_DOMAINS, Date.now());
     // Everything the background writes from here on (the menu, the button, notifications) is in the chosen language.
     await useLanguage(state.settings.language);
@@ -237,6 +238,7 @@ async function start(): Promise<void> {
       hasHostPermission: (pattern) => browser.permissions.contains({ origins: [pattern] }),
       maySendMail: () => maySendMail(state),
       destinationApproved: (destination) => approved.has(destination),
+      endSession: endRenewedSession,
     });
     const engine = new Engine({
       state,
@@ -254,6 +256,10 @@ async function start(): Promise<void> {
     fatal = null;
     repair = null;
     await loadConsent(raw, state);
+    if (revocations.length > 0) {
+      // Sessions that signing out or removing a service ended before Thunderbird stopped, without OpenAI confirming it.
+      void withKeepAlive(() => endKeptSessions(() => true)).catch((error: unknown) => console.warn("Block Spam: the sessions to end could not be ended", errorText(error)));
+    }
     unscannedProtected = [];
     autoScanned.clear();
     wish = readWish(raw[KEY_PROTECTION_WISH]);
@@ -1412,6 +1418,11 @@ async function completeAttempt(pending: StoredSignIn, callbackUrl: string): Prom
     const ended = clearSignIn(true);
     ended.catch(() => undefined); // awaited below; this only keeps an early failure from going unhandled
     point.auth = auth;
+    // A session of this account that an earlier Sign out kept to end is not ended any more (stored with the service
+    // below): signing in again replaces it without revoking it, because revoking the earlier grant may end the new
+    // session too.
+    const replacedKept = revocations.some((item) => item.clientId === auth.clientId);
+    revocations = revocations.filter((item) => item.clientId !== auth.clientId);
     // A new sign-in clears what a missing or refused sign-in left, a hold after a failure that the sample got too
     // included, but not the hold after an answer that asked to use a tool: only Save in the editor clears that.
     if (!onToolHold(point)) {
@@ -1420,7 +1431,7 @@ async function completeAttempt(pending: StoredSignIn, callbackUrl: string): Prom
       point.lastError = "";
     }
     point.cooldownUntil = 0;
-    await state.saveAccessPoints();
+    await state.saveAccessPoints(replacedKept ? { [KEY_PENDING_REVOCATIONS]: revocations } : {});
     if (waits) {
       await serviceAfterScan(state, need().engine, point);
     }
@@ -1746,8 +1757,76 @@ async function releaseEverything(): Promise<string[] | null> {
   }
 }
 
-async function revoke(auth: ChatGptAuth | null): Promise<boolean> {
+async function revoke(auth: Pick<ChatGptAuth, "clientId" | "refreshToken"> | null): Promise<boolean> {
   return auth === null ? true : withKeepAlive(() => revokeSession(httpFetch, auth));
+}
+
+/** A session that signing out or removing a service ended here, kept until OpenAI confirms its end. */
+interface Revocation {
+  /** The id and the name of its service, which may be gone. */
+  id: string;
+  name: string;
+  clientId: string;
+  refreshToken: string;
+}
+
+/** See KEY_PENDING_REVOCATIONS. Only ever replaced, never changed in place: a write holds the record as it was then. */
+let revocations: Revocation[] = [];
+
+/** The stored record, read leniently: an item that is not a session to end is left out. */
+function readRevocations(value: unknown): Revocation[] {
+  return (Array.isArray(value) ? value : []).flatMap((item: unknown) => {
+    const { id, name, clientId, refreshToken } = typeof item === "object" && item !== null ? (item as Record<string, unknown>) : {};
+    return typeof id === "string" && typeof name === "string" && typeof clientId === "string" && typeof refreshToken === "string" && refreshToken !== ""
+      ? [{ id, name, clientId, refreshToken }]
+      : [];
+  });
+}
+
+/** The record with the session of a sign-in added, each token once. */
+function keptWith(id: string, name: string, auth: Pick<ChatGptAuth, "clientId" | "refreshToken"> | null): Revocation[] {
+  if (auth === null || auth.refreshToken === "" || revocations.some((item) => item.refreshToken === auth.refreshToken)) {
+    return revocations;
+  }
+  return [...revocations, { id, name, clientId: auth.clientId, refreshToken: auth.refreshToken }];
+}
+
+/** Stores the record; an empty one is removed. Nothing is written while Reset runs, which deletes it. */
+async function storeRevocations(): Promise<void> {
+  if (!resetting) {
+    await (revocations.length === 0 ? store.remove([KEY_PENDING_REVOCATIONS]) : store.set({ [KEY_PENDING_REVOCATIONS]: revocations }));
+  }
+}
+
+/**
+ * Asks OpenAI to end the kept sessions that `which` names. Each one it confirms leaves the record, which is stored then;
+ * the others stay for the next try: signing out again, the next start, or Reset.
+ */
+async function endKeptSessions(which: (item: Revocation) => boolean): Promise<void> {
+  const due = revocations.filter(which);
+  if (due.length === 0) {
+    return;
+  }
+  const confirmed = await Promise.all(due.map((item) => revoke(item).catch(() => false)));
+  const ended = new Set(due.filter((_item, index) => confirmed[index] === true).map((item) => item.refreshToken));
+  if (ended.size > 0) {
+    revocations = revocations.filter((item) => !ended.has(item.refreshToken));
+    await storeRevocations();
+  }
+}
+
+/**
+ * Ends a session that a renewal got after its sign-in had ended (signed out, removed or replaced meanwhile): kept in the
+ * record like the one signing out ended, until OpenAI confirms it. While Reset runs it is only ended, and Reset names it.
+ */
+async function endRenewedSession(point: AccessPoint, session: Pick<ChatGptAuth, "clientId" | "refreshToken">): Promise<boolean> {
+  if (resetting) {
+    return revoke(session);
+  }
+  revocations = keptWith(point.id, point.name, session);
+  await storeRevocations().catch((error: unknown) => console.warn("Block Spam: the session to end could not be stored", errorText(error)));
+  await endKeptSessions((item) => item.refreshToken === session.refreshToken);
+  return !revocations.some((item) => item.refreshToken === session.refreshToken);
 }
 
 /** A sign-in to end, with the id and the name of its service. */
@@ -1802,7 +1881,7 @@ function sessionsToEnd(live: readonly Session[], stored: readonly Session[]): Se
 }
 
 /** Ends the sessions and names the services whose end OpenAI did not confirm. */
-async function revokeAll(sessions: readonly { name: string; auth: ChatGptAuth | null }[]): Promise<string[]> {
+async function revokeAll(sessions: readonly { name: string; auth: Pick<ChatGptAuth, "clientId" | "refreshToken"> | null }[]): Promise<string[]> {
   const confirmed = await Promise.all(sessions.map((session) => revoke(session.auth).catch(() => false)));
   return sessions.filter((_session, index) => confirmed[index] !== true).map((session) => session.name);
 }
@@ -2368,16 +2447,20 @@ const handlers: Handlers = {
     const id = asId(args.id, "id");
     const keep = asKept(args.keep);
     const point = findPoint(state, id);
-    // Cleared before revoking, so that a token refresh still running is not installed.
+    // Cleared before revoking, so that a token refresh still running is not installed. The session goes into the
+    // private record in the same write as the services without this one, and stays there until OpenAI confirms its end.
     const auth = point.auth;
     point.auth = null;
     state.accessPoints = state.accessPoints.filter((item) => item.id !== id);
-    await state.saveAccessPoints();
+    revocations = keptWith(id, point.name, auth);
+    await state.saveAccessPoints({ [KEY_PENDING_REVOCATIONS]: revocations });
     await settleServiceWish(id);
     // A sign-in started again for this service ends with it.
     await cancelSignInOf([id]);
-    // A renewal that ran meanwhile got a session of its own: it is ended too, and said when OpenAI did not confirm it.
-    const revocationConfirmed = (await revoke(auth)) && !(await settleRefreshOf(id));
+    await endKeptSessions((item) => item.id === id);
+    // A renewal that ran meanwhile got a session of its own: it is ended and kept the same way (endRenewedSession).
+    await settleRefreshOf(id);
+    const revocationConfirmed = !revocations.some((item) => item.id === id);
     await syncApprovals(state.accessPoints, null);
     await releaseHosts((requiredOrigins(point) ?? []).filter((origin) => !keep.includes(origin)), state.accessPoints);
     await releaseUnneededHosts(state.accessPoints, keep);
@@ -2591,12 +2674,16 @@ const handlers: Handlers = {
       delete point.hold;
     }
     point.needsAttention = true;
+    // The session is kept in the private record, in the same write as the service without it, until OpenAI confirms
+    // that it ended: Sign out again and the next start try it again, also when this write fails.
+    revocations = keptWith(point.id, point.name, auth);
     await cancelSignInOf([point.id]);
-    await state.saveAccessPoints();
-    const ended = await revoke(auth);
-    // A renewal that ran meanwhile got a session of its own: it is ended too, and said when OpenAI did not confirm it.
-    const renewedOpen = await settleRefreshOf(point.id);
-    return { revocationConfirmed: ended && !renewedOpen };
+    await state.saveAccessPoints({ [KEY_PENDING_REVOCATIONS]: revocations });
+    await endKeptSessions((item) => item.id === point.id);
+    // A renewal that ran meanwhile got a session of its own: it is ended and kept the same way (endRenewedSession).
+    await settleRefreshOf(point.id);
+    // Confirmed only when OpenAI confirmed the end of every session of this service, also of one an earlier Sign out kept.
+    return { revocationConfirmed: !revocations.some((item) => item.id === point.id) };
   },
 
   async clearLog() {
@@ -2828,8 +2915,19 @@ const handlers: Handlers = {
       // The tokens are about to be forgotten, and the raw data the page offers to download contains them: end those
       // sessions first, as signing out and removing do. Memory holds the newest of them, renewed or not yet stored;
       // storage holds the rest. The services whose end was not confirmed are named afterwards, as when one service is
-      // removed.
-      unconfirmed = [...new Set([...(await revokeAll(sessionsToEnd(live, storedSessions(await store.all())))), ...late])];
+      // removed. The sessions that signing out or removing a service kept because OpenAI did not confirm their end are
+      // tried once more too; their record goes with everything else.
+      const raw = await store.all();
+      const sessions = sessionsToEnd(live, storedSessions(raw));
+      const tokens = new Set(sessions.map((session) => session.auth.refreshToken));
+      const pending = [...revocations, ...readRevocations(raw[KEY_PENDING_REVOCATIONS])]
+        .filter((item) => {
+          const fresh = !tokens.has(item.refreshToken);
+          tokens.add(item.refreshToken);
+          return fresh;
+        })
+        .map((item) => ({ name: item.name, auth: { clientId: item.clientId, refreshToken: item.refreshToken } }));
+      unconfirmed = [...new Set([...(await revokeAll([...sessions, ...pending])), ...late])];
       await store.clear();
       kept = await releaseEverything();
       app = null;

@@ -35,6 +35,12 @@ interface ChatGptDeps {
   persist: () => Promise<void>;
   /** Asked right before each request that carries the mail, see AiPort.score. */
   beforeSend?: () => Promise<boolean>;
+  /**
+   * Ends a session that a renewal got after its sign-in had ended (signed out, removed, reset), and says whether OpenAI
+   * confirmed that: the background keeps it until then, like the session signing out ended. Without it the session is
+   * revoked here, once.
+   */
+  endSession?: (point: AccessPoint, session: Pick<ChatGptAuth, "clientId" | "refreshToken">) => Promise<boolean>;
 }
 
 /** True when a sign-in names its scopes and plan use is not among them. A sign-in that names none keeps working. */
@@ -102,6 +108,8 @@ async function freshAccessToken(point: AccessPoint, deps: ChatGptDeps, renew = f
   if (renew || needsRefresh(point.auth, deps.now())) {
     let running = refreshes.get(point.id);
     if (running === undefined) {
+      const endSession = (session: Pick<ChatGptAuth, "clientId" | "refreshToken">): Promise<boolean> =>
+        deps.endSession === undefined ? revokeSession(deps.fetch, session) : deps.endSession(point, session);
       running = (async () => {
         const current = point.auth;
         if (current === null) {
@@ -114,7 +122,7 @@ async function freshAccessToken(point: AccessPoint, deps: ChatGptDeps, renew = f
           if (error instanceof RenewalKept) {
             if (point.auth !== current) {
               // The sign-in ended while the renewal ran: the session the token holds is ended too.
-              throw new RenewedAfterEnd(!(await revokeSession(deps.fetch, { clientId: current.clientId, refreshToken: error.refreshToken })));
+              throw new RenewedAfterEnd(!(await endSession({ clientId: current.clientId, refreshToken: error.refreshToken })));
             }
             // A session that is still there, without a usable access token: its token is kept, so that it can be renewed
             // or ended later, by signing out, removing the service or Reset. What is thrown on is a new error with the
@@ -132,7 +140,7 @@ async function freshAccessToken(point: AccessPoint, deps: ChatGptDeps, renew = f
         if (point.auth !== current) {
           // Signed out, signed in again, removed or reset while the refresh ran: the session it
           // renewed is over, so the new tokens are never used and their session is ended.
-          throw new RenewedAfterEnd(!(await revokeSession(deps.fetch, refreshed)));
+          throw new RenewedAfterEnd(!(await endSession(refreshed)));
         }
         point.auth = refreshed;
         // Refresh tokens rotate: the replacement is stored before it is used.

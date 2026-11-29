@@ -6,6 +6,7 @@ import { CHATGPT_MODELS_URL, CHATGPT_RESPONSES_URL } from "../src/ai/chatgpt";
 import { CHATGPT_ORIGINS, DISCOVERY_URL, ISSUER, JWKS_URL, TOKEN_URL } from "../src/ai/chatgptAuth";
 import { destinationOf } from "../src/ai/presets";
 import { KEY_ACCESS_POINTS, KEY_ATTENTION_NOTIFIED, KEY_ENTRIES, KEY_LAST_COMMAND, KEY_META, KEY_PROTECTION_WISH, KEY_SETTINGS } from "../src/core/keys";
+import { rawDataWithoutSecrets } from "../src/core/rawData";
 import { defaultSettings } from "../src/core/settings";
 import type { AccessPoint, LogEntry } from "../src/core/types";
 import { FakeBrowser, FakeEvent, loadBackground } from "./helpers/browser";
@@ -2409,6 +2410,8 @@ describe("ChatGPT sign-in", () => {
       await settle();
       expect(chatgptPoints(fake)[0]?.auth).toMatchObject({ refreshToken: "", accessToken: "" });
       expect(openai.revoked().sort()).toEqual(["refresh-1", "refresh-2"]);
+      // The session of the renewal whose end OpenAI did not confirm is kept to be ended later.
+      expect((fake.storage.pendingRevocations as { refreshToken: string }[] | undefined)?.map((item) => item.refreshToken), String(renewedEnds)).toEqual(renewedEnds === 200 ? undefined : ["refresh-2"]);
       expect(openai.http.requests.some((request) => request.url.endsWith("/v1/responses"))).toBe(false);
     }
   });
@@ -3668,6 +3671,73 @@ describe("a sign-in and its service", () => {
     const second = await background.send("startSignIn", { accessPointId: null, openTab: true });
     expect(second.ok && hostOf(second.result.url)).not.toBe(first);
     await settle();
+  });
+
+  it("keeps the session that Sign out or removal ended until OpenAI confirms it, and says it ended only then", async () => {
+    const signedIn = (id: string, token: string): AccessPoint =>
+      accessPoint({ ...plan, id, name: `Plan ${id}`, auth: { ...(plan.auth as NonNullable<AccessPoint["auth"]>), refreshToken: token, accessToken: "a", expiresAt: Date.now() + 3_600_000 } });
+    for (const how of ["signOut", "removeAccessPoint"] as const) {
+      const { fake, openai, background } = await setup([signedIn("plan", "refresh-kept")]);
+      await settle();
+      let confirms = false;
+      openai.handlers[REVOKE_URL] = () => new Response("", { status: confirms ? 200 : 503 });
+      expect(await background.send(how, { id: "plan" }), how).toEqual({ ok: true, result: { revocationConfirmed: false } });
+      // The service holds no token any more; the private record does, and the raw data and the export leave it out.
+      expect(JSON.stringify(fake.storage[KEY_ACCESS_POINTS]), how).not.toContain("refresh-kept");
+      expect(fake.storage.pendingRevocations, how).toEqual([{ id: "plan", name: "Plan plan", clientId: "oaiapp_old", refreshToken: "refresh-kept" }]);
+      expect(JSON.stringify(rawDataWithoutSecrets(fake.storage)), how).not.toContain("refresh-kept");
+      const exported = await background.send("exportData", {});
+      expect(JSON.stringify(exported), how).not.toContain("refresh-kept");
+      // Sign out again and a restart try it again: it is said to have ended only once OpenAI confirms it.
+      if (how === "signOut") {
+        expect(await background.send("signOut", { id: "plan" })).toEqual({ ok: true, result: { revocationConfirmed: false } });
+      }
+      const restarted = new FakeBrowser(fake.storage);
+      const again = fakeFetch(openai.handlers);
+      await loadBackground(restarted, again.fetch);
+      await settle();
+      expect(again.requests.filter((request) => request.url === REVOKE_URL).map((request) => request.form.token), how).toEqual(["refresh-kept"]);
+      expect(restarted.storage.pendingRevocations, how).toHaveLength(1);
+      confirms = true;
+      const resumed = new FakeBrowser(restarted.storage);
+      const resumedBackground = await loadBackground(resumed, fakeFetch(openai.handlers).fetch);
+      await settleUntil(() => resumed.storage.pendingRevocations === undefined);
+      expect(resumed.storage.pendingRevocations, how).toBeUndefined();
+      if (how === "signOut") {
+        expect(await resumedBackground.send("signOut", { id: "plan" })).toEqual({ ok: true, result: { revocationConfirmed: true } });
+      }
+    }
+  });
+
+  it("tries a kept session once more on Reset, names it when OpenAI does not confirm it, and deletes the record", async () => {
+    const { fake, openai, background } = await setup([], { pendingRevocations: [{ id: "gone", name: "Old plan", clientId: "oaiapp_old", refreshToken: "refresh-kept" }] });
+    openai.handlers[REVOKE_URL] = () => new Response("", { status: 503 });
+    await settle();
+    expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: ["Old plan"], kept: [] } });
+    expect(openai.revoked().filter((token) => token === "refresh-kept").length).toBeGreaterThanOrEqual(2);
+    expect(fake.storage.pendingRevocations).toBeUndefined();
+  });
+
+  it("keeps the session a Sign out ended when its write fails, so that Sign out again ends it", async () => {
+    const signedIn = accessPoint({ ...plan, auth: { ...(plan.auth as NonNullable<AccessPoint["auth"]>), refreshToken: "refresh-kept", accessToken: "a", expiresAt: Date.now() + 3_600_000 } });
+    const { fake, openai, background } = await setup([signedIn]);
+    await settle();
+    const local = fake.api.storage.local as { set: (items: Record<string, unknown>) => Promise<void> };
+    const set = local.set;
+    local.set = async (items) => {
+      if (KEY_ACCESS_POINTS in items) {
+        throw new Error("disk full");
+      }
+      await set(items);
+    };
+    expect(await background.send("signOut", { id: "plan" })).toMatchObject({ ok: false });
+    expect(openai.revoked()).toEqual([]);
+    local.set = set;
+    // The retry posts the token kept in memory, not the empty one of the signed-out service.
+    expect(await background.send("signOut", { id: "plan" })).toEqual({ ok: true, result: { revocationConfirmed: true } });
+    expect(openai.revoked()).toEqual(["refresh-kept"]);
+    expect(fake.storage.pendingRevocations).toBeUndefined();
+    expect(chatgptPoints(fake)[0]?.auth).toMatchObject({ refreshToken: "" });
   });
 
   it("is restored after a restart only when it holds up in full", async () => {
