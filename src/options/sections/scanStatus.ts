@@ -2,18 +2,18 @@
 // did in words. The Overview and the Learning pane show the same scan.
 
 import { scanIsComplete } from "../../core/problems";
-import { t } from "../../tb/i18n";
+import { t, tn } from "../../tb/i18n";
 import { diagnosticText } from "../diagnostic";
 import { formatDate } from "../format";
 import { h } from "../dom";
-import { folderView } from "../model";
+import { accountName, folderView } from "../model";
 import type { Model } from "../model";
 
 export interface ScanText {
   running: boolean;
   /** Empty before the first scan of this session. */
   text: string;
-  /** The scan ran to its end and found no sent mail at all. */
+  /** The scan ran to its end and found no sent mail at all, or none in an account, which then does not count as scanned. */
   empty: boolean;
 }
 
@@ -37,16 +37,23 @@ export function scanText(model: Model): ScanText {
   }
   // A scan that stopped at an end date says so: it leaves newer sent mail unread, so setup step 1 stays open.
   const untilEndDate = scanIsComplete(scan) && scan.untilEndDate;
-  const empty = scanIsComplete(scan) && !untilEndDate && scan.scanned === 0;
+  // Accounts whose Sent folders gave nothing do not count as scanned: Thunderbird may not have loaded those folders.
+  const nothing = scanIsComplete(scan) && !untilEndDate ? scan.empty.map((id) => accountName(model, id)) : [];
+  const nothingText = nothing.length === 0 ? "" : tn("scanNothingFound", nothing.length, nothing.join(", "));
+  const empty = scanIsComplete(scan) && !untilEndDate && (scan.scanned === 0 || nothing.length > 0);
   // A start date is the user's choice of how far back the contacts go: the people last written to before it are not learned.
   const fromNote = scanIsComplete(scan) && !untilEndDate && scan.from !== null ? ` ${t("scanFromNote", formatDate(scan.from))}` : "";
   // Mail in the Sent folders that someone else wrote teaches nothing, and the count says how much there was.
   const skipped = (scan.skipped ?? 0) > 0 ? ` ${t("scanSkipped", scan.skipped ?? 0)}` : "";
   const summary = untilEndDate
     ? `${t("scanDoneUntil", scan.scanned, scan.added)}${skipped}`
-    : empty
-      ? t("scanDoneEmpty")
-      : `${t(scan.cancelled ? "scanCancelled" : "scanDone", scan.scanned, scan.added)}${skipped}${fromNote}`;
+    : nothing.length > 0
+      ? scan.scanned === 0
+        ? nothingText
+        : `${t("scanDone", scan.scanned, scan.added)}${skipped}${fromNote} ${nothingText}`
+      : empty
+        ? t("scanDoneEmpty")
+        : `${t(scan.cancelled ? "scanCancelled" : "scanDone", scan.scanned, scan.added)}${skipped}${fromNote}`;
   // A folder that could not be read is named with what went wrong: "/Sent: ...".
   const problems = scan.errors.map((error) => {
     const separator = error.indexOf(": ");

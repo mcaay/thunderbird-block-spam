@@ -306,7 +306,7 @@ describe("scoring selected messages", () => {
 
   it("tells the popup how many messages are selected and scores exactly those, once per confirmation", async () => {
     const { http, background } = await setup(3);
-    expect(await background.send("selection", { tabId: 1 })).toEqual({ ok: true, result: { count: 3, limit: 50, sender: null, token: null } });
+    expect(await background.send("selection", { tabId: 1 })).toEqual({ ok: true, result: { count: 3, limit: 50, sender: null, token: null, ids: [1, 2, 3], withoutAi: 0 } });
     const token = await confirmed(background);
     expect(await background.send("scoreSelected", { tabId: 1, token })).toEqual({ ok: true, result: { selected: 3, scored: 3, failed: 0 } });
     expect(http.requests).toHaveLength(3);
@@ -330,9 +330,18 @@ describe("scoring selected messages", () => {
 
   it("refuses more than 50 messages before anything is sent", async () => {
     const { http, background } = await setup(5000);
-    expect(await background.send("selection", { tabId: 1, confirm: true })).toEqual({ ok: true, result: { count: 51, limit: 50, sender: null, token: null } });
+    expect(await background.send("selection", { tabId: 1, confirm: true })).toEqual({ ok: true, result: { count: 51, limit: 50, sender: null, token: null, ids: [], withoutAi: 0 } });
     expect(await background.send("scoreSelected", { tabId: 1, token: "none" })).toMatchObject({ ok: false, code: "selection-changed" });
     expect(http.requests).toHaveLength(0);
+    // Block and Trust act on the whole selection: their preview counts all of it, not only as far as the test reads.
+    expect(await background.send("selection", { tabId: 1 })).toMatchObject({ ok: true, result: { count: 5000 } });
+  });
+
+  it("counts for the question the selected messages of accounts kept away from AI services", async () => {
+    const { background } = await setup(2);
+    expect(await background.send("selection", { tabId: 1, confirm: true })).toMatchObject({ ok: true, result: { count: 2, withoutAi: 0 } });
+    expect(await background.send("setAccountAi", { accountId: "account1", on: false })).toMatchObject({ ok: true });
+    expect(await background.send("selection", { tabId: 1, confirm: true })).toMatchObject({ ok: true, result: { count: 2, withoutAi: 2 } });
   });
 });
 
@@ -446,8 +455,22 @@ describe("block and trust without shortcuts", () => {
           },
         },
         token: null,
+        ids: [1],
+        withoutAi: 0,
       },
     });
+  });
+
+  it("acts only on the messages the popup showed: a selection that changed since is refused and nothing is done", async () => {
+    const { fake, background } = await setup([FakeBrowser.header(1, "mike@outreach.example")]);
+    fake.selected = [FakeBrowser.header(2, "anna@client.example")];
+    expect(await background.send("runCommand", { command: "block-domain", tabId: 1, ids: [1] })).toMatchObject({ ok: false, code: "selection-changed" });
+    expect(fake.moves).toEqual([]);
+    expect(fake.storage[KEY_ENTRIES] ?? []).toEqual([]);
+    fake.selected = [FakeBrowser.header(1, "mike@outreach.example"), FakeBrowser.header(2, "anna@client.example")];
+    expect(await background.send("runCommand", { command: "block-address", tabId: 1, ids: [1] })).toMatchObject({ ok: false, code: "selection-changed" });
+    expect(await background.send("runCommand", { command: "block-address", tabId: 1, ids: [2, 1] })).toMatchObject({ ok: true, result: { failed: false } });
+    expect(fake.moves).toEqual([{ ids: [1, 2], folderId: "f-junk" }]);
   });
 
   it("runs the command of a popup button on the selection and answers with what was done, without a notification", async () => {
@@ -845,13 +868,18 @@ describe("protection that waits for the scan of the sent mail", () => {
     expect(settingsOf(fake).protection).toBe(true);
   });
 
-  it("switches protection on after a scan that read no message, and says that it found none", async () => {
+  it("does not switch protection on after a scan whose Sent folders gave no message, and says why", async () => {
+    // Thunderbird may not have loaded the Sent folder yet: the account does not count as scanned.
     const { fake, background } = await setup({}, 0);
     await background.send("protectAfterScan", {});
     await settle();
-    expect(settingsOf(fake).protection).toBe(true);
-    expect((await status(background)).wish.outcome).toMatchObject({ kind: "on", scanned: 0 });
-    expect(fake.notifications).toEqual(["wishOnEmpty"]);
+    expect(settingsOf(fake).protection).toBe(false);
+    const after = await status(background);
+    expect(after.wish.outcome).toMatchObject({ kind: "empty", scanned: 0 });
+    expect(after.scan).toMatchObject({ running: false, scanned: 0, empty: ["account1"] });
+    expect(after.scanComplete).toBe(false);
+    expect((fake.storage[KEY_META] as { scanned: unknown }).scanned).toEqual([]);
+    expect(fake.notifications).toEqual(["wishNotFound"]);
   });
 
   it("drops the wish when the scan is cancelled, and keeps the reason for the page", async () => {
@@ -1012,12 +1040,13 @@ describe("an AI service that waits for the scan of the sent mail", () => {
     expect(fake.notifications).toEqual(["servicesWishOnMany(Jev, OpenAI)"]);
   });
 
-  it("switches the service on after a scan that read no message, and says that it found none", async () => {
+  it("does not switch the service on after a scan whose Sent folders gave no message, and says why", async () => {
     const { fake, background } = await setup({}, 0);
     await background.send("enableAfterScan", { id: "jev" });
     await settle();
-    expect(enabled(fake)).toBe(true);
-    expect(fake.notifications).toEqual(["servicesWishOnEmpty(Jev)"]);
+    expect(enabled(fake)).toBe(false);
+    expect((await status(background)).wish.servicesOutcome).toMatchObject({ kind: "empty", ids: ["jev"] });
+    expect(fake.notifications).toEqual(["servicesWishNotFound(Jev)"]);
   });
 
   it("drops the wish when the scan is cancelled or fails: the service stays off and the reason is kept for its row", async () => {
@@ -1191,11 +1220,12 @@ describe("the choice to move mail without a verdict that waits for the scan of t
     await settle();
     expect(settingsOf(running.fake).noVerdictAction).toBe("screening");
 
+    // A scan whose Sent folders gave no message changes nothing: Thunderbird may not have loaded them yet.
     const empty = await setup({}, 0);
     await empty.background.send("noVerdictAfterScan", { action: "screening" });
     await settle();
-    expect(settingsOf(empty.fake).noVerdictAction).toBe("screening");
-    expect(empty.fake.notifications).toEqual(["noVerdictWishOnEmpty(whereScreening)"]);
+    expect(settingsOf(empty.fake).noVerdictAction).toBe("leave");
+    expect(empty.fake.notifications).toEqual(["noVerdictWishNotFound"]);
   });
 
   it("drops the choice when the scan is cancelled or fails: the setting stays what it was and the reason is kept for the page", async () => {
@@ -1888,6 +1918,8 @@ describe("ChatGPT sign-in", () => {
       for (const origin of CHATGPT_ORIGINS) {
         fake.granted.add(origin);
       }
+      // One sent message, so that the scan finds the Sent folder loaded.
+      fake.folderMessages.set("f-sent", [FakeBrowser.header(90, "me@mycompany.example", "f-sent")]);
       // The scan of the sent mail is held back until the test lets it go on.
       const held = deferred<void>();
       const messages = fake.api.messages as unknown as { list: (...args: unknown[]) => Promise<unknown> };
@@ -2041,6 +2073,55 @@ describe("ChatGPT sign-in", () => {
   });
 });
 
+describe("forwarded mail sent without its original sender", () => {
+  it("is counted from the log for the warning, until the settings of forwarded mail change", async () => {
+    const now = Date.now();
+    const entry = (time: number, partial: Record<string, unknown> = {}) => ({
+      time,
+      accountId: "account1",
+      account: "Work",
+      sender: "",
+      via: "office@partner.example",
+      subject: "Fwd",
+      outcome: "passed",
+      action: "none",
+      score: 0.1,
+      accessPoint: "OpenAI",
+      reason: "ai-passed",
+      detail: "",
+      observed: false,
+      test: false,
+      messageId: `m-${time}@test`,
+      sentTo: ["OpenAI"],
+      ...partial,
+    });
+    const log = [entry(now - 8 * 24 * 3_600_000), entry(now - 3_600_000), entry(now - 60_000), entry(now - 30_000, { test: true }), entry(now - 20_000, { sender: "client@customer.example" })];
+    const fake = new FakeBrowser({
+      [KEY_SETTINGS]: { ...defaultSettings(now), forwardingMailboxes: ["office@partner.example"] },
+      logMeta: { first: 0, last: 0 },
+      "log:0": log,
+    });
+    const background = await loadBackground(fake, fakeFetch({}).fetch);
+    await settle();
+    const forwards = async () => {
+      const reply = await background.send("getStatus", {});
+      if (!reply.ok) {
+        throw new Error(reply.error);
+      }
+      return reply.result.unresolvedForwards;
+    };
+    // The last seven days, decisions only, the sender not found, the mail sent to a service.
+    expect(await forwards()).toEqual([{ forwarder: "office@partner.example", count: 2 }]);
+    // A new label is the answer to the warning: what was decided before it no longer counts, also after a restart.
+    expect(await background.send("updateSettings", { patch: { forwardLabels: ["From:", "Od:", "Fra:"] } })).toMatchObject({ ok: true });
+    expect(await forwards()).toEqual([]);
+    expect((fake.storage[KEY_META] as { forwardingChangedAt: number }).forwardingChangedAt).toBeGreaterThanOrEqual(now);
+    const restarted = await loadBackground(fake, fakeFetch({}).fetch);
+    await settle();
+    expect(await restarted.send("getStatus", {})).toMatchObject({ ok: true, result: { unresolvedForwards: [] } });
+  });
+});
+
 describe("the scan of the sent mail, remembered", () => {
   type Settings = ReturnType<typeof defaultSettings>;
   const sent = (id: number): tb.MessageHeader => ({ ...FakeBrowser.header(id, "Me <me@mycompany.example>", "f-sent"), recipients: [`person${id}@customer${id}.example`] });
@@ -2060,6 +2141,23 @@ describe("the scan of the sent mail, remembered", () => {
     await settle();
     return { fake, background };
   }
+
+  it("does not count an account as scanned whose Sent folders gave no message, unless a start date left out what they hold", async () => {
+    // The sent mail is dated 2026-11-21: a scan from a later start date reads none of it, and the folder is loaded.
+    const later = await setup();
+    await later.background.send("startScan", { from: Date.UTC(2026, 10, 25), to: null });
+    await settle();
+    expect(await scanComplete(later.background)).toBe(true);
+    expect(meta(later.fake).scanned).toEqual([{ accountId: "account1", folders: ["/Sent"] }]);
+    // A Sent folder that holds nothing at all may not be loaded yet: the account is named, and nothing is recorded.
+    const empty = await setup();
+    empty.fake.folderMessages.set("f-sent", []);
+    await empty.background.send("startScan", { from: Date.UTC(2026, 10, 25), to: null });
+    await settle();
+    expect(await scanComplete(empty.background)).toBe(false);
+    expect(meta(empty.fake).scanned).toEqual([]);
+    expect(await empty.background.send("getStatus", {})).toMatchObject({ ok: true, result: { scan: { running: false, empty: ["account1"] } } });
+  });
 
   it("is not stood in for by contacts learned in other ways: a service still waits for the scan", async () => {
     const live = { list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent", addedAt: 5 };
@@ -2135,7 +2233,15 @@ describe("the scan of the sent mail, remembered", () => {
     // and the record holds what that scan read.
     const status = await background.send("getStatus", {});
     expect(status).toMatchObject({ ok: true, result: { scan: { running: false, cancelled: false, scanned: 2, errors: [] } } });
-    expect(meta(fake)).toEqual({ lastTick: expect.any(Number), hostId: "urn:uuid:host", sentScanAt: expect.any(Number), scanned: [{ accountId: "account1", folders: ["/Sent"] }], scanFrom: null, mailConsentSeen: false });
+    expect(meta(fake)).toEqual({
+      lastTick: expect.any(Number),
+      hostId: "urn:uuid:host",
+      sentScanAt: expect.any(Number),
+      scanned: [{ accountId: "account1", folders: ["/Sent"] }],
+      scanFrom: null,
+      mailConsentSeen: false,
+      forwardingChangedAt: null,
+    });
     // Protected again from the moment it was before, so that mail that came during the scan is handled after it.
     expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toEqual([{ accountId: "account1", on: true, at: 0 }]);
     const none = await setup({ [KEY_ENTRIES]: [{ ...scanned, source: "sent" }], [KEY_META]: { lastTick: 1, hostId: "urn:uuid:host" } });

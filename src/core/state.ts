@@ -24,6 +24,8 @@ import {
 } from "./keys";
 import type { LogMeta } from "./keys";
 import { appendLog, validateLogEntry, validateLogMeta } from "./log";
+import { UNRESOLVED_FORWARD_DAYS, UnresolvedForwardIndex } from "./problems";
+import type { UnresolvedForwards } from "./problems";
 import type { KeyValueStore } from "./ports";
 import { ProcessedSet } from "./processed";
 import { KEY_PASSED, PassedIndex, ScoringCeiling } from "./recent";
@@ -65,6 +67,13 @@ interface Meta {
   scanFrom: number | null;
   /** See AppState.mailConsentSeen. */
   mailConsentSeen: boolean;
+  /** See AppState.forwardingChangedAt. */
+  forwardingChangedAt: number | null;
+}
+
+/** The settings of forwarded mail: the forwarding mailboxes, the labels of their header lines, and the choice for mail without its original sender. */
+function forwardingOf(settings: Settings): string {
+  return JSON.stringify([settings.forwardingMailboxes, settings.forwardLabels, settings.forwardUnresolved]);
 }
 
 function validateScanned(value: unknown): ScannedAccount[] | null {
@@ -130,6 +139,12 @@ export class AppState {
    * window for late arrivals), so that a time in which the folders could not be read is caught up, however long.
    */
   readonly sentWatched: Map<string, number>;
+  /**
+   * When the settings of forwarded mail last changed (the forwarding mailboxes, their labels, the choice for mail
+   * without its original sender). The warning about forwarded mail sent without its original sender counts only mail
+   * decided after it: a change is the user's answer to it. Null before any change.
+   */
+  forwardingChangedAt: number | null;
   /** Set when a white list entry was added. Cleared by the screening sweep. */
   whiteAdded = false;
 
@@ -141,6 +156,8 @@ export class AppState {
   readonly passed = new PassedIndex();
   /** How many messages were sent for scoring in the last hour, kept under its own key, apart from the log. */
   readonly ceiling: ScoringCeiling;
+  /** Forwarded mail without its original sender that went to AI services, by the log. */
+  private readonly unresolved = new UnresolvedForwardIndex();
 
   private readonly processed: Record<ProcessedKind, ProcessedSet>;
   private logMeta: LogMeta;
@@ -176,6 +193,7 @@ export class AppState {
     this.scanned = parts.meta.scanned;
     this.scanFrom = parts.meta.scanFrom;
     this.mailConsentSeen = parts.meta.mailConsentSeen;
+    this.forwardingChangedAt = parts.meta.forwardingChangedAt;
     this.processed = { in: parts.processedIn, sent: parts.processedSent };
     this.logMeta = parts.logMeta;
     this.lastLogChunk = parts.lastLogChunk;
@@ -187,6 +205,9 @@ export class AppState {
       for (const entry of parts.logEntries) {
         this.passed.add(entry);
       }
+    }
+    for (const entry of parts.logEntries) {
+      this.unresolved.add(entry);
     }
     this.refreshDerived();
   }
@@ -225,7 +246,15 @@ export class AppState {
     // update does not ask for the scan again.
     const migratedScan = holdsScanEntries(entries) ? now : null;
     if (raw[KEY_META] === undefined) {
-      meta = { lastTick: null, hostId: `urn:uuid:${crypto.randomUUID()}`, sentScanAt: migratedScan, scanned: migratedScan === null ? [] : null, scanFrom: null, mailConsentSeen: false };
+      meta = {
+        lastTick: null,
+        hostId: `urn:uuid:${crypto.randomUUID()}`,
+        sentScanAt: migratedScan,
+        scanned: migratedScan === null ? [] : null,
+        scanFrom: null,
+        mailConsentSeen: false,
+        forwardingChangedAt: null,
+      };
       fresh[KEY_META] = meta;
     } else {
       const record = asRecord(raw[KEY_META], KEY_META);
@@ -247,7 +276,11 @@ export class AppState {
       if (scanFrom !== null && (typeof scanFrom !== "number" || !Number.isFinite(scanFrom))) {
         throw new ValidationError("meta.scanFrom: expected a number or null");
       }
-      meta = { lastTick, hostId: asString(record.hostId, "meta.hostId"), sentScanAt, scanned, scanFrom, mailConsentSeen };
+      const forwardingChangedAt = record.forwardingChangedAt === undefined ? null : record.forwardingChangedAt;
+      if (forwardingChangedAt !== null && (typeof forwardingChangedAt !== "number" || !Number.isFinite(forwardingChangedAt))) {
+        throw new ValidationError("meta.forwardingChangedAt: expected a number or null");
+      }
+      meta = { lastTick, hostId: asString(record.hostId, "meta.hostId"), sentScanAt, scanned, scanFrom, mailConsentSeen, forwardingChangedAt };
       if (record.sentScanAt === undefined || record.scanned === undefined) {
         fresh[KEY_META] = meta;
       }
@@ -458,13 +491,15 @@ export class AppState {
     const scanned = next.scanned === undefined ? this.scanned : withCoverage([], next.scanned);
     const sentScanAt = next.scanned === undefined ? this.sentScanAt : scanned === null || scanned.length === 0 ? null : now;
     const scanFrom = next.scanned === undefined || (scanned !== null && scanned.length > 0) ? this.scanFrom : null;
+    const forwardingChangedAt = forwardingOf(next.settings) === forwardingOf(this.settings) ? this.forwardingChangedAt : now;
     await this.put({
       ...extra,
       [KEY_SETTINGS]: next.settings,
       [KEY_ENTRIES]: [...next.entries.values()],
       [KEY_ACCESS_POINTS]: next.accessPoints,
-      [KEY_META]: { lastTick: this.lastTick, hostId: this.hostId, sentScanAt, scanned, scanFrom, mailConsentSeen: this.mailConsentSeen } satisfies Meta,
+      [KEY_META]: { lastTick: this.lastTick, hostId: this.hostId, sentScanAt, scanned, scanFrom, mailConsentSeen: this.mailConsentSeen, forwardingChangedAt } satisfies Meta,
     });
+    this.forwardingChangedAt = forwardingChangedAt;
     this.settings = next.settings;
     this.entries = next.entries;
     this.accessPoints = next.accessPoints;
@@ -493,6 +528,23 @@ export class AppState {
     }
   }
 
+  /** Stores the settings, and when the settings of forwarded mail changed with them, the time of that change (see forwardingChangedAt). */
+  async saveSettingsChanged(before: Settings, now: number): Promise<void> {
+    await this.saveSettings();
+    if (forwardingOf(before) !== forwardingOf(this.settings)) {
+      this.forwardingChangedAt = now;
+      await this.saveMeta();
+    }
+  }
+
+  /**
+   * Per forwarding mailbox, the forwarded messages of the last days whose original sender was not found and that went
+   * to AI services, decided after the settings of forwarded mail last changed.
+   */
+  unresolvedForwards(now: number): UnresolvedForwards[] {
+    return this.unresolved.since(Math.max(now - UNRESOLVED_FORWARD_DAYS * 24 * 60 * 60 * 1000, this.forwardingChangedAt ?? 0));
+  }
+
   private async saveMeta(): Promise<void> {
     await this.put({
       [KEY_META]: {
@@ -502,6 +554,7 @@ export class AppState {
         scanned: this.scanned,
         scanFrom: this.scanFrom,
         mailConsentSeen: this.mailConsentSeen,
+        forwardingChangedAt: this.forwardingChangedAt,
       } satisfies Meta,
     });
   }
@@ -561,6 +614,7 @@ export class AppState {
       return;
     }
     const passed = this.passed.add(entry);
+    this.unresolved.add(entry);
     const write = appendLog(this.logMeta, this.lastLogChunk, entry);
     this.logMeta = write.meta;
     this.lastLogChunk = write.chunk;
@@ -589,6 +643,7 @@ export class AppState {
     this.logMeta = { first: this.logMeta.last + 1, last: this.logMeta.last + 1 };
     this.lastLogChunk = [];
     // The senders whose mail passed stay known: an AI verdict on their later mail still lists nobody.
+    this.unresolved.clear();
     await this.drop(keys);
     await this.put({ [KEY_LOG_META]: this.logMeta });
   }

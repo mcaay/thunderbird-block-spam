@@ -36,7 +36,7 @@ import { COMMANDS, isCommandName } from "./core/commands";
 import type { CommandName } from "./core/commands";
 import { errorText } from "./core/decision";
 import { applySettingsPatch, manualEntry } from "./core/edit";
-import { accountProtected, accountProtectedSince, accountWaitsForScan, chosenFolders, coverageOf, mayJoin, refusedFolders, resolveSentFolders, screeningFolderPaths, unscannedAccounts, withAccountAi, withAccountSwitch } from "./core/folders";
+import { accountAsksAi, accountProtected, accountProtectedSince, accountWaitsForScan, chosenFolders, coverageOf, mayJoin, refusedFolders, resolveSentFolders, screeningFolderPaths, unscannedAccounts, withAccountAi, withAccountSwitch } from "./core/folders";
 import type { FolderFacts } from "./core/folders";
 import { Engine, stopsBeforeNow } from "./core/engine";
 import type { CommandOutcome, CommandUndo, LogActionUndo, ScanProgress } from "./core/engine";
@@ -120,6 +120,11 @@ interface RunningScan {
   progress: ScanProgress;
   cancelled: boolean;
   range: { from: number | null; to: number | null };
+  /**
+   * The accounts whose Sent folders gave no message to a scan that ran to its end, and that no earlier scan read
+   * either: Thunderbird may not have loaded those folders yet, so they do not count as scanned. Empty until then.
+   */
+  empty: string[];
 }
 let scan: RunningScan | null = null;
 /** The job of the scan that runs, so that a reset can wait for its end. */
@@ -465,6 +470,7 @@ async function updateAttention(mode: AttentionMode): Promise<void> {
         hostGranted: (point) => !refused.has(point.id),
         now: Date.now(),
         scoringPausedUntil: state.ceiling.pausedUntil(Date.now()),
+        unresolvedForwards: state.unresolvedForwards(Date.now()),
       })
     : [];
   const shown = protectionState({
@@ -693,7 +699,9 @@ async function coverageChecked(): Promise<boolean> {
  * from now on (mail that arrived before is never touched, as when protection goes on).
  */
 async function afterCompleteScan(state: AppState, read: ReturnType<typeof coverageOf>, from: number | null): Promise<void> {
-  await state.recordScan(read, from, Date.now());
+  if (read.length > 0) {
+    await state.recordScan(read, from, Date.now());
+  }
   const now = Date.now();
   let switches = state.settings.accountSwitches;
   for (const item of read) {
@@ -749,15 +757,20 @@ async function serviceAfterScan(state: AppState, engine: Engine, point: AccessPo
 
 /**
  * A scan has ended while something waited for it: protection, AI services, the choice to move mail without a
- * verdict, or several of them. A scan that ran to its end lets what waited take effect, also when it read no message. A cancelled scan and one that could not read a folder
- * drop the wish. Either way the outcome is kept for the page to say, and one notification covers everything.
+ * verdict, or several of them. A scan that ran to its end lets what waited take effect, also when it read no message,
+ * unless the Sent folders of an account gave it nothing and so no scan covers every protected account (`empty`). A
+ * cancelled scan and one that could not read a folder drop the wish. Either way the outcome is kept for the page to say,
+ * and one notification covers everything.
  */
 async function settleWish(ended: RunningScan): Promise<void> {
   if ((wish.waiting === null && wish.services === null && wish.noVerdict === null) || app === null) {
     return;
   }
   const { state } = app;
-  const outcome = outcomeOfScan(ended.progress, Date.now());
+  const scanned = outcomeOfScan(ended.progress, Date.now());
+  // A scan that found no sent mail in an account it was to read, where it is not covered otherwise, switches nothing on:
+  // the people the user writes to from there would count as unknown senders.
+  const outcome = scanned.kind === "on" && ended.empty.length > 0 && !scanCovers(state) ? { ...scanned, kind: "empty" as const } : scanned;
   const protectionWaited = wish.waiting !== null;
   const waited = (wish.services?.ids ?? []).map((id) => state.accessPoints.find((point) => point.id === id)).filter((point): point is AccessPoint => point !== undefined && !point.enabled);
   const choice = wish.noVerdict?.action ?? null;
@@ -808,6 +821,42 @@ async function settleWish(ended: RunningScan): Promise<void> {
   }
 }
 
+/** True when one of these folders holds a message as Thunderbird has loaded it, whatever its date. */
+async function holdsAnyMessage(folders: readonly FolderRef[]): Promise<boolean> {
+  for (const folder of folders) {
+    try {
+      for await (const page of mail.allMessages(folder)) {
+        if (page.length > 0) {
+          return true;
+        }
+        break;
+      }
+    } catch {
+      // A folder that cannot be read proves nothing.
+    }
+  }
+  return false;
+}
+
+/**
+ * Of the accounts a complete scan read, those whose Sent folders gave it no message (`counted` by account) while
+ * Thunderbird may not have loaded them: with a date limit, only when the folders hold no message at all. An account
+ * without a Sent folder has nothing to give and is not one of them.
+ */
+async function emptyAccounts(read: ReturnType<typeof coverageOf>, counted: ReadonlyMap<string, number>, dated: boolean): Promise<string[]> {
+  const empty: string[] = [];
+  for (const item of read) {
+    if (item.folders.length === 0 || (counted.get(item.accountId) ?? 0) > 0) {
+      continue;
+    }
+    if (dated && (await holdsAnyMessage(item.folders.map((path) => ({ accountId: item.accountId, path }))))) {
+      continue;
+    }
+    empty.push(item.accountId);
+  }
+  return empty;
+}
+
 function beginScan(engine: Engine, from: number | null, to: number | null): void {
   // An end date that has not passed yet reads everything up to now, like no end date.
   const untilEndDate = stopsBeforeNow({ from, to }, Date.now());
@@ -815,12 +864,16 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
     cancelled: false,
     range: { from, to },
     progress: { running: true, cancelled: false, folderIndex: 0, folderCount: 0, folder: null, scanned: 0, added: 0, errors: [], total: null, untilEndDate },
+    empty: [],
   };
   scan = current;
   mail.resetCache();
   scanJob = withKeepAlive(async () => {
     // What the scan reads, taken as it starts: only that counts as scanned when it has run to its end.
     let reads: ReturnType<typeof coverageOf> | null = null;
+    // How many messages the Sent folders of each account gave: the progress names the folder that is being read.
+    const counted = new Map<string, number>();
+    let seen = 0;
     try {
       if (app?.engine === engine) {
         const facts = await sentFacts(app.state);
@@ -829,6 +882,10 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
       current.progress = await engine.scan(
         { from, to },
         (progress) => {
+          if (progress.folder !== null && progress.scanned > seen) {
+            counted.set(progress.folder.accountId, (counted.get(progress.folder.accountId) ?? 0) + progress.scanned - seen);
+          }
+          seen = progress.scanned;
           current.progress = progress;
         },
         () => current.cancelled,
@@ -839,7 +896,21 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
     // Remembered only for a scan that read everything up to now: one with an end date that has passed leaves the
     // newest sent mail unread. A start date alone is the user's choice of how far back the contacts go.
     if (scan === current && app?.engine === engine && !untilEndDate && scanIsComplete(current.progress) && reads !== null) {
-      await afterCompleteScan(app.state, reads, from).catch((error: unknown) => console.error("Block Spam: the end of the scan could not be stored", error));
+      const { state } = app;
+      // An account whose Sent folders gave nothing is not taken as scanned: Thunderbird may not have loaded them yet.
+      // It waits like an account that came after the scan, and the automatic scan is not started for it again now.
+      const nothing = await emptyAccounts(reads, counted, from !== null || to !== null);
+      for (const accountId of nothing) {
+        autoScanned.add(accountId);
+      }
+      await afterCompleteScan(
+        state,
+        reads.filter((item) => !nothing.includes(item.accountId)),
+        from,
+      ).catch((error: unknown) => console.error("Block Spam: the end of the scan could not be stored", error));
+      // Named only while no scan read it, earlier or now.
+      const facts = await sentFacts(state).catch(() => null);
+      current.empty = facts === null ? nothing : nothing.filter((accountId) => unscannedAccounts(facts.accountIds, facts.sent, state.scanned ?? []).includes(accountId));
     }
     const waits = wish.waiting !== null || wish.services !== null || wish.noVerdict !== null;
     if (scan === current && waits && untilEndDate && scanIsComplete(current.progress) && app?.engine === engine && !scanCovers(app.state)) {
@@ -1685,7 +1756,7 @@ const handlers: Handlers = {
     return {
       fatal,
       repair,
-      scan: scan === null ? null : { ...scan.progress, from: scan.range.from },
+      scan: scan === null ? null : { ...scan.progress, from: scan.range.from, empty: scan.empty },
       scanFrom: app?.state.scanFrom ?? null,
       scanComplete: app !== null && scanCovers(app.state),
       signIn: {
@@ -1696,6 +1767,7 @@ const handlers: Handlers = {
       },
       scoring,
       scoringPausedUntil: app === null ? null : app.state.ceiling.pausedUntil(Date.now()),
+      unresolvedForwards: app === null ? [] : app.state.unresolvedForwards(Date.now()),
       wish: {
         waiting: wish.waiting !== null,
         outcome: wish.outcome,
@@ -1839,8 +1911,10 @@ const handlers: Handlers = {
     const periodicChanged = settings.periodicCheck !== state.settings.periodicCheck;
     const languageChanged = settings.language !== state.settings.language;
     const sentChanged = JSON.stringify([settings.sentFoldersAdded, settings.sentFoldersRemoved]) !== JSON.stringify([state.settings.sentFoldersAdded, state.settings.sentFoldersRemoved]);
+    const before = state.settings;
     state.settings = settings;
-    await state.saveSettings();
+    // A change of the settings of forwarded mail answers the warning about forwards sent without their original sender.
+    await state.saveSettingsChanged(before, Date.now());
     if (sentChanged) {
       // A Sent folder that no scan read is scanned before its account is protected again.
       await coverAccounts().catch((error: unknown) => console.warn("Block Spam: the scanned accounts could not be checked", error));
@@ -2406,9 +2480,12 @@ const handlers: Handlers = {
   },
 
   async selection({ tabId, confirm }) {
-    const { engine } = need();
+    const { engine, state } = need();
     const tab = asTabId(tabId);
-    const messages = await messagesOfTab(await browser.tabs.get(tab), SCORE_SELECTED_LIMIT);
+    // The AI test reads only until the selection is known to hold more than it scores. Block and Trust act on the
+    // whole selection: their preview counts all of it, and names the messages a click is for.
+    const test = confirm === true;
+    const messages = await messagesOfTab(await browser.tabs.get(tab), test ? SCORE_SELECTED_LIMIT : Number.POSITIVE_INFINITY);
     const only = messages.length === 1 ? messages[0] : undefined;
     // Asked before the question "send these?": the answer is good for exactly these messages, once, for a short while.
     let token: string | null = null;
@@ -2423,19 +2500,31 @@ const handlers: Handlers = {
       scoreTokens.set(token, { tabId: tab, messages, at: now });
     }
     return {
-      count: Math.min(messages.length, SCORE_SELECTED_LIMIT + 1),
+      count: test ? Math.min(messages.length, SCORE_SELECTED_LIMIT + 1) : messages.length,
       limit: SCORE_SELECTED_LIMIT,
       sender: only === undefined ? null : await engine.describeSender(only),
       token,
+      ids: test ? [] : messages.map((message) => message.id),
+      // Mail of an account kept away from AI services is not sent by the test either: the question says how much.
+      withoutAi: test ? messages.filter((message) => !accountAsksAi(state.settings, message.accountId)).length : 0,
     };
   },
 
-  async runCommand({ command, tabId }) {
+  async runCommand({ command, tabId, ids }) {
     need();
     if (!isCommandName(command)) {
       throw new ValidationError("command: expected one of the four commands");
     }
-    const record = await recordCommand(command, await messagesOfTab(await browser.tabs.get(asTabId(tabId))), "popup");
+    const messages = await messagesOfTab(await browser.tabs.get(asTabId(tabId)));
+    // The popup's buttons act on the messages they were drawn for. When the selection changed since (another click in
+    // the list, a message moved meanwhile), nothing is done and the popup shows what is selected now.
+    if (ids !== undefined) {
+      const shown = new Set(asArray(ids, "ids", asNumber));
+      if (messages.length !== shown.size || messages.some((message) => !shown.has(message.id))) {
+        throw new ValidationError("selection: the selection changed since it was shown", "selection-changed");
+      }
+    }
+    const record = await recordCommand(command, messages, "popup");
     return record ?? { id: "", time: Date.now(), source: "popup", lines: [t("popupNothingSelected")], failed: true, undoable: false };
   },
 

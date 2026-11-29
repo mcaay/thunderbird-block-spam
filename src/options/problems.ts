@@ -47,6 +47,7 @@ export function problemsOf(model: Model): Problem[] {
     hostGranted,
     now: Date.now(),
     scoringPausedUntil: model.status.scoringPausedUntil,
+    unresolvedForwards: model.status.unresolvedForwards,
   });
 }
 

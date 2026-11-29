@@ -28,6 +28,8 @@ export type Intent =
   | { kind: "screening"; accountId: string }
   /** The menu that says what happens to mail without an AI verdict. */
   | { kind: "no-verdict" }
+  /** Advanced, Forwarding mailboxes: the choice for forwarded mail whose original sender cannot be found. */
+  | { kind: "forwarding" }
   | { kind: "log-entry"; key: string };
 
 /** One pane of the settings page. It builds its fixed elements once and fills them on render. */

@@ -1278,7 +1278,13 @@ export function aiSection(shell: Shell): Section {
       lines.push(h("div", { class: "service-state waiting", attrs: { role: "status" } }, icon("clock"), h("span", { text: tCode("state", "waiting") }), cancel));
     } else if (outcome !== null && outcome.kind !== "on") {
       // The scan it waited for did not run to its end: the service was not switched on, and the row says why.
-      lines.push(h("div", { class: "service-state attention", text: t(outcome.kind === "cancelled" ? "serviceRowCancelled" : "serviceRowErrors"), attrs: { role: "status" } }));
+      lines.push(
+        h("div", {
+          class: "service-state attention",
+          text: t(outcome.kind === "cancelled" ? "serviceRowCancelled" : outcome.kind === "empty" ? "serviceRowNotFound" : "serviceRowErrors"),
+          attrs: { role: "status" },
+        }),
+      );
     } else if (!point.enabled) {
       lines.push(h("div", { class: "service-state off", text: t("apDisabled") }));
     }

@@ -30,7 +30,7 @@ export function wishOutcomeText(outcome: WishOutcome): string {
   if (outcome.kind === "on") {
     return t(outcome.scanned === 0 ? "wishOnEmpty" : "wishOn");
   }
-  return t(outcome.kind === "cancelled" ? "wishCancelled" : "wishErrors");
+  return t(outcome.kind === "cancelled" ? "wishCancelled" : outcome.kind === "empty" ? "wishNotFound" : "wishErrors");
 }
 
 /**
@@ -48,6 +48,9 @@ export function servicesOutcomeText(outcome: WishOutcome, names: readonly string
   }
   if (afterProtection) {
     return t(many ? "servicesAlsoNotOnMany" : "servicesAlsoNotOn", list);
+  }
+  if (outcome.kind === "empty") {
+    return t(many ? "servicesWishNotFoundMany" : "servicesWishNotFound", list);
   }
   return outcome.kind === "cancelled" ? t(many ? "servicesWishCancelledMany" : "servicesWishCancelled", list) : t(many ? "servicesWishErrorsMany" : "servicesWishErrors", list);
 }
@@ -94,5 +97,5 @@ export function noVerdictOutcomeText(outcome: WishOutcome, action: MovingAction,
   if (outcome.kind === "on") {
     return t(afterOther ? "noVerdictAlsoOn" : outcome.scanned === 0 ? "noVerdictWishOnEmpty" : "noVerdictWishOn", whereText(action));
   }
-  return t(afterOther ? "noVerdictAlsoNotOn" : outcome.kind === "cancelled" ? "noVerdictWishCancelled" : "noVerdictWishErrors");
+  return t(afterOther ? "noVerdictAlsoNotOn" : outcome.kind === "cancelled" ? "noVerdictWishCancelled" : outcome.kind === "empty" ? "noVerdictWishNotFound" : "noVerdictWishErrors");
 }

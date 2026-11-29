@@ -324,6 +324,21 @@ describe("manifest of the main add-on", () => {
     }
   });
 
+  it("has a strict content security policy for its pages: its own scripts and styles, requests only to the services", () => {
+    const policy = (manifest.content_security_policy as { extension_pages: string }).extension_pages;
+    const directives = new Map(policy.split(";").map((part) => part.trim().split(/\s+/)).map(([name = "", ...values]) => [name, values]));
+    expect(directives.get("default-src")).toEqual(["'none'"]);
+    expect(directives.get("script-src")).toEqual(["'self'"]);
+    expect(directives.get("style-src")).toEqual(["'self'"]);
+    expect(directives.get("object-src")).toEqual(["'none'"]);
+    expect(directives.get("base-uri")).toEqual(["'none'"]);
+    expect(directives.get("form-action")).toEqual(["'none'"]);
+    expect(directives.get("frame-ancestors")).toEqual(["'none'"]);
+    // The AI services: any host over https, http only on this computer, as the optional host permissions allow.
+    expect(directives.get("connect-src")).toEqual(["'self'", "https:", "http://localhost:*", "http://127.0.0.1:*"]);
+    expect(policy).not.toMatch(/unsafe-|blob:/);
+  });
+
   it("declares what can be sent to AI providers as optional data collection", () => {
     expect(gecko.data_collection_permissions).toEqual({
       required: ["none"],

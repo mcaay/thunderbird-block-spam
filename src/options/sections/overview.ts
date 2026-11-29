@@ -340,14 +340,18 @@ export function overviewSection(shell: Shell): Section {
         const on = current.settings.protection;
         const scanning = current.status.scan?.running === true;
         // Accounts that came after the scan are protected once a scan has read their sent mail. Until then nothing of theirs is sent or moved.
-        const waiting = problem.accountIds.map((id) => accountName(current, id));
+        // Those whose Sent folders gave the last scan no message are named apart: Thunderbird may not have loaded them yet.
+        const found = scanning ? [] : (current.status.scan?.empty ?? []);
+        const waiting = problem.accountIds.filter((id) => !found.includes(id)).map((id) => accountName(current, id));
+        const nothing = problem.accountIds.filter((id) => found.includes(id)).map((id) => accountName(current, id));
         const text = [
           ...(problem.acting ? [beforeScanText(problem, on)] : []),
           ...(waiting.length === 0
             ? []
             : [scanning ? tn("warnScanWaitingRunning", waiting.length, waiting.join(", ")) : tn("warnScanWaiting", waiting.length, waiting.join(", "))]),
+          ...(nothing.length === 0 ? [] : [tn("scanNothingFound", nothing.length, nothing.join(", "))]),
         ].join(" ");
-        const scanButton: HTMLButtonElement = button(t("scanStart"), () => void whileBusy(scanButton, () => guard(startFullScan)));
+        const scanButton: HTMLButtonElement = button(t(nothing.length > 0 ? "scanAgain" : "scanStart"), () => void whileBusy(scanButton, () => guard(startFullScan)));
         scanButton.dataset.focus = "scan-first";
         if (scanning) {
           // The scan is running and has not learned anyone yet: the button has nothing to start, and step 1 below shows its progress.
@@ -363,7 +367,7 @@ export function overviewSection(shell: Shell): Section {
             }),
           ),
         );
-        const actions = waiting.length > 0 && !scanning ? [scanButton, anyway] : [scanButton];
+        const actions = problem.accountIds.length > 0 && !scanning ? [scanButton, anyway] : [scanButton];
         bars.push({ key: "before-scan", signature: JSON.stringify([text, scanning, problem.accountIds]), build: () => bar("warning", [text], actions) });
       } else if (problem.kind === "no-junk") {
         const names = problem.accountIds.map((id) => accountName(current, id)).join(", ");
@@ -428,6 +432,17 @@ export function overviewSection(shell: Shell): Section {
         // Says until when: scoring comes back by itself, so there is nothing to fix.
         const until = formatLogTime(problem.until, Date.now());
         bars.push(warning("ai-limit", until, [t("warnAiLimit", until)], null));
+      } else if (problem.kind === "forward-unresolved") {
+        // The fix is under Advanced: the label of the forwarding mailbox, or the choice never to send such mail.
+        const names = problem.forwarders.join(", ");
+        bars.push(
+          warning(
+            "forward-unresolved",
+            `${problem.count}|${names}`,
+            [tn("warnForwardUnresolved", problem.count, names, t("forwardUnresolved_never"))],
+            fix(t("showForwarding"), "forwarding", () => shell.go("advanced", { kind: "forwarding" })),
+          ),
+        );
       } else {
         const [firstAccount] = problem.accountIds;
         const names = problem.accountIds.map((id) => accountName(current, id)).join(", ");

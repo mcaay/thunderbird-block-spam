@@ -9,7 +9,7 @@ import type { SenderInfo } from "../core/engine";
 import { KEY_ACCESS_POINTS, KEY_SETTINGS, logEntryKey } from "../core/keys";
 import { storedSettings } from "../core/settings";
 import { findProblems, protectionState } from "../core/problems";
-import type { AccountFacts, Problem } from "../core/problems";
+import type { AccountFacts, Problem, UnresolvedForwards } from "../core/problems";
 import type { AccessPoint, Entry, LogEntry, Settings } from "../core/types";
 import { hostGranted, refreshGrants } from "../options/aiState";
 import { address, addressed, button, byId, errorText, h, iconButton, named, replace, setUnavailable, tNodes } from "../options/dom";
@@ -90,12 +90,19 @@ async function accountFacts(): Promise<AccountFacts[]> {
 }
 
 /** The warnings the Overview of the settings page shows at the moment, one per cause. They matter here while protection is on. */
-async function currentProblems(settings: Settings, accessPoints: AccessPoint[], accounts: AccountFacts[], scanNeeded: boolean, scoringPausedUntil: number | null): Promise<Problem[]> {
+async function currentProblems(
+  settings: Settings,
+  accessPoints: AccessPoint[],
+  accounts: AccountFacts[],
+  scanNeeded: boolean,
+  scoringPausedUntil: number | null,
+  unresolvedForwards: readonly UnresolvedForwards[],
+): Promise<Problem[]> {
   if (!settings.protection) {
     return [];
   }
   await refreshGrants(accessPoints.filter((point) => point.enabled && point.needsAttention)).catch(() => false);
-  return findProblems({ settings, accessPoints, accounts, scanNeeded, hostGranted, now: Date.now(), scoringPausedUntil });
+  return findProblems({ settings, accessPoints, accounts, scanNeeded, hostGranted, now: Date.now(), scoringPausedUntil, unresolvedForwards });
 }
 
 /**
@@ -189,6 +196,9 @@ function drawCommand(tabId: number | null): void {
 // ---------------------------------------------------------------------------
 // Block and trust for the selected messages: the same four commands as the shortcuts.
 
+/** The messages the buttons of the selection were drawn for: a click acts on them only while they are still selected. */
+let shownIds: number[] = [];
+
 /** `name` is the accessible name: the label and its object. `title` is the tooltip: the whole sentence of what the command does. */
 function commandButton(label: string, name: string, command: CommandName, tabId: number, title = "", unchanged = false): HTMLButtonElement {
   const key = shortcuts.keys.get(command);
@@ -214,11 +224,20 @@ function commandButton(label: string, name: string, command: CommandName, tabId:
     for (const other of selectionBox.querySelectorAll(".commands button")) {
       other.setAttribute("aria-disabled", "true");
     }
+    const ids = shownIds;
     void (async () => {
-      undone = null;
       try {
-        lastCommand = { record: await send("runCommand", { command, tabId }), own: true };
+        const record = await send("runCommand", { command, tabId, ids });
+        undone = null;
+        lastCommand = { record, own: true };
       } catch (error) {
+        if (error instanceof RequestError && error.code === "selection-changed") {
+          // Another selection than the one the buttons name: nothing was done, and the popup shows what is selected now.
+          await drawSelection(tabId);
+          restoreFocus(command);
+          return;
+        }
+        undone = null;
         lastCommand = { record: { id: "", time: Date.now(), source: "popup", lines: [errorText(error)], failed: true, undoable: false }, own: true };
       }
       drawCommand(tabId);
@@ -294,13 +313,15 @@ async function drawSelection(tabId: number | null, quiet = false): Promise<void>
   let count = 0;
   let limit = scoreState.limit;
   let sender: SenderInfo | null = null;
+  let ids: number[] = [];
   if (tabId !== null) {
     try {
-      ({ count, limit, sender } = await send("selection", { tabId }));
+      ({ count, limit, sender, ids } = await send("selection", { tabId }));
     } catch {
       count = 0;
     }
   }
+  shownIds = ids;
   selectionBox.hidden = false;
   scoreState = { ...scoreState, count, limit };
   drawScoreButton();
@@ -453,7 +474,7 @@ function showScoreMessage(message: string, isError = false, withLog = false): vo
 }
 
 /** Confirmation: the content of the selected messages, and how many they are, is sent to the configured AI. */
-function confirmScoring(tabId: number, count: number, token: string): void {
+function confirmScoring(tabId: number, count: number, token: string, withoutAi: number): void {
   const send_ = button(t("popupScoreSend"), () => {
     replace(scoreBox, h("p", { class: "description", attrs: { role: "status" } }, h("span", { class: "spinner" }), " ", t("popupScoring")));
     void (async () => {
@@ -480,7 +501,8 @@ function confirmScoring(tabId: number, count: number, token: string): void {
   }, "primary");
   replace(
     scoreBox,
-    h("p", { text: t("popupScoreConfirm", count) }),
+    // Mail of an account kept away from AI services is not sent by the test either.
+    h("p", { text: withoutAi === 0 ? t("popupScoreConfirm", count) : `${t("popupScoreConfirm", count)} ${tn("popupScoreWithoutAi", withoutAi)}` }),
     h(
       "div",
       { class: "row" },
@@ -505,13 +527,13 @@ async function askToScore(): Promise<void> {
       showScoreMessage(t("popupNothingSelected"), true);
       return;
     }
-    const { count, limit, token } = await send("selection", { tabId, confirm: true });
+    const { count, limit, token, withoutAi } = await send("selection", { tabId, confirm: true });
     if (count === 0) {
       showScoreMessage(t("popupNothingSelected"), true);
     } else if (count > limit || token === null) {
       showScoreMessage(t("popupScoreTooMany", limit), true);
     } else {
-      confirmScoring(tabId, count, token);
+      confirmScoring(tabId, count, token, withoutAi);
     }
   } catch (error) {
     showScoreMessage(errorText(error), true);
@@ -631,7 +653,7 @@ async function draw(): Promise<void> {
   const setupDone = scanned || settings.protection;
   // When the accounts cannot be read, the problems of the AI services are still found, and the popup does not claim that there is no account.
   const accounts = await accountFacts().catch(() => null);
-  const problems = await currentProblems(settings, accessPoints, accounts ?? [], !scanned, status.scoringPausedUntil);
+  const problems = await currentProblems(settings, accessPoints, accounts ?? [], !scanned, status.scoringPausedUntil, status.unresolvedForwards);
   const shown = protectionState({
     invalid: false,
     accounts: accounts === null ? 1 : accounts.length,
