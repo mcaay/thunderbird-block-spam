@@ -85,6 +85,20 @@ describe("the record of where the mail went", () => {
     expect(() => validateLogEntry({ ...entry, sentTo: ["A"], unanswered: ["a"] }, "log")).toThrow(ValidationError);
   });
 
+  it("takes back the note of a request called off after its reservation, but never the note of an earlier request that went", async () => {
+    const h = await ready();
+    const dispatch = { accountId: "account1", account: "Work", copy: "account1 =abc", service: "a", name: "A", time: h.clock.now, test: false };
+    const first = await h.state.reserveDispatch(dispatch, true, h.clock.now);
+    // The resend after a renewed sign-in: the note of the first request stays, and is not written again.
+    const writes = h.store.writes;
+    const resend = await h.state.reserveDispatch({ ...dispatch, time: h.clock.now + 1 }, false, h.clock.now + 1);
+    expect(h.store.writes).toBe(writes);
+    await resend();
+    expect(h.store.data[KEY_PENDING_DISPATCHES]).toEqual([dispatch]);
+    await first();
+    expect(h.store.data[KEY_PENDING_DISPATCHES]).toEqual([]);
+  });
+
   it("checks consent and the grants after the reservation, and a request called off then leaves no note that it was sent", async () => {
     const h = await ready();
     const notes: unknown[] = [];
