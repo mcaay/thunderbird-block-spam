@@ -350,6 +350,70 @@ describe("a reply from an unknown sender", () => {
     expect(h.log().find((entry) => entry.sender === "attacker@evil.example")).toMatchObject({ reason: "ai-below" });
   });
 
+  it("never takes a copy in the user's name that a server received for the user's own, in Archive or Trash, also one older than the record of handled mail", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.1;
+    const TRASH = { accountId: "account1", path: "/Trash" };
+    h.mail.addFolder(ARCHIVE);
+    h.mail.addFolder(TRASH);
+    // Forged in the user's name and addressed to the attacker, filed by a server rule long ago and never handled.
+    const old = h.clock.now - 40 * DAY;
+    const received = { received: ["from mx.evil.example (mx.evil.example [203.0.113.9]) by mx.mycompany.example (Postfix) with ESMTPS id 4F2; Mon, 12 Oct 2026 10:00:00 +0000"] };
+    const archived = h.mail.put(ARCHIVE, { author: "me@mycompany.example", recipients: ["attacker@evil.example"], date: old, headers: received });
+    const trashed = h.mail.put(TRASH, { author: "Me <me@mycompany.example>", recipients: ["thief@crook.example"], date: old, headers: { "delivered-to": ["me@mycompany.example"] } });
+    const checked = h.mail.put(TRASH, { author: "me@mycompany.example", recipients: ["fraud@scam.example"], date: old, headers: { "authentication-results": [`${SERVER}; dmarc=fail header.from=mycompany.example`] } });
+    const unreadable = h.mail.put(ARCHIVE, { author: "me@mycompany.example", recipients: ["spy@snoop.example"], date: old });
+    const headers = h.mail.headers.bind(h.mail);
+    h.mail.headers = async (id) => {
+      if (id === unreadable.id) {
+        throw new Error("headers unavailable");
+      }
+      return headers(id);
+    };
+    const replies = [
+      ["attacker@evil.example", archived],
+      ["thief@crook.example", trashed],
+      ["fraud@scam.example", checked],
+      ["spy@snoop.example", unreadable],
+    ] as const;
+    for (const [author, answered] of replies) {
+      h.mail.put(INBOX1, { author, date: arrived(h), headers: { "in-reply-to": [`<${answered.headerMessageId}>`] } });
+    }
+    await h.engine.tick();
+    await h.engine.tick();
+    for (const domain of ["evil.example", "crook.example", "scam.example", "snoop.example"]) {
+      expect(h.state.entries.get(entryKey("domain", domain, "all"))).toBeUndefined();
+    }
+    expect(h.log().map((entry) => [entry.sender, entry.reason])).toEqual(replies.map(([author]) => [author, "ai-below"]));
+  });
+
+  it("with replies to the user's own messages kept from AI services, leaves such a reply from a sender on neither list where it is and offers Block and Trust", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    h.state.settings.noVerdictAction = "junk";
+    (h.state.settings as unknown as Record<string, unknown>).neverSendReplies = true;
+    const mine = h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["anna@client.example"], date: h.clock.now - 30 * DAY });
+    // Somebody the user did not write to answers the user's message: the lists still do not know her.
+    const reply = h.mail.put(INBOX1, { author: "eve@other.example", date: arrived(h), headers: { "in-reply-to": [`<${mine.headerMessageId}>`] } });
+    // A recipient of the user's message is decided by the lists, as before.
+    h.mail.put(INBOX1, { author: "anna@client.example", date: arrived(h), headers: { "in-reply-to": [`<${mine.headerMessageId}>`] } });
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.mail.ids(INBOX1)).toContain(reply.id);
+    const [row, known] = h.log() as [LogEntry, LogEntry];
+    expect(row).toMatchObject({ sender: "eve@other.example", outcome: "no-verdict", action: "none", reason: "reply-to-own" });
+    expect(row.sentTo).toBeUndefined();
+    expect(known).toMatchObject({ sender: "anna@client.example", outcome: "trusted" });
+    expect(fittingAction(row)).toBe("block");
+    expect(secondAction(row)).toBe("trust");
+    // Off, the default and the state of settings stored before the switch existed, such a reply is scored as before.
+    delete (h.state.settings as unknown as Record<string, unknown>).neverSendReplies;
+    h.mail.put(INBOX1, { author: "zed@third.example", date: arrived(h), headers: { "in-reply-to": [`<${mine.headerMessageId}>`] } });
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.log().at(-1)).toMatchObject({ sender: "zed@third.example", outcome: "spam" });
+  });
+
   it("waits once when the message it answers is not found, then is scored as before", async () => {
     const h = await ready();
     h.mail.put(INBOX1, { author: "cold@outreach.example", date: arrived(h), headers: { "in-reply-to": ["<never-sent@outreach.example>"] } });

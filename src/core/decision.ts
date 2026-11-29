@@ -58,6 +58,8 @@ export const REASONS = {
   severalAuthors: "several-authors",
   /** The original sender of a wrapped forward cannot be found, and the user keeps such mail from AI services. */
   forwardUnresolved: "forward-unresolved",
+  /** A reply to a message of the user's own from a sender on neither list, and the user keeps such replies from AI services. */
+  replyToOwn: "reply-to-own",
   senderUnparsed: "sender-unparsed",
   noJunkFolder: "no-junk-folder",
   noScreeningFolder: "no-screening-folder",
@@ -254,6 +256,14 @@ function firstReplyWait(state: AppState, key: string): boolean {
   }
   waits.add(key);
   return true;
+}
+
+/**
+ * The setting "Never send replies to my own messages to AI services" (`neverSendReplies`, off by default). Read
+ * leniently: only an explicit true counts, so settings stored before it existed keep scoring such replies.
+ */
+function neverSendsReplies(state: AppState): boolean {
+  return (state.settings as { neverSendReplies?: unknown }).neverSendReplies === true;
 }
 
 /** The Message-IDs a reply names, without angle brackets: In-Reply-To first, then References from the newest. */
@@ -704,9 +714,14 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   if (listed() === null && effective.sender !== null) {
     const headers = await readHeaders();
     const ids = headers === null ? [] : repliedIds(headers);
-    if (ids.length > 0 && !(await learnRepliedTo(deps, message, ids)) && listed() === null && firstReplyWait(state, `${message.accountId} ${message.id}`)) {
+    const answersOwn = ids.length > 0 && (await learnRepliedTo(deps, message, ids));
+    if (ids.length > 0 && !answersOwn && listed() === null && firstReplyWait(state, `${message.accountId} ${message.id}`)) {
       // None of them is the user's own message yet: the decision waits once, then scores as before.
       return defer();
+    }
+    if (answersOwn && listed() === null && neverSendsReplies(state)) {
+      // The user keeps replies to their own messages away from AI services: nothing is sent, and the message stays.
+      return finish("no-verdict", "none", REASONS.replyToOwn, "");
     }
   }
 
@@ -906,11 +921,19 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
 }
 
 /**
+ * The headers a server writes when it receives a message. A copy of the user's own message outside a Sent folder
+ * holds none of them: one that holds one, or whose headers cannot be read, arrived from somebody else.
+ */
+const RECEIVED_HEADERS = ["received", "authentication-results", "delivered-to"] as const;
+
+/**
  * Looks up the messages a reply names in its account and learns the recipients of each one that is the user's own:
  * in a Sent folder, or written by one of the user's addresses. A From is written by whoever sends a message, so a
  * copy written by one of the user's addresses counts outside a Sent folder only when it was never received: not in a
- * folder that receives mail (an Inbox, a monitored folder, Spam, a screening folder) and never handled as incoming
- * mail. True when one was found. A lookup that fails finds nothing.
+ * folder that receives mail (an Inbox, a monitored folder, Spam, a screening folder), never handled as incoming mail,
+ * and with headers that can be read and carry nothing a receiving server writes (Received, Authentication-Results,
+ * Delivered-To): a forged message filed in an archive, in the trash or by a server rule, also one older than the
+ * record of handled mail, arrived like any other. True when one was found. A lookup that fails finds nothing.
  */
 async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: readonly string[]): Promise<boolean> {
   const { state, mail, now } = deps;
@@ -924,8 +947,17 @@ async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: rea
   } catch {
     return false;
   }
+  const stamped = async (copy: MessageInfo): Promise<boolean> => {
+    try {
+      const headers = await mail.headers(copy.id);
+      return RECEIVED_HEADERS.some((name) => (headers[name] ?? []).some((value) => value.trim() !== ""));
+    } catch {
+      // Headers that cannot be read say nothing of where the copy came from.
+      return true;
+    }
+  };
   const received = async (copy: MessageInfo): Promise<boolean> =>
-    receiving.some((folder) => sameFolder(folder, copy.folder)) || state.isProcessed("in", await processedId(copy));
+    receiving.some((folder) => sameFolder(folder, copy.folder)) || state.isProcessed("in", await processedId(copy)) || (await stamped(copy));
   let found = false;
   for (const id of ids) {
     const copies: MessageInfo[] = [];
@@ -942,7 +974,7 @@ async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: rea
     }
     for (const copy of copies) {
       const author = parseSender(copy.author) ?? parseSender(addressLike(copy.author) ?? "");
-      // Written by the user, as the Sent watch requires, and either kept in a Sent folder or never received.
+      // Written by the user, as the Sent watch requires, and either kept in a Sent folder or never received by a server.
       const mine = author !== null && own.has(author.address) && (sent.some((folder) => sameFolder(folder, copy.folder)) || !(await received(copy)));
       if (!mine) {
         continue;
