@@ -224,7 +224,6 @@ describe("processed set", () => {
     expect(set.add("a", NOW)).toBeNull();
     expect(set.has("a")).toBe(true);
     expect(set.has("c")).toBe(false);
-    expect(set.days()).toEqual(["2026-11-21", "2026-11-22"]);
   });
 
   it("splits a busy day into parts, so that one message writes at most one small part", () => {
@@ -237,7 +236,7 @@ describe("processed set", () => {
     expect(Array.from({ length: 250 }, (_, index) => again.has(`id${index}`)).every(Boolean)).toBe(true);
     // The next id goes into the part that has room, never into a full one.
     expect(again.add("new", NOW)).toMatchObject({ key: "2026-11-21:2" });
-    expect(again.prune(NOW + 40 * DAY).sort()).toEqual(["2026-11-21", "2026-11-21:1", "2026-11-21:2"]);
+    expect(again.expired(NOW + 40 * DAY).sort()).toEqual(["2026-11-21", "2026-11-21:1", "2026-11-21:2"]);
   });
 
   it("continues a day stored as one large bucket in a new part", () => {
@@ -249,7 +248,8 @@ describe("processed set", () => {
 
   it("prunes buckets after 30 days", () => {
     const set = new ProcessedSet({ "2026-10-21": ["old"], "2026-10-22": ["edge"], "2026-11-21": ["new"] });
-    expect(set.prune(NOW)).toEqual(["2026-10-21"]);
+    expect(set.expired(NOW)).toEqual(["2026-10-21"]);
+    set.prune(NOW);
     expect(set.has("old")).toBe(false);
     expect(set.has("edge")).toBe(true);
     expect(set.has("new")).toBe(true);

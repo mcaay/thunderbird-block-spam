@@ -123,13 +123,3 @@ export function aiListedAnotherAddress(map: EntryMap, sender: Sender, accountId:
   }
   return false;
 }
-
-/** True when the white list holds nothing but the user's own addresses. */
-export function whiteListIsOnlyIdentities(map: EntryMap): boolean {
-  for (const entry of map.values()) {
-    if (entry.list === "white" && entry.source !== "identity") {
-      return false;
-    }
-  }
-  return true;
-}

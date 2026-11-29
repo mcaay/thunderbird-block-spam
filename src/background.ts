@@ -24,8 +24,6 @@ import { isLoopbackHost, isServicePattern, privateInit, validateEndpoint } from 
 import {
   checkImportedDefinition,
   destinationOf,
-  earlierDestinationsOf,
-  isTypedDestination,
   KEY_REQUIRED_TYPES,
   keyFor,
   newAccessPoint,
@@ -255,8 +253,7 @@ async function start(): Promise<void> {
     app = { state, engine, ai };
     fatal = null;
     repair = null;
-    // The marker below is written at the first start of the version that also reads destinations as routes.
-    await loadApprovals(raw[KEY_APPROVED_DESTINATIONS], state.accessPoints, raw[KEY_CONSENT_BEFORE_PROMPT] === undefined);
+    await loadApprovals(raw[KEY_APPROVED_DESTINATIONS], state.accessPoints);
     await loadConsentBeforePrompt(raw[KEY_CONSENT_BEFORE_PROMPT], state);
     unscannedProtected = [];
     autoScanned.clear();
@@ -680,7 +677,7 @@ function scanStillNeeded(state: AppState): boolean {
  * protected, so it does not count.
  */
 function scanCovers(state: AppState): boolean {
-  // Null: an installation that counted as scanned, whose record coverAccounts has not filled yet.
+  // Null: an installation from before the record, which counts as scanned until a complete scan replaces it.
   return (state.scanned === null || state.scanned.length > 0) && unscannedProtected.length === 0;
 }
 
@@ -1470,16 +1467,16 @@ browser.permissions.onAdded.addListener(() => ensureRedirectListener());
 
 /**
  * Reads the marker of consent given before Thunderbird asked for the permissions to send mail. It is set once, at the
- * first start of a version that knows it: true when services were there and Thunderbird was never seen to grant the
- * permissions, because those services were agreed to in the add-on's own consent dialog before Thunderbird could ask.
- * A new installation has no services then, so it starts with false: there a request needs both permissions.
+ * first start of a version that knows it: true when services were there, because they were agreed to in the add-on's
+ * own consent dialog before Thunderbird could ask. A new installation has no services then, so it starts with false:
+ * there a request needs both permissions.
  */
 async function loadConsentBeforePrompt(value: unknown, state: AppState): Promise<void> {
   if (value !== undefined) {
     consentBeforePrompt = value === true;
     return;
   }
-  consentBeforePrompt = state.accessPoints.length > 0 && !state.mailConsentSeen;
+  consentBeforePrompt = state.accessPoints.length > 0;
   await store.set({ [KEY_CONSENT_BEFORE_PROMPT]: consentBeforePrompt });
 }
 
@@ -1613,7 +1610,7 @@ async function releaseHosts(origins: Iterable<string>, points: readonly AccessPo
  */
 async function releaseUnneededHosts(points: readonly AccessPoint[], keep: readonly string[]): Promise<void> {
   const granted = await browser.permissions.getAll().catch(() => null);
-  await releaseHosts((granted?.origins ?? []).filter((origin) => isServiceHost(origin) && !keep.includes(origin)), points);
+  await releaseHosts((granted?.origins ?? []).filter((origin) => isServicePattern(origin) && !keep.includes(origin)), points);
 }
 
 /** The hosts an open editor obtained and still holds, as a page sends them. */
@@ -1622,48 +1619,16 @@ function asKept(value: unknown): string[] {
 }
 
 /**
- * True for the host permission of one AI service, as the add-on asks for it: https on one host, or a loopback address.
- * Nothing else that Thunderbird may list among the granted origins is ever given back by these.
+ * Reads the approved destinations. Before this was stored (the first start after an update from 1.0.5), the
+ * destinations of the services there count as approved: every one of them was saved through its consent dialog.
  */
-function isServiceHost(origin: string): boolean {
-  return isServicePattern(origin);
-}
-
-/**
- * Reads the approved destinations. Before this was stored (the first start after an update), the destinations of the
- * services there count as approved. An agreement in a form of an earlier version, which named no type and, for a chat
- * service, not its real route (see earlierDestinationsOf), carries over once to the type and the real route of each
- * stored service whose earlier form it is, and only while no service of another type has that form too: a service of
- * another type at the same address, as a replacing import could bring, was never agreed to. At the first start of the
- * version that reads destinations as routes (`routesNew`), the form before routes counts as well, so that a service
- * whose address differs from an agreed destination only by a trailing slash keeps it; an address with a query or a
- * fragment does not, because no agreement ever named its query.
- */
-async function loadApprovals(value: unknown, points: readonly AccessPoint[], routesNew: boolean): Promise<void> {
+async function loadApprovals(value: unknown, points: readonly AccessPoint[]): Promise<void> {
   if (value === undefined) {
     approved = new Set(points.map((point) => destinationOf(point)).filter((destination): destination is string => destination !== null));
     await store.set({ [KEY_APPROVED_DESTINATIONS]: [...approved] });
     return;
   }
-  const stored = Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
-  approved = new Set(stored.filter(isTypedDestination));
-  const earlier = new Set(stored.filter((item) => !isTypedDestination(item)));
-  if (earlier.size === 0) {
-    return;
-  }
-  const typesAt = new Map<string, Set<string>>();
-  for (const point of points) {
-    for (const form of earlierDestinationsOf(point, routesNew)) {
-      typesAt.set(form, (typesAt.get(form) ?? new Set<string>()).add(point.type));
-    }
-  }
-  for (const point of points) {
-    const destination = destinationOf(point);
-    if (destination !== null && earlierDestinationsOf(point, routesNew).some((form) => earlier.has(form) && typesAt.get(form)?.size === 1)) {
-      approved.add(destination);
-    }
-  }
-  await store.set({ [KEY_APPROVED_DESTINATIONS]: [...approved] });
+  approved = new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
 }
 
 /**
@@ -2376,7 +2341,7 @@ const handlers: Handlers = {
 
   async giveBackHosts(args) {
     const { state } = need();
-    const origins = asArray(args.origins, "origins", asString).filter(isServiceHost);
+    const origins = asArray(args.origins, "origins", asString).filter(isServicePattern);
     const editor = args.editor === undefined ? null : asString(args.editor, "editor");
     if (editor !== null) {
       editorHolds.delete(editor);
@@ -2396,7 +2361,7 @@ const handlers: Handlers = {
   async holdHosts(args) {
     need();
     const editor = asString(args.editor, "editor");
-    const origins = asArray(args.origins, "origins", asString).filter(isServiceHost);
+    const origins = asArray(args.origins, "origins", asString).filter(isServicePattern);
     editorHolds.delete(editor);
     editorHolds.set(editor, new Set(origins));
     for (const oldest of [...editorHolds.keys()].slice(0, Math.max(0, editorHolds.size - EDITOR_HOLDS_LIMIT))) {
@@ -2457,12 +2422,6 @@ const handlers: Handlers = {
     const { state, engine } = need();
     const point = findPoint(state, asId(args.id, "id"));
     return withKeepAlive(() => engine.testAccessPoint(point));
-  },
-
-  async listModels(args) {
-    const { state, ai } = need();
-    const point = findPoint(state, asId(args.id, "id"));
-    return withKeepAlive(() => ai.listModels(point));
   },
 
   async listModelsFor(args) {
@@ -2974,7 +2933,7 @@ const handlers: Handlers = {
 const ALWAYS_ALLOWED: readonly RequestName[] = ["getStatus", "resetData", "repairSetting"];
 
 /** Requests that only read: nothing they do can change what the toolbar button has to show. */
-const READ_ONLY: readonly RequestName[] = ["getStatus", "selection", "lastCommand", "takeSettingsTarget", "showInSettings", "showMessage", "listModels", "listModelsFor"];
+const READ_ONLY: readonly RequestName[] = ["getStatus", "selection", "lastCommand", "takeSettingsTarget", "showInSettings", "showMessage", "listModelsFor"];
 
 function isEnvelope(message: unknown): message is Envelope {
   return (

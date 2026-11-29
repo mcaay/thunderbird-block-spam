@@ -5,7 +5,7 @@ import { checkSender } from "./authResults";
 import { addEntry, entryKey, keyOf, matchSender } from "./lists";
 import type { EntryMap } from "./lists";
 import { SCOPE_ALL } from "./types";
-import type { Scope, Sender } from "./types";
+import type { MessageInfo, Scope, Sender } from "./types";
 
 export interface LearnContext {
   entries: EntryMap;
@@ -20,7 +20,7 @@ export interface LearnContext {
   now: number;
 }
 
-export type LearnStatus =
+type LearnStatus =
   | "added" // a new white list entry
   | "replaced" // a black list entry with the same key was replaced
   | "known" // the white list entry already existed
@@ -80,9 +80,32 @@ export function learnRecipient(ctx: LearnContext, rawAddress: string): LearnStat
   return "known";
 }
 
-export interface LearnSummary {
+interface LearnSummary {
   /** New or replaced white list entries. */
   changed: number;
+}
+
+/**
+ * The addresses of the To, Cc and Bcc recipients of a sent message, by Thunderbird's parser (`parse`), and the first
+ * failure of the parser (an exception, not a value that holds no address), or null.
+ */
+export async function recipientsOf(
+  message: Pick<MessageInfo, "recipients" | "ccList" | "bccList">,
+  parse: (raw: string) => Promise<string[]>,
+): Promise<{ addresses: string[]; unreadable: { error: unknown } | null }> {
+  const addresses: string[] = [];
+  let unreadable: { error: unknown } | null = null;
+  for (const raw of [...message.recipients, ...message.ccList, ...message.bccList]) {
+    if (raw.trim() === "") {
+      continue;
+    }
+    try {
+      addresses.push(...(await parse(raw)));
+    } catch (error) {
+      unreadable ??= { error };
+    }
+  }
+  return { addresses, unreadable };
 }
 
 export function learnRecipients(ctx: LearnContext, rawAddresses: readonly string[]): LearnSummary {
@@ -123,7 +146,7 @@ export interface SentCopyContext {
  */
 export async function sentByUser(authors: readonly (Sender | null)[], headers: () => Promise<Record<string, string[]>>, context: SentCopyContext): Promise<boolean> {
   const { own, publicDomains } = context;
-  const domains = ownDomains(own, publicDomains);
+  const domains = ownDomainsOf(own, publicDomains);
   const mine = (sender: Sender | null): sender is Sender => sender !== null && (own.has(sender.address) || (!isPublic(sender, publicDomains) && domains.has(sender.domain)));
   if (authors.length === 0 || !authors.every(mine)) {
     return false;
@@ -135,6 +158,19 @@ export async function sentByUser(authors: readonly (Sender | null)[], headers: (
   return authors.every(
     (author) => author !== null && own.has(author.address) && checkSender(read["authentication-results"], author, true, context.usualId, context.usualCount).kind === "verified",
   );
+}
+
+/** ownDomains, kept per set of the user's addresses while the public domains stay the same: a scan asks for every message. */
+const knownOwnDomains = new WeakMap<ReadonlySet<string>, { publicDomains: ReadonlySet<string>; domains: ReadonlySet<string> }>();
+
+function ownDomainsOf(own: ReadonlySet<string>, publicDomains: ReadonlySet<string>): ReadonlySet<string> {
+  const known = knownOwnDomains.get(own);
+  if (known !== undefined && known.publicDomains === publicDomains) {
+    return known.domains;
+  }
+  const domains = ownDomains(own, publicDomains);
+  knownOwnDomains.set(own, { publicDomains, domains });
+  return domains;
 }
 
 /**

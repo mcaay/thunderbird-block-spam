@@ -1,11 +1,10 @@
-// What recent decisions say, kept in memory: the senders whose mail passed, and how many messages were sent for
-// scoring in the last hour.
+// What recent decisions and requests leave behind: the senders whose mail passed, the tries of messages that could not
+// be read, how many messages were sent for scoring in the last hour and the requests whose message is not logged yet,
+// and the check right before a request goes.
 
 import { parseSender, registrableDomain } from "./address";
 import type { AccessPoint, LogEntry, Settings, Target } from "./types";
 
-/** The storage key of the PassedIndex. */
-export const KEY_PASSED = "passedSenders";
 /** How many addresses, and how many domains, the index keeps: the oldest go first. */
 export const PASSED_LIMIT = 5000;
 
@@ -98,21 +97,46 @@ function remember(set: Set<string>, digest: string): boolean {
   return true;
 }
 
+/**
+ * Tries per key, in memory, of at most 1000 keys, the oldest going first: a restart only means more tries. `limit`
+ * says which try is the last one.
+ */
+export class TryCounter {
+  private readonly counts = new Map<string, number>();
+
+  constructor(private readonly limit: number) {}
+
+  /** Counts one more try and says whether it was the last one, after which the key starts over. */
+  last(key: string): boolean {
+    const count = (this.counts.get(key) ?? 0) + 1;
+    if (count >= this.limit) {
+      this.counts.delete(key);
+      return true;
+    }
+    if (!this.counts.has(key) && this.counts.size >= 1000) {
+      this.counts.delete(this.counts.keys().next().value ?? "");
+    }
+    this.counts.set(key, count);
+    return false;
+  }
+
+  forget(key: string): void {
+    this.counts.delete(key);
+  }
+}
+
 /** At most this many messages are sent for scoring in any hour. */
 export const SCORING_PER_HOUR = 300;
-export const HOUR_MS = 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
 
 /**
  * When messages were sent for scoring in the last hour, oldest first: a ledger of times and nothing else (no sender,
- * subject or id). It is stored under its own key with every message it counts, so that neither an unload of the
- * background page nor clearing the log starts the count anew. Only the newest SCORING_PER_HOUR times are kept: the
- * pause ends when the oldest of them is an hour old, as it would with all of them.
+ * subject or id). It is stored under its own key with every message it counts (see AppState.reserveDispatch), so that
+ * neither an unload of the background page nor clearing the log starts the count anew. Only the newest
+ * SCORING_PER_HOUR times are kept: the pause ends when the oldest of them is an hour old, as it would with all of them.
  */
 export class ScoringCeiling {
   private times: number[] = [];
-
-  /** `persist` stores the ledger; a write that fails leaves the count in memory as it is. */
-  constructor(private readonly persist: (times: number[]) => Promise<void> = async () => undefined) {}
 
   private prune(now: number): void {
     const since = now - HOUR_MS;
@@ -130,12 +154,7 @@ export class ScoringCeiling {
     return this.times.length >= SCORING_PER_HOUR ? (this.times[0] as number) + HOUR_MS : null;
   }
 
-  /** One message, when the first service gets its mail. Resolves when the ledger is stored. */
-  async record(now: number): Promise<void> {
-    await this.persist(this.note(now)).catch(() => undefined);
-  }
-
-  /** Counts one message in memory and returns the ledger to store, for a caller that stores it with other data. */
+  /** Counts one message in memory, when the first service gets its mail, and returns the ledger to store. */
   note(now: number): number[] {
     this.times.push(now);
     if (this.times.length > 1 && now < (this.times.at(-2) as number)) {
@@ -153,23 +172,10 @@ export class ScoringCeiling {
     this.times = stored.sort((a, b) => a - b);
     this.prune(now);
   }
-
-  /**
-   * Before the ledger was kept: counts the messages of the last hour whose mail the log says went to a service, once
-   * each, whichever services got it. Tests are not counted, as they are not when they run.
-   */
-  seed(entries: readonly Pick<LogEntry, "time" | "test" | "sentTo">[], now: number): void {
-    const since = now - HOUR_MS;
-    const sent = entries.filter((entry) => !entry.test && (entry.sentTo?.length ?? 0) > 0 && entry.time > since && entry.time <= now);
-    this.times = [...this.times, ...sent.map((entry) => entry.time)].sort((a, b) => a - b);
-    this.prune(now);
-  }
 }
 
-/** The storage key of the PendingDispatches. */
-export const KEY_PENDING_DISPATCHES = "pendingDispatches";
 /** How many pending dispatches are kept at most: a decision or a test has a few at a time, the newest are kept. */
-export const PENDING_LIMIT = 100;
+const PENDING_LIMIT = 100;
 
 /**
  * A request that carries the mail of a message, noted before it goes and settled when the message is logged: the
@@ -246,50 +252,60 @@ function sameDispatch(a: PendingDispatch, b: PendingDispatch): boolean {
   return a.copy === b.copy && a.service === b.service && a.test === b.test;
 }
 
-/** The fields a request of a service is made of, as the AI layer reads them once before it sends (see createAi). */
-export type RequestFields = Pick<AccessPoint, "type" | "endpoint" | "apiKey" | "model">;
+/**
+ * The fields a request of a service is made of: its type, address, key and model. A request reads them once, before
+ * anything is awaited, and is sent only while the service still holds them all (sameRequest), so that an edit saved
+ * while the request was prepared (another address with another key) never pairs the key of one address with another
+ * one.
+ */
+type RequestFields = Pick<AccessPoint, "type" | "endpoint" | "apiKey" | "model">;
 
 export function requestOf(point: AccessPoint): RequestFields {
   return { type: point.type, endpoint: point.endpoint, apiKey: point.apiKey, model: point.model };
 }
 
+export function sameRequest(a: RequestFields, b: RequestFields): boolean {
+  return a.type === b.type && a.endpoint === b.endpoint && a.apiKey === b.apiKey && a.model === b.model;
+}
+
 /**
- * What follows the reservation of a request: the checks of the AI layer (consent, the host and the agreed
- * destination), then `go`, the caller's own check, which awaits nothing, so that nothing is awaited between the last
- * check and the request. A request that is not to go, or whose check failed, takes back its note (`release`), so that
- * nothing says it was sent; the failure is passed on.
+ * The check right before a request goes, for a decision and for a test of selected messages: the request as the AI
+ * layer read it, read before anything is awaited, is `wanted`; it is reserved (`reserve`; a reservation that cannot be
+ * stored sends nothing); the checks of the AI layer pass (consent, the host and the agreed destination); and then, with
+ * nothing awaited before it goes, it is `wanted` again, the service is still there, switched on and holds the request
+ * that was checked, and the user's agreement still covers its route. A service saved or replaced while the reservation
+ * was stored sends nothing. A request that is not to go, or whose check failed, takes back its note (`release`), so
+ * that nothing says it was sent; the failure is passed on.
  */
-export async function afterReservation(checks: () => Promise<void>, go: () => boolean, release: () => Promise<void>): Promise<boolean> {
+export async function reserveThenCheck(
+  point: AccessPoint,
+  checks: () => Promise<void>,
+  wanted: (point: AccessPoint) => boolean,
+  reserve: (point: AccessPoint) => Promise<() => Promise<void>>,
+  live: { readonly accessPoints: readonly AccessPoint[] },
+  routeApproved: (point: AccessPoint) => boolean,
+): Promise<boolean> {
+  const request = requestOf(point);
+  if (!wanted(point)) {
+    return false;
+  }
+  let release: () => Promise<void>;
+  try {
+    release = await reserve(point);
+  } catch {
+    return false;
+  }
   let sends = false;
   try {
     await checks();
-    sends = go();
+    const current = live.accessPoints.find((item) => item.id === point.id);
+    sends = wanted(point) && current !== undefined && current.enabled && sameRequest(current, request) && routeApproved(current);
     return sends;
   } finally {
     if (!sends) {
       await release();
     }
   }
-}
-
-/**
- * Asked last before a request goes, after its reservation was stored: the service is still there, switched on and
- * holds the request that was checked, and the user's agreement still covers its route. A service saved or replaced
- * while the reservation was stored sends nothing.
- */
-export function sendsAsChecked(
-  points: readonly AccessPoint[],
-  point: AccessPoint,
-  request: RequestFields,
-  routeApproved?: (point: AccessPoint) => boolean,
-): boolean {
-  const live = points.find((item) => item.id === point.id);
-  if (live === undefined || !live.enabled) {
-    return false;
-  }
-  const now = requestOf(live);
-  const same = now.type === request.type && now.endpoint === request.endpoint && now.apiKey === request.apiKey && now.model === request.model;
-  return same && (routeApproved?.(live) ?? true);
 }
 
 /**

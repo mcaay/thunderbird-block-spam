@@ -12,7 +12,7 @@ export interface ShortcutKeys {
 
 let mac: Promise<boolean> | null = null;
 
-export function isMac(): Promise<boolean> {
+function isMac(): Promise<boolean> {
   mac ??= browser.runtime
     .getPlatformInfo()
     .then((info) => info.os === "mac")

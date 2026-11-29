@@ -128,7 +128,6 @@ export interface Requests {
   declineMailConsent: { request: Record<string, never>; result: null };
   moveAccessPoint: { request: { id: string; direction: -1 | 1 }; result: null };
   testAccessPoint: { request: { id: string }; result: AccessPointTestResult };
-  listModels: { request: { id: string }; result: ModelOption[] };
   /** The models of a definition that is being edited and may not be saved yet. Without a key, the stored one is used. */
   listModelsFor: {
     request: { id: string | null; definition: AccessPointDefinition; apiKey: string | null };
@@ -259,7 +258,7 @@ export class RequestError extends Error {
   }
 }
 
-export interface SignInStatus {
+interface SignInStatus {
   /** The authorization address of the attempt in progress, or null. */
   url: string | null;
   /** Why the last attempt failed, or "". */

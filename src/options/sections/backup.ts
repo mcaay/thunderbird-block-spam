@@ -15,7 +15,7 @@ import type { AccountView, Model } from "../model";
 import type { Section } from "../section";
 
 /** The largest file the import reads: far above any backup of Block Spam, far below what would strain the computer. */
-export const IMPORT_FILE_MAX_MB = 50;
+const IMPORT_FILE_MAX_MB = 50;
 
 /** One added entry as the report names it: a public provider says what it does, an override says what it beats. */
 function addedText(entry: AddedEntry, list: "white" | "black"): string {
@@ -52,7 +52,7 @@ function sentFoldersText(folders: readonly FolderRef[], accounts: readonly Accou
  * their hosts, whether its prompt and cutoff differ from those here, and what it changes about the scan, the choices
  * that keep mail away from AI services and what starts acting on mail. Empty when the file cannot be read so.
  */
-export function replaceSummary(
+function replaceSummary(
   file: unknown,
   settings:
     | (Pick<Settings, "prompt" | "cutoff" | "noVerdictAction" | "observation" | "protection"> &

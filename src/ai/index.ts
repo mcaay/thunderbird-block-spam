@@ -4,6 +4,7 @@ import { DIAGNOSTICS, permissionDiagnostic } from "../core/diagnostics";
 import { AccessPointError } from "../core/chain";
 import { SendCancelled } from "../core/ports";
 import type { AiPort } from "../core/ports";
+import { requestOf, sameRequest } from "../core/recent";
 import type { AccessPoint } from "../core/types";
 import { scoreAnthropic } from "./anthropic";
 import { listChatGptModels, scoreChatGpt } from "./chatgpt";
@@ -15,7 +16,7 @@ import { scoreOpenAiDecisions } from "./openaiDecisions";
 import { destinationOf, requiredOrigins } from "./presets";
 import { scoreSystemOne } from "./systemOne";
 
-export interface AiDeps {
+interface AiDeps {
   fetch: FetchLike;
   now: () => number;
   /** Stores the access points, including renewed sign-in tokens. */
@@ -28,30 +29,17 @@ export interface AiDeps {
    * before Thunderbird asked for them. Asked before and right before each request that carries the mail. A lookup that
    * fails rejects: then nothing is sent now (SendCancelled), and the message is tried later.
    */
-  maySendMail?: () => Promise<boolean>;
+  maySendMail: () => Promise<boolean>;
   /**
    * True when the user agreed in the consent dialog to this exact destination (see destinationOf), for the types
    * whose address can be edited. A host permission covers every port and path of a host; this does not.
    */
-  destinationApproved?: (destination: string) => boolean;
+  destinationApproved: (destination: string) => boolean;
 }
 
 export interface Ai extends AiPort {
   /** Models an access point offers. Empty for types without a model list. */
   listModels(point: AccessPoint): Promise<ModelOption[]>;
-}
-
-/**
- * The fields a request of an access point is made of: its type, address, key and model. A request reads them once,
- * before anything is awaited, and is sent only while the service still holds them all, so that an edit saved while
- * the request was prepared (another address with another key) never pairs the key of one address with another one.
- */
-function requestFields(point: AccessPoint): Pick<AccessPoint, "type" | "endpoint" | "apiKey" | "model"> {
-  return { type: point.type, endpoint: point.endpoint, apiKey: point.apiKey, model: point.model };
-}
-
-function sameFields(a: Pick<AccessPoint, "type" | "endpoint" | "apiKey" | "model">, b: Pick<AccessPoint, "type" | "endpoint" | "apiKey" | "model">): boolean {
-  return a.type === b.type && a.endpoint === b.endpoint && a.apiKey === b.apiKey && a.model === b.model;
 }
 
 export function createAi(deps: AiDeps): Ai {
@@ -75,16 +63,13 @@ export function createAi(deps: AiDeps): Ai {
     // host, as an import can bring, needs the consent dialog first. The remedy is the same: edit the service and press
     // Save. Loading the models sends no mail and needs only the host.
     const destination = mail ? destinationOf(point) : null;
-    if (destination !== null && deps.destinationApproved !== undefined && !deps.destinationApproved(destination)) {
+    if (destination !== null && !deps.destinationApproved(destination)) {
       throw new AccessPointError("auth", permissionDiagnostic(origins[0] ?? destination));
     }
   }
 
   /** Asked before every request: nothing is sent once the user withdrew a permission in Thunderbird. */
   async function checkConsent(): Promise<void> {
-    if (deps.maySendMail === undefined) {
-      return;
-    }
     let allowed: boolean;
     try {
       allowed = await deps.maySendMail();
@@ -101,9 +86,9 @@ export function createAi(deps: AiDeps): Ai {
     async score(point, prompt, payload, guard) {
       // The request is read before anything is awaited: the checks below are about it, and it is what is sent. The
       // ChatGPT plan renews its sign-in in the service itself, so it gets the service, with the same check.
-      const fields = requestFields(point);
+      const fields = requestOf(point);
       const fixed: AccessPoint = { ...point, ...fields };
-      const changed = (): boolean => !sameFields(point, fields);
+      const changed = (): boolean => !sameRequest(point, fields);
       // Asked first, so that nothing is prepared for a request that may not go, a renewed sign-in for example.
       await checkConsent();
       await checkAccess(fixed, true);
@@ -176,7 +161,7 @@ export function createAi(deps: AiDeps): Ai {
       }
       if (point.type === "openai-chat" && validateEndpoint(point.endpoint).ok) {
         // The address and the key are read together: the key goes only to the host that was checked.
-        const fixed: AccessPoint = { ...point, ...requestFields(point) };
+        const fixed: AccessPoint = { ...point, ...requestOf(point) };
         await checkAccess(fixed, false);
         return listOpenAiChatModels(fixed, deps);
       }

@@ -2,7 +2,7 @@
 // writer; nothing depends on this object surviving, it is rebuilt from storage.
 
 import { buildPublicDomains } from "./address";
-import { AuthServMemory, KEY_AUTHSERV } from "./authResults";
+import { AuthServMemory } from "./authResults";
 import { isDeferred } from "./decision";
 import { withCoverage } from "./folders";
 import { DEFAULT_FORWARD_LABELS, EARLIER_FORWARD_LABELS } from "./forward";
@@ -12,9 +12,12 @@ import type { AddResult, EntryMap, NewEntry } from "./lists";
 import {
   EMPTY_LOG_META,
   KEY_ACCESS_POINTS,
+  KEY_AUTHSERV,
   KEY_ENTRIES,
   KEY_LOG_META,
   KEY_META,
+  KEY_PASSED,
+  KEY_PENDING_DISPATCHES,
   KEY_SCORING_LEDGER,
   KEY_SENT_WATCHED,
   KEY_SETTINGS,
@@ -29,7 +32,7 @@ import { UNRESOLVED_FORWARD_DAYS, UnresolvedForwardIndex } from "./problems";
 import type { UnresolvedForwards } from "./problems";
 import type { KeyValueStore } from "./ports";
 import { ProcessedSet } from "./processed";
-import { KEY_PASSED, KEY_PENDING_DISPATCHES, PassedIndex, PendingDispatches, ScoringCeiling } from "./recent";
+import { PassedIndex, PendingDispatches, ScoringCeiling } from "./recent";
 import type { PendingDispatch } from "./recent";
 import {
   asArray,
@@ -125,15 +128,16 @@ export class AppState {
    * had passed): per account, its Sent folders. An account, or a Sent folder of it, that is not in it was never
    * scanned, and the people the user writes to from there count as unknown senders. Contacts learned in other ways
    * (a message sent, the Sent folders watched, a trust by hand) never stand in for it.
-   * Null for an installation from before this that counts as scanned: the background fills it with every account
-   * and Sent folder there is, once.
+   * Null for an installation from before this whose scan wrote entries: it counts as scanned while each of its
+   * accounts waits for a scan of its own (see coverAccounts in the background), until a complete scan replaces it.
    */
   scanned: ScannedAccount[] | null;
   /** The start date of the last complete scan, the user's choice of how far back the contacts go. Null for none. */
   scanFrom: number | null;
   /**
-   * Thunderbird was seen to grant the permission to send personal communications. Where it has data collection
-   * permissions, that permission missing after this means the user withdrew it, and nothing is sent.
+   * Thunderbird was seen to grant one of the permissions to send mail (personal communications, personally
+   * identifying information). Where it has data collection permissions, both are needed after this: one missing
+   * means the user withdrew it, and nothing is sent.
    */
   mailConsentSeen: boolean;
   /**
@@ -164,7 +168,7 @@ export class AppState {
   /** The senders whose mail passed in a real decision of the log. */
   readonly passed = new PassedIndex();
   /** How many messages were sent for scoring in the last hour, kept under its own key, apart from the log. */
-  readonly ceiling: ScoringCeiling;
+  readonly ceiling = new ScoringCeiling();
   /** The requests whose message is not logged yet, kept under their own key, see PendingDispatches. */
   private readonly pending = new PendingDispatches();
   /** Forwarded mail without its original sender that went to AI services, by the log. */
@@ -221,7 +225,6 @@ export class AppState {
     this.logKeys = new Set(parts.logKeys);
     this.authServ = new AuthServMemory(store, KEY_AUTHSERV, parts.authServ);
     this.sentWatched = sentWatchedFrom(parts.sentWatched);
-    this.ceiling = new ScoringCeiling((times) => this.put({ [KEY_SCORING_LEDGER]: times }));
     // The senders whose mail passed are kept under their own key; an installation from before is built from the log.
     if (!this.passed.restore(parts.passed)) {
       for (const entry of parts.logEntries) {
@@ -264,14 +267,14 @@ export class AppState {
     const accessPoints = raw[KEY_ACCESS_POINTS] === undefined ? [] : validateAccessPoints(raw[KEY_ACCESS_POINTS]);
 
     let meta: Meta;
-    // Stored before the scan was remembered: a scan that wrote entries is taken as complete, once, so that an
-    // update does not ask for the scan again.
-    const migratedScan = holdsScanEntries(entries) ? now : null;
+    // Stored before the scan was remembered: a scan that wrote entries is taken as complete (null, see scanned), so
+    // that an update does not ask for the scan again.
+    const migratedScan = holdsScanEntries(entries) ? null : [];
     if (raw[KEY_META] === undefined) {
       meta = {
         lastTick: null,
         hostId: `urn:uuid:${crypto.randomUUID()}`,
-        scanned: migratedScan === null ? [] : null,
+        scanned: migratedScan,
         scanFrom: null,
         mailConsentSeen: false,
         forwardingChangedAt: null,
@@ -282,14 +285,11 @@ export class AppState {
     } else {
       const record = asRecord(raw[KEY_META], KEY_META);
       const lastTick = asTimeOrNull(record.lastTick, "meta.lastTick");
-      // An earlier version kept one marker for a complete scan; it is read only to fill the record of what was scanned.
-      const sentScanAt = asTimeOrNull(record.sentScanAt === undefined ? migratedScan : record.sentScanAt, "meta.sentScanAt");
       const mailConsentSeen = record.mailConsentSeen === undefined ? false : record.mailConsentSeen;
       if (typeof mailConsentSeen !== "boolean") {
         throw new ValidationError("meta.mailConsentSeen: expected a boolean");
       }
-      // Stored before the scan was remembered per account: a scan that counted as done covers what there is now.
-      const scanned = record.scanned === undefined ? (sentScanAt === null ? [] : null) : validateScanned(record.scanned);
+      const scanned = record.scanned === undefined ? migratedScan : validateScanned(record.scanned);
       const scanFrom = asTimeOrNull(record.scanFrom ?? null, "meta.scanFrom");
       const forwardingChangedAt = asTimeOrNull(record.forwardingChangedAt ?? null, "meta.forwardingChangedAt");
       meta = {
@@ -361,12 +361,8 @@ export class AppState {
       await store.set({ [KEY_PASSED]: state.passed.stored() });
     }
     // The messages sent for scoring in the last hour: the ceiling holds across an unload of the background, whatever
-    // happens to the log. Before its ledger was kept, the log tells them, once.
-    if (raw[KEY_SCORING_LEDGER] === undefined) {
-      state.ceiling.seed(logEntries, now);
-    } else {
-      state.ceiling.load(raw[KEY_SCORING_LEDGER], now);
-    }
+    // happens to the log.
+    state.ceiling.load(raw[KEY_SCORING_LEDGER], now);
     // Chunks outside the range of the log are no part of it: what a Clear or a trim could not remove goes now. One
     // that cannot be removed now stays known, and the next Clear removes it.
     await state.dropLogKeys(state.unusedLogKeys()).catch(() => undefined);
@@ -638,16 +634,7 @@ export class AppState {
       [KEY_SETTINGS]: next.settings,
       [KEY_ENTRIES]: [...next.entries.values()],
       [KEY_ACCESS_POINTS]: next.accessPoints,
-      [KEY_META]: {
-        lastTick: this.lastTick,
-        hostId: this.hostId,
-        scanned,
-        scanFrom,
-        mailConsentSeen: this.mailConsentSeen,
-        forwardingChangedAt,
-        joinedAi: this.joinedAi,
-        joinedNotice: this.joinedNotice,
-      } satisfies Meta,
+      [KEY_META]: this.meta({ scanned, scanFrom, forwardingChangedAt }),
     });
     this.forwardingChangedAt = forwardingChangedAt;
     const changedMeanwhile = JSON.stringify(this.settings) !== JSON.stringify(base);
@@ -719,19 +706,23 @@ export class AppState {
     return this.unresolved.since(Math.max(now - UNRESOLVED_FORWARD_DAYS * 24 * 60 * 60 * 1000, this.forwardingChangedAt ?? 0));
   }
 
+  /** The record of `meta` as it is now, with `changes`. */
+  private meta(changes: Partial<Meta> = {}): Meta {
+    return {
+      lastTick: this.lastTick,
+      hostId: this.hostId,
+      scanned: this.scanned,
+      scanFrom: this.scanFrom,
+      mailConsentSeen: this.mailConsentSeen,
+      forwardingChangedAt: this.forwardingChangedAt,
+      joinedAi: this.joinedAi,
+      joinedNotice: this.joinedNotice,
+      ...changes,
+    };
+  }
+
   private async saveMeta(): Promise<void> {
-    await this.put({
-      [KEY_META]: {
-        lastTick: this.lastTick,
-        hostId: this.hostId,
-        scanned: this.scanned,
-        scanFrom: this.scanFrom,
-        mailConsentSeen: this.mailConsentSeen,
-        forwardingChangedAt: this.forwardingChangedAt,
-        joinedAi: this.joinedAi,
-        joinedNotice: this.joinedNotice,
-      } satisfies Meta,
-    });
+    await this.put({ [KEY_META]: this.meta() });
   }
 
   /**

@@ -280,7 +280,7 @@ function headerValues(part: tb.MessagePart, wanted: string): string[] {
  * Thunderbird parsed, so that the core can tell when they disagree), its file name, the text of a text part, the
  * parts inside.
  */
-export function toMimePart(part: tb.MessagePart, depth = 0): MimePart {
+function toMimePart(part: tb.MessagePart, depth = 0): MimePart {
   const declared = headerValues(part, "content-type").map((value) => value.toLowerCase());
   const parsed = typeof part.contentType === "string" ? part.contentType.toLowerCase() : null;
   const contentType = declared[0] ?? parsed ?? "";

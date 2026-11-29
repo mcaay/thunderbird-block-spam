@@ -72,7 +72,7 @@ export interface CommandPlan {
 }
 
 /** What a command would change on the lists for one sender. */
-export interface CommandEffect {
+interface CommandEffect {
   target: Target;
   scope: Scope;
   /** added: a new entry. moved: the entry is on the other list now. none: it is on this list already. */

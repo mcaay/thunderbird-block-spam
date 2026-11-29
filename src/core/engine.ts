@@ -7,11 +7,12 @@ import { COMMANDS } from "./commandNames";
 import type { CommandName } from "./commandNames";
 import { applyCommand, commandEffect, commandTarget, isOwnCopy, undoneEntries } from "./commands";
 import type { CommandMessage, CommandPlan, UndoneEntry } from "./commands";
-import { decideMessage, errorText, isDeferred, MessageReader, REASONS, scorePayload } from "./decision";
+import { decideMessage, errorText, isDeferred, listedByVerdict, MessageReader, REASONS, scorePayload } from "./decision";
 import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtected, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders } from "./folders";
-import { learnRecipients, sentByUser, syncIdentities } from "./learning";
+import { forwardKeptAway } from "./forward";
+import { learnRecipients, recipientsOf, sentByUser, syncIdentities } from "./learning";
 import { entryKey, keyOf, matchSender, sameEntry, writtenAt } from "./lists";
 import { logEntry, REASON_SENT_UNREADABLE, REASON_UNDECIDED } from "./log";
 import { applyLogAction, expectsMove } from "./logAction";
@@ -21,7 +22,7 @@ import { SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort } from "./ports";
 import { folderKey, FolderNotFound, sameFolder } from "./ports";
 import { legacyProcessedId, PROCESSED_KEEP_DAYS, processedId } from "./processed";
-import { afterReservation, forwardResolution, requestOf, sendsAsChecked } from "./recent";
+import { forwardResolution, reserveThenCheck, TryCounter } from "./recent";
 import { isSpam } from "./score";
 import type { AppState, ProcessedKind } from "./state";
 import type { AccessPoint, Entry, FolderRef, ListName, LogEntry, MessageInfo, Scope, Sender, Target } from "./types";
@@ -32,12 +33,12 @@ export const WINDOW_MS = 48 * 60 * 60 * 1000;
  * The tick looks at mail dated at most this far ahead of the local clock: a sender's clock that runs fast. Mail dated
  * further ahead is handled when it arrives, and does not come back with every tick.
  */
-export const FUTURE_MS = 24 * 60 * 60 * 1000;
+const FUTURE_MS = 24 * 60 * 60 * 1000;
 /**
  * Mail dated far ahead of its arrival that arrived longer ago than this is never handled by the tick when its date
  * comes: its record in the processed set, kept for 30 days from when it was handled, may be gone already.
  */
-export const RECENT_MS = (PROCESSED_KEEP_DAYS - 2) * 24 * 60 * 60 * 1000;
+const RECENT_MS = (PROCESSED_KEEP_DAYS - 2) * 24 * 60 * 60 * 1000;
 /**
  * At startup and with the first tick of every day, the tick also looks at this many of the newest messages of each
  * monitored folder, in the folder's own order, which is the order of arrival: mail dated far in the past or in the
@@ -50,14 +51,14 @@ const MOVE_BATCH = 100;
 const SCAN_SAVE_MS = 5000;
 const RECIPIENT_CACHE_LIMIT = 5000;
 /** How many watches a sent message whose recipients cannot be read holds back its account's mail from unknown senders. */
-export const SENT_UNREADABLE_WATCHES = 3;
+const SENT_UNREADABLE_WATCHES = 3;
 
-export interface EngineDeps {
+interface EngineDeps {
   state: AppState;
   mail: MailPort;
   ai: AiPort;
   /** True while the user's agreement covers the route a request of this service takes. Asked last before a request goes. */
-  routeApproved?: (point: AccessPoint) => boolean;
+  routeApproved: (point: AccessPoint) => boolean;
   now: () => number;
   /** Non-fatal problems, for the console. */
   warn?: (message: string, error?: unknown) => void;
@@ -72,9 +73,10 @@ interface Context {
   isJunk(folder: FolderRef | null): boolean;
   inboxes: FolderRef[];
   sentDefaults: FolderRef[];
+  junkFolders: FolderRef[];
 }
 
-export interface ScanOptions {
+interface ScanOptions {
   /** Start of the range, inclusive, epoch milliseconds. Null for no start. */
   from: number | null;
   /** End of the range, exclusive, epoch milliseconds. Null for no end. */
@@ -113,7 +115,7 @@ export interface ScanProgress {
 }
 
 /** One message a command moved: where it came from and where it went. */
-export interface CommandMove {
+interface CommandMove {
   accountId: string;
   /** Message-ID header. The message is found again by it, since its number changes when it is moved. */
   messageId: string;
@@ -326,7 +328,7 @@ function sentFields(sent: readonly Dispatch[]): Pick<LogEntry, "sentTo" | "sentT
 }
 
 /** Options of a test of selected messages. */
-export interface ScoreSelectedOptions {
+interface ScoreSelectedOptions {
   /** The messages the user confirmed to be sent, by id: no other one is. All of them when missing. */
   eligible?: ReadonlySet<number>;
   /** True once the test is to stop (a reset began): nothing more is read or sent. */
@@ -377,7 +379,7 @@ export class Engine {
    * Per sent message (its identity), how many watches in a row could not read its recipients. In memory: a restart
    * only means more watches.
    */
-  private readonly sentFailures = new Map<string, number>();
+  private readonly sentFailures = new TryCounter(SENT_UNREADABLE_WATCHES);
   /** The headers the tick read to tell when a message arrived, so that its decision does not read them again. */
   private readHeaders: { id: number; headers: Promise<Record<string, string[]>> } | null = null;
 
@@ -414,6 +416,7 @@ export class Engine {
       isJunk: (folder) => junkFolders.some((junk) => sameFolder(junk, folder)),
       inboxes,
       sentDefaults,
+      junkFolders,
     };
   }
 
@@ -422,12 +425,13 @@ export class Engine {
       state: this.deps.state,
       mail: this.deps.mail,
       ai: this.notingAi(sent),
-      ...(this.deps.routeApproved === undefined ? {} : { routeApproved: this.deps.routeApproved }),
+      routeApproved: this.deps.routeApproved,
       now: this.deps.now,
       accountName: context.accountName,
       junkFolder: async (accountId) => context.junk(accountId),
       sentUnread: (accountId) => this.sentUnread.has(accountId),
       own: context.own,
+      specialFolders: { sent: context.sentDefaults, inbox: context.inboxes, junk: context.junkFolders },
     };
   }
 
@@ -535,23 +539,17 @@ export class Engine {
             changed += learned.changed;
             // One the user did not write is recorded: it teaches nothing, now or later.
             if (learned.unreadable === null) {
-              this.sentFailures.delete(seen.id);
+              this.sentFailures.forget(seen.id);
               fresh.push(seen.id);
               continue;
             }
             // Its recipients could not be read, so someone the user wrote to may not be on the white list: the message
             // is read again by the next watch, and the account's mail from unknown senders waits meanwhile. The third
             // watch that cannot read it records it as unreadable, says so in the Log, and the wait ends.
-            const tries = (this.sentFailures.get(seen.id) ?? 0) + 1;
-            if (tries >= SENT_UNREADABLE_WATCHES) {
-              this.sentFailures.delete(seen.id);
+            if (this.sentFailures.last(seen.id)) {
               unreadable.push({ message, id: seen.id });
               continue;
             }
-            if (!this.sentFailures.has(seen.id) && this.sentFailures.size >= 1000) {
-              this.sentFailures.delete(this.sentFailures.keys().next().value ?? "");
-            }
-            this.sentFailures.set(seen.id, tries);
             held.add(folder.accountId);
           }
           if (changed > 0) {
@@ -663,19 +661,12 @@ export class Engine {
         return { changed: 0, unreadable: written === false ? null : written, skipped: written === false };
       }
     }
-    const addresses: string[] = [];
-    let unreadable: { error: unknown } | null = null;
-    for (const raw of [...message.recipients, ...message.ccList, ...message.bccList]) {
-      if (raw.trim() === "") {
-        continue;
-      }
-      try {
-        addresses.push(...(await this.parsedAddresses(raw)));
-      } catch (error) {
+    const { addresses, unreadable } = await recipientsOf(message, (raw) =>
+      this.parsedAddresses(raw).catch((error: unknown) => {
         this.warn("A recipient could not be parsed", error);
-        unreadable ??= { error };
-      }
-    }
+        throw error;
+      }),
+    );
     const { changed } = learnRecipients(
       {
         entries: state.entries,
@@ -796,7 +787,7 @@ export class Engine {
           old.push(seen.id);
           continue;
         }
-        await this.handleIncoming(context, message);
+        await this.handleIncoming(context, message, seen);
       }
       return true;
     } finally {
@@ -859,9 +850,10 @@ export class Engine {
     }
   }
 
-  private async handleIncoming(context: Context, message: MessageInfo): Promise<void> {
+  /** `checked`: whether it was handled already, as the tick found right before, with nothing handled since. */
+  private async handleIncoming(context: Context, message: MessageInfo, checked?: { id: string; done: boolean }): Promise<void> {
     const { state, now } = this.deps;
-    const { id, done } = await this.seen("in", message);
+    const { id, done } = checked ?? (await this.seen("in", message));
     if (done) {
       return;
     }
@@ -880,7 +872,7 @@ export class Engine {
     }
     this.readHeaders = null;
     if (isDeferred(entry)) {
-      if (!this.listedByVerdict(entry)) {
+      if (!listedByVerdict(entry, state.entries)) {
         // The decision was not made (something changed meanwhile): the message is not recorded as processed, so that
         // the next check decides it by the state then. Checked before the copy is added, since a new object is no
         // longer the deferred one. Mail that went to a service before that stays on the record: an entry says where
@@ -903,23 +895,6 @@ export class Engine {
     entry = { ...entry, ...sentFields(sent), ...copyOf(message, id) };
     // One write: the decision is logged and the message recorded as processed together.
     await state.log(entry, { kind: "in", ids: [id], now: now() });
-  }
-
-  /**
-   * Whether a decision that was called off had already put its sender on the black list by an AI verdict: the entry
-   * its detail names ("<value> [<scope>]") is on the black list as one the AI added.
-   */
-  private listedByVerdict(entry: LogEntry): boolean {
-    if (entry.outcome !== "spam" || entry.reason !== REASONS.aiAbove) {
-      return false;
-    }
-    const at = entry.detail.lastIndexOf(" [");
-    if (at === -1 || !entry.detail.endsWith("]")) {
-      return false;
-    }
-    const value = entry.detail.slice(0, at);
-    const listed = this.deps.state.entries.get(entryKey(value.includes("@") ? "address" : "domain", value, entry.detail.slice(at + 2, -1)));
-    return listed?.list === "black" && listed.source === "ai";
   }
 
   /** Runs the screening sweep when a white list entry was added since the last one. */
@@ -965,7 +940,7 @@ export class Engine {
         for await (const page of mail.allMessages(folder)) {
           for (const message of page) {
             // One reader, so that the headers are read once for the sender and its verification.
-            const reader = new MessageReader(mail, message);
+            const reader = new MessageReader(mail, message, undefined, (raw) => this.parsedAddresses(raw));
             const effective = await reader.effectiveSender(state);
             if (effective.sender === null) {
               continue;
@@ -1586,31 +1561,31 @@ export class Engine {
       const effective = await reader.effectiveSender(state);
       // The user asked for the test, so every request may go, and each service that gets the mail is on the record.
       const sent: Dispatch[] = [];
-      const tested = async (fields: Pick<LogEntry, "outcome" | "reason" | "detail">): Promise<LogEntry> =>
+      const copy = await processedId(message);
+      const tested = (fields: Pick<LogEntry, "outcome" | "reason" | "detail">): LogEntry =>
         logEntry(message, now(), context.accountName(message.accountId), {
           sender: effective.sender?.address ?? "",
           via: effective.forwarder ?? "",
           test: true,
           ...fields,
-          ...copyOf(message, await processedId(message)),
+          ...copyOf(message, copy),
           ...sentFields(sent),
         });
       if (!allowed(message)) {
         // The user keeps this account away from AI services, also when it asked them only after the question: a test
         // does not send its mail either. Nothing more of it is read, and it counts as not scored.
         summary.failed += 1;
-        await state.log(await tested({ outcome: "no-verdict", reason: REASONS.aiOffAccount, detail: "" }));
+        await state.log(tested({ outcome: "no-verdict", reason: REASONS.aiOffAccount, detail: "" }));
         continue;
       }
       /** A forward whose original sender cannot be found, which the user keeps away from AI services: a test keeps it too. */
-      const forwardKept = (): boolean => effective.sender === null && effective.forwarder !== null && state.settings.forwardUnresolved === "never";
+      const forwardKept = (): boolean => forwardKeptAway(effective, state.settings);
       if (forwardKept()) {
         summary.failed += 1;
-        await state.log(await tested({ outcome: "no-verdict", reason: REASONS.forwardUnresolved, detail: "" }));
+        await state.log(tested({ outcome: "no-verdict", reason: REASONS.forwardUnresolved, detail: "" }));
         continue;
       }
       const payload = await reader.payload(effective);
-      const copy = await processedId(message);
       /**
        * The lists do not count for a test; the account, the choice for forwards, the service (still switched on, and
        * one the user confirmed as it was then) and a reset do.
@@ -1623,34 +1598,21 @@ export class Engine {
         state.accessPoints.some((item) => item.id === point.id && item.enabled && confirmed(item));
       let result: Awaited<ReturnType<typeof scorePayload>>;
       try {
-        const asked = async (point: AccessPoint, checks: () => Promise<void>): Promise<boolean> => {
-          // As for a decision: the request as read, reserved, then consent and the grants, then checked again with
-          // nothing awaited before it goes.
-          const request = requestOf(point);
-          if (!mayGo(point)) {
-            return false;
-          }
-          let release: () => Promise<void>;
-          try {
-            const dispatch = { accountId: message.accountId, account: context.accountName(message.accountId), copy, service: point.id, name: point.name, time: now(), test: true };
-            release = await state.reserveDispatch(dispatch, false, now());
-          } catch {
-            return false;
-          }
-          return afterReservation(checks, () => mayGo(point) && sendsAsChecked(state.accessPoints, point, request, this.deps.routeApproved), release);
-        };
+        // As for a decision: the request as read, reserved, then consent and the grants, then checked again.
+        const reserve = (point: AccessPoint): Promise<() => Promise<void>> =>
+          state.reserveDispatch({ accountId: message.accountId, account: context.accountName(message.accountId), copy, service: point.id, name: point.name, time: now(), test: true }, false, now());
         // A service the user did not confirm is left out of the chain, so that the others are still asked.
-        result = await scorePayload({ state, ai: this.notingAi(sent), now }, payload, undefined, asked, confirmed);
+        result = await scorePayload({ state, ai: this.notingAi(sent), now }, payload, undefined, (point, checks) => reserveThenCheck(point, checks, mayGo, reserve, state, this.deps.routeApproved), confirmed);
       } catch (error) {
         // The mail may have gone out before the failure: an entry says where, and the failure goes on as before.
         if (sent.length > 0) {
-          await state.log(await tested({ outcome: "error", reason: "failed", detail: errorText(error) }));
+          await state.log(tested({ outcome: "error", reason: "failed", detail: errorText(error) }));
         } else {
           await state.settleDispatches(copy, true).catch(() => undefined);
         }
         throw error;
       }
-      const entry = await tested({
+      const entry = tested({
         outcome: "no-verdict",
         reason: !allowed(message) ? REASONS.aiOffAccount : forwardKept() ? REASONS.forwardUnresolved : testReason(result),
         detail: result.attempts.map((attempt) => `${attempt.accessPoint}: ${attempt.error}`).join("; "),

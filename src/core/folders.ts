@@ -157,7 +157,7 @@ export interface FolderFacts extends FolderRef {
 }
 
 /** The three lists of folders a user chooses. */
-export type FolderList = "sent" | "monitored" | "screening";
+type FolderList = "sent" | "monitored" | "screening";
 
 /**
  * The roles in Thunderbird that rule a folder out. An Inbox on the Sent list would

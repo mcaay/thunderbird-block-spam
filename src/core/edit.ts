@@ -23,7 +23,7 @@ import {
 import { SCOPE_ALL } from "./types";
 import type { EntryKind, FolderRef, ForwardUnresolved, LanguageChoice, NewEntryScope, NoVerdictAction, Settings } from "./types";
 
-export const FORWARD_LABEL_LIMIT = 40;
+const FORWARD_LABEL_LIMIT = 40;
 
 /** The settings a user can edit. Every key is optional. */
 export interface SettingsPatch {
@@ -170,7 +170,7 @@ export function applySettingsPatch(current: Settings, patch: unknown): { setting
   return { settings, invalid };
 }
 
-export interface ManualEntryInput {
+interface ManualEntryInput {
   list: unknown;
   /** Left out by the settings page: the kind then follows from the value. */
   kind?: unknown;

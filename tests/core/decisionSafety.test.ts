@@ -10,7 +10,7 @@ import { entryKey } from "../../src/core/lists";
 import type { AiPort, MailPort, MimePart } from "../../src/core/ports";
 import { findProblems } from "../../src/core/problems";
 import { PASSED_LIMIT, PassedIndex, SCORING_PER_HOUR, ScoringCeiling } from "../../src/core/recent";
-import { ValidationError } from "../../src/core/settings";
+import { validateSettings, ValidationError } from "../../src/core/settings";
 import type { AccessPoint, LogEntry } from "../../src/core/types";
 import { logLabel, logResult } from "../../src/options/logLabels";
 import { reload } from "../helpers/fakes";
@@ -430,7 +430,7 @@ describe("an AI verdict lists a sender only with the word of the account's serve
       throw new Error("identities unavailable");
     };
     const other = h.mail.put(INBOX1, { author: "sales@vendor.example", date: arrived(h), headers: verifiedBy("vendor.example") });
-    await decideMessage({ state: h.state, mail: h.mail, ai: h.ai, now: () => h.clock.now, accountName: (id) => id, junkFolder: async () => JUNK1 }, other);
+    await decideMessage({ state: h.state, mail: h.mail, ai: h.ai, routeApproved: () => true, now: () => h.clock.now, accountName: (id) => id, junkFolder: async () => JUNK1 }, other);
     expect(h.state.entries.has(entryKey("domain", "vendor.example", "all"))).toBe(false);
     expect(h.state.entries.get(entryKey("address", "sales@vendor.example", "all"))).toMatchObject({ list: "black", source: "ai" });
   });
@@ -558,8 +558,10 @@ describe("a reply from an unknown sender", () => {
     const h = await ready();
     h.ai.replies["*"] = 0.97;
     h.state.settings.noVerdictAction = "junk";
-    // On by default, and so for settings stored before the switch existed.
-    delete (h.state.settings as unknown as Record<string, unknown>).neverSendReplies;
+    // On by default, and so for settings stored before the switch existed, as they are read.
+    const stored: Record<string, unknown> = { ...h.state.settings };
+    delete stored.neverSendReplies;
+    h.state.settings = validateSettings(stored);
     const mine = h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["anna@client.example"], date: h.clock.now - 30 * DAY });
     // Somebody the user did not write to answers the user's message: the lists still do not know her.
     const reply = h.mail.put(INBOX1, { author: "eve@other.example", date: arrived(h), headers: { "in-reply-to": [`<${mine.headerMessageId}>`] } });
@@ -1379,14 +1381,14 @@ describe("the ceiling of messages sent for scoring", () => {
     const ceiling = new ScoringCeiling();
     const start = 1_000_000;
     for (let index = 0; index < SCORING_PER_HOUR; index += 1) {
-      ceiling.record(start + index);
+      ceiling.note(start + index);
     }
     expect(ceiling.pausedUntil(start + SCORING_PER_HOUR)).toBe(start + HOUR);
     expect(ceiling.pausedUntil(start + HOUR + SCORING_PER_HOUR)).toBeNull();
 
     const h = await ready();
     for (let index = 0; index < SCORING_PER_HOUR; index += 1) {
-      h.state.ceiling.record(h.clock.now);
+      h.state.ceiling.note(h.clock.now);
     }
     h.state.settings.noVerdictAction = "junk";
     const msg = h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });

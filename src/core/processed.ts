@@ -1,5 +1,5 @@
-// Processed sets: which messages were already handled. The only pipeline state.
-// Stored in per-day buckets and pruned after 30 days.
+// Processed sets: which messages were already handled, by the identity of the exact copy. Stored per day, in parts of
+// at most 100 ids, and pruned after 30 days.
 
 import type { MessageInfo } from "./types";
 
@@ -57,7 +57,7 @@ export async function legacyProcessedId(message: MessageInfo): Promise<string> {
 }
 
 /** The storage key suffix of a part: the day for the first part, "day:n" for the others. */
-export function partKey(day: string, index: number): string {
+function partKey(day: string, index: number): string {
   return index === 0 ? day : `${day}:${index}`;
 }
 
@@ -144,26 +144,19 @@ export class ProcessedSet {
     return [...this.byDay].filter(([day]) => day < oldest).flatMap(([day, entry]) => entry.parts.map((part) => partKey(day, part.index)));
   }
 
-  /** Drops days older than 30 days and returns the key suffixes of their parts. */
-  prune(now: number): string[] {
+  /** Drops days older than 30 days. */
+  prune(now: number): void {
     const oldest = dayKey(now - PROCESSED_KEEP_DAYS * DAY_MS);
-    const removed: string[] = [];
     for (const [day, entry] of this.byDay) {
       if (day < oldest) {
         this.legacy -= [...entry.ids].filter(isLegacy).length;
         this.byDay.delete(day);
-        removed.push(...entry.parts.map((part) => partKey(day, part.index)));
       }
     }
-    return removed;
   }
 
   /** Whether ids of the identity of earlier versions are still held, see legacyProcessedId. */
   holdsLegacy(): boolean {
     return this.legacy > 0;
-  }
-
-  days(): string[] {
-    return [...this.byDay.keys()].sort();
   }
 }

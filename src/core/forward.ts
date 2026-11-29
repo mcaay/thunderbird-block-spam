@@ -1,7 +1,7 @@
 // Effective sender resolution, including wrapped forwards.
 
 import { addressLike, normalizeAddress, parseSender } from "./address";
-import type { Sender } from "./types";
+import type { Sender, Settings } from "./types";
 
 /** The default labels of earlier versions: settings that still hold exactly these get the labels of more languages. */
 export const EARLIER_FORWARD_LABELS: readonly string[] = ["From:", "Od:", "Nadawca:"];
@@ -32,15 +32,20 @@ export const DEFAULT_FORWARD_LABELS: readonly string[] = [
 ];
 
 /** How many characters of the body are searched for a forwarded-header label. */
-export const FORWARD_BODY_LIMIT = 20000;
+const FORWARD_BODY_LIMIT = 20000;
 /**
  * The longest line RFC 5322 allows. A line is cut to it before it is searched, which
  * keeps the address patterns fast on one long line written by a sender.
  */
 export const FORWARD_LINE_LIMIT = 998;
 
+/** A forward whose original sender cannot be found, which the user keeps away from AI services. */
+export function forwardKeptAway(effective: Pick<EffectiveSender, "sender" | "forwarder">, settings: Pick<Settings, "forwardUnresolved">): boolean {
+  return effective.sender === null && effective.forwarder !== null && settings.forwardUnresolved === "never";
+}
+
 /** "unreadable": Thunderbird's parser failed (an exception, not a malformed value), so the sender is not known now. */
-export type SenderSource = "from" | "x-original-from" | "x-original-sender" | "attachment" | "body" | "none" | "unreadable";
+type SenderSource = "from" | "x-original-from" | "x-original-sender" | "attachment" | "body" | "none" | "unreadable";
 
 export interface EffectiveSender {
   /** The sender trust decisions are made about. Null when it could not be determined. */
@@ -272,7 +277,7 @@ export function extractForwardedFrom(body: string, labels: readonly string[]): s
  * Every address on the labelled line of the forwarded-header block (see extractForwardedFrom), the one that names the
  * sender first: a forwarded message of several authors names them all there.
  */
-export function extractForwardedAddresses(body: string, labels: readonly string[]): string[] {
+function extractForwardedAddresses(body: string, labels: readonly string[]): string[] {
   const wanted = labels.map(normalizeLabel).filter((label) => label !== "");
   if (wanted.length === 0) {
     return [];

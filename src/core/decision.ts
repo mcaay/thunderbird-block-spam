@@ -6,11 +6,12 @@ import { authSample, checkSender, explicitFailure } from "./authResults";
 import { isAvailable, runChain } from "./chain";
 import type { ChainResult } from "./chain";
 import { accountAsksAi, accountProtected, resolveSentFolders } from "./folders";
-import { resolveEffectiveSender } from "./forward";
+import { forwardKeptAway, resolveEffectiveSender } from "./forward";
 import type { EffectiveSender } from "./forward";
-import { DELIVERY_HEADERS, learnRecipients, sentByUser } from "./learning";
+import { DELIVERY_HEADERS, learnRecipients, recipientsOf, sentByUser } from "./learning";
 import type { SentCopyContext } from "./learning";
 import { aiListedAnotherAddress, entryKey, keyOf, matchSender } from "./lists";
+import type { EntryMap } from "./lists";
 import { neverBlockedDomains } from "./logAction";
 import { logEntry } from "./log";
 import { processedId } from "./processed";
@@ -18,7 +19,7 @@ import { MoveCancelled, moveMessages } from "./move";
 import { buildPayload, MAX_BODY_MESSAGE_SIZE, SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort, MimePart, SendGuard } from "./ports";
 import { ReadTimedOut, sameFolder } from "./ports";
-import { afterReservation, forwardResolution, requestOf, sendsAsChecked } from "./recent";
+import { forwardResolution, reserveThenCheck, TryCounter } from "./recent";
 import { isSpam } from "./score";
 import type { AppState } from "./state";
 import type { AccessPoint, Action, Entry, FolderRef, LogEntry, MessageInfo, Outcome, Sender, Target } from "./types";
@@ -76,10 +77,10 @@ export const REASONS = {
 } as const;
 
 /** The From of the text sent to an AI service when no address can be read from it. */
-export const NO_READABLE_ADDRESS = "(no readable address)";
+const NO_READABLE_ADDRESS = "(no readable address)";
 
 /** The text sent to an AI service, or why it is never sent. */
-export interface Payload {
+interface Payload {
   text: string;
   /**
    * Null: the text may be sent. "encrypted": the message is encrypted, and nothing is sent. "unreadable": whether it
@@ -189,7 +190,7 @@ const FILE_NAME_PARAMETER = /(?:^|;)\s*((?:file)?name)(?:\*(\d{1,3}))?(\*)?\s*=\
  * leniently: quoted or not, split and encoded as RFC 2231 allows. Nothing is refused, so that an ordinary attachment
  * with an encoded name is never taken for one that cannot be read.
  */
-export function fileNames(value: string): string[] {
+function fileNames(value: string): string[] {
   const names = new Map<string, Map<number, string>>();
   for (const match of value.slice(0, 20000).matchAll(FILE_NAME_PARAMETER)) {
     const base = (match[1] ?? "").toLowerCase();
@@ -322,35 +323,27 @@ function structureEncryption(part: MimePart, depth: number): Encryption {
 }
 
 /** How often the decision waits for a message whose encryption, sender or text cannot be read: the third time it decides. */
-export const UNREADABLE_TRIES = 3;
+const UNREADABLE_TRIES = 3;
 
-/** The tries so far, per state and message, in memory: a restart only means more tries. */
-const unreadableTries = new WeakMap<AppState, Map<string, number>>();
-
-/** Counts one more try for a message and says whether it was the last one. */
-function lastUnreadableTry(state: AppState, key: string): boolean {
-  let tries = unreadableTries.get(state);
-  if (tries === undefined) {
-    tries = new Map();
-    unreadableTries.set(state, tries);
-  }
-  const count = (tries.get(key) ?? 0) + 1;
-  if (count >= UNREADABLE_TRIES) {
-    tries.delete(key);
-    return true;
-  }
-  if (!tries.has(key) && tries.size >= 1000) {
-    const oldest = tries.keys().next().value;
-    if (oldest !== undefined) {
-      tries.delete(oldest);
+/** Memory of the decisions, kept per state in memory: a new state starts with none, and a restart only means more tries. */
+function perState<T>(make: () => T): (state: AppState) => T {
+  const all = new WeakMap<AppState, T>();
+  return (state) => {
+    let value = all.get(state);
+    if (value === undefined) {
+      value = make();
+      all.set(state, value);
     }
-  }
-  tries.set(key, count);
-  return false;
+    return value;
+  };
 }
 
+/** The tries so far per message; lastUnreadableTry counts one more and says whether it was the last one. */
+const unreadableTries = perState(() => new TryCounter(UNREADABLE_TRIES));
+const lastUnreadableTry = (state: AppState, key: string): boolean => unreadableTries(state).last(key);
+
 /** How many of the ids a reply names (In-Reply-To first, then the newest References) are looked up. */
-export const REPLY_LOOKUPS = 5;
+const REPLY_LOOKUPS = 5;
 /** How many copies of one id are looked at: more are not read, and the lookup counts as not checked. */
 const REPLY_COPIES = 10;
 
@@ -362,39 +355,16 @@ interface ReplyLookup {
 }
 
 /** The messages whose replied-to mail was not found once: the next check scores them. In memory, like the tries above. */
-const replyWaits = new WeakMap<AppState, Set<string>>();
-
+const replyWaits = perState(() => new TryCounter(2));
 /** True the first time a reply's own message is not found: the decision waits once, for a Sent folder still loading. */
-function firstReplyWait(state: AppState, key: string): boolean {
-  let waits = replyWaits.get(state);
-  if (waits === undefined) {
-    waits = new Set();
-    replyWaits.set(state, waits);
-  }
-  if (waits.has(key)) {
-    waits.delete(key);
-    return false;
-  }
-  if (waits.size >= 1000) {
-    const oldest = waits.values().next().value;
-    if (oldest !== undefined) {
-      waits.delete(oldest);
-    }
-  }
-  waits.add(key);
-  return true;
-}
+const firstReplyWait = (state: AppState, key: string): boolean => !replyWaits(state).last(key);
 
 /** The messages found to answer one of the user's own, so that a later try whose lookup fails still knows it. In memory. */
-const confirmedReplies = new WeakMap<AppState, Set<string>>();
+const confirmedReplies = perState(() => new Set<string>());
 
 /** Remembers that a message answers one of the user's own (`found`), and says whether it was found now or before. */
 function answersOwnMessage(state: AppState, key: string, found: boolean): boolean {
-  let confirmed = confirmedReplies.get(state);
-  if (confirmed === undefined) {
-    confirmed = new Set();
-    confirmedReplies.set(state, confirmed);
-  }
+  const confirmed = confirmedReplies(state);
   if (!found) {
     return confirmed.has(key);
   }
@@ -408,16 +378,8 @@ function answersOwnMessage(state: AppState, key: string, found: boolean): boolea
   return true;
 }
 
-/**
- * The setting "Never send replies to my own messages to AI services" (`neverSendReplies`, on by default). Read
- * leniently: only an explicit false sends such replies, so settings stored before it existed keep them local.
- */
-function neverSendsReplies(state: AppState): boolean {
-  return (state.settings as { neverSendReplies?: unknown }).neverSendReplies !== false;
-}
-
 /** The Message-IDs a reply names, without angle brackets: In-Reply-To first, then References from the newest. */
-export function repliedIds(headers: Record<string, string[]>): string[] {
+function repliedIds(headers: Record<string, string[]>): string[] {
   const ids = (values: readonly string[] | undefined): string[] =>
     [...(values ?? []).join(" ").slice(0, 20000).matchAll(/<([^<>\s]{1,250})>/g)].map((match) => match[1] as string);
   const all = [...ids(headers["in-reply-to"]), ...ids(headers["references"]).reverse()];
@@ -426,6 +388,18 @@ export function repliedIds(headers: Record<string, string[]>): string[] {
 
 /** Decisions that were not made: the message is left for the next check. See isDeferred. */
 const deferredEntries = new WeakSet<LogEntry>();
+/** The key of the black list entry an AI verdict names in the detail of its decision, see listedByVerdict. */
+const verdictEntries = new WeakMap<LogEntry, string>();
+
+/**
+ * Whether a decision that was called off had already put its sender on the black list by an AI verdict: the entry
+ * the verdict named is on the black list as one the AI added.
+ */
+export function listedByVerdict(entry: LogEntry, entries: EntryMap): boolean {
+  const key = entry.outcome === "spam" && entry.reason === REASONS.aiAbove ? verdictEntries.get(entry) : undefined;
+  const listed = key === undefined ? undefined : entries.get(key);
+  return listed?.list === "black" && listed.source === "ai";
+}
 
 /**
  * True for an entry of a decision that was not made, because something changed while the message was handled
@@ -448,6 +422,8 @@ export class MessageReader {
     readonly message: MessageInfo,
     /** The headers when they were read already, for example to tell when the message arrived. */
     headers?: Promise<Record<string, string[]>>,
+    /** Thunderbird's parser of mailbox values, or the engine's cache of it (the screening sweep). */
+    private readonly parse: (raw: string) => Promise<string[]> = (raw) => mail.parseAddresses(raw),
   ) {
     this.headersPromise = headers ?? null;
   }
@@ -488,7 +464,7 @@ export class MessageReader {
    */
   async effectiveSender(state: AppState, forgedToo = false): Promise<EffectiveSender> {
     const effective = await resolveEffectiveSender(this.message.author, state.forwardingMailboxes, state.settings.forwardLabels, {
-      parseAddresses: (raw) => this.mail.parseAddresses(raw),
+      parseAddresses: this.parse,
       headers: () => this.headers(),
       attachedMessageFrom: () => this.mail.attachedMessageFrom(this.message.id, this.message.subject),
       bodyText: () => this.forwardText(),
@@ -615,7 +591,7 @@ export class MessageReader {
       }
       let parsed: string[];
       try {
-        parsed = await this.mail.parseAddresses(value);
+        parsed = await this.parse(value);
       } catch {
         parsed = [value];
       }
@@ -676,8 +652,8 @@ export interface DecisionDeps {
   state: AppState;
   mail: MailPort;
   ai: AiPort;
-  /** True while the user's agreement covers the route a request of this service takes, see sendsAsChecked. */
-  routeApproved?(point: AccessPoint): boolean;
+  /** True while the user's agreement covers the route a request of this service takes, see reserveThenCheck. */
+  routeApproved(point: AccessPoint): boolean;
   now: () => number;
   accountName(accountId: string): string;
   junkFolder(accountId: string): Promise<FolderRef | null>;
@@ -688,10 +664,12 @@ export interface DecisionDeps {
    * when that fails, whose domain is the user's own is not known, and an AI verdict lists the address only.
    */
   own?: ReadonlySet<string>;
+  /** The Sent, Inbox and Junk folders of Thunderbird, as the engine read them for this check. Without them they are looked up. */
+  specialFolders?: Readonly<Record<"sent" | "inbox" | "junk", readonly FolderRef[]>>;
 }
 
 /** What scoring gave. `withheld`: the payload was never sent, see Payload. */
-export interface ScoreResult extends ChainResult {
+interface ScoreResult extends ChainResult {
   withheld: Payload["withheld"];
 }
 
@@ -743,7 +721,7 @@ const RELAY_NAMES: ReadonlySet<string> = new Set(RELAY_BRANDS);
  * The sender carries messages of other people: its host or its registrable domain is a relay service, or its
  * registrable domain is one of the country domains of a brand that is one (amazon.de, ebay.co.uk, paypal.fr).
  */
-export function isRelay(sender: Sender): boolean {
+function isRelay(sender: Sender): boolean {
   return RELAYS.has(sender.host) || RELAYS.has(sender.domain) || RELAY_NAMES.has(sender.domain.split(".")[0] ?? "");
 }
 
@@ -950,7 +928,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
       // message answers the user's own all the same.
       return defer();
     }
-    if (listed() === null && neverSendsReplies(state)) {
+    if (listed() === null && state.settings.neverSendReplies) {
       if (answersOwn) {
         // The user keeps replies to their own messages away from AI services: nothing is sent, and the message stays.
         return finish("no-verdict", "none", REASONS.replyToOwn, "");
@@ -966,7 +944,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     }
   }
   /** The user keeps replies to their own messages away from AI services, and this one is such a reply or may be. */
-  const keptAsReply = (): boolean => (answersOwn || replyUnchecked) && neverSendsReplies(state);
+  const keptAsReply = (): boolean => (answersOwn || replyUnchecked) && state.settings.neverSendReplies;
 
   // For a wrapped forward whose original sender is unknown, the forwarding
   // mailbox's own list status is never used: the sender is simply unknown.
@@ -1025,7 +1003,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     return withoutVerdict(REASONS.aiOffAccount);
   }
 
-  if (effective.sender === null && effective.forwarder !== null && state.settings.forwardUnresolved === "never") {
+  if (forwardKeptAway(effective, state.settings)) {
     // The user keeps forwarded mail whose original sender cannot be found away from AI services.
     return finish("no-verdict", "none", REASONS.forwardUnresolved, "");
   }
@@ -1068,32 +1046,22 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     listed() === null &&
     !coAuthorListed() &&
     !keptAsReply() &&
-    !(effective.sender === null && effective.forwarder !== null && state.settings.forwardUnresolved === "never") &&
+    !forwardKeptAway(effective, state.settings) &&
     forwardResolution(state.settings) === resolvedWith &&
     state.accessPoints.some((item) => item.id === point.id && item.enabled);
   // The message counts against the hourly ceiling once, when its first request is reserved: a failure before that
   // costs nothing, and a request called off after it still counts, which errs on the side of sending less.
   let counted = false;
-  const result = await scorePayload(deps, payload, (point) => !wanted(point), async (point, checks) => {
-    // The request as the AI layer read it, read before anything here is awaited.
-    const request = requestOf(point);
-    if (!wanted(point)) {
-      return false;
-    }
-    // Reserved first: the request is on the record, and the message counted at its first request, before anything
-    // goes. A reservation that cannot be stored sends nothing.
-    let release: () => Promise<void>;
-    try {
-      const dispatch = { accountId: message.accountId, account: deps.accountName(message.accountId), copy: await processedId(message), service: point.id, name: point.name, time: now(), test: false };
-      release = await state.reserveDispatch(dispatch, !counted, now());
-    } catch {
-      return false;
-    }
+  // Reserved first: the request is on the record, and the message counted at its first request, before anything goes.
+  // Then consent and the grants, and then everything again: a change cancels, the note goes, and the message is decided
+  // again by a later check.
+  const reserve = async (point: AccessPoint): Promise<() => Promise<void>> => {
+    const dispatch = { accountId: message.accountId, account: deps.accountName(message.accountId), copy: await processedId(message), service: point.id, name: point.name, time: now(), test: false };
+    const release = await state.reserveDispatch(dispatch, !counted, now());
     counted = true;
-    // Then consent and the grants, and then everything again, with nothing awaited before the request goes: a change
-    // cancels, the note goes, and the message is decided again by a later check.
-    return afterReservation(checks, () => wanted(point) && sendsAsChecked(state.accessPoints, point, request, deps.routeApproved), release);
-  });
+    return release;
+  };
+  const result = await scorePayload(deps, payload, (point) => !wanted(point), (point, checks) => reserveThenCheck(point, checks, wanted, reserve, state, deps.routeApproved));
   if (result.verdict !== null) {
     entry.score = result.verdict.score;
     entry.accessPoint = result.verdict.accessPoint;
@@ -1177,6 +1145,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   }
   const scope = state.newEntryScope(message.accountId);
   const detail = `${target.value} [${scope}]`;
+  verdictEntries.set(entry, entryKey(target.kind, target.value, scope));
   if (!observing()) {
     if (!active()) {
       return defer();
@@ -1218,12 +1187,13 @@ async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: rea
   const { state, mail, now } = deps;
   let sent: FolderRef[] = [];
   let receiving: FolderRef[] = [];
-  let own = new Set<string>();
+  let own: ReadonlySet<string> = new Set();
+  const special = async (use: "sent" | "inbox" | "junk"): Promise<readonly FolderRef[]> => deps.specialFolders?.[use] ?? mail.specialFolders(use);
   try {
     // The Sent folders as the Sent watch and the scan read them: with the folders the user added, without those removed.
-    sent = resolveSentFolders(await mail.specialFolders("sent"), state.settings);
-    receiving = [...(await mail.specialFolders("inbox")), ...(await mail.specialFolders("junk")), ...state.settings.monitoredFoldersAdded, ...state.settings.screeningFolders];
-    own = new Set((await mail.identities()).map((identity) => normalizeAddress(identity.email) ?? "").filter((address) => address !== ""));
+    sent = resolveSentFolders(await special("sent"), state.settings);
+    receiving = [...(await special("inbox")), ...(await special("junk")), ...state.settings.monitoredFoldersAdded, ...state.settings.screeningFolders];
+    own = deps.own ?? new Set((await mail.identities()).map((identity) => normalizeAddress(identity.email) ?? "").filter((address) => address !== ""));
   } catch {
     return { found: false, incomplete: false, unchecked: true };
   }
@@ -1277,18 +1247,9 @@ async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: rea
         continue;
       }
       found = true;
-      const addresses: string[] = [];
-      for (const raw of [...copy.recipients, ...copy.ccList, ...copy.bccList]) {
-        if (raw.trim() === "") {
-          continue;
-        }
-        try {
-          addresses.push(...(await mail.parseAddresses(raw)));
-        } catch {
-          // A recipient that cannot be parsed is not learned: the lookup is incomplete.
-          incomplete = true;
-        }
-      }
+      const { addresses, unreadable } = await recipientsOf(copy, (raw) => mail.parseAddresses(raw));
+      // A recipient that cannot be parsed is not learned: the lookup is incomplete.
+      incomplete ||= unreadable !== null;
       const { changed } = learnRecipients(
         { entries: state.entries, publicDomains: state.publicDomains, ownAddresses: own, accountId: copy.accountId, scope: state.newEntryScope(copy.accountId), source: "sent", now: now() },
         addresses,

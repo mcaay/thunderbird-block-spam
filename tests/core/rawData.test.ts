@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { rawDataWithoutSecrets } from "../../src/core/rawData";
-import { KEY_PASSED } from "../../src/core/recent";
+import { KEY_PASSED } from "../../src/core/keys";
 
 describe("the raw data offered for download", () => {
   const auth = { clientId: "oaiapp_1", subject: "user-1", email: "user@example.com", idToken: "id-1", accessToken: "access-1", refreshToken: "refresh-1", expiresAt: 5, earliestRefreshAt: 0, scopes: ["openid"] };

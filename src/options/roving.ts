@@ -1,14 +1,14 @@
 // Where the arrow keys lead inside a table that is one tab stop. No DOM: the page
 // turns rows and controls into numbers, and the answer back into the focus.
 
-export const ROVING_KEYS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"] as const;
-export type RovingKey = (typeof ROVING_KEYS)[number];
+const ROVING_KEYS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"] as const;
+type RovingKey = (typeof ROVING_KEYS)[number];
 
 export function isRovingKey(key: string): key is RovingKey {
   return (ROVING_KEYS as readonly string[]).includes(key);
 }
 
-export interface RovingPlace {
+interface RovingPlace {
   /** The index of the row. */
   row: number;
   /** The index of the control inside its row. */

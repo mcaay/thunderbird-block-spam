@@ -5,7 +5,7 @@ import { DEFAULT_FORWARD_LABELS } from "./forward";
 import { DEFAULT_CUTOFF } from "./score";
 import type { AccessPoint, AccessPointType, AccountSwitch, ChatGptAuth, Entry, FolderRef, ForwardUnresolved, LanguageChoice, NewEntryScope, NoVerdictAction, Settings } from "./types";
 
-export const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 1;
 
 export const DEFAULT_PROMPT = `Is this email spam for its recipient?
 
@@ -221,7 +221,7 @@ const SETTINGS_FIELDS: { [Name in keyof Settings]: (value: unknown, path: string
 
 export type SettingName = keyof Settings;
 
-export const SETTING_NAMES = Object.keys(SETTINGS_FIELDS) as SettingName[];
+const SETTING_NAMES = Object.keys(SETTINGS_FIELDS) as SettingName[];
 
 export function isSettingName(value: unknown): value is SettingName {
   return typeof value === "string" && (SETTING_NAMES as string[]).includes(value);
@@ -324,7 +324,7 @@ function validateAuth(value: unknown, path: string): ChatGptAuth {
   };
 }
 
-export function validateAccessPoint(value: unknown, path: string): AccessPoint {
+function validateAccessPoint(value: unknown, path: string): AccessPoint {
   const record = asRecord(value, path);
   const id = asString(record.id, `${path}.id`);
   if (id === "") {

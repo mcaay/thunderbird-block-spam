@@ -173,14 +173,14 @@ describe("tick", () => {
     h.mail.put(INBOX1, { author: "x@prospect.example", date: h.clock.now + MINUTE });
     h.clock.now += 5 * MINUTE;
     // The background page is unloaded while the AI is working: the score never arrives.
-    const interrupted = new Engine({ state: h.state, mail: h.mail, ai: { score: () => new Promise(() => undefined) }, now: () => h.clock.now });
+    const interrupted = new Engine({ state: h.state, mail: h.mail, ai: { score: () => new Promise(() => undefined) }, routeApproved: () => true, now: () => h.clock.now });
     void interrupted.tick();
     await new Promise((resolve) => setTimeout(resolve, 10));
 
     const restarted = await reload(h.store);
     restarted.accessPoints = [accessPoint()];
     h.ai.replies["*"] = 0.2;
-    const engine = new Engine({ state: restarted, mail: h.mail, ai: h.ai, now: () => h.clock.now });
+    const engine = new Engine({ state: restarted, mail: h.mail, ai: h.ai, routeApproved: () => true, now: () => h.clock.now });
     await engine.tick();
     expect(h.ai.calls).toHaveLength(1);
     await engine.tick();
@@ -641,7 +641,7 @@ describe("learning from sent mail", () => {
   });
 
   it("learns nothing from a copy in Sent that a receiving server delivered, unless the account's server verified the user as its author", async () => {
-    const h = await harness({ authservIds: { account1: { usual: "mx.mycompany.example", samples: [], received: true } } });
+    const h = await harness({ authservIds: { account1: { usual: "mx.mycompany.example", samples: [] } } });
     const date = h.clock.now + MINUTE;
     // Mail of somebody else in the user's name, filed into Sent by a server rule: the account's server failed it.
     const forged = h.mail.put(SENT1, {

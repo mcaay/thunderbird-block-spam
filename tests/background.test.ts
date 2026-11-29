@@ -102,7 +102,7 @@ afterEach(() => {
 });
 
 /** A complete scan read the Sent folder of the only account. */
-const SCANNED_META = { lastTick: 1, hostId: "urn:uuid:host", sentScanAt: 5, scanned: [{ accountId: "account1", folders: ["/Sent"] }], scanFrom: null, mailConsentSeen: false };
+const SCANNED_META = { lastTick: 1, hostId: "urn:uuid:host", scanned: [{ accountId: "account1", folders: ["/Sent"] }], scanFrom: null, mailConsentSeen: false };
 
 function stored(fake: FakeBrowser): AccessPoint[] {
   return fake.storage[KEY_ACCESS_POINTS] as AccessPoint[];
@@ -1976,6 +1976,21 @@ describe("the models of a service that is not saved yet", () => {
     expect(stored(fake)).toEqual([saved]);
     expect(await background.send("listModelsFor", { id: "gone", definition: draft, apiKey: null })).toEqual({ ok: false, error: "errorAccessPointGone" });
   });
+
+  it("lists the models of a ChatGPT plan with the sign-in of the stored service, and of none without one", async () => {
+    const auth = { clientId: "c", subject: "s", email: "", idToken: "", accessToken: "a", refreshToken: "r", expiresAt: Date.now() + 3_600_000, earliestRefreshAt: 0, scopes: [] };
+    const plan = accessPoint({ id: "plan", name: "ChatGPT plan", type: "chatgpt", endpoint: CHATGPT_RESPONSES_URL, model: "", apiKey: "", auth });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [plan] });
+    fake.granted.add("https://auth.openai.com/*");
+    fake.granted.add("https://api.openai.com/*");
+    const http = fakeFetch(() => jsonResponse({ models: [{ slug: "gpt-6-luna", visibility: "list" }, { slug: "hidden", visibility: "hide" }] }));
+    const background = await loadBackground(fake, http.fetch);
+    const definition = { type: "chatgpt", name: "ChatGPT plan", enabled: true, endpoint: "", model: "" } as const;
+    expect(await background.send("listModelsFor", { id: "plan", definition, apiKey: null })).toEqual({ ok: true, result: [{ id: "gpt-6-luna", label: "gpt-6-luna" }] });
+    expect(http.requests.map((request) => [request.url, request.headers.authorization])).toEqual([[CHATGPT_MODELS_URL, "Bearer a"]]);
+    expect(await background.send("listModelsFor", { id: null, definition, apiKey: null })).toMatchObject({ ok: false, error: "errorChatgptNeedsSignIn" });
+    expect(http.requests).toHaveLength(1);
+  });
 });
 
 describe("showing something in the settings page from the popup", () => {
@@ -2626,7 +2641,7 @@ describe("the scan of the sent mail, remembered", () => {
 
   it("keeps an account that waits for its scan unprotected until then, and the user can protect it without the scan", async () => {
     const waiting = { ...defaultSettings(Date.now()), accountSwitches: [{ accountId: "account1", on: false, at: 1, scan: "waiting" }] };
-    const record = { lastTick: 1, hostId: "urn:uuid:host", sentScanAt: 5, scanned: [{ accountId: "account1", folders: [] }], scanFrom: null, mailConsentSeen: false };
+    const record = { lastTick: 1, hostId: "urn:uuid:host", scanned: [{ accountId: "account1", folders: [] }], scanFrom: null, mailConsentSeen: false };
     const { fake, background } = await setup({ [KEY_SETTINGS]: waiting, [KEY_META]: record });
     // Its sent mail was read by the scan that started by itself: the account is protected now.
     expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toEqual([{ accountId: "account1", on: true, at: expect.any(Number) }]);
@@ -3090,7 +3105,7 @@ describe("the destinations agreed to", () => {
   it("send nothing to another port or path of an allowed host until the service is saved in the editor", async () => {
     // As a Replace import leaves it: the host is allowed for another local service, this port never was.
     const imported = { ...ollama, id: "imported", endpoint: "http://localhost:9999/v1" };
-    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [ollama, imported], approvedDestinations: ["http://localhost:11434/v1"] });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [ollama, imported], approvedDestinations: [destinationOf(ollama)] });
     fake.granted.add("http://localhost/*");
     const http = fakeFetch(answer);
     const background = await loadBackground(fake, http.fetch);
@@ -3176,29 +3191,6 @@ describe("the destinations agreed to", () => {
     expect(http.requests).toHaveLength(0);
   });
 
-  it("carry an agreement of an earlier version over only to the type and the real route it was given for", async () => {
-    // The earlier form named neither the type nor /chat/completions. A decision model and a chat service at the same
-    // address share it, so it cannot tell which of them was agreed to: neither keeps it.
-    const decision = accessPoint({ id: "decision", type: "systemone", endpoint: "http://localhost:8000/v1", model: "", apiKey: "" });
-    const chat = accessPoint({ id: "chat", type: "openai-chat", endpoint: "http://localhost:8000/v1", model: "m", apiKey: "" });
-    const fake = new FakeBrowser({
-      [KEY_SETTINGS]: defaultSettings(Date.now()),
-      [KEY_ACCESS_POINTS]: [ollama, decision, chat],
-      consentBeforePrompt: false,
-      approvedDestinations: ["http://localhost:11434/v1", "http://localhost:8000/v1"],
-    });
-    fake.granted.add("http://localhost/*");
-    const http = fakeFetch(answer);
-    const background = await loadBackground(fake, http.fetch);
-    await settle();
-    expect(fake.storage.approvedDestinations).toEqual(["openai-chat http://localhost:11434/v1/chat/completions"]);
-    for (const id of ["decision", "chat"]) {
-      expect(await background.send("testAccessPoint", { id }), id).toMatchObject({ ok: true, result: { ok: false } });
-    }
-    expect(await background.send("testAccessPoint", { id: "ollama" })).toMatchObject({ ok: true, result: { ok: true } });
-    expect(http.requests.map((request) => request.url)).toEqual(["http://localhost:11434/v1/chat/completions"]);
-  });
-
   it("never stay with an import that changes the type of a service at the same address", async () => {
     // A decision model at a gateway was agreed to. A chat service at the same address posts to another route
     // (/chat/completions), and a decision model at the chat route reads another consent dialog.
@@ -3226,22 +3218,8 @@ describe("the destinations agreed to", () => {
     }
   });
 
-  it("carry over once to the route of a stored service that only adds a trailing slash, never to one with a query", async () => {
-    const slash = accessPoint({ id: "slash", type: "systemone", endpoint: "http://localhost:8000/v1/systemone/", model: "", apiKey: "" });
-    const query = accessPoint({ id: "query", type: "systemone", endpoint: "http://localhost:8000/v1/systemone?upstream=b", model: "", apiKey: "" });
-    // As the version before routes stored them: without the trailing slash and without the query.
-    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [slash, query], approvedDestinations: ["http://localhost:8000/v1/systemone"] });
-    fake.granted.add("http://localhost/*");
-    const http = fakeFetch(() => jsonResponse({ answers: { spam: { type: "noul", noul: 0.9 } } }));
-    const background = await loadBackground(fake, http.fetch);
-    await settle();
-    expect(await background.send("testAccessPoint", { id: "slash" })).toMatchObject({ ok: true, result: { ok: true } });
-    expect(await background.send("testAccessPoint", { id: "query" })).toMatchObject({ ok: true, result: { ok: false } });
-    expect(http.requests.map((request) => request.url)).toEqual(["http://localhost:8000/v1/systemone/"]);
-  });
-
   it("go with the services that Replace replaces, and an imported route with a query arrives switched off", async () => {
-    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [ollama], approvedDestinations: ["http://localhost:11434/v1"] });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [ollama], approvedDestinations: [destinationOf(ollama)] });
     fake.granted.add("http://localhost/*");
     const http = fakeFetch(answer);
     const background = await loadBackground(fake, http.fetch);

@@ -6,7 +6,7 @@
 // or found no sent mail in an account it was to read, the wish is dropped and the page
 // says why.
 
-export type WishOutcomeKind = "on" | "cancelled" | "errors" | "empty";
+type WishOutcomeKind = "on" | "cancelled" | "errors" | "empty";
 
 export interface WishOutcome {
   /**

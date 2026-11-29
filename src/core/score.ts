@@ -1,9 +1,9 @@
 // Score parsing. The only thing that can come out of the AI is a number from 0.00 to 1.00.
 
 /** The start of the line before the email in what an LLM receives. The token of the request follows it. */
-export const EMAIL_BEGIN = "<<<EMAIL";
+const EMAIL_BEGIN = "<<<EMAIL";
 /** The line after the email ends with the token of the request and then this. */
-export const EMAIL_END = ">>>";
+const EMAIL_END = ">>>";
 /** Stands for the token of a request where the lines are shown: on the settings page and in the specification. */
 export const TOKEN_PLACEHOLDER = "<token>";
 

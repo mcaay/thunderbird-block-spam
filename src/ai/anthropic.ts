@@ -11,7 +11,7 @@ import { confirmSend, postJson, statusError } from "./http";
 import type { FetchLike } from "./http";
 
 export const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
-export const ANTHROPIC_VERSION = "2026-10-21";
+const ANTHROPIC_VERSION = "2026-10-21";
 /** Room for the model's thinking plus the short answer. A hard limit on total output. */
 const MAX_TOKENS = 16000;
 /**
