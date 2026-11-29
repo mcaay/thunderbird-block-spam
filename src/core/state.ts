@@ -397,10 +397,12 @@ export class AppState {
 
   /** Forgets the dispatches of a copy whose handling ended without an entry in the log: no request of it went. */
   async settleDispatches(copy: string, test: boolean): Promise<void> {
-    const left = this.pending.without(copy, test);
-    if (left !== null) {
-      this.pending.set(left);
-      await this.put({ [KEY_PENDING_DISPATCHES]: left });
+    const settled = this.settle(copy, test);
+    if (settled !== null) {
+      await this.put({ [KEY_PENDING_DISPATCHES]: settled.left }).catch((error: unknown) => {
+        settled.undo();
+        throw error;
+      });
     }
   }
 
@@ -667,14 +669,17 @@ export class AppState {
     }
   }
 
+  /** Removes the records older than 30 days; memory forgets them only once they are removed, so a failure is tried again. */
   async pruneProcessed(now: number): Promise<void> {
     const keys = [
-      ...this.processed.in.prune(now).map((day) => PREFIX_PROCESSED_IN + day),
-      ...this.processed.sent.prune(now).map((day) => PREFIX_PROCESSED_SENT + day),
+      ...this.processed.in.expired(now).map((day) => PREFIX_PROCESSED_IN + day),
+      ...this.processed.sent.expired(now).map((day) => PREFIX_PROCESSED_SENT + day),
     ];
     if (keys.length > 0) {
       await this.drop(keys);
     }
+    this.processed.in.prune(now);
+    this.processed.sent.prune(now);
   }
 
   /**
@@ -710,13 +715,29 @@ export class AppState {
       }
     }
     // The requests of this copy are on the record now: in the same write, they are settled.
-    const settled = entry.copy === undefined ? null : this.pending.without(entry.copy, entry.test);
+    const settled = entry.copy === undefined ? null : this.settle(entry.copy, entry.test);
     if (settled !== null) {
-      this.pending.set(settled);
-      writes[KEY_PENDING_DISPATCHES] = settled;
+      writes[KEY_PENDING_DISPATCHES] = settled.left;
     }
-    await this.put(writes);
+    try {
+      await this.put(writes);
+    } catch (error) {
+      settled?.undo();
+      throw error;
+    }
     await this.dropLogKeys(write.removeChunks.map(logChunkKey));
+  }
+
+  /** Forgets the requests of a copy in memory; `undo` notes them again when the write that settles them fails. Null when there are none. */
+  private settle(copy: string, test: boolean): { left: PendingDispatch[]; undo: () => void } | null {
+    const before = this.pending.all();
+    const left = this.pending.without(copy, test);
+    if (left === null) {
+      return null;
+    }
+    this.pending.set(left);
+    const gone = before.filter((item) => !left.includes(item));
+    return { left, undo: () => this.pending.set([...gone, ...this.pending.all()]) };
   }
 
   /**

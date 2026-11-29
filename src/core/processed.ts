@@ -138,6 +138,12 @@ export class ProcessedSet {
     return { key: partKey(day, part.index), ids: part.ids };
   }
 
+  /** The key suffixes of the parts of days older than 30 days, which prune drops. */
+  expired(now: number): string[] {
+    const oldest = dayKey(now - PROCESSED_KEEP_DAYS * DAY_MS);
+    return [...this.byDay].filter(([day]) => day < oldest).flatMap(([day, entry]) => entry.parts.map((part) => partKey(day, part.index)));
+  }
+
   /** Drops days older than 30 days and returns the key suffixes of their parts. */
   prune(now: number): string[] {
     const oldest = dayKey(now - PROCESSED_KEEP_DAYS * DAY_MS);

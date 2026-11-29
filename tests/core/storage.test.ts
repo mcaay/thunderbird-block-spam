@@ -617,8 +617,16 @@ describe("settings and state", () => {
       "processed:sent:2026-09-01": ["old"],
       "processed:in:2026-11-20": ["new"],
     });
+    const remove = store.remove.bind(store);
+    store.remove = async () => {
+      throw new Error("busy");
+    };
+    await expect(state.pruneProcessed(NOW)).rejects.toThrow("busy");
+    // Nothing was forgotten: the next prune removes them.
+    store.remove = remove;
     await state.pruneProcessed(NOW);
     expect(Object.keys(store.data).filter((key) => key.startsWith("processed:"))).toEqual(["processed:in:2026-11-20"]);
+    expect(state.isProcessed("in", "old")).toBe(false);
 
     await state.log(logEntry(1));
     await state.clearLog();

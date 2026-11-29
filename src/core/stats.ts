@@ -14,16 +14,20 @@ export interface DaySummary {
 }
 
 /**
+ * Entries that decide nothing about new mail: where the mail of an undecided message went, where it went before Block
+ * Spam stopped, and a sent message whose recipients could not be read.
+ */
+const NO_DECISION: ReadonlySet<string> = new Set([REASON_UNDECIDED, REASON_UNCONFIRMED, REASON_SENT_UNREADABLE]);
+
+/**
  * Counts the decisions about incoming mail logged from `dayStart` on. Test scores,
- * releases from a screening folder and entries that only say where the mail of an
- * undecided message went, or where it went before Block Spam stopped, and the line about a sent message whose
- * recipients could not be read are not decisions about new mail. An observed decision counts
- * as checked, but it moved nothing.
+ * releases from a screening folder and the entries of NO_DECISION are not decisions
+ * about new mail. An observed decision counts as checked, but it moved nothing.
  */
 export function summarizeDay(entries: readonly LogEntry[], dayStart: number): DaySummary {
   const summary: DaySummary = { checked: 0, junk: 0, scored: 0 };
   for (const entry of entries) {
-    if (entry.time < dayStart || entry.test || entry.outcome === "released" || entry.reason === REASON_UNDECIDED || entry.reason === REASON_UNCONFIRMED || entry.reason === REASON_SENT_UNREADABLE) {
+    if (entry.time < dayStart || entry.test || entry.outcome === "released" || NO_DECISION.has(entry.reason)) {
       continue;
     }
     summary.checked += 1;
