@@ -15,7 +15,8 @@ const SUMMARY_LIMIT = 200;
  *   may be listed. `domain` is true when a passing result names the registrable domain itself (a From at it that
  *   DMARC passed, or a signature with d= of it); when the results establish only a host below it (a From, or a
  *   signature, of news.example.com), they say nothing of the rest of the domain, and only the address may be listed.
- *   A signature of a host below or beside the From's (a delegated service) verifies nothing.
+ *   `domain` is never true for headers that name no server. A signature of a host below or beside the From's (a
+ *   delegated service) verifies nothing.
  * - unverified: the account's server checked the message and shows neither.
  * - unknown: nothing can be said. no-header: the message carries no header of the account's server, or that server
  *   writes none. foreign: the newest header was written by somebody else, or the account's server is not known yet.
@@ -242,28 +243,43 @@ function namedHost(value: string | undefined): string | null {
   return INTERNAL_SUFFIXES.has(host.slice(host.lastIndexOf(".") + 1)) ? null : host;
 }
 
-/** True when a text names an IP address of the Internet: not a private, loopback or link-local one. */
-function holdsPublicAddress(text: string): boolean {
+/**
+ * The IP addresses a text names: whether one is of the Internet (`external`), and whether one is of a network of its
+ * own (`internal`: private, loopback, link-local, shared or unique local).
+ */
+function addressesIn(text: string): { external: boolean; internal: boolean } {
+  let external = false;
+  let internal = false;
   for (const match of text.matchAll(/(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\d.])/g)) {
     const [a, b] = [Number(match[1]), Number(match[2])];
-    const internal = a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
-    if (!internal && a <= 255) {
-      return true;
+    if (a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) {
+      internal = true;
+    } else if (a <= 255) {
+      external = true;
     }
   }
   for (const match of text.matchAll(/(?<![0-9a-f:])((?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4})(?![0-9a-f:])/gi)) {
     const address = (match[1] ?? "").toLowerCase();
-    if (/[0-9a-f]/.test(address) && address !== "::1" && !/^(?:fe[89ab]|f[cd])/.test(address) && !address.startsWith("::ffff:")) {
-      return true;
+    if (!/[0-9a-f]/.test(address) || address.startsWith("::ffff:")) {
+      continue;
+    }
+    if (address === "::1" || /^(?:fe[89ab]|f[cd])/.test(address)) {
+      internal = true;
+    } else {
+      external = true;
     }
   }
-  return false;
+  return { external, internal };
 }
 
 /**
  * The registrable domains of the hosts that the receiving server's own hops name in their "by" part: the newest
- * Received headers, at most RECEIVED_HOPS of them, down to the hop at which the message came in from an address of
- * the Internet. Everything below that hop was written before the message reached the account's server, by anybody.
+ * Received headers, at most RECEIVED_HOPS of them, down to the hop at which the message came in from outside. The
+ * newest hop is the account's server's own; an older one is read only while the hop above it took the message from
+ * one of the account's own servers: it names no host it came from (a local hand-over), or the address it came from
+ * is of a network of its own and none is of the Internet. A hop that came from an address of the Internet, or from a
+ * host it names only by a name, which the sender chooses, is where the message came in: everything below it was
+ * written before the message reached the account's server, by anybody.
  */
 export function receivingDomains(received: readonly string[] | undefined): Set<string> {
   const domains = new Set<string>();
@@ -280,8 +296,11 @@ export function receivingDomains(received: readonly string[] | undefined): Set<s
     if (host !== null) {
       domains.add(registrableDomain(host));
     }
-    if (from && holdsPublicAddress(text.slice(0, by?.at ?? text.length))) {
-      break;
+    if (from) {
+      const came = addressesIn(text.slice(0, by?.at ?? text.length));
+      if (came.external || !came.internal) {
+        break;
+      }
     }
   }
   return domains;
@@ -402,8 +421,9 @@ export function checkSender(values: readonly string[] | undefined, sender: Sende
   if (!verified) {
     return { kind: "unverified", summary: summaryOf(results) };
   }
-  // The registrable domain itself is established by a From at it that DMARC passed, or by a signature of it.
-  const domain = (dmarc.length > 0 && sender.host === sender.domain) || signatures.some((item) => hostOf(signer(item)) === sender.domain);
+  // The registrable domain itself is established by a From at it that DMARC passed, or by a signature of it. A header
+  // that names no server is the account's by its shape alone: it verifies the address, never the whole domain.
+  const domain = usualId !== NO_ID && ((dmarc.length > 0 && sender.host === sender.domain) || signatures.some((item) => hostOf(signer(item)) === sender.domain));
   return { kind: "verified", domain };
 }
 

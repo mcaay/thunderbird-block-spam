@@ -639,6 +639,59 @@ describe("learning from sent mail", () => {
     expect(h.state.entries.has(entryKey("domain", "evil-partner.example", "all"))).toBe(false);
   });
 
+  it("learns nothing from a copy in Sent that a receiving server delivered, unless the account's server verified the user as its author", async () => {
+    const h = await harness({ authservIds: { account1: { usual: "mx.mycompany.example", samples: [], received: true } } });
+    const date = h.clock.now + MINUTE;
+    // Mail of somebody else in the user's name, filed into Sent by a server rule: the account's server failed it.
+    const forged = h.mail.put(SENT1, {
+      author: "Me <me@mycompany.example>",
+      recipients: ["eve@attacker.example"],
+      date,
+      headers: { "delivered-to": ["me@mycompany.example"], "authentication-results": ["mx.mycompany.example; dmarc=fail header.from=mycompany.example"] },
+    });
+    // A colleague's mail delivered to the user and filed into Sent: a domain of the user's own is no proof then.
+    const colleague = h.mail.put(SENT1, { author: "colleague@mycompany.example", recipients: ["me@mycompany.example", "x@colleague-client.example"], date, headers: { "x-original-to": ["me@mycompany.example"] } });
+    // A header of another server verifies nothing.
+    h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["y@foreign.example"], date, headers: { "authentication-results": ["mx.forged.example; dmarc=pass header.from=mycompany.example"] } });
+    // The copy the mail program saved, and a copy of the user's own mail that the account's server delivered and verified.
+    h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["a@saved.example"], date, headers: { received: ["from laptop (laptop [192.0.2.4]) by smtp.mycompany.example; x"] } });
+    h.mail.put(SENT1, {
+      author: "me@mycompany.example",
+      recipients: ["b@verified.example"],
+      date,
+      headers: { "delivered-to": ["me@mycompany.example"], "authentication-results": ["mx.mycompany.example; dkim=pass header.d=mycompany.example; dmarc=pass header.from=mycompany.example"] },
+    });
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect([...h.state.entries.values()].filter((entry) => entry.source === "sent").map((entry) => entry.value).sort()).toEqual(["saved.example", "verified.example"]);
+    // What does not count is recorded as read: it holds nothing back.
+    expect(h.state.isProcessed("sent", await processedId(forged))).toBe(true);
+    expect(h.state.isProcessed("sent", await processedId(colleague))).toBe(true);
+    expect((h.engine as unknown as { sentUnread: Set<string> }).sentUnread.has("account1")).toBe(false);
+
+    const result = await h.engine.scan({ from: null, to: null }, () => undefined, () => false);
+    expect(result).toMatchObject({ scanned: 5, skipped: 3, errors: [] });
+    expect([...h.state.entries.values()].filter((entry) => entry.value.includes("attacker") || entry.value.includes("colleague-client") || entry.value.includes("foreign"))).toEqual([]);
+  });
+
+  it("learns nothing from a delivered copy in Sent while the account's server is not known, and waits for a sent message whose headers cannot be read", async () => {
+    const h = await harness();
+    h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["b@verified.example"], date: h.clock.now + MINUTE, headers: { "authentication-results": ["mx.mycompany.example; dmarc=pass header.from=mycompany.example"] } });
+    const unread = h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["c@later.example"], date: h.clock.now + MINUTE });
+    const headers = h.mail.headers.bind(h.mail);
+    h.mail.headers = async (id) => (id === unread.id ? Promise.reject(new Error("headers unavailable")) : headers(id));
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.state.entries.has(entryKey("domain", "verified.example", "all"))).toBe(false);
+    // Whether the user wrote it is not known: it is read again by the next watch, as one whose recipients cannot be read.
+    expect(h.state.isProcessed("sent", await processedId(unread))).toBe(false);
+    expect((h.engine as unknown as { sentUnread: Set<string> }).sentUnread.has("account1")).toBe(true);
+    h.mail.headers = headers;
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.state.entries.has(entryKey("domain", "later.example", "all"))).toBe(true);
+  });
+
   it("learns at once from a live send, in observation mode and with protection off", async () => {
     const h = await harness();
     h.state.settings.observation = true;

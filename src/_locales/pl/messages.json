@@ -1439,6 +1439,9 @@
   "logUnverifiedObserved": {
     "message": "Serwer odbiorczy nie potwierdził nadawcy ($1), więc nic nie trafiłoby na czarną listę"
   },
+  "reason_reply_unchecked": {
+    "message": "Nie udało się sprawdzić, czy to odpowiedź na Twoją wiadomość, więc została na miejscu i nie trafiła do usługi AI"
+  },
   "reason_reply_to_own": {
     "message": "To odpowiedź na Twoją wiadomość, więc została na miejscu i nie trafiła do usługi AI"
   },

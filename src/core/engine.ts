@@ -1,7 +1,7 @@
 // Orchestration of learning, the incoming pipeline, sweeps, scans and commands.
 // Everything here works against ports, so it runs unchanged under test.
 
-import { addressLike, isPublic, normalizeAddress, ownDomains, parseSender } from "./address";
+import { addressLike, normalizeAddress, parseSender } from "./address";
 import { AccessPointError } from "./chain";
 import { COMMANDS } from "./commandNames";
 import type { CommandName } from "./commandNames";
@@ -11,7 +11,7 @@ import { decideMessage, errorText, isDeferred, MessageReader, REASONS, scorePayl
 import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtected, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders } from "./folders";
-import { learnRecipients, syncIdentities } from "./learning";
+import { learnRecipients, sentByUser, syncIdentities } from "./learning";
 import { entryKey, keyOf, matchSender, sameEntry, writtenAt } from "./lists";
 import { logEntry, REASON_SENT_UNREADABLE, REASON_UNDECIDED } from "./log";
 import { applyLogAction, expectsMove } from "./logAction";
@@ -595,9 +595,11 @@ export class Engine {
   }
 
   /**
-   * Whether the user wrote a message of a Sent folder: every author in its From is one of the user's addresses or at
-   * a domain of the user's own (not at a public provider). A server rule or an address with a tag can file mail of
-   * someone else there, and its recipients are not the user's contacts. The error when Thunderbird's parser fails.
+   * Whether the user wrote a message of a Sent folder (see sentByUser in core/learning.ts): every author in its From is
+   * one of the user's addresses or at a domain of the user's own, and a copy that a receiving server delivered counts
+   * only when the account's server verified it as one of the user's addresses. A server rule or an address with a tag
+   * can file mail of someone else there, and its recipients are not the user's contacts. Its headers are read once.
+   * The error when Thunderbird's parser fails or the headers cannot be read.
    */
   private async writtenByUser(message: MessageInfo, own: ReadonlySet<string>): Promise<boolean | { error: unknown }> {
     let authors: string[];
@@ -607,10 +609,14 @@ export class Engine {
       this.warn("An author could not be parsed", error);
       return { error };
     }
-    const { publicDomains } = this.deps.state;
-    const domains = ownDomains(own, publicDomains);
-    const senders = authors.map(parseSender);
-    return senders.length > 0 && senders.every((sender) => sender !== null && (own.has(sender.address) || (!isPublic(sender, publicDomains) && domains.has(sender.domain))));
+    const { state, mail } = this.deps;
+    const context = { own, publicDomains: state.publicDomains, usualId: state.authServ.usual(message.accountId), usualCount: state.authServ.usualCount(message.accountId) };
+    try {
+      return await sentByUser(authors.map(parseSender), () => mail.headers(message.id), context);
+    } catch (error) {
+      this.warn("The headers of a sent message could not be read", error);
+      return { error };
+    }
   }
 
   /**
