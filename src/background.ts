@@ -2822,16 +2822,25 @@ const handlers: Handlers = {
     // still running ends the session it gets. A file that is refused has changed nothing by then.
     const replaced = report.mode === "replace" ? state.accessPoints.map((point) => ({ point, auth: point.auth })) : [];
     const sessions = report.mode === "replace" ? takeSignIns(state) : [];
+    // Their sessions go into the private record in the same write, as when a service is removed, until OpenAI
+    // confirms their end.
+    for (const session of sessions) {
+      revocations = keptWith(session.id, session.name, session.auth);
+    }
+    const kept = sessions.length === 0 ? {} : { [KEY_PENDING_REVOCATIONS]: revocations };
     try {
       // One write: a failed one leaves the old configuration whole.
-      await state.commit(scanned === undefined ? staged : { ...staged, scanned }, Date.now(), undo === null ? {} : { [KEY_LAST_IMPORT]: { id: undoId, ...undo } });
+      await state.commit(scanned === undefined ? staged : { ...staged, scanned }, Date.now(), undo === null ? kept : { ...kept, [KEY_LAST_IMPORT]: { id: undoId, ...undo } });
     } catch (error) {
-      // Nothing was replaced: each sign-in goes back to its service, unless something changed it meanwhile.
+      // Nothing was replaced: each sign-in goes back to its service, unless something changed it meanwhile, and its
+      // session is not to be ended.
       for (const { point, auth } of replaced) {
         if (point.auth === null) {
           point.auth = auth;
         }
       }
+      const taken = new Set(sessions.map((session) => session.auth.refreshToken));
+      revocations = revocations.filter((item) => !taken.has(item.refreshToken));
       throw error;
     }
     // The import is stored: from here on a step that fails is in the console, and the page still gets the result and
@@ -2855,14 +2864,12 @@ const handlers: Handlers = {
       // own: it is ended too. Said after the import, as when one service is removed: the sign-in is gone here, the
       // session may not be.
       await afterImport("ending the replaced sign-ins", async () => {
-        const ended = await revokeAll(sessions);
-        const renewed: string[] = [];
+        const ids = new Set(sessions.map((session) => session.id));
+        await endKeptSessions((item) => ids.has(item.id));
         for (const session of sessions) {
-          if (await settleRefreshOf(session.id)) {
-            renewed.push(session.name);
-          }
+          await settleRefreshOf(session.id);
         }
-        unconfirmed = [...new Set([...ended, ...renewed])];
+        unconfirmed = [...new Set(revocations.filter((item) => ids.has(item.id)).map((item) => item.name))];
       });
       // A sign-in started again for a replaced service ends with it.
       await afterImport("ending a sign-in of a replaced service", () => cancelSignInOf(previous.map((point) => point.id)));

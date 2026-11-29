@@ -2103,6 +2103,8 @@ describe("import", () => {
     const reply = await background.send("importData", { file: { ...exported.result.file, accessPoints: [] }, mode: "replace" });
     expect(reply).toMatchObject({ ok: true, result: { mode: "replace", unconfirmed: ["Work plan"] } });
     expect(fake.storage[KEY_ACCESS_POINTS]).toEqual([]);
+    // Its session is kept to be ended at the next start, as when the service is removed.
+    expect(fake.storage.pendingRevocations).toEqual([{ id: "plan", name: "Work plan", clientId: "oaiapp_1", refreshToken: "refresh-1" }]);
   });
 
   /** A signed-in ChatGPT service whose access token has expired, so that a test of it renews the sign-in first. */
