@@ -338,6 +338,17 @@ function releasedSince(state: AppState, folder: FolderRef): number | null {
   return sweepsNow(state.settings) ? wholeSecond(screeningSince(state, folder.accountId)) : null;
 }
 
+/**
+ * Whether a message the receiving server says arrived at `arrival` (not 0) is left alone and recorded, so that it is
+ * not read again: it arrived before `protectedSince` (see handledSince), or it arrived longer than RECENT_MS before
+ * `started` while it was dated more than a day after its arrival, or at all when it was found among the newest
+ * messages (`byArrival`): its record in the processed set may be gone already. The periodic check and the new mail
+ * event ask the same, so that a sender's clock that runs fast never lets older mail in on either path.
+ */
+function arrivedOutside(arrival: number, date: number, protectedSince: number, started: number, byArrival: boolean): boolean {
+  return arrival < protectedSince || (arrival < started - RECENT_MS && (byArrival || date > arrival + FUTURE_MS));
+}
+
 /** When a message arrived: by its newest Received header, else by its Date. */
 function arrivedAt(message: MessageInfo, headers: Record<string, string[]> | null): number {
   const received = headers?.["received"]?.[0];
@@ -862,8 +873,7 @@ export class Engine {
           }
           continue;
         }
-        const longAgo = arrival < started - RECENT_MS && (byArrival || message.date > arrival + FUTURE_MS);
-        if (arrival !== 0 && (arrival < protectedSince || longAgo)) {
+        if (arrival !== 0 && arrivedOutside(arrival, message.date, protectedSince, started, byArrival)) {
           old.push(seen.id);
           continue;
         }
@@ -883,10 +893,13 @@ export class Engine {
    * once Thunderbird holds that mail in a Sent folder. They are read from the last watch that read them (see
    * watchSentFolders), so that each new message costs only what was sent since, also while the periodic check is off.
    * Mail that arrived before protection was switched on, as a whole or again by hand for its account, or before the
-   * folder became a monitored folder (the latest second of these), is never handled.
+   * folder became a monitored folder (the latest second of these), is never handled. When it arrived is told as in the
+   * periodic check (see arrivedOutside): by the newest Received header, which the receiving server writes, and only
+   * without one by the Date, which the sender writes; the headers read for it serve the decision too. A message left
+   * alone because of its arrival is recorded, as the periodic check records it.
    */
   async handleNewMail(folder: FolderRef, pages: AsyncIterable<MessageInfo[]>): Promise<void> {
-    const { state } = this.deps;
+    const { state, now } = this.deps;
     if (!state.settings.protection) {
       return;
     }
@@ -897,37 +910,43 @@ export class Engine {
       return;
     }
     await this.watchSentFolders(context);
+    const started = now();
     // The latest of the moments: protection as a whole, this account when it was switched on again by hand, and this
     // folder when it became a monitored folder.
     const protectionOnAt = handledSince(state, folder, 0);
     /** The messages this check decided, by identity: each is decided once in a check at most. */
     const tried = new Set<string>();
-    for await (const page of pages) {
-      for (const message of page) {
-        // Switched off, or the folder no longer monitored: the rest of its pages is not read.
+    const old: string[] = [];
+    try {
+      for await (const page of pages) {
+        for (const message of page) {
+          // Switched off, or the folder no longer monitored: the rest of its pages is not read.
+          if (!this.monitors(context, folder)) {
+            return;
+          }
+          const seen = await this.seen("in", message);
+          if (seen.done || tried.has(seen.id)) {
+            continue;
+          }
+          const { time: arrival, headers } = await this.arrival(message);
+          if (arrival === 0) {
+            // Nothing tells when it arrived: the Date does, as the date window of the periodic check takes it.
+            if (message.date !== 0 && message.date < protectionOnAt) {
+              continue;
+            }
+          } else if (arrivedOutside(arrival, message.date, protectionOnAt, started, false)) {
+            old.push(seen.id);
+            continue;
+          }
+          tried.add(seen.id);
+          await this.handleIncoming(context, message, seen, headers);
+        }
         if (!this.monitors(context, folder)) {
           return;
         }
-        const seen = await this.seen("in", message);
-        if (seen.done || tried.has(seen.id)) {
-          continue;
-        }
-        // The Date header is written by the sender, so a message dated before protection was switched on may still have
-        // arrived since: the newest Received header, written by the receiving server, tells.
-        let headers: Promise<Record<string, string[]>> | undefined;
-        if (message.date !== 0 && message.date < protectionOnAt) {
-          const arrival = await this.arrival(message);
-          if (arrival.time === 0 || arrival.time < protectionOnAt) {
-            continue;
-          }
-          headers = arrival.headers;
-        }
-        tried.add(seen.id);
-        await this.handleIncoming(context, message, seen, headers);
       }
-      if (!this.monitors(context, folder)) {
-        return;
-      }
+    } finally {
+      await state.markProcessedMany("in", old, now());
     }
   }
 

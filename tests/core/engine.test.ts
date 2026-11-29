@@ -557,6 +557,32 @@ describe("fast path for new mail", () => {
     expect(h.log()).toMatchObject([{ outcome: "blocked", sender: "a@blocked.example" }]);
   });
 
+  it("goes by the arrival the server wrote, as the periodic check does: mail that arrived before protection is never sent", async () => {
+    const h = await harness();
+    h.state.accessPoints = [accessPoint()];
+    const received = (time: number): Record<string, string[]> => ({ received: [`from mail.prospect.example by mx.mycompany.example; ${new Date(time).toUTCString()}`] });
+    // Arrived an hour before protection was switched on, dated (by a sender's clock that runs fast) after it.
+    const early = h.mail.put(INBOX1, { author: "x@prospect.example", date: h.clock.now + 2 * HOUR, headers: received(h.clock.now - HOUR) });
+    h.protect();
+    const fresh = h.mail.put(INBOX1, { author: "y@prospect.example", date: h.clock.now + HOUR, headers: received(h.clock.now + MINUTE) });
+    h.clock.now += 5 * MINUTE;
+    // The new mail event comes before any periodic check has looked at the folder.
+    expect(h.state.lastTick).toBeNull();
+    await h.engine.handleNewMail(INBOX1, await pages([early, fresh]));
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.ai.calls[0]?.payload).toContain("y@prospect.example");
+    expect(h.ai.calls[0]?.payload).not.toContain("x@prospect.example");
+    expect(h.log()).toMatchObject([{ sender: "y@prospect.example" }]);
+    // The decision used the headers read for the arrival: one read per message.
+    expect(h.mail.headerReads).toBe(2);
+    // The message left alone is recorded: neither the next event nor the periodic check reads it again.
+    await h.engine.handleNewMail(INBOX1, await pages([early]));
+    await h.engine.tick();
+    expect(h.mail.headerReads).toBe(2);
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.mail.ids(INBOX1)).toEqual([early.id, fresh.id]);
+  });
+
   it("handles new mail from the very second protection was switched on", async () => {
     const h = await ready();
     const second = Math.floor(h.clock.now / 1000) * 1000;
