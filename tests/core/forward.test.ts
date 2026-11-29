@@ -149,6 +149,23 @@ describe("effective sender", () => {
     expect(result).toMatchObject({ sender: { address: "jan@customer.example" }, forwarder: null, source: "from", recovered: true });
   });
 
+  it("keeps every mailbox of the source that names the original sender, the forwarding mailboxes left out", async () => {
+    const two = "Cold <cold@outreach.example>, office@partner.example, Anna <anna@customer.example>";
+    for (const parts of [{ headers: { "x-original-from": [two] } }, { body: `From: ${two}\nSubject: Offer` }, { attached: two }]) {
+      const { result } = await resolve("office@partner.example", parts);
+      expect(result.sender?.address).toBe("cold@outreach.example");
+      expect(result.originalAuthors?.map((author) => author.address)).toEqual(["cold@outreach.example", "anna@customer.example"]);
+    }
+    const { result: one } = await resolve("office@partner.example", { headers: { "x-original-from": ["cold@outreach.example"] } });
+    expect(one.originalAuthors).toBeUndefined();
+    // A long From costs no time: every author is checked once.
+    const many = Array.from({ length: 20000 }, (_, index) => `a${index}@d${index % 50}.example`);
+    const started = performance.now();
+    const { result: long } = await resolve("x", { parse: () => many });
+    expect(long.authors).toHaveLength(20000);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
   it("matches the forwarding mailbox case-insensitively", async () => {
     const { result } = await resolve("OFFICE@Partner.Example", { headers: { "x-original-from": ["a@b.example"] } });
     expect(result.forwarder).toBe("office@partner.example");

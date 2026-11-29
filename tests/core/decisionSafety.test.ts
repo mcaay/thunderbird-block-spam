@@ -302,6 +302,22 @@ describe("an AI verdict lists a sender only with the word of the account's serve
     expect(h.log().map((entry) => entry.reason)).toEqual(["ai-above", "ai-above", "ai-unverified"]);
   });
 
+  it("lists nobody when only a host below or beside the From's host signed it, and moves the message alone", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    const signed = (domain: string): Record<string, string[]> => ({ "authentication-results": [`${SERVER}; dkim=pass header.d=${domain}`] });
+    // A delegated service signs for a host of the organization: that says nothing of the organization's own address.
+    const parent = h.mail.put(INBOX1, { author: "ceo@bigcorp.example", date: arrived(h), headers: signed("marketing.bigcorp.example") });
+    const sibling = h.mail.put(INBOX1, { author: "deals@news.store.example", date: arrived(h), headers: signed("shop.store.example") });
+    // The registrable domain itself, or the From's own host, does.
+    h.mail.put(INBOX1, { author: "offers@mail.outlet.example", date: arrived(h), headers: signed("outlet.example") });
+    h.mail.put(INBOX1, { author: "promo@news.brand.example", date: arrived(h), headers: signed("news.brand.example") });
+    await h.engine.tick();
+    expect(h.mail.ids(JUNK1)).toEqual(expect.arrayContaining([parent.id, sibling.id]));
+    expect(blackEntries(h).sort()).toEqual(["outlet.example", "promo@news.brand.example"]);
+    expect(h.log().map((entry) => entry.reason)).toEqual(["ai-unverified", "ai-unverified", "ai-above", "ai-above"]);
+  });
+
   it("never puts the user's own domain on the black list, only the address", async () => {
     const h = await ready();
     h.ai.replies["*"] = 0.97;
@@ -603,6 +619,32 @@ describe("a wrapped forward", () => {
       ["no-verdict", "sender-failed"],
       ["trusted", "white-domain"],
     ]);
+  });
+
+  it("keeps every original author it names, so that one on a list keeps it from AI services in either order", async () => {
+    const h = await forwarding();
+    h.ai.replies["*"] = 0.97;
+    const both = (first: string, second: string): string => `${first}, ${second}`;
+    const unknown = "Cold <cold@outreach.example>";
+    const client = "Anna <anna@customer.example>";
+    const sources = [
+      (from: string) => ({ headers: { "x-original-from": [from] } }),
+      (from: string) => ({ body: `---------- Forwarded message ---------\nFrom: ${from}\nSubject: Offer\n\nHello` }),
+      (from: string) => ({ attachedFrom: from }),
+    ];
+    for (const source of sources) {
+      h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), ...source(both(unknown, client)) });
+      h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), ...source(both(client, unknown)) });
+    }
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.log().map((entry) => [entry.sender, entry.outcome, entry.reason])).toEqual(
+      Array.from({ length: 3 }, () => [
+        ["cold@outreach.example", "no-verdict", "several-authors"],
+        ["anna@customer.example", "trusted", "white-domain"],
+      ]).flat(),
+    );
+    expect(blackEntries(h)).toEqual([]);
   });
 
   it("waits while a part that names the original sender cannot be read", async () => {

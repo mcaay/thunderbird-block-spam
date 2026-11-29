@@ -32,10 +32,17 @@ describe("the Authentication-Results headers of the account's server", () => {
     expect(checkSender([header], supplier, true, OWN)).toEqual({ kind: "verified", domain: true });
   });
 
-  it("verifies the sender by a DKIM signature of its registrable domain when there is no DMARC result", () => {
-    expect(checkSender(["mx.mycompany.example; dkim=pass header.d=mail.supplier.example header.s=s1"], supplier, true, OWN)).toEqual({ kind: "verified", domain: false });
+  it("verifies the sender by a DKIM signature of its host or a parent of it when there is no DMARC result", () => {
+    // A signature of a host below the From's, such as a delegated service, says nothing of the From's own address.
+    expect(checkSender(["mx.mycompany.example; dkim=pass header.d=mail.supplier.example header.s=s1"], supplier, true, OWN)).toMatchObject({ kind: "unverified" });
     // An older server writes the identity of the signature instead of its domain.
     expect(checkSender(["mx.mycompany.example; dkim=pass header.i=@supplier.example"], supplier, true, OWN)).toEqual({ kind: "verified", domain: true });
+    const news = sender("offers@news.supplier.example");
+    // The registrable domain covers its hosts, and a host itself; a sibling or a host below does not.
+    expect(checkSender(["mx.mycompany.example; dkim=pass header.d=supplier.example"], news, true, OWN)).toEqual({ kind: "verified", domain: true });
+    expect(checkSender(["mx.mycompany.example; dkim=pass header.d=news.supplier.example"], news, true, OWN)).toEqual({ kind: "verified", domain: false });
+    expect(checkSender(["mx.mycompany.example; dkim=pass header.d=shop.supplier.example"], news, true, OWN)).toMatchObject({ kind: "unverified" });
+    expect(checkSender(["mx.mycompany.example; dkim=pass header.d=eu.news.supplier.example"], news, true, OWN)).toMatchObject({ kind: "unverified" });
   });
 
   it("decides by DMARC first: a DMARC result that is not pass leaves the sender unverified whatever DKIM says", () => {

@@ -10,10 +10,12 @@ import type { Sender } from "./types";
 const SUMMARY_LIMIT = 200;
 
 /**
- * - verified: DMARC passed for the sender's domain, or with no DMARC result a DKIM signature of the sender's
- *   registrable domain passed, in the headers of the account's server. `domain` is true when a passing result names
- *   the registrable domain itself; when the results establish only a host below it (a From, or a signature, of
- *   news.example.com), they say nothing of the rest of the domain, and only the address may be listed.
+ * - verified: DMARC passed for the very host of the From, or with no DMARC result a DKIM signature of that host or
+ *   of a parent of it within the registrable domain passed, in the headers of the account's server: the address
+ *   may be listed. `domain` is true when a passing result names the registrable domain itself (a From at it that
+ *   DMARC passed, or a signature with d= of it); when the results establish only a host below it (a From, or a
+ *   signature, of news.example.com), they say nothing of the rest of the domain, and only the address may be listed.
+ *   A signature of a host below or beside the From's (a delegated service) verifies nothing.
  * - unverified: the account's server checked the message and shows neither.
  * - unknown: nothing can be said. no-header: the message carries no header of the account's server, or that server
  *   writes none. foreign: the newest header was written by somebody else, or the account's server is not known yet.
@@ -162,10 +164,12 @@ function hostOf(value: string | undefined): string | null {
   return normalizeDomain(value.slice(value.lastIndexOf("@") + 1).replace(/\.$/, ""));
 }
 
-/** The registrable domain a property names, or null. */
-function domainOf(value: string | undefined): string | null {
-  const host = hostOf(value);
-  return host === null ? null : registrableDomain(host);
+/**
+ * True when a signing host is the host of the From or a parent of it within the registrable domain: news.example.com
+ * and example.com cover news.example.com, while shop.example.com and mail.news.example.com do not.
+ */
+function coversHost(host: string | null, sender: Sender): boolean {
+  return host !== null && (host === sender.host || (sender.host.endsWith(`.${host}`) && registrableDomain(host) === sender.domain));
 }
 
 /** What a message's first Authentication-Results header says about who wrote it, as the account remembers it. */
@@ -271,7 +275,9 @@ export function checkSender(values: readonly string[] | undefined, sender: Sende
   const differ = new Set(dmarcResults.map((item) => item.result)).size > 1;
   let verified: boolean;
   const signer = (item: AuthResult): string | undefined => item.properties.get("header.d") ?? item.properties.get("header.i");
-  const signatures = newest.filter((item) => item.method === "dkim" && item.result === "pass" && domainOf(signer(item)) === sender.domain);
+  // A signature verifies the From only when it is of the very host of the From or of a parent of it within the
+  // registrable domain: a host below or beside it (a delegated service) says nothing of the From's own address.
+  const signatures = newest.filter((item) => item.method === "dkim" && item.result === "pass" && coversHost(hostOf(signer(item)), sender));
   // DMARC results only about another From: the server read another From than Thunderbird did.
   if (headers.length > Math.max(1, usualCount) || passesBelow || differ || dmarc.some((item) => item.result !== "pass") || (dmarcResults.length > 0 && dmarc.length === 0)) {
     verified = false;

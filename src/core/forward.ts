@@ -54,6 +54,12 @@ export interface EffectiveSender {
    */
   authors?: readonly Sender[];
   /**
+   * For a wrapped forward: every mailbox that the source naming its original sender gives (X-Original-From,
+   * X-Original-Sender, the labelled line of the forwarded text, the From of the attached message), in order, when it
+   * gives more than one. The first is the sender; one of the others on a list makes whom the message is from unclear.
+   */
+  originalAuthors?: readonly Sender[];
+  /**
    * True when no mailbox of From could be parsed and the sender is only an address found in its raw value: it is
    * looked up on the lists, and an AI verdict never lists it.
    */
@@ -133,13 +139,7 @@ export async function resolveEffectiveSender(
     return { sender: null, forwarder: null, source: "unreadable" };
   }
   // From is resolved once, for the lists and for the text sent to an AI service: the first mailbox that is an address.
-  const authors: Sender[] = [];
-  for (const item of parsed) {
-    const author = parseSender(item);
-    if (author !== null && !authors.some((other) => other.address === author.address)) {
-      authors.push(author);
-    }
-  }
+  const authors = distinctSenders(parsed, null);
   const from = authors[0];
   if (from === undefined) {
     // No mailbox is an address: an address found in the raw value is looked up, and nothing more.
@@ -153,14 +153,14 @@ export async function resolveEffectiveSender(
 
   // The outer authors stay with the result, so that every one of them is checked against the lists.
   const outer = authors.length > 1 ? { authors } : {};
-  const accept = (values: readonly string[]): Sender | null => {
-    for (const raw of values) {
-      const sender = parseSender(raw);
-      if (sender !== null && !forwardingMailboxes.has(sender.address)) {
-        return sender;
-      }
+  /** The result for a source that names the original sender: its first mailbox, and every one when it gives several. */
+  const found = (values: readonly string[], source: SenderSource): EffectiveSender | null => {
+    const originals = distinctSenders(values, forwardingMailboxes);
+    const [sender] = originals;
+    if (sender === undefined) {
+      return null;
     }
-    return null;
+    return { sender, forwarder: from.address, source, ...outer, ...(originals.length > 1 ? { originalAuthors: originals } : {}) };
   };
 
   /**
@@ -175,17 +175,18 @@ export async function resolveEffectiveSender(
     return unreadable;
   }
   for (const name of ["x-original-from", "x-original-sender"] as const) {
+    // Every value of the header is the same source: all its mailboxes are kept.
+    const addresses: string[] = [];
     for (const value of headers[name] ?? []) {
-      let addresses: string[];
       try {
-        addresses = await sources.parseAddresses(value);
+        addresses.push(...(await sources.parseAddresses(value)));
       } catch {
         return unreadable;
       }
-      const sender = accept(addresses);
-      if (sender !== null) {
-        return { sender, forwarder: from.address, source: name, ...outer };
-      }
+    }
+    const result = found(addresses, name);
+    if (result !== null) {
+      return result;
     }
   }
 
@@ -195,10 +196,9 @@ export async function resolveEffectiveSender(
   } catch {
     return unreadable;
   }
-  const line = extractForwardedFrom(body, labels);
-  const inBody = line === null ? null : accept([line]);
+  const inBody = found(extractForwardedAddresses(body, labels), "body");
   if (inBody !== null) {
-    return { sender: inBody, forwarder: from.address, source: "body", ...outer };
+    return inBody;
   }
 
   let attachedFrom: string | null;
@@ -214,13 +214,30 @@ export async function resolveEffectiveSender(
     } catch {
       return unreadable;
     }
-    const sender = accept(addresses);
-    if (sender !== null) {
-      return { sender, forwarder: from.address, source: "attachment", ...outer };
+    const inAttachment = found(addresses, "attachment");
+    if (inAttachment !== null) {
+      return inAttachment;
     }
   }
 
   return { sender: null, forwarder: from.address, source: "none", ...outer };
+}
+
+/**
+ * The senders of mailbox values that are addresses, in order, each once (a Set keeps a long From linear), leaving
+ * out the forwarding mailboxes given.
+ */
+function distinctSenders(values: readonly string[], leaveOut: ReadonlySet<string> | null): Sender[] {
+  const seen = new Set<string>();
+  const senders: Sender[] = [];
+  for (const raw of values) {
+    const sender = parseSender(raw);
+    if (sender !== null && !seen.has(sender.address) && leaveOut?.has(sender.address) !== true) {
+      seen.add(sender.address);
+      senders.push(sender);
+    }
+  }
+  return senders;
 }
 
 /** A line of a forwarded-header block: a short label, a colon and a value ("Subject: Hello", "Wysłano: wtorek"). */
@@ -241,9 +258,17 @@ const FORWARD_MARKER = /^(?:-{2,}\s*[^-\s][^-]{0,60}?\s*-{2,}|_{10,}|begin forwa
  * itself, was written by somebody else and never names the sender; nor does a block after a later marker.
  */
 export function extractForwardedFrom(body: string, labels: readonly string[]): string | null {
+  return extractForwardedAddresses(body, labels)[0] ?? null;
+}
+
+/**
+ * Every address on the labelled line of the forwarded-header block (see extractForwardedFrom), the one that names the
+ * sender first: a forwarded message of several authors names them all there.
+ */
+export function extractForwardedAddresses(body: string, labels: readonly string[]): string[] {
   const wanted = labels.map(normalizeLabel).filter((label) => label !== "");
   if (wanted.length === 0) {
-    return null;
+    return [];
   }
   // The emphasis marks that HTML to text conversion leaves around bold labels. A quote marker is kept: quoted text is
   // never the forwarding mailbox's block.
@@ -260,13 +285,13 @@ export function extractForwardedFrom(body: string, labels: readonly string[]): s
   };
   let start = nextLine(0);
   if (start >= lines.length) {
-    return null;
+    return [];
   }
   if (!HEADER_LINE.test(lines[start] as string)) {
     // Not at the top: only right after the first forward marker.
     const marker = lines.findIndex((line, index) => index >= start && FORWARD_MARKER.test(line.trim()));
     if (marker < 0) {
-      return null;
+      return [];
     }
     start = nextLine(marker + 1);
   }
@@ -276,7 +301,7 @@ export function extractForwardedFrom(body: string, labels: readonly string[]): s
       continue;
     }
     if (!HEADER_LINE.test(line)) {
-      return null; // the block ended without a labelled line
+      return []; // the block ended without a labelled line
     }
     const lower = line.toLowerCase();
     for (const label of wanted) {
@@ -287,10 +312,10 @@ export function extractForwardedFrom(body: string, labels: readonly string[]): s
       if (rest === line.slice(label.length)) {
         continue; // the label is not followed by a colon, for example "Fromage"
       }
-      return addressInText(rest);
+      return addressesInText(rest);
     }
   }
-  return null;
+  return [];
 }
 
 /** Label without its colon, lowercased: "From:" becomes "from". */
@@ -298,20 +323,26 @@ function normalizeLabel(label: string): string {
   return label.trim().replace(/:$/, "").trim().toLowerCase();
 }
 
-function addressInText(text: string): string | null {
-  const candidates = [
-    /<\s*([^<>\s]+@[^<>\s]+)\s*>/, // Name <address>
-    /\[mailto:\s*([^\]\s]+@[^\]\s]+)\s*\]/i, // Name [mailto:address]
-    /([^\s<>()[\],;:"]+@[^\s<>()[\],;:"]+)/, // bare address
-  ];
-  for (const pattern of candidates) {
-    const match = pattern.exec(text);
-    if (match?.[1] !== undefined) {
-      const address = normalizeAddress(match[1].replace(/^mailto:/i, "").replace(/[.*_]+$/, ""));
+/** The shapes an address takes on a labelled line, in the order they name the sender. */
+const ADDRESS_SHAPES: readonly RegExp[] = [
+  /<\s*([^<>\s]+@[^<>\s]+)\s*>/g, // Name <address>
+  /\[mailto:\s*([^\]\s]+@[^\]\s]+)\s*\]/gi, // Name [mailto:address]
+  /([^\s<>()[\],;:"]+@[^\s<>()[\],;:"]+)/g, // bare address
+];
+
+/**
+ * Every address in the text of a labelled line, each once: first the one that names the sender (the first of the
+ * first shape found, as Name <address> before a bare address), then every other one in any shape.
+ */
+function addressesInText(text: string): string[] {
+  const found = new Set<string>();
+  for (const pattern of ADDRESS_SHAPES) {
+    for (const match of text.matchAll(pattern)) {
+      const address = match[1] === undefined ? null : normalizeAddress(match[1].replace(/^mailto:/i, "").replace(/[.*_]+$/, ""));
       if (address !== null) {
-        return address;
+        found.add(address);
       }
     }
   }
-  return null;
+  return [...found];
 }
