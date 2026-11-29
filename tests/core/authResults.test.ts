@@ -111,10 +111,11 @@ describe("the Authentication-Results headers of the account's server", () => {
     expect(checkSender([newest, forged], supplier, true, OWN, 2)).toMatchObject({ kind: "unverified" });
     // A server that writes one header per check: the later ones can only make the sender unverified.
     const perCheck = ["mx.mycompany.example; dmarc=pass header.from=supplier.example", "mx.mycompany.example; spf=pass smtp.mailfrom=supplier.example"];
-    expect(checkSender(perCheck, supplier, true, OWN, 2)).toEqual({ kind: "verified", domain: true });
+    // The domain's own SPF in a later header establishes nothing: only the address.
+    expect(checkSender(perCheck, supplier, true, OWN, 2)).toEqual({ kind: "verified", domain: false });
     expect(checkSender(perCheck, supplier, true, OWN, 1)).toMatchObject({ kind: "unverified" });
     expect(checkSender([perCheck[0] as string, "mx.mycompany.example; dmarc=fail header.from=supplier.example"], supplier, true, OWN, 2)).toMatchObject({ kind: "unverified" });
-    expect(checkSender([perCheck[0] as string, "mx.other.example; dmarc=fail"], supplier, true, OWN)).toEqual({ kind: "verified", domain: true });
+    expect(checkSender([perCheck[0] as string, "mx.other.example; dmarc=fail"], supplier, true, OWN)).toEqual({ kind: "verified", domain: false });
   });
 
   it("counts the headers of the newest server from the top", () => {
@@ -159,17 +160,34 @@ describe("the Authentication-Results headers of the account's server", () => {
     expect(receivingDomains(["from filter (filter [fd00::5]) by store.corp; x", HOP])).toEqual(new Set(["mycompany.example"]));
   });
 
-  it("reads headers that name no server, as some servers write them, and lets them verify an address only", () => {
+  it("reads headers that name no server, as some servers write them, and never lets them verify anybody", () => {
     const header = "spf=pass (sender IP is 192.0.2.1) smtp.mailfrom=supplier.example; dkim=pass (signature was verified) header.d=supplier.example;dmarc=pass action=none header.from=supplier.example;compauth=pass reason=100";
     expect(parseAuthenticationResults(header).authservId).toBeNull();
     expect(authSample([header], undefined)?.id).toBe(NO_ID);
-    // Nothing but its shape says that the account's server wrote it: it never establishes the whole domain.
-    expect(checkSender([header], supplier, true, NO_ID)).toEqual({ kind: "verified", domain: false });
+    // Nothing but its shape says that the account's server wrote it: anybody on the way can write one as well.
+    expect(checkSender([header], supplier, true, NO_ID)).toEqual({ kind: "unknown", why: "unnamed" });
     expect(checkSender([header], supplier, true, OWN)).toEqual({ kind: "unknown", why: "foreign" });
+    expect(checkSender(["mx.mycompany.example; dmarc=pass header.from=supplier.example"], supplier, true, NO_ID)).toEqual({ kind: "unknown", why: "foreign" });
+    expect(checkSender([], supplier, true, NO_ID)).toEqual({ kind: "unknown", why: "no-header" });
+    // A failure it reports still withholds trust.
+    expect(explicitFailure(["dmarc=fail header.from=supplier.example"], supplier, NO_ID)).toBe("dmarc=fail header.from=supplier.example");
+  });
+
+  it("establishes the registrable domain only by its own DKIM signature or SPF in the newest header, never by a DMARC pass alone", () => {
+    const news = sender("offers@news.supplier.example");
+    // Relaxed alignment: a subdomain the domain delegated signs, and DMARC passes for the domain's From.
+    expect(checkSender(["mx.mycompany.example; dkim=pass header.d=news.supplier.example; dmarc=pass header.from=supplier.example"], supplier, true, OWN)).toEqual({ kind: "verified", domain: false });
+    expect(checkSender(["mx.mycompany.example; spf=pass smtp.mailfrom=bounce.supplier.example; dmarc=pass header.from=supplier.example"], supplier, true, OWN)).toEqual({ kind: "verified", domain: false });
+    // The domain's own SPF, by the envelope sender's address or domain, or its own signature.
+    expect(checkSender(["mx.mycompany.example; spf=pass smtp.mailfrom=bounce@supplier.example; dmarc=pass header.from=supplier.example"], supplier, true, OWN)).toEqual({ kind: "verified", domain: true });
+    expect(checkSender(["mx.mycompany.example; spf=pass smtp.mailfrom=supplier.example; dkim=pass header.d=news.supplier.example"], news, true, OWN)).toEqual({ kind: "verified", domain: true });
+    expect(checkSender(["mx.mycompany.example; spf=softfail smtp.mailfrom=supplier.example; dmarc=pass header.from=supplier.example"], supplier, true, OWN)).toEqual({ kind: "verified", domain: false });
+    // SPF never verifies a sender by itself.
+    expect(checkSender(["mx.mycompany.example; spf=pass smtp.mailfrom=supplier.example"], supplier, true, OWN)).toMatchObject({ kind: "unverified" });
   });
 
   it("counts a DMARC result without the domain only for the From of the message itself", () => {
-    expect(checkSender(["mx.mycompany.example; dmarc=pass"], supplier, true, OWN)).toEqual({ kind: "verified", domain: true });
+    expect(checkSender(["mx.mycompany.example; dmarc=pass"], supplier, true, OWN)).toEqual({ kind: "verified", domain: false });
     // The sender of a wrapped forward came from the text of the message: the result is about the forwarding mailbox.
     expect(checkSender(["mx.mycompany.example; dmarc=pass"], supplier, false, OWN)).toMatchObject({ kind: "unverified" });
   });
@@ -264,6 +282,39 @@ describe("the memory of the server that writes an account's headers", () => {
       await memory.record("a1", at("mx.new.example", 1 + Math.floor(index / 6), index % 4));
     }
     expect(memory.usual("a1")).toBe("mx.new.example");
+  });
+
+  it("learns no server while a kept sample carries no header: forged headers never out-vote real mail without one", async () => {
+    const memory = new AuthServMemory(null, "authservIds", undefined);
+    // Real mail of clients carries no header of the server; mail forged in their names carries one of a server it names.
+    for (let day = 0; day < 6; day += 1) {
+      await memory.record("a1", at(NO_HEADER, day, day));
+      await memory.record("a1", at(OWN, day, day + 1));
+      await memory.record("a1", at(OWN, day, day + 2));
+    }
+    expect(memory.usual("a1")).toBeNull();
+    // The state that the server writes none is still learned from a majority.
+    for (let day = 6; day < 12; day += 1) {
+      await memory.record("a1", at(NO_HEADER, day, day));
+      await memory.record("a1", at(NO_HEADER, day, day + 1));
+    }
+    expect(memory.usual("a1")).toBe(NO_HEADER);
+    // Once no kept sample is without a header, agreeing samples establish the server as before.
+    const clean = new AuthServMemory(null, "authservIds", undefined);
+    await clean.record("a1", at(NO_HEADER, 0, 9));
+    for (let index = 0; index < AUTHSERV_SAMPLES; index += 1) {
+      await clean.record("a1", at(OWN, 1 + Math.floor(index / 4), index % 5));
+      if (index === AUTHSERV_SAMPLES - 2) {
+        expect(clean.usual("a1")).toBeNull();
+      }
+    }
+    expect(clean.usual("a1")).toBe(OWN);
+    // An established server is never taken over while one does.
+    const known = new AuthServMemory(null, "authservIds", { a1: { usual: OWN, samples: [] } });
+    for (let index = 0; index < 3 * AUTHSERV_SAMPLES; index += 1) {
+      await known.record("a1", at(index % 10 === 0 ? NO_HEADER : "mx.new.example", 1 + Math.floor(index / 4), index % 5));
+    }
+    expect(known.usual("a1")).toBe(OWN);
   });
 
   it("never changes the state that the server writes no header through samples, until it is learned again", async () => {

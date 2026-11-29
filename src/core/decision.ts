@@ -8,10 +8,10 @@ import type { ChainResult, Verdict } from "./chain";
 import { accountAsksAi, accountProtected, resolveSentFolders } from "./folders";
 import { forwardKeptAway, resolveEffectiveSender } from "./forward";
 import type { EffectiveSender } from "./forward";
-import { DELIVERY_HEADERS, learnRecipients, recipientsOf, sentByUser } from "./learning";
+import { deliveredBy, learnRecipients, recipientsOf, sentByUser } from "./learning";
 import type { SentCopyContext } from "./learning";
 import { aiListedAnotherAddress, entryKey, keyOf, matchSender } from "./lists";
-import type { EntryMap } from "./lists";
+import type { EntryMap, NewEntry } from "./lists";
 import { neverBlockedDomains } from "./logAction";
 import { logEntry } from "./log";
 import { processedId } from "./processed";
@@ -39,6 +39,10 @@ export const REASONS = {
   aiNoHeader: "ai-no-header",
   /** Scored as spam, but the verification does not come from the account's server: nothing is put on the black list. */
   aiForeign: "ai-foreign",
+  /** Scored as spam, but the account's server writes headers that name no server, which prove nothing: nothing is listed. */
+  aiUnnamed: "ai-unnamed",
+  /** Not above the cutoff, and the user trusts senders whose mail passed: the verified address went on the white list. */
+  aiBelowTrusted: "ai-below-trusted",
   /** Scored as spam, but earlier mail of the sender passed: only the message is moved. */
   aiPassedBefore: "ai-passed-before",
   /** Scored as spam, but the sender carries messages of other people: only the message is moved. */
@@ -342,8 +346,11 @@ function perState<T>(make: () => T): (state: AppState) => T {
 const unreadableTries = perState(() => new TryCounter(UNREADABLE_TRIES));
 const lastUnreadableTry = (state: AppState, key: string): boolean => unreadableTries(state).last(key);
 
-/** How many of the ids a reply names (In-Reply-To first, then the newest References) are looked up. */
-const REPLY_LOOKUPS = 5;
+/**
+ * How many of the newest References of a reply are looked up, next to In-Reply-To. Older ones are not: counting them
+ * as not checked would let any message with many references skip the filter.
+ */
+const REPLY_REFERENCES = 30;
 /** How many copies of one id are looked at: more are not read, and the lookup counts as not checked. */
 const REPLY_COPIES = 10;
 
@@ -378,12 +385,15 @@ function answersOwnMessage(state: AppState, key: string, found: boolean): boolea
   return true;
 }
 
-/** The Message-IDs a reply names, without angle brackets: In-Reply-To first, then References from the newest. */
+/**
+ * The Message-IDs a reply names, without angle brackets: In-Reply-To first, then the newest References, the newest
+ * first, at most one more than REPLY_REFERENCES in all, so that each message costs a bounded number of lookups.
+ */
 function repliedIds(headers: Record<string, string[]>): string[] {
   const ids = (values: readonly string[] | undefined): string[] =>
     [...(values ?? []).join(" ").slice(0, 20000).matchAll(/<([^<>\s]{1,250})>/g)].map((match) => match[1] as string);
-  const all = [...ids(headers["in-reply-to"]), ...ids(headers["references"]).reverse()];
-  return [...new Set(all)].slice(0, REPLY_LOOKUPS);
+  const all = [...ids(headers["in-reply-to"]), ...ids(headers["references"]).slice(-REPLY_REFERENCES).reverse()];
+  return [...new Set(all)].slice(0, REPLY_REFERENCES + 1);
 }
 
 /** Decisions that were not made: the message is left for the next check. See isDeferred. */
@@ -399,6 +409,24 @@ export function listedByVerdict(entry: LogEntry, entries: EntryMap): boolean {
   const key = entry.outcome === "spam" && entry.reason === REASONS.aiAbove ? verdictEntries.get(entry) : undefined;
   const listed = key === undefined ? undefined : entries.get(key);
   return listed?.list === "black" && listed.source === "ai";
+}
+
+/**
+ * The white list entry that the log entry of a decision brings along, to be stored in the same write: the address of
+ * a sender whose mail passed, while the user trusts such senders (REASONS.aiBelowTrusted), in the scope of new
+ * entries. Null for any other entry, and when the sender is on a list by now, or observation mode came on: the entry
+ * is then logged as one that passed.
+ */
+export function trustOnPass(entry: LogEntry, state: Pick<AppState, "entries" | "newEntryScope">): NewEntry | null {
+  if (entry.reason !== REASONS.aiBelowTrusted) {
+    return null;
+  }
+  const sender = parseSender(entry.sender);
+  if (sender === null || entry.test || entry.observed || matchSender(state.entries, sender, entry.accountId) !== null) {
+    entry.reason = REASONS.aiBelow;
+    return null;
+  }
+  return { list: "white", kind: "address", value: sender.address, scope: state.newEntryScope(entry.accountId), source: "ai" };
 }
 
 /**
@@ -549,9 +577,10 @@ export class MessageReader {
 
   /**
    * True when the headers show that the message was carried for somebody else: a mailing list (List-Id or List-Post),
-   * a Sender of another registrable domain than the From, also one that cannot be read, or a Reply-To of another
-   * registrable domain, also one that cannot be read: a booking site, a contact form or a help desk sends in its own
-   * name and has the answer go to the person it carries.
+   * a Sender of another registrable domain than the From, or a Reply-To of another registrable domain: a booking site,
+   * a contact form or a help desk sends in its own name and has the answer go to the person it carries. Every value
+   * and every mailbox in it counts: one that cannot be read, or Sender values that name different addresses, count as
+   * carried for others too.
    */
   async carriedForOthers(sender: Sender): Promise<boolean> {
     let headers: Record<string, string[]>;
@@ -564,19 +593,21 @@ export class MessageReader {
     if (present("list-id") || present("list-post")) {
       return true;
     }
-    const value = (headers["sender"] ?? []).find((item) => item.trim() !== "");
-    if (value !== undefined) {
-      const [first] = await this.addressesOf([value]);
-      if (first === undefined || parseSender(first)?.domain !== sender.domain) {
-        return true;
+    /** The addresses of every value of a header, or null when a value gives none or one of another domain. */
+    const sameDomain = async (name: string): Promise<Set<string> | null> => {
+      const found = new Set<string>();
+      for (const value of (headers[name] ?? []).filter((item) => item.trim() !== "")) {
+        const addresses = await this.addressesOf([value]);
+        if (addresses.length === 0 || addresses.some((address) => parseSender(address)?.domain !== sender.domain)) {
+          return null;
+        }
+        addresses.forEach((address) => found.add(address));
       }
-    }
-    const replyTo = (headers["reply-to"] ?? []).filter((item) => item.trim() !== "");
-    if (replyTo.length === 0) {
-      return false;
-    }
-    const answers = await this.addressesOf(replyTo);
-    return answers.length === 0 || answers.some((address) => parseSender(address)?.domain !== sender.domain);
+      return found;
+    };
+    // A message has one Sender: several that differ say that it is not clear who sent it.
+    const senders = await sameDomain("sender");
+    return senders === null || senders.size > 1 || (await sameDomain("reply-to")) === null;
   }
 
   /**
@@ -932,7 +963,8 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   let answersOwn = false;
   /** Whether the message answers one of the user's own could not be checked: the lookup failed. */
   let replyUnchecked = false;
-  if (listed() === null && effective.sender !== null) {
+  // Also for a From that gives no sender: its text can quote the user's own message all the same.
+  if (listed() === null) {
     const headers = await readHeaders();
     const ids = headers === null ? [] : repliedIds(headers);
     const lookup = ids.length > 0 ? await learnRepliedTo(deps, message, ids) : { found: false, incomplete: false, unchecked: false };
@@ -976,15 +1008,23 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
         return finish("no-verdict", "none", REASONS.senderFailed, failure.summary);
       }
       // Only direct mail of a sender the user writes to teaches which server writes the account's headers: mail from
-      // unknown senders, which anybody can send in bulk, never does. Nor does mail from the user's own addresses and
-      // domains, which often stays inside the user's own server and carries no such header, nor a From that was
-      // recovered from an unreadable value or names several authors. It is recorded after the failure check.
+      // unknown senders, which anybody can send in bulk, never does, nor does mail of a sender that went on the white
+      // list because its mail passed. Nor does mail from the user's own addresses and domains, whatever entry decides
+      // it, which often stays inside the user's own server and carries no such header (one such sample would keep the
+      // server from being learned), nor a From that was recovered from an unreadable value or names several authors.
+      // It is recorded after the failure check.
       const headers = await readHeaders();
-      if (headers !== null && effective.source === "from" && effective.sender !== null && effective.recovered !== true && effective.authors === undefined && match.source !== "identity") {
+      const sender = effective.sender;
+      const teaches = (from: Sender): boolean =>
+        match.source !== "identity" &&
+        match.source !== "ai" &&
+        deps.own?.has(from.address) !== true &&
+        (isPublic(from, state.publicDomains) || !neverBlockedDomains(deps.own ?? [], state.publicDomains, state.entries).has(from.domain));
+      if (headers !== null && effective.source === "from" && sender !== null && effective.recovered !== true && effective.authors === undefined && teaches(sender)) {
         // A header that names a server teaches only when one of the receiving server's own hops names it.
         const sample = authSample(headers["authentication-results"], headers["received"]);
         if (sample !== null) {
-          await state.authServ.record(message.accountId, { ...sample, domain: effective.sender.domain, time: now() });
+          await state.authServ.record(message.accountId, { ...sample, domain: sender.domain, time: now() });
         }
       }
     }
@@ -1108,7 +1148,23 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   }
 
   if (!isSpam(result.verdict.score, state.settings.cutoff)) {
-    return finish("passed", "none", REASONS.aiBelow, "");
+    // With "Trust senders whose mail passed" on, a direct sender that the account's server verified on its newest
+    // header goes on the white list by its address, never by its domain, with the log entry (see trustOnPass).
+    const trusting = (state.settings as { trustPassedSenders?: boolean }).trustPassedSenders === true;
+    const sender = effective.sender;
+    const direct =
+      trusting &&
+      !observing() &&
+      sender !== null &&
+      effective.source === "from" &&
+      effective.recovered !== true &&
+      effective.authors === undefined &&
+      effective.forwarder === null &&
+      headers !== null &&
+      !isRelay(sender) &&
+      !(await reader.carriedForOthers(sender)) &&
+      checkSender(headers["authentication-results"], sender, true, usualId, state.authServ.usualCount(message.accountId)).kind === "verified";
+    return finish("passed", "none", direct ? REASONS.aiBelowTrusted : REASONS.aiBelow, "");
   }
 
   const sender = effective.sender;
@@ -1145,18 +1201,24 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     return finish("spam", "junk", REASONS.aiUnverified, check.summary);
   }
   if (check.kind === "unknown") {
-    return finish("spam", "junk", check.why === "no-header" ? REASONS.aiNoHeader : REASONS.aiForeign, "");
+    return finish("spam", "junk", check.why === "no-header" ? REASONS.aiNoHeader : check.why === "unnamed" ? REASONS.aiUnnamed : REASONS.aiForeign, "");
   }
   if (target.kind === "domain" && !check.domain) {
     // The server established only a host below the registrable domain (news.example.com): the rest of the domain
     // may be run by others, so only the address is listed.
     target = { kind: "address", value: sender.address };
   }
+  // The engine hands the user's addresses it read for this check; without them they are read here.
+  const own: ReadonlySet<string> | null =
+    deps.own ?? (await mail.identities().then((identities) => new Set(identities.map((identity) => normalizeAddress(identity.email) ?? "")), () => null));
+  if (own?.has(sender.address) === true) {
+    // One of the user's own addresses is never put on the black list, as Block never puts it there: somebody may have
+    // forged it. Only the message moves.
+    return finish("spam", "junk", REASONS.aiAbove, "");
+  }
   if (target.kind === "domain" && !isPublic(sender, state.publicDomains)) {
-    // The domain of one of the user's own addresses is never put on the black list: only the address is. The engine
-    // hands the addresses it read for this check; when they cannot be read, whose domain this is is not known, and
-    // only the address is listed too.
-    const own = deps.own ?? (await mail.identities().then((identities) => identities.map((identity) => normalizeAddress(identity.email) ?? ""), () => null));
+    // The domain of one of the user's own addresses is never put on the black list: only the address is. When the
+    // user's addresses cannot be read, whose domain this is is not known, and only the address is listed too.
     if (own === null || neverBlockedDomains(own, state.publicDomains, state.entries).has(target.value)) {
       target = { kind: "address", value: sender.address };
     }
@@ -1191,23 +1253,28 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
 }
 
 /**
- * The headers a server writes when it receives a message. A copy of the user's own message outside a Sent folder
- * holds none of them: one that holds one, or whose headers cannot be read, arrived from somebody else.
+ * Whether a server received a message: its headers hold a Received line or a header a receiving server writes on
+ * delivery (see deliveredBy). A copy of the user's own message outside a Sent folder holds none of them: one that
+ * holds one, or whose headers cannot be read, arrived from somebody else.
  */
-const RECEIVED_HEADERS = ["received", ...DELIVERY_HEADERS] as const;
+function receivedBy(headers: Record<string, string[]>): boolean {
+  return (headers["received"] ?? []).some((value) => value.trim() !== "") || deliveredBy(headers);
+}
 
 /**
- * Looks up the messages a reply names in its account and learns the recipients of each one that is the user's own:
- * written by one of the user's addresses, and kept in a Sent folder or never received. A copy in a Sent folder (one
- * that the Sent watch reads) counts as the Sent watch counts it (see sentByUser in core/learning.ts): one that a
- * receiving server delivered counts only when the account's server verified its From. A From is written by whoever sends a message, so a copy outside a Sent
- * folder counts only when it was never received: not in a folder that receives mail (an Inbox, a monitored folder,
- * Spam, a screening folder), never handled as incoming mail, and with headers that can be read and carry nothing a
- * receiving server writes (Received, Authentication-Results, Delivered-To, X-Original-To): a forged message filed in
- * an archive, in the trash or by a server rule, also one older than the record of handled mail, arrived like any
- * other. What it found: `found` when one of the user's own was found, `incomplete` when a recipient of it could not be
- * read (it is the user's own all the same), and `unchecked` when the lookup failed somewhere (the folders or the
- * user's addresses could not be read, the copies of an id could not all be read or were too many, or the headers of a
+ * Looks up the messages a reply names and learns the recipients of each one that is the user's own: in the reply's
+ * account, a copy kept in a Sent folder or never received; for an id not found there, a copy in a Sent folder of
+ * another account. A copy in a Sent folder (one that the Sent watch reads) counts as the Sent watch and the scan count
+ * it, by every author of its From (see sentByUser in core/learning.ts), with the server of the copy's own account: one
+ * that a receiving server delivered counts only when that server verified its From. A From is written by whoever
+ * sends a message, so a copy outside a Sent folder counts only when every author is one of the user's addresses and
+ * it was never received: not in a folder that receives mail (an Inbox, a monitored folder, Spam, a screening folder),
+ * never handled as incoming mail, and with headers that can be read and carry nothing a receiving server writes (see
+ * receivedBy): a forged message filed in an archive, in the trash or by a server rule, also one older than the
+ * record of handled mail, arrived like any other. Each id costs one query per account it is looked up in. What it
+ * found: `found` when one of the user's own was found, `incomplete` when a recipient of it could not be read (it is
+ * the user's own all the same), and `unchecked` when the lookup failed somewhere (the folders or the user's addresses
+ * could not be read, the copies of an id could not all be read or were too many, or the authors or the headers of a
  * copy could not be read where they decide), so that a message not found may still answer the user's own.
  */
 async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: readonly string[]): Promise<ReplyLookup> {
@@ -1224,34 +1291,45 @@ async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: rea
   } catch {
     return { found: false, incomplete: false, unchecked: true };
   }
-  const sentCopy: SentCopyContext = { own, publicDomains: state.publicDomains, usualId: state.authServ.usual(message.accountId), usualCount: state.authServ.usualCount(message.accountId) };
+  /** The other accounts that hold a Sent folder: an id not found in the reply's account is looked up in each of them. */
+  const others = [...new Set(sent.map((folder) => folder.accountId))].filter((accountId) => accountId !== message.accountId);
+  const inSent = (copy: MessageInfo): boolean => sent.some((folder) => sameFolder(folder, copy.folder));
   /**
-   * Whether a copy by one of the user's addresses is the user's own; "unknown" when its headers decide and cannot be
-   * read. `headers` reads them once.
+   * Whether a copy is the user's own; "unknown" when its authors or the headers that decide cannot be read. `headers`
+   * reads them once.
    */
-  const usersCopy = async (copy: MessageInfo, author: Sender, headers: () => Promise<Record<string, string[]>>): Promise<boolean | "unknown"> => {
-    if (sent.some((folder) => sameFolder(folder, copy.folder))) {
-      return sentByUser([author], headers, sentCopy).catch(() => "unknown" as const);
+  const usersCopy = async (copy: MessageInfo, headers: () => Promise<Record<string, string[]>>): Promise<boolean | "unknown"> => {
+    const kept = inSent(copy);
+    if (!kept && (copy.accountId !== message.accountId || receiving.some((folder) => sameFolder(folder, copy.folder)))) {
+      return false;
     }
-    if (receiving.some((folder) => sameFolder(folder, copy.folder)) || state.isProcessed("in", await processedId(copy))) {
+    let authors: (Sender | null)[];
+    try {
+      authors = copy.author.trim() === "" ? [] : (await mail.parseAddresses(copy.author)).map(parseSender);
+    } catch {
+      return "unknown";
+    }
+    if (kept) {
+      const context: SentCopyContext = { own, publicDomains: state.publicDomains, usualId: state.authServ.usual(copy.accountId), usualCount: state.authServ.usualCount(copy.accountId) };
+      return sentByUser(authors, headers, context).catch(() => "unknown" as const);
+    }
+    if (authors.length === 0 || !authors.every((author) => author !== null && own.has(author.address)) || state.isProcessed("in", await processedId(copy))) {
       return false;
     }
     try {
-      const read = await headers();
-      return !RECEIVED_HEADERS.some((name) => (read[name] ?? []).some((value) => value.trim() !== ""));
+      return !receivedBy(await headers());
     } catch {
       // Headers that cannot be read say nothing of where the copy came from: it counts as received.
       return "unknown";
     }
   };
-  let found = false;
-  let incomplete = false;
   let unchecked = false;
-  for (const id of ids) {
+  /** Looks up one id in one account and learns from the user's own copies there. */
+  const lookUp = async (accountId: string, id: string): Promise<{ found: boolean; incomplete: boolean }> => {
     const copies: MessageInfo[] = [];
     try {
       // The lookup pages; a handful of copies is enough to find the user's own one.
-      for await (const page of mail.findByMessageId(message.accountId, id)) {
+      for await (const page of mail.findByMessageId(accountId, id)) {
         copies.push(...page);
         if (copies.length >= REPLY_COPIES) {
           // Pages left unread may hold the user's own copy.
@@ -1261,14 +1339,14 @@ async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: rea
       }
     } catch {
       unchecked = true;
-      continue;
+      return { found: false, incomplete: false };
     }
+    let found = false;
+    let incomplete = false;
     for (const copy of copies) {
-      const author = parseSender(copy.author) ?? parseSender(addressLike(copy.author) ?? "");
       let read: Promise<Record<string, string[]>> | null = null;
       const headers = (): Promise<Record<string, string[]>> => (read ??= mail.headers(copy.id));
-      // Written by one of the user's addresses, and either kept in a Sent folder as the user's or never received.
-      const mine = author !== null && own.has(author.address) ? await usersCopy(copy, author, headers) : false;
+      const mine = await usersCopy(copy, headers);
       if (mine !== true) {
         unchecked ||= mine === "unknown";
         continue;
@@ -1286,8 +1364,14 @@ async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: rea
         await state.saveEntries();
       }
     }
-    if (found) {
-      return { found, incomplete, unchecked: false };
+    return { found, incomplete };
+  };
+  for (const id of ids) {
+    for (const accountId of [message.accountId, ...others]) {
+      const { found, incomplete } = await lookUp(accountId, id);
+      if (found) {
+        return { found, incomplete, unchecked: false };
+      }
     }
   }
   return { found: false, incomplete: false, unchecked };

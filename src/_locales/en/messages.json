@@ -1499,6 +1499,12 @@
   "logUnverifiedObserved": {
     "message": "The receiving server could not verify the sender ($1), so nothing would be put on the black list"
   },
+  "reason_ai_unnamed": {
+    "message": "The AI score is above the cutoff, but the check of the sender in the message names no server, so the sender is not put on the black list"
+  },
+  "reason_ai_below_trusted": {
+    "message": "The AI score is not above the cutoff, and the server of this account verified the sender, so its address was put on the white list"
+  },
   "reason_reply_unchecked": {
     "message": "Whether the message answers one of yours could not be checked, so it was left where it is and not sent to an AI service"
   },

@@ -675,6 +675,28 @@ describe("learning from sent mail", () => {
     expect([...h.state.entries.values()].filter((entry) => entry.value.includes("attacker") || entry.value.includes("colleague-client") || entry.value.includes("foreign"))).toEqual([]);
   });
 
+  it("tells a delivered copy in Sent also by SPF, ARC, the marks of a spam filter and Exchange's mark of mail from outside", async () => {
+    const h = await harness({ authservIds: { account1: { usual: "mx.mycompany.example", samples: [] } } });
+    const date = h.clock.now + MINUTE;
+    const delivered: Record<string, string[]>[] = [
+      { "received-spf": ["Pass (mx.mycompany.example: domain of mycompany.example designates 192.0.2.4 as permitted sender)"] },
+      { "arc-seal": ["i=1; a=rsa-sha256; d=relay.example; s=arc; cv=none; b=abc"] },
+      { "arc-authentication-results": ["i=1; relay.example; dmarc=pass header.from=mycompany.example"] },
+      { "x-spam-status": ["No, score=-0.1"] },
+      { "x-spam-flag": ["NO"] },
+      { "x-ms-exchange-organization-authas": ["Anonymous"] },
+    ];
+    for (const [index, headers] of delivered.entries()) {
+      h.mail.put(SENT1, { author: "me@mycompany.example", recipients: [`x@delivered${index}.example`], date, headers });
+    }
+    // Received lines alone, and the mark of a message Exchange took from a signed-in user, are kept on submitted mail.
+    h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["a@submitted.example"], date, headers: { received: ["from laptop (laptop [192.0.2.4]) by smtp.mycompany.example; x"] } });
+    h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["b@internal.example"], date, headers: { "x-ms-exchange-organization-authas": ["Internal"] } });
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect([...h.state.entries.values()].filter((entry) => entry.source === "sent").map((entry) => entry.value).sort()).toEqual(["internal.example", "submitted.example"]);
+  });
+
   it("learns nothing from a delivered copy in Sent while the account's server is not known, and waits for a sent message whose headers cannot be read", async () => {
     const h = await harness();
     h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["b@verified.example"], date: h.clock.now + MINUTE, headers: { "authentication-results": ["mx.mycompany.example; dmarc=pass header.from=mycompany.example"] } });

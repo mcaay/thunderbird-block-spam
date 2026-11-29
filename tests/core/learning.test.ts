@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { buildPublicDomains } from "../../src/core/address";
-import { learnRecipient, learnRecipients, syncIdentities } from "../../src/core/learning";
+import { buildPublicDomains, parseSender } from "../../src/core/address";
+import { NO_ID } from "../../src/core/authResults";
+import { deliveredBy, learnRecipient, learnRecipients, sentByUser, syncIdentities } from "../../src/core/learning";
 import type { LearnContext } from "../../src/core/learning";
 import { addEntry, entryKey } from "../../src/core/lists";
 import type { EntryMap, NewEntry } from "../../src/core/lists";
@@ -190,13 +191,30 @@ describe("identities", () => {
     expect(entries.get(entryKey("address", "private@gmail.com", "all"))?.source).toBe("identity");
   });
 
-  it("adds nothing when an entry with that key exists in either list", () => {
+  it("adds nothing when an entry with that key exists on the white list", () => {
     const entries: EntryMap = new Map();
-    black(entries, { kind: "address", value: "private@gmail.com" });
+    addEntry(entries, { list: "white", kind: "address", value: "private@gmail.com", scope: "all", source: "manual" }, 1);
     addEntry(entries, { list: "white", kind: "domain", value: "mycompany.example", scope: "all", source: "sent" }, 1);
     expect(syncIdentities(entries, ["me@mycompany.example", "private@gmail.com"], publicDomains, 7)).toBe(0);
-    expect(entries.get(entryKey("address", "private@gmail.com", "all"))?.list).toBe("black");
+    expect(entries.get(entryKey("address", "private@gmail.com", "all"))?.source).toBe("manual");
     expect(entries.get(entryKey("domain", "mycompany.example", "all"))?.source).toBe("sent");
+  });
+
+  it("never keeps one of the user's own addresses on the black list, in any scope", () => {
+    const entries: EntryMap = new Map();
+    black(entries, { kind: "address", value: "private@gmail.com" });
+    addEntry(entries, { list: "black", kind: "address", value: "private@gmail.com", scope: "account2", source: "ai" }, 1);
+    addEntry(entries, { list: "black", kind: "address", value: "me@mycompany.example", scope: "account1", source: "manual" }, 1);
+    addEntry(entries, { list: "black", kind: "address", value: "other@gmail.com", scope: "all", source: "manual" }, 1);
+    // The identity entry takes the place of the one with its key, the others go.
+    expect(syncIdentities(entries, ["me@mycompany.example", "private@gmail.com"], publicDomains, 7)).toBe(4);
+    expect(entries.get(entryKey("address", "private@gmail.com", "all"))).toMatchObject({ list: "white", source: "identity" });
+    expect(entries.has(entryKey("address", "private@gmail.com", "account2"))).toBe(false);
+    expect(entries.has(entryKey("address", "me@mycompany.example", "account1"))).toBe(false);
+    expect(entries.get(entryKey("domain", "mycompany.example", "all"))).toMatchObject({ list: "white", source: "identity" });
+    // Somebody else's address at a public provider stays blocked.
+    expect(entries.get(entryKey("address", "other@gmail.com", "all"))?.list).toBe("black");
+    expect(syncIdentities(entries, ["me@mycompany.example", "private@gmail.com"], publicDomains, 8)).toBe(0);
   });
 
   it("never keeps the user's own domain on the black list, in any scope", () => {
@@ -216,5 +234,28 @@ describe("identities", () => {
     syncIdentities(entries, ["me@mycompany.example"], publicDomains, 1);
     entries.clear();
     expect(syncIdentities(entries, ["me@mycompany.example"], publicDomains, 2)).toBe(1);
+  });
+});
+
+describe("a copy in a Sent folder", () => {
+  const own = new Set(["me@mycompany.example"]);
+  const me = parseSender("me@mycompany.example");
+  const copy = (headers: Record<string, string[]>, usualId: string | null = "mx.mycompany.example") =>
+    sentByUser([me], async () => headers, { own, publicDomains, usualId, usualCount: 1 });
+
+  it("counts as delivered by the headers of delivery, also SPF, ARC, the marks of a spam filter and Exchange's anonymous mark", () => {
+    for (const name of ["delivered-to", "x-original-to", "authentication-results", "received-spf", "arc-seal", "arc-authentication-results", "x-spam-status", "x-spam-flag"]) {
+      expect(deliveredBy({ [name]: ["x"] }), name).toBe(true);
+    }
+    expect(deliveredBy({ "x-ms-exchange-organization-authas": [" anonymous "] })).toBe(true);
+    expect(deliveredBy({ "x-ms-exchange-organization-authas": ["Internal"], received: ["by smtp.mycompany.example; x"] })).toBe(false);
+    expect(deliveredBy({ "x-spam-flag": ["  "] })).toBe(false);
+  });
+
+  it("is the user's own when delivered only while the account's server verified the user's From, never by a header that names no server", async () => {
+    await expect(copy({ received: ["by smtp.mycompany.example; x"] })).resolves.toBe(true);
+    await expect(copy({ "received-spf": ["Pass"], "authentication-results": ["mx.mycompany.example; dkim=pass header.d=mycompany.example; dmarc=pass header.from=mycompany.example"] })).resolves.toBe(true);
+    await expect(copy({ "received-spf": ["Pass"] })).resolves.toBe(false);
+    await expect(copy({ "authentication-results": ["dkim=pass header.d=mycompany.example; dmarc=pass header.from=mycompany.example"] }, NO_ID)).resolves.toBe(false);
   });
 });

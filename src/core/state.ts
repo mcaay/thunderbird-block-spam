@@ -3,7 +3,7 @@
 
 import { buildPublicDomains } from "./address";
 import { AuthServMemory } from "./authResults";
-import { isDeferred } from "./decision";
+import { isDeferred, trustOnPass } from "./decision";
 import { withCoverage } from "./folders";
 import { DEFAULT_FORWARD_LABELS, EARLIER_FORWARD_LABELS } from "./forward";
 import type { ScannedAccount } from "./folders";
@@ -804,6 +804,10 @@ export class AppState {
     while (this.clearing !== null) {
       await this.clearing.catch(() => undefined);
     }
+    // A sender whose mail passed, which the user trusts such senders for, goes on the white list with its decision,
+    // in the same write. Read first: an entry whose sender was listed meanwhile is logged as one that passed.
+    const trust = trustOnPass(entry, this);
+    const held = trust === null ? null : this.entriesAt([keyOf(trust)]);
     const passed = this.passed.add(entry);
     this.unresolved.add(entry);
     const write = appendLog(this.logMeta, this.lastLogChunk, entry);
@@ -815,6 +819,11 @@ export class AppState {
       // In the same write as the decision: the index outlives the log, which keeps only its last 5000 decisions.
       writes[KEY_PASSED] = this.passed.stored();
     }
+    if (trust !== null) {
+      this.addEntry(trust, entry.time);
+      writes[KEY_ENTRIES] = [...this.entries.values()];
+    }
+    const added = held === null ? null : this.entriesAt(held.keys());
     if (processed !== undefined) {
       for (const id of processed.ids) {
         this.recordProcessed(writes, processed.kind, id, processed.now);
@@ -829,6 +838,17 @@ export class AppState {
       await this.put(writes);
     } catch (error) {
       settled?.undo();
+      // The entry goes with its decision, unless it changed again meanwhile.
+      for (const [key, before] of held ?? []) {
+        if (this.entries.get(key) !== added?.get(key)) {
+          continue;
+        }
+        if (before === undefined) {
+          this.entries.delete(key);
+        } else {
+          this.entries.set(key, before);
+        }
+      }
       throw error;
     }
     await this.dropLogKeys(write.removeChunks.map(logChunkKey));
