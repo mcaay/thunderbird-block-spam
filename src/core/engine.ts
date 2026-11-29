@@ -10,11 +10,11 @@ import type { CommandMessage, CommandPlan, UndoneEntry } from "./commands";
 import { attemptsDetail, decideMessage, entryDetail, errorText, isDeferred, listedByVerdict, MessageReader, replyOf, scorePayload } from "./decision";
 import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
-import { accountAsksAi, accountProtected, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders } from "./folders";
+import { accountAsksAi, accountProtected, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders, uniqueFolders } from "./folders";
 import { coAuthorsOf, forwardKeptAway } from "./forward";
 import { learnRecipientsOf, recipientsOf, sentCopyByUser, syncIdentities } from "./learning";
 import { entryKey, keyOf, matchSender, sameEntry, writtenAt } from "./lists";
-import { logEntry } from "./log";
+import { LOG_MESSAGE_ID_LIMIT, logEntry } from "./log";
 import { REASON_SENT_UNREADABLE, REASON_UNDECIDED, REASONS } from "./reasons";
 import { applyLogAction, expectsMove } from "./logAction";
 import type { LogAction, LogChange } from "./logAction";
@@ -115,7 +115,10 @@ export interface ScanProgress {
 /** One message a command moved: where it came from and where it went. */
 interface CommandMove {
   accountId: string;
-  /** Message-ID header. The message is found again by it, since its number changes when it is moved. */
+  /**
+   * Message-ID header. The message is found again by it, since its number changes when it is moved. Empty for a
+   * message without one: it is then found by its copy in `to` (see copiesIn).
+   */
   messageId: string;
   /**
    * The exact copy that was moved: a hash of its Message-ID, author, date and size (see processedId). Undo moves back
@@ -232,6 +235,7 @@ export type MoveResult = "none" | "moved" | "not-found" | "ambiguous" | "no-fold
 /** Everything needed to take a log action back. */
 export interface LogActionUndo {
   accountId: string;
+  /** The Message-ID of the entry; empty without a usable one, and the message is then found by its copy (see copiesIn). */
   messageId: string;
   /** The exact copy the action moved, see CommandMove.copy. Missing when it moved nothing. */
   copy?: string;
@@ -1475,7 +1479,7 @@ export class Engine {
     const lists = await this.takeBackStored(undo);
     const outcome: CommandUndoOutcome = { moved: 0, notFound: 0, ambiguous: 0, failures: [], back: [], entries: lists.entries, kept: lists.kept };
     for (const move of undo.moves) {
-      const result = await this.moveLogged(move.accountId, move.messageId, move.copy, (folder) => sameFolder(folder, move.to), move.from, move.readBefore ?? null);
+      const result = await this.moveLogged(move.accountId, move.messageId, move.copy, (folder) => sameFolder(folder, move.to), move.from, move.readBefore ?? null, [move.to]);
       if (result.move === "moved") {
         outcome.moved += 1;
         outcome.back.push({ place: context.isJunk(move.from) ? "junk" : context.inboxes.some((inbox) => sameFolder(inbox, move.from)) ? "inbox" : "folder", folder: move.from });
@@ -1553,7 +1557,8 @@ export class Engine {
    * other messages can carry the Message-ID, and a copy that matches is never missed behind them. Without a known copy
    * (an entry or a command stored before it was kept) only the Message-ID can be compared, so every message of the
    * account with it is looked at, in any folder, before one is picked: when they differ in author, date or size, which
-   * one is meant cannot be told, and the answer is "ambiguous" as soon as the second identity is read.
+   * one is meant cannot be told, and the answer is "ambiguous" as soon as the second identity is read. A record without
+   * a usable Message-ID but with its copy is looked for in `places` instead, see copiesIn.
    */
   private async matchingCopies(
     accountId: string,
@@ -1561,10 +1566,11 @@ export class Engine {
     copy: string | undefined,
     accepts: (folder: FolderRef) => boolean,
     enough = Number.POSITIVE_INFINITY,
+    places: readonly (FolderRef | null)[] = [],
   ): Promise<MessageInfo[] | "ambiguous"> {
     const matching: MessageInfo[] = [];
     if (messageId === "") {
-      return matching;
+      return copy === undefined ? matching : this.copiesIn(accountId, places, copy, accepts, enough);
     }
     /** The identities of the messages with the Message-ID, for a record that names no copy. */
     const identities = new Set<string>();
@@ -1594,6 +1600,65 @@ export class Engine {
   }
 
   /**
+   * The copies with this identity (see processedId) among the messages that lie in these folders of the account, for
+   * a record without a usable Message-ID: the message had none, or one too long for the Log to keep, so that it cannot
+   * be looked up by it. The folders are where the record left the message, read to their end or until `enough` are
+   * found; only a message without a Message-ID or with such a long one can have the identity, so no other is hashed.
+   * A folder that is gone holds none.
+   */
+  private async copiesIn(
+    accountId: string,
+    places: readonly (FolderRef | null)[],
+    copy: string,
+    accepts: (folder: FolderRef) => boolean,
+    enough: number,
+  ): Promise<MessageInfo[]> {
+    const matching: MessageInfo[] = [];
+    const folders = uniqueFolders(places.filter((folder): folder is FolderRef => folder !== null && folder.accountId === accountId && accepts(folder)));
+    for (const folder of folders) {
+      try {
+        for await (const page of this.deps.mail.allMessages(folder)) {
+          for (const message of page) {
+            if (!lies(message, folder) || (message.headerMessageId !== "" && message.headerMessageId.length <= LOG_MESSAGE_ID_LIMIT)) {
+              continue;
+            }
+            if ((await processedId(message)) === copy) {
+              matching.push(message);
+              if (matching.length >= enough) {
+                return matching;
+              }
+            }
+          }
+        }
+      } catch (error) {
+        if (!(error instanceof FolderNotFound)) {
+          throw error;
+        }
+      }
+    }
+    return matching;
+  }
+
+  /**
+   * Where a decision left its message: the folder it moved it to, else the folder it was decided in. Null when that is
+   * not known. Only a record without a usable Message-ID needs it, see copiesIn.
+   */
+  private placeOf(context: Context, entry: Pick<LogEntry, "accountId" | "action" | "observed" | "folder">): FolderRef | null {
+    if (!entry.observed) {
+      if (entry.action === "junk") {
+        return context.junk(entry.accountId);
+      }
+      if (entry.action === "inbox") {
+        return context.inbox(entry.accountId);
+      }
+      if (entry.action === "screening") {
+        return this.deps.state.settings.screeningFolders.find((folder) => folder.accountId === entry.accountId) ?? null;
+      }
+    }
+    return entry.folder ?? null;
+  }
+
+  /**
    * The message of a log entry, for "Show message": the copy with the entry's identity, the one in the folder it was
    * decided in when it is still there. Copies of one message (a label of Gmail, a copy rule) share that identity, so
    * each of them shows the message. An entry logged before the identity was kept is compared by its Message-ID: when
@@ -1613,7 +1678,8 @@ export class Engine {
    * read state given, if any. A message the user has filed or deleted since is left alone and reported as not found.
    * When more than one copy matches, or a record that names no copy finds messages of different identities with its
    * Message-ID anywhere in the account, none is moved: which message a click moves must never rest on a guess.
-   * `changed` says whether the read state of the copy was changed, `copy` which copy was moved.
+   * `changed` says whether the read state of the copy was changed, `copy` which copy was moved. `places`: where the
+   * record left the message, read for its copy when it has no usable Message-ID (see copiesIn).
    */
   private async moveLogged(
     accountId: string,
@@ -1621,7 +1687,8 @@ export class Engine {
     copy: string | undefined,
     isSource: (folder: FolderRef) => boolean,
     target: FolderRef | null,
-    read: boolean | null = null,
+    read: boolean | null,
+    places: readonly (FolderRef | null)[],
   ): Promise<LoggedMove> {
     const { mail } = this.deps;
     const none = { failure: "", from: null, changed: false, copy: "" };
@@ -1632,7 +1699,7 @@ export class Engine {
     try {
       // The second copy that matches makes the move ambiguous: nothing further needs to be read. Only reading to the
       // end shows that one is unique.
-      sources = await this.matchingCopies(accountId, messageId, copy, (folder) => isSource(folder) && !sameFolder(folder, target), 2);
+      sources = await this.matchingCopies(accountId, messageId, copy, (folder) => isSource(folder) && !sameFolder(folder, target), 2, places);
     } catch (error) {
       return { ...none, move: "failed", failure: errorText(error) };
     }
@@ -1688,7 +1755,7 @@ export class Engine {
       // Mail that Block Spam marked read when it moved it to Junk is unread again.
       read = toInbox ? (entry.markedRead === true ? false : null) : state.settings.markJunkRead ? true : null;
       const from = (folder: FolderRef): boolean => screening.has(folderKey(folder)) || (monitored === null ? context.isJunk(folder) : monitored.has(folderKey(folder)));
-      moved = await this.moveLogged(entry.accountId, entry.messageId, entry.copy, from, target, read);
+      moved = await this.moveLogged(entry.accountId, entry.messageId, entry.copy, from, target, read, [this.placeOf(context, entry)]);
     }
     const readBefore = read !== null && moved.changed ? { readBefore: !read } : {};
 
@@ -1721,7 +1788,7 @@ export class Engine {
     let moved: { move: MoveResult; failure: string } = { move: "none", failure: "" };
     const move = undo.move;
     if (move !== null) {
-      moved = await this.moveLogged(undo.accountId, undo.messageId, undo.copy, (folder) => sameFolder(folder, move.to), move.from, move.readBefore ?? null);
+      moved = await this.moveLogged(undo.accountId, undo.messageId, undo.copy, (folder) => sameFolder(folder, move.to), move.from, move.readBefore ?? null, [move.to]);
     }
     await this.sweepIfNeeded(context);
     return { move: moved.move, failure: moved.failure, kept: lists.kept };

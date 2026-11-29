@@ -81,12 +81,15 @@ describe("the action that fits a log entry", () => {
     expect(fittingAction({ ...base, outcome: "released", action: "inbox" })).toBe("block");
   });
 
-  it("offers nothing for tests, errors and entries without a sender or a Message-ID", () => {
+  it("offers nothing for tests, errors and entries without a sender or a way to find the message", () => {
     expect(fittingAction({ ...base, test: true })).toBeNull();
     expect(fittingAction({ ...base, outcome: "error", action: "none" })).toBeNull();
     expect(fittingAction({ ...base, sender: "" })).toBeNull();
-    // Entries logged before the Message-ID was recorded load with an empty value.
+    // Entries logged before the Message-ID was recorded load with an empty value, and know no copy either.
     expect(fittingAction({ ...base, messageId: "" })).toBeNull();
+    // A message without a usable Message-ID (none, or one too long to keep) is found by the identity of its copy.
+    expect(fittingAction({ ...base, messageId: "", copy: "account1 =abc" })).toBe("trust");
+    expect(secondAction({ ...base, outcome: "passed", action: "none", messageId: "", copy: "account1 =abc" })).toBe("trust");
   });
 
   it("moves the message back only when the decision had moved it", () => {

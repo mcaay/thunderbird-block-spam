@@ -28,8 +28,9 @@ function onlyMovesMessage(entry: { outcome: LogEntry["outcome"]; reason?: string
 
 /**
  * The action that undoes a logged decision, or null when the entry offers none: a
- * test score decides nothing, and without a sender or a Message-ID there is nothing
- * to act on (entries logged by older versions have no Message-ID).
+ * test score decides nothing, and without a sender, or without both a Message-ID and the identity of its copy, there
+ * is nothing to act on (entries logged by older versions have neither). A message without a usable Message-ID (none,
+ * or one too long for the Log to keep) is found by the identity of its copy where the decision left it.
  *
  * A decision against the sender (the message was moved, or would have been in
  * observation mode) is undone by trusting, every other decision by blocking. A message whose From the account's
@@ -37,8 +38,8 @@ function onlyMovesMessage(entry: { outcome: LogEntry["outcome"]; reason?: string
  * whom the user writes to, on the black list. So is a message whose From the server failed while its sender is on no
  * white list (LogEntry.forged): its row offers "Block anyway" as the second action (see secondAction).
  */
-export function fittingAction(entry: Pick<LogEntry, "outcome" | "action" | "test" | "sender" | "messageId"> & { reason?: string; forged?: boolean; observed?: boolean; unread?: boolean }): LogAction | null {
-  if (entry.test || entry.sender === "" || entry.messageId === "" || entry.outcome === "error") {
+export function fittingAction(entry: Pick<LogEntry, "outcome" | "action" | "test" | "sender" | "messageId"> & { copy?: string; reason?: string; forged?: boolean; observed?: boolean; unread?: boolean }): LogAction | null {
+  if (entry.test || entry.sender === "" || (entry.messageId === "" && entry.copy === undefined) || entry.outcome === "error") {
     return null;
   }
   if (onlyMovesMessage(entry)) {
@@ -63,7 +64,7 @@ export function fittingAction(entry: Pick<LogEntry, "outcome" | "action" | "test
  * A second action a row offers, next to the fitting one: a sender whose mail passed the AI service is not
  * remembered, so each of its messages is sent again. Trusting it keeps its mail on this computer. Null otherwise.
  */
-export function secondAction(entry: Pick<LogEntry, "outcome" | "action" | "test" | "sender" | "messageId"> & { reason?: string; forged?: boolean; unread?: boolean }): LogAction | null {
+export function secondAction(entry: Pick<LogEntry, "outcome" | "action" | "test" | "sender" | "messageId"> & { copy?: string; reason?: string; forged?: boolean; unread?: boolean }): LogAction | null {
   const fitting = fittingAction(entry);
   if (fitting === "inbox") {
     // Trusting the sender of a forged message stays possible, quietly: it also keeps forged mail from it out of Spam.
