@@ -115,8 +115,8 @@ export class ProcessedSet {
 
   /**
    * Records an id and returns the part to store: its key suffix and its ids. Null
-   * when the id was already recorded on that day. The day is the local day of
-   * processing, never the date the sender wrote, so every record expires 30 days after
+   * when the id was already recorded on that day. The day is the day of processing in
+   * UTC (dayKey), never the date the sender wrote, so every record expires 30 days after
    * its message was handled.
    */
   add(id: string, now: number): { key: string; ids: string[] } | null {

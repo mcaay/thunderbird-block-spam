@@ -488,7 +488,7 @@ export class AppState {
     this.refreshDerived();
   }
 
-  /** Replaces the record of what scans read (an import, or the first start after an update). Empty forgets every scan. */
+  /** Replaces the record of what scans read. Empty forgets every scan (an earlier installation without an account to scan). */
   async setScanned(scanned: readonly ScannedAccount[]): Promise<void> {
     this.scanned = withCoverage([], scanned);
     if (scanned.length === 0) {

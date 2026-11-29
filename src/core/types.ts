@@ -154,7 +154,11 @@ export interface AccessPoint {
   auth: ChatGptAuth | null;
   /** Skipped until this time (epoch milliseconds). 0 when not cooling down. */
   cooldownUntil: number;
-  /** Set after HTTP 401 or 403. Skipped until the user edits the access point. */
+  /**
+   * Set after an auth failure that the built-in sample confirms (HTTP 401 or 403, no sign-in, no permission, consent
+   * withdrawn, see ChainOptions.probe), after Sign out and for an imported service without its key. Skipped until the
+   * user saves it, signs in again or a Test succeeds.
+   */
   needsAttention: boolean;
   /** Short description of the last failure, without secrets. */
   lastError: string;

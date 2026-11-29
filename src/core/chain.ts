@@ -12,8 +12,10 @@ export const REQUEST_TIMEOUT_MS = 30 * 1000;
 /**
  * How an access point failed.
  * - transient: network error, timeout, HTTP 5xx, refusal or invalid output. The next access point is tried.
- * - quota: HTTP 429 or a quota error. The access point is skipped until retryAfterMs has passed, or for 10 minutes.
- * - auth: HTTP 401 or 403. The access point needs attention and is skipped until the user edits it.
+ * - quota: HTTP 429 or 402, or a quota error. The access point is skipped until retryAfterMs has passed, or for 10 minutes.
+ * - auth: HTTP 401 or 403, or a service that cannot be asked (no sign-in, no permission, consent withdrawn). The
+ *   access point needs attention and is skipped until the user saves it again, when the built-in sample fails like
+ *   this too (ChainOptions.probe); otherwise the failure counts for this message only.
  */
 export type FailureKind = "transient" | "quota" | "auth";
 

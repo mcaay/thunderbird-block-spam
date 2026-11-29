@@ -942,8 +942,8 @@ export class Engine {
   }
 
   /**
-   * Manual scan of the configured Sent folders. Ignores the processed set, so
-   * running it again is harmless. Entries learned before a cancel are kept.
+   * Scan of the configured Sent folders, started by the user or for an account no scan read yet. Ignores the
+   * processed set, so running it again is harmless. Entries learned before a cancel are kept.
    */
   async scan(
     options: ScanOptions,
@@ -1023,7 +1023,7 @@ export class Engine {
       }
     }
 
-    // After a manual scan the screening sweep runs once, at the end.
+    // After a scan the screening sweep runs once, at the end.
     if (progress.added > 0) {
       state.whiteAdded = true;
       await this.sweepScreening(context);

@@ -1,5 +1,5 @@
-// The manual scan as the page shows it: a progress element while it runs, and what it
-// did in words. The Overview and the Learning pane show the same scan.
+// The scan of sent mail as the page shows it, also one the background started by itself: a
+// progress element while it runs, and what it did in words. The Overview and the Learning pane show the same scan.
 
 import { scanIsComplete } from "../../core/problems";
 import { t, tn } from "../../tb/i18n";

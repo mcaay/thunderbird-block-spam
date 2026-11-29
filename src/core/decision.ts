@@ -661,10 +661,10 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
     return entry;
   };
 
-  // A message whose From cannot be parsed has no sender to look up on the lists. By the
-  // owner's decision it is mail from an unknown sender like any other: it is scored, or
-  // handled by the setting for mail without a verdict. No list entry is written for it,
-  // because there is no address to put on a list.
+  // A From without a readable mailbox is looked up by the address found in its raw value (`recovered`), or by none.
+  // By the owner's decision such mail is mail from an unknown sender like any other: it is scored, or handled by the
+  // setting for mail without a verdict, and an AI verdict lists nobody for it. A From that Thunderbird failed to
+  // parse decides nothing before the third try (below).
 
   const byList = (match: Entry): Promise<LogEntry> =>
     match.list === "white"

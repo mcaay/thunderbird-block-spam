@@ -115,7 +115,7 @@ let app: App | null = null;
 let fatal: string | null = null;
 /** With invalid stored data: the settings that are all that is wrong, see Status.repair. */
 let repair: string[] | null = null;
-/** The manual scan of this session: its progress, the dates it is limited to, and whether Cancel was pressed. */
+/** The scan of this session, started by the user or by coverAccounts: its progress, its dates, and whether Cancel was pressed. */
 interface RunningScan {
   progress: ScanProgress;
   cancelled: boolean;
@@ -559,7 +559,7 @@ browser.notifications.onClicked.addListener((id) => {
 });
 
 // ---------------------------------------------------------------------------
-// The manual scan of the sent mail, and protection that waits for it.
+// The scan of the sent mail, and what waits for it: protection, services and the choice for mail without a verdict.
 
 const WISH_NOTIFICATION = "protection-after-scan";
 

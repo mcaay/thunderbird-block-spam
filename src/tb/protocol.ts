@@ -132,13 +132,11 @@ export interface Requests {
   /** `unconfirmed`: the ChatGPT services whose end of session OpenAI did not confirm. Everything here is deleted all the same. */
   resetData: { request: Record<string, never>; result: { unconfirmed: string[] } };
   /**
-   * The selection of a tab: how many messages, counted up to one more than the limit
-   * of a scoring run, and for a single message the sender the commands would act on.
-   */
-  /** With `confirm`, the selection is about to be confirmed for the AI test: `token` is good for exactly these messages, once. */
-  /**
-   * Without `confirm`, the preview of Block and Trust: `count` is the whole selection and `ids` are its messages. With
-   * it, `withoutAi` counts the messages in accounts kept away from AI services, which the test does not send.
+   * The selection of a tab, and for a single message the sender the commands would act on. Without `confirm`, the
+   * preview of Block and Trust: `count` is the whole selection and `ids` are its messages. With `confirm`, the
+   * selection is about to be confirmed for the AI test: `count` goes up to one more than the limit of a scoring run,
+   * `token` is good for exactly these messages, once, and `withoutAi` counts the messages in accounts kept away from
+   * AI services, which the test does not send.
    */
   selection: {
     request: { tabId: number; confirm?: boolean };
@@ -259,8 +257,9 @@ export interface Status {
   /** The start date of the last complete scan of the sent mail: mail sent before it was not read. Null for none. */
   scanFrom: number | null;
   /**
-   * A scan of the sent mail has run to its end with no end date, in any session, so that the people the user writes
-   * to are on the white list. Remembered in storage. Contacts learned in other ways never set it.
+   * Complete scans of the sent mail, in any session, read every protected account, so that the people the user
+   * writes to are on the white list (scanCovers in the background). Remembered in storage. Contacts learned in other
+   * ways never count.
    */
   scanComplete: boolean;
   signIn: SignInStatus;
