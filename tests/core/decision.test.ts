@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { repliedIds } from "../../src/core/decision";
 import { withAccountAi } from "../../src/core/folders";
 import { entryKey } from "../../src/core/lists";
 import { BODY_LIMIT, MAX_BODY_MESSAGE_SIZE } from "../../src/core/payload";
@@ -654,5 +655,20 @@ describe("forwarded mail", () => {
     await h.engine.tick();
     expect(h.mail.headerReads).toBe(1);
     expect(h.mail.bodyReads).toBe(1);
+  });
+});
+
+describe("the ids a reply names", () => {
+  it("reads In-Reply-To from its start and the newest References from the end of all its values, ids as long as a line may be", () => {
+    const long = `${"a".repeat(988)}@x.example`;
+    expect(repliedIds({ "in-reply-to": [`Your message <parent@x.example> of Monday`], references: ["<a@x.example> <b@x.example>", `<${long}>`] })).toEqual(["parent@x.example", long, "b@x.example", "a@x.example"]);
+    // Whitespace or a bracket inside, and an id longer than a line, are no ids; the rest is read around them.
+    expect(repliedIds({ references: [`<ok@x.example> <a b@x.example> <c<d@x.example> <${"e".repeat(999)}@x.example>`] })).toEqual(["d@x.example", "ok@x.example"]);
+    // At most In-Reply-To and the newest 30 References, the newest first, each once.
+    const many = Array.from({ length: 40 }, (_, index) => `<r${index}@x.example>`).join(" ");
+    const ids = repliedIds({ "in-reply-to": ["<r39@x.example>"], references: [many] });
+    expect(ids).toHaveLength(30);
+    expect(ids.slice(0, 3)).toEqual(["r39@x.example", "r38@x.example", "r37@x.example"]);
+    expect(ids.at(-1)).toBe("r10@x.example");
   });
 });

@@ -599,7 +599,7 @@ function newestIds(text: string, count: number): string[] {
  * end of all its values, the newest first, at most one more than REPLY_REFERENCES in all, so that each message costs
  * a bounded number of lookups. Every id up to the longest line RFC 5322 allows is read.
  */
-function repliedIds(headers: Record<string, string[]>): string[] {
+export function repliedIds(headers: Record<string, string[]>): string[] {
   const parents = firstIds((headers["in-reply-to"] ?? []).join(" "), REPLY_REFERENCES + 1);
   const references = newestIds((headers["references"] ?? []).join(" "), REPLY_REFERENCES);
   return [...new Set([...parents, ...references])].slice(0, REPLY_REFERENCES + 1);
