@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isNoWish, NO_WISH, outcomeOfScan, outcomeWithoutService, readWish, withoutService } from "../../src/core/protectionWish";
+import { isNoWish, NO_WISH, outcomeOfScan, readWish, withoutService } from "../../src/core/protectionWish";
 
 describe("protection that waits for the scan, as stored", () => {
   it("reads a wish that waits, with the dates of its scan", () => {
@@ -41,8 +41,8 @@ describe("AI services that wait for the scan, as stored", () => {
     expect(withoutService(withoutService(services, "a"), "b")).toBeNull();
     expect(withoutService(null, "a")).toBeNull();
     const outcome = { kind: "on" as const, at: 1, scanned: 2, ids: ["a"] };
-    expect(outcomeWithoutService(outcome, "b")).toEqual(outcome);
-    expect(outcomeWithoutService(outcome, "a")).toBeNull();
+    expect(withoutService(outcome, "b")).toEqual(outcome);
+    expect(withoutService(outcome, "a")).toBeNull();
     expect(isNoWish(NO_WISH)).toBe(true);
     expect(isNoWish({ ...NO_WISH, services })).toBe(false);
     expect(isNoWish({ ...NO_WISH, servicesOutcome: outcome })).toBe(false);

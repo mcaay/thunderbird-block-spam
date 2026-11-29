@@ -33,7 +33,7 @@ import {
 } from "./ai/presets";
 import type { AccessPointDefinition } from "./ai/presets";
 import { buildPublicDomains, ownDomains } from "./core/address";
-import { COMMANDS, isCommandName } from "./core/commandNames";
+import { COMMAND_LABELS, COMMANDS, isCommandName } from "./core/commandNames";
 import type { CommandName } from "./core/commandNames";
 import { errorText } from "./core/decision";
 import { applySettingsPatch, manualEntry } from "./core/edit";
@@ -44,19 +44,20 @@ import type { CommandOutcome, CommandUndo, LogActionUndo, ScanProgress } from ".
 import { applyImport, buildExport } from "./core/exportImport";
 import { KEY_ACCESS_POINTS, KEY_APPROVED_DESTINATIONS, KEY_ATTENTION_NOTIFIED, KEY_LAST_COMMAND, KEY_LAST_IMPORT, KEY_PROTECTION_WISH, KEY_SETTINGS } from "./core/keys";
 import { KEY_CONSENT_BEFORE_PROMPT, KEY_PENDING_SIGN_IN } from "./core/keys";
-import { keyOf, sameEntry } from "./core/lists";
+import { keyOf, sameEntry, writtenAt } from "./core/lists";
 import { validateLogEntry } from "./core/log";
 import { isLogAction } from "./core/logAction";
 import { folderKey } from "./core/ports";
 import { findProblems, protectionState, remedyFor, scanIsComplete } from "./core/problems";
 import type { Remedy } from "./core/problems";
-import { isNoWish, NO_WISH, outcomeOfScan, outcomeWithoutService, readWish, withoutService } from "./core/protectionWish";
+import { isNoWish, NO_WISH, outcomeOfScan, readWish, withoutService } from "./core/protectionWish";
 import type { MovingAction, ProtectionWish, ScanRange } from "./core/protectionWish";
 import { SerialQueue } from "./core/queue";
 import {
   ACCESS_POINT_TYPES,
   asArray,
   asBoolean,
+  asFolderRef,
   asNumber,
   asOneOf,
   asRecord,
@@ -518,14 +519,7 @@ async function updateAttention(mode: AttentionMode): Promise<void> {
         points.length === 1 && only !== undefined
           ? `${t("warnNeedsAttention", only.name)} ${tCode("remedy", remedy)}`
           : `${t("warnNeedsAttentionMany", points.map((point) => point.name).join(", "))} ${tCode("remedyMany", remedy)}`;
-      await browser.notifications
-        .create(`${ATTENTION_NOTIFICATION}${points.map((point) => point.id).join(",")}`, {
-          type: "basic",
-          title: t("extensionName"),
-          message,
-          iconUrl: browser.runtime.getURL("icons/icon.svg"),
-        })
-        .catch((error: unknown) => console.warn("Block Spam: the notification could not be shown", error));
+      await notify(`${ATTENTION_NOTIFICATION}${points.map((point) => point.id).join(",")}`, message);
     }
   }
   if (changed) {
@@ -533,11 +527,16 @@ async function updateAttention(mode: AttentionMode): Promise<void> {
   }
 }
 
-/** Brings the settings page to the front, or opens it, showing what the target names. */
-async function openSettingsAt(target: SettingsTarget): Promise<void> {
+/** A settings page that is already open shows the target at once. One that is about to open asks with takeSettingsTarget. */
+function handToSettings(target: SettingsTarget): void {
   settingsTarget = { target, at: Date.now() };
   const event: PageEvent = { blockSpamEvent: "show", target };
   void browser.runtime.sendMessage(event).catch(() => undefined);
+}
+
+/** Brings the settings page to the front, or opens it, showing what the target names. */
+async function openSettingsAt(target: SettingsTarget): Promise<void> {
+  handToSettings(target);
   const address = browser.runtime.getURL("options/options.html");
   const open = (await browser.tabs.query({})).find((tab) => tab.url?.startsWith(address) === true);
   if (open?.id === undefined) {
@@ -572,6 +571,13 @@ async function switchProtection(state: AppState, on: boolean): Promise<void> {
   await state.saveSettings();
   if (on) {
     requestTick();
+  }
+}
+
+/** The service waits no more, and is no part of what the wait came to. Stored only when the wish named it. */
+async function settleServiceWish(id: string): Promise<void> {
+  if (wish.services?.ids.includes(id) === true || wish.servicesOutcome?.ids.includes(id) === true) {
+    await saveWish({ ...wish, services: withoutService(wish.services, id), servicesOutcome: withoutService(wish.servicesOutcome, id) });
   }
 }
 
@@ -742,14 +748,21 @@ async function serviceAfterScan(state: AppState, engine: Engine, point: AccessPo
     await state.saveAccessPoints();
     return;
   }
-  const running = runningRange();
   const ids = [...new Set([...(wish.services?.ids ?? []), point.id])];
-  // Stored before the scan starts: a scan of an empty mailbox can end at once.
-  await saveWish({
+  await waitForScan(engine, (running) => ({
     ...wish,
     services: { since: wish.services?.since ?? Date.now(), from: running?.from ?? wish.services?.from ?? null, to: running?.to ?? wish.services?.to ?? null, ids },
-    servicesOutcome: outcomeWithoutService(wish.servicesOutcome, point.id),
-  });
+    servicesOutcome: withoutService(wish.servicesOutcome, point.id),
+  }));
+}
+
+/**
+ * Stores what is to wait for the scan, with the dates of the scan that runs (null for none), and starts a scan of
+ * everything when none runs. Stored before the scan starts: a scan of an empty mailbox can end at once.
+ */
+async function waitForScan(engine: Engine, next: (running: { from: number | null; to: number | null } | null) => ProtectionWish): Promise<void> {
+  const running = runningRange();
+  await saveWish(next(running));
   if (running === null) {
     beginScan(engine, null, null);
   }
@@ -815,9 +828,7 @@ async function settleWish(ended: RunningScan): Promise<void> {
       // After another sentence the scan is not announced again either.
       ...(choice !== null ? [noVerdictOutcomeText(outcome, choice, protectionWaited || waited.length > 0)] : []),
     ];
-    await browser.notifications
-      .create(WISH_NOTIFICATION, { type: "basic", title: t("extensionName"), message: lines.join(" "), iconUrl: browser.runtime.getURL("icons/icon.svg") })
-      .catch((error: unknown) => console.warn("Block Spam: the notification could not be shown", error));
+    await notify(WISH_NOTIFICATION, lines.join(" "));
   }
 }
 
@@ -976,24 +987,33 @@ browser.compose.onAfterSend.addListener((_tab, sendInfo) => {
 async function notifyCommand(record: CommandRecord): Promise<void> {
   // The notification cannot carry a button on every platform: it says where Undo is.
   const lines = record.undoable ? [...record.lines, t("notifyUndoHint")] : record.lines;
-  await browser.notifications.create({
-    type: "basic",
-    title: t("extensionName"),
-    message: lines.join("\n"),
-    iconUrl: browser.runtime.getURL("icons/icon.svg"),
-  });
+  await notify(null, lines.join("\n"));
+}
+
+/** A desktop notification of Block Spam, under `id` when a click on it leads somewhere. One that cannot be shown is logged. */
+async function notify(id: string | null, message: string): Promise<void> {
+  const options = { type: "basic" as const, title: t("extensionName"), message, iconUrl: browser.runtime.getURL("icons/icon.svg") };
+  await (id === null ? browser.notifications.create(options) : browser.notifications.create(id, options)).catch((error: unknown) =>
+    console.warn("Block Spam: the notification could not be shown", error),
+  );
 }
 
 /** Commands being taken back, so that a second click on Undo cannot take one back twice. */
 const undoing = new Set<string>();
 
-function asCommandUndo(value: unknown): CommandUndo {
-  const record = asRecord(value, "undo");
+/** What takes a change of the lists back, as an undo record stores it. One stored before `written` was kept has none: Undo then compares less exactly. */
+function asListsUndo(record: Record<string, unknown>): Pick<CommandUndo, "remove" | "restore" | "written"> {
   return {
     remove: asArray(record.remove, "undo.remove", asString),
     restore: asArray(record.restore, "undo.restore", validateEntry),
-    // Commands stored before these were kept have neither: Undo then compares less exactly.
     ...(record.written === undefined ? {} : { written: asArray(record.written, "undo.written", validateEntry) }),
+  };
+}
+
+function asCommandUndo(value: unknown): CommandUndo {
+  const record = asRecord(value, "undo");
+  return {
+    ...asListsUndo(record),
     moves: asArray(record.moves, "undo.moves", (item, path) => {
       const move = asRecord(item, path);
       return {
@@ -1095,12 +1115,6 @@ browser.commands.onCommand.addListener((command, tab) => {
 
 const MENU_ROOT = "block-spam-menu";
 const MENU_SEPARATOR = "block-spam-separator";
-const COMMAND_LABELS: Record<CommandName, string> = {
-  "block-address": "cmdBlockAddress",
-  "block-domain": "cmdBlockDomain",
-  "trust-address": "cmdTrustAddress",
-  "trust-domain": "cmdTrustDomain",
-};
 
 /**
  * Builds the menu each time the background page starts, so that it exists after an
@@ -1647,11 +1661,6 @@ async function folderFacts(accountIds: ReadonlySet<string>): Promise<FolderFacts
 let settingsTarget: { target: SettingsTarget; at: number } | null = null;
 const SETTINGS_TARGET_MS = 30 * 1000;
 
-function asFolderRef(value: unknown, path: string): FolderRef {
-  const record = asRecord(value, path);
-  return { accountId: asString(record.accountId, `${path}.accountId`), path: asString(record.path, `${path}.path`) };
-}
-
 /**
  * Takes a change of the lists back, key by key, but only where the key still holds what the change left there
  * (`wrote`; a key it does not name must be empty). A key changed since is left alone and counted. Without `wrote`
@@ -1695,9 +1704,7 @@ function asLogActionUndo(value: unknown): LogActionUndo {
     accountId: asString(record.accountId, "undo.accountId"),
     messageId: asString(record.messageId, "undo.messageId"),
     ...(record.copy === undefined ? {} : { copy: asString(record.copy, "undo.copy") }),
-    remove: asArray(record.remove, "undo.remove", asString),
-    restore: asArray(record.restore, "undo.restore", validateEntry),
-    ...(record.written === undefined ? {} : { written: asArray(record.written, "undo.written", validateEntry) }),
+    ...asListsUndo(record),
     move:
       move === null
         ? null
@@ -1835,12 +1842,7 @@ const handlers: Handlers = {
     if (state.settings.protection) {
       return null;
     }
-    const running = runningRange();
-    // Stored before the scan starts: a scan of an empty mailbox can end at once.
-    await saveWish({ ...wish, waiting: { since: Date.now(), from: running?.from ?? null, to: running?.to ?? null }, outcome: null });
-    if (running === null) {
-      beginScan(engine, null, null);
-    }
+    await waitForScan(engine, (running) => ({ ...wish, waiting: { since: Date.now(), from: running?.from ?? null, to: running?.to ?? null }, outcome: null }));
     return null;
   },
 
@@ -1860,7 +1862,7 @@ const handlers: Handlers = {
     await saveWish(
       id === null
         ? { ...wish, servicesOutcome: null }
-        : { ...wish, services: withoutService(wish.services, asString(id, "id")), servicesOutcome: outcomeWithoutService(wish.servicesOutcome, asString(id, "id")) },
+        : { ...wish, services: withoutService(wish.services, asString(id, "id")), servicesOutcome: withoutService(wish.servicesOutcome, asString(id, "id")) },
     );
     return null;
   },
@@ -1875,12 +1877,7 @@ const handlers: Handlers = {
       await saveWish({ ...wish, noVerdict: null, noVerdictOutcome: null });
       return null;
     }
-    const running = runningRange();
-    // Stored before the scan starts: a scan of an empty mailbox can end at once.
-    await saveWish({ ...wish, noVerdict: { since: Date.now(), from: running?.from ?? null, to: running?.to ?? null, action: choice }, noVerdictOutcome: null });
-    if (running === null) {
-      beginScan(engine, null, null);
-    }
+    await waitForScan(engine, (running) => ({ ...wish, noVerdict: { since: Date.now(), from: running?.from ?? null, to: running?.to ?? null, action: choice }, noVerdictOutcome: null }));
     return null;
   },
 
@@ -1967,11 +1964,10 @@ const handlers: Handlers = {
     // How the page takes the add back exactly: a new entry is removed, one that was moved or marked as made by hand is put back as it was.
     // `wrote` is what the add left: Undo changes the key only while it still holds that. Both are copies read in the
     // same turn as the add, so that a change made while it is stored or the screening folders are swept stays.
-    const written = state.entries.get(key);
     const undo = {
       remove: result === "added" ? [key] : [],
       restore: previous !== undefined && (result === "moved" || result === "source-updated") ? [{ ...previous }] : [],
-      wrote: written === undefined ? [] : [{ ...written }],
+      wrote: writtenAt(state.entries, { remove: [key], restore: [] }),
     };
     await state.saveEntriesOrPutBack(held);
     mail.resetCache();
@@ -2104,9 +2100,9 @@ const handlers: Handlers = {
     // A service that moved to another host gives the old one back, unless another service still needs it, and so
     // does every other host nothing needs any more.
     await releaseUnneededHosts(state.accessPoints, keep);
-    if (switched && (wish.services?.ids.includes(existing.id) === true || wish.servicesOutcome?.ids.includes(existing.id) === true)) {
+    if (switched) {
       // Switched by hand: a service that waited for the scan is settled by this, and what its wish came to is history.
-      await saveWish({ ...wish, services: withoutService(wish.services, existing.id), servicesOutcome: outcomeWithoutService(wish.servicesOutcome, existing.id) });
+      await settleServiceWish(existing.id);
     }
     return { id: existing.id };
   },
@@ -2121,9 +2117,7 @@ const handlers: Handlers = {
     point.auth = null;
     state.accessPoints = state.accessPoints.filter((item) => item.id !== id);
     await state.saveAccessPoints();
-    if (wish.services?.ids.includes(id) === true || wish.servicesOutcome?.ids.includes(id) === true) {
-      await saveWish({ ...wish, services: withoutService(wish.services, id), servicesOutcome: outcomeWithoutService(wish.servicesOutcome, id) });
-    }
+    await settleServiceWish(id);
     // A sign-in started again for this service ends with it.
     await cancelSignInOf([id]);
     const revocationConfirmed = await revoke(auth);
@@ -2638,12 +2632,7 @@ const handlers: Handlers = {
   },
 
   async showInSettings({ pane, logKey }) {
-    const target: SettingsTarget = { pane: asString(pane, "pane"), logKey: logKey === null ? null : asString(logKey, "logKey") };
-    settingsTarget = { target, at: Date.now() };
-    // A settings page that is already open shows the target at once. One that is about
-    // to open asks with takeSettingsTarget.
-    const event: PageEvent = { blockSpamEvent: "show", target };
-    void browser.runtime.sendMessage(event).catch(() => undefined);
+    handToSettings({ pane: asString(pane, "pane"), logKey: logKey === null ? null : asString(logKey, "logKey") });
     return null;
   },
 

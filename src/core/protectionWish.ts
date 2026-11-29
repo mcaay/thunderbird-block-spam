@@ -130,20 +130,11 @@ export function outcomeOfScan(scan: { cancelled: boolean; errors: readonly strin
   return { kind: scan.cancelled ? "cancelled" : scan.errors.length > 0 ? "errors" : "on", at: now, scanned: scan.scanned };
 }
 
-/** The services that wait, without the given one. Null when none is left. */
-export function withoutService(services: ProtectionWish["services"], id: string): ProtectionWish["services"] {
+/** The services that wait, or the outcome of those that waited, without the given one. Null when none is left. */
+export function withoutService<T extends { ids: string[] }>(services: T | null, id: string): T | null {
   if (services === null) {
     return null;
   }
   const ids = services.ids.filter((other) => other !== id);
   return ids.length === 0 ? null : { ...services, ids };
-}
-
-/** The outcome of the services that waited, without the given one. Null when none is left. */
-export function outcomeWithoutService(outcome: ServicesOutcome | null, id: string): ServicesOutcome | null {
-  if (outcome === null) {
-    return null;
-  }
-  const ids = outcome.ids.filter((other) => other !== id);
-  return ids.length === 0 ? null : { ...outcome, ids };
 }

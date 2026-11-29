@@ -63,6 +63,14 @@ function forwardingOf(settings: Settings): string {
   return JSON.stringify([settings.forwardingMailboxes, settings.forwardLabels, settings.forwardUnresolved]);
 }
 
+/** A stored moment, or null. */
+function asTimeOrNull(value: unknown, path: string): number | null {
+  if (value !== null && (typeof value !== "number" || !Number.isFinite(value))) {
+    throw new ValidationError(`${path}: expected a number or null`);
+  }
+  return value;
+}
+
 function validateScanned(value: unknown): ScannedAccount[] | null {
   if (value === null) {
     return null;
@@ -238,29 +246,17 @@ export class AppState {
       fresh[KEY_META] = meta;
     } else {
       const record = asRecord(raw[KEY_META], KEY_META);
-      const lastTick = record.lastTick;
-      if (lastTick !== null && (typeof lastTick !== "number" || !Number.isFinite(lastTick))) {
-        throw new ValidationError("meta.lastTick: expected a number or null");
-      }
+      const lastTick = asTimeOrNull(record.lastTick, "meta.lastTick");
       // An earlier version kept one marker for a complete scan; it is read only to fill the record of what was scanned.
-      const sentScanAt = record.sentScanAt === undefined ? migratedScan : record.sentScanAt;
-      if (sentScanAt !== null && (typeof sentScanAt !== "number" || !Number.isFinite(sentScanAt))) {
-        throw new ValidationError("meta.sentScanAt: expected a number or null");
-      }
+      const sentScanAt = asTimeOrNull(record.sentScanAt === undefined ? migratedScan : record.sentScanAt, "meta.sentScanAt");
       const mailConsentSeen = record.mailConsentSeen === undefined ? false : record.mailConsentSeen;
       if (typeof mailConsentSeen !== "boolean") {
         throw new ValidationError("meta.mailConsentSeen: expected a boolean");
       }
       // Stored before the scan was remembered per account: a scan that counted as done covers what there is now.
       const scanned = record.scanned === undefined ? (sentScanAt === null ? [] : null) : validateScanned(record.scanned);
-      const scanFrom = record.scanFrom === undefined ? null : record.scanFrom;
-      if (scanFrom !== null && (typeof scanFrom !== "number" || !Number.isFinite(scanFrom))) {
-        throw new ValidationError("meta.scanFrom: expected a number or null");
-      }
-      const forwardingChangedAt = record.forwardingChangedAt === undefined ? null : record.forwardingChangedAt;
-      if (forwardingChangedAt !== null && (typeof forwardingChangedAt !== "number" || !Number.isFinite(forwardingChangedAt))) {
-        throw new ValidationError("meta.forwardingChangedAt: expected a number or null");
-      }
+      const scanFrom = asTimeOrNull(record.scanFrom ?? null, "meta.scanFrom");
+      const forwardingChangedAt = asTimeOrNull(record.forwardingChangedAt ?? null, "meta.forwardingChangedAt");
       meta = { lastTick, hostId: asString(record.hostId, "meta.hostId"), scanned, scanFrom, mailConsentSeen, forwardingChangedAt };
       if (record.scanned === undefined) {
         fresh[KEY_META] = meta;

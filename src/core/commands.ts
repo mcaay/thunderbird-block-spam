@@ -3,7 +3,7 @@
 import { ownDomains, smartTarget } from "./address";
 import type { CommandName } from "./commandNames";
 import type { EffectiveSender } from "./forward";
-import { entryKey, keyOf, matchSender } from "./lists";
+import { entryKey, keyOf, matchSender, writtenAt } from "./lists";
 import type { EntryMap } from "./lists";
 import type { AppState } from "./state";
 import { SCOPE_ALL } from "./types";
@@ -253,12 +253,7 @@ export function applyCommand(
       plan.undo.restore.push({ ...original });
     }
   }
-  for (const key of [...plan.undo.remove, ...plan.undo.restore.map(keyOf)]) {
-    const current = state.entries.get(key);
-    if (current !== undefined) {
-      plan.undo.written.push({ ...current });
-    }
-  }
+  plan.undo.written = writtenAt(state.entries, plan.undo);
   return plan;
 }
 

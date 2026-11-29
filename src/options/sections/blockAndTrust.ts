@@ -1,21 +1,13 @@
 // Block and trust: every way to block or trust a sender by hand. The four commands
 // with their keys, the Smart switch, the toolbar button, the context menu and the log.
 
-import { COMMANDS } from "../../core/commandNames";
-import type { CommandName } from "../../core/commandNames";
+import { COMMAND_LABELS, COMMANDS } from "../../core/commandNames";
 import { t } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
 import { button, byId, checkRow, description, guard, h, learnMore, replace, withMore } from "../dom";
 import type { Model } from "../model";
 import type { Section, Shell } from "../section";
 import { loadShortcutKeys } from "../shortcutKeys";
-
-const COMMAND_LABELS: Record<CommandName, string> = {
-  "block-address": "cmdBlockAddress",
-  "block-domain": "cmdBlockDomain",
-  "trust-address": "cmdTrustAddress",
-  "trust-domain": "cmdTrustDomain",
-};
 
 export function blockAndTrustSection(shell: Shell): Section {
   const root = byId("block-and-trust");

@@ -12,8 +12,7 @@ import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtected, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders } from "./folders";
 import { learnRecipients, syncIdentities } from "./learning";
-import { entryKey, keyOf, matchSender, sameEntry } from "./lists";
-import type { EntryMap } from "./lists";
+import { entryKey, keyOf, matchSender, sameEntry, writtenAt } from "./lists";
 import { logEntry, REASON_UNDECIDED } from "./log";
 import { applyLogAction, expectsMove } from "./logAction";
 import type { LogAction, LogChange } from "./logAction";
@@ -270,15 +269,6 @@ function wholeSecond(time: number): number {
   return Math.floor(time / 1000) * 1000;
 }
 
-/** What a change left at the keys it touched, for Undo to compare with: the entries there now. A key it emptied has none. */
-function writtenAt(entries: EntryMap, undo: { remove: readonly string[]; restore: readonly Entry[] }): Entry[] {
-  const keys = [...undo.remove, ...undo.restore.map(keyOf)];
-  return keys.flatMap((key) => {
-    const entry = entries.get(key);
-    return entry === undefined ? [] : [{ ...entry }];
-  });
-}
-
 /** What the keys of a change held before it, read from its undo: a key it filled was empty, and the others held what is to be restored. */
 function heldBefore(undo: { remove: readonly string[]; restore: readonly Entry[] }): Map<string, Entry | undefined> {
   const before = new Map<string, Entry | undefined>(undo.remove.map((key) => [key, undefined]));
@@ -291,6 +281,15 @@ function heldBefore(undo: { remove: readonly string[]; restore: readonly Entry[]
 /** The fields of a log entry that identify the exact copy it is about. */
 function copyOf(message: MessageInfo, id: string): Pick<LogEntry, "copy" | "folder"> {
   return message.folder === null ? { copy: id } : { copy: id, folder: { ...message.folder } };
+}
+
+/** What moving the copy of a log entry did: where it came from, whether its read state changed, and which copy it was. */
+interface LoggedMove {
+  move: MoveResult;
+  failure: string;
+  from: FolderRef | null;
+  changed: boolean;
+  copy: string;
 }
 
 /** A service that got the mail of a message, as it was named then. */
@@ -1304,7 +1303,7 @@ export class Engine {
     isSource: (folder: FolderRef) => boolean,
     target: FolderRef | null,
     read: boolean | null = null,
-  ): Promise<{ move: MoveResult; failure: string; from: FolderRef | null; changed: boolean; copy: string }> {
+  ): Promise<LoggedMove> {
     const { mail } = this.deps;
     const none = { failure: "", from: null, changed: false, copy: "" };
     if (target === null) {
@@ -1353,36 +1352,19 @@ export class Engine {
       await state.saveEntriesOrPutBack(heldBefore(lists));
     }
 
-    const screening = new Set(state.settings.screeningFolders.map(folderKey));
-    let moved: { move: MoveResult; failure: string; from: FolderRef | null; changed: boolean; copy: string } = { move: "none", failure: "", from: null, changed: false, copy: "" };
+    let moved: LoggedMove = { move: "none", failure: "", from: null, changed: false, copy: "" };
     let target: FolderRef | null = null;
     let read: boolean | null = null;
     if (expectsMove(entry, action)) {
-      if (action === "trust" || action === "inbox") {
-        target = context.inbox(entry.accountId);
-        // Mail that Block Spam marked read when it moved it to Junk is unread again.
-        read = entry.markedRead === true ? false : null;
-        moved = await this.moveLogged(
-          entry.accountId,
-          entry.messageId,
-          entry.copy,
-          (folder) => context.isJunk(folder) || screening.has(folderKey(folder)),
-          target,
-          read,
-        );
-      } else {
-        const monitored = new Set(resolveMonitoredFolders(context.inboxes, state.settings).map(folderKey));
-        target = context.junk(entry.accountId);
-        read = state.settings.markJunkRead ? true : null;
-        moved = await this.moveLogged(
-          entry.accountId,
-          entry.messageId,
-          entry.copy,
-          (folder) => monitored.has(folderKey(folder)) || screening.has(folderKey(folder)),
-          target,
-          read,
-        );
-      }
+      // Trust takes the copy out of Junk or a screening folder, Block out of a monitored or a screening folder.
+      const toInbox = action === "trust" || action === "inbox";
+      const screening = new Set(state.settings.screeningFolders.map(folderKey));
+      const monitored = toInbox ? null : new Set(resolveMonitoredFolders(context.inboxes, state.settings).map(folderKey));
+      target = toInbox ? context.inbox(entry.accountId) : context.junk(entry.accountId);
+      // Mail that Block Spam marked read when it moved it to Junk is unread again.
+      read = toInbox ? (entry.markedRead === true ? false : null) : state.settings.markJunkRead ? true : null;
+      const from = (folder: FolderRef): boolean => screening.has(folderKey(folder)) || (monitored === null ? context.isJunk(folder) : monitored.has(folderKey(folder)));
+      moved = await this.moveLogged(entry.accountId, entry.messageId, entry.copy, from, target, read);
     }
     const readBefore = read !== null && moved.changed ? { readBefore: !read } : {};
 

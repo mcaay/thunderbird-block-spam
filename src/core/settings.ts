@@ -378,4 +378,4 @@ function normalizeList(
   return { valid: [...valid], invalid };
 }
 
-export { asArray, asBoolean, asNumber, asOneOf, asRecord, asString, isRecord };
+export { asArray, asBoolean, asFolderRef, asNumber, asOneOf, asRecord, asString, isRecord };

@@ -8,6 +8,7 @@ import { roundScore } from "./score";
 import {
   asArray,
   asBoolean,
+  asFolderRef,
   asOneOf,
   asRecord,
   asString,
@@ -49,10 +50,7 @@ export interface SettingsPatch {
 function folderList(value: unknown, path: string): FolderRef[] {
   const seen = new Set<string>();
   const result: FolderRef[] = [];
-  for (const item of asArray(value, path, (element, at) => {
-    const record = asRecord(element, at);
-    return { accountId: asString(record.accountId, `${at}.accountId`), path: asString(record.path, `${at}.path`) };
-  })) {
+  for (const item of asArray(value, path, asFolderRef)) {
     if (item.accountId === "" || item.path === "") {
       throw new ValidationError(`${path}: a folder needs an account and a path`);
     }

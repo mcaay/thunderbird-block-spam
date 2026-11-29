@@ -32,6 +32,14 @@ export function sameEntry(a: Entry | undefined, b: Entry | undefined): boolean {
   return a.list === b.list && a.kind === b.kind && a.value === b.value && a.scope === b.scope && a.source === b.source && a.addedAt === b.addedAt;
 }
 
+/** What a change left at the keys it touched, for Undo to compare with: copies of the entries there now. A key it emptied has none. */
+export function writtenAt(entries: EntryMap, undo: { remove: readonly string[]; restore: readonly Entry[] }): Entry[] {
+  return [...undo.remove, ...undo.restore.map(keyOf)].flatMap((key) => {
+    const entry = entries.get(key);
+    return entry === undefined ? [] : [{ ...entry }];
+  });
+}
+
 export function entriesFromArray(entries: readonly Entry[]): EntryMap {
   const map: EntryMap = new Map();
   for (const entry of entries) {
