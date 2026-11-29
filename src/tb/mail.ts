@@ -4,11 +4,12 @@
 import { normalizeAddress } from "../core/address";
 import { isForwardWrapper } from "../core/forward";
 import type { MailPort, MimePart, SpecialUse } from "../core/ports";
-import { FolderNotFound } from "../core/ports";
+import { FolderNotFound, ReadTimedOut } from "../core/ports";
 import type { AccountInfo, FolderRef, Identity, MessageInfo } from "../core/types";
 
 const PAGE_SIZE = 100;
-const HEADER_TIMEOUT_MS = 30 * 1000;
+/** How long a read of a message may take: its headers, its structure, its text or its attachments. */
+const READ_TIMEOUT_MS = 30 * 1000;
 
 /** Converts a message header. Returns null for messages that are not in a folder (opened from a file). */
 export function toMessageInfo(header: tb.MessageHeader): MessageInfo | null {
@@ -171,7 +172,8 @@ export class ThunderbirdMail implements MailPort {
   }
 
   async attachedMessageFrom(messageId: number, subject: string): Promise<string | null> {
-    const attachments = await browser.messages.listAttachments(messageId);
+    // Read on the same queue as every other message: a read that stalls must not hold the mail after it.
+    const attachments = await withTimeout(browser.messages.listAttachments(messageId), "Timed out reading the attachments");
     const described = attachments.map((attachment) => ({
       message: attachment.message !== undefined && attachment.contentType.toLowerCase().startsWith("message/rfc822"),
       subject: attachment.message?.subject ?? "",
@@ -180,7 +182,8 @@ export class ThunderbirdMail implements MailPort {
   }
 
   async bodyText(messageId: number): Promise<string> {
-    const parts = await browser.messages.listInlineTextParts(messageId);
+    // Like the headers, the text of a message still being downloaded can stay pending: the decision then waits.
+    const parts = await withTimeout(browser.messages.listInlineTextParts(messageId), "Timed out reading the text of the message");
     const plain = parts.find((part) => part.contentType.toLowerCase().startsWith("text/plain") && part.content.trim() !== "");
     if (plain !== undefined) {
       return plain.content;
@@ -208,14 +211,17 @@ export class ThunderbirdMail implements MailPort {
   }
 }
 
-/** A native read that can stay pending for ever (a chunked IMAP fetch) rejects after 30 seconds. */
+/**
+ * A native read that can stay pending for ever (a chunked IMAP fetch) rejects after 30 seconds with ReadTimedOut. The
+ * native request cannot be cancelled; what it gives later is dropped.
+ */
 async function withTimeout<T>(read: Promise<T>, message: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       read,
       new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error(message)), HEADER_TIMEOUT_MS);
+        timer = setTimeout(() => reject(new ReadTimedOut(message)), READ_TIMEOUT_MS);
       }),
     ]);
   } finally {

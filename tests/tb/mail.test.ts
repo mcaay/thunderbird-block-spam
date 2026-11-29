@@ -82,6 +82,28 @@ describe("the structure of a message as Thunderbird reports it", () => {
   });
 });
 
+describe("a read that Thunderbird does not answer", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("gives up after 30 seconds, for the text and the attachments as for the headers and the structure", async () => {
+    vi.useFakeTimers();
+    const pending = () => new Promise<never>(() => undefined);
+    const mail = await mailWith({ getHeaders: pending, getFull: pending, listInlineTextParts: pending, listAttachments: pending });
+    const failed: string[] = [];
+    const reads = [mail.headers(1), mail.structure(1), mail.bodyText(1), mail.attachedMessageFrom(1, "Offer")];
+    for (const read of reads) {
+      read.catch((error: unknown) => failed.push(error instanceof Error ? error.name : String(error)));
+    }
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(failed).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    // A read that timed out says so, so that the decision waits for the next check instead of sending less.
+    expect(failed).toEqual(["ReadTimedOut", "ReadTimedOut", "ReadTimedOut", "ReadTimedOut"]);
+  });
+});
+
 describe("the attached message of a forward", () => {
   it("names the original sender only for a forward sent as an attachment", async () => {
     const attached = (subject: string) => ({ contentType: "message/rfc822", name: "a.eml", partName: "2", size: 10, message: { author: "Cold <cold@outreach.example>", subject } });

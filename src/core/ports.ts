@@ -67,6 +67,17 @@ export class FolderNotFound extends Error {
   }
 }
 
+/**
+ * Thrown by the mail layer for a read of a message that Thunderbird did not answer in time (a message still being
+ * downloaded): the message cannot be read now, and may be later.
+ */
+export class ReadTimedOut extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ReadTimedOut";
+  }
+}
+
 /** Thrown by the AI layer when `beforeSend` answers false: nothing was sent. */
 export class SendCancelled extends Error {
   constructor() {
