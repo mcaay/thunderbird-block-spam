@@ -313,7 +313,7 @@ function need(): App {
 }
 
 // ---------------------------------------------------------------------------
-// Triggers: startup, the 5 minute alarm and new mail run the same idempotent job.
+// Triggers: startup and the 5 minute alarm run the tick, new mail the fast path; both decide with the same handler.
 
 /** Set by Thunderbird's startup and by an installation or update: the next tick also sweeps the screening folders. */
 let sweepOnTick = false;
@@ -1104,7 +1104,7 @@ function asCommandUndo(value: unknown): CommandUndo {
         ...(move.copy === undefined ? {} : { copy: asString(move.copy, `${path}.copy`) }),
         from: asFolderRef(move.from, `${path}.from`),
         to: asFolderRef(move.to, `${path}.to`),
-        // Commands stored before the read state was kept have none: Undo leaves it as it is.
+        // Missing when the command did not change the read state, and in commands stored before it was kept: Undo leaves it as it is.
         ...(move.readBefore === undefined ? {} : { readBefore: asBoolean(move.readBefore, `${path}.readBefore`) }),
       };
     }),
@@ -2011,7 +2011,7 @@ const SETTINGS_TARGET_MS = 30 * 1000;
 /**
  * Takes a change of the lists back, key by key, but only where the key still holds what the change left there
  * (`wrote`; a key it does not name must be empty). A key changed since is left alone and counted. Without `wrote`
- * (a record of an earlier version) every key is taken back.
+ * (a plain removal in the Lists pane, or a record of an earlier version) every key is taken back.
  */
 function undoChanges(state: AppState, remove: readonly string[], restore: readonly Entry[], wrote: readonly Entry[] | undefined): { removed: number; restored: number; changedSince: number } {
   // The first entry of a key counts, as a search from the start would find it.

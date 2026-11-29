@@ -537,7 +537,7 @@ export class Engine {
     await this.watchSentFolders(context);
     if (state.settings.protection) {
       // Once a day, and at startup: reading the newest messages costs a read of each whole folder, which on a large
-      // Inbox is too much to do every hour.
+      // Inbox is too much to do at every check.
       const newest = options.sweep === true || state.lastTick === null || Math.floor(started / DAY_MS) !== Math.floor(state.lastTick / DAY_MS);
       await this.handleMonitoredFolders(context, started, newest);
     }
@@ -878,7 +878,8 @@ export class Engine {
    * folders first, so that a reply to mail the user sent from a phone or webmail comes from someone on the white list
    * once Thunderbird holds that mail in a Sent folder. They are read from the last watch that read them (see
    * watchSentFolders), so that each new message costs only what was sent since, also while the periodic check is off.
-   * Mail that arrived before the second in which protection was switched on is never handled.
+   * Mail that arrived before protection was switched on, as a whole or again by hand for its account (the later second
+   * of the two), is never handled.
    */
   async handleNewMail(folder: FolderRef, pages: AsyncIterable<MessageInfo[]>): Promise<void> {
     const { state } = this.deps;

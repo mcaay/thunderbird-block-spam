@@ -1421,8 +1421,8 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   if (!state.accessPoints.some((point) => point.enabled)) {
     return withoutVerdict(REASONS.noAi);
   }
-  // Every enabled access point cools down or needs attention: the chain would skip
-  // them all, so headers and body are not read for nothing.
+  // Every enabled access point cools down or needs attention: the chain would skip them all, so the text is not read
+  // for nothing, and the setting for mail without a verdict applies.
   if (!state.accessPoints.some((point) => isAvailable(point, now()))) {
     return withoutVerdict(REASONS.aiFailed);
   }

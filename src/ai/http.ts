@@ -45,7 +45,7 @@ export function errorCodeFromBody(body: unknown): string {
   return "";
 }
 
-/** The documented error codes of the ChatGPT plan, each of which the plan adapter maps to a failure of its own. */
+/** The documented error codes of the ChatGPT plan: the plan adapter maps most of them to a failure of its own, the others fail by their status. */
 const PLAN_ERROR_CODES = [
   "subscription_sharing_usage_limit_exceeded",
   "subscription_sharing_usage_unavailable",

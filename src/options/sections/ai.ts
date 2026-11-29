@@ -890,7 +890,7 @@ export function aiSection(shell: Shell): Section {
       }
     };
 
-    // What this computer already allows. Looked up ahead of the click, because nothing
+    // Whether this computer allows a host, as far as the editor has asked: looked up ahead of the click, because nothing
     // may be awaited between a click and a permission request.
     const granted = new Map<string, boolean>();
     /** The host the user agreed to in this editor, through "Load models". */

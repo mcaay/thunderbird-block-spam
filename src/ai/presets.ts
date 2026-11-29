@@ -1,4 +1,5 @@
-// Presets: each fills in the endpoint and a default model of an access point.
+// Presets, each with the endpoint and a default model of an access point, and where a request of each type goes: the
+// fixed address of a provider-bound type, the route and destination of a request, and the hosts it needs.
 
 import type { AccessPoint, AccessPointType } from "../core/types";
 import { ANTHROPIC_MESSAGES_URL } from "./anthropic";

@@ -109,7 +109,7 @@ export interface ForwardSources {
    * message is none.
    */
   attachedMessageFrom(): Promise<string | null>;
-  /** Plain-text body. */
+  /** The text a wrapped forward names its original sender in, see MessageReader.forwardText. */
   bodyText(): Promise<string>;
 }
 
@@ -142,9 +142,10 @@ export function isForwardWrapper(subject: string, attachments: readonly { messag
 /**
  * The effective sender is the address in From, except when From is a forwarding
  * mailbox. Then it is the first of: X-Original-From, X-Original-Sender (both read
- * together, as one source), the address on the first body line that starts with a
- * forwarded-header label, the From of the first attached message. The forwarding
- * mailbox itself is never the effective sender.
+ * together, as one source), the address on the labelled line of the forwarded-header
+ * block (see extractForwardedAddresses), the From of the attached message of an
+ * attached-forward wrapper (see isForwardWrapper). The forwarding mailbox itself is
+ * never the effective sender.
  *
  * The body line comes before the attachment because the forwarding mailbox writes it,
  * while an attached message is whatever the original sender attached: an inline

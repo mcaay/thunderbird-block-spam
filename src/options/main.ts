@@ -59,9 +59,10 @@ function isFatal(): boolean {
   return model !== null && (model.status.fatal !== null || model.settings === null);
 }
 
-/** Shows one pane and marks its category. While stored data is invalid only the Overview exists. */
+/** The pane shown now. */
 let shown: PaneId | null = null;
 
+/** Shows one pane and marks its category. While stored data is invalid only the Overview exists. */
 function showPane(wanted: PaneId, focusTitle: boolean): PaneId {
   const pane = isFatal() ? "overview" : wanted;
   if (shown !== null && shown !== pane) {
@@ -240,7 +241,7 @@ function needsPolling(): boolean {
   return status !== undefined && (status.scan?.running === true || status.signIn.url !== null || status.scoring);
 }
 
-/** While a scan or a sign-in is in progress, asks the background for its state once a second. */
+/** While a scan, a sign-in or a test of selected messages runs, asks the background for its state once a second. */
 function startPolling(): void {
   if (pollTimer !== null) {
     return;
