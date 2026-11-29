@@ -731,6 +731,7 @@ Added on 2026-11-22. Not yet confirmed by the owner. After the code review the i
 | 9.1 | Decided on 2026-11-29: the row of a service on the AI pane leaves out "Last problem" when its line that needs attention names a tool call or a withdrawn permission, which already says the cause and what to do; every other last problem is still shown. |
 | 8.6, 10 | Decided on 2026-11-29: the report of "Replace everything" that ended the sign-in of a replaced ChatGPT service says, after the sentence about a session OpenAI did not confirm when there is one, "Your login on OpenAI’s own page stays in Thunderbird. To end it, remove the cookies of openai.com and chatgpt.com under Thunderbird Settings, Privacy & Security, Web Content.", as the dialog after Reset does. |
 | 7.1, 9 | Decided on 2026-11-29: when every message a block command moved is the user's own or one whose line already says "it was moved to Spam" because the receiving server says it was not sent by its sender (one message for each such line), the result in the popup and the notification leave out the count of moved messages, as for the user's own messages. |
+| 8.6, 9.1 | Decided on 2026-11-29: an address the ChatGPT sign-in refuses while its attempt goes on (one of another attempt, or one without a code, pasted or caught by the listener) is said under the address field of the sign-in panel; why an attempt ended stays under the menu for adding a service, where the next attempt starts. |
 
 Open points from the last review, not fixed (details in `reviews/2026-11-21-ux-ui/coordinator/round-8/`):
 
