@@ -2487,7 +2487,7 @@
     "message": "uprawnienie do wysyłania poczty nie jest zapisane w Thunderbirdzie"
   },
   "signInSessionOpen": {
-    "message": "OpenAI nie potwierdziło zakończenia sesji tego logowania. Aplikację możesz odłączyć w ustawieniach ChatGPT."
+    "message": "OpenAI nie potwierdziło zakończenia sesji tego logowania. Block Spam zapyta o to OpenAI ponownie przy następnym uruchomieniu Thunderbirda. Aplikację możesz też odłączyć w ustawieniach ChatGPT."
   },
   "modelSearch": {
     "message": "Szukaj modelu"

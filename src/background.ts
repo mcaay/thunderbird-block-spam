@@ -1389,11 +1389,20 @@ async function completeAttempt(pending: StoredSignIn, callbackUrl: string): Prom
   const { state, ai } = need();
   /** False once the attempt was cancelled, timed out or replaced by a new one. */
   const current = (): boolean => signIn?.state === pending.state;
+  /**
+   * Ends a session OpenAI issued for this attempt that is not used (refused, or the attempt was called off): one that
+   * OpenAI does not confirm stays in the private record of sessions to end, under the service signed in again or as a
+   * new ChatGPT plan, and is tried again; the page only hears that it was not confirmed.
+   */
+  const endUnused = (session: Pick<ChatGptAuth, "clientId" | "refreshToken">): Promise<boolean> => {
+    const again = pending.accessPointId === null ? undefined : state.accessPoints.find((item) => item.id === pending.accessPointId);
+    return endSessionKept(pending.accessPointId ?? "", again?.name ?? t("chatgptDefaultName"), session);
+  };
   try {
-    const auth = await withKeepAlive(() => completeSignIn(httpFetch, callbackUrl, pending, Date.now()));
+    const auth = await withKeepAlive(() => completeSignIn(httpFetch, callbackUrl, pending, Date.now(), endUnused));
     /** The reason the new session is not used, and, when OpenAI did not confirm that it ended, that too. */
     const refused = async (reason: string): Promise<Error> => {
-      const ended = await revoke(auth).catch(() => false);
+      const ended = await endUnused(auth).catch(() => false);
       return new SignInFailed(ended ? reason : `${reason} ${t("signInSessionOpen")}`, !ended);
     };
     if (!current()) {
@@ -1876,17 +1885,23 @@ async function endKeptSessions(which: (item: Revocation) => boolean): Promise<vo
 }
 
 /**
- * Ends a session that a renewal got after its sign-in had ended (signed out, removed or replaced meanwhile): kept in the
- * record like the one signing out ended, until OpenAI confirms it. While Reset runs it is only ended, and Reset names it.
+ * Ends a session that no service uses, kept in the record like the one signing out ended until OpenAI confirms its end,
+ * so that the next start, Reset and a Sign out or removal of the service `id` try it again. True when OpenAI confirmed
+ * it now. While Reset runs it is only ended, and Reset names it.
  */
-async function endRenewedSession(point: AccessPoint, session: Pick<ChatGptAuth, "clientId" | "refreshToken">): Promise<boolean> {
+async function endSessionKept(id: string, name: string, session: Pick<ChatGptAuth, "clientId" | "refreshToken">): Promise<boolean> {
   if (resetting) {
     return revoke(session);
   }
-  revocations = keptWith(point.id, point.name, session);
+  revocations = keptWith(id, name, session);
   await storeRevocations().catch((error: unknown) => console.warn("Block Spam: the session to end could not be stored", errorText(error)));
   await endKeptSessions((item) => item.refreshToken === session.refreshToken);
   return !revocations.some((item) => item.refreshToken === session.refreshToken);
+}
+
+/** Ends a session that a renewal got after its sign-in had ended (signed out, removed or replaced meanwhile). */
+async function endRenewedSession(point: AccessPoint, session: Pick<ChatGptAuth, "clientId" | "refreshToken">): Promise<boolean> {
+  return endSessionKept(point.id, point.name, session);
 }
 
 /** A sign-in to end, with the id and the name of its service. */

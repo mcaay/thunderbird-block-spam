@@ -2350,9 +2350,37 @@ describe("ChatGPT sign-in", () => {
       const error = reply.ok ? "" : reply.error;
       expect(error).toContain("signInError_plan_not_enabled");
       expect(error.includes("signInSessionOpen"), String(status)).toBe(status !== 200);
+      // The page hears only that the session is open, never its token.
+      expect(JSON.stringify(reply)).not.toContain("refresh-new");
       expect(openai.revoked()).toEqual(["refresh-new"]);
       expect(chatgptPoints(fake)).toEqual([]);
+      // A session OpenAI did not confirm is kept to be ended, privately, and the next start ends it.
+      expect(fake.storage.pendingRevocations, String(status)).toEqual(status === 200 ? undefined : [{ id: "", name: "chatgptDefaultName", clientId: expect.any(String), refreshToken: "refresh-new" }]);
+      if (status !== 200) {
+        openai.handlers[REVOKE_URL] = () => new Response("", { status: 200 });
+        await loadBackground(fake, openai.http.fetch);
+        await settle();
+        expect(openai.revoked()).toEqual(["refresh-new", "refresh-new"]);
+        expect(fake.storage.pendingRevocations).toBeUndefined();
+      }
     }
+  });
+
+  it("keeps the session of an attempt called off during the exchange to be ended, when OpenAI does not confirm its end", async () => {
+    const { fake, openai, background } = await setup();
+    openai.handlers[REVOKE_URL] = () => new Response("", { status: 503 });
+    const callback = await startSignIn(background, openai.session);
+    const finishing = background.send("finishSignIn", { url: callback });
+    await settleUntil(() => openai.http.requests.some((request) => request.url === TOKEN_URL));
+    // Cancelled while the code is exchanged: the session OpenAI issues is not used.
+    await background.send("cancelSignIn", {});
+    openai.release();
+    const reply = await finishing;
+    expect(reply).toMatchObject({ ok: false });
+    expect(JSON.stringify(reply)).toContain("signInSessionOpen");
+    expect(JSON.stringify(reply)).not.toContain("refresh-new");
+    expect(chatgptPoints(fake)).toEqual([]);
+    expect(fake.storage.pendingRevocations).toEqual([{ id: "", name: "chatgptDefaultName", clientId: expect.any(String), refreshToken: "refresh-new" }]);
   });
 
   it("exchanges a code once when the capture and a pasted address both arrive", async () => {

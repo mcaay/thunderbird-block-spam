@@ -2487,7 +2487,7 @@
     "message": "the permission to send mail is not recorded in Thunderbird"
   },
   "signInSessionOpen": {
-    "message": "OpenAI did not confirm that the session of this sign\u2011in ended. You can disconnect the app in ChatGPT settings."
+    "message": "OpenAI did not confirm that the session of this sign\u2011in ended. Block Spam asks OpenAI again the next time Thunderbird starts. You can also disconnect the app in ChatGPT settings."
   },
   "modelSearch": {
     "message": "Search models"
