@@ -58,6 +58,8 @@ export interface CommandPlan {
    * decides already is not named. In order.
    */
   forgedSpared: { value: string; moved: boolean }[];
+  /** The messages of the senders named in forgedSpared that the command moves to Junk. */
+  movedForged: number;
   /**
    * What "Block anyway" (see applyCommand) listed for such messages on purpose: the entries are written, and the
    * notification says that the sender's real mail goes to Spam too. In order, without duplicates.
@@ -196,6 +198,7 @@ export function applyCommand(
     failedSenders: [],
     unreadSenders: [],
     forgedSpared: [],
+    movedForged: 0,
     forgedTargets: [],
     ownDomain: [],
     entriesChanged: false,
@@ -248,6 +251,9 @@ export function applyCommand(
           plan.forgedSpared.push({ value, moved });
         } else if (moved) {
           said.moved = true;
+        }
+        if (moved) {
+          plan.movedForged += 1;
         }
       }
       if (item.location !== "junk") {
