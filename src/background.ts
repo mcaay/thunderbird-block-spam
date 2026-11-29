@@ -499,7 +499,8 @@ async function updateAttention(mode: AttentionMode): Promise<void> {
   }
   const { state } = app;
   const settings = state.settings;
-  const [accounts, inboxes, junk] = await Promise.all([mail.accounts(), mail.specialFolders("inbox"), mail.specialFolders("junk")]);
+  // The folders matter only for the problems, which count only while protection is on.
+  const [accounts, inboxes, junk] = await Promise.all([mail.accounts(), settings.protection ? mail.specialFolders("inbox") : [], settings.protection ? mail.specialFolders("junk") : []]);
   const needing = state.accessPoints.filter((point) => point.enabled && point.needsAttention);
   const refused = new Set<string>();
   for (const point of needing) {
@@ -1011,7 +1012,8 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
       await afterCompleteScan(state, result.read, from, result.whole).catch((error: unknown) => console.error("Block Spam: the end of the scan could not be stored", error));
       // Named only while no scan read it, earlier or now.
       const facts = await sentFacts(state).catch(() => null);
-      current.empty = facts === null ? nothing : nothing.filter((accountId) => unscannedAccounts(facts.accountIds, facts.sent, state.scanned ?? []).includes(accountId));
+      const unscanned = facts === null ? null : unscannedAccounts(facts.accountIds, facts.sent, state.scanned ?? []);
+      current.empty = unscanned === null ? nothing : nothing.filter((accountId) => unscanned.includes(accountId));
       current.emptyFolders = result.missing.filter((folder) => current.empty.includes(folder.accountId));
     }
     const waits = wish.waiting !== null || wish.services !== null || wish.noVerdict !== null;

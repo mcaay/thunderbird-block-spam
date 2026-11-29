@@ -148,13 +148,14 @@ export function commandTarget(
   state: Pick<AppState, "settings" | "publicDomains" | "entries">,
   command: CommandName,
   sender: Sender,
-  own: ReadonlySet<string> = identityDomains(state.entries),
+  own?: ReadonlySet<string>,
 ): Target {
   if (!command.endsWith("domain")) {
     return { kind: "address", value: sender.address };
   }
   const target: Target = state.settings.smart ? smartTarget(sender, state.publicDomains) : { kind: "domain", value: sender.domain };
-  return command.startsWith("block") && target.kind === "domain" && own.has(target.value) ? { kind: "address", value: sender.address } : target;
+  // The lists are looked through for the identity domains only when a block would list a domain.
+  return command.startsWith("block") && target.kind === "domain" && (own ?? identityDomains(state.entries)).has(target.value) ? { kind: "address", value: sender.address } : target;
 }
 
 /**
