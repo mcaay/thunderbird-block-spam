@@ -285,7 +285,11 @@ export class MessageReader {
   constructor(
     private readonly mail: MailPort,
     readonly message: MessageInfo,
-  ) {}
+    /** The headers when they were read already, for example to tell when the message arrived. */
+    headers?: Promise<Record<string, string[]>>,
+  ) {
+    this.headersPromise = headers ?? null;
+  }
 
   headers(): Promise<Record<string, string[]>> {
     this.headersPromise ??= this.mail.headers(this.message.id);
@@ -554,11 +558,11 @@ export function isRelay(sender: Sender): boolean {
  * are read when they are used, never kept from the start. Right before each service gets the mail, and right before
  * the message is moved or a list entry written, the decision must still be wanted: protection on, the account still
  * protected, the sender on neither list, the service still switched on. When that changed, nothing more is sent,
- * moved or listed, and the decision is deferred (see isDeferred).
+ * moved or listed, and the decision is deferred (see isDeferred). `readAlready`: the headers, when they were read already.
  */
-export async function decideMessage(deps: DecisionDeps, message: MessageInfo): Promise<LogEntry> {
+export async function decideMessage(deps: DecisionDeps, message: MessageInfo, readAlready?: Promise<Record<string, string[]>>): Promise<LogEntry> {
   const { state, mail, now } = deps;
-  const reader = new MessageReader(mail, message);
+  const reader = new MessageReader(mail, message, readAlready);
   // The server the account's mail usually comes from, as known before this message.
   const usualId = state.authServ.usual(message.accountId);
   const effective = await reader.effectiveSender(state);

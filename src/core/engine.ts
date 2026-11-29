@@ -329,21 +329,8 @@ export class Engine {
   private sentUnread = new Set<string>();
   /** The headers the tick read to tell when a message arrived, so that its decision does not read them again. */
   private readHeaders: { id: number; headers: Promise<Record<string, string[]>> } | null = null;
-  /** The mail layer for decisions: the headers of the message just read come from readHeaders. */
-  private readonly decisionMail: MailPort;
 
-  constructor(private readonly deps: EngineDeps) {
-    const mail = deps.mail;
-    this.decisionMail = new Proxy(mail, {
-      get: (target, property) => {
-        if (property === "headers") {
-          return (id: number) => (this.readHeaders !== null && this.readHeaders.id === id ? this.readHeaders.headers : target.headers(id));
-        }
-        const value: unknown = Reflect.get(target, property, target);
-        return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
-      },
-    });
-  }
+  constructor(private readonly deps: EngineDeps) {}
 
   private warn(message: string, error?: unknown): void {
     this.deps.warn?.(message, error);
@@ -382,7 +369,7 @@ export class Engine {
   private decisionDeps(context: Context, sent: Dispatch[]): DecisionDeps {
     return {
       state: this.deps.state,
-      mail: this.decisionMail,
+      mail: this.deps.mail,
       ai: this.notingAi(sent),
       now: this.deps.now,
       accountName: context.accountName,
@@ -774,7 +761,7 @@ export class Engine {
     const sent: Dispatch[] = [];
     let entry: LogEntry;
     try {
-      entry = await decideMessage(this.decisionDeps(context, sent), message);
+      entry = await decideMessage(this.decisionDeps(context, sent), message, this.readHeaders?.id === message.id ? this.readHeaders.headers : undefined);
     } catch (error) {
       // Every failure leaves mail where it is. The message is not retried.
       entry = logEntry(message, now(), context.accountName(message.accountId), {
