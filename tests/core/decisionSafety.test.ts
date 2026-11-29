@@ -14,7 +14,7 @@ import { ValidationError } from "../../src/core/settings";
 import type { AccessPoint, LogEntry } from "../../src/core/types";
 import { logLabel, logResult } from "../../src/options/logLabels";
 import { reload } from "../helpers/fakes";
-import { accessPoint, DAY, harness, HOUR, INBOX1, JUNK1, SCREEN1 } from "../helpers/harness";
+import { accessPoint, DAY, harness, HOUR, INBOX1, JUNK1, SCREEN1, SENT1 } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
 
 const SERVER = "mx.mycompany.example";
@@ -314,6 +314,39 @@ describe("an AI verdict lists a sender only with the word of the account's serve
     })());
     expect(h.state.entries.has(entryKey("domain", "mycompany.example", "all"))).toBe(false);
     expect(h.state.entries.get(entryKey("address", "it@mycompany.example", "all"))).toMatchObject({ list: "black", source: "ai" });
+  });
+});
+
+describe("a reply from an unknown sender", () => {
+  const ARCHIVE = { accountId: "account1", path: "/Archive" };
+
+  it("learns the recipients of the user's own message it answers, and is decided by the lists without AI", async () => {
+    const h = await ready();
+    h.mail.addFolder(ARCHIVE);
+    // Sent from another device long ago, so that no watch of the Sent folder read it.
+    const old = h.clock.now - 30 * DAY;
+    const mine = h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["Anna <anna@newclient.example>"], date: old });
+    const filed = h.mail.put(ARCHIVE, { author: "Me <me@mycompany.example>", recipients: ["bob@gmail.com"], ccList: ["carl@partner.example"], date: old });
+    h.mail.put(INBOX1, { author: "anna@newclient.example", date: arrived(h), headers: { "in-reply-to": [`<${mine.headerMessageId}>`] } });
+    h.mail.put(INBOX1, { author: "bob@gmail.com", date: arrived(h), headers: { references: [`<unknown@elsewhere.example> <${filed.headerMessageId}>`] } });
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.log().map((entry) => [entry.sender, entry.outcome])).toEqual([
+      ["anna@newclient.example", "trusted"],
+      ["bob@gmail.com", "trusted"],
+    ]);
+    expect(h.state.entries.get(entryKey("domain", "partner.example", "all"))).toMatchObject({ list: "white", source: "sent" });
+  });
+
+  it("waits once when the message it answers is not found, then is scored as before", async () => {
+    const h = await ready();
+    h.mail.put(INBOX1, { author: "cold@outreach.example", date: arrived(h), headers: { "in-reply-to": ["<never-sent@outreach.example>"] } });
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.log()).toEqual([]);
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.log()[0]).toMatchObject({ sender: "cold@outreach.example", reason: "ai-below" });
   });
 });
 

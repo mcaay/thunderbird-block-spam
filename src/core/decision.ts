@@ -8,6 +8,7 @@ import type { ChainResult } from "./chain";
 import { accountAsksAi, accountProtected } from "./folders";
 import { resolveEffectiveSender } from "./forward";
 import type { EffectiveSender } from "./forward";
+import { learnRecipients } from "./learning";
 import { keyOf, matchSender } from "./lists";
 import { MoveCancelled, moveMessages } from "./move";
 import { buildPayload, MAX_BODY_MESSAGE_SIZE, SAMPLE_PAYLOAD } from "./payload";
@@ -224,6 +225,41 @@ function lastUnreadableTry(state: AppState, key: string): boolean {
   }
   tries.set(key, count);
   return false;
+}
+
+/** How many of the ids a reply names (In-Reply-To first, then the newest References) are looked up. */
+export const REPLY_LOOKUPS = 10;
+
+/** The messages whose replied-to mail was not found once: the next check scores them. In memory, like the tries above. */
+const replyWaits = new WeakMap<AppState, Set<string>>();
+
+/** True the first time a reply's own message is not found: the decision waits once, for a Sent folder still loading. */
+function firstReplyWait(state: AppState, key: string): boolean {
+  let waits = replyWaits.get(state);
+  if (waits === undefined) {
+    waits = new Set();
+    replyWaits.set(state, waits);
+  }
+  if (waits.has(key)) {
+    waits.delete(key);
+    return false;
+  }
+  if (waits.size >= 1000) {
+    const oldest = waits.values().next().value;
+    if (oldest !== undefined) {
+      waits.delete(oldest);
+    }
+  }
+  waits.add(key);
+  return true;
+}
+
+/** The Message-IDs a reply names, without angle brackets: In-Reply-To first, then References from the newest. */
+export function repliedIds(headers: Record<string, string[]>): string[] {
+  const ids = (values: readonly string[] | undefined): string[] =>
+    [...(values ?? []).join(" ").slice(0, 20000).matchAll(/<([^<>\s]{1,250})>/g)].map((match) => match[1] as string);
+  const all = [...ids(headers["in-reply-to"]), ...ids(headers["references"]).reverse()];
+  return [...new Set(all)].slice(0, REPLY_LOOKUPS);
 }
 
 /** Decisions that were not made: the message is left for the next check. See isDeferred. */
@@ -684,6 +720,17 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
     return finish("no-verdict", "none", REASONS.severalAuthors, "");
   }
 
+  // A reply from an unknown sender to mail of the user's own: the user's message may not have been learned yet (sent
+  // from a phone or webmail, a Sent folder not loaded). Its recipients are learned first, and the lists decide.
+  if (listed() === null && effective.sender !== null) {
+    const headers = await readHeaders();
+    const ids = headers === null ? [] : repliedIds(headers);
+    if (ids.length > 0 && !(await learnRepliedTo(deps, message, ids)) && listed() === null && firstReplyWait(state, `${message.accountId} ${message.id}`)) {
+      // None of them is the user's own message yet: the decision waits once, then scores as before.
+      return defer();
+    }
+  }
+
   // For a wrapped forward whose original sender is unknown, the forwarding
   // mailbox's own list status is never used: the sender is simply unknown.
   const match = listed();
@@ -870,6 +917,63 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
     await state.saveEntries();
   }
   return finish("spam", "junk", REASONS.aiAbove, detail);
+}
+
+/**
+ * Looks up the messages a reply names in its account and learns the recipients of each one that is the user's own:
+ * in a Sent folder, or written by one of the user's addresses. True when one was found. A lookup that fails finds
+ * nothing.
+ */
+async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: readonly string[]): Promise<boolean> {
+  const { state, mail, now } = deps;
+  let sent: FolderRef[] = [];
+  let own = new Set<string>();
+  try {
+    sent = await mail.specialFolders("sent");
+    own = new Set((await mail.identities()).map((identity) => normalizeAddress(identity.email) ?? "").filter((address) => address !== ""));
+  } catch {
+    return false;
+  }
+  let found = false;
+  for (const id of ids) {
+    let copies: MessageInfo[];
+    try {
+      copies = await mail.findByMessageId(message.accountId, id);
+    } catch {
+      continue;
+    }
+    for (const copy of copies) {
+      const author = parseSender(copy.author) ?? parseSender(addressLike(copy.author) ?? "");
+      const mine = sent.some((folder) => sameFolder(folder, copy.folder)) || (author !== null && own.has(author.address));
+      if (!mine) {
+        continue;
+      }
+      found = true;
+      const addresses: string[] = [];
+      for (const raw of [...copy.recipients, ...copy.ccList, ...copy.bccList]) {
+        if (raw.trim() === "") {
+          continue;
+        }
+        try {
+          addresses.push(...(await mail.parseAddresses(raw)));
+        } catch {
+          // A recipient that cannot be parsed is learned with the next check of the Sent folders.
+        }
+      }
+      const { changed } = learnRecipients(
+        { entries: state.entries, publicDomains: state.publicDomains, ownAddresses: own, accountId: copy.accountId, scope: state.newEntryScope(copy.accountId), source: "sent", now: now() },
+        addresses,
+      );
+      if (changed > 0) {
+        state.whiteAdded = true;
+        await state.saveEntries();
+      }
+    }
+    if (found) {
+      return true;
+    }
+  }
+  return found;
 }
 
 export function errorText(error: unknown): string {
