@@ -58,17 +58,16 @@ class RenewedAfterEnd extends AccessPointError {
 }
 
 /**
- * Waits until no refresh of the given access points (of every one without `ids`) runs any more, and names (by id)
- * those that renewed a sign-in which had ended meanwhile and whose new session OpenAI did not confirm as ended. Reset,
- * removing and signing out end the sign-in first, so that a refresh still running ends the session it gets.
+ * Waits until no refresh runs any more, and names the access points (by id) of those that renewed a sign-in which had
+ * ended meanwhile and whose new session OpenAI did not confirm as ended. Reset ends the sign-ins first, so that every
+ * refresh still running ends the session it gets.
  */
-export async function settleRefreshes(ids?: readonly string[]): Promise<string[]> {
+export async function settleRefreshes(): Promise<string[]> {
   const open = new Set<string>();
-  const running = (): [string, Promise<void>][] => [...refreshes].filter(([id]) => ids === undefined || ids.includes(id));
-  for (let now = running(); now.length > 0; now = running()) {
+  while (refreshes.size > 0) {
     await Promise.all(
-      now.map(([id, refresh]) =>
-        refresh.catch((error: unknown) => {
+      [...refreshes].map(([id, running]) =>
+        running.catch((error: unknown) => {
           if (error instanceof RenewedAfterEnd && error.sessionOpen) {
             open.add(id);
           }

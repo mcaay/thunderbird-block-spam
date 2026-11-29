@@ -2234,8 +2234,7 @@ const handlers: Handlers = {
     await settleServiceWish(id);
     // A sign-in started again for this service ends with it.
     await cancelSignInOf([id]);
-    // So does a renewal that was running: it ends the session it got, and says so when OpenAI did not confirm that.
-    const revocationConfirmed = (await revoke(auth)) && (await settleRefreshes([id])).length === 0;
+    const revocationConfirmed = await revoke(auth);
     await syncApprovals(state.accessPoints, null);
     await releaseHosts((requiredOrigins(point) ?? []).filter((origin) => !keep.includes(origin)), state.accessPoints);
     await releaseUnneededHosts(state.accessPoints, keep);
@@ -2395,8 +2394,7 @@ const handlers: Handlers = {
     point.needsAttention = true;
     point.lastError = "";
     await state.saveAccessPoints();
-    // A renewal that was running ends the session it got, and says so when OpenAI did not confirm that.
-    const revocationConfirmed = (await revoke(auth)) && (await settleRefreshes([point.id])).length === 0;
+    const revocationConfirmed = await revoke(auth);
     return { revocationConfirmed };
   },
 
@@ -2504,10 +2502,8 @@ const handlers: Handlers = {
       for (const point of previous) {
         point.auth = null;
       }
-      // Said after the import, as when one service is removed: the sign-in is gone here, the session may not be. A
-      // renewal that was running ends the session it got.
-      const late = await settleRefreshes(previous.map((point) => point.id));
-      unconfirmed = [...new Set([...(await revokeAll(sessions)), ...previous.filter((point) => late.includes(point.id)).map((point) => point.name)])];
+      // Said after the import, as when one service is removed: the sign-in is gone here, the session may not be.
+      unconfirmed = await revokeAll(sessions);
       // A sign-in started again for a replaced service ends with it.
       await cancelSignInOf(previous.map((point) => point.id));
       // The hosts of the replaced services go back, unless a service of the committed file needs them.
