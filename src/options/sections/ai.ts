@@ -7,7 +7,7 @@ import { checkDefinition, destinationLabel, destinationOf, endpointOrigin, FIXED
 import { onToolHold } from "../../core/chain";
 import type { AccessPointDefinition, DefinitionProblem, Preset } from "../../ai/presets";
 import { DIAGNOSTICS } from "../../core/diagnostics";
-import { KEY_APPROVED_DESTINATIONS } from "../../core/keys";
+import { approvedDestinations, KEY_APPROVED_DESTINATIONS } from "../../core/keys";
 import { remedyFor, signedIn } from "../../core/problems";
 import { FIXED_INSTRUCTIONS, isSpam } from "../../core/score";
 import { DEFAULT_PROMPT } from "../../core/settings";
@@ -404,14 +404,7 @@ export function aiSection(shell: Shell): Section {
       ...tNodes(
         "tryObserve",
         t("observationLabel"),
-        h("a", {
-          href: "#overview",
-          text: t("catOverview"),
-          onclick: (event) => {
-            event.preventDefault();
-            shell.go("overview");
-          },
-        }),
+        paneLink("overview", t("catOverview"), () => shell.go("overview")),
       ),
     ),
     h("h2", { text: t("privacyTitle") }),
@@ -902,8 +895,7 @@ export function aiSection(shell: Shell): Section {
     void browser.storage.local
       .get(KEY_APPROVED_DESTINATIONS)
       .then((stored) => {
-        const value = stored[KEY_APPROVED_DESTINATIONS];
-        approvedHere = new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
+        approvedHere = approvedDestinations(stored[KEY_APPROVED_DESTINATIONS]);
       })
       .catch(() => undefined);
     const lookUp = (): void => {

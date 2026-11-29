@@ -20,6 +20,11 @@ export const KEY_PENDING_SIGN_IN = "pendingSignIn";
 export const KEY_CONSENT_BEFORE_PROMPT = "consentBeforePrompt";
 /** The exact destinations of AI services (scheme, host, port and path) the user agreed to in the consent dialog. */
 export const KEY_APPROVED_DESTINATIONS = "approvedDestinations";
+
+/** The destinations stored under KEY_APPROVED_DESTINATIONS, read leniently: what is not a string is left out, and a missing list approves none. */
+export function approvedDestinations(value: unknown): Set<string> {
+  return new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
+}
 /** Per account, when a watch last read every Sent folder of it. See AppState.sentWatched. */
 export const KEY_SENT_WATCHED = "sentWatched";
 /** When messages were sent for scoring in the last hour, see ScoringCeiling. */

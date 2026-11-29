@@ -33,7 +33,8 @@ const REFRESH_DELAY_MS = 400;
 let model: Model | null = null;
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
-let refreshing: Promise<void> | null = null;
+/** The redraws, one after the other: each reads storage after the one before it has drawn. */
+let refreshes: Promise<void> = Promise.resolve();
 /** What the next change of pane should show there. */
 let pendingIntent: Intent | null = null;
 /** Set while the arrow keys walk the category list: the focus then stays in the list. */
@@ -208,22 +209,19 @@ function renderAll(next: Model): void {
   }
 }
 
-async function refresh(): Promise<void> {
-  if (refreshing !== null) {
-    await refreshing;
-  }
-  refreshing = (async () => {
+function refresh(): Promise<void> {
+  const run = refreshes.then(async () => {
     try {
       renderAll(await loadModel());
     } catch (error) {
       reportError(errorText(error));
     }
-  })();
-  await refreshing;
-  refreshing = null;
-  if (needsPolling()) {
-    startPolling();
-  }
+    if (needsPolling()) {
+      startPolling();
+    }
+  });
+  refreshes = run.catch(() => undefined);
+  return run;
 }
 
 function scheduleRefresh(): void {

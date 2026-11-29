@@ -745,14 +745,7 @@ export function overviewSection(shell: Shell): Section {
     const { keys } = await loadShortcutKeys().catch(() => ({ keys: new Map<string, string>() }));
     const block = keys.get("block-address");
     const trust = keys.get("trust-address");
-    const all = h("a", {
-      href: "#block-and-trust",
-      text: t("byHandAll"),
-      onclick: (event) => {
-        event.preventDefault();
-        shell.go("block-and-trust");
-      },
-    });
+    const all = paneLink("block-and-trust", t("byHandAll"), () => shell.go("block-and-trust"));
     const signature = `${block ?? ""}|${trust ?? ""}`;
     if (byHand.dataset.signature === signature) {
       return;

@@ -44,7 +44,7 @@ import type { FolderFacts } from "./core/folders";
 import { Engine, stopsBeforeNow } from "./core/engine";
 import type { CommandUndo, LogActionUndo, ScanProgress } from "./core/engine";
 import { applyImport, buildExport, firstSkipped } from "./core/exportImport";
-import { KEY_ACCESS_POINTS, KEY_APPROVED_DESTINATIONS, KEY_ATTENTION_NOTIFIED, KEY_CONSENT_BEFORE_PROMPT, KEY_CONSENT_RECORDED, KEY_ENTRIES, KEY_LAST_COMMAND, KEY_LAST_IMPORT, KEY_LOG_META, KEY_META, KEY_PENDING_REVOCATIONS, KEY_PENDING_SIGN_IN, KEY_PROTECTION_WISH, KEY_SETTINGS, PREFIX_LOG, PREFIX_PROCESSED_IN, PREFIX_PROCESSED_SENT } from "./core/keys";
+import { approvedDestinations, KEY_ACCESS_POINTS, KEY_APPROVED_DESTINATIONS, KEY_ATTENTION_NOTIFIED, KEY_CONSENT_BEFORE_PROMPT, KEY_CONSENT_RECORDED, KEY_ENTRIES, KEY_LAST_COMMAND, KEY_LAST_IMPORT, KEY_LOG_META, KEY_META, KEY_PENDING_REVOCATIONS, KEY_PENDING_SIGN_IN, KEY_PROTECTION_WISH, KEY_SETTINGS, PREFIX_LOG, PREFIX_PROCESSED_IN, PREFIX_PROCESSED_SENT } from "./core/keys";
 import { keyOf, sameEntry, writtenAt } from "./core/lists";
 import { validateLogEntry } from "./core/log";
 import { isLogAction, offersAction } from "./core/logAction";
@@ -1520,8 +1520,7 @@ async function loadConsent(raw: Record<string, unknown>, state: AppState): Promi
     await store.set({ [KEY_APPROVED_DESTINATIONS]: [...approved], [KEY_CONSENT_BEFORE_PROMPT]: consentBeforePrompt, [KEY_CONSENT_RECORDED]: true });
     return;
   }
-  const value = raw[KEY_APPROVED_DESTINATIONS];
-  approved = new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
+  approved = approvedDestinations(raw[KEY_APPROVED_DESTINATIONS]);
   consentBeforePrompt = raw[KEY_CONSENT_BEFORE_PROMPT] === true;
 }
 

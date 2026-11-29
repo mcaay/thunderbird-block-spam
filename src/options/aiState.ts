@@ -2,7 +2,7 @@
 // its host and the destination its consent named.
 
 import { destinationOf, requiredOrigins } from "../ai/presets";
-import { KEY_APPROVED_DESTINATIONS } from "../core/keys";
+import { approvedDestinations, KEY_APPROVED_DESTINATIONS } from "../core/keys";
 import type { AccessPoint } from "../core/types";
 
 /** Host permission patterns and whether they are granted, as far as the page has asked. */
@@ -26,8 +26,7 @@ export function hostGranted(point: AccessPoint): boolean {
 export async function refreshGrants(points: readonly AccessPoint[]): Promise<boolean> {
   let changed = false;
   try {
-    const value = (await browser.storage.local.get(KEY_APPROVED_DESTINATIONS))[KEY_APPROVED_DESTINATIONS];
-    const next = new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
+    const next = approvedDestinations((await browser.storage.local.get(KEY_APPROVED_DESTINATIONS))[KEY_APPROVED_DESTINATIONS]);
     if (approved === null || next.size !== approved.size || [...next].some((item) => !approved?.has(item))) {
       approved = next;
       changed = true;

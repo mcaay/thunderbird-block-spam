@@ -5,7 +5,7 @@ import { scanIsComplete } from "../../core/problems";
 import { t, tn } from "../../tb/i18n";
 import { diagnosticText } from "../diagnostic";
 import { formatDate } from "../format";
-import { h } from "../dom";
+import { h, paneLink } from "../dom";
 import { accountName, folderView, sentFolders } from "../model";
 import type { Model } from "../model";
 
@@ -87,18 +87,7 @@ interface ScanStatusView {
 export function scanStatusView(onCheckFolders: (() => void) | null = null): ScanStatusView {
   const bar = h("progress", { hidden: true, attrs: { "aria-label": t("scanProgressLabel") } });
   const text = h("span");
-  const link =
-    onCheckFolders === null
-      ? null
-      : h("a", {
-          href: "#learning",
-          text: t("scanCheckFolders"),
-          hidden: true,
-          onclick: (event) => {
-            event.preventDefault();
-            onCheckFolders();
-          },
-        });
+  const link = onCheckFolders === null ? null : Object.assign(paneLink("learning", t("scanCheckFolders"), onCheckFolders), { hidden: true });
   const line = h("p", { attrs: { role: "status" } }, text, link === null ? null : " ", link);
   const element = h("div", { class: "scan-status" }, bar, line);
   return {
