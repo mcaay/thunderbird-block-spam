@@ -841,6 +841,8 @@ export class MessageReader {
    * failed the message (see failedVerification), so that a block command never lists a sender the user writes to
    * because somebody forged its address. `forgedToo`, for the commands: for any other sender too (`forged`), so that a
    * block command only moves such a message, and "Block anyway" says that it lists a sender whose From the server failed.
+   * For the original sender of a wrapped forward that is the From of the forwarding mailbox, as for a sender on the white
+   * list: a forward the server failed is not known to come from that mailbox, nor its original sender to be real.
    */
   async effectiveSender(state: AppState, forgedToo = false): Promise<EffectiveSender> {
     const effective = await resolveEffectiveSender(await this.fromValue(), state.forwardingMailboxes, state.settings.forwardLabels, {
@@ -853,7 +855,7 @@ export class MessageReader {
       return effective;
     }
     if (matchSender(state.entries, effective.sender, this.message.accountId)?.list !== "white") {
-      if (!forgedToo || effective.forwarder !== null) {
+      if (!forgedToo) {
         return effective;
       }
       return (await this.failedVerification(state, effective))?.kind === "failed" ? { ...effective, forged: true } : effective;
@@ -1151,11 +1153,13 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
 
   /**
    * Whatever the outcome, the entry says when the account's server explicitly failed the From of the message, so that
-   * the Log's Block says what listing the sender does. Mail of a sender on the black list is decided without its
-   * headers, and its row offers no Block: nothing more is read for it.
+   * the Log's Block says what listing the sender does; for a wrapped forward, the From of the forwarding mailbox (see
+   * failedVerification). Mail of a sender on the black list is decided without its headers, and its row offers no
+   * Block: nothing more is read for it.
    */
   const markForged = async (): Promise<void> => {
-    if (entry.forged === true || effective.source !== "from" || effective.sender === null) {
+    const checked = effective.forwarder !== null ? parseSender(effective.forwarder) : effective.source === "from" ? effective.sender : null;
+    if (entry.forged === true || effective.sender === null || checked === null) {
       return;
     }
     const read = reader.headersIfRead() ?? (listed()?.list === "black" ? null : reader.headers());
@@ -1163,7 +1167,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
       return;
     }
     try {
-      if (explicitFailure((await read)["authentication-results"], effective.sender, usualId) !== null) {
+      if (explicitFailure((await read)["authentication-results"], checked, usualId) !== null) {
         entry.forged = true;
       }
     } catch {

@@ -110,6 +110,19 @@ describe("the raw data offered for download", () => {
     expect(rawDataWithoutSecrets({ meta: { lastTick: 7, extra: "sk-extra" } })).toEqual({ meta: { lastTick: 7 } });
   });
 
+  it("writes the subjects of the log without codes and the tokens of links, also of entries logged before, and leaves the stored log as it is", () => {
+    const entry = { time: 1, sender: "noreply@bank.example", subject: "Your code is 482913, or open https://bank.example/verify?token=Ab3dE9xQ", outcome: "passed" };
+    const kept = { sender: "anna@customer.example", subject: "Lunch on Friday? Order 2026" };
+    const raw = { "log:0": [entry, kept, 7], "log:1": { 0: { subject: "Kod: 4821" } }, "log:2": "broken" };
+    expect(rawDataWithoutSecrets(raw)).toEqual({
+      "log:0": [{ ...entry, subject: "Your code is [number], or open https://bank.example/verify?[removed]" }, kept, 7],
+      "log:1": { 0: { subject: "Kod: [number]" } },
+      "log:2": "broken",
+    });
+    // The Log keeps its rows: the stored data itself is not changed.
+    expect(entry.subject).toContain("482913");
+  });
+
   it("writes the address of a service through the sanitizer of the export, and leaves out one that is no address a request can go to", () => {
     const endpoints = ["Authorization: Bearer sk-header", "http://remote.example/v1", "https://*.example.com/v1", "http://localhost:11434/v1?key=sk-query", "https://api.example.com/v1"];
     const cleaned = rawDataWithoutSecrets({ accessPoints: endpoints.map((endpoint, index) => ({ id: `p${index}`, endpoint })) });

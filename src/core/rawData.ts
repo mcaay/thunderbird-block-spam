@@ -4,10 +4,12 @@
 // an explicit list of what rescues them, read leniently: anything else in storage is left
 // out, and so are API keys and sign-ins, and what could link the file to this
 // installation or to past contacts: the installation id, the id a ChatGPT sign-in
-// registered with, and the samples the server of each account is learned from.
+// registered with, and the samples the server of each account is learned from. The
+// subjects of the log go without codes and the tokens of links, as an AI service gets them.
 
 import { downloadedEndpoint } from "./endpoint";
 import { KEY_ACCESS_POINTS, KEY_AUTHSERV, KEY_ENTRIES, KEY_LOG_META, KEY_META, KEY_SETTINGS, PREFIX_LOG } from "./keys";
+import { withoutSecrets } from "./payload";
 import { isRecord } from "./settings";
 
 /** The fields of a service that are safe to show, with the type each must have. Anything else is left out. */
@@ -133,9 +135,27 @@ function safeServers(value: unknown): unknown {
 const asStored = (value: unknown): unknown => value;
 
 /**
- * What the file holds, by storage key, each with how it is read: the settings, the lists and the log (its chunks under
- * PREFIX_LOG and its `logMeta`) as stored, the services without their secrets, `meta` and the server learned for each
- * account without what could link the file to this installation or to past contacts.
+ * A chunk of the log as stored, with the subject of every entry without what can be a secret (see withoutSecrets): a
+ * subject can hold a one-time code or the token of a reset link, and the file is the kind people attach to a bug
+ * report. Entries logged before are read the same way; the Log itself keeps its entries as they are. Read leniently:
+ * an entry in a chunk stored by key is found too, and what is no entry is copied as stored.
+ */
+function safeLogChunk(value: unknown): unknown {
+  const entry = (item: unknown): unknown => (isRecord(item) && typeof item.subject === "string" ? { ...item, subject: withoutSecrets(item.subject) } : item);
+  if (Array.isArray(value)) {
+    return value.map(entry);
+  }
+  if (isRecord(value) && !("subject" in value)) {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, entry(item)]));
+  }
+  return entry(value);
+}
+
+/**
+ * What the file holds, by storage key, each with how it is read: the settings, the lists and `logMeta` as stored, the
+ * chunks of the log under PREFIX_LOG with their subjects without secrets (safeLogChunk), the services without their
+ * secrets, `meta` and the server learned for each account without what could link the file to this installation or to
+ * past contacts.
  */
 const KEPT: ReadonlyMap<string, (value: unknown) => unknown> = new Map([
   [KEY_SETTINGS, asStored],
@@ -158,7 +178,7 @@ const KEPT: ReadonlyMap<string, (value: unknown) => unknown> = new Map([
 export function rawDataWithoutSecrets(raw: Record<string, unknown>): Record<string, unknown> {
   const copy: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(raw)) {
-    const read = key.startsWith(PREFIX_LOG) ? asStored : KEPT.get(key);
+    const read = key.startsWith(PREFIX_LOG) ? safeLogChunk : KEPT.get(key);
     const kept = read === undefined ? undefined : read(value);
     if (kept !== undefined) {
       copy[key] = kept;
