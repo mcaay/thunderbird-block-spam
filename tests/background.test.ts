@@ -432,6 +432,28 @@ describe("scoring selected messages", () => {
     expect(http.requests.map((request) => request.url)).toEqual(["https://api.example.com/second/v1/chat/completions"]);
   });
 
+  it("logs a service whose connection failed as one whose delivery is not confirmed, and one that answered as sent to", async () => {
+    const first = accessPoint({ id: "first", type: "openai-chat", name: "First", endpoint: "https://api.example.com/first/v1" });
+    const second = accessPoint({ id: "second", type: "openai-chat", name: "Second", endpoint: "https://api.example.com/second/v1" });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [first, second] });
+    fake.granted.add("https://api.example.com/*");
+    fake.selected = [FakeBrowser.header(1, "Sender <s@customer.example>")];
+    const http = fakeFetch((request) => {
+      if (request.url.includes("/first/")) {
+        throw new TypeError("NetworkError when attempting to fetch resource.");
+      }
+      return jsonResponse({ choices: [{ message: { content: "0.3" } }] });
+    });
+    const background = await loadBackground(fake, http.fetch);
+    const reply = await background.send("selection", { tabId: 1, confirm: true });
+    if (!reply.ok || reply.result.token === null) {
+      throw new Error("no token");
+    }
+    expect(await background.send("scoreSelected", { tabId: 1, token: reply.result.token })).toEqual({ ok: true, result: { selected: 1, scored: 1, failed: 0 } });
+    expect(fake.storage["log:0"]).toMatchObject([{ test: true, accessPoint: "Second", sentTo: ["First", "Second"], sentToIds: ["first", "second"], unanswered: ["first"] }]);
+    expect(fake.storage["pendingDispatches"]).toEqual([]);
+  });
+
   it("counts for the question the selected messages of accounts kept away from AI services", async () => {
     const { background } = await setup(2);
     expect(await background.send("selection", { tabId: 1, confirm: true })).toMatchObject({ ok: true, result: { count: 2, withoutAi: 0 } });
