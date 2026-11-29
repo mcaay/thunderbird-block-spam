@@ -3,7 +3,9 @@ import { isNoWish, NO_WISH, outcomeOfScan, readWish, withoutService } from "../.
 
 describe("protection that waits for the scan, as stored", () => {
   it("reads a wish that waits, with the dates of its scan", () => {
-    expect(readWish({ waiting: { since: 5, from: null, to: 9 }, outcome: null })).toEqual({ ...NO_WISH, waiting: { since: 5, from: null, to: 9 } });
+    expect(readWish({ waiting: { from: null, to: 9 }, outcome: null })).toEqual({ ...NO_WISH, waiting: { from: null, to: 9 } });
+    // A wish stored by an earlier version also says since when it waits, which nothing reads.
+    expect(readWish({ waiting: { since: 5, from: null, to: 9 }, outcome: null })).toEqual({ ...NO_WISH, waiting: { from: null, to: 9 } });
   });
 
   it("reads what the last wish came to", () => {
@@ -12,7 +14,7 @@ describe("protection that waits for the scan, as stored", () => {
   });
 
   it("takes anything that is not a wish for none, so nothing is switched on because of data that cannot be read", () => {
-    for (const raw of [undefined, null, "on", 1, [], {}, { waiting: true }, { waiting: { since: "now", from: null, to: null } }, { waiting: { since: 1, from: "x", to: null } }]) {
+    for (const raw of [undefined, null, "on", 1, [], {}, { waiting: true }, { waiting: { from: null } }, { waiting: { since: 1, from: "x", to: null } }]) {
       expect(readWish(raw), JSON.stringify(raw)).toEqual(NO_WISH);
     }
     expect(readWish({ waiting: null, outcome: { kind: "maybe", at: 1, scanned: 1 } })).toEqual(NO_WISH);
@@ -21,7 +23,7 @@ describe("protection that waits for the scan, as stored", () => {
 
 describe("AI services that wait for the scan, as stored", () => {
   it("reads the services that wait and what became of the last ones", () => {
-    const services = { since: 5, from: null, to: 9, ids: ["a", "b"] };
+    const services = { from: null, to: 9, ids: ["a", "b"] };
     const servicesOutcome = { kind: "cancelled", at: 7, scanned: 3, ids: ["a"] };
     expect(readWish({ services, servicesOutcome })).toEqual({ ...NO_WISH, services, servicesOutcome });
     // A wish written before services could wait reads as it did.
@@ -36,7 +38,7 @@ describe("AI services that wait for the scan, as stored", () => {
   });
 
   it("takes one service off the wish and off its outcome, and knows when nothing is left to store", () => {
-    const services = { since: 5, from: null, to: null, ids: ["a", "b"] };
+    const services = { from: null, to: null, ids: ["a", "b"] };
     expect(withoutService(services, "a")).toEqual({ ...services, ids: ["b"] });
     expect(withoutService(withoutService(services, "a"), "b")).toBeNull();
     expect(withoutService(null, "a")).toBeNull();
@@ -51,7 +53,7 @@ describe("AI services that wait for the scan, as stored", () => {
 
 describe("the choice to move mail without a verdict that waits for the scan, as stored", () => {
   it("reads the choice that waits and what became of the last one", () => {
-    const noVerdict = { since: 5, from: null, to: 9, action: "junk" };
+    const noVerdict = { from: null, to: 9, action: "junk" };
     const noVerdictOutcome = { kind: "errors", at: 7, scanned: 3, action: "screening" };
     expect(readWish({ noVerdict, noVerdictOutcome })).toEqual({ ...NO_WISH, noVerdict, noVerdictOutcome });
     // A wish written before the choice could wait reads as it did.
@@ -72,7 +74,7 @@ describe("the choice to move mail without a verdict that waits for the scan, as 
   });
 
   it("has to be stored while it waits and until what became of it was seen", () => {
-    expect(isNoWish({ ...NO_WISH, noVerdict: { since: 5, from: null, to: null, action: "junk" } })).toBe(false);
+    expect(isNoWish({ ...NO_WISH, noVerdict: { from: null, to: null, action: "junk" } })).toBe(false);
     expect(isNoWish({ ...NO_WISH, noVerdictOutcome: { kind: "on", at: 1, scanned: 2, action: "junk" } })).toBe(false);
   });
 });

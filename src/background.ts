@@ -751,7 +751,7 @@ async function serviceAfterScan(state: AppState, engine: Engine, point: AccessPo
   const ids = [...new Set([...(wish.services?.ids ?? []), point.id])];
   await waitForScan(engine, (running) => ({
     ...wish,
-    services: { since: wish.services?.since ?? Date.now(), from: running?.from ?? wish.services?.from ?? null, to: running?.to ?? wish.services?.to ?? null, ids },
+    services: { from: running?.from ?? wish.services?.from ?? null, to: running?.to ?? wish.services?.to ?? null, ids },
     servicesOutcome: withoutService(wish.servicesOutcome, point.id),
   }));
 }
@@ -1842,7 +1842,7 @@ const handlers: Handlers = {
     if (state.settings.protection) {
       return null;
     }
-    await waitForScan(engine, (running) => ({ ...wish, waiting: { since: Date.now(), from: running?.from ?? null, to: running?.to ?? null }, outcome: null }));
+    await waitForScan(engine, (running) => ({ ...wish, waiting: { from: running?.from ?? null, to: running?.to ?? null }, outcome: null }));
     return null;
   },
 
@@ -1877,7 +1877,7 @@ const handlers: Handlers = {
       await saveWish({ ...wish, noVerdict: null, noVerdictOutcome: null });
       return null;
     }
-    await waitForScan(engine, (running) => ({ ...wish, noVerdict: { since: Date.now(), from: running?.from ?? null, to: running?.to ?? null, action: choice }, noVerdictOutcome: null }));
+    await waitForScan(engine, (running) => ({ ...wish, noVerdict: { from: running?.from ?? null, to: running?.to ?? null, action: choice }, noVerdictOutcome: null }));
     return null;
   },
 

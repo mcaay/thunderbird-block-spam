@@ -33,22 +33,22 @@ export interface ServicesOutcome extends WishOutcome {
   ids: string[];
 }
 
+/** The dates the scan that is waited for is limited to. A wish stored by an earlier version also says since when it waits, which nothing reads. */
 export interface ScanRange {
-  since: number;
   from: number | null;
   to: number | null;
 }
 
 export interface ProtectionWish {
-  /** Set while protection waits for a scan: since when, and the dates the scan is limited to. */
+  /** Set while protection waits for a scan, with the dates the scan is limited to. */
   waiting: ScanRange | null;
   /** What became of the last wish. Kept until the user has seen it or switches protection again. */
   outcome: WishOutcome | null;
-  /** Set while AI services wait for a scan: which ones, since when, and the dates the scan is limited to. */
+  /** Set while AI services wait for a scan: which ones, and the dates the scan is limited to. */
   services: (ScanRange & { ids: string[] }) | null;
   /** What became of the services that waited. Kept until the user has seen it, switches one of them or starts the next scan. */
   servicesOutcome: ServicesOutcome | null;
-  /** Set while the choice to move mail without an AI verdict waits for a scan: which choice, since when, and the dates of the scan. */
+  /** Set while the choice to move mail without an AI verdict waits for a scan: which choice, and the dates of the scan. */
   noVerdict: (ScanRange & { action: MovingAction }) | null;
   /** What became of the choice that waited. Kept until the user has seen it, makes the choice by hand or starts the next scan. */
   noVerdictOutcome: NoVerdictOutcome | null;
@@ -81,7 +81,7 @@ function isLimit(value: unknown): value is number | null {
 }
 
 function readRange(value: unknown): ScanRange | null {
-  return isRecord(value) && isTime(value.since) && isLimit(value.from) && isLimit(value.to) ? { since: value.since, from: value.from, to: value.to } : null;
+  return isRecord(value) && isLimit(value.from) && isLimit(value.to) ? { from: value.from, to: value.to } : null;
 }
 
 function readOutcome(value: unknown): WishOutcome | null {
