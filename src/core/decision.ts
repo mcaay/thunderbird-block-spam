@@ -434,8 +434,9 @@ function filePart(part: MimePart): boolean {
 }
 
 /**
- * True when one of the types of a part is a message type: below the top, an attached message. Thunderbird gives such a
- * part the type message/rfc822 and the headers of the attached message, so that its own Content-Type can stand first.
+ * True when one of the types of a part is a message type: below the top, an attached message. Thunderbird can give
+ * such a part the type message/rfc822 with the headers of the attached message, whose own Content-Type then stands
+ * first (see toMimePart in tb/mail.ts).
  */
 function messagePart(part: MimePart): boolean {
   return [part.contentType, ...(part.otherTypes ?? [])].some((type) => mediaType(type).startsWith("message/"));
