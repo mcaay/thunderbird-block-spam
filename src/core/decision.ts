@@ -78,28 +78,124 @@ export interface Payload {
 /** The first line of an OpenPGP message in ASCII armor. */
 const PGP_ARMOR = "-----BEGIN PGP MESSAGE-----";
 
-/** An encrypted Content-Type: OpenPGP/MIME, or S/MIME with enveloped data (signed-only S/MIME says so). */
-function encryptedType(type: string): boolean {
-  if (/^\s*multipart\/encrypted\b/.test(type) || /^\s*application\/pgp-encrypted\b/.test(type)) {
-    return true;
+type Encryption = "encrypted" | "plain" | "unreadable";
+
+/**
+ * The values of the parameters of a Content-Type value, by lowercased name, unquoted. Null when they cannot be read:
+ * an unterminated quote, a comment, or a parameter in the split or encoded form of RFC 2231 ("smime-type*0=").
+ */
+function contentTypeParameters(type: string): Map<string, string[]> | null {
+  const parameters = new Map<string, string[]>();
+  let index = type.indexOf(";");
+  while (index >= 0 && index < type.length) {
+    index += 1;
+    const equals = type.indexOf("=", index);
+    const next = type.indexOf(";", index);
+    if (equals < 0 || (next >= 0 && next < equals)) {
+      if (/[("]/.test(type.slice(index, next < 0 ? type.length : next))) {
+        return null;
+      }
+      index = next;
+      continue;
+    }
+    const name = type.slice(index, equals).trim().toLowerCase();
+    if (name.includes("*") || name.includes("(") || name.includes('"')) {
+      return null;
+    }
+    let position = equals + 1;
+    while (position < type.length && /\s/.test(type.charAt(position))) {
+      position += 1;
+    }
+    let value = "";
+    if (type.charAt(position) === '"') {
+      position += 1;
+      while (position < type.length && type.charAt(position) !== '"') {
+        if (type.charAt(position) === "\\" && position + 1 < type.length) {
+          position += 1;
+        }
+        value += type.charAt(position);
+        position += 1;
+      }
+      if (position >= type.length) {
+        return null;
+      }
+      position += 1;
+    } else {
+      while (position < type.length && type.charAt(position) !== ";") {
+        value += type.charAt(position);
+        position += 1;
+      }
+    }
+    const rest = type.indexOf(";", position);
+    const between = type.slice(position, rest < 0 ? type.length : rest);
+    if (/[("]/.test(value) || between.trim() !== "") {
+      return null;
+    }
+    parameters.set(name, [...(parameters.get(name) ?? []), value.trim().toLowerCase()]);
+    index = rest;
   }
-  if (/^\s*application\/(x-)?pkcs7-mime\b/.test(type)) {
-    // Without an smime-type the content is taken to be enveloped.
-    const kind = /smime-type\s*=\s*"?([a-z-]+)/.exec(type)?.[1];
-    return kind === undefined || kind === "enveloped-data" || kind === "authenveloped-data";
-  }
-  return false;
+  return parameters;
 }
 
-/** An encrypted part at any depth, a part Thunderbird says it decrypted, or the armor of an OpenPGP message in a text part. */
-function holdsEncrypted(part: MimePart, depth: number): boolean {
-  if (encryptedType(part.contentType) || (part.decryption !== undefined && part.decryption !== "none")) {
-    return true;
+/**
+ * What a Content-Type says: OpenPGP/MIME and S/MIME with enveloped data (or no smime-type) are encrypted, signed-only
+ * S/MIME says so in its parsed parameters. An S/MIME part whose kind cannot be told (an unknown, repeated or
+ * unreadable smime-type, or compressed data, which can hold anything) is unreadable.
+ */
+function typeEncryption(type: string): Encryption {
+  const media = /^\s*([^;\s(]*)/.exec(type)?.[1] ?? "";
+  if (media === "multipart/encrypted" || media === "application/pgp-encrypted") {
+    return "encrypted";
+  }
+  if (media !== "application/pkcs7-mime" && media !== "application/x-pkcs7-mime") {
+    return "plain";
+  }
+  const parameters = contentTypeParameters(type);
+  if (parameters === null) {
+    return "unreadable";
+  }
+  const kinds = new Set(parameters.get("smime-type") ?? []);
+  if (kinds.size === 0) {
+    // Without an smime-type the content is taken to be enveloped.
+    return "encrypted";
+  }
+  const [kind] = kinds;
+  if (kinds.size > 1) {
+    return "unreadable";
+  }
+  if (kind === "enveloped-data" || kind === "authenveloped-data") {
+    return "encrypted";
+  }
+  return kind === "signed-data" || kind === "certs-only" ? "plain" : "unreadable";
+}
+
+/** Parts nested deeper than this are not looked at: the structure counts as unreadable. */
+const MAX_STRUCTURE_DEPTH = 64;
+
+/**
+ * An encrypted part at any depth, a part Thunderbird says it decrypted, or the armor of an OpenPGP message in a text
+ * part: "encrypted". A structure that was cut at its depth limit, or an S/MIME part whose kind cannot be told:
+ * "unreadable", unless an encrypted part was found.
+ */
+function structureEncryption(part: MimePart, depth: number): Encryption {
+  const own = typeEncryption(part.contentType);
+  if (own === "encrypted" || (part.decryption !== undefined && part.decryption !== "none")) {
+    return "encrypted";
   }
   if (part.body !== undefined && part.body.includes(PGP_ARMOR)) {
-    return true;
+    return "encrypted";
   }
-  return depth < 64 && part.parts.some((inner) => holdsEncrypted(inner, depth + 1));
+  let found: Encryption = own === "unreadable" || part.truncated === true ? "unreadable" : "plain";
+  for (const inner of part.parts) {
+    const result = depth + 1 >= MAX_STRUCTURE_DEPTH ? "unreadable" : structureEncryption(inner, depth + 1);
+    if (result === "encrypted") {
+      return "encrypted";
+    }
+    if (result === "unreadable") {
+      found = "unreadable";
+    }
+  }
+  return found;
 }
 
 /** How often the decision waits for a message whose encryption or sender cannot be told: the third time it decides. */
@@ -204,7 +300,8 @@ export class MessageReader {
     } catch {
       return "unreadable";
     }
-    if (encryptedType(type)) {
+    const top = typeEncryption(type);
+    if (top === "encrypted") {
       return "encrypted";
     }
     let structure: MimePart;
@@ -213,7 +310,8 @@ export class MessageReader {
     } catch {
       return "unreadable";
     }
-    return holdsEncrypted(structure, 0) ? "encrypted" : "plain";
+    const inside = structureEncryption(structure, 0);
+    return inside === "plain" ? top : inside;
   }
 
   /**
@@ -586,16 +684,6 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
     return byList(match);
   }
   unlisted = true;
-  if (!accountAsksAi(state.settings, message.accountId)) {
-    // The user keeps this account away from AI services: nothing more of the message is read.
-    return noVerdict(REASONS.aiOffAccount, "");
-  }
-
-  if (effective.sender === null && effective.forwarder !== null && state.settings.forwardUnresolved === "never") {
-    // The user keeps forwarded mail whose original sender cannot be found away from AI services.
-    return finish("no-verdict", "none", REASONS.forwardUnresolved, "");
-  }
-
   /**
    * Encrypted mail stays where it is and is never sent. Mail whose encryption cannot be told (its headers or its
    * structure cannot be read) waits for the next check; the third time it is left where it is, not sent.
@@ -613,6 +701,17 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
   /** The setting for mail without a verdict: mail it would move is checked first, so that encrypted mail stays. */
   const withoutVerdict = async (reason: string): Promise<LogEntry> =>
     state.settings.noVerdictAction === "leave" ? noVerdict(reason, "") : ((await unsafe()) ?? noVerdict(reason, ""));
+
+  if (!accountAsksAi(state.settings, message.accountId)) {
+    // The user keeps this account away from AI services: nothing of the message is sent, and mail the setting for
+    // mail without a verdict would move is checked for encryption first, as on every other path without a verdict.
+    return withoutVerdict(REASONS.aiOffAccount);
+  }
+
+  if (effective.sender === null && effective.forwarder !== null && state.settings.forwardUnresolved === "never") {
+    // The user keeps forwarded mail whose original sender cannot be found away from AI services.
+    return finish("no-verdict", "none", REASONS.forwardUnresolved, "");
+  }
 
   if (!state.accessPoints.some((point) => point.enabled)) {
     return withoutVerdict(REASONS.noAi);

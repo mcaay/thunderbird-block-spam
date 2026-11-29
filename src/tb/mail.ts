@@ -222,14 +222,19 @@ async function withTimeout<T>(read: Promise<T>, message: string): Promise<T> {
   }
 }
 
-/** Parts nested deeper than this are not looked at: no real message has them. */
+/** Parts nested deeper than this are not looked at: no real message has them, and one that does counts as unreadable. */
 const MAX_PART_DEPTH = 32;
 
 /** The part as the core reads it: the Content-Type with its parameters, the text of a text part, the parts inside. */
-function toMimePart(part: tb.MessagePart, depth: number): MimePart {
+export function toMimePart(part: tb.MessagePart, depth = 0): MimePart {
   const header = Object.entries(part.headers ?? {}).find(([name]) => name.toLowerCase() === "content-type")?.[1]?.[0];
   const contentType = String(header ?? part.contentType ?? "").toLowerCase();
-  const result: MimePart = { contentType, parts: depth >= MAX_PART_DEPTH ? [] : (part.parts ?? []).map((inner) => toMimePart(inner, depth + 1)) };
+  const inner = part.parts ?? [];
+  const cut = depth >= MAX_PART_DEPTH && inner.length > 0;
+  const result: MimePart = { contentType, parts: cut ? [] : inner.map((item) => toMimePart(item, depth + 1)) };
+  if (cut) {
+    result.truncated = true;
+  }
   if (typeof part.body === "string" && contentType.startsWith("text/")) {
     result.body = part.body;
   }

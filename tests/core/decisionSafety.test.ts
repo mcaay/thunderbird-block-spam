@@ -484,6 +484,49 @@ describe("encrypted mail", () => {
     expect(h.mail.ids(INBOX1)).toContain(unknown.id);
   });
 
+  it("stays where it is in an account kept away from AI services, whatever the setting for mail without a verdict", async () => {
+    const h = await ready();
+    h.state.settings.noVerdictAction = "junk";
+    h.state.settings.accountSwitches = [{ accountId: "account1", on: true, at: 0, ai: false }];
+    const pgp = h.mail.put(INBOX1, { author: "a@unknown.example", date: arrived(h), headers: { "content-type": ["multipart/encrypted; boundary=x"] } });
+    const plain = h.mail.put(INBOX1, { author: "b@unknown.example", date: arrived(h) });
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.mail.ids(INBOX1)).toEqual([pgp.id]);
+    expect(h.mail.ids(JUNK1)).toEqual([plain.id]);
+    expect(h.log().map((entry) => entry.reason)).toEqual(["encrypted", "ai-off-account"]);
+  });
+
+  it("counts a structure cut at its depth limit and an S/MIME part of unknown kind as unreadable, and reads the parameters", async () => {
+    const h = await ready();
+    const part = (contentType: string, parts: MimePart[] = []): MimePart => ({ contentType, parts });
+    const cut: MimePart = { ...part("multipart/mixed; boundary=a", [part("text/plain")]), parts: [part("multipart/mixed", [])], truncated: true };
+    let deep: MimePart = part("text/plain");
+    for (let index = 0; index < 70; index += 1) {
+      deep = part("multipart/mixed; boundary=b", [deep]);
+    }
+    h.mail.put(INBOX1, { author: "cut@unknown.example", date: arrived(h), structure: cut });
+    h.mail.put(INBOX1, { author: "deep@unknown.example", date: arrived(h), structure: deep });
+    h.mail.put(INBOX1, { author: "odd@unknown.example", date: arrived(h), structure: part("application/pkcs7-mime; smime-type=compressed-data") });
+    h.mail.put(INBOX1, { author: "twice@unknown.example", date: arrived(h), structure: part("application/pkcs7-mime; smime-type=signed-data; smime-type=enveloped-data") });
+    // A parameter name inside a quoted value says nothing: without a real smime-type the part is taken to be enveloped.
+    h.mail.put(INBOX1, { author: "quoted@unknown.example", date: arrived(h), structure: part('application/pkcs7-mime; name="smime-type=signed-data.p7m"') });
+    h.mail.put(INBOX1, { author: "signed@unknown.example", date: arrived(h), structure: part('application/x-pkcs7-mime; smime-type="signed-data"; name=smime.p7m') });
+    for (let tick = 0; tick < 3; tick += 1) {
+      await h.engine.tick();
+    }
+    const reasons = Object.fromEntries(h.log().map((entry) => [entry.sender, entry.reason]));
+    expect(reasons).toEqual({
+      "cut@unknown.example": "unreadable",
+      "deep@unknown.example": "unreadable",
+      "odd@unknown.example": "unreadable",
+      "twice@unknown.example": "unreadable",
+      "quoted@unknown.example": "encrypted",
+      "signed@unknown.example": "ai-below",
+    });
+    expect(h.ai.calls).toHaveLength(1);
+  });
+
   it("counts as not scored in a test", async () => {
     const h = await ready();
     const msg = h.mail.put(INBOX1, { author: "a@unknown.example", date: arrived(h), headers: { "content-type": ["multipart/encrypted; boundary=x"] } });
