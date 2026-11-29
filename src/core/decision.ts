@@ -818,14 +818,22 @@ export class MessageReader {
    * block command only moves such a message, and "Block anyway" says that it lists a sender whose From the server failed.
    * For the original sender of a wrapped forward that is the From of the forwarding mailbox, as for a sender on the white
    * list: a forward the server failed is not known to come from that mailbox, nor its original sender to be real.
+   * `own`: the user's own addresses, when the caller knows them: next to other authors in From they are never the
+   * sender (see resolveEffectiveSender).
    */
-  async effectiveSender(state: AppState, forgedToo = false): Promise<EffectiveSender> {
-    const effective = await resolveEffectiveSender(await this.fromValue(), state.forwardingMailboxes, state.settings.forwardLabels, {
-      parseAddresses: this.parse,
-      headers: () => this.headers(),
-      attachedMessageFrom: () => this.mail.attachedMessageFrom(this.message.id, this.message.subject),
-      bodyText: () => this.forwardText(),
-    });
+  async effectiveSender(state: AppState, forgedToo = false, own?: ReadonlySet<string>): Promise<EffectiveSender> {
+    const effective = await resolveEffectiveSender(
+      await this.fromValue(),
+      state.forwardingMailboxes,
+      state.settings.forwardLabels,
+      {
+        parseAddresses: this.parse,
+        headers: () => this.headers(),
+        attachedMessageFrom: () => this.mail.attachedMessageFrom(this.message.id, this.message.subject),
+        bodyText: () => this.forwardText(),
+      },
+      own,
+    );
     if (effective.sender === null) {
       return effective;
     }
@@ -1104,7 +1112,18 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   const usualId = state.authServ.usual(message.accountId);
   // What tells who sent a forwarded message, as the sender is resolved: a request goes only while it holds.
   const resolvedWith = forwardResolution(state.settings);
-  const effective = await reader.effectiveSender(state);
+  /** The user's own addresses, or null while they are not known. Without those of the check they are read for a From of several authors. */
+  let ownAddresses: ReadonlySet<string> | null = deps.own ?? null;
+  let effective = await reader.effectiveSender(state, false, deps.own);
+  if (deps.own === undefined && effective.authors !== undefined) {
+    ownAddresses = await mail.identities().then(
+      (identities) => new Set(identities.map((identity) => normalizeAddress(identity.email) ?? "")),
+      () => null,
+    );
+    if (ownAddresses !== null) {
+      effective = await reader.effectiveSender(state, false, ownAddresses);
+    }
+  }
   // The identity of the message, by which its tries are counted and its requests noted.
   const copy = await processedId(message);
   /** Counts one more try of a kind for this message, and says whether it was the last one: the third. */
@@ -1171,17 +1190,13 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
 
   /**
    * The other authors that count. One of the user's own addresses among them never does: anybody can write the address
-   * they send to as a second author, and it must neither keep a stranger's message from being scored nor a blocked
-   * sender's out of Spam. The message is then decided by its sender as any other, and, as for every From of several
-   * authors, a verdict lists nobody, so the user's own address is never listed. When the user's addresses cannot be
-   * read, every other author counts, as before.
+   * they send to next to their own, before it or after it, and it must neither keep a stranger's message from being
+   * scored nor a blocked sender's out of Spam. The sender is then the first author that is not the user's own (see
+   * resolveEffectiveSender), the message is decided by it as any other, and, as for every From of several authors, a
+   * verdict lists nobody, so the user's own address is never listed. When the user's addresses cannot be read, every
+   * author counts, as before.
    */
-  const others = coAuthorsOf(effective);
-  const ownAddresses: ReadonlySet<string> | null =
-    others.length === 0
-      ? null
-      : (deps.own ?? (await mail.identities().then((identities) => new Set(identities.map((identity) => normalizeAddress(identity.email) ?? "")), () => null)));
-  const coAuthors = others.filter((author) => ownAddresses?.has(author.address) !== true);
+  const coAuthors = coAuthorsOf(effective).filter((author) => ownAddresses?.has(author.address) !== true);
   const coAuthorListed = (): boolean => coAuthors.some((author) => matchSender(state.entries, author, message.accountId) !== null);
   /**
    * True when another author does not agree with the entry that decides the sender (`decided`, null for a sender on

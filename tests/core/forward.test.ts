@@ -68,6 +68,25 @@ describe("effective sender", () => {
     expect(calls).toEqual([]);
   });
 
+  it("never takes one of the user's own addresses for the sender next to other authors, in whatever order", async () => {
+    const own = new Set(["me@mycompany.example", "me@gmail.com"]);
+    const from = (raw: string) => resolveEffectiveSender(raw, FORWARDERS, DEFAULT_FORWARD_LABELS, sources({}), own);
+    for (const raw of ["me@mycompany.example, cold@outreach.example", "cold@outreach.example, me@mycompany.example", "me@gmail.com, me@mycompany.example, cold@outreach.example"]) {
+      const result = await from(raw);
+      expect(result.sender?.address).toBe("cold@outreach.example");
+      // Every author stays with the result: a From of several authors lists nobody.
+      expect(result.authors?.map((author) => author.address).sort()).toEqual(raw.split(", ").sort());
+    }
+    // A From of the user's own addresses alone is the user's, and so is one address alone.
+    expect((await from("me@mycompany.example, me@gmail.com")).sender?.address).toBe("me@mycompany.example");
+    expect((await from("me@gmail.com")).sender?.address).toBe("me@gmail.com");
+    // The first author that is not the user's own may be a forwarding mailbox: the forward is resolved as always.
+    const forwarded = await resolveEffectiveSender("me@mycompany.example, office@partner.example", FORWARDERS, DEFAULT_FORWARD_LABELS, sources({ headers: { "x-original-from": ["cold@outreach.example"] } }), own);
+    expect(forwarded).toMatchObject({ sender: { address: "cold@outreach.example" }, forwarder: "office@partner.example" });
+    // Without the user's addresses, the first author is the sender, as before.
+    expect((await resolve("me@mycompany.example, cold@outreach.example")).result.sender?.address).toBe("me@mycompany.example");
+  });
+
   it("is unknown when From cannot be parsed", async () => {
     expect((await resolve("undisclosed")).result).toEqual({ sender: null, forwarder: null, source: "from" });
   });

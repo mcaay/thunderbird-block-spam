@@ -7,7 +7,7 @@ import { explicitFailure, spfFailure, trustFailure } from "../../src/core/authRe
 import { decideMessage } from "../../src/core/decision";
 import { fittingAction, secondAction } from "../../src/core/logAction";
 import type { LogEntry } from "../../src/core/types";
-import { accessPoint, harness, HOUR, INBOX1, JUNK1, SCREEN1 } from "../helpers/harness";
+import { accessPoint, harness, HOUR, INBOX1, JUNK1, SCREEN1, SENT1 } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
 
 const SERVER = "mx.mycompany.example";
@@ -47,14 +47,44 @@ describe("the user's own address as another author in From", () => {
     expect(black(h)).toEqual([]);
   });
 
+  it("is never the sender when it stands first: the first author that is not the user's own is", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    const msg = h.mail.put(INBOX1, { author: "me@mycompany.example, cold@outreach.example", date: arrived(h) });
+    // A From of the user's own addresses alone is the user's, as before.
+    const mine = h.mail.put(INBOX1, { author: "me@mycompany.example, me@gmail.com", date: arrived(h) });
+    await h.engine.tick();
+    expect(h.ai.calls.map((call) => call.payload.split("\n")[0])).toEqual(["From: cold@outreach.example"]);
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+    expect(h.mail.ids(INBOX1)).toEqual([mine.id]);
+    expect(h.log()).toMatchObject([
+      { sender: "cold@outreach.example", outcome: "spam", action: "junk", reason: "ai-above", detail: "" },
+      { sender: "me@mycompany.example", outcome: "trusted" },
+    ]);
+    expect(black(h)).toEqual([]);
+    // Block acts on the stranger too, never on the user's own address.
+    const again = h.mail.put(INBOX1, { author: "me@mycompany.example, cold@outreach.example", date: arrived(h) });
+    expect((await h.engine.describeSender(again)).address).toBe("cold@outreach.example");
+    expect((await h.engine.runCommand("block-address", [again])).plan).toMatchObject({ targets: [{ kind: "address", value: "cold@outreach.example" }], movedOwn: 0 });
+    expect(black(h)).toEqual(["cold@outreach.example"]);
+    // The user's own copy of a message written with somebody else is left alone, as any own copy.
+    const copy = h.mail.put(SENT1, { author: "me@mycompany.example, partner@agency.example", outgoing: true });
+    expect((await h.engine.runCommand("block-address", [copy])).plan).toMatchObject({ targets: [], ignoredOwn: 1, moves: [], entriesChanged: false });
+    expect(h.mail.ids(SENT1)).toEqual([copy.id]);
+  });
+
   it("does not keep a blocked sender's message out of Spam", async () => {
     const h = await ready();
     h.state.addEntry({ list: "black", kind: "domain", value: "outreach.example", scope: "all", source: "manual" }, 1);
     const msg = h.mail.put(INBOX1, { author: "cold@outreach.example, me@mycompany.example", date: arrived(h) });
+    const first = h.mail.put(INBOX1, { author: "me@mycompany.example, spam@outreach.example", date: arrived(h) });
     await h.engine.tick();
     expect(h.ai.calls).toHaveLength(0);
-    expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
-    expect(h.log()).toMatchObject([{ sender: "cold@outreach.example", outcome: "blocked", reason: "black-domain" }]);
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id, first.id]);
+    expect(h.log()).toMatchObject([
+      { sender: "cold@outreach.example", outcome: "blocked", reason: "black-domain" },
+      { sender: "spam@outreach.example", outcome: "blocked", reason: "black-domain" },
+    ]);
   });
 
   it("still leaves a message where it is when another author is somebody the user writes to", async () => {
@@ -83,6 +113,8 @@ describe("the user's own address as another author in From", () => {
     };
     const first = h.mail.put(INBOX1, { author: "cold@outreach.example, me@mycompany.example", date: arrived(h) });
     expect(await decideMessage(deps, first)).toMatchObject({ outcome: "passed", reason: "ai-below" });
+    const reversed = h.mail.put(INBOX1, { author: "me@mycompany.example, late@outreach.example", date: arrived(h) });
+    expect(await decideMessage(deps, reversed)).toMatchObject({ sender: "late@outreach.example", outcome: "passed", reason: "ai-below" });
     const second = h.mail.put(INBOX1, { author: "other@outreach.example, me@mycompany.example", date: arrived(h) });
     h.mail.identities = async () => {
       throw new Error("identities unavailable");

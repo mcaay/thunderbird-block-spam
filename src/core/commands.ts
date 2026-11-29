@@ -234,6 +234,14 @@ export function applyCommand(
       }
       continue;
     }
+    const firstAuthor = item.effective.authors?.[0];
+    if (list === "black" && firstAuthor !== undefined && ownAddresses.has(firstAuthor.address) && isOwnCopy(state, item.message)) {
+      // The user's own copy of a message whose From names the user first and others after (its sender is then the
+      // first author that is not the user's own, see resolveEffectiveSender): Block leaves it alone and lists nobody,
+      // as for any own copy.
+      plan.ignoredOwn += 1;
+      continue;
+    }
     if (list === "black" && sender !== null && item.effective.recovered === true) {
       // Only an address found in a From that holds no plain address: it tells what the From shows, not who sent the
       // message, and may be the address of somebody the user writes to. Block moves the message and lists nobody, so

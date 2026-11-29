@@ -1151,7 +1151,7 @@ export class Engine {
             }
             // One reader, so that the headers are read once for the sender, its arrival and its verification.
             const reader = new MessageReader(mail, message, undefined, (raw) => this.parsedAddresses(raw));
-            const effective = await reader.effectiveSender(state);
+            const effective = await reader.effectiveSender(state, false, context.own);
             if (effective.sender === null) {
               continue;
             }
@@ -1385,7 +1385,7 @@ export class Engine {
     const selected: CommandMessage[] = [];
     for (const message of messages) {
       // A sender whose From the server failed is not listed by Block, only by "Block anyway", and the command says so: only Block reads it.
-      const effective = await new MessageReader(mail, message).effectiveSender(state, command.startsWith("block"));
+      const effective = await new MessageReader(mail, message).effectiveSender(state, command.startsWith("block"), context.own);
       const location = context.isJunk(message.folder)
         ? "junk"
         : message.folder !== null && screening.has(folderKey(message.folder))
@@ -1543,7 +1543,7 @@ export class Engine {
   async describeSender(message: MessageInfo): Promise<SenderInfo> {
     const { state, mail } = this.deps;
     const context = await this.context();
-    const effective = await new MessageReader(mail, message).effectiveSender(state, true);
+    const effective = await new MessageReader(mail, message).effectiveSender(state, true, context.own);
     const sender = effective.sender;
     const where = { accountId: message.accountId, messageId: message.headerMessageId, copy: await processedId(message) };
     if (sender === null) {
@@ -1860,7 +1860,7 @@ export class Engine {
       }
       const reader = new MessageReader(mail, message);
       const resolvedWith = forwardResolution(state.settings);
-      const effective = await reader.effectiveSender(state);
+      const effective = await reader.effectiveSender(state, false, context.own);
       // The user asked for the test, so every request may go, and each service that gets the mail is on the record.
       const sent: Dispatch[] = [];
       const copy = await processedId(message);

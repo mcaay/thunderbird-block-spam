@@ -158,6 +158,12 @@ export async function resolveEffectiveSender(
   forwardingMailboxes: ReadonlySet<string>,
   labels: readonly string[],
   sources: ForwardSources,
+  /**
+   * The user's own addresses, normalized, when they are known. In a From of several authors they do not count: the
+   * sender is the first author that is not one of them, in whatever order From names them, so that the address a
+   * stranger writes to never stands for the stranger. A From of the user's own addresses alone is the user's.
+   */
+  own?: ReadonlySet<string>,
 ): Promise<EffectiveSender> {
   let parsed: string[];
   try {
@@ -170,7 +176,7 @@ export async function resolveEffectiveSender(
   // an author on a list is seen whichever mailbox hides it. Such a recovered author is looked up on the lists, and
   // never listed or learned: as the sender it is `recovered`, and next to another author it makes several.
   const { senders: authors, recovered } = sourceSenders(parsed);
-  const from = authors[0];
+  const from = (own === undefined ? undefined : authors.find((author) => !own.has(author.address))) ?? authors[0];
   if (from === undefined) {
     // No mailbox gives an address: an address found in the raw value is looked up, and nothing more.
     const found = addressLike(rawFrom);
