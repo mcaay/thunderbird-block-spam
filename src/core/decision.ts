@@ -43,6 +43,8 @@ export const REASONS = {
   aiNoHeader: "ai-no-header",
   /** Scored as spam, but the verification does not come from the account's server: nothing is put on the black list. */
   aiForeign: "ai-foreign",
+  /** Scored as spam while the account's server is still learned from mail of the white list: nothing is put on the black list yet. */
+  aiServerLearning: "ai-server-learning",
   /** Scored as spam, but the account's server writes headers that name no server, which prove nothing: nothing is listed. */
   aiUnnamed: "ai-unnamed",
   /** Not above the cutoff, and the user trusts senders whose mail passed: the verified address went on the white list. */
@@ -74,6 +76,8 @@ export const REASONS = {
   replyToOwn: "reply-to-own",
   /** Whether the message answers one of the user's own could not be checked three times, and the user keeps such replies from AI services. */
   replyUnchecked: "reply-unchecked",
+  /** None of the messages a reply names was found at three checks, and the user keeps such replies from AI services. */
+  replyNotFound: "reply-not-found",
   senderUnparsed: "sender-unparsed",
   noJunkFolder: "no-junk-folder",
   noScreeningFolder: "no-screening-folder",
@@ -500,13 +504,21 @@ interface ReplyLookup {
   unchecked: boolean;
 }
 
-/** The messages whose replied-to mail was not found once: the next check scores them. In memory, like the tries above. */
-const replyWaits = perState(() => new TryCounter(2));
-/** True the first time a reply's own message is not found: the decision waits once, for a Sent folder still loading. */
-const firstReplyWait = (state: AppState, key: string): boolean => !replyWaits(state).last(key);
-
 /** The messages found to answer one of the user's own, so that a later try whose lookup fails still knows it. In memory. */
 const confirmedReplies = perState(() => new Set<string>());
+/** The replies whose original message was looked for at three checks, so that a later try does not wait again. In memory. */
+const awaitedReplies = perState(() => new Set<string>());
+
+/** Adds a key to a memory of at most 1000 keys, the oldest going first. */
+function remember(memory: Set<string>, key: string): void {
+  if (!memory.has(key) && memory.size >= 1000) {
+    const oldest = memory.values().next().value;
+    if (oldest !== undefined) {
+      memory.delete(oldest);
+    }
+  }
+  memory.add(key);
+}
 
 /** Remembers that a message answers one of the user's own (`found`), and says whether it was found now or before. */
 function answersOwnMessage(state: AppState, key: string, found: boolean): boolean {
@@ -514,25 +526,78 @@ function answersOwnMessage(state: AppState, key: string, found: boolean): boolea
   if (!found) {
     return confirmed.has(key);
   }
-  if (!confirmed.has(key) && confirmed.size >= 1000) {
-    const oldest = confirmed.values().next().value;
-    if (oldest !== undefined) {
-      confirmed.delete(oldest);
-    }
-  }
-  confirmed.add(key);
+  remember(confirmed, key);
   return true;
 }
 
 /**
- * The Message-IDs a reply names, without angle brackets: In-Reply-To first, then the newest References, the newest
- * first, at most one more than REPLY_REFERENCES in all, so that each message costs a bounded number of lookups.
+ * Counts one more check of a reply whose original message is not found, and says whether it waited enough: true at
+ * the third check, as for a message that cannot be read, and at every later try of the same message, which a change
+ * that defers its decision after the wait brings.
+ */
+function awaitedReply(state: AppState, key: string): boolean {
+  const awaited = awaitedReplies(state);
+  if (awaited.has(key)) {
+    return true;
+  }
+  if (!lastUnreadableTry(state, `reply-wait ${key}`)) {
+    return false;
+  }
+  remember(awaited, key);
+  return true;
+}
+
+/** The longest Message-ID that is read: the longest line RFC 5322 allows, since an id is never folded. */
+const MESSAGE_ID_LIMIT = 998;
+
+/** The ids in angle brackets of a text from its start, at most `count`: one pass that stops after them. */
+function firstIds(text: string, count: number): string[] {
+  const ids: string[] = [];
+  for (const match of text.matchAll(new RegExp(`<([^<>\\s]{1,${MESSAGE_ID_LIMIT}})>`, "g"))) {
+    ids.push(match[1] as string);
+    if (ids.length >= count) {
+      break;
+    }
+  }
+  return ids;
+}
+
+/**
+ * The ids in angle brackets of a text from its end, the newest first, at most `count`, as firstIds reads them: one
+ * pass from the end that stops after them, so that neither a long header nor a long run of other text hides the
+ * newest ones or costs time.
+ */
+function newestIds(text: string, count: number): string[] {
+  const ids: string[] = [];
+  /** Where the ">" of the id being read stands, or -1 outside one. */
+  let end = -1;
+  for (let index = text.length - 1; index >= 0 && ids.length < count; index -= 1) {
+    const char = text.charAt(index);
+    if (char === ">") {
+      end = index;
+    } else if (end < 0) {
+      continue;
+    } else if (char === "<") {
+      if (end - index > 1) {
+        ids.push(text.slice(index + 1, end));
+      }
+      end = -1;
+    } else if (/\s/.test(char) || end - index > MESSAGE_ID_LIMIT) {
+      end = -1;
+    }
+  }
+  return ids;
+}
+
+/**
+ * The Message-IDs a reply names, without angle brackets: In-Reply-To first, then the newest References, read from the
+ * end of all its values, the newest first, at most one more than REPLY_REFERENCES in all, so that each message costs
+ * a bounded number of lookups. Every id up to the longest line RFC 5322 allows is read.
  */
 function repliedIds(headers: Record<string, string[]>): string[] {
-  const ids = (values: readonly string[] | undefined): string[] =>
-    [...(values ?? []).join(" ").slice(0, 20000).matchAll(/<([^<>\s]{1,250})>/g)].map((match) => match[1] as string);
-  const all = [...ids(headers["in-reply-to"]), ...ids(headers["references"]).slice(-REPLY_REFERENCES).reverse()];
-  return [...new Set(all)].slice(0, REPLY_REFERENCES + 1);
+  const parents = firstIds((headers["in-reply-to"] ?? []).join(" "), REPLY_REFERENCES + 1);
+  const references = newestIds((headers["references"] ?? []).join(" "), REPLY_REFERENCES);
+  return [...new Set([...parents, ...references])].slice(0, REPLY_REFERENCES + 1);
 }
 
 /** Decisions that were not made: the message is left for the next check. See isDeferred. */
@@ -1075,6 +1140,27 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     entry.unread = true;
   }
 
+  /**
+   * The other authors From names: every outer author but the sender, also of a wrapped forward, and every other
+   * mailbox of the source that names the original sender of a wrapped forward. Only this message's own forwarding
+   * mailbox is left out, never every configured one: one of them on a list makes whom the message is from unclear.
+   */
+  const coAuthors = [...(effective.authors ?? []), ...(effective.originalAuthors ?? [])].filter(
+    (author) => author.address !== effective.sender?.address && author.address !== effective.forwarder,
+  );
+  const coAuthorListed = (): boolean => coAuthors.some((author) => matchSender(state.entries, author, message.accountId) !== null);
+  /**
+   * True when another author does not agree with the entry that decides the sender (`decided`, null for a sender on
+   * neither list): one is on a list while the sender is on none, or on the other list (one blocked, one trusted).
+   * Whom the message is from is not clear then, in whatever order From names them: it is not sent anywhere, stays
+   * where it is, and nobody is listed. Asked again wherever the decision looks at the lists again.
+   */
+  const authorsDisagree = (decided: Entry | null): boolean =>
+    coAuthors.some((author) => {
+      const other = matchSender(state.entries, author, message.accountId);
+      return other !== null && (decided === null || other.list !== decided.list);
+    });
+
   /** The decision is about a sender on neither list: one that is listed by the time of the move is decided by the list. */
   let unlisted = false;
   /**
@@ -1129,13 +1215,13 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     }
     /**
      * Asked right before each change to the message (the read state, the move): observation mode still off,
-     * protection still on, the same entry (or none) deciding the sender, the verdict still counting, the same folder
-     * to move to.
+     * protection still on, the same entry (or none) deciding the sender, no other author that disagrees with it, the
+     * verdict still counting, the same folder to move to.
      */
     const proceed = async (): Promise<boolean> => {
       const now = listed();
       const same = now === null || decidedBy === null ? now === decidedBy : keyOf(now) === keyOf(decidedBy) && now.list === decidedBy.list;
-      return !observing() && active() && same && counts() && sameFolder(await targetOf(action), target);
+      return !observing() && active() && same && !authorsDisagree(decidedBy) && counts() && sameFolder(await targetOf(action), target);
     };
     try {
       // Mail moved to Junk is marked read, when the user wants that.
@@ -1169,9 +1255,16 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   // setting for mail without a verdict, and an AI verdict lists nobody for it. A From that Thunderbird failed to
   // parse decides nothing before the third try (below).
 
+  /** Several authors, and whom the message is from is not clear (see authorsDisagree): it stays, not sent, and nobody is listed. */
+  const severalAuthors = (): Promise<LogEntry> => finish("no-verdict", "none", REASONS.severalAuthors, "");
+
   const byList = (match: Entry): Promise<LogEntry> => {
     // Decided by the list now, also when an AI verdict came first.
     verdict = null;
+    if (authorsDisagree(match)) {
+      // Another author is on the other list, also when one of them was listed while the message was handled.
+      return severalAuthors();
+    }
     listedBy = match;
     return match.list === "white"
       ? finish("trusted", "none", matchReason(match), matchDetail(match))
@@ -1190,19 +1283,10 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     return lastUnreadableTry(state, `${message.accountId} ${message.id}`) ? finish("no-verdict", "none", REASONS.unreadable, "") : defer();
   }
 
-  /**
-   * The other authors From names: every outer author but the sender, also of a wrapped forward, and every other
-   * mailbox of the source that names the original sender of a wrapped forward. Only this message's own forwarding
-   * mailbox is left out, never every configured one: one of them on a list makes whom the message is from unclear.
-   */
-  const coAuthors = [...(effective.authors ?? []), ...(effective.originalAuthors ?? [])].filter(
-    (author) => author.address !== effective.sender?.address && author.address !== effective.forwarder,
-  );
-  const coAuthorListed = (): boolean => coAuthors.some((author) => matchSender(state.entries, author, message.accountId) !== null);
-  // Several authors in From, one of them on a list although the sender is not: whom the message is from is not clear,
-  // so it is not sent anywhere, stays where it is, and nobody is listed.
-  if (listed() === null && coAuthorListed()) {
-    return finish("no-verdict", "none", REASONS.severalAuthors, "");
+  // Several authors in From, one of them on a list although the sender is not, or one blocked and one trusted: whom
+  // the message is from is not clear, so it is not sent anywhere, stays where it is, and nobody is listed.
+  if (authorsDisagree(listed())) {
+    return severalAuthors();
   }
 
   // A reply from an unknown sender to mail of the user's own: the user's message may not have been learned yet (sent
@@ -1211,6 +1295,10 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   let answersOwn = false;
   /** Whether the message answers one of the user's own could not be checked: the lookup failed. */
   let replyUnchecked = false;
+  /** The message names messages it answers, and none of them was found to be the user's own. */
+  let unfound = false;
+  /** The user keeps replies whose original message is not found away from AI services (off by default, and for settings stored before it). */
+  const keepsUnfound = (): boolean => (state.settings as { keepUnfoundReplies?: boolean }).keepUnfoundReplies === true;
   // Also for a From that gives no sender: its text can quote the user's own message all the same.
   if (listed() === null) {
     const headers = await readHeaders();
@@ -1235,18 +1323,31 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
         return lastUnreadableTry(state, `reply-check ${key}`) ? finish("no-verdict", "none", REASONS.replyUnchecked, "") : defer();
       }
     }
-    if (ids.length > 0 && !answersOwn && listed() === null && firstReplyWait(state, key)) {
-      // None of them is the user's own message yet: the decision waits once, then scores as before.
+    unfound = ids.length > 0 && !answersOwn;
+    if (unfound && listed() === null && !awaitedReply(state, key)) {
+      // None of them is the user's own message yet: a message sent from another device is found only once Thunderbird
+      // has loaded its Sent folder. The decision waits, and the third time it goes on as before.
       return defer();
     }
+    if (unfound && listed() === null && keepsUnfound()) {
+      // The user keeps such replies away from AI services too: nothing is sent, and the message stays.
+      return finish("no-verdict", "none", REASONS.replyNotFound, "");
+    }
   }
-  /** The user keeps replies to their own messages away from AI services, and this one is such a reply or may be. */
-  const keptAsReply = (): boolean => (answersOwn || replyUnchecked) && state.settings.neverSendReplies;
+  /**
+   * The user keeps replies to their own messages away from AI services, and this one is such a reply or may be; or the
+   * user keeps replies whose original message is not found, and this one is such a reply.
+   */
+  const keptAsReply = (): boolean => ((answersOwn || replyUnchecked) && state.settings.neverSendReplies) || (unfound && keepsUnfound());
 
   // For a wrapped forward whose original sender is unknown, the forwarding
   // mailbox's own list status is never used: the sender is simply unknown.
   const match = listed();
   if (match !== null) {
+    if (authorsDisagree(match)) {
+      // Listed meanwhile, as by the recipients the lookup above learns: another author is on the other list.
+      return severalAuthors();
+    }
     if (match.list === "white") {
       // The white list trusts a From that the account's server explicitly failed no more: it is not sent anywhere.
       // It is left where it is, whatever the setting for mail without a verdict, because a sender the user writes
@@ -1388,7 +1489,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     return byList(later);
   }
   if (coAuthorListed()) {
-    return finish("no-verdict", "none", REASONS.severalAuthors, "");
+    return severalAuthors();
   }
   if (result.cancelled || !active() || !accountAsksAi(state.settings, message.accountId)) {
     // The account kept away from AI services meanwhile: the next check takes the path without a verdict.
@@ -1464,7 +1565,8 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     return finish("spam", "junk", REASONS.aiUnverified, check.summary);
   }
   if (check.kind === "unknown") {
-    return finish("spam", "junk", check.why === "no-header" ? REASONS.aiNoHeader : check.why === "unnamed" ? REASONS.aiUnnamed : REASONS.aiForeign, "");
+    const reasons = { "no-header": REASONS.aiNoHeader, unnamed: REASONS.aiUnnamed, learning: REASONS.aiServerLearning, foreign: REASONS.aiForeign } as const;
+    return finish("spam", "junk", reasons[check.why], "");
   }
   if (target.kind === "domain" && !check.domain) {
     // The server established only a host below the registrable domain (news.example.com): the rest of the domain
@@ -1515,6 +1617,33 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   return finish("spam", "junk", REASONS.aiAbove, detail);
 }
 
+/** What the lookup of the messages a reply names needs. */
+type ReplyDeps = Pick<DecisionDeps, "state" | "mail" | "now" | "own" | "specialFolders">;
+
+/**
+ * Whether a message answers one of the user's own, for a test of selected messages while the user keeps such replies
+ * away from AI services: the lookup of decideMessage in a form that only finds, so that no recipient is learned and no
+ * entry made. "own" when it answers one (also one an earlier decision found), "unchecked" when the lookup failed, null
+ * when it names none of the user's messages, or when its headers cannot be read (the text is then withheld anyway).
+ */
+export async function repliesToOwn(deps: ReplyDeps, message: MessageInfo, headers: Promise<Record<string, string[]>>): Promise<"own" | "unchecked" | null> {
+  let read: Record<string, string[]>;
+  try {
+    read = await headers;
+  } catch {
+    return null;
+  }
+  const ids = repliedIds(read);
+  if (ids.length === 0) {
+    return null;
+  }
+  if (confirmedReplies(deps.state).has(`${message.accountId} ${message.id}`)) {
+    return "own";
+  }
+  const lookup = await learnRepliedTo(deps, message, ids, false);
+  return lookup.found ? "own" : lookup.unchecked ? "unchecked" : null;
+}
+
 /**
  * Whether a server received a message: its headers hold a Received line or a header a receiving server writes on
  * delivery (see deliveredBy). A copy of the user's own message outside a Sent folder holds none of them: one that
@@ -1538,9 +1667,10 @@ function receivedBy(headers: Record<string, string[]>): boolean {
  * found: `found` when one of the user's own was found, `incomplete` when a recipient of it could not be read (it is
  * the user's own all the same), and `unchecked` when the lookup failed somewhere (the folders or the user's addresses
  * could not be read, the copies of an id could not all be read or were too many, or the authors or the headers of a
- * copy could not be read where they decide), so that a message not found may still answer the user's own.
+ * copy could not be read where they decide), so that a message not found may still answer the user's own. With
+ * `learn` false it only finds: no recipient is learned, and nothing is stored.
  */
-async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: readonly string[]): Promise<ReplyLookup> {
+async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readonly string[], learn = true): Promise<ReplyLookup> {
   const { state, mail, now } = deps;
   let sent: FolderRef[] = [];
   let receiving: FolderRef[] = [];
@@ -1615,6 +1745,9 @@ async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: rea
         continue;
       }
       found = true;
+      if (!learn) {
+        return { found, incomplete: false };
+      }
       const { addresses, unreadable } = await recipientsOf(copy, (raw) => mail.parseAddresses(raw));
       // A recipient that cannot be parsed is not learned: the lookup is incomplete.
       incomplete ||= unreadable !== null;

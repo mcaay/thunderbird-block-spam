@@ -1305,6 +1305,46 @@ describe("test tools", () => {
     expect(h.log()[1]?.sentTo).toBeUndefined();
   });
 
+  it("keeps replies to the user's own messages away from AI services in a test while the user keeps them so, and learns nobody from them", async () => {
+    const h = await harness();
+    h.state.accessPoints = [accessPoint()];
+    h.state.settings.neverSendReplies = true;
+    const mine = h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["anna@client.example"], date: h.clock.now - 30 * DAY });
+    const reply = h.mail.put(INBOX1, { author: "eve@other.example", headers: { references: [`<${mine.headerMessageId}>`] } });
+    const other = h.mail.put(INBOX1, { author: "cold@outreach.example", headers: { "in-reply-to": ["<never-sent@outreach.example>"] } });
+    const before = h.state.entries.size;
+    h.mail.bodyReads = 0;
+    expect(await h.engine.scoreSelected([reply, other])).toEqual({ scored: 1, failed: 1 });
+    expect(h.ai.calls.map((call) => call.payload.split("\n")[0])).toEqual(["From: cold@outreach.example"]);
+    expect(h.mail.bodyReads).toBe(1);
+    expect(h.state.entries.size).toBe(before);
+    expect(h.log()[0]).toMatchObject({ test: true, outcome: "no-verdict", reason: "reply-to-own", sender: "eve@other.example" });
+    expect(h.log()[0]?.sentTo).toBeUndefined();
+
+    // A lookup that fails keeps it too; switched off, the reply is sent as before.
+    const find = h.mail.findByMessageId.bind(h.mail);
+    h.mail.findByMessageId = () => {
+      throw new Error("lookup failed");
+    };
+    expect(await h.engine.scoreSelected([reply])).toEqual({ scored: 0, failed: 1 });
+    expect(h.log()[2]).toMatchObject({ test: true, outcome: "no-verdict", reason: "reply-unchecked" });
+    h.mail.findByMessageId = find;
+    h.state.settings.neverSendReplies = false;
+    expect(await h.engine.scoreSelected([reply])).toEqual({ scored: 1, failed: 0 });
+    expect(h.ai.calls).toHaveLength(2);
+
+    // Switched on after the lookup was left out: the check right before the request sees it, and nothing is sent.
+    h.ai.score = async (_point: unknown, _prompt: string, _payload: string, guard?: SendGuard) => {
+      h.state.settings.neverSendReplies = true;
+      await sendThrough(guard);
+      return 0.9;
+    };
+    expect(await h.engine.scoreSelected([reply])).toEqual({ scored: 0, failed: 1 });
+    expect(h.log().at(-1)).toMatchObject({ test: true, outcome: "no-verdict", reason: "undecided" });
+    expect(h.log().at(-1)?.sentTo).toBeUndefined();
+    expect(h.state.entries.size).toBe(before);
+  });
+
   it("sends nothing more of a test once a reset began or its service was switched off, and says that it was not decided", async () => {
     const h = await harness();
     h.state.accessPoints = [accessPoint()];
