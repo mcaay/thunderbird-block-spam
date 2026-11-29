@@ -2013,6 +2013,18 @@ describe("trusting senders whose mail passed", () => {
     expect(h.log().filter((entry) => entry.reason === "ai-below-trusted")).toEqual([]);
   });
 
+  it("trusts nobody whose message was scored without its text, which Thunderbird did not give", async () => {
+    const h = await trusting();
+    h.mail.failBody = true;
+    h.mail.put(INBOX1, { author: "anna@newclient.example", date: arrived(h), headers: verifiedBy("newclient.example") });
+    for (let tick = 0; tick < 3; tick += 1) {
+      await h.engine.tick();
+    }
+    expect(h.ai.calls.map((call) => call.payload.endsWith("\n\n"))).toEqual([true]);
+    expect(h.log()).toMatchObject([{ outcome: "passed", reason: "ai-below" }]);
+    expect(whiteBy(h, "ai")).toEqual([]);
+  });
+
   it("stores the white list entry with the log entry or not at all", async () => {
     const h = await trusting();
     const set = h.store.set.bind(h.store);
