@@ -787,7 +787,7 @@ export class Engine {
           old.push(seen.id);
           continue;
         }
-        await this.handleIncoming(context, message);
+        await this.handleIncoming(context, message, seen);
       }
       return true;
     } finally {
@@ -850,9 +850,10 @@ export class Engine {
     }
   }
 
-  private async handleIncoming(context: Context, message: MessageInfo): Promise<void> {
+  /** `checked`: whether it was handled already, as the tick found right before, with nothing handled since. */
+  private async handleIncoming(context: Context, message: MessageInfo, checked?: { id: string; done: boolean }): Promise<void> {
     const { state, now } = this.deps;
-    const { id, done } = await this.seen("in", message);
+    const { id, done } = checked ?? (await this.seen("in", message));
     if (done) {
       return;
     }
@@ -939,7 +940,7 @@ export class Engine {
         for await (const page of mail.allMessages(folder)) {
           for (const message of page) {
             // One reader, so that the headers are read once for the sender and its verification.
-            const reader = new MessageReader(mail, message);
+            const reader = new MessageReader(mail, message, undefined, (raw) => this.parsedAddresses(raw));
             const effective = await reader.effectiveSender(state);
             if (effective.sender === null) {
               continue;
@@ -1560,31 +1561,31 @@ export class Engine {
       const effective = await reader.effectiveSender(state);
       // The user asked for the test, so every request may go, and each service that gets the mail is on the record.
       const sent: Dispatch[] = [];
-      const tested = async (fields: Pick<LogEntry, "outcome" | "reason" | "detail">): Promise<LogEntry> =>
+      const copy = await processedId(message);
+      const tested = (fields: Pick<LogEntry, "outcome" | "reason" | "detail">): LogEntry =>
         logEntry(message, now(), context.accountName(message.accountId), {
           sender: effective.sender?.address ?? "",
           via: effective.forwarder ?? "",
           test: true,
           ...fields,
-          ...copyOf(message, await processedId(message)),
+          ...copyOf(message, copy),
           ...sentFields(sent),
         });
       if (!allowed(message)) {
         // The user keeps this account away from AI services, also when it asked them only after the question: a test
         // does not send its mail either. Nothing more of it is read, and it counts as not scored.
         summary.failed += 1;
-        await state.log(await tested({ outcome: "no-verdict", reason: REASONS.aiOffAccount, detail: "" }));
+        await state.log(tested({ outcome: "no-verdict", reason: REASONS.aiOffAccount, detail: "" }));
         continue;
       }
       /** A forward whose original sender cannot be found, which the user keeps away from AI services: a test keeps it too. */
       const forwardKept = (): boolean => forwardKeptAway(effective, state.settings);
       if (forwardKept()) {
         summary.failed += 1;
-        await state.log(await tested({ outcome: "no-verdict", reason: REASONS.forwardUnresolved, detail: "" }));
+        await state.log(tested({ outcome: "no-verdict", reason: REASONS.forwardUnresolved, detail: "" }));
         continue;
       }
       const payload = await reader.payload(effective);
-      const copy = await processedId(message);
       /**
        * The lists do not count for a test; the account, the choice for forwards, the service (still switched on, and
        * one the user confirmed as it was then) and a reset do.
@@ -1605,13 +1606,13 @@ export class Engine {
       } catch (error) {
         // The mail may have gone out before the failure: an entry says where, and the failure goes on as before.
         if (sent.length > 0) {
-          await state.log(await tested({ outcome: "error", reason: "failed", detail: errorText(error) }));
+          await state.log(tested({ outcome: "error", reason: "failed", detail: errorText(error) }));
         } else {
           await state.settleDispatches(copy, true).catch(() => undefined);
         }
         throw error;
       }
-      const entry = await tested({
+      const entry = tested({
         outcome: "no-verdict",
         reason: !allowed(message) ? REASONS.aiOffAccount : forwardKept() ? REASONS.forwardUnresolved : testReason(result),
         detail: result.attempts.map((attempt) => `${attempt.accessPoint}: ${attempt.error}`).join("; "),

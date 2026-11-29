@@ -422,6 +422,8 @@ export class MessageReader {
     readonly message: MessageInfo,
     /** The headers when they were read already, for example to tell when the message arrived. */
     headers?: Promise<Record<string, string[]>>,
+    /** Thunderbird's parser of mailbox values, or the engine's cache of it (the screening sweep). */
+    private readonly parse: (raw: string) => Promise<string[]> = (raw) => mail.parseAddresses(raw),
   ) {
     this.headersPromise = headers ?? null;
   }
@@ -462,7 +464,7 @@ export class MessageReader {
    */
   async effectiveSender(state: AppState, forgedToo = false): Promise<EffectiveSender> {
     const effective = await resolveEffectiveSender(this.message.author, state.forwardingMailboxes, state.settings.forwardLabels, {
-      parseAddresses: (raw) => this.mail.parseAddresses(raw),
+      parseAddresses: this.parse,
       headers: () => this.headers(),
       attachedMessageFrom: () => this.mail.attachedMessageFrom(this.message.id, this.message.subject),
       bodyText: () => this.forwardText(),
@@ -589,7 +591,7 @@ export class MessageReader {
       }
       let parsed: string[];
       try {
-        parsed = await this.mail.parseAddresses(value);
+        parsed = await this.parse(value);
       } catch {
         parsed = [value];
       }

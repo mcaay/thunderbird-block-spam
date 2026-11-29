@@ -146,7 +146,7 @@ export interface SentCopyContext {
  */
 export async function sentByUser(authors: readonly (Sender | null)[], headers: () => Promise<Record<string, string[]>>, context: SentCopyContext): Promise<boolean> {
   const { own, publicDomains } = context;
-  const domains = ownDomains(own, publicDomains);
+  const domains = ownDomainsOf(own, publicDomains);
   const mine = (sender: Sender | null): sender is Sender => sender !== null && (own.has(sender.address) || (!isPublic(sender, publicDomains) && domains.has(sender.domain)));
   if (authors.length === 0 || !authors.every(mine)) {
     return false;
@@ -158,6 +158,19 @@ export async function sentByUser(authors: readonly (Sender | null)[], headers: (
   return authors.every(
     (author) => author !== null && own.has(author.address) && checkSender(read["authentication-results"], author, true, context.usualId, context.usualCount).kind === "verified",
   );
+}
+
+/** ownDomains, kept per set of the user's addresses while the public domains stay the same: a scan asks for every message. */
+const knownOwnDomains = new WeakMap<ReadonlySet<string>, { publicDomains: ReadonlySet<string>; domains: ReadonlySet<string> }>();
+
+function ownDomainsOf(own: ReadonlySet<string>, publicDomains: ReadonlySet<string>): ReadonlySet<string> {
+  const known = knownOwnDomains.get(own);
+  if (known !== undefined && known.publicDomains === publicDomains) {
+    return known.domains;
+  }
+  const domains = ownDomains(own, publicDomains);
+  knownOwnDomains.set(own, { publicDomains, domains });
+  return domains;
 }
 
 /**
