@@ -310,7 +310,7 @@ async function requestAnswer(
       throw planError(errorCodeFromBody(body), response.status, response.headers.get("retry-after"), deps.now());
     }
     if (response.body === null) {
-      throw new AccessPointError("transient", DIAGNOSTICS.answerEmpty);
+      throw new AccessPointError("setup", DIAGNOSTICS.answerEmpty);
     }
     let output = "";
     let completed = false;
@@ -330,7 +330,7 @@ async function requestAnswer(
       if (event.type === "response.output_text.delta" && typeof event.delta === "string") {
         output += event.delta;
         if (output.length > ANSWER_LIMIT) {
-          failure = new AccessPointError("transient", DIAGNOSTICS.tooLong);
+          failure = new AccessPointError("setup", DIAGNOSTICS.tooLong);
           return true;
         }
         return false;

@@ -26,8 +26,17 @@ export type FailureKind = "transient" | "quota" | "auth" | "setup" | "tool";
 /** HTTP statuses that say the request is wrong whatever it carries: a bad request, no such model or address, a request that cannot be processed. */
 export const SETUP_STATUSES: readonly number[] = [400, 404, 422];
 
-/** The answers that hold no score, whatever the message: no answer at all, or one that is not a number or a probability. */
-export const SETUP_DIAGNOSTICS: readonly string[] = [DIAGNOSTICS.answerMissing, DIAGNOSTICS.notNumber, DIAGNOSTICS.notProbability];
+/**
+ * The answers that hold no score, whatever the message: no answer at all (also an empty one), one that is not a number
+ * or a probability, or one far too long to be one.
+ */
+export const SETUP_DIAGNOSTICS: readonly string[] = [
+  DIAGNOSTICS.answerMissing,
+  DIAGNOSTICS.answerEmpty,
+  DIAGNOSTICS.notNumber,
+  DIAGNOSTICS.notProbability,
+  DIAGNOSTICS.tooLong,
+];
 
 /** The failure kinds after which the built-in sample is scored to tell a failure of one message from one of the service. */
 const PROBED: ReadonlySet<FailureKind> = new Set(["auth", "setup"]);

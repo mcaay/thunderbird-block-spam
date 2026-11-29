@@ -279,7 +279,7 @@ describe("ChatGPT plan adapter", () => {
           { type: "response.completed", response: {} },
         ]),
     });
-    expect(await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, deps))).toMatchObject({ kind: "transient", message: "the answer is too long" });
+    expect(await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, deps))).toMatchObject({ kind: "setup", message: "the answer is too long" });
   });
 
   it("needs a sign-in and a model", async () => {
