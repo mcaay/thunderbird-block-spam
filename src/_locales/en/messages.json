@@ -1278,10 +1278,10 @@
     "message": "Taken back: $1 entries."
   },
   "commandUndoAmbiguous": {
-    "message": "Found more than once, so not moved back: $1"
+    "message": "Found more than once, so not moved back: $1. Move back by hand."
   },
   "logMoveAmbiguous": {
-    "message": "More than one message matches, so nothing was moved."
+    "message": "More than one message matches, so nothing was moved. Move the message by hand."
   },
   "logMessageAmbiguous": {
     "message": "More than one message matches, so none was opened."

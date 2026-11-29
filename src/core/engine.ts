@@ -12,6 +12,7 @@ import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtected, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders } from "./folders";
 import { forwardKeptAway } from "./forward";
+import type { EffectiveSender } from "./forward";
 import { learnRecipients, recipientsOf, sentByUser, syncIdentities } from "./learning";
 import { entryKey, keyOf, matchSender, sameEntry, writtenAt } from "./lists";
 import { logEntry, REASON_SENT_UNREADABLE, REASON_UNDECIDED } from "./log";
@@ -290,6 +291,17 @@ function heldBefore(undo: { remove: readonly string[]; restore: readonly Entry[]
     before.set(keyOf(entry), { ...entry });
   }
   return before;
+}
+
+/**
+ * The other authors of a message, as decideMessage takes them: every author From names besides the sender, also the
+ * outer authors of a wrapped forward, and every other mailbox of the source that names its original sender. Only this
+ * message's own forwarding mailbox is left out.
+ */
+function coAuthorsOf(effective: EffectiveSender): Sender[] {
+  return [...(effective.authors ?? []), ...(effective.originalAuthors ?? [])].filter(
+    (author) => author.address !== effective.sender?.address && author.address !== effective.forwarder,
+  );
 }
 
 /** The fields of a log entry that identify the exact copy it is about. */
@@ -935,7 +947,13 @@ export class Engine {
       if (inbox === null || sameFolder(inbox, folder) || !configured(folder)) {
         continue;
       }
-      const release: { message: MessageInfo; sender: Sender; entry: LogEntry }[] = [];
+      const release: { message: MessageInfo; sender: Sender; coAuthors: readonly Sender[]; entry: LogEntry }[] = [];
+      /** Another author of the message is on a list: whom it is from is unclear, and new mail then stays where it is too. */
+      const otherAuthorListed = (item: { message: MessageInfo; coAuthors: readonly Sender[] }): boolean =>
+        item.coAuthors.some((author) => matchSender(state.entries, author, item.message.accountId) !== null);
+      /** Released as the white list trusts new mail: the sender is on the white list, and no other author is on a list. */
+      const releases = (item: { message: MessageInfo; sender: Sender; coAuthors: readonly Sender[] }): boolean =>
+        matchSender(state.entries, item.sender, item.message.accountId)?.list === "white" && !otherAuthorListed(item);
       try {
         for await (const page of mail.allMessages(folder)) {
           for (const message of page) {
@@ -946,15 +964,15 @@ export class Engine {
               continue;
             }
             const match = matchSender(state.entries, effective.sender, message.accountId);
-            if (match === null || match.list !== "white") {
+            const candidate = { message, sender: effective.sender, coAuthors: coAuthorsOf(effective) };
+            if (match === null || match.list !== "white" || otherAuthorListed(candidate)) {
               continue;
             }
             if ((await reader.failedVerification(state, effective)) !== null) {
               continue; // the receiving server says the sender failed verification: the white list does not release it
             }
             release.push({
-              message,
-              sender: effective.sender,
+              ...candidate,
               entry: logEntry(message, now(), context.accountName(message.accountId), {
                 sender: effective.sender.address,
                 via: effective.forwarder ?? "",
@@ -970,20 +988,19 @@ export class Engine {
       } catch (error) {
         this.warn(`Screening folder ${folder.path} could not be read`, error);
       }
-      const white = (item: { message: MessageInfo; sender: Sender }): boolean => matchSender(state.entries, item.sender, item.message.accountId)?.list === "white";
       for (let start = 0; start < release.length; start += MOVE_BATCH) {
         let slice = release.slice(start, start + MOVE_BATCH);
-        if (!state.settings.observation && configured(folder) && slice.some(white)) {
+        if (!state.settings.observation && configured(folder) && slice.some(releases)) {
           // Only the copies still in the folder are moved: one moved elsewhere meanwhile stays where it is now.
           const present = await this.messagesIn(folder);
           slice = slice.filter((item) => present.has(item.message.id));
         }
         // Checked again right before the move, with nothing awaited in between: the folder is still the account's
-        // screening folder, and a block made in the meantime wins.
+        // screening folder, and a block made in the meantime, of the sender or of another author, wins.
         if (!configured(folder)) {
           break;
         }
-        const batch = slice.filter(white);
+        const batch = slice.filter(releases);
         if (state.settings.observation) {
           // Observation moves nothing: the sweep logs the releases it would make, each once.
           this.releasesWait ||= batch.length > 0;
@@ -1376,9 +1393,11 @@ export class Engine {
   /**
    * The copies of a message in an account that a click may act on: with the Message-ID, in a folder the caller
    * accepts and, when the copy is known, with its identity (Message-ID, author, date and size), because the sender
-   * writes the Message-ID. Without a known copy (an entry or a command stored before it was kept) only the Message-ID
-   * can be compared. They are picked while the pages are read, every page until `enough` are found: any number of
-   * other messages can carry the Message-ID, and a copy that matches is never missed behind them.
+   * writes the Message-ID. They are picked while the pages are read, every page until `enough` are found: any number of
+   * other messages can carry the Message-ID, and a copy that matches is never missed behind them. Without a known copy
+   * (an entry or a command stored before it was kept) only the Message-ID can be compared, so every message of the
+   * account with it is looked at, in any folder, before one is picked: when they differ in author, date or size, which
+   * one is meant cannot be told, and the answer is "ambiguous" as soon as the second identity is read.
    */
   private async matchingCopies(
     accountId: string,
@@ -1386,18 +1405,31 @@ export class Engine {
     copy: string | undefined,
     accepts: (folder: FolderRef) => boolean,
     enough = Number.POSITIVE_INFINITY,
-  ): Promise<MessageInfo[]> {
+  ): Promise<MessageInfo[] | "ambiguous"> {
     const matching: MessageInfo[] = [];
     if (messageId === "") {
       return matching;
     }
+    /** The identities of the messages with the Message-ID, for a record that names no copy. */
+    const identities = new Set<string>();
     for await (const page of this.deps.mail.findByMessageId(accountId, messageId)) {
       for (const message of page) {
-        if (message.folder === null || !accepts(message.folder) || (copy !== undefined && (await processedId(message)) !== copy)) {
+        if (message.folder === null) {
+          continue;
+        }
+        if (copy === undefined) {
+          identities.add(await processedId(message));
+          if (identities.size > 1) {
+            return "ambiguous";
+          }
+        } else if ((await processedId(message)) !== copy) {
+          continue;
+        }
+        if (!accepts(message.folder)) {
           continue;
         }
         matching.push(message);
-        if (matching.length >= enough) {
+        if (copy !== undefined && matching.length >= enough) {
           return matching;
         }
       }
@@ -1414,7 +1446,7 @@ export class Engine {
    */
   async findMessage(entry: { accountId: string; messageId: string; copy?: string; folder?: FolderRef }): Promise<MessageInfo | "ambiguous" | null> {
     const found = await this.matchingCopies(entry.accountId, entry.messageId, entry.copy, () => true);
-    if (entry.copy === undefined && new Set(await Promise.all(found.map((message) => processedId(message)))).size > 1) {
+    if (found === "ambiguous") {
       return "ambiguous";
     }
     return found.find((message) => sameFolder(message.folder, entry.folder ?? null)) ?? found[0] ?? null;
@@ -1423,7 +1455,8 @@ export class Engine {
   /**
    * Moves the one copy of a message that is in one of the expected folders and matches (see matchingCopies), with the
    * read state given, if any. A message the user has filed or deleted since is left alone and reported as not found.
-   * When more than one copy matches, none is moved: which message a click moves must never rest on a guess.
+   * When more than one copy matches, or a record that names no copy finds messages of different identities with its
+   * Message-ID anywhere in the account, none is moved: which message a click moves must never rest on a guess.
    * `changed` says whether the read state of the copy was changed, `copy` which copy was moved.
    */
   private async moveLogged(
@@ -1439,13 +1472,18 @@ export class Engine {
     if (target === null) {
       return { ...none, move: "no-folder" };
     }
-    let sources: MessageInfo[] = [];
+    let sources: MessageInfo[] | "ambiguous" = [];
     try {
       // The second copy that matches makes the move ambiguous: nothing further needs to be read. Only reading to the
       // end shows that one is unique.
       sources = await this.matchingCopies(accountId, messageId, copy, (folder) => isSource(folder) && !sameFolder(folder, target), 2);
     } catch (error) {
       return { ...none, move: "failed", failure: errorText(error) };
+    }
+    if (sources === "ambiguous") {
+      // A record of an earlier version, and the account holds other messages with its Message-ID: which one is the
+      // message cannot be told, wherever each of them is.
+      return { ...none, move: "ambiguous" };
     }
     const [source] = sources;
     if (source === undefined || source.folder === null) {
@@ -1602,7 +1640,7 @@ export class Engine {
         const reserve = (point: AccessPoint): Promise<() => Promise<void>> =>
           state.reserveDispatch({ accountId: message.accountId, account: context.accountName(message.accountId), copy, service: point.id, name: point.name, time: now(), test: true }, false, now());
         // A service the user did not confirm is left out of the chain, so that the others are still asked.
-        result = await scorePayload({ state, ai: this.notingAi(sent), now }, payload, undefined, (point, checks) => reserveThenCheck(point, checks, mayGo, reserve, state, this.deps.routeApproved), confirmed);
+        result = await scorePayload({ state, ai: this.notingAi(sent), now }, payload, undefined, (point, checks) => reserveThenCheck(point, checks, mayGo, reserve, state, this.deps.routeApproved, now), confirmed);
       } catch (error) {
         // The mail may have gone out before the failure: an entry says where, and the failure goes on as before.
         if (sent.length > 0) {

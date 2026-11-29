@@ -3,6 +3,7 @@
 // and the check right before a request goes.
 
 import { parseSender, registrableDomain } from "./address";
+import { isAvailable } from "./chain";
 import type { AccessPoint, LogEntry, Settings, Target } from "./types";
 
 /** How many addresses, and how many domains, the index keeps: the oldest go first. */
@@ -270,12 +271,14 @@ export function sameRequest(a: RequestFields, b: RequestFields): boolean {
 
 /**
  * The check right before a request goes, for a decision and for a test of selected messages: the request as the AI
- * layer read it, read before anything is awaited, is `wanted`; it is reserved (`reserve`; a reservation that cannot be
- * stored sends nothing); the checks of the AI layer pass (consent, the host and the agreed destination); and then, with
- * nothing awaited before it goes, it is `wanted` again, the service is still there, switched on and holds the request
- * that was checked, and the user's agreement still covers its route. A service saved or replaced while the reservation
- * was stored sends nothing. A request that is not to go, or whose check failed, takes back its note (`release`), so
- * that nothing says it was sent; the failure is passed on.
+ * layer read it, read before anything is awaited, is `wanted` and its service available; it is reserved (`reserve`; a
+ * reservation that cannot be stored sends nothing); the checks of the AI layer pass (consent, the host and the agreed
+ * destination); and then, with nothing awaited before it goes, it is `wanted` again, the service is still there and
+ * available (switched on, not needing attention, not cooling down: see isAvailable), holds the request that was
+ * checked, and the user's agreement still covers its route. A service saved or replaced while the reservation was
+ * stored sends nothing, and so does one that another request put on hold or let cool down meanwhile. A request that is
+ * not to go, or whose check failed, takes back its note (`release`), so that nothing says it was sent; the failure is
+ * passed on.
  */
 export async function reserveThenCheck(
   point: AccessPoint,
@@ -284,9 +287,15 @@ export async function reserveThenCheck(
   reserve: (point: AccessPoint) => Promise<() => Promise<void>>,
   live: { readonly accessPoints: readonly AccessPoint[] },
   routeApproved: (point: AccessPoint) => boolean,
+  now: () => number,
 ): Promise<boolean> {
   const request = requestOf(point);
-  if (!wanted(point)) {
+  /** The service as it is now, while it may get mail: there, switched on, not needing attention, not cooling down. */
+  const available = (): AccessPoint | undefined => {
+    const current = live.accessPoints.find((item) => item.id === point.id);
+    return current !== undefined && isAvailable(current, now()) ? current : undefined;
+  };
+  if (!wanted(point) || available() === undefined) {
     return false;
   }
   let release: () => Promise<void>;
@@ -298,8 +307,8 @@ export async function reserveThenCheck(
   let sends = false;
   try {
     await checks();
-    const current = live.accessPoints.find((item) => item.id === point.id);
-    sends = wanted(point) && current !== undefined && current.enabled && sameRequest(current, request) && routeApproved(current);
+    const current = available();
+    sends = wanted(point) && current !== undefined && sameRequest(current, request) && routeApproved(current);
     return sends;
   } finally {
     if (!sends) {

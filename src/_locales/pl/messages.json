@@ -1278,10 +1278,10 @@
     "message": "Cofnięto wpisy: $1."
   },
   "commandUndoAmbiguous": {
-    "message": "Znaleziono więcej niż raz, więc nie przeniesiono z powrotem: $1"
+    "message": "Znaleziono więcej niż raz, więc nie przeniesiono z powrotem: $1. Przenieś z powrotem ręcznie."
   },
   "logMoveAmbiguous": {
-    "message": "Pasuje więcej niż jedna wiadomość, więc niczego nie przeniesiono."
+    "message": "Pasuje więcej niż jedna wiadomość, więc niczego nie przeniesiono. Przenieś wiadomość ręcznie."
   },
   "logMessageAmbiguous": {
     "message": "Pasuje więcej niż jedna wiadomość, więc żadnej nie otwarto."

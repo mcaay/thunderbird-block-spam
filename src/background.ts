@@ -2803,8 +2803,13 @@ const handlers: Handlers = {
       ids: test ? [] : messages.map((message) => message.id),
       // Mail of an account kept away from AI services is not sent by the test either: the question says how much.
       withoutAi: test ? messages.filter((message) => !accountAsksAi(state.settings, message.accountId)).length : 0,
-      // Where the mail would go, in the order the services are tried, and which of them are on this computer.
-      destinations: destinations.map((item) => ({ name: item.name, local: isLoopbackHost(new URL(item.route).hostname) })),
+      // Where the mail would go, in the order the services are tried, which of them are on this computer, and the host
+      // (with its port) that each of the others gets the mail at.
+      destinations: destinations.map((item) => {
+        const address = new URL(item.route);
+        const local = isLoopbackHost(address.hostname);
+        return { name: item.name, local, host: local ? "" : address.host };
+      }),
     };
   },
 

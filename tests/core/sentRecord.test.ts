@@ -427,6 +427,50 @@ describe("a request is reserved, then checked again", () => {
     expect(h.log()).toMatchObject([{ outcome: "passed", sender: "x@unknown.example" }, { reason: "forward-unresolved", via: "office@partner.example" }]);
   });
 
+  it("sends nothing to a service that another request put on hold or let cool down while it was reserved, and the next check asks the next one", async () => {
+    const holds: [string, (point: AccessPoint, now: number) => void][] = [
+      ["hold", (point) => (point.needsAttention = true)],
+      ["cool-down", (point, now) => (point.cooldownUntil = now + 60_000)],
+    ];
+    for (const [name, hold] of holds) {
+      const h = await ready();
+      const sent = askingAi(h, () => 0.2);
+      // An overlapping request (a test of selected messages, the Test button) holds the first service meanwhile.
+      duringReservation(h, () => hold(h.state.accessPoints[0] as AccessPoint, h.clock.now));
+      h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+      await h.engine.tick();
+      expect(sent, name).toEqual([]);
+      expect(h.log(), name).toEqual([]);
+      expect(h.store.data[KEY_PENDING_DISPATCHES], name).toEqual([]);
+      await h.engine.tick();
+      expect(sent, name).toEqual(["b"]);
+      expect(h.log(), name).toMatchObject([{ outcome: "passed", accessPoint: "B", sentToIds: ["b"] }]);
+    }
+  });
+
+  it("reserves nothing for a service held before its request was reserved, also in a test of selected messages", async () => {
+    const h = await ready();
+    const sent: string[] = [];
+    h.ai.score = async (point: AccessPoint, _prompt: string, _payload: string, guard?: SendGuard) => {
+      if (point.id === "a") {
+        // Held by another request while this one was prepared, before it was reserved.
+        point.needsAttention = true;
+      }
+      await sendThrough(guard);
+      sent.push(point.id);
+      return 0.2;
+    };
+    const msg = h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+    const writes = h.store.writes;
+    expect(await h.engine.scoreSelected([msg])).toEqual({ scored: 0, failed: 1 });
+    expect(sent).toEqual([]);
+    expect(h.log()).toMatchObject([{ test: true, outcome: "no-verdict", reason: REASON_UNDECIDED }]);
+    // The only write is the log entry: no note of a request and no time in the ledger.
+    expect(h.store.writes).toBe(writes + 1);
+    expect(h.store.data[KEY_PENDING_DISPATCHES] ?? []).toEqual([]);
+    expect(h.store.data[KEY_SCORING_LEDGER] ?? []).toEqual([]);
+  });
+
   it("sends nothing when the reservation cannot be stored, and tries the message again with the next check", async () => {
     const h = await ready();
     const sent = askingAi(h, () => 0.2);
