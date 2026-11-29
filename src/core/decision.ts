@@ -895,12 +895,12 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   }
 
   /**
-   * The other authors From names: every outer author but the sender and the forwarding mailboxes, also of a wrapped
-   * forward, and every other mailbox of the source that names the original sender of a wrapped forward. One of them
-   * on a list makes whom the message is from unclear.
+   * The other authors From names: every outer author but the sender, also of a wrapped forward, and every other
+   * mailbox of the source that names the original sender of a wrapped forward. Only this message's own forwarding
+   * mailbox is left out, never every configured one: one of them on a list makes whom the message is from unclear.
    */
   const coAuthors = [...(effective.authors ?? []), ...(effective.originalAuthors ?? [])].filter(
-    (author) => author.address !== effective.sender?.address && !state.forwardingMailboxes.has(author.address),
+    (author) => author.address !== effective.sender?.address && author.address !== effective.forwarder,
   );
   const coAuthorListed = (): boolean => coAuthors.some((author) => matchSender(state.entries, author, message.accountId) !== null);
   // Several authors in From, one of them on a list although the sender is not: whom the message is from is not clear,

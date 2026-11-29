@@ -144,7 +144,7 @@ export async function resolveEffectiveSender(
     return { sender: null, forwarder: null, source: "unreadable" };
   }
   // From is resolved once, for the lists and for the text sent to an AI service: the first mailbox that is an address.
-  const authors = distinctSenders(parsed, null);
+  const authors = distinctSenders(parsed);
   const from = authors[0];
   if (from === undefined) {
     // No mailbox is an address: an address found in the raw value is looked up, and nothing more.
@@ -158,14 +158,19 @@ export async function resolveEffectiveSender(
 
   // The outer authors stay with the result, so that every one of them is checked against the lists.
   const outer = authors.length > 1 ? { authors } : {};
-  /** The result for a source that names the original sender: its first mailbox, and every one when it gives several. */
+  /**
+   * The result for a source that names the original sender: its first mailbox that is no forwarding mailbox, and,
+   * when it gives several, every mailbox but this message's own forwarding mailbox, the sender first, so that one of
+   * them on a list is seen, also one that is a forwarding mailbox too.
+   */
   const found = (values: readonly string[], source: SenderSource): EffectiveSender | null => {
-    const originals = distinctSenders(values, forwardingMailboxes);
-    const [sender] = originals;
+    const mailboxes = distinctSenders(values);
+    const sender = mailboxes.find((item) => !forwardingMailboxes.has(item.address));
     if (sender === undefined) {
       return null;
     }
-    return { sender, forwarder: from.address, source, ...outer, ...(originals.length > 1 ? { originalAuthors: originals } : {}) };
+    const others = mailboxes.filter((item) => item !== sender && item.address !== from.address);
+    return { sender, forwarder: from.address, source, ...outer, ...(others.length > 0 ? { originalAuthors: [sender, ...others] } : {}) };
   };
 
   /**
@@ -228,16 +233,13 @@ export async function resolveEffectiveSender(
   return { sender: null, forwarder: from.address, source: "none", ...outer };
 }
 
-/**
- * The senders of mailbox values that are addresses, in order, each once (a Set keeps a long From linear), leaving
- * out the forwarding mailboxes given.
- */
-function distinctSenders(values: readonly string[], leaveOut: ReadonlySet<string> | null): Sender[] {
+/** The senders of mailbox values that are addresses, in order, each once (a Set keeps a long From linear). */
+function distinctSenders(values: readonly string[]): Sender[] {
   const seen = new Set<string>();
   const senders: Sender[] = [];
   for (const raw of values) {
     const sender = parseSender(raw);
-    if (sender !== null && !seen.has(sender.address) && leaveOut?.has(sender.address) !== true) {
+    if (sender !== null && !seen.has(sender.address)) {
       seen.add(sender.address);
       senders.push(sender);
     }

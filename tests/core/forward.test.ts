@@ -158,6 +158,11 @@ describe("effective sender", () => {
     }
     const { result: one } = await resolve("office@partner.example", { headers: { "x-original-from": ["cold@outreach.example"] } });
     expect(one.originalAuthors).toBeUndefined();
+    // Another forwarding mailbox is never the sender, but it is one of the authors: only this message's own is left out.
+    const other = "team@partner.example, Cold <cold@outreach.example>, office@partner.example";
+    const chained = await resolveEffectiveSender("office@partner.example", new Set(["office@partner.example", "team@partner.example"]), DEFAULT_FORWARD_LABELS, sources({ headers: { "x-original-from": [other] } }));
+    expect(chained.sender?.address).toBe("cold@outreach.example");
+    expect(chained.originalAuthors?.map((author) => author.address)).toEqual(["cold@outreach.example", "team@partner.example"]);
     // A long From costs no time: every author is checked once.
     const many = Array.from({ length: 20000 }, (_, index) => `a${index}@d${index % 50}.example`);
     const started = performance.now();

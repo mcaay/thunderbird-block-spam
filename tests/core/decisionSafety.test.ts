@@ -767,6 +767,38 @@ describe("a From with more than one mailbox or none", () => {
     expect(blackEntries(h)).toEqual([]);
     expect(h.log()[0]).toMatchObject({ outcome: "no-verdict", action: "none", reason: "several-authors" });
   });
+
+  it("checks an author on a list that is also a forwarding mailbox: only the forwarding mailbox of a wrapped forward is left out", async () => {
+    const h = await ready();
+    h.state.settings.forwardingMailboxes = ["office@partner.example", "team@partner.example"];
+    h.state.refreshDerived();
+    h.state.addEntry({ list: "white", kind: "address", value: "office@partner.example", scope: "all", source: "manual" }, 1);
+    const sent = askingAi(h, () => 0.97);
+    // A direct message: its first author is no forwarding mailbox, so a listed co-author decides, whatever else it is.
+    const direct = h.mail.put(INBOX1, { author: "cold@outreach.example, office@partner.example", date: arrived(h) });
+    // A wrapped forward of another forwarding mailbox that names this one as an author too.
+    h.mail.put(INBOX1, { author: "team@partner.example, office@partner.example", date: arrived(h), headers: { "x-original-from": ["cold@outreach.example"] } });
+    await h.engine.tick();
+    expect(sent).toEqual([]);
+    expect(h.mail.ids(INBOX1)).toContain(direct.id);
+    expect(h.log().map((entry) => [entry.sender, entry.reason, entry.action])).toEqual([
+      ["cold@outreach.example", "several-authors", "none"],
+      ["cold@outreach.example", "several-authors", "none"],
+    ]);
+    // Put on a list while the message is prepared: the check right before the request sees it.
+    h.state.removeEntry(entryKey("address", "office@partner.example", "all"));
+    const late = h.mail.put(INBOX1, { author: "first@unknown.example, team@partner.example", date: arrived(h) });
+    const body = h.mail.bodyText.bind(h.mail);
+    h.mail.bodyText = async (id) => {
+      if (id === late.id) {
+        h.state.addEntry({ list: "white", kind: "address", value: "team@partner.example", scope: "all", source: "manual" }, 1);
+      }
+      return body(id);
+    };
+    await h.engine.tick();
+    expect(sent).toEqual([]);
+    expect(h.log().at(-1)).toMatchObject({ sender: "first@unknown.example", reason: "several-authors" });
+  });
 });
 
 describe("a wrapped forward", () => {
