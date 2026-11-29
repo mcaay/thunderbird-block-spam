@@ -117,8 +117,50 @@ describe("export", () => {
       sentFoldersRemoved: [{ account: "me@gmail.com", path: "/Sent" }],
       monitoredFoldersAdded: [{ account: "me@mycompany.example", path: "/Projects" }],
       screeningFolders: [{ account: "me@mycompany.example", path: "/Screening" }],
+      forwardUnresolved: "score",
+      accountsWithoutAi: [],
     });
     expect(skipped).toBe(1);
+  });
+
+  it("carries the choices that keep mail away from AI services: Replace takes them for the accounts here, a merge leaves them", () => {
+    const kept = source();
+    kept.settings.forwardUnresolved = "never";
+    kept.settings.accountSwitches = [
+      { accountId: "account1", on: true, at: 5, ai: false },
+      { accountId: "account9", on: true, at: 5, ai: false },
+      { accountId: "account2", on: false, at: 5 },
+    ];
+    const { file } = buildExport(kept, ACCOUNTS, NOW);
+    // By address, like everything of an account; an account that is gone is left out, and the local switches stay here.
+    expect(file.settings.accountsWithoutAi).toEqual(["me@mycompany.example"]);
+    expect(file.settings.forwardUnresolved).toBe("never");
+    expect(JSON.stringify(file)).not.toContain('"on":');
+
+    const replaced = target();
+    const report = applyImport(replaced, structuredClone(file), "replace", context());
+    expect(report).toMatchObject({ withoutAi: ["me@mycompany.example"], forwardNever: true });
+    expect(replaced.settings.forwardUnresolved).toBe("never");
+    expect(replaced.settings.accountSwitches).toEqual([{ accountId: "account1", on: true, at: 0, ai: false }]);
+
+    // A choice made here is never taken back by a file: Replace with a file that asks AI services keeps it.
+    const strict = target();
+    strict.settings = { ...strict.settings, forwardUnresolved: "never", accountSwitches: [{ accountId: "account2", on: true, at: 7, ai: false }] };
+    const open = buildExport(source(), ACCOUNTS, NOW).file;
+    const kept2 = applyImport(strict, structuredClone(open), "replace", context());
+    expect(kept2).toMatchObject({ withoutAi: [], forwardNever: false });
+    expect(strict.settings.forwardUnresolved).toBe("never");
+    expect(strict.settings.accountSwitches).toEqual([{ accountId: "account2", on: true, at: 7, ai: false }]);
+
+    // A merge leaves them as they are, and a file of an earlier version without them is read as before.
+    const merged = target();
+    const mergeReport = applyImport(merged, structuredClone(file), "merge", context());
+    expect(mergeReport).toMatchObject({ withoutAi: [], forwardNever: false });
+    expect(merged.settings.forwardUnresolved).toBe("score");
+    expect(merged.settings.accountSwitches).toEqual([]);
+    const { forwardUnresolved: _forward, accountsWithoutAi: _accounts, ...older } = file.settings;
+    expect(() => applyImport(target(), { ...structuredClone(file), settings: older }, "replace", context())).not.toThrow();
+    expect(() => applyImport(target(), { ...structuredClone(file), settings: { ...older, forwardUnresolved: "always" } }, "replace", context())).toThrow(ValidationError);
   });
 
   it("never contains secrets, temporary state or local switches", () => {
@@ -218,12 +260,18 @@ describe("import: merge", () => {
       expect(local.entries.get(entryKey("address", "colleague@mycompany.example", "all"))?.list, mode).toBe("black");
       expect(local.entries.get(entryKey("domain", "gmail.com", "all"))?.list, mode).toBe("black");
     }
-    // A replacing file that makes the domain a public provider takes its entry: that domain is no longer the user's own.
+    // A replacing file that makes the domain a public provider does not make it fair game: which domains are the
+    // user's own is decided here, before the file's settings apply.
     const publicThere = { ...withOwn, settings: { ...withOwn.settings, publicDomainsAdded: ["mycompany.example"] } };
     const local = target();
     const report = applyImport(local, publicThere, "replace", context({ identities: ["me@mycompany.example"], publicDomainsOf: (settings) => new Set(settings.publicDomainsAdded) }));
-    expect(report.skipped.filter((item) => item.ownDomain === true)).toEqual([]);
-    expect(local.entries.get(entryKey("domain", "mycompany.example", "all"))?.list).toBe("black");
+    expect(report.skipped.filter((item) => item.ownDomain === true).map((item) => item.item)).toEqual(["mycompany.example"]);
+    expect(local.entries.has(entryKey("domain", "mycompany.example", "all"))).toBe(false);
+    // A file that makes a provider of this computer a domain of the user's own counts it as such too: never less safe.
+    const gmailOwn = { ...withOwn, settings: { ...withOwn.settings, publicDomainsRemoved: ["gmail.com"] } };
+    const other = target();
+    const second = applyImport(other, gmailOwn, "replace", context({ identities: ["me@gmail.com"], publicDomainsOf: (settings) => new Set(["mycompany.example"].filter((domain) => !settings.publicDomainsRemoved.includes(domain))) }));
+    expect(second.skipped.filter((item) => item.ownDomain === true).map((item) => item.item)).toEqual(["gmail.com"]);
   });
 
   it("attaches account-scoped entries to the local account with the same email address", () => {

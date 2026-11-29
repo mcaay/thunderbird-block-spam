@@ -750,7 +750,7 @@
     "message": "Skanowanie wysłanej poczty"
   },
   "scanHint": {
-    "message": "Odczytuje odbiorców poczty z poniższych folderów wysłanej poczty i dodaje ich do białej listy. Ponowne uruchomienie niczemu nie szkodzi."
+    "message": "Odczytuje odbiorców poczty z poniższych folderów wysłanej poczty i dodaje ich do białej listy. Ponowne uruchomienie niczemu nie szkodzi. Block Spam czyta foldery wysłanej poczty tak, jak Thunderbird je pobrał: opcja „{tbCheckFolder}” w oknie „{tbFolderProperties}” folderu pobiera go przy każdym sprawdzaniu poczty."
   },
   "scanFrom": {
     "message": "Wysłane od dnia:"
@@ -802,6 +802,66 @@
   },
   "scanDoneUntil": {
     "message": "Skanowanie do daty końcowej zakończone. Przeczytane wiadomości: $1. Dodane wpisy: $2. Poczta wysłana po tej dacie nie została przeczytana: przeskanuj bez daty końcowej, aby wszyscy, do których piszesz, trafili na białą listę."
+  },
+  "scanNothingFound_one": {
+    "message": "Nie znaleziono wysłanej poczty konta $2. Jeśli była z niego wysyłana poczta, otwórz w Thunderbirdzie jego folder wysłanej poczty, poczekaj, aż się wczyta, i uruchom skanowanie ponownie."
+  },
+  "scanNothingFound_few": {
+    "message": "Nie znaleziono wysłanej poczty kont $2. Jeśli była z nich wysyłana poczta, otwórz w Thunderbirdzie ich foldery wysłanej poczty, poczekaj, aż się wczytają, i uruchom skanowanie ponownie."
+  },
+  "scanNothingFound_many": {
+    "message": "Nie znaleziono wysłanej poczty kont $2. Jeśli była z nich wysyłana poczta, otwórz w Thunderbirdzie ich foldery wysłanej poczty, poczekaj, aż się wczytają, i uruchom skanowanie ponownie."
+  },
+  "wishNotFound": {
+    "message": "Nie znaleziono wysłanej poczty, więc ochrona nie została włączona."
+  },
+  "servicesWishNotFound": {
+    "message": "Nie znaleziono wysłanej poczty, więc usługa AI $1 nie została włączona."
+  },
+  "servicesWishNotFoundMany": {
+    "message": "Nie znaleziono wysłanej poczty, więc te usługi AI nie zostały włączone: $1."
+  },
+  "noVerdictWishNotFound": {
+    "message": "Nie znaleziono wysłanej poczty, więc ustawienie dla poczty bez oceny AI nie zostało zmienione."
+  },
+  "serviceRowNotFound": {
+    "message": "Nie znaleziono wysłanej poczty, więc ta usługa nie została włączona."
+  },
+  "importWithoutAi": {
+    "message": "Tak jak w pliku, poczta tych kont nigdy nie trafia do usług AI: $1."
+  },
+  "importForwardNever": {
+    "message": "Tak jak w pliku, przekazana poczta, której pierwotnego nadawcy nie da się ustalić, nigdy nie jest wysyłana do usługi AI."
+  },
+  "popupScoreWithoutAi_one": {
+    "message": "$1 z nich jest na koncie, które trzymasz z dala od usług AI, więc nie zostanie wysłana."
+  },
+  "popupScoreWithoutAi_few": {
+    "message": "$1 z nich są na kontach, które trzymasz z dala od usług AI, więc nie zostaną wysłane."
+  },
+  "popupScoreWithoutAi_many": {
+    "message": "$1 z nich jest na kontach, które trzymasz z dala od usług AI, więc nie zostanie wysłanych."
+  },
+  "warnForwardUnresolved_one": {
+    "message": "W $1 wiadomości przekazanej przez $2 nie znaleziono pierwotnego nadawcy, więc trafiła do usług AI. Dodaj etykietę, którą pisze ta skrzynka, albo wybierz „$3”."
+  },
+  "warnForwardUnresolved_few": {
+    "message": "W $1 wiadomościach przekazanych przez $2 nie znaleziono pierwotnego nadawcy, więc trafiły do usług AI. Dodaj etykietę, którą pisze ta skrzynka, albo wybierz „$3”."
+  },
+  "warnForwardUnresolved_many": {
+    "message": "W $1 wiadomościach przekazanych przez $2 nie znaleziono pierwotnego nadawcy, więc trafiły do usług AI. Dodaj etykietę, którą pisze ta skrzynka, albo wybierz „$3”."
+  },
+  "showForwarding": {
+    "message": "Pokaż skrzynki przekazujące"
+  },
+  "cause_forward_unresolved": {
+    "message": "przekazane wiadomości bez pierwotnego nadawcy"
+  },
+  "tbCheckFolder": {
+    "message": "Pobierając wiadomości dla tego konta, zawsze sprawdzaj ten folder"
+  },
+  "tbFolderProperties": {
+    "message": "Właściwości"
   },
   "accountAskAi": {
     "message": "Pytaj usługi AI o pocztę od nieznanych nadawców"
@@ -1701,7 +1761,7 @@
     "message": "wysyłane dane"
   },
   "aiHint": {
-    "message": "Usługa AI otrzymuje adres nadawcy, adres Reply\u2011To, jeśli występuje, i adresy odbiorców, wszystkie bez imion i nazw, temat, datę i pierwsze 20 000 znaków treści w postaci, w jakiej napisał ją nadawca, więc mogą się w niej znaleźć imiona i nazwiska, podpisy i cytowane wcześniejsze wiadomości, a odpowiedzieć może wyłącznie prawdopodobieństwem od 0,00 do 1,00. Nieznani nadawcy to wszyscy, do których nie piszesz, także sklepy, banki i usługi: każda ich wiadomość jest wysyłana, z wyjątkiem zaszyfrowanej. Aby poczta nadawcy zostawała na tym komputerze, zaufaj mu."
+    "message": "Usługa AI otrzymuje adres nadawcy, adres Reply\u2011To, jeśli występuje, i adresy odbiorców, wszystkie bez imion i nazw, temat, datę i pierwsze 20 000 znaków treści w postaci, w jakiej napisał ją nadawca, więc mogą się w niej znaleźć imiona i nazwiska, podpisy i cytowane wcześniejsze wiadomości, a odpowiedzieć może wyłącznie prawdopodobieństwem od 0,00 do 1,00. Nieznani nadawcy to wszyscy, do których nie piszesz, także sklepy, banki i usługi: każda ich wiadomość jest wysyłana, z wyjątkiem zaszyfrowanej. Aby poczta nadawcy zostawała na tym komputerze, zaufaj mu. Osoby, do których piszesz, są odczytywane z folderów wysłanej poczty tak, jak Thunderbird je pobrał: opcja „{tbCheckFolder}” w oknie „{tbFolderProperties}” folderu pobiera go przy każdym sprawdzaniu poczty."
   },
   "aiSecretsHint": {
     "message": "Klucze API i dane logowania są przechowywane w profilu programu Thunderbird bez szyfrowania. Nigdy nie trafiają do logu ani do eksportu."
@@ -1719,7 +1779,7 @@
     "message": "Block Spam prosi program Thunderbird tylko o potrzebne uprawnienia, nigdy o pełny dostęp do programu Thunderbird i komputera."
   },
   "privacyText": {
-    "message": "Nic innego nie opuszcza tego komputera, poza wiadomościami, które samodzielnie oceniasz w ramach testu. Poza ocenianiem poczty Block Spam łączy się tylko z dodanymi przez Ciebie usługami AI: aby je przetestować na wbudowanej przykładowej wiadomości (także zaraz po zapisaniu usługi), aby pobrać ich modele, a w przypadku planu ChatGPT, aby się zalogować i utrzymać logowanie. Żadne z tych połączeń nie zawiera Twojej poczty, a dane o użyciu nie są zbierane. Tak jak wszystkie zapytania programu Thunderbird, zawierają one adres dodatku i wersję programu Thunderbird."
+    "message": "Nic innego nie opuszcza tego komputera, poza wiadomościami, które samodzielnie oceniasz w ramach testu. Poza ocenianiem poczty Block Spam łączy się tylko z dodanymi przez Ciebie usługami AI: aby je przetestować na wbudowanej przykładowej wiadomości (także zaraz po zapisaniu usługi), aby pobrać ich modele, a w przypadku planu ChatGPT, aby się zalogować i utrzymać logowanie. Żadne z tych połączeń nie zawiera Twojej poczty, a dane o użyciu nie są zbierane. Każde zapytanie, także to z pocztą do oceny, podaje nazwę programu Thunderbird i adres dodatku, w którym jest losowy identyfikator tego profilu Thunderbirda: ten sam dla każdej usługi, zmienia się tylko wtedy, gdy Block Spam zostanie zainstalowany ponownie."
   },
   "servicesTitle": {
     "message": "Usługi AI"

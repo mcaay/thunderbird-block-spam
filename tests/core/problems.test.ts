@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actsOnUnknownSenders, findProblems, protectionState, remedyFor, scanIsComplete, scanStep, unknownSenderEffects } from "../../src/core/problems";
+import { actsOnUnknownSenders, findProblems, protectionState, remedyFor, scanIsComplete, scanStep, unknownSenderEffects, UnresolvedForwardIndex } from "../../src/core/problems";
 import type { AccountFacts, ProblemInput } from "../../src/core/problems";
 import { defaultSettings } from "../../src/core/settings";
 import { accessPoint } from "../helpers/harness";
@@ -246,5 +246,52 @@ describe("the state of protection", () => {
   it("counts problems only while protection is on, and observation only then", () => {
     expect(protectionState({ ...facts, problems: 3 })).toBe("off");
     expect(protectionState({ ...facts, observation: true })).toBe("off");
+  });
+});
+
+describe("forwarded mail sent without its original sender", () => {
+  const forwarding = { ...defaultSettings(NOW), forwardingMailboxes: ["office@partner.example", "desk@partner.example"] };
+  const entry = (partial: Partial<{ time: number; sender: string; via: string; test: boolean; sentTo: string[] }>) => ({
+    time: NOW,
+    sender: "",
+    via: "office@partner.example",
+    test: false,
+    sentTo: ["OpenAI"],
+    ...partial,
+  });
+
+  it("is remembered from the decisions of the log that went to a service, per forwarding mailbox", () => {
+    const index = new UnresolvedForwardIndex();
+    index.add(entry({}));
+    index.add(entry({ time: NOW + 1 }));
+    index.add(entry({ via: "desk@partner.example" }));
+    // Not counted: a test, a forward whose sender was found, mail that went nowhere, direct mail.
+    index.add(entry({ test: true }));
+    index.add(entry({ sender: "client@customer.example" }));
+    index.add(entry({ sentTo: [] }));
+    index.add(entry({ via: "" }));
+    expect(index.since(NOW - 1)).toEqual([
+      { forwarder: "office@partner.example", count: 2 },
+      { forwarder: "desk@partner.example", count: 1 },
+    ]);
+    // Only what was decided after the moment counts.
+    expect(index.since(NOW)).toEqual([{ forwarder: "office@partner.example", count: 1 }]);
+    index.clear();
+    expect(index.since(0)).toEqual([]);
+  });
+
+  it("is one warning for every mailbox, only while such mail is still sent and for mailboxes that are still forwarding mailboxes", () => {
+    const unresolvedForwards = [
+      { forwarder: "office@partner.example", count: 2 },
+      { forwarder: "desk@partner.example", count: 1 },
+      { forwarder: "gone@partner.example", count: 4 },
+    ];
+    expect(findProblems(input({ settings: forwarding, unresolvedForwards }))).toEqual([
+      { kind: "forward-unresolved", count: 3, forwarders: ["office@partner.example", "desk@partner.example"] },
+    ]);
+    // The choice never to send such mail ends it, and so does no such mail.
+    expect(findProblems(input({ settings: { ...forwarding, forwardUnresolved: "never" }, unresolvedForwards }))).toEqual([]);
+    expect(findProblems(input({ settings: forwarding, unresolvedForwards: [] }))).toEqual([]);
+    expect(findProblems(input({ settings: forwarding }))).toEqual([]);
   });
 });

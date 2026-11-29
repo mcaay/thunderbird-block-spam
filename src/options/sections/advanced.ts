@@ -13,7 +13,7 @@ import { icon } from "../icons";
 import type { Keyed } from "../dom";
 import { mayRedraw, sameLabels } from "../fields";
 import type { Model } from "../model";
-import type { Section } from "../section";
+import type { Intent, Section } from "../section";
 
 const BUNDLED = new Set(BUNDLED_PUBLIC_DOMAINS);
 
@@ -413,6 +413,13 @@ export function advancedSection(): Section {
         labelsShown = stored;
       }
       drawLabelsState();
+    },
+    reveal(intent: Intent) {
+      if (intent.kind === "forwarding") {
+        // A warning named forwarded mail without its original sender: the choice for such mail takes the focus.
+        unresolved.scrollIntoView({ block: "center" });
+        unresolved.focus();
+      }
     },
     unsaved() {
       // The labels, and the address of a mailbox that was typed and not added yet, are lost with the page. The domain

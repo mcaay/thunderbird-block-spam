@@ -17,6 +17,7 @@ import type {
 } from "../core/engine";
 import type { ExportResult, ImportMode, ImportReport } from "../core/exportImport";
 import type { LogAction } from "../core/logAction";
+import type { UnresolvedForwards } from "../core/problems";
 import type { MovingAction, NoVerdictOutcome, ServicesOutcome, WishOutcome } from "../core/protectionWish";
 import type { Entry, EntryKind, FolderRef, ListName, LogEntry } from "../core/types";
 
@@ -133,9 +134,19 @@ export interface Requests {
    * of a scoring run, and for a single message the sender the commands would act on.
    */
   /** With `confirm`, the selection is about to be confirmed for the AI test: `token` is good for exactly these messages, once. */
-  selection: { request: { tabId: number; confirm?: boolean }; result: { count: number; limit: number; sender: SenderInfo | null; token: string | null } };
-  /** Runs one of the four shortcut commands on the selection of a tab. The lines say what was done. */
-  runCommand: { request: { command: CommandName; tabId: number }; result: CommandRecord };
+  /**
+   * Without `confirm`, the preview of Block and Trust: `count` is the whole selection and `ids` are its messages. With
+   * it, `withoutAi` counts the messages in accounts kept away from AI services, which the test does not send.
+   */
+  selection: {
+    request: { tabId: number; confirm?: boolean };
+    result: { count: number; limit: number; sender: SenderInfo | null; token: string | null; ids: number[]; withoutAi: number };
+  };
+  /**
+   * Runs one of the four shortcut commands on the selection of a tab. The lines say what was done. With `ids`, the
+   * messages the popup showed: a selection that changed since is refused ("selection-changed") and nothing is done.
+   */
+  runCommand: { request: { command: CommandName; tabId: number; ids?: number[] }; result: CommandRecord };
   /** The last command made by hand that can still be taken back, from the popup, a shortcut or the context menu. */
   lastCommand: { request: Record<string, never>; result: { command: CommandRecord | null } };
   /** Takes that command back: the lists exactly as they were, and the messages to where they were. */
@@ -238,8 +249,11 @@ export interface Status {
    * are all that is wrong and each can be set back to its default. Null otherwise.
    */
   repair: string[] | null;
-  /** The scan of this session, while the background page lives, with its start date (null for none). */
-  scan: (ScanProgress & { from: number | null }) | null;
+  /**
+   * The scan of this session, while the background page lives, with its start date (null for none) and the accounts
+   * whose Sent folders gave it no message, which do not count as scanned (see RunningScan.empty).
+   */
+  scan: (ScanProgress & { from: number | null; empty: string[] }) | null;
   /** The start date of the last complete scan of the sent mail: mail sent before it was not read. Null for none. */
   scanFrom: number | null;
   /**
@@ -252,6 +266,8 @@ export interface Status {
   scoring: boolean;
   /** Until when scoring is paused because the most messages an hour were sent, or null. */
   scoringPausedUntil: number | null;
+  /** Forwarded mail of the last days whose original sender was not found and that went to AI services, per forwarding mailbox. */
+  unresolvedForwards: UnresolvedForwards[];
   /** "Switch protection on" that waits for the scan: whether one is waiting, and what the last one came to until the user has seen it. */
   wish: {
     waiting: boolean;

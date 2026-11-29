@@ -3,12 +3,16 @@
 // last asks "scan first", and the thing that waits takes effect when the scan has finished
 // without an error. The wish is kept in storage, so it survives a closed settings page
 // and a restart of Thunderbird. When the scan was cancelled or could not read a folder,
-// the wish is dropped and the page says why.
+// or found no sent mail in an account it was to read, the wish is dropped and the page
+// says why.
 
-export type WishOutcomeKind = "on" | "cancelled" | "errors";
+export type WishOutcomeKind = "on" | "cancelled" | "errors" | "empty";
 
 export interface WishOutcome {
-  /** on: the scan finished and what waited was switched on. Otherwise why it was not. */
+  /**
+   * on: the scan finished and what waited was switched on. Otherwise why it was not; empty: the scan found no sent
+   * mail in an account it was to read, which therefore does not count as scanned.
+   */
   kind: WishOutcomeKind;
   /** When the scan ended. */
   at: number;
@@ -81,7 +85,7 @@ function readRange(value: unknown): ScanRange | null {
 }
 
 function readOutcome(value: unknown): WishOutcome | null {
-  return isRecord(value) && (value.kind === "on" || value.kind === "cancelled" || value.kind === "errors") && isTime(value.at) && isTime(value.scanned)
+  return isRecord(value) && (value.kind === "on" || value.kind === "cancelled" || value.kind === "errors" || value.kind === "empty") && isTime(value.at) && isTime(value.scanned)
     ? { kind: value.kind, at: value.at, scanned: value.scanned }
     : null;
 }

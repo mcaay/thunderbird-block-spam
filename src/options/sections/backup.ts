@@ -45,7 +45,12 @@ export function replaceSummary(file: unknown, settings: { prompt: string; cutoff
     const name = typeof point.name === "string" ? point.name : "";
     return host === "" ? name : `${name} (${host})`;
   });
-  const fileSettings = (typeof record.settings === "object" && record.settings !== null ? record.settings : {}) as { prompt?: unknown; cutoff?: unknown };
+  const fileSettings = (typeof record.settings === "object" && record.settings !== null ? record.settings : {}) as {
+    prompt?: unknown;
+    cutoff?: unknown;
+    forwardUnresolved?: unknown;
+    accountsWithoutAi?: unknown;
+  };
   const lines = [t("importReplaceSummary", count("white"), count("black"), services.length === 0 ? t("importReplaceNoServices") : services.join(", "))];
   if (settings !== null && fileSettings.prompt !== settings.prompt) {
     lines.push(t("importReplacePrompt"));
@@ -60,6 +65,15 @@ export function replaceSummary(file: unknown, settings: { prompt: string; cutoff
     accounts.map((account) => ({ id: account.id, name: account.name, email: account.emails[0] ?? null })),
   ).map((reference) => accounts.find((account) => account.emails[0] === reference || `name:${account.name}` === reference)?.name ?? reference);
   lines.push(scanned.length > 0 ? t("importReplaceScanned", scanned.join(", ")) : t("importReplaceScannedNone"));
+  // The choices of the file that keep mail away from AI services, for the accounts here: they are taken over.
+  const references = Array.isArray(fileSettings.accountsWithoutAi) ? fileSettings.accountsWithoutAi.filter((item): item is string => typeof item === "string") : [];
+  const withoutAi = [...new Set(accounts.filter((account) => references.includes(account.emails[0] ?? `name:${account.name}`)).map((account) => account.name))];
+  if (withoutAi.length > 0) {
+    lines.push(t("importWithoutAi", withoutAi.join(", ")));
+  }
+  if (fileSettings.forwardUnresolved === "never") {
+    lines.push(t("importForwardNever"));
+  }
   return lines.join(" ");
 }
 
@@ -99,6 +113,12 @@ function reportLines(report: ImportReply): (string | Child[])[] {
   if (report.mode === "replace") {
     lines.push(t("importReplaced", report.accessPoints));
     lines.push(report.scannedAccounts.length > 0 ? t("importScanned", report.scannedAccounts.join(", ")) : t("importScannedNone"));
+    if (report.withoutAi.length > 0) {
+      lines.push(t("importWithoutAi", report.withoutAi.join(", ")));
+    }
+    if (report.forwardNever) {
+      lines.push(t("importForwardNever"));
+    }
   }
   if (report.servicesOff > 0) {
     lines.push(tNodes("importServicesOff", String(report.servicesOff), pane("ai", t("catAi"))));

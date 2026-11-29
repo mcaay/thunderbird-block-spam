@@ -5,7 +5,7 @@
 import { DIAGNOSTICS } from "./diagnostics";
 import { accountWaitsForScan, resolveProtectedFolders } from "./folders";
 import { aiHealth } from "./stats";
-import type { AccessPoint, FolderRef, Settings } from "./types";
+import type { AccessPoint, FolderRef, LogEntry, Settings } from "./types";
 
 /** What is needed to know about an account. */
 export interface AccountFacts {
@@ -31,7 +31,12 @@ export type Problem =
   /** The most messages an hour were sent for scoring: scoring is paused until then (epoch milliseconds). */
   | { kind: "ai-limit"; until: number }
   /** Mail without a verdict goes to a screening folder, but these monitored accounts have none. */
-  | { kind: "no-screening"; accountIds: string[] };
+  | { kind: "no-screening"; accountIds: string[] }
+  /**
+   * Forwarded mail whose original sender was not found went to AI services in the last days: `count` messages
+   * forwarded by these mailboxes, which may write a label that is not in the table.
+   */
+  | { kind: "forward-unresolved"; count: number; forwarders: string[] };
 
 /**
  * What acts on mail from unknown senders, the senders on neither list.
@@ -53,7 +58,50 @@ export function actsOnUnknownSenders(effects: UnknownSenderEffects): boolean {
 }
 
 /** The kinds of problems, as the codes of their short names. */
-export const PROBLEM_KINDS = ["before-scan", "no-junk", "attention", "ai-down", "ai-limit", "no-screening"] as const;
+export const PROBLEM_KINDS = ["before-scan", "no-junk", "attention", "ai-down", "ai-limit", "no-screening", "forward-unresolved"] as const;
+
+/** How far back the Log is read for forwarded mail whose original sender was not found. */
+export const UNRESOLVED_FORWARD_DAYS = 7;
+
+/** Forwarded mail whose original sender was not found and that went to an AI service, as the Log has it: per forwarding mailbox. */
+export interface UnresolvedForwards {
+  forwarder: string;
+  count: number;
+}
+
+/**
+ * Remembers when forwarded mail without an original sender was sent to an AI service, from the decisions of the
+ * Log (tests not counted), so that the warning needs no read of the Log.
+ */
+export class UnresolvedForwardIndex {
+  private times = new Map<string, number[]>();
+
+  add(entry: Pick<LogEntry, "time" | "sender" | "via" | "test" | "sentTo">): void {
+    if (entry.test || entry.via === "" || entry.sender !== "" || (entry.sentTo?.length ?? 0) === 0) {
+      return;
+    }
+    this.times.set(entry.via, [...(this.times.get(entry.via) ?? []), entry.time]);
+  }
+
+  clear(): void {
+    this.times.clear();
+  }
+
+  /** Per forwarding mailbox, how many such messages were decided after `since`. Older ones are forgotten. */
+  since(since: number): UnresolvedForwards[] {
+    const result: UnresolvedForwards[] = [];
+    for (const [forwarder, times] of this.times) {
+      const recent = times.filter((time) => time > since);
+      if (recent.length === 0) {
+        this.times.delete(forwarder);
+        continue;
+      }
+      this.times.set(forwarder, recent);
+      result.push({ forwarder, count: recent.length });
+    }
+    return result;
+  }
+}
 
 export interface ProblemInput {
   settings: Settings;
@@ -63,6 +111,8 @@ export interface ProblemInput {
   scanNeeded: boolean;
   /** Until when scoring is paused because the most messages an hour were sent, or null. */
   scoringPausedUntil?: number | null;
+  /** Forwarded mail of the last days whose original sender was not found and that went to AI services, see UnresolvedForwardIndex. */
+  unresolvedForwards?: readonly UnresolvedForwards[];
   /** False only for a service whose host this computer is known not to allow. Without it every host counts as allowed. */
   hostGranted?: (point: AccessPoint) => boolean;
   now: number;
@@ -181,6 +231,12 @@ export function findProblems(input: ProblemInput): Problem[] {
     if (withoutScreening.length > 0) {
       problems.push({ kind: "no-screening", accountIds: withoutScreening });
     }
+  }
+  // Only while such mail is still sent, and for mailboxes that are still forwarding mailboxes: the choice "never" and
+  // the removal of the mailbox each end it.
+  const unresolved = settings.forwardUnresolved === "score" ? (input.unresolvedForwards ?? []).filter((item) => item.count > 0 && settings.forwardingMailboxes.includes(item.forwarder)) : [];
+  if (unresolved.length > 0) {
+    problems.push({ kind: "forward-unresolved", count: unresolved.reduce((sum, item) => sum + item.count, 0), forwarders: unresolved.map((item) => item.forwarder) });
   }
   return problems;
 }

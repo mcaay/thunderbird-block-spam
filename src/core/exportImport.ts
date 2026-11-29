@@ -3,7 +3,7 @@
 // folder choices are exported with the account's email address.
 
 import { ownDomains, parseSender } from "./address";
-import { refusedFolders } from "./folders";
+import { accountAsksAi, refusedFolders, withAccountAi } from "./folders";
 import type { FolderFacts, ScannedAccount } from "./folders";
 import { addEntry, entriesFromArray, entryKey, keyOf } from "./lists";
 import type { EntryMap } from "./lists";
@@ -15,6 +15,7 @@ import {
   asOneOf,
   asRecord,
   asString,
+  FORWARD_UNRESOLVED,
   validateCutoff,
   validateEntry,
   validatePrompt,
@@ -23,7 +24,7 @@ import {
 import { applySettingsPatch } from "./edit";
 import type { SettingsPatch } from "./edit";
 import { SCOPE_ALL } from "./types";
-import type { AccessPoint, AccessPointType, AccountInfo, Entry, FolderRef, Settings } from "./types";
+import type { AccessPoint, AccessPointType, AccountInfo, Entry, FolderRef, ForwardUnresolved, Settings } from "./types";
 
 export const EXPORT_FORMAT = "block-spam-export";
 export const EXPORT_VERSION = 1;
@@ -61,6 +62,10 @@ export interface ExportedSettings {
   sentFoldersRemoved: ExportedFolder[];
   monitoredFoldersAdded: ExportedFolder[];
   screeningFolders: ExportedFolder[];
+  /** What happens to forwarded mail whose original sender cannot be found. Missing in files of earlier versions. */
+  forwardUnresolved?: ForwardUnresolved;
+  /** The accounts, by email address, whose mail is kept away from AI services. Missing in files of earlier versions. */
+  accountsWithoutAi?: string[];
 }
 
 /** The Sent folders of one account that complete scans read, the account by its email address. */
@@ -184,6 +189,12 @@ export function buildExport(
         sentFoldersRemoved: folders(settings.sentFoldersRemoved),
         monitoredFoldersAdded: folders(settings.monitoredFoldersAdded),
         screeningFolders: folders(settings.screeningFolders),
+        // The choices to keep mail away from AI services, so that a restored backup does not send what was kept here.
+        forwardUnresolved: settings.forwardUnresolved,
+        accountsWithoutAi: settings.accountSwitches.flatMap((item) => {
+          const account = item.ai === false ? references.get(item.accountId) : undefined;
+          return account === undefined ? [] : [account];
+        }),
       },
       accessPoints,
       // By email address, like everything of an account: another computer takes only what it has itself.
@@ -258,6 +269,12 @@ export interface ImportReport {
    */
   scanned: ScannedAccount[] | null;
   scannedAccounts: string[];
+  /**
+   * Replace only: the accounts here, by their reference, whose mail the file keeps away from AI services, and whether
+   * forwarded mail whose original sender cannot be found is never sent. A merge leaves both as they are.
+   */
+  withoutAi: string[];
+  forwardNever: boolean;
   /**
    * For a merge that changed the lists: how to take it back exactly. The keys of the entries it added, and the
    * entries it replaced (they were on the other list) as they were before.
@@ -381,6 +398,12 @@ function parseFile(value: unknown): ExportFile {
       sentFoldersRemoved: fileArray(settings.sentFoldersRemoved, "file.settings.sentFoldersRemoved", IMPORT_LIMITS.folders, parseFolder),
       monitoredFoldersAdded: fileArray(settings.monitoredFoldersAdded, "file.settings.monitoredFoldersAdded", IMPORT_LIMITS.folders, parseFolder),
       screeningFolders: fileArray(settings.screeningFolders, "file.settings.screeningFolders", IMPORT_LIMITS.folders, parseFolder),
+      ...(settings.forwardUnresolved === undefined
+        ? {}
+        : { forwardUnresolved: asOneOf(settings.forwardUnresolved, FORWARD_UNRESOLVED, "file.settings.forwardUnresolved") }),
+      ...(settings.accountsWithoutAi === undefined
+        ? {}
+        : { accountsWithoutAi: fileArray(settings.accountsWithoutAi, "file.settings.accountsWithoutAi", IMPORT_LIMITS.scannedAccounts, fileString) }),
     },
     scanned:
       record.scanned === undefined
@@ -466,15 +489,22 @@ export function applyImport(
     added: { white: [], black: [], whiteCount: 0, blackCount: 0 },
     scanned: null,
     scannedAccounts: [],
+    withoutAi: [],
+    forwardNever: false,
     undo: null,
   };
 
   // The user's own domain is never put on the black list, as on the settings page: such an entry of the file is
-  // skipped and reported, by the public providers that are in effect once the file is in.
-  const own = ownDomains(
-    context.identities ?? context.accounts.flatMap((account) => (account.email === null ? [] : [account.email])),
-    mode === "replace" ? (context.publicDomainsOf?.(checked.settings) ?? context.publicDomains) : context.publicDomains,
-  );
+  // skipped and reported. Which domains are the user's own is decided by the identities here and the public providers
+  // in effect here before the file applies, so that a file cannot make the user's company a public provider and block
+  // it; a domain that only the file's providers leave the user's own counts too.
+  const identities = context.identities ?? context.accounts.flatMap((account) => (account.email === null ? [] : [account.email]));
+  const own = ownDomains(identities, context.publicDomains);
+  if (mode === "replace" && context.publicDomainsOf !== undefined) {
+    for (const domain of ownDomains(identities, context.publicDomainsOf(checked.settings))) {
+      own.add(domain);
+    }
+  }
   const imported: Entry[] = [];
   for (const entry of file.entries) {
     if (entry.list === "black" && entry.kind === "domain" && own.has(entry.value)) {
@@ -588,12 +618,27 @@ export function applyImport(
     });
   // Protection, the installation time and other local state are kept: importing never
   // switches protection on.
-  const { settings } = applySettingsPatch(checked.settings, {
+  const patched = applySettingsPatch(checked.settings, {
     sentFoldersAdded: allowed(lists.sentFoldersAdded, "sentFolder"),
     sentFoldersRemoved: lists.sentFoldersRemoved,
     monitoredFoldersAdded: allowed(lists.monitoredFoldersAdded, "monitoredFolder"),
     screeningFolders: allowed(lists.screeningFolders, "screeningFolder"),
-  } satisfies SettingsPatch);
+  } satisfies SettingsPatch).settings;
+  // The choices to keep mail away from AI services come with the file for the accounts found here, and a choice made
+  // here is never taken back by it: a restored backup sends nothing that either computer kept away.
+  let accountSwitches = patched.accountSwitches;
+  for (const reference of file.settings.accountsWithoutAi ?? []) {
+    const accountId = accountIds.get(reference);
+    if (accountId === undefined || report.withoutAi.includes(reference)) {
+      continue;
+    }
+    if (accountAsksAi({ accountSwitches }, accountId)) {
+      accountSwitches = withAccountAi(accountSwitches, accountId, false);
+    }
+    report.withoutAi.push(reference);
+  }
+  report.forwardNever = file.settings.forwardUnresolved === "never";
+  const settings: Settings = { ...patched, accountSwitches, forwardUnresolved: report.forwardNever ? "never" : patched.forwardUnresolved };
 
   // What complete scans read, only for the accounts and folders found here.
   report.scanned = [];
