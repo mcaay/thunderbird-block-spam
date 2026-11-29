@@ -16,7 +16,7 @@ import { systemOneRoute } from "./systemOne";
  * A subscription is listed only when its provider officially lets other programs sign in with it.
  */
 export const PRESET_GROUPS = ["decision", "api", "subscription", "local"] as const;
-export type PresetGroup = (typeof PRESET_GROUPS)[number];
+type PresetGroup = (typeof PRESET_GROUPS)[number];
 
 export interface Preset {
   /** Also the key of the display name and of the description in the locale file: preset_<id>, presetHint_<id>. */
@@ -33,7 +33,7 @@ export interface Preset {
   docsUrl?: string;
 }
 
-export const CLOUDFLARE_ACCOUNT_PLACEHOLDER = "<account id>";
+const CLOUDFLARE_ACCOUNT_PLACEHOLDER = "<account id>";
 
 export const PRESETS: readonly Preset[] = [
   {
@@ -245,7 +245,7 @@ export function keyFor(existing: Pick<AccessPoint, "type" | "endpoint" | "apiKey
  * True when a service that had a key moves to another origin that is not on this computer without a new key: Save
  * then asks for the key of the new host, because the stored one stays behind.
  */
-export function keyLeftBehind(existing: Pick<AccessPoint, "type" | "endpoint" | "apiKey"> | null, endpoint: string, newKey: string | null): boolean {
+function keyLeftBehind(existing: Pick<AccessPoint, "type" | "endpoint" | "apiKey"> | null, endpoint: string, newKey: string | null): boolean {
   if (existing === null || existing.apiKey === "" || keyFor(existing, endpoint, newKey) !== "") {
     return false;
   }
@@ -258,7 +258,7 @@ export function keyLeftBehind(existing: Pick<AccessPoint, "type" | "endpoint" | 
  * address is exported, so Save refuses such a part in an address that is new or changed; a key belongs in the key
  * field. A stored address that stays as it was keeps working, and so does an import of it.
  */
-export function addressHoldsSecret(endpoint: string): boolean {
+function addressHoldsSecret(endpoint: string): boolean {
   const checked = validateEndpoint(endpoint);
   if (!checked.ok) {
     return checked.reason === "secret";

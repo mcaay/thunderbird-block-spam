@@ -258,7 +258,7 @@ export class RequestError extends Error {
   }
 }
 
-export interface SignInStatus {
+interface SignInStatus {
   /** The authorization address of the attempt in progress, or null. */
   url: string | null;
   /** Why the last attempt failed, or "". */

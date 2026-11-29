@@ -41,7 +41,7 @@ export function summarizeDay(entries: readonly LogEntry[], dayStart: number): Da
   return summary;
 }
 
-export interface AiHealth {
+interface AiHealth {
   /** Services that are switched on. */
   enabled: number;
   /** Of those, services that would be asked now: not paused and not needing attention. */

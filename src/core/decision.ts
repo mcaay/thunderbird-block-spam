@@ -77,10 +77,10 @@ export const REASONS = {
 } as const;
 
 /** The From of the text sent to an AI service when no address can be read from it. */
-export const NO_READABLE_ADDRESS = "(no readable address)";
+const NO_READABLE_ADDRESS = "(no readable address)";
 
 /** The text sent to an AI service, or why it is never sent. */
-export interface Payload {
+interface Payload {
   text: string;
   /**
    * Null: the text may be sent. "encrypted": the message is encrypted, and nothing is sent. "unreadable": whether it
@@ -190,7 +190,7 @@ const FILE_NAME_PARAMETER = /(?:^|;)\s*((?:file)?name)(?:\*(\d{1,3}))?(\*)?\s*=\
  * leniently: quoted or not, split and encoded as RFC 2231 allows. Nothing is refused, so that an ordinary attachment
  * with an encoded name is never taken for one that cannot be read.
  */
-export function fileNames(value: string): string[] {
+function fileNames(value: string): string[] {
   const names = new Map<string, Map<number, string>>();
   for (const match of value.slice(0, 20000).matchAll(FILE_NAME_PARAMETER)) {
     const base = (match[1] ?? "").toLowerCase();
@@ -323,7 +323,7 @@ function structureEncryption(part: MimePart, depth: number): Encryption {
 }
 
 /** How often the decision waits for a message whose encryption, sender or text cannot be read: the third time it decides. */
-export const UNREADABLE_TRIES = 3;
+const UNREADABLE_TRIES = 3;
 
 /** Memory of the decisions, kept per state in memory: a new state starts with none, and a restart only means more tries. */
 function perState<T>(make: () => T): (state: AppState) => T {
@@ -343,7 +343,7 @@ const unreadableTries = perState(() => new TryCounter(UNREADABLE_TRIES));
 const lastUnreadableTry = (state: AppState, key: string): boolean => unreadableTries(state).last(key);
 
 /** How many of the ids a reply names (In-Reply-To first, then the newest References) are looked up. */
-export const REPLY_LOOKUPS = 5;
+const REPLY_LOOKUPS = 5;
 /** How many copies of one id are looked at: more are not read, and the lookup counts as not checked. */
 const REPLY_COPIES = 10;
 
@@ -379,7 +379,7 @@ function answersOwnMessage(state: AppState, key: string, found: boolean): boolea
 }
 
 /** The Message-IDs a reply names, without angle brackets: In-Reply-To first, then References from the newest. */
-export function repliedIds(headers: Record<string, string[]>): string[] {
+function repliedIds(headers: Record<string, string[]>): string[] {
   const ids = (values: readonly string[] | undefined): string[] =>
     [...(values ?? []).join(" ").slice(0, 20000).matchAll(/<([^<>\s]{1,250})>/g)].map((match) => match[1] as string);
   const all = [...ids(headers["in-reply-to"]), ...ids(headers["references"]).reverse()];
@@ -669,7 +669,7 @@ export interface DecisionDeps {
 }
 
 /** What scoring gave. `withheld`: the payload was never sent, see Payload. */
-export interface ScoreResult extends ChainResult {
+interface ScoreResult extends ChainResult {
   withheld: Payload["withheld"];
 }
 
@@ -721,7 +721,7 @@ const RELAY_NAMES: ReadonlySet<string> = new Set(RELAY_BRANDS);
  * The sender carries messages of other people: its host or its registrable domain is a relay service, or its
  * registrable domain is one of the country domains of a brand that is one (amazon.de, ebay.co.uk, paypal.fr).
  */
-export function isRelay(sender: Sender): boolean {
+function isRelay(sender: Sender): boolean {
   return RELAYS.has(sender.host) || RELAYS.has(sender.domain) || RELAY_NAMES.has(sender.domain.split(".")[0] ?? "");
 }
 

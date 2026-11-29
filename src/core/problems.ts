@@ -153,7 +153,7 @@ export function scanIsComplete(scan: { running: boolean; cancelled: boolean; err
  * message sent, the Sent folders watched, a trust by hand) never stand in for it. `learned` says whether somebody
  * but the user is on the white list, which tells an empty mailbox from one whose contacts came some other way.
  */
-export type ScanStep = "todo" | "running" | "incomplete" | "empty" | "done";
+type ScanStep = "todo" | "running" | "incomplete" | "empty" | "done";
 
 export function scanStep(
   scan: { running: boolean; cancelled: boolean; errors: readonly string[]; scanned: number } | null,

@@ -57,7 +57,7 @@ export async function legacyProcessedId(message: MessageInfo): Promise<string> {
 }
 
 /** The storage key suffix of a part: the day for the first part, "day:n" for the others. */
-export function partKey(day: string, index: number): string {
+function partKey(day: string, index: number): string {
   return index === 0 ? day : `${day}:${index}`;
 }
 

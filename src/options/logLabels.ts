@@ -17,7 +17,7 @@ export const LOG_UNDONE = ["black-again", "white-again", "neither-again"] as con
 /** Where a message is after Undo moved it back, as the codes of their messages ("logBack_junk"). */
 export const LOG_BACK = ["junk", "inbox", "folder"] as const;
 
-export interface LogLabel {
+interface LogLabel {
   /** The label of the button, or of the note when nothing is left to do. */
   label: (typeof LOG_LABELS)[number];
   /** The tooltip, with its substitutions. */

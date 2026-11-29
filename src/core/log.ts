@@ -9,10 +9,10 @@ import type { Action, LogEntry, MessageInfo, Outcome } from "./types";
 export const LOG_CHUNK_SIZE = 50;
 export const LOG_MAX_ENTRIES = 5000;
 export const LOG_MAX_CHUNKS = LOG_MAX_ENTRIES / LOG_CHUNK_SIZE;
-export const LOG_SUBJECT_LIMIT = 200;
-export const LOG_DETAIL_LIMIT = 300;
+const LOG_SUBJECT_LIMIT = 200;
+const LOG_DETAIL_LIMIT = 300;
 /** A longer Message-ID is not stored: it could not be looked up when cut. */
-export const LOG_MESSAGE_ID_LIMIT = 300;
+const LOG_MESSAGE_ID_LIMIT = 300;
 /**
  * The reason of an entry that only records where the mail of a message went: its decision was not made, because
  * something changed while it was being scored (protection paused, the account or a service switched off). It
@@ -87,7 +87,7 @@ export function logEntry(message: MessageInfo, time: number, account: string, fi
   };
 }
 
-export interface LogWrite {
+interface LogWrite {
   meta: LogMeta;
   chunkIndex: number;
   chunk: LogEntry[];

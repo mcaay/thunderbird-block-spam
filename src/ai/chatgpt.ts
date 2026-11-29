@@ -28,7 +28,7 @@ import type { ModelOption } from "./openaiChat";
 export const CHATGPT_RESPONSES_URL = "https://api.openai.com/v1/responses";
 export const CHATGPT_MODELS_URL = "https://api.openai.com/v1/models";
 
-export interface ChatGptDeps {
+interface ChatGptDeps {
   fetch: FetchLike;
   now: () => number;
   /** Stores the access points. Called after a token refresh, before the new token is used. */
@@ -38,7 +38,7 @@ export interface ChatGptDeps {
 }
 
 /** True when a sign-in names its scopes and plan use is not among them. A sign-in that names none keeps working. */
-export function lacksPlanScope(auth: ChatGptAuth): boolean {
+function lacksPlanScope(auth: ChatGptAuth): boolean {
   return auth.scopes.length > 0 && !auth.scopes.includes(PLAN_SCOPE);
 }
 
@@ -176,7 +176,7 @@ function planError(rawCode: string, status: number, retryAfter: string | null, n
 }
 
 /** A score is a few characters: a longer answer can never be valid. */
-export const ANSWER_LIMIT = 10_000;
+const ANSWER_LIMIT = 10_000;
 
 /**
  * Output items and stream events of a tool: a function, a custom tool, a hosted tool such as web or file search,

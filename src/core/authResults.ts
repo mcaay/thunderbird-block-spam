@@ -21,18 +21,18 @@ const SUMMARY_LIMIT = 200;
  * - unknown: nothing can be said. no-header: the message carries no header of the account's server, or that server
  *   writes none. foreign: the newest header was written by somebody else, or the account's server is not known yet.
  */
-export type SenderCheck =
+type SenderCheck =
   | { kind: "verified"; domain: boolean }
   | { kind: "unverified"; summary: string }
   | { kind: "unknown"; why: "no-header" | "foreign" };
 
-export interface AuthResult {
+interface AuthResult {
   method: string;
   result: string;
   properties: Map<string, string>;
 }
 
-export interface AuthHeader {
+interface AuthHeader {
   /** The server that wrote the header, lowercased. Null when the header names none, as some servers write it. */
   authservId: string | null;
   results: AuthResult[];
@@ -179,14 +179,14 @@ export const NO_HEADER = "";
 export const NO_ID = "(none)";
 
 /** What a message says about the server that writes its account's headers: the first id, and how many headers carry it from the top. */
-export interface AuthSample {
+interface AuthSample {
   id: string;
   /** How many headers from the top carry the id; 0 without a header. */
   count: number;
 }
 
 /** How many Received headers from the top are read for the hops of the receiving server. */
-export const RECEIVED_HOPS = 5;
+const RECEIVED_HOPS = 5;
 /** The longest part of one Received header that is read. */
 const RECEIVED_LIMIT = 2000;
 /** Names that only a network of its own resolves: a hop named so is the receiving server's, but names nobody. */
@@ -453,9 +453,9 @@ export const AUTHSERV_SAMPLES = 20;
 /** Fewer samples than this say nothing yet. */
 export const AUTHSERV_MIN_SAMPLES = 5;
 /** The samples that establish an id, or change it, come from at least this many sender domains... */
-export const AUTHSERV_MIN_DOMAINS = 3;
+const AUTHSERV_MIN_DOMAINS = 3;
 /** ...on at least this many different days. */
-export const AUTHSERV_MIN_DAYS = 3;
+const AUTHSERV_MIN_DAYS = 3;
 /** At most this many samples of one day are kept, so that the samples always span several days. */
 const AUTHSERV_PER_DAY = 6;
 const DAY_MS = 24 * 60 * 60 * 1000;

@@ -21,7 +21,7 @@ export function emptyAccountName(model: Model, accountId: string): string {
   return folders.length === 0 || folders.length >= all ? name : `${name} (${folders.map((folder) => folderView(model, folder).name).join(", ")})`;
 }
 
-export interface ScanText {
+interface ScanText {
   running: boolean;
   /** Empty before the first scan of this session. */
   text: string;
@@ -29,7 +29,7 @@ export interface ScanText {
   empty: boolean;
 }
 
-export function scanText(model: Model): ScanText {
+function scanText(model: Model): ScanText {
   const scan = model.status.scan;
   if (scan === null) {
     return { running: false, text: "", empty: false };
@@ -74,7 +74,7 @@ export function scanText(model: Model): ScanText {
   return { running: false, empty, text: problems.length > 0 ? `${summary} ${t("scanErrors", problems.join("; "))}` : summary };
 }
 
-export interface ScanStatusView {
+interface ScanStatusView {
   element: HTMLElement;
   update(model: Model): void;
 }

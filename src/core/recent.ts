@@ -127,7 +127,7 @@ export class TryCounter {
 
 /** At most this many messages are sent for scoring in any hour. */
 export const SCORING_PER_HOUR = 300;
-export const HOUR_MS = 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
 
 /**
  * When messages were sent for scoring in the last hour, oldest first: a ledger of times and nothing else (no sender,
@@ -175,7 +175,7 @@ export class ScoringCeiling {
 }
 
 /** How many pending dispatches are kept at most: a decision or a test has a few at a time, the newest are kept. */
-export const PENDING_LIMIT = 100;
+const PENDING_LIMIT = 100;
 
 /**
  * A request that carries the mail of a message, noted before it goes and settled when the message is logged: the
@@ -258,7 +258,7 @@ function sameDispatch(a: PendingDispatch, b: PendingDispatch): boolean {
  * while the request was prepared (another address with another key) never pairs the key of one address with another
  * one.
  */
-export type RequestFields = Pick<AccessPoint, "type" | "endpoint" | "apiKey" | "model">;
+type RequestFields = Pick<AccessPoint, "type" | "endpoint" | "apiKey" | "model">;
 
 export function requestOf(point: AccessPoint): RequestFields {
   return { type: point.type, endpoint: point.endpoint, apiKey: point.apiKey, model: point.model };

@@ -9,7 +9,7 @@ import type { AppState } from "./state";
 import type { Entry, ListName, LogEntry, Scope, Sender, Target } from "./types";
 
 /** "spam": only the message goes to Junk, "inbox": only the message goes back to the Inbox; nothing changes on the lists. */
-export const LOG_ACTIONS = ["trust", "block", "spam", "inbox"] as const;
+const LOG_ACTIONS = ["trust", "block", "spam", "inbox"] as const;
 export type LogAction = (typeof LOG_ACTIONS)[number];
 
 export function isLogAction(value: unknown): value is LogAction {
@@ -197,7 +197,7 @@ export function logOffer(
   return { action, change: "add", list, target, scope, behind: null };
 }
 
-export interface LogActionPlan extends LogOffer {
+interface LogActionPlan extends LogOffer {
   /** How to take the list change back: keys to remove, and entries to put back exactly as they were. */
   undo: { remove: string[]; restore: Entry[] };
 }

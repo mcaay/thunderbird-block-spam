@@ -29,7 +29,7 @@ const DESTINATIONS_SHOWN = { names: 3, characters: 48 } as const;
  * how many more there are. Without the list, "your AI services". When every one of them runs on this computer, a
  * sentence says that the mail stays here only if the models behind them do too.
  */
-export function destinationsText(destinations: readonly Destination[] | undefined): { to: string; local: string } {
+function destinationsText(destinations: readonly Destination[] | undefined): { to: string; local: string } {
   if (destinations === undefined || destinations.length === 0) {
     return { to: t("popupScoreYourServices"), local: "" };
   }

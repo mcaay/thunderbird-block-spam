@@ -7,7 +7,7 @@ import type { Keyed, RemovedRows } from "../dom";
 import type { AccountView, FolderView } from "../model";
 import type { FolderRef } from "../../core/types";
 
-export interface FolderEditorOptions {
+interface FolderEditorOptions {
   /** Prefix of the element ids, unique per list. */
   id: string;
   /** The folders of the account that are on the list. */

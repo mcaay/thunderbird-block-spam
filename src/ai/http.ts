@@ -46,7 +46,7 @@ export function errorCodeFromBody(body: unknown): string {
 }
 
 /** The documented error codes of the ChatGPT plan, each of which the plan adapter maps to a failure of its own. */
-export const PLAN_ERROR_CODES = [
+const PLAN_ERROR_CODES = [
   "subscription_sharing_usage_limit_exceeded",
   "subscription_sharing_usage_unavailable",
   "subscription_sharing_user_unavailable",
@@ -129,7 +129,7 @@ export function statusError(status: number, body: unknown, retryAfter: string | 
   return new AccessPointError("transient", message);
 }
 
-export interface HttpResult {
+interface HttpResult {
   status: number;
   ok: boolean;
   /** Parsed JSON, or the raw text when the body is not JSON. */
@@ -177,7 +177,7 @@ export async function readBody(response: Response): Promise<unknown> {
 }
 
 /** The language every request asks for: the user's own list of languages is no business of an AI service. */
-export const REQUEST_LANGUAGE = "en";
+const REQUEST_LANGUAGE = "en";
 
 /**
  * The User-Agent of a request to an AI service or the sign-in, made from Thunderbird's own: the name and the major

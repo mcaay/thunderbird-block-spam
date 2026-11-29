@@ -4,7 +4,7 @@ import type { Model } from "./model";
 export const PANES = ["overview", "lists", "log", "learning", "incoming", "ai", "block-and-trust", "advanced", "backup"] as const;
 export type PaneId = (typeof PANES)[number];
 
-export function isPaneId(value: string): value is PaneId {
+function isPaneId(value: string): value is PaneId {
   return (PANES as readonly string[]).includes(value);
 }
 

@@ -125,7 +125,7 @@ export function smartTarget(sender: Sender, publicDomains: ReadonlySet<string>):
  * How many characters of a header value addressLike searches: the longest line RFC 5322 allows. The patterns are
  * quadratic on a long value without "@", which a sender can write.
  */
-export const ADDRESS_SEARCH_LIMIT = 998;
+const ADDRESS_SEARCH_LIMIT = 998;
 
 /**
  * The address in a value that could not be parsed, for the text sent to an AI service: the part inside "<...>", or

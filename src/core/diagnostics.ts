@@ -53,7 +53,7 @@ export const DIAGNOSTIC_CODES = [
   "consent-withdrawn",
   "addresses-unreadable",
 ] as const;
-export type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[number];
+type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[number];
 
 /** The service answered with an HTTP error status. The text is the service's own message, or empty. */
 export function httpDiagnostic(status: number, text: string): string {
@@ -86,7 +86,7 @@ export function serviceDiagnostic(text: string): string {
   return `the service answered: ${text}`;
 }
 
-export interface Diagnostic {
+interface Diagnostic {
   code: DiagnosticCode;
   /** What the sentence of the code names: the status, the seconds, the host. */
   args: string[];

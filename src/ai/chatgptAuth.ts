@@ -16,13 +16,13 @@ export const AUTHORIZE_URL = "https://auth.openai.com/api/accounts/authorize";
 export const TOKEN_URL = "https://auth.openai.com/api/accounts/oauth/token";
 export const JWKS_URL = "https://auth.openai.com/.well-known/jwks.json";
 export const DISCOVERY_URL = "https://auth.openai.com/.well-known/openid-configuration";
-export const RESOURCE = "https://api.openai.com/v1";
+const RESOURCE = "https://api.openai.com/v1";
 export const REDIRECT_URI = "http://127.0.0.1:1455/auth/callback";
-export const SCOPES = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
+const SCOPES = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
 export const PLAN_SCOPE = "chatgpt.tokens.use.direct";
 /** The first-time registration entry point. Never saved and never used for a token exchange. */
-export const REGISTRATION_CLIENT_ID = "dynamic_agent_client";
-export const AGENT_NAME = "Block Spam";
+const REGISTRATION_CLIENT_ID = "dynamic_agent_client";
+const AGENT_NAME = "Block Spam";
 export const USAGE_URL = "https://chatgpt.com/settings/usage";
 /** The hosts a ChatGPT plan access point talks to: sign-in and refresh, and the API. */
 export const CHATGPT_ORIGINS: readonly string[] = ["https://auth.openai.com/*", "https://api.openai.com/*"];
@@ -31,11 +31,11 @@ export const CHATGPT_ORIGINS: readonly string[] = ["https://auth.openai.com/*", 
 export const SIGN_IN_TIMEOUT_MS = 15 * 60 * 1000;
 const CLOCK_SKEW_MS = 5000;
 /** Refresh this long before the access token expires. */
-export const REFRESH_MARGIN_MS = 5 * 60 * 1000;
+const REFRESH_MARGIN_MS = 5 * 60 * 1000;
 /** A longer token lifetime from the server is shortened to this. */
 export const MAX_TOKEN_LIFETIME_S = 30 * 24 * 60 * 60;
 
-export type SignInErrorCode =
+type SignInErrorCode =
   | "state-mismatch"
   | "wrong-address"
   | "denied"
@@ -148,7 +148,7 @@ export function restoredSignIn(value: unknown, now: number): (PendingSignIn & { 
   return { state, nonce, verifier, redirectUri, clientId, expectedSubject, accessPointId, startedAt, tabId, hostId, url: address.toString() };
 }
 
-export interface ReturningAccount {
+interface ReturningAccount {
   clientId: string;
   subject: string;
   email: string;

@@ -3,11 +3,11 @@
 export const BODY_LIMIT = 20000;
 export const MAX_BODY_MESSAGE_SIZE = 5 * 1024 * 1024;
 /** The longest line a header may have by RFC 5322: a longer subject is cut there. */
-export const SUBJECT_LIMIT = 998;
+const SUBJECT_LIMIT = 998;
 /** To and Reply-To name at most this many addresses, then how many more there are. */
-export const ADDRESS_LIMIT = 20;
+const ADDRESS_LIMIT = 20;
 
-export interface PayloadInput {
+interface PayloadInput {
   /** Effective sender, or the forwarding mailbox when the original sender was not found. */
   from: string;
   /** The addresses of the Reply-To header, without names, separated by commas. */

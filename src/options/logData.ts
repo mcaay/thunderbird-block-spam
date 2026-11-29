@@ -15,7 +15,7 @@ async function readMeta(): Promise<LogMeta> {
 }
 
 /** The whole log, read again only when it changed. Full chunks never change, so they are read once. */
-export class LogReader {
+class LogReader {
   private readonly fullChunks = new Map<number, LogEntry[]>();
   private signature = "";
   private entries: LogEntry[] = [];

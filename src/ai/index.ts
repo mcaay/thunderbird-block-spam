@@ -16,7 +16,7 @@ import { scoreOpenAiDecisions } from "./openaiDecisions";
 import { destinationOf, requiredOrigins } from "./presets";
 import { scoreSystemOne } from "./systemOne";
 
-export interface AiDeps {
+interface AiDeps {
   fetch: FetchLike;
   now: () => number;
   /** Stores the access points, including renewed sign-in tokens. */

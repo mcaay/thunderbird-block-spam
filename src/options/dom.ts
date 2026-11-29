@@ -309,7 +309,7 @@ export function checkRow(id: string, label: string, onchange: (checked: boolean)
   return { input, row: h("div", { class: "check" }, input, h("label", { for: id, text: label })) };
 }
 
-export type BarKind = "information" | "success" | "warning" | "critical";
+type BarKind = "information" | "success" | "warning" | "critical";
 
 const BAR_ICONS: Record<BarKind, IconName> = { information: "info", success: "success", warning: "warning", critical: "critical" };
 
@@ -328,7 +328,7 @@ export function closeButton(onclick: () => void): HTMLButtonElement {
  * Where the keyboard goes on when a bar is closed and no control is named for it: the first control that follows
  * the bar in its pane and can be reached with Tab, or else the title of the pane. It is never left on nothing.
  */
-export function focusAfter(element: Element): void {
+function focusAfter(element: Element): void {
   const pane = element.closest("section.pane");
   const next = [...(pane ?? document.body).querySelectorAll<HTMLElement>(FOCUSABLE)].find(
     (candidate) =>
@@ -380,7 +380,7 @@ export function fieldError(field: HTMLElement, id: string): FieldError {
   };
 }
 
-export interface InlineStatus {
+interface InlineStatus {
   element: HTMLElement;
   set(message: string, kind?: "plain" | "ok" | "error"): void;
   /** Like set, for a confirmation such as "Saved.": it leaves by itself after a few seconds. */
@@ -519,7 +519,7 @@ function focusAfterRemoval(container: Element, kind: string | null): void {
 }
 
 /** The title of the pane an element is in. It can take the focus. */
-export function paneTitle(element: Element): HTMLElement | null {
+function paneTitle(element: Element): HTMLElement | null {
   return element.closest("section.pane")?.querySelector<HTMLElement>(":scope > h1") ?? null;
 }
 
@@ -529,7 +529,7 @@ export function paneTitle(element: Element): HTMLElement | null {
 /** The controls of a table row that the keyboard reaches. */
 const ROW_CONTROLS = "button, a[href]";
 
-export interface TabStop {
+interface TabStop {
   /** Call after the rows were drawn: rows that are new join, and exactly one control stays reachable with Tab. */
   sync(): void;
   /** The control Tab enters the table at, or null while no row has one. */
@@ -620,11 +620,11 @@ export function oneTabStop(body: HTMLElement): TabStop {
 const ON_MAC = typeof navigator !== "undefined" && navigator.platform.startsWith("Mac");
 
 /** "Undo" with the shortcut that does the same, as the platform writes it. */
-export function undoLabel(): string {
+function undoLabel(): string {
   return t("undoKey", ON_MAC ? "\u2318Z" : "Ctrl+Z");
 }
 
-export interface Notice {
+interface Notice {
   element: HTMLElement;
   /**
    * Shows a confirmation. It stays until the next action here, or until its close button
@@ -726,7 +726,7 @@ export function notice(afterClose?: () => HTMLElement | null): Notice {
  * the row after it, or else of the row before it, or else to the given control, so
  * that the focus does not vanish with the row.
  */
-export function focusNeighbor(row: Element, fallback: HTMLElement | null): void {
+function focusNeighbor(row: Element, fallback: HTMLElement | null): void {
   const find = (start: Element | null, step: (element: Element) => Element | null): HTMLElement | null => {
     for (let sibling = start; sibling !== null; sibling = step(sibling)) {
       const candidate = sibling.querySelector<HTMLElement>("button.remove");
@@ -814,7 +814,7 @@ export function tNodes(key: string, ...parts: (Node | string)[]): Child[] {
 // ---------------------------------------------------------------------------
 // Dialogs.
 
-export interface DialogOptions {
+interface DialogOptions {
   title: string;
   /** Paragraphs of the message. */
   body: (string | Node)[];

@@ -109,7 +109,7 @@ export function tCode(prefix: string, code: string, ...substitutions: (string | 
   return t(`${prefix}_${code.replace(/[^A-Za-z0-9]/g, "_")}`, ...substitutions);
 }
 
-export type PluralForm = "one" | "few" | "many";
+type PluralForm = "one" | "few" | "many";
 
 /**
  * The language of the strings in use. The locale file names its own language in

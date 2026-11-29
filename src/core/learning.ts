@@ -20,7 +20,7 @@ export interface LearnContext {
   now: number;
 }
 
-export type LearnStatus =
+type LearnStatus =
   | "added" // a new white list entry
   | "replaced" // a black list entry with the same key was replaced
   | "known" // the white list entry already existed
@@ -80,7 +80,7 @@ export function learnRecipient(ctx: LearnContext, rawAddress: string): LearnStat
   return "known";
 }
 
-export interface LearnSummary {
+interface LearnSummary {
   /** New or replaced white list entries. */
   changed: number;
 }

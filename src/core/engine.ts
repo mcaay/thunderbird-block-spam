@@ -33,12 +33,12 @@ export const WINDOW_MS = 48 * 60 * 60 * 1000;
  * The tick looks at mail dated at most this far ahead of the local clock: a sender's clock that runs fast. Mail dated
  * further ahead is handled when it arrives, and does not come back with every tick.
  */
-export const FUTURE_MS = 24 * 60 * 60 * 1000;
+const FUTURE_MS = 24 * 60 * 60 * 1000;
 /**
  * Mail dated far ahead of its arrival that arrived longer ago than this is never handled by the tick when its date
  * comes: its record in the processed set, kept for 30 days from when it was handled, may be gone already.
  */
-export const RECENT_MS = (PROCESSED_KEEP_DAYS - 2) * 24 * 60 * 60 * 1000;
+const RECENT_MS = (PROCESSED_KEEP_DAYS - 2) * 24 * 60 * 60 * 1000;
 /**
  * At startup and with the first tick of every day, the tick also looks at this many of the newest messages of each
  * monitored folder, in the folder's own order, which is the order of arrival: mail dated far in the past or in the
@@ -51,9 +51,9 @@ const MOVE_BATCH = 100;
 const SCAN_SAVE_MS = 5000;
 const RECIPIENT_CACHE_LIMIT = 5000;
 /** How many watches a sent message whose recipients cannot be read holds back its account's mail from unknown senders. */
-export const SENT_UNREADABLE_WATCHES = 3;
+const SENT_UNREADABLE_WATCHES = 3;
 
-export interface EngineDeps {
+interface EngineDeps {
   state: AppState;
   mail: MailPort;
   ai: AiPort;
@@ -76,7 +76,7 @@ interface Context {
   junkFolders: FolderRef[];
 }
 
-export interface ScanOptions {
+interface ScanOptions {
   /** Start of the range, inclusive, epoch milliseconds. Null for no start. */
   from: number | null;
   /** End of the range, exclusive, epoch milliseconds. Null for no end. */
@@ -115,7 +115,7 @@ export interface ScanProgress {
 }
 
 /** One message a command moved: where it came from and where it went. */
-export interface CommandMove {
+interface CommandMove {
   accountId: string;
   /** Message-ID header. The message is found again by it, since its number changes when it is moved. */
   messageId: string;
@@ -328,7 +328,7 @@ function sentFields(sent: readonly Dispatch[]): Pick<LogEntry, "sentTo" | "sentT
 }
 
 /** Options of a test of selected messages. */
-export interface ScoreSelectedOptions {
+interface ScoreSelectedOptions {
   /** The messages the user confirmed to be sent, by id: no other one is. All of them when missing. */
   eligible?: ReadonlySet<number>;
   /** True once the test is to stop (a reset began): nothing more is read or sent. */

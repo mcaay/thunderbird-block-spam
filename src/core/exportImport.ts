@@ -27,19 +27,19 @@ import { SCOPE_ALL } from "./types";
 import type { AccessPoint, AccessPointType, AccountInfo, Entry, FolderRef, ForwardUnresolved, NoVerdictAction, Settings } from "./types";
 
 export const EXPORT_FORMAT = "block-spam-export";
-export const EXPORT_VERSION = 1;
+const EXPORT_VERSION = 1;
 
 /** A folder outside this computer: the account by its email address, plus the path. */
-export interface ExportedFolder {
+interface ExportedFolder {
   account: string;
   path: string;
 }
 
-export interface ExportedEntry extends Omit<Entry, "scope"> {
+interface ExportedEntry extends Omit<Entry, "scope"> {
   scope: "all" | { account: string };
 }
 
-export interface ExportedAccessPoint {
+interface ExportedAccessPoint {
   type: AccessPointType;
   name: string;
   enabled: boolean;
@@ -47,7 +47,7 @@ export interface ExportedAccessPoint {
   model: string;
 }
 
-export interface ExportedSettings {
+interface ExportedSettings {
   observation: boolean;
   newEntryScope: Settings["newEntryScope"];
   noVerdictAction: Settings["noVerdictAction"];
@@ -71,7 +71,7 @@ export interface ExportedSettings {
 }
 
 /** The Sent folders of one account that complete scans read, the account by its email address. */
-export interface ExportedScan {
+interface ExportedScan {
   account: string;
   folders: string[];
 }
@@ -91,7 +91,7 @@ export interface ExportFile {
  * The most a file may hold. A backup of a real installation stays far below them; a file above them is refused as a
  * whole before anything is copied.
  */
-export const IMPORT_LIMITS = { entries: 200_000, folders: 1_000, strings: 10_000, accessPoints: 100, scannedAccounts: 1_000, text: 100_000 } as const;
+const IMPORT_LIMITS = { entries: 200_000, folders: 1_000, strings: 10_000, accessPoints: 100, scannedAccounts: 1_000, text: 100_000 } as const;
 
 /** How an account is named in an export: its email address, or its name when it has no identity. */
 export function accountReference(account: AccountInfo): string {
@@ -238,7 +238,7 @@ export function buildExport(
 }
 
 /** What "Replace everything" with a file changes here that the user must know before it runs. */
-export interface ReplacePreview {
+interface ReplacePreview {
   /** The accounts here, by id, whose sent mail the file counts as scanned. */
   scanned: string[];
   /** The accounts here, by id, whose mail the file keeps away from AI services. */
@@ -358,7 +358,7 @@ export function replacePreview(
 
 export type ImportMode = "merge" | "replace";
 
-export interface SkippedItem {
+interface SkippedItem {
   /** What was skipped: "entry", "sentFolder", "monitoredFolder" or "screeningFolder". */
   kind: string;
   /** The entry value or folder path. */
@@ -443,7 +443,7 @@ export interface ImportReport {
   undo: ImportUndo | null;
 }
 
-export interface ImportUndo {
+interface ImportUndo {
   remove: string[];
   restore: Entry[];
   /** What the merge left under each key it changed: Undo changes a key only while it still holds this. */
@@ -470,7 +470,7 @@ function overridesOtherList(entries: EntryMap, entry: Entry): boolean {
   });
 }
 
-export interface ImportTarget {
+interface ImportTarget {
   settings: Settings;
   entries: EntryMap;
   accessPoints: AccessPoint[];
