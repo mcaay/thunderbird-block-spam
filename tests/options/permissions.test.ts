@@ -23,6 +23,8 @@ let requests: Request[] = [];
 let behaviour: Behaviour = async () => true;
 let granted: Request = { data_collection: [] };
 let optional: string[] | undefined = ["accountsFolders", "webRequest"];
+/** What the page asked the background. */
+let messages: unknown[] = [];
 
 function installFakeBrowser(): void {
   (globalThis as unknown as { browser: unknown }).browser = {
@@ -33,7 +35,13 @@ function installFakeBrowser(): void {
       },
       getAll: async () => granted,
     },
-    runtime: { getManifest: () => ({ version: "1.0.0", name: "Block Spam", optional_permissions: optional }) },
+    runtime: {
+      getManifest: () => ({ version: "1.0.0", name: "Block Spam", optional_permissions: optional }),
+      sendMessage: async (message: unknown) => {
+        messages.push(message);
+        return { ok: true, result: null };
+      },
+    },
     i18n: { getMessage: (name: string) => name },
   };
 }
@@ -42,6 +50,7 @@ const OPENAI = ["https://auth.openai.com/*", "https://api.openai.com/*"];
 
 beforeEach(() => {
   requests = [];
+  messages = [];
   behaviour = async () => true;
   granted = { data_collection: [] };
   optional = ["accountsFolders", "webRequest"];
@@ -81,8 +90,11 @@ describe("requestAccess", () => {
     const answer = requestMailConsent();
     expect(requests).toEqual([{ data_collection: [...DATA_COLLECTION] }]);
     expect(await answer).toBe(true);
+    expect(messages).toEqual([]);
+    // Declined there: the background is told, so that sending stops.
     behaviour = async () => false;
     expect(await requestMailConsent()).toBe(false);
+    expect(messages).toEqual([{ blockSpam: "declineMailConsent", args: {} }]);
   });
 
   it("asks synchronously, so the click is still being handled", () => {

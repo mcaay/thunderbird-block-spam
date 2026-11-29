@@ -77,6 +77,15 @@ export function isAvailable(point: AccessPoint, now: number): boolean {
   return point.enabled && !point.needsAttention && point.cooldownUntil <= now;
 }
 
+/**
+ * True while a service is held because an answer asked to use a tool, with real mail or with the built-in sample: it
+ * gets no mail until the user edits it and presses Save, the only thing that clears the hold. A later Test that
+ * passes, the switch of the service and a new sign-in keep it.
+ */
+export function onToolHold(point: Pick<AccessPoint, "needsAttention" | "lastError">): boolean {
+  return point.needsAttention && point.lastError === DIAGNOSTICS.toolCall;
+}
+
 export interface ChainOptions {
   /**
    * Scores the built-in sample email. Some services answer 401 or 403 because of the
