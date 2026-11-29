@@ -627,4 +627,77 @@ describe("settings and state", () => {
     await state.log(logEntry(2));
     expect(store.data[logChunkKey(1)]).toHaveLength(1);
   });
+
+  it("keeps the log as it was when Clear cannot remove it, and a second Clear removes every chunk, also after a restart", async () => {
+    const logKeys = (data: Record<string, unknown>): string[] => Object.keys(data).filter((key) => key.startsWith("log:")).sort();
+    const { state, store } = await makeState({ settings: defaultSettings(NOW) });
+    for (let index = 0; index < LOG_CHUNK_SIZE + 5; index += 1) {
+      await state.log(logEntry(index));
+    }
+    expect(logKeys(store.data)).toEqual([logChunkKey(0), logChunkKey(1)]);
+    const remove = store.remove.bind(store);
+    store.remove = async () => {
+      throw new Error("disk full");
+    };
+    await expect(state.clearLog()).rejects.toThrow("disk full");
+    // Nothing changed: the log is there, in storage and in memory, and the next decision is added to it.
+    expect(store.data.logMeta).toEqual({ first: 0, last: 1 });
+    await state.log(logEntry(100));
+    expect(store.data[logChunkKey(1)]).toHaveLength(6);
+
+    store.remove = remove;
+    await state.clearLog();
+    expect(logKeys(store.data)).toEqual([]);
+    expect(store.data.logMeta).toEqual({ first: 2, last: 2 });
+    // A restart finds no chunk, and the log goes on from there.
+    const restarted = await reload(store);
+    await restarted.log(logEntry(200));
+    expect(logKeys(store.data)).toEqual([logChunkKey(2)]);
+  });
+
+  it("removes chunks that an earlier Clear or trim left outside the log: at the start, or with the next Clear", async () => {
+    const left = { settings: defaultSettings(NOW), logMeta: { first: 4, last: 4 }, [logChunkKey(1)]: [logEntry(1)], [logChunkKey(4)]: [logEntry(4)] };
+    const { store } = await makeState(left);
+    expect(Object.keys(store.data).filter((key) => key.startsWith("log:"))).toEqual([logChunkKey(4)]);
+
+    // When the start cannot remove it, the next Clear does.
+    const stuck = new MemoryStore();
+    stuck.data = structuredClone(left);
+    let failing = true;
+    const remove = stuck.remove.bind(stuck);
+    stuck.remove = async (keys) => {
+      if (failing) {
+        throw new Error("busy");
+      }
+      await remove(keys);
+    };
+    const state = await AppState.load(structuredClone(left), stuck, BUNDLED_PUBLIC_DOMAINS, NOW);
+    expect(stuck.data[logChunkKey(1)]).toBeDefined();
+    failing = false;
+    await state.clearLog();
+    expect(Object.keys(stuck.data).filter((key) => key.startsWith("log:"))).toEqual([]);
+  });
+
+  it("lets an append made while Clear runs wait for it, so that it is never written into a chunk being removed", async () => {
+    const { state, store } = await makeState({ settings: defaultSettings(NOW) });
+    await state.log(logEntry(1));
+    let release: (() => void) | null = null;
+    const remove = store.remove.bind(store);
+    store.remove = async (keys) => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await remove(keys);
+    };
+    const clearing = state.clearLog();
+    const appending = state.log(logEntry(2));
+    while (release === null) {
+      await Promise.resolve();
+    }
+    (release as () => void)();
+    await Promise.all([clearing, appending]);
+    expect(store.data.logMeta).toEqual({ first: 1, last: 1 });
+    expect(store.data[logChunkKey(0)]).toBeUndefined();
+    expect(store.data[logChunkKey(1)]).toEqual([logEntry(2)]);
+  });
 });
