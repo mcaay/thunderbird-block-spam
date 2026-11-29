@@ -1742,8 +1742,9 @@ function storedSessions(raw: Record<string, unknown>): Session[] {
 }
 
 /**
- * Takes every sign-in out of the services in memory, before anything else of a reset is awaited: a renewal that is
- * running then finds its sign-in gone and ends the session it gets (see settleRefreshes), and nothing can use them.
+ * Takes every sign-in out of the services in memory, before anything else of a reset or of a replacing import is
+ * awaited: a renewal that is running then finds its sign-in gone and ends the session it gets (see settleRefreshes),
+ * and nothing can use them.
  */
 function takeSignIns(state: AppState): Session[] {
   const taken: Session[] = [];
@@ -2612,8 +2613,23 @@ const handlers: Handlers = {
     // A merge can be taken back: what it added and what it moved is kept until the next import.
     const { undo, ...summary } = report;
     const undoId = undo === null ? null : crypto.randomUUID();
-    // One write: a failed one leaves the old configuration whole.
-    await state.commit(scanned === undefined ? staged : { ...staged, scanned }, Date.now(), undo === null ? {} : { [KEY_LAST_IMPORT]: { id: undoId, ...undo } });
+    // Replace takes the sign-ins out of the services it replaces right before the file is stored, with nothing awaited
+    // in between, as signing out and removing a service do: a request prepared with one never starts, and a renewal
+    // still running ends the session it gets. A file that is refused has changed nothing by then.
+    const replaced = report.mode === "replace" ? state.accessPoints.map((point) => ({ point, auth: point.auth })) : [];
+    const sessions = report.mode === "replace" ? takeSignIns(state) : [];
+    try {
+      // One write: a failed one leaves the old configuration whole.
+      await state.commit(scanned === undefined ? staged : { ...staged, scanned }, Date.now(), undo === null ? {} : { [KEY_LAST_IMPORT]: { id: undoId, ...undo } });
+    } catch (error) {
+      // Nothing was replaced: each sign-in goes back to its service, unless something changed it meanwhile.
+      for (const { point, auth } of replaced) {
+        if (point.auth === null) {
+          point.auth = auth;
+        }
+      }
+      throw error;
+    }
     // The import is stored: from here on a step that fails is in the console, and the page still gets the result and
     // its Undo, so that what was changed is said. Each step runs whatever became of the one before.
     const afterImport = async (what: string, step: () => Promise<unknown>): Promise<void> => {
@@ -2631,15 +2647,18 @@ const handlers: Handlers = {
       if (wish.services !== null || wish.servicesOutcome !== null || wish.noVerdict !== null || wish.noVerdictOutcome !== null) {
         await afterImport("settling what waited for the scan", () => saveWish({ ...wish, services: null, servicesOutcome: null, noVerdict: null, noVerdictOutcome: null }));
       }
-      // The replaced ChatGPT sign-ins are gone: end their sessions. Their tokens are
-      // cleared first, so that a token refresh still running is not installed.
-      const sessions = previous.map((point) => ({ name: point.name, auth: point.auth }));
-      for (const point of previous) {
-        point.auth = null;
-      }
-      // Said after the import, as when one service is removed: the sign-in is gone here, the session may not be.
+      // The replaced ChatGPT sign-ins are gone: end their sessions. A renewal that ran meanwhile got a session of its
+      // own: it is ended too. Said after the import, as when one service is removed: the sign-in is gone here, the
+      // session may not be.
       await afterImport("ending the replaced sign-ins", async () => {
-        unconfirmed = await revokeAll(sessions);
+        const ended = await revokeAll(sessions);
+        const renewed: string[] = [];
+        for (const session of sessions) {
+          if (await settleRefreshOf(session.id)) {
+            renewed.push(session.name);
+          }
+        }
+        unconfirmed = [...new Set([...ended, ...renewed])];
       });
       // A sign-in started again for a replaced service ends with it.
       await afterImport("ending a sign-in of a replaced service", () => cancelSignInOf(previous.map((point) => point.id)));

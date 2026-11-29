@@ -570,6 +570,10 @@ What changed in layout and look, and why:
 - **Undo changes only what is still as it was left.** `CommandUndo.written` and `LogActionUndo.written` hold the entries a command or a log action left at the keys it changed. `takeBack` removes or restores a key only while it holds that, skips a key that is as before already, and names in `kept` the entries changed since; the popup says "Changed since, so left as it is: ...", the Log the same. A command stored before `written` existed counts an entry made by hand as its own. When the entries cannot be stored, `takeBackStored` puts the lists in memory back, and the `undoCommand` request forgets the command only after `engine.undoCommand` has returned (`undoing` refuses a second click meanwhile), so Undo can be pressed again.
 - **An unreadable recipient leaves the scan unfinished.** When `mail.parseAddresses` throws for a message, `learnMessage` reports it: the scan adds one problem per folder (`/Sent: ...`), so it does not count as complete, and the Sent watch does not record that message, so the next tick tries it again.
 
+### Integration check, 2026-11-29
+
+- **Replace ends the replaced sign-ins as signing out does.** `importData` in `background.ts` takes the sign-ins of the services it replaces with `takeSignIns` right before `state.commit`, with nothing awaited in between, and puts each back when the commit fails and nothing changed it meanwhile. After the commit `revokeAll` ends the sessions it took and `settleRefreshOf` waits for a renewal of each of those services; one whose new session OpenAI did not confirm as ended is named in `ImportReply.unconfirmed` too, which the report shows with `revocationUnconfirmedOf`.
+
 ## Known limits
 
 - Moments are compared by whole seconds, the precision of mail Date and Received headers. A message from the very second protection was switched on is handled, which can include one that arrived a fraction of a second before the switch. The practical test had shown that with millisecond precision such a message was skipped by both the event and the tick.
