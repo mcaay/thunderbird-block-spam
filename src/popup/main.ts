@@ -290,7 +290,7 @@ function decisionOf(sender: SenderInfo): HTMLElement | null {
   const time = formatShortTime(entry.time, Date.now());
   // The row says the reason, not only its tooltip, where the message was left where it is and sent nowhere: "No
   // verdict" alone would not say why.
-  const said = ["sender-failed", "unreadable", "several-authors", "forward-unresolved"].includes(entry.reason);
+  const said = ["sender-failed", "unreadable", "several-authors", "forward-unresolved", "reply-to-own"].includes(entry.reason);
   const row = h(
     "button",
     {
