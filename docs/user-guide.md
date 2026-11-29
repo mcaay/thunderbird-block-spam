@@ -75,7 +75,7 @@ Nothing is ever deleted. Every failure leaves mail where it is.
 - create an extra folder on your email accounts and select it as the "screening folder" - this folder acts as something between `inbox` and `spam` - if sender is not on the white list and not on the black list, and no AI is used, put the email to this folder
     - this is so that `spam` always means "useless junk", and e.g. `screener` means "maybe junk, maybe not"
     - when a sender is added to the white list, their messages move from the screening folder to the Inbox, except one that your mail server says was not sent by that sender or that also names another author who is on a list
-    - only mail that arrived after the folder became the screening folder moves, and nothing moves while protection is off (the first check after you switch it on again moves it); messages that were in the folder before you chose it stay where they are (the line under the menu says how many there are), and Trust on such a message still moves it; the Archives, like the Inbox, Sent, Spam and Trash, cannot be a screening folder, and neither can a saved search
+    - only mail that arrived after the folder became the screening folder moves, and nothing moves while protection is off, as a whole or for that account (the first check after you switch it on again moves it); messages that were in the folder before you chose it stay where they are (the line under the menu says how many there are), and Trust on such a message still moves it; the Archives, like the Inbox, Sent, Spam and Trash, cannot be a screening folder, and neither can a saved search
 
 
 ## Settings
