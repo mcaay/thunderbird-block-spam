@@ -344,6 +344,13 @@ export function aiSection(shell: Shell): Section {
     attrs: { "aria-describedby": "never-send-replies-hint" },
     onchange: () => void guard(() => send("updateSettings", { patch: { neverSendReplies: neverReplies.checked } })),
   });
+  /** Off by default: a verified sender whose mail an AI service let pass joins the white list, so its next mail stays here. */
+  const trustPassed: HTMLInputElement = h("input", {
+    type: "checkbox",
+    id: "trust-passed-senders",
+    attrs: { "aria-describedby": "trust-passed-senders-hint" },
+    onchange: () => void guard(() => send("updateSettings", { patch: { trustPassedSenders: trustPassed.checked } })),
+  });
 
   replace(
     root,
@@ -403,6 +410,8 @@ export function aiSection(shell: Shell): Section {
     h("h2", { text: t("privacyTitle") }),
     h("div", { class: "check" }, neverReplies, h("label", { for: "never-send-replies", text: t("neverSendRepliesLabel") })),
     h("div", { class: "description indent", id: "never-send-replies-hint", text: t("neverSendRepliesHint") }),
+    h("div", { class: "check" }, trustPassed, h("label", { for: "trust-passed-senders", text: t("trustPassedLabel") })),
+    h("div", { class: "description indent", id: "trust-passed-senders-hint", text: t("trustPassedHint") }),
   );
 
   function drawPresetHint(): void {
@@ -1766,6 +1775,7 @@ export function aiSection(shell: Shell): Section {
       }
       sayCutoff();
       neverReplies.checked = settings.neverSendReplies;
+      trustPassed.checked = settings.trustPassedSenders;
       maybeWelcome();
     },
     grantsChanged(next) {

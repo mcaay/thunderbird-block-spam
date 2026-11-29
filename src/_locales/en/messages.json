@@ -803,14 +803,47 @@
   "scanDoneUntil": {
     "message": "Scan up to the end date finished. Messages read: $1. Entries added: $2. Mail sent after that date was not read: scan without an end date to put everyone you write to on the white list."
   },
+  "forwardingNowSent": {
+    "message": "Mail forwarded by $1 stayed on this computer so far. From now on, a forward whose original sender is not found goes to your AI services."
+  },
+  "forwardingKeepLocal": {
+    "message": "Keep such forwards on this computer"
+  },
+  "forwardingKeptLocal": {
+    "message": "Such forwards now stay on this computer."
+  },
+  "trustPassedLabel": {
+    "message": "Trust senders whose mail an AI service let pass"
+  },
+  "trustPassedHint": {
+    "message": "When your mail server verified such a sender, its address joins the white list, so that its next messages stay on this computer. Blocking the sender takes it back."
+  },
+  "importTrustPassedOn": {
+    "message": "As in the file, senders whose mail an AI service let pass join the white list when your mail server verified them."
+  },
+  "importTrustPassedOff": {
+    "message": "As in the file, senders whose mail an AI service let pass no longer join the white list, so their next mail goes to your AI services too."
+  },
+  "importSkippedOwnAddress": {
+    "message": "Skipped $1 on the black list: it is one of your own addresses."
+  },
+  "importReplaceModel": {
+    "message": "model $1"
+  },
+  "importReplaceModelChanged": {
+    "message": "model $1 instead of $2"
+  },
+  "popupScoreDestination": {
+    "message": "$1 ($2)"
+  },
+  "popupScoreThisComputer": {
+    "message": "this computer"
+  },
   "popupScoreYourServices": {
     "message": "your AI services"
   },
   "popupScoreTo": {
     "message": "$1, in this order until one answers"
-  },
-  "popupScoreToMore": {
-    "message": "$1 and $2 more, in this order until one answers"
   },
   "popupScoreLocal_one": {
     "message": "It runs on this computer: the mail stays here only if the model behind it does too."
@@ -1905,7 +1938,7 @@
     "message": "what is sent"
   },
   "aiHint": {
-    "message": "An AI service receives the address of the sender, the Reply\u2011To address if there is one and the addresses of the recipients, all without names, the subject, the date and the first 20,000 characters of the text as the sender wrote it, which can hold names, signatures and quoted earlier messages, and can answer with nothing but a probability from 0.00 to 1.00. Unknown senders are everyone you have not written to, also shops, banks and services: each of their messages is sent, except encrypted mail. To keep a sender’s mail on this computer, trust it. The people you wrote to are read from the Sent folders as Thunderbird has loaded them: “{tbCheckFolder}” in a folder’s “{tbFolderProperties}” loads it with every check."
+    "message": "An AI service receives the address of the sender, the Reply\u2011To address if there is one and the addresses of the recipients, all without names, the subject, the date and the first 20,000 characters of the text as the sender wrote it, which can hold names, signatures and quoted earlier messages, and can answer with nothing but a probability from 0.00 to 1.00. Unknown senders are everyone you have not written to, also shops, banks and services: each of their messages is sent, except encrypted mail. To keep a sender’s mail on this computer, trust it, or tick “Trust senders whose mail an AI service let pass” under AI, Privacy, which trusts a verified sender by itself once its mail passed. The people you wrote to are read from the Sent folders as Thunderbird has loaded them: “{tbCheckFolder}” in a folder’s “{tbFolderProperties}” loads it with every check."
   },
   "aiSecretsHint": {
     "message": "API keys and sign\u2011ins are stored unencrypted in your Thunderbird profile. They are never written to the log and never exported."
@@ -2652,13 +2685,13 @@
     "message": "Forwarding mailboxes"
   },
   "forwardingHint": {
-    "message": "Some mailboxes forward mail to you in their own name, so the message shows the forwarding mailbox as its sender. Add them here: their messages are then judged by the original sender."
+    "message": "Some mailboxes forward mail to you in their own name, so the message shows the forwarding mailbox as its sender. Add them here: their messages are then judged by the original sender. A message whose original sender cannot be found counts as mail from an unknown sender, one on neither list, unless you choose below never to send it to an AI service."
   },
   "forwardingHowTo": {
     "message": "How to tell: if a forwarded message shows the original author as its sender, nothing needs to be configured. If it shows the mailbox that forwarded it, add that mailbox here once."
   },
   "forwardingMore": {
-    "message": "The trust of a forwarding mailbox is never passed on: a message whose original sender cannot be found counts as mail from an unknown sender, one on neither list, unless you choose below never to send it to an AI service."
+    "message": "The trust of a forwarding mailbox is never passed on to the mail it forwards."
   },
   "forwardingMailboxLabel": {
     "message": "Mailbox address:"

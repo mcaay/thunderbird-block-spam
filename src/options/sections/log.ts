@@ -12,7 +12,7 @@ import type { LogAction } from "../../core/logAction";
 import { SCOPE_ALL } from "../../core/types";
 import type { LogEntry, Outcome, Settings } from "../../core/types";
 import { BUNDLED_PUBLIC_DOMAINS } from "../../data/publicDomains";
-import { stringsLocale, t, tCode } from "../../tb/i18n";
+import { isolated, stringsLocale, t, tCode } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
 import { attemptsLines } from "../diagnostic";
 import { address, addressed, button, byId, dialog, errorText, guard, h, named, oneTabStop, option, reconcile, replace, setUnavailable, tNodes } from "../dom";
@@ -208,7 +208,10 @@ export function logSection(): Section {
     // The services the mail was sent to, also one that failed before the next answered, and apart from them those
     // whose delivery is not confirmed: their request got no answer, or Block Spam stopped before the entry was logged.
     const { sent, unconfirmed } = deliveries(entry);
-    const where = [...(sent.length > 0 ? [t("logSentTo", sent.join(", "))] : []), ...(unconfirmed.length > 0 ? [t("logUnconfirmedTo", unconfirmed.join(", "))] : [])];
+    const where = [
+      ...(sent.length > 0 ? [t("logSentTo", sent.map(isolated).join(", "))] : []),
+      ...(unconfirmed.length > 0 ? [t("logUnconfirmedTo", unconfirmed.map(isolated).join(", "))] : []),
+    ];
     return [...(unread ? [...lines, tCode("reason", "sender-unparsed")] : lines), ...where];
   }
 
@@ -216,16 +219,16 @@ export function logSection(): Section {
     // A score names the service that gave it, in the sentence that says why: no column depends on the length of that name.
     const above = entry.reason === "ai-above" || entry.reason === "ai-unverified";
     const scored = entry.accessPoint !== "" && (above || entry.reason === "ai-below");
-    const reason = scored ? t(above ? "logScoredAbove" : "logScoredNotAbove", entry.accessPoint) : tCode("reason", entry.reason);
+    const reason = scored ? t(above ? "logScoredAbove" : "logScoredNotAbove", isolated(entry.accessPoint)) : tCode("reason", entry.reason);
     if (entry.reason === "ai-unverified") {
       // The receiving server could not verify the sender: the detail is what it found, and nobody was listed.
-      return [scored ? reason : tCode("reason", "ai-above"), t(entry.observed ? "logUnverifiedObserved" : "logUnverified", entry.detail)];
+      return [scored ? reason : tCode("reason", "ai-above"), t(entry.observed ? "logUnverifiedObserved" : "logUnverified", isolated(entry.detail))];
     }
     const listed = parseEntryDetail(entry.detail);
     if (listed === null) {
       return entry.detail === "" ? [reason] : [reason, ...attemptsLines(entry.detail)];
     }
-    const only = listed.scope === SCOPE_ALL || model === null ? null : t("scopeOnlyAccount", accountName(model, listed.scope));
+    const only = listed.scope === SCOPE_ALL || model === null ? null : t("scopeOnlyAccount", isolated(accountName(model, listed.scope)));
     if (entry.reason === "ai-above") {
       const added =
         only === null
@@ -254,7 +257,7 @@ export function logSection(): Section {
     } else if (outcome.move === "no-folder") {
       parts.push(t(white ? "logMoveNoInbox" : "logMoveNoJunk"));
     } else if (outcome.move === "failed") {
-      parts.push(t("logMoveFailed", outcome.failure));
+      parts.push(t("logMoveFailed", isolated(outcome.failure)));
     }
     return parts.join(" ");
   }
@@ -289,13 +292,13 @@ export function logSection(): Section {
       // The message went back to where the action took it from.
       const folder = model === null ? null : folderView(model, data.move.from);
       const place = folder === null ? "folder" : backPlace(folder.specialUse);
-      parts.push(place === "folder" ? tCode("logBack", place, folder?.name ?? data.move.from.path.replace(/^\//, "")) : tCode("logBack", place));
+      parts.push(place === "folder" ? tCode("logBack", place, isolated(folder?.name ?? data.move.from.path.replace(/^\//, ""))) : tCode("logBack", place));
     } else if (outcome.move === "not-found") {
       parts.push(t("logMoveNotFound"));
     } else if (outcome.move === "ambiguous") {
       parts.push(t("logMoveAmbiguous"));
     } else if (outcome.move === "failed") {
-      parts.push(t("logMoveFailed", outcome.failure));
+      parts.push(t("logMoveFailed", isolated(outcome.failure)));
     }
     return parts.join(" ");
   }

@@ -181,3 +181,14 @@ describe("a language chosen in the settings", () => {
     expect(i18n.stringsLocale()).toBe("en");
   });
 });
+
+describe("values from mail or a server inside a sentence", () => {
+  it("are isolated, so that a direction override in them never reorders the words that follow", async () => {
+    const { isolated, t, ISOLATE_START, ISOLATE_END } = await withLocale("en", { logSentTo: "Sent to $1." });
+    const override = "Evil‮amoc.elpmaxe";
+    expect(isolated(override)).toBe(`${ISOLATE_START}${override}${ISOLATE_END}`);
+    expect(t("logSentTo", ["A", override].map(isolated).join(", "))).toBe(`Sent to ${ISOLATE_START}A${ISOLATE_END}, ${ISOLATE_START}${override}${ISOLATE_END}.`);
+    // A value cannot end the isolation early, or open one that swallows the rest of the sentence.
+    expect(isolated(`a⁩b⁨c`)).toBe(`${ISOLATE_START}abc${ISOLATE_END}`);
+  });
+});

@@ -1,7 +1,7 @@
 // DOM helpers shared by the settings page and the popup. Content is always set as
 // text, never as HTML.
 
-import { t, tCode } from "../tb/i18n";
+import { ISOLATE_END, ISOLATE_START, t, tCode } from "../tb/i18n";
 import { RequestError, send } from "../tb/protocol";
 import { addressPieces, breakableParts } from "./format";
 import { icon } from "./icons";
@@ -215,13 +215,30 @@ export function address(value: string, tail = ""): HTMLElement {
   return span;
 }
 
+/** A value between the marks of `isolated`. */
+const ISOLATED_VALUE = new RegExp(`${ISOLATE_START}([^${ISOLATE_START}${ISOLATE_END}]*)${ISOLATE_END}`, "g");
+
 /**
  * A sentence, a label or a name that may hold addresses or domains: each of them is
  * built with address(), so that it breaks like one wherever it is shown.
  */
 export function addressed(text: string): Child[] {
+  // A value that came from mail or a server (see `isolated`) is drawn as a <bdi>, without its marks: whatever
+  // direction it holds, the words after it stay in their order.
+  const children: Child[] = [];
+  let last = 0;
+  for (const match of text.matchAll(ISOLATED_VALUE)) {
+    children.push(...addressedPlain(text.slice(last, match.index)));
+    children.push(h("bdi", {}, ...addressedPlain(match[1] ?? "")));
+    last = match.index + match[0].length;
+  }
+  children.push(...addressedPlain(text.slice(last)));
+  return children;
+}
+
+function addressedPlain(text: string): Child[] {
   // What closes the sentence or the bracket right after an address goes with it, so that it never starts a line.
-  return addressPieces(text).map((piece) => (piece.address ? address(piece.text, piece.tail) : piece.text));
+  return text === "" ? [] : addressPieces(text).map((piece) => (piece.address ? address(piece.text, piece.tail) : piece.text));
 }
 
 /** A link to a page outside Thunderbird. It opens in the default browser. */

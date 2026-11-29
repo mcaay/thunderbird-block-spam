@@ -5,6 +5,7 @@
 // the protection switch.
 
 import type { CommandName } from "../core/commandNames";
+import { processedId } from "../core/processed";
 import type { SenderInfo } from "../core/engine";
 import { KEY_ACCESS_POINTS, KEY_SETTINGS, logEntryKey } from "../core/keys";
 import { storedSettings } from "../core/settings";
@@ -24,6 +25,7 @@ import { localizePage, stringsLocale, t, tCode, tn } from "../tb/i18n";
 import { commandTitle } from "../tb/commandText";
 import { confirmText, readDestinations } from "./destinations";
 import type { Destination } from "./destinations";
+import { messagePages } from "../tb/mail";
 import { problemLines } from "../tb/stateText";
 import { RequestError, send } from "../tb/protocol";
 import type { CommandRecord, SettingsTarget, Status } from "../tb/protocol";
@@ -271,21 +273,54 @@ function outcomeText(entry: LogEntry, withAction: boolean): string {
   return `${tCode("outcome", entry.outcome)}${score}${action}${marker === "" ? "" : ` (${marker})`}`;
 }
 
-/** The log entry of the selected message: the decision itself before a test score of it. */
-function decisionEntry(sender: SenderInfo): LogEntry | undefined {
+/**
+ * The log entry of the selected message: the decision itself before a test score of it. `legacy`: an entry logged
+ * before the identity of a copy was kept is about this message too, see legacyEntryIsThis.
+ */
+function decisionEntry(sender: SenderInfo, legacy: boolean): LogEntry | undefined {
   if (sender.messageId === "") {
     return undefined;
   }
-  // The sender writes the Message-ID: an entry that knows its copy must be about this very copy.
+  // The sender writes the Message-ID: an entry that knows its copy must be about this very copy, and one that does
+  // not is taken only when no other message of the account carries that Message-ID.
   const entries = log.filter(
-    (entry) => entry.messageId === sender.messageId && entry.accountId === sender.accountId && (entry.copy === undefined || entry.copy === sender.copy),
+    (entry) => entry.messageId === sender.messageId && entry.accountId === sender.accountId && (entry.copy === undefined ? legacy : entry.copy === sender.copy),
   );
   return entries.find((item) => !item.test) ?? entries[0];
 }
 
+/**
+ * Whether an entry logged before the identity of a copy was kept, which knows only the Message-ID, can be the decision
+ * of the selected message: only when every message of its account with that Message-ID has the identity of the
+ * selected one (Message-ID, author, date and size), as the Log's actions and "Show message" decide. False when there
+ * is no such entry, and when the messages cannot be read: then no decision is shown rather than another message's.
+ */
+async function legacyEntryIsThis(sender: SenderInfo | null): Promise<boolean> {
+  if (
+    sender === null ||
+    sender.messageId === "" ||
+    sender.copy === "" ||
+    !log.some((entry) => entry.copy === undefined && entry.messageId === sender.messageId && entry.accountId === sender.accountId)
+  ) {
+    return false;
+  }
+  try {
+    for await (const page of messagePages(await browser.messages.query({ accountId: sender.accountId, headerMessageId: sender.messageId, messagesPerPage: 100 }))) {
+      for (const message of page) {
+        if ((await processedId(message)) !== sender.copy) {
+          return false;
+        }
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** What Block Spam decided about the selected message, as a row that opens its entry in the log. */
-function decisionOf(sender: SenderInfo): HTMLElement | null {
-  const entry = decisionEntry(sender);
+function decisionOf(sender: SenderInfo, legacy: boolean): HTMLElement | null {
+  const entry = decisionEntry(sender, legacy);
   if (entry === undefined) {
     return null;
   }
@@ -338,10 +373,12 @@ async function drawSelection(tabId: number | null, quiet = false): Promise<void>
     return;
   }
   const many = count > 1 || sender === null;
+  // Whether an older entry, which knows only the Message-ID, can be the decision of this message: asked once.
+  const legacy = many ? false : await legacyEntryIsThis(sender);
   const unchanged = (command: CommandName): boolean => sender?.unchanged.includes(command) === true;
   // A message the receiving server says was forged: trusting its sender also lets forged mail from it in, and the
   // trust buttons say so.
-  const forged = !many && sender !== null && decisionEntry(sender)?.forged === true;
+  const forged = !many && sender !== null && decisionEntry(sender, legacy)?.forged === true;
   const title = (command: CommandName): string => {
     const target = sender?.effects[command]?.target;
     if (forged && command.startsWith("trust") && target !== undefined) {
@@ -384,7 +421,7 @@ async function drawSelection(tabId: number | null, quiet = false): Promise<void>
       // What the lists say about this sender, and what was decided about this very message.
       parts.push(listLine(sender.deciding));
     }
-    parts.push(decisionOf(sender));
+    parts.push(decisionOf(sender, legacy));
     if (sender.address === "") {
       parts.push(h("p", { class: "description", text: t("popupUnknownSender") }));
     } else if (sender.domainTarget?.kind === "domain") {
