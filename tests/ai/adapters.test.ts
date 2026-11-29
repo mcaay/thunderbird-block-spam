@@ -100,6 +100,7 @@ describe("HTTP helpers", () => {
     expect(privateInit({ headers: new Headers({ Authorization: "Bearer k", "Accept-Language": "pl", "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Thunderbird/153.7.1" }) })).toEqual({
       headers: { authorization: "Bearer k", "accept-language": "en", "user-agent": REQUEST_USER_AGENT },
       credentials: "omit",
+      referrerPolicy: "no-referrer",
     });
     expect(http.requests.map((sent) => [sent.method, sent.redirect])).toEqual([
       ["POST", "error"],

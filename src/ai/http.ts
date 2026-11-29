@@ -188,8 +188,8 @@ export const REQUEST_USER_AGENT = requestUserAgent(typeof navigator === "undefin
 
 /**
  * What every request to an AI service or the sign-in carries: no cookies or stored logins of Thunderbird
- * (`credentials: "omit"`), "en" in place of the user's list of languages, and the User-Agent above in place of
- * Thunderbird's own. Plain header objects stay plain.
+ * (`credentials: "omit"`), "en" in place of the user's list of languages, the User-Agent above in place of
+ * Thunderbird's own, and no Referer (`referrerPolicy: "no-referrer"`). Plain header objects stay plain.
  */
 export function privateInit(init: RequestInit = {}): RequestInit {
   const headers: Record<string, string> = {};
@@ -198,7 +198,7 @@ export function privateInit(init: RequestInit = {}): RequestInit {
   });
   headers["accept-language"] = REQUEST_LANGUAGE;
   headers["user-agent"] = REQUEST_USER_AGENT;
-  return { ...init, headers, credentials: "omit" };
+  return { ...init, headers, credentials: "omit", referrerPolicy: "no-referrer" };
 }
 
 /** Asked right before a request that carries the mail: when the answer is false, nothing is sent. */
