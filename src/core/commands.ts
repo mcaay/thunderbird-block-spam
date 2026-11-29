@@ -41,6 +41,12 @@ export interface CommandPlan {
   /** Messages whose effective sender could not be determined: moved, but no entry added. */
   unknownSenders: number;
   /**
+   * Messages a block command only moved, because their sender is only an address found in a From that holds no plain
+   * address (see EffectiveSender.recovered): what such a From shows may be somebody else's address, so nothing is
+   * listed for it and no entry is replaced. Missing in a plan stored before it was kept.
+   */
+  recoveredSenders: number;
+  /**
    * Senders on the white list of messages whose From the account's server failed (see EffectiveSender.failed): a
    * block command moved those messages to Junk and listed or lifted nothing for them. In order, without duplicates.
    */
@@ -195,6 +201,7 @@ export function applyCommand(
     ignoredOwn: 0,
     movedOwn: 0,
     unknownSenders: 0,
+    recoveredSenders: 0,
     failedSenders: [],
     unreadSenders: [],
     forgedSpared: [],
@@ -223,6 +230,16 @@ export function applyCommand(
         plan.ignoredOwn += 1;
       } else if (item.location !== "junk") {
         plan.movedOwn += 1;
+        plan.moves.push(item.message);
+      }
+      continue;
+    }
+    if (list === "black" && sender !== null && item.effective.recovered === true) {
+      // Only an address found in a From that holds no plain address: it tells what the From shows, not who sent the
+      // message, and may be the address of somebody the user writes to. Block moves the message and lists nobody, so
+      // that it never puts that address on the black list or replaces its white list entry; "Block anyway" does not either.
+      plan.recoveredSenders += 1;
+      if (item.location !== "junk") {
         plan.moves.push(item.message);
       }
       continue;

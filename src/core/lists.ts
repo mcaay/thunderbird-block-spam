@@ -96,6 +96,18 @@ export function matchSender(map: EntryMap, sender: Sender, accountId: string): E
 }
 
 /**
+ * The entry that decides a sender read from a message, as matchSender finds it. `recovered`: the sender is only an
+ * address found in a value that is no address (see EffectiveSender.recovered in core/forward.ts), which tells what the
+ * value shows and not who sent the message. The white list never decides for such a sender, so that a From written to
+ * look like a trusted address is never trusted: null then. A black list entry decides it as any other sender, so that
+ * a blocked domain stays blocked.
+ */
+export function matchRead(map: EntryMap, sender: Sender, accountId: string, recovered: boolean): Entry | null {
+  const match = matchSender(map, sender, accountId);
+  return recovered && match?.list === "white" ? null : match;
+}
+
+/**
  * Removes the entry that decides a sender in an account for as long as `lift` says so of it, and returns the removed
  * entries in that order: an older entry that would still decide the sender after a newer decision.
  */

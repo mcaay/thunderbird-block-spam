@@ -56,6 +56,10 @@ export function commandLines(outcome: CommandOutcome): string[] {
   if (plan.unknownSenders > 0) {
     lines.push(t("notifyUnknownSender", plan.unknownSenders));
   }
+  // A From without a plain address: Block moved the message and listed nobody.
+  if ((plan.recoveredSenders ?? 0) > 0) {
+    lines.push(t("notifyRecoveredSender", plan.recoveredSenders));
+  }
   // When every message it moved is one of the user's own, the line about them below says it alone. So does the line of a
   // sender the server says did not send its message, "it was moved to Spam", when each such line stands for one message.
   const movedForged = plan.movedForged ?? 0;

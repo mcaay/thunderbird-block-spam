@@ -1757,6 +1757,9 @@
   "reason_sender_failed": {
     "message": "Nadawca nie przeszedł weryfikacji na serwerze odbiorczym: wiadomość została na miejscu i nie trafiła do usługi AI"
   },
+  "reason_sender_recovered": {
+    "message": "Pole „Od” nie zawiera zwykłego adresu, a adres, który pokazuje, jest na białej liście: wiadomość została na miejscu i nie trafiła do usługi AI"
+  },
   "reason_encrypted": {
     "message": "Zaszyfrowana poczta nigdy nie trafia do usługi AI"
   },
@@ -2768,6 +2771,9 @@
   "logTitle_move_junk_own": {
     "message": "$1 to jeden z Twoich adresów, a te nigdy nie trafiają na czarną listę: do Spamu trafi tylko ta wiadomość."
   },
+  "logTitle_move_junk_recovered": {
+    "message": "Pole „Od” tej wiadomości nie zawiera zwykłego adresu, a $1 to tylko to, co ono pokazuje: tylko ona trafi do Spamu i nikt nie trafi na czarną listę."
+  },
   "colCommand": {
     "message": "Polecenie"
   },
@@ -3169,6 +3175,9 @@
   },
   "notifyUnknownSender": {
     "message": "Przekazane wiadomości bez znanego pierwotnego nadawcy: $1. Nie dodano dla nich wpisu."
+  },
+  "notifyRecoveredSender": {
+    "message": "Wiadomości, których pole „Od” nie zawiera zwykłego adresu: $1. Nie dodano dla nich wpisu."
   },
   "notifyMovedToJunk": {
     "message": "Przeniesiono do Spamu: $1"

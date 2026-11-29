@@ -46,6 +46,11 @@ export const REASONS = {
   aiLimitDay: "ai-limit-day",
   /** The receiving server says the sender on the white list was forged: the message is not trusted and not sent. */
   senderFailed: "sender-failed",
+  /**
+   * The From holds no plain address, and the address found in it is on the white list: what a From shows is not who
+   * sent the message, so it is not trusted, and it is not sent or moved either, because it may be that sender's.
+   */
+  senderRecovered: "sender-recovered",
   /** Encrypted mail is never sent to an AI service. */
   encrypted: "encrypted",
   /** Whether the message is encrypted, or who sent it, could not be told three times: it is left where it is and never sent. */

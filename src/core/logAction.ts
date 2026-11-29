@@ -38,7 +38,7 @@ function onlyMovesMessage(entry: { outcome: LogEntry["outcome"]; reason?: string
  * whom the user writes to, on the black list. So is a message whose From the server failed while its sender is on no
  * white list (LogEntry.forged): its row offers "Block anyway" as the second action (see secondAction).
  */
-export function fittingAction(entry: Pick<LogEntry, "outcome" | "action" | "test" | "sender" | "messageId"> & { copy?: string; reason?: string; forged?: boolean; observed?: boolean; unread?: boolean }): LogAction | null {
+export function fittingAction(entry: Pick<LogEntry, "outcome" | "action" | "test" | "sender" | "messageId"> & { copy?: string; reason?: string; forged?: boolean; observed?: boolean; unread?: boolean; recovered?: boolean }): LogAction | null {
   if (entry.test || entry.sender === "" || (entry.messageId === "" && entry.copy === undefined) || entry.outcome === "error") {
     return null;
   }
@@ -56,22 +56,25 @@ export function fittingAction(entry: Pick<LogEntry, "outcome" | "action" | "test
   if (entry.outcome === "no-verdict" && (entry.action === "junk" || entry.action === "screening")) {
     return "trust";
   }
-  // The server said the From was forged: the message goes to Junk, and nobody is blocked for it.
-  return entry.forged === true ? "spam" : "block";
+  // The server said the From was forged: the message goes to Junk, and nobody is blocked for it. So it does when the
+  // sender is only an address found in a From that holds no plain address (LogEntry.recovered): blocking what such a
+  // From shows could put somebody else on the black list, in place of a white list entry too.
+  return entry.forged === true || entry.recovered === true ? "spam" : "block";
 }
 
 /**
  * A second action a row offers, next to the fitting one: a sender whose mail passed the AI service is not
  * remembered, so each of its messages is sent again. Trusting it keeps its mail on this computer. Null otherwise.
  */
-export function secondAction(entry: Pick<LogEntry, "outcome" | "action" | "test" | "sender" | "messageId"> & { copy?: string; reason?: string; forged?: boolean; unread?: boolean }): LogAction | null {
+export function secondAction(entry: Pick<LogEntry, "outcome" | "action" | "test" | "sender" | "messageId"> & { copy?: string; reason?: string; forged?: boolean; unread?: boolean; recovered?: boolean }): LogAction | null {
   const fitting = fittingAction(entry);
   if (fitting === "inbox") {
     // Trusting the sender of a forged message stays possible, quietly: it also keeps forged mail from it out of Spam.
     return "trust";
   }
-  if (fitting === "spam" && entry.forged === true && !onlyMovesMessage(entry)) {
-    // "Block anyway": blocking the sender of a forged message stays possible, quietly, and says what it costs.
+  if (fitting === "spam" && entry.forged === true && entry.recovered !== true && !onlyMovesMessage(entry)) {
+    // "Block anyway": blocking the sender of a forged message stays possible, quietly, and says what it costs. Never
+    // for a sender that is only an address found in a From without a plain address.
     return "block";
   }
   // A reply to the user's own message (or one that may be, or one whose original message was not found) that was kept
@@ -123,6 +126,8 @@ export interface LogOffer {
   forged?: boolean;
   /** For "message": the sender is one of the user's own addresses, which is never blocked. */
   own?: boolean;
+  /** For "message": the sender is only an address found in a From that holds no plain address (LogEntry.recovered). */
+  recovered?: boolean;
 }
 
 /**
@@ -161,7 +166,7 @@ function decidingWithout(entries: EntryMap, sender: Sender, accountId: string, w
  */
 export function logOffer(
   state: { entries: EntryMap; publicDomains: ReadonlySet<string>; newEntryScope: (accountId: string) => Scope; own: ReadonlySet<string>; ownDomains?: ReadonlySet<string> },
-  entry: Pick<LogEntry, "accountId" | "sender" | "outcome"> & { unread?: boolean; forged?: boolean; reason?: string },
+  entry: Pick<LogEntry, "accountId" | "sender" | "outcome"> & { unread?: boolean; forged?: boolean; reason?: string; recovered?: boolean },
   action: LogAction,
 ): LogOffer | null {
   const sender = parseSender(entry.sender);
@@ -181,6 +186,9 @@ export function logOffer(
     const offer: LogOffer = { action, change: "message", list, target: { kind: "address", value: sender.address }, scope: state.newEntryScope(entry.accountId), behind: null };
     if (action === "spam" && entry.unread === true) {
       return { ...offer, unread: true };
+    }
+    if (action === "spam" && entry.recovered === true && !onlyMovesMessage(entry)) {
+      return { ...offer, recovered: true };
     }
     return action === "spam" && entry.forged === true && !onlyMovesMessage(entry) ? { ...offer, forged: true } : offer;
   }
@@ -225,13 +233,14 @@ interface LogActionPlan extends LogOffer {
  */
 export function applyLogAction(
   state: AppState,
-  entry: Pick<LogEntry, "accountId" | "sender" | "outcome"> & { reason?: string; unread?: boolean },
+  entry: Pick<LogEntry, "accountId" | "sender" | "outcome"> & { reason?: string; unread?: boolean; recovered?: boolean },
   action: LogAction,
   ownAddresses: ReadonlySet<string>,
   now: number,
 ): LogActionPlan {
-  if (onlyMovesMessage(entry) && action !== "spam") {
-    // Such a row only moves the message: nothing is listed for it, whatever is asked.
+  if ((onlyMovesMessage(entry) && action !== "spam") || (entry.recovered === true && action === "block")) {
+    // Such a row only moves the message: nothing is listed for it, whatever is asked. Nor does Block ever list the
+    // address found in a From that holds no plain address.
     throw new ValidationError("action: this decision only moves its message");
   }
   const sender = parseSender(entry.sender);

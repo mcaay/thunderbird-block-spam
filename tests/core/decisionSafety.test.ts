@@ -1083,16 +1083,18 @@ describe("a From with more than one mailbox or none", () => {
     expect(h.ai.calls[0]?.payload).toContain("From: cold@outreach.example\n");
   });
 
-  it("is looked up by an address found in its raw value, which an AI verdict never lists", async () => {
+  it("is looked up by an address found in its raw value, which an AI verdict never lists and the white list never trusts", async () => {
     const h = await ready();
     white(h);
     h.ai.replies["*"] = 0.97;
+    h.state.settings.noVerdictAction = "junk";
     const parse = h.mail.parseAddresses.bind(h.mail);
     h.mail.parseAddresses = async (raw) => (raw.includes("(broken") ? ["Name"] : parse(raw));
     const trusted = h.mail.put(INBOX1, { author: "Anna <anna@customer.example> (broken", date: arrived(h) });
     const spam = h.mail.put(INBOX1, { author: "Cold <cold@outreach.example> (broken", date: arrived(h), headers: verifiedBy("outreach.example") });
     await h.engine.tick();
-    expect(h.log()[0]).toMatchObject({ outcome: "trusted", sender: "anna@customer.example" });
+    // The address the From shows is on the white list: not trusted, and, since it may be that sender's, neither sent nor moved.
+    expect(h.log()[0]).toMatchObject({ outcome: "no-verdict", action: "none", reason: "sender-recovered", detail: "customer.example [all]", sender: "anna@customer.example", recovered: true });
     expect(h.mail.ids(INBOX1)).toContain(trusted.id);
     expect(h.ai.calls).toHaveLength(1);
     expect(h.ai.calls[0]?.payload).toContain("From: cold@outreach.example\n");
@@ -1138,7 +1140,7 @@ describe("a From with more than one mailbox or none", () => {
     expect(h.log().map((entry) => [entry.sender, entry.outcome, entry.reason, entry.action])).toEqual([
       ["cold@outreach.example", "no-verdict", "several-authors", "none"],
       ["cold@outreach.example", "no-verdict", "several-authors", "none"],
-      ["anna@customer.example", "trusted", "white-domain", "none"],
+      ["anna@customer.example", "no-verdict", "sender-recovered", "none"],
       ["spam@blocked.example", "blocked", "black-domain", "junk"],
       ["pitch@outreach.example", "spam", "ai-above", "junk"],
     ]);
@@ -1376,8 +1378,9 @@ describe("a wrapped forward", () => {
     h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), headers: { "x-original-from": ["Anna anna@customer.example"] } });
     h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), headers: { "x-original-from": ["Cold cold@outreach.example"] } });
     await h.engine.tick();
+    // The address found in it is on the white list: the forward is not trusted, and neither sent nor moved.
     expect(h.log().map((entry) => [entry.sender, entry.outcome, entry.reason])).toEqual([
-      ["anna@customer.example", "trusted", "white-domain"],
+      ["anna@customer.example", "no-verdict", "sender-recovered"],
       ["cold@outreach.example", "spam", "ai-above"],
     ]);
     expect(h.ai.calls).toHaveLength(1);

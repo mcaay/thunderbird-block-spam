@@ -13,7 +13,7 @@ import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders, uniqueFolders } from "./folders";
 import { coAuthorsOf, forwardKeptAway } from "./forward";
 import { learnRecipientsOf, pendingTargets, recipientsOf, sentCopyByUser, syncIdentities } from "./learning";
-import { entryKey, keyOf, matchSender, sameEntry, writtenAt } from "./lists";
+import { entryKey, keyOf, matchRead, matchSender, sameEntry, writtenAt } from "./lists";
 import { LOG_MESSAGE_ID_LIMIT, logEntry } from "./log";
 import { REASON_SENT_UNREADABLE, REASON_UNDECIDED, REASONS } from "./reasons";
 import { applyLogAction, expectsMove } from "./logAction";
@@ -1155,7 +1155,8 @@ export class Engine {
             if (effective.sender === null) {
               continue;
             }
-            const match = matchSender(state.entries, effective.sender, message.accountId);
+            // A sender recovered from a From without a plain address is never decided by the white list (see matchRead).
+            const match = matchRead(state.entries, effective.sender, message.accountId, effective.recovered === true);
             const candidate = { message, sender: effective.sender, coAuthors: coAuthorsOf(effective) };
             if (match === null || match.list !== "white" || otherAuthorListed(candidate)) {
               continue;
@@ -1548,7 +1549,9 @@ export class Engine {
     if (sender === null) {
       return { address: "", via: effective.forwarder ?? "", own: false, domainTarget: null, deciding: null, ...where, unchanged: [], effects: {} };
     }
-    const deciding = matchSender(state.entries, sender, message.accountId);
+    // A sender recovered from a From without a plain address is never decided by the white list, and Block never lists it.
+    const recovered = effective.recovered === true;
+    const deciding = matchRead(state.entries, sender, message.accountId, recovered);
     const inJunk = context.isJunk(message.folder);
     // Block leaves the user's own copy of the user's own message where it is (Sent, Drafts and the like).
     const ownCopy = context.own.has(sender.address) && isOwnCopy(state, message);
@@ -1570,7 +1573,7 @@ export class Engine {
     const effects: Partial<Record<CommandName, CommandPreview>> = {};
     for (const command of COMMANDS) {
       // A message whose From the account's server failed: Block moves it and lists nobody, and the popup says so.
-      const effect = commandEffect(state, command, sender, message.accountId, effective.failed !== undefined);
+      const effect = commandEffect(state, command, sender, message.accountId, effective.failed !== undefined || recovered);
       effects[command] = {
         target: effect.target,
         change: effect.change,
@@ -1578,7 +1581,7 @@ export class Engine {
         moves: command.startsWith("block") ? !inJunk && !ownCopy : held,
         kept: effect.kept === null ? null : { value: effect.kept.value, list: effect.kept.list },
         // The server says the message was not sent by its sender: Block only moves it, and "Block anyway" lists the sender.
-        ...(effective.forged === true && command.startsWith("block") ? { forged: true } : {}),
+        ...(effective.forged === true && !recovered && command.startsWith("block") ? { forged: true } : {}),
       };
     }
     return {

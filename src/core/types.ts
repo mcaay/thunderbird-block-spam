@@ -272,6 +272,12 @@ export interface LogEntry {
    */
   unread?: boolean;
   /**
+   * The sender is only an address found in a From that holds no plain address (see EffectiveSender.recovered): it
+   * tells what the From shows, not who sent the message. Block in its Log row only moves the message and never lists
+   * or replaces an entry. Missing otherwise.
+   */
+  recovered?: boolean;
+  /**
    * A real decision that passed a direct sender (the From itself, one author, no wrapped forward, no relay service, not
    * carried for others) whose message the account's server verified, with its text read and not forged, outside
    * observation mode: the only kind of pass that counts as the first one when senders whose mail passed are trusted

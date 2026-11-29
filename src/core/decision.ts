@@ -1117,6 +1117,8 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   const entry = logEntry(message, now(), deps.accountName(message.accountId), {
     sender: effective.sender?.address ?? "",
     via: effective.forwarder ?? "",
+    // Block in the Log row of such a message only moves it: the address is what the From shows, not who sent it.
+    ...(effective.sender !== null && effective.recovered === true ? { recovered: true } : {}),
   });
   const defer = (): LogEntry => {
     deferredEntries.add(entry);
@@ -1264,8 +1266,11 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
 
   // A From without a readable mailbox is looked up by the address found in its raw value (`recovered`), or by none.
   // By the owner's decision such mail is mail from an unknown sender like any other: it is scored, or handled by the
-  // setting for mail without a verdict, and an AI verdict lists nobody for it. A From that Thunderbird failed to
-  // parse decides nothing before the third try (below).
+  // setting for mail without a verdict, and an AI verdict lists nobody for it. A recovered address tells what the
+  // From shows, not who sent the message, so it never makes a message trusted: when the white list holds it, the
+  // message is not sent anywhere (it may be a real message of that sender) and stays where it is (see byList), and a
+  // black list entry decides it as any other sender. A From that Thunderbird failed to parse decides nothing before
+  // the third try (below).
 
   /** Several authors, and whom the message is from is not clear (see authorsDisagree): it stays, not sent, and nobody is listed. */
   const severalAuthors = (): Promise<LogEntry> => finish("no-verdict", "none", REASONS.severalAuthors, "");
@@ -1276,6 +1281,14 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     if (authorsDisagree(match)) {
       // Another author is on the other list, also when one of them was listed while the message was handled.
       return severalAuthors();
+    }
+    if (match.list === "white" && effective.recovered === true) {
+      // The sender is only an address found in a From that holds no plain address (a quoted local part, a hidden
+      // character, a value Thunderbird's parser gives no mailbox for): the white list holds what the From shows, which
+      // anybody can write. The message is not trusted: it is not released from a screening folder and teaches nothing.
+      // It may still be a real message of that sender, so it is not sent to an AI service and stays where it is,
+      // whatever the setting for mail without a verdict; the detail names the entry.
+      return finish("no-verdict", "none", REASONS.senderRecovered, entryDetail(match));
     }
     listedBy = match;
     return match.list === "white"
@@ -1382,7 +1395,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
       // Listed meanwhile, as by the recipients the lookup above learns: another author is on the other list.
       return severalAuthors();
     }
-    if (match.list === "white") {
+    if (match.list === "white" && effective.recovered !== true) {
       // The white list trusts a From that the account's server explicitly failed no more: it is not sent anywhere.
       // It is left where it is, whatever the setting for mail without a verdict, because a sender the user writes
       // to is never moved to Spam: a real message of a client can fail too, on a mailing list that changes it.
@@ -1403,7 +1416,8 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
         match.source !== "ai" &&
         deps.own?.has(from.address) !== true &&
         (isPublic(from, state.publicDomains) || !neverBlockedDomains(deps.own ?? [], state.publicDomains, state.entries).has(from.domain));
-      if (headers !== null && effective.source === "from" && sender !== null && effective.recovered !== true && effective.authors === undefined && teaches(sender)) {
+      // A recovered From never comes here: the white list does not trust it (see byList).
+      if (headers !== null && effective.source === "from" && sender !== null && effective.authors === undefined && teaches(sender)) {
         // A header that names a server teaches only when one of the receiving server's own hops names it.
         const sample = authSample(headers["authentication-results"], headers["received"]);
         if (sample !== null) {

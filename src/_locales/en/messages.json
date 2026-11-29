@@ -1757,6 +1757,9 @@
   "reason_sender_failed": {
     "message": "The sender failed verification by the receiving server: the message was left where it is and not sent to an AI service"
   },
+  "reason_sender_recovered": {
+    "message": "The “From” field holds no plain address, and the address it shows is on the white list: the message was left where it is and not sent to an AI service"
+  },
   "reason_encrypted": {
     "message": "Encrypted mail is never sent to an AI service"
   },
@@ -2768,6 +2771,9 @@
   "logTitle_move_junk_own": {
     "message": "$1 is one of your own addresses, which are never blocked: only the message is moved to the Spam folder."
   },
+  "logTitle_move_junk_recovered": {
+    "message": "The “From” field of this message holds no plain address, and $1 is only what it shows: only the message is moved to the Spam folder, and nobody is put on the black list."
+  },
   "colCommand": {
     "message": "Command"
   },
@@ -3169,6 +3175,9 @@
   },
   "notifyUnknownSender": {
     "message": "Forwarded messages whose original sender is not known: $1. No entry was added for them."
+  },
+  "notifyRecoveredSender": {
+    "message": "Messages whose “From” field holds no plain address: $1. No entry was added for them."
   },
   "notifyMovedToJunk": {
     "message": "Moved to the Spam folder: $1"

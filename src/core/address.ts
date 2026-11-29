@@ -143,19 +143,29 @@ const QUOTED_LOCAL = /"((?:[^"\\]|\\.)*)"\s*@\s*([^\s<>()[\],;:"]+)/;
  * of the search, so that an address that hides one is still looked up on the lists (a blocked domain stays blocked)
  * by what it shows, and only as recovered. So is a quoted local part with whitespace ("x y"@host, which Thunderbird
  * also gives for a local part with characters it could not decode): it keeps its quotes without the whitespace, so
- * that it is no other address, and its domain is looked up. A quoted name is no part of the address: an address
- * written inside it is not the sender's.
+ * that it is no other address, and its domain is looked up. Nothing written inside quotes is ever read as an address:
+ * not in a quoted name, which is no part of the address, and not in a quoted local part, which counts only as the
+ * local part of the host that follows it. So `"<anna@client.example>"@sender.example` is an address at
+ * sender.example, with its quotes and without the angle brackets, and never anna@client.example. Angle addresses and
+ * bare addresses are searched in the value with every quoted string blanked.
  */
 export function addressLike(raw: string): string | null {
   const cleaned = raw.slice(0, ADDRESS_SEARCH_LIMIT).replace(/[\p{Cc}\p{Cf}]/gu, (char) => (/\s/.test(char) ? char : ""));
+  /** The value with every quoted string blanked, at the same length: what stands outside quotes. */
+  const outside = cleaned.replace(QUOTED, (quoted) => " ".repeat(quoted.length));
+  /** The value with only its quoted local parts kept: a quoted string right before an "@". */
   const text = cleaned.replace(QUOTED, (quoted, offset: number) => (/^\s*@/.test(cleaned.slice(offset + quoted.length)) ? quoted : " ".repeat(quoted.length)));
-  const angle = /<([^<>]*@[^<>]*)>/.exec(text)?.[1];
-  const mailbox = angle ?? text;
+  // The brackets of an angle address stand outside quotes: one inside a quoted local part is no angle address.
+  const angle = /<([^<>]*@[^<>]*)>/.exec(outside);
+  const from = angle === null ? 0 : angle.index + 1;
+  const to = angle === null ? outside.length : from + (angle[1] ?? "").length;
+  const mailbox = text.slice(from, to);
   const local = QUOTED_LOCAL.exec(mailbox);
   const candidates = [
-    ...(angle === undefined ? [] : [angle.trim()]),
-    ...(local === null ? [] : [`"${(local[1] ?? "").replace(/\\(.)/g, "$1").replace(/[\s"\\]/g, "")}"@${local[2] ?? ""}`]),
-    /([^\s<>()[\],;:"]+@[^\s<>()[\],;:"]+)/.exec(mailbox)?.[1],
+    ...(angle === null ? [] : [mailbox.trim()]),
+    // Without what parseSender refuses in a local part: whitespace, and the angle brackets a quoted local part may hold.
+    ...(local === null ? [] : [`"${(local[1] ?? "").replace(/\\(.)/g, "$1").replace(/[\s"\\<>]/g, "")}"@${local[2] ?? ""}`]),
+    /([^\s<>()[\],;:"]+@[^\s<>()[\],;:"]+)/.exec(outside.slice(from, to))?.[1],
   ];
   for (const candidate of candidates) {
     const sender = candidate === undefined ? null : parseSender(candidate);
