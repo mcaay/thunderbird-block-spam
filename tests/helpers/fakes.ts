@@ -205,12 +205,22 @@ export class FakeMail implements MailPort {
     return message.structure ?? { contentType: (message.headers?.["content-type"]?.[0] ?? "text/plain").toLowerCase(), body: message.body ?? "Hello", parts: [] };
   }
 
-  async findByMessageId(accountId: string, headerMessageId: string): Promise<MessageInfo[]> {
-    const found: MessageInfo[] = [];
+  /** Pages of the Message-ID lookup that were read, see findByMessageId. */
+  idPagesRead = 0;
+
+  findByMessageId(accountId: string, headerMessageId: string): AsyncIterable<MessageInfo[]> {
+    const found: FakeMessage[] = [];
     for (const folder of this.folders.values()) {
       found.push(...folder.messages.filter((item) => item.accountId === accountId && item.headerMessageId === headerMessageId));
     }
-    return found;
+    const pages = this.pages(found);
+    const counted = async function* (this: FakeMail): AsyncIterable<MessageInfo[]> {
+      for await (const page of pages) {
+        this.idPagesRead += 1;
+        yield page;
+      }
+    };
+    return counted.call(this);
   }
 
   async move(messageIds: number[], target: FolderRef): Promise<void> {

@@ -1295,20 +1295,29 @@ export class Engine {
    * The copies of a message in an account that a click may act on: with the Message-ID, in a folder the caller
    * accepts and, when the copy is known, with its identity (Message-ID, author, date and size), because the sender
    * writes the Message-ID. Without a known copy (an entry or a command stored before it was kept) only the Message-ID
-   * can be compared.
+   * can be compared. They are picked while the pages are read, every page until `enough` are found: any number of
+   * other messages can carry the Message-ID, and a copy that matches is never missed behind them.
    */
-  private async matchingCopies(accountId: string, messageId: string, copy: string | undefined, accepts: (folder: FolderRef) => boolean): Promise<MessageInfo[]> {
-    if (messageId === "") {
-      return [];
-    }
-    const inPlace = (await this.deps.mail.findByMessageId(accountId, messageId)).filter((message) => message.folder !== null && accepts(message.folder));
-    if (copy === undefined) {
-      return inPlace;
-    }
+  private async matchingCopies(
+    accountId: string,
+    messageId: string,
+    copy: string | undefined,
+    accepts: (folder: FolderRef) => boolean,
+    enough = Number.POSITIVE_INFINITY,
+  ): Promise<MessageInfo[]> {
     const matching: MessageInfo[] = [];
-    for (const message of inPlace) {
-      if ((await processedId(message)) === copy) {
+    if (messageId === "") {
+      return matching;
+    }
+    for await (const page of this.deps.mail.findByMessageId(accountId, messageId)) {
+      for (const message of page) {
+        if (message.folder === null || !accepts(message.folder) || (copy !== undefined && (await processedId(message)) !== copy)) {
+          continue;
+        }
         matching.push(message);
+        if (matching.length >= enough) {
+          return matching;
+        }
       }
     }
     return matching;
@@ -1350,7 +1359,9 @@ export class Engine {
     }
     let sources: MessageInfo[] = [];
     try {
-      sources = await this.matchingCopies(accountId, messageId, copy, (folder) => isSource(folder) && !sameFolder(folder, target));
+      // The second copy that matches makes the move ambiguous: nothing further needs to be read. Only reading to the
+      // end shows that one is unique.
+      sources = await this.matchingCopies(accountId, messageId, copy, (folder) => isSource(folder) && !sameFolder(folder, target), 2);
     } catch (error) {
       return { ...none, move: "failed", failure: errorText(error) };
     }

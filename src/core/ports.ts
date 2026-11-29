@@ -29,8 +29,11 @@ export interface MailPort {
   bodyText(messageId: number): Promise<string>;
   /** The MIME structure of a message as Thunderbird reports it without decrypting anything. Rejects when it cannot be read. */
   structure(messageId: number): Promise<MimePart>;
-  /** The messages of an account with this Message-ID header (without angle brackets), in whatever folders they are. */
-  findByMessageId(accountId: string, headerMessageId: string): Promise<MessageInfo[]>;
+  /**
+   * Pages of the messages of an account with this Message-ID header (without angle brackets), in whatever folders
+   * they are. Stopping early stops the list.
+   */
+  findByMessageId(accountId: string, headerMessageId: string): AsyncIterable<MessageInfo[]>;
   /** Moves messages. Rejects when the move fails. */
   move(messageIds: number[], folder: FolderRef): Promise<void>;
   /** Marks messages read or unread. Returns the ids it could change; the others are left out. */
