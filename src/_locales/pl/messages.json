@@ -2201,6 +2201,15 @@
   "errorServiceChanged": {
     "message": "Ta usługa została w międzyczasie zmieniona, w innym oknie albo przez import, więc niczego nie zapisano. Zamknij edytor i otwórz go ponownie."
   },
+  "resetGrantsTitle": {
+    "message": "Niektóre uprawnienia mogły zostać"
+  },
+  "resetGrantsKept": {
+    "message": "Wszystko inne zostało zresetowane, ale Thunderbird nadal przyznaje Block Spam: $1. Możesz to usunąć w sekcji Dodatki i motywy, w uprawnieniach Block Spam."
+  },
+  "resetGrantsUnread": {
+    "message": "Wszystko inne zostało zresetowane, ale Thunderbird nie podał, jakie uprawnienia Block Spam nadal ma. Sprawdź je w sekcji Dodatki i motywy, w uprawnieniach Block Spam."
+  },
   "signInSessionOpen": {
     "message": "OpenAI nie potwierdziło zakończenia sesji tego logowania. Aplikację możesz odłączyć w ustawieniach ChatGPT."
   },

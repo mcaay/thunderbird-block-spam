@@ -2201,6 +2201,15 @@
   "errorServiceChanged": {
     "message": "This service was changed meanwhile, in another window or by an import, so nothing was saved. Close the editor and open it again."
   },
+  "resetGrantsTitle": {
+    "message": "Some permissions may remain"
+  },
+  "resetGrantsKept": {
+    "message": "Everything else was reset, but Thunderbird still grants Block Spam: $1. You can remove this under Add\u2011ons and Themes, in the permissions of Block Spam."
+  },
+  "resetGrantsUnread": {
+    "message": "Everything else was reset, but Thunderbird could not say which permissions Block Spam still has. Check them under Add\u2011ons and Themes, in the permissions of Block Spam."
+  },
   "signInSessionOpen": {
     "message": "OpenAI did not confirm that the session of this sign\u2011in ended. You can disconnect the app in ChatGPT settings."
   },

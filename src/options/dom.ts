@@ -939,10 +939,19 @@ export function resetDialog(body: string, after: () => unknown): void {
     confirmLabel: t("fatalResetConfirm"),
     danger: true,
     onConfirm: async () => {
-      const { unconfirmed } = await send("resetData", {});
+      const { unconfirmed, kept } = await send("resetData", {});
       await after();
       if (unconfirmed.length > 0) {
         await revocationUnconfirmed(t("revocationUnconfirmedOf", unconfirmed.join(", ")));
+      }
+      // A permission that Thunderbird did not take back, or could not say about, is named: the reset is not silent about it.
+      if (kept === null || kept.length > 0) {
+        await dialog({
+          title: t("resetGrantsTitle"),
+          body: [kept === null ? t("resetGrantsUnread") : t("resetGrantsKept", kept.join(", "))],
+          confirmLabel: t("ok"),
+          hideCancel: true,
+        });
       }
     },
   });

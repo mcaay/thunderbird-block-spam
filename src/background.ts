@@ -4,7 +4,7 @@
 
 import { createAi } from "./ai";
 import type { Ai } from "./ai";
-import { CHATGPT_RESPONSES_URL } from "./ai/chatgpt";
+import { CHATGPT_RESPONSES_URL, settleRefreshes } from "./ai/chatgpt";
 import {
   beginSignIn,
   CHATGPT_ORIGINS,
@@ -1216,8 +1216,18 @@ function watchSignIn(pending: StoredSignIn): void {
   );
 }
 
-/** The attempt whose code is being exchanged. A second callback for it waits for the first. */
-let completing: { state: string; done: Promise<void> } | null = null;
+/** The attempt whose code is being exchanged, and for which service. A second callback for it waits for the first. */
+let completing: { state: string; accessPointId: string | null; done: Promise<void> } | null = null;
+
+/** A sign-in that did not complete. `sessionOpen`: OpenAI did not confirm the end of the session it had issued. */
+class SignInFailed extends Error {
+  readonly sessionOpen: boolean;
+
+  constructor(message: string, sessionOpen: boolean) {
+    super(message);
+    this.sessionOpen = sessionOpen;
+  }
+}
 
 async function finishSignIn(callbackUrl: string): Promise<void> {
   need();
@@ -1230,7 +1240,7 @@ async function finishSignIn(callbackUrl: string): Promise<void> {
     return completing.done;
   }
   const done = completeAttempt(pending, callbackUrl);
-  completing = { state: pending.state, done };
+  completing = { state: pending.state, accessPointId: pending.accessPointId, done };
   try {
     await done;
   } finally {
@@ -1247,8 +1257,10 @@ async function completeAttempt(pending: StoredSignIn, callbackUrl: string): Prom
   try {
     const auth = await withKeepAlive(() => completeSignIn(httpFetch, callbackUrl, pending, Date.now()));
     /** The reason the new session is not used, and, when OpenAI did not confirm that it ended, that too. */
-    const refused = async (reason: string): Promise<Error> =>
-      new Error((await revoke(auth).catch(() => false)) ? reason : `${reason} ${t("signInSessionOpen")}`);
+    const refused = async (reason: string): Promise<Error> => {
+      const ended = await revoke(auth).catch(() => false);
+      return new SignInFailed(ended ? reason : `${reason} ${t("signInSessionOpen")}`, !ended);
+    };
     if (!current()) {
       // The user cancelled or started again while the code was exchanged: end the new
       // session, and report that this attempt is over rather than a success.
@@ -1322,7 +1334,8 @@ async function completeAttempt(pending: StoredSignIn, callbackUrl: string): Prom
         await clearSignIn(true);
       }
     }
-    throw new Error(message);
+    // Reset names the service of a session that may still be open, see resetData.
+    throw new SignInFailed(message, error instanceof SignInFailed ? error.sessionOpen : error instanceof SignInError && error.sessionOpen);
   }
 }
 
@@ -1584,20 +1597,34 @@ async function releaseSignInAccess(): Promise<void> {
   await releaseHosts(SIGN_IN_ORIGINS, app?.state.accessPoints ?? []);
 }
 
-/** Reset: every optional permission goes back, the hosts, webRequest, creating folders and data collection. */
-async function releaseEverything(): Promise<void> {
-  const granted = await browser.permissions.getAll().catch(() => null);
-  if (granted === null) {
-    return;
-  }
-  browser.webRequest?.onBeforeRequest.removeListener(onLoopbackRequest);
+/** The optional permissions Thunderbird grants now: the hosts, webRequest, creating folders and data collection. */
+async function optionalGrants(): Promise<{ origins: string[]; permissions: string[]; data_collection: string[] }> {
+  const granted = await browser.permissions.getAll();
   const optional = new Set(browser.runtime.getManifest().optional_permissions ?? []);
-  const set: tb.PermissionSet = { origins: granted.origins ?? [], permissions: (granted.permissions ?? []).filter((name) => optional.has(name)) };
-  if (Array.isArray(granted.data_collection)) {
-    set.data_collection = granted.data_collection.filter((name) => DATA_COLLECTION.includes(name));
-  }
-  if ((set.origins?.length ?? 0) > 0 || (set.permissions?.length ?? 0) > 0 || (set.data_collection?.length ?? 0) > 0) {
-    await giveBack(set);
+  return {
+    origins: granted.origins ?? [],
+    permissions: (granted.permissions ?? []).filter((name) => optional.has(name)),
+    data_collection: (Array.isArray(granted.data_collection) ? granted.data_collection : []).filter((name) => DATA_COLLECTION.includes(name)),
+  };
+}
+
+/**
+ * Reset: every optional permission goes back, the hosts, webRequest, creating folders and data collection. Then what
+ * is granted is read again: the result names each grant that is still there, or is null when that could not be read.
+ */
+async function releaseEverything(): Promise<string[] | null> {
+  browser.webRequest?.onBeforeRequest.removeListener(onLoopbackRequest);
+  try {
+    const set = await optionalGrants();
+    if (set.origins.length > 0 || set.permissions.length > 0 || set.data_collection.length > 0) {
+      // A Thunderbird without data collection permissions is not handed the key at all.
+      await giveBack(set.data_collection.length > 0 ? set : { origins: set.origins, permissions: set.permissions });
+    }
+    const left = await optionalGrants();
+    return [...left.origins, ...left.permissions, ...left.data_collection];
+  } catch (error) {
+    console.warn("Block Spam: the permissions could not be read", error);
+    return null;
   }
 }
 
@@ -1605,21 +1632,54 @@ async function revoke(auth: ChatGptAuth | null): Promise<boolean> {
   return auth === null ? true : withKeepAlive(() => revokeSession(httpFetch, auth));
 }
 
+/** A sign-in to end, with the id and the name of its service. */
+interface Session {
+  id: string;
+  name: string;
+  auth: ChatGptAuth;
+}
+
 /** The sign-ins in stored data with the names of their services, read leniently: Reset runs when the data may be invalid. */
-function storedSessions(raw: Record<string, unknown>): { name: string; auth: ChatGptAuth }[] {
+function storedSessions(raw: Record<string, unknown>): Session[] {
   const points = raw[KEY_ACCESS_POINTS];
-  const sessions: { name: string; auth: ChatGptAuth }[] = [];
+  const sessions: Session[] = [];
   for (const point of Array.isArray(points) ? points : []) {
-    const { auth, name } = typeof point === "object" && point !== null ? (point as { auth?: unknown; name?: unknown }) : { auth: null, name: null };
+    const { auth, name, id } = typeof point === "object" && point !== null ? (point as { auth?: unknown; name?: unknown; id?: unknown }) : { auth: null, name: null, id: null };
     if (typeof auth !== "object" || auth === null) {
       continue;
     }
     const { refreshToken, clientId } = auth as { refreshToken?: unknown; clientId?: unknown };
     if (typeof refreshToken === "string" && refreshToken !== "" && typeof clientId === "string") {
-      sessions.push({ name: typeof name === "string" && name !== "" ? name : t("type_chatgpt"), auth: auth as ChatGptAuth });
+      sessions.push({ id: typeof id === "string" ? id : "", name: typeof name === "string" && name !== "" ? name : t("type_chatgpt"), auth: auth as ChatGptAuth });
     }
   }
   return sessions;
+}
+
+/**
+ * Takes every sign-in out of the services in memory, before anything else of a reset is awaited: a renewal that is
+ * running then finds its sign-in gone and ends the session it gets (see settleRefreshes), and nothing can use them.
+ */
+function takeSignIns(state: AppState): Session[] {
+  const taken: Session[] = [];
+  for (const point of state.accessPoints) {
+    if (point.auth !== null && point.auth.refreshToken !== "") {
+      taken.push({ id: point.id, name: point.name, auth: point.auth });
+    }
+    point.auth = null;
+  }
+  return taken;
+}
+
+/**
+ * The sign-ins a reset ends: those taken from memory, which are the newest, and those in storage of a service whose
+ * sign-in memory did not hold (a state that did not load, a sign-out whose write failed). A stored token that memory
+ * has renewed since was replaced by the renewal and is not posted again.
+ */
+function sessionsToEnd(live: readonly Session[], stored: readonly Session[]): Session[] {
+  const liveIds = new Set(live.map((session) => session.id));
+  const liveTokens = new Set(live.map((session) => session.auth.refreshToken));
+  return [...live, ...stored.filter((session) => !liveIds.has(session.id) && !liveTokens.has(session.auth.refreshToken))];
 }
 
 /** Ends the sessions and names the services whose end OpenAI did not confirm. */
@@ -2486,7 +2546,15 @@ const handlers: Handlers = {
     resetting = true;
     resets += 1;
     let unconfirmed: string[] = [];
+    let kept: string[] | null = [];
     try {
+      // The sign-ins end first, before anything is awaited: a renewal still running finds its sign-in gone and ends the
+      // session it gets, and a code exchange that completes finds its attempt over and ends the new session too.
+      const live = app === null ? [] : takeSignIns(app.state);
+      const names = new Map((app?.state.accessPoints ?? []).map((point) => [point.id, point.name]));
+      const exchange = completing;
+      signInError = "";
+      const attemptEnded = clearSignIn(true);
       if (app !== null) {
         app.state.retire();
         // Work that runs (a check of new mail) stops at its next message: the state that is being deleted protects nothing.
@@ -2495,21 +2563,27 @@ const handlers: Handlers = {
       if (scan !== null) {
         scan.cancelled = true;
       }
-      // Running work ends first: the queued jobs, the scan, the test of selected messages.
+      await attemptEnded;
+      // Running work ends first: the queued jobs, the scan, the test of selected messages, the renewals and the code
+      // exchange. Those that got a session after the reset began have ended it; the ones whose end OpenAI did not
+      // confirm are named.
       await queue.idle();
       await scanJob?.catch(() => undefined);
       await scoringJob?.catch(() => undefined);
       scan = null;
       scanJob = null;
-      signInError = "";
-      await clearSignIn(true);
-      // The tokens are about to be forgotten, and the raw data the page offers to download
-      // contains them: end those sessions first, as signing out and removing do. Read after the work above has
-      // ended, so that a token a refresh got meanwhile is ended too. The services whose end was not confirmed are
-      // named afterwards, as when one service is removed.
-      unconfirmed = await revokeAll(storedSessions(await store.all()));
+      const late = (await settleRefreshes()).map((id) => names.get(id) ?? t("type_chatgpt"));
+      const exchangeOpen = exchange === null ? false : await exchange.done.then(() => false, (error: unknown) => error instanceof SignInFailed && error.sessionOpen);
+      if (exchangeOpen && exchange !== null) {
+        late.push(exchange.accessPointId === null ? t("chatgptDefaultName") : (names.get(exchange.accessPointId) ?? t("type_chatgpt")));
+      }
+      // The tokens are about to be forgotten, and the raw data the page offers to download contains them: end those
+      // sessions first, as signing out and removing do. Memory holds the newest of them, renewed or not yet stored;
+      // storage holds the rest. The services whose end was not confirmed are named afterwards, as when one service is
+      // removed.
+      unconfirmed = [...new Set([...(await revokeAll(sessionsToEnd(live, storedSessions(await store.all())))), ...late])];
       await store.clear();
-      await releaseEverything();
+      kept = await releaseEverything();
       app = null;
       ready = start();
       await ready;
@@ -2523,7 +2597,7 @@ const handlers: Handlers = {
     }
     await syncAlarm();
     requestTick();
-    return { unconfirmed };
+    return { unconfirmed, kept };
   },
 
   async selection({ tabId, confirm }) {

@@ -44,6 +44,40 @@ export function lacksPlanScope(auth: ChatGptAuth): boolean {
 /** One refresh at a time per access point, so a rotating refresh token is never used twice. */
 const refreshes = new Map<string, Promise<void>>();
 
+/**
+ * A refresh renewed a sign-in that had ended while it ran (signed out, removed, reset): the session it got was ended
+ * at once, and `sessionOpen` is true when OpenAI did not confirm that.
+ */
+class RenewedAfterEnd extends AccessPointError {
+  readonly sessionOpen: boolean;
+
+  constructor(sessionOpen: boolean) {
+    super("auth", DIAGNOSTICS.notSignedIn);
+    this.sessionOpen = sessionOpen;
+  }
+}
+
+/**
+ * Waits until no refresh runs any more, and names the access points (by id) of those that renewed a sign-in which had
+ * ended meanwhile and whose new session OpenAI did not confirm as ended. Reset ends the sign-ins first, so that every
+ * refresh still running ends the session it gets.
+ */
+export async function settleRefreshes(): Promise<string[]> {
+  const open = new Set<string>();
+  while (refreshes.size > 0) {
+    await Promise.all(
+      [...refreshes].map(([id, running]) =>
+        running.catch((error: unknown) => {
+          if (error instanceof RenewedAfterEnd && error.sessionOpen) {
+            open.add(id);
+          }
+        }),
+      ),
+    );
+  }
+  return [...open];
+}
+
 /** The access token to use, renewed first when it is due, or always with renew. */
 async function freshAccessToken(point: AccessPoint, deps: ChatGptDeps, renew = false): Promise<string> {
   if (point.auth === null || point.auth.refreshToken === "") {
@@ -69,10 +103,9 @@ async function freshAccessToken(point: AccessPoint, deps: ChatGptDeps, renew = f
           throw error;
         }
         if (point.auth !== current) {
-          // Signed out, signed in again or removed while the refresh ran: the session it
+          // Signed out, signed in again, removed or reset while the refresh ran: the session it
           // renewed is over, so the new tokens are never used and their session is ended.
-          await revokeSession(deps.fetch, refreshed);
-          throw new AccessPointError("auth", DIAGNOSTICS.notSignedIn);
+          throw new RenewedAfterEnd(!(await revokeSession(deps.fetch, refreshed)));
         }
         point.auth = refreshed;
         // Refresh tokens rotate: the replacement is stored before it is used.

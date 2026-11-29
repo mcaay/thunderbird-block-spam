@@ -2,7 +2,7 @@
 // through the same requests the settings page and the popup send.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CHATGPT_MODELS_URL } from "../src/ai/chatgpt";
+import { CHATGPT_MODELS_URL, CHATGPT_RESPONSES_URL } from "../src/ai/chatgpt";
 import { CHATGPT_ORIGINS, DISCOVERY_URL, ISSUER, JWKS_URL, TOKEN_URL } from "../src/ai/chatgptAuth";
 import { destinationOf } from "../src/ai/presets";
 import { KEY_ACCESS_POINTS, KEY_ATTENTION_NOTIFIED, KEY_ENTRIES, KEY_LAST_COMMAND, KEY_META, KEY_PROTECTION_WISH, KEY_SETTINGS } from "../src/core/keys";
@@ -214,7 +214,7 @@ describe("reset", () => {
     const openai = await fakeOpenAi();
     const background = await loadBackground(fake, openai.http.fetch);
     expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { fatal: expect.stringContaining("cutoff") } });
-    expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: [] } });
+    expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: [], kept: [] } });
     expect(openai.revoked()).toEqual(["refresh-1"]);
     expect(fake.storage[KEY_ACCESS_POINTS]).toBeUndefined();
     expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { fatal: null } });
@@ -229,7 +229,54 @@ describe("reset", () => {
     openai.handlers[REVOKE_URL] = () => new Response("", { status: 503 });
     const background = await loadBackground(fake, openai.http.fetch);
     await settle();
-    expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: ["Work plan"] } });
+    expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: ["Work plan"], kept: [] } });
+    expect(fake.storage[KEY_ACCESS_POINTS]).toBeUndefined();
+  });
+
+  it("ends a sign-in whose renewal runs when it starts, also the session the renewal gets, and names what OpenAI did not confirm", async () => {
+    const auth = { clientId: "oaiapp_1", subject: "s", email: "e@example.com", idToken: "i", accessToken: "a", refreshToken: "refresh-1", expiresAt: 1, earliestRefreshAt: 0, scopes: [] };
+    const points = [accessPoint({ id: "plan", name: "Work plan", type: "chatgpt", model: "gpt-6-luna", auth })];
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: points });
+    for (const origin of CHATGPT_ORIGINS) {
+      fake.granted.add(origin);
+    }
+    const openai = await fakeOpenAi();
+    // The session the renewal gets cannot be ended; the one stored before can.
+    openai.handlers[REVOKE_URL] = (request) => new Response("", { status: request.form.token === "refresh-2" ? 503 : 200 });
+    const background = await loadBackground(fake, openai.http.fetch);
+    await settle();
+    // The access token has expired: the test renews it first, and the renewal waits for its answer.
+    const test = background.send("testAccessPoint", { id: "plan" });
+    await settleUntil(() => openai.http.requests.some((request) => request.url === TOKEN_URL));
+    const reset = background.send("resetData", {});
+    await settle();
+    openai.release();
+    expect(await reset).toEqual({ ok: true, result: { unconfirmed: ["Work plan"], kept: [] } });
+    expect(await test).toMatchObject({ ok: true, result: { ok: false } });
+    expect([...openai.revoked()].sort()).toEqual(["refresh-1", "refresh-2"]);
+    // Nothing of the renewed sign-in is stored or sent with.
+    expect(fake.storage[KEY_ACCESS_POINTS]).toBeUndefined();
+    expect(openai.http.requests.filter((request) => request.url === CHATGPT_RESPONSES_URL)).toHaveLength(0);
+  });
+
+  it("ends a session whose code exchange completes after it started, and names it when OpenAI does not confirm the end", async () => {
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()) });
+    for (const origin of CHATGPT_ORIGINS) {
+      fake.granted.add(origin);
+    }
+    const openai = await fakeOpenAi();
+    openai.handlers[REVOKE_URL] = () => new Response("", { status: 503 });
+    const background = await loadBackground(fake, openai.http.fetch);
+    await settle();
+    const callback = await startSignIn(background, openai.session);
+    const finishing = background.send("finishSignIn", { url: callback });
+    await settleUntil(() => openai.http.requests.some((request) => request.url === TOKEN_URL));
+    const reset = background.send("resetData", {});
+    await settle();
+    openai.release();
+    expect(await reset).toEqual({ ok: true, result: { unconfirmed: ["chatgptDefaultName"], kept: [] } });
+    expect(await finishing).toMatchObject({ ok: false });
+    expect(openai.revoked()).toEqual(["refresh-new"]);
     expect(fake.storage[KEY_ACCESS_POINTS]).toBeUndefined();
   });
 
@@ -240,7 +287,7 @@ describe("reset", () => {
     const background = await loadBackground(fake, fakeFetch({}).fetch);
     await settle();
     await background.send("startScan", { from: null, to: null });
-    expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: [] } });
+    expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: [], kept: [] } });
     await settle();
     // Only what a fresh start writes: no entry the scan learned, no record of the scan.
     const entries = (fake.storage[KEY_ENTRIES] as { source: string }[] | undefined) ?? [];
@@ -262,7 +309,7 @@ describe("reset", () => {
     const reset = background.send("resetData", {});
     background.fire(fake.api.commands.onCommand as unknown as FakeEvent, "block-domain", { id: 1, type: "mail", active: true });
     background.fire(fake.api.menus.onClicked as unknown as FakeEvent, { menuItemId: "block-address", selectedMessages: { id: null, messages: [message] } });
-    expect(await reset).toEqual({ ok: true, result: { unconfirmed: [] } });
+    expect(await reset).toEqual({ ok: true, result: { unconfirmed: [], kept: [] } });
     await settle();
     expect(fake.moves).toEqual([]);
     expect(fake.notifications).toEqual([]);
@@ -2510,10 +2557,22 @@ describe("optional permissions, given back when nothing needs them", () => {
     const { fake, background } = await setup([openai], ["https://api.openai.com/*"]);
     fake.grantedApis.add("accountsFolders");
     fake.dataCollection = new Set(["personalCommunications", "personallyIdentifyingInfo"]);
-    expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: [] } });
+    expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: [], kept: [] } });
     expect(fake.granted).toEqual(new Set());
     expect(fake.grantedApis).toEqual(new Set());
     expect(fake.dataCollection).toEqual(new Set());
+  });
+
+  it("names on Reset what Thunderbird did not take back, or that it could not say", async () => {
+    const kept = await setup([openai], ["https://api.openai.com/*"]);
+    kept.fake.grantedApis.add("accountsFolders");
+    const permissions = kept.fake.api.permissions as unknown as { remove: (set: unknown) => Promise<boolean>; getAll: () => Promise<unknown> };
+    permissions.remove = async () => false;
+    expect(await kept.background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: [], kept: ["https://api.openai.com/*", "accountsFolders"] } });
+
+    const unread = await setup([openai], ["https://api.openai.com/*"]);
+    (unread.fake.api.permissions as unknown as { getAll: () => Promise<unknown> }).getAll = async () => Promise.reject(new Error("no answer"));
+    expect(await unread.background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: [], kept: null } });
   });
 
   it("gives back the right to create folders once the screening folder is made", async () => {
