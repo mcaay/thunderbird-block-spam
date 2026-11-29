@@ -10,22 +10,26 @@ import type { Sender } from "./types";
 const SUMMARY_LIMIT = 200;
 
 /**
- * - verified: DMARC passed for the very host of the From, or with no DMARC result a DKIM signature of that host or
- *   of a parent of it within the registrable domain passed, in the headers of the account's server: the address
- *   may be listed. `domain` is true when the newest header shows that the registrable domain itself authenticated
- *   the message: a DKIM signature with d= of it, or SPF for an envelope sender (smtp.mailfrom) at it. A DMARC pass
- *   alone does not: relaxed alignment lets a subdomain the domain delegated sign for it. Then, and when the results
- *   establish only a host below it (news.example.com), only the address may be listed. A signature of a host below
- *   or beside the From's (a delegated service) verifies nothing.
- * - unverified: the account's server checked the message and shows neither.
+ * - verified: the newest header of the account's server shows that the From's own host, or a parent of it within the
+ *   registrable domain, authenticated the message (a passing DKIM signature, `header.d`, or SPF for an envelope
+ *   sender, `smtp.mailfrom`; without a DMARC result only the signature counts), and no DMARC result says otherwise:
+ *   the address may be listed or trusted. A DMARC pass alone does not verify it: relaxed alignment also passes for
+ *   mail that a host below or beside the From signed or sent (a delegated service, a sibling host). `domain` is true
+ *   when the newest header shows that the registrable domain itself authenticated the message: a DKIM signature with
+ *   d= of it, or SPF for an envelope sender at it. Otherwise, as when the results establish only a host below it
+ *   (news.example.com), only the address may be listed. A signature of a host below or beside the From's verifies
+ *   nothing.
+ * - unverified: the account's server checked the message and shows none of that: a spam verdict moves the message
+ *   and lists nobody.
  * - unknown: nothing can be said. no-header: the message carries no header of the account's server, or that server
- *   writes none. foreign: the newest header was written by somebody else, or the account's server is not known yet.
- *   unnamed: the account's server writes headers that name no server, which anybody on the way can write as well.
+ *   writes none. foreign: the newest header was written by another server than the account's. learning: the
+ *   account's server is not known yet. unnamed: the account's server writes headers that name no server, which
+ *   anybody on the way can write as well.
  */
 type SenderCheck =
   | { kind: "verified"; domain: boolean }
   | { kind: "unverified"; summary: string }
-  | { kind: "unknown"; why: "no-header" | "foreign" | "unnamed" };
+  | { kind: "unknown"; why: "no-header" | "foreign" | "learning" | "unnamed" };
 
 interface AuthResult {
   method: string;
@@ -365,11 +369,15 @@ function dmarcFor(results: readonly AuthResult[], sender: Sender, fromHeader: bo
   });
 }
 
+/**
+ * What the server found, for the Log: its DMARC and DKIM results and its SPF result, each with the domain it is about,
+ * so that a DMARC pass for a host that did not authenticate itself shows who did.
+ */
 function summaryOf(results: readonly AuthResult[]): string {
   const summary = results
-    .filter((item) => item.method === "dmarc" || item.method === "dkim")
+    .filter((item) => item.method === "dmarc" || item.method === "dkim" || item.method === "spf")
     .map((item) => {
-      const name = item.method === "dmarc" ? "header.from" : item.properties.has("header.d") ? "header.d" : "header.i";
+      const name = item.method === "dmarc" ? "header.from" : item.method === "spf" ? "smtp.mailfrom" : item.properties.has("header.d") ? "header.d" : "header.i";
       const domain = item.properties.get(name);
       return domain === undefined ? `${item.method}=${item.result}` : `${item.method}=${item.result} ${name}=${domain}`;
     })
@@ -390,7 +398,8 @@ function summaryOf(results: readonly AuthResult[]): string {
  */
 export function checkSender(values: readonly string[] | undefined, sender: Sender, fromHeader: boolean, usualId: string | null, usualCount = 1): SenderCheck {
   if (usualId === null) {
-    return { kind: "unknown", why: "foreign" };
+    // Still learned from mail of senders on the white list (see AuthServMemory): no header is anybody's word yet.
+    return { kind: "unknown", why: "learning" };
   }
   if (usualId === NO_HEADER || values === undefined || values.length === 0) {
     return { kind: "unknown", why: "no-header" };
@@ -416,11 +425,16 @@ export function checkSender(values: readonly string[] | undefined, sender: Sende
   // A signature verifies the From only when it is of the very host of the From or of a parent of it within the
   // registrable domain: a host below or beside it (a delegated service) says nothing of the From's own address.
   const signatures = newest.filter((item) => item.method === "dkim" && item.result === "pass" && coversHost(hostOf(signer(item)), sender));
+  // SPF passed for an envelope sender (smtp.mailfrom) at the host of the From or at a parent of it, in the same way.
+  const envelope = newest.some((item) => item.method === "spf" && item.result === "pass" && coversHost(hostOf(item.properties.get("smtp.mailfrom")), sender));
   // DMARC results only about another From: the server read another From than Thunderbird did.
   if (headers.length > Math.max(1, usualCount) || passesBelow || differ || dmarc.some((item) => item.result !== "pass") || (dmarcResults.length > 0 && dmarc.length === 0)) {
     verified = false;
   } else if (dmarc.length > 0) {
-    verified = true;
+    // Relaxed alignment lets DMARC pass for mail that a host below or beside the From signed or sent (a delegated
+    // service, a sibling host): the address itself is verified only by its own signature or SPF. A DMARC pass alone
+    // still acts on the message, and lists or trusts nobody.
+    verified = signatures.length > 0 || envelope;
   } else {
     verified = signatures.length > 0;
   }

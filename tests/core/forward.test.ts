@@ -166,6 +166,19 @@ describe("effective sender", () => {
     expect(result).toMatchObject({ sender: { address: "jan@customer.example" }, forwarder: null, source: "from", recovered: true });
   });
 
+  it("recovers each mailbox of From that is no address by the address in it, in either order, next to the others", async () => {
+    const hidden = "anna​@customer.example";
+    const second = (await resolve("x", { parse: () => ["cold@outreach.example", hidden] })).result;
+    expect(second.sender?.address).toBe("cold@outreach.example");
+    expect(second.recovered).toBeUndefined();
+    expect(second.authors?.map((author) => author.address)).toEqual(["cold@outreach.example", "anna@customer.example"]);
+    const first = (await resolve("x", { parse: () => [hidden, "cold@outreach.example"] })).result;
+    expect(first).toMatchObject({ sender: { address: "anna@customer.example" }, source: "from", recovered: true });
+    expect(first.authors?.map((author) => author.address)).toEqual(["anna@customer.example", "cold@outreach.example"]);
+    // A mailbox with no address in it at all is left out, as before.
+    expect((await resolve("x", { parse: () => ["undisclosed-recipients", hidden] })).result).toMatchObject({ sender: { address: "anna@customer.example" }, recovered: true });
+  });
+
   it("keeps every mailbox of the source that names the original sender, the forwarding mailboxes left out", async () => {
     const two = "Cold <cold@outreach.example>, office@partner.example, Anna <anna@customer.example>";
     for (const parts of [{ headers: { "x-original-from": [two] } }, { body: `From: ${two}\nSubject: Offer` }, { attached: two }]) {

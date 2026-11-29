@@ -1559,6 +1559,12 @@
   "logUnverifiedObserved": {
     "message": "Serwer odbiorczy nie potwierdził nadawcy ($1), więc nic nie trafiłoby na czarną listę"
   },
+  "reason_ai_server_learning": {
+    "message": "Ocena AI przekracza próg, ale Block Spam wciąż rozpoznaje, który serwer sprawdza nadawców tego konta (na podstawie poczty osób z Twojej białej listy, z trzech domen w trzech różnych dniach), więc nadawca nie trafia jeszcze na czarną listę"
+  },
+  "reason_reply_not_found": {
+    "message": "To odpowiedź na wiadomość, której Block Spam nie znalazł w Thunderbirdzie, więc została na miejscu i nie trafiła do usługi AI"
+  },
   "reason_ai_unnamed": {
     "message": "Ocena AI przekracza próg, ale sprawdzenie nadawcy w wiadomości nie podaje serwera, więc nadawca nie trafia na czarną listę"
   },

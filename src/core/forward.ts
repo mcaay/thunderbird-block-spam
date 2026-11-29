@@ -66,9 +66,10 @@ export interface EffectiveSender {
    */
   originalAuthors?: readonly Sender[];
   /**
-   * True when no mailbox of From could be parsed and the sender is only an address found in its raw value, or, for a
-   * wrapped forward, when the original sender was found that way in the source that names it: it is looked up on the
-   * lists, and an AI verdict never lists it.
+   * True when the sender is only an address found in a mailbox of From that is no address, or in the raw value when
+   * no mailbox gives one, or, for a wrapped forward, when the original sender was found that way in the source that
+   * names it: it is looked up on the lists, and it is never listed or learned. A recovered author next to the sender
+   * stands in `authors`, which keeps it so too.
    */
   recovered?: boolean;
   /**
@@ -151,17 +152,26 @@ export async function resolveEffectiveSender(
   } catch {
     return { sender: null, forwarder: null, source: "unreadable" };
   }
-  // From is resolved once, for the lists and for the text sent to an AI service: the first mailbox that is an address.
-  const authors = distinctSenders(parsed);
+  // From is resolved once, for the lists and for the text sent to an AI service: every mailbox, in order, and of one
+  // that is no address the address found in it (see sourceSenders), as for the sources of a wrapped forward, so that
+  // an author on a list is seen whichever mailbox hides it. Such a recovered author is looked up on the lists, and
+  // never listed or learned: as the sender it is `recovered`, and next to another author it makes several.
+  const { senders: authors, recovered } = sourceSenders(parsed);
   const from = authors[0];
   if (from === undefined) {
-    // No mailbox is an address: an address found in the raw value is looked up, and nothing more.
+    // No mailbox gives an address: an address found in the raw value is looked up, and nothing more.
     const found = addressLike(rawFrom);
-    const recovered = found === null ? null : parseSender(found);
-    return recovered === null ? { sender: null, forwarder: null, source: "from" } : { sender: recovered, forwarder: null, source: "from", recovered: true };
+    const fallback = found === null ? null : parseSender(found);
+    return fallback === null ? { sender: null, forwarder: null, source: "from" } : { sender: fallback, forwarder: null, source: "from", recovered: true };
   }
   if (!forwardingMailboxes.has(from.address)) {
-    return authors.length > 1 ? { sender: from, forwarder: null, source: "from", authors } : { sender: from, forwarder: null, source: "from" };
+    return {
+      sender: from,
+      forwarder: null,
+      source: "from",
+      ...(authors.length > 1 ? { authors } : {}),
+      ...(recovered.has(from.address) ? { recovered: true } : {}),
+    };
   }
 
   // The outer authors stay with the result, so that every one of them is checked against the lists.
@@ -257,9 +267,10 @@ export async function resolveEffectiveSender(
 }
 
 /**
- * The senders a source that names the original sender of a wrapped forward gives, in order, each once. A value that
- * is no address gives the address addressLike finds in it, as for a From without a readable mailbox, and that sender
- * is `recovered`: it is looked up on the lists, so that one the parser refuses is still seen.
+ * The senders the mailboxes of a From, or of a source that names the original sender of a wrapped forward, give, in
+ * order, each once (a Set keeps a long From linear). A value that is no address gives the address addressLike finds
+ * in it, as for a From without a readable mailbox, and that sender is `recovered`: it is looked up on the lists, so
+ * that one the parser refuses is still seen.
  */
 function sourceSenders(values: readonly string[]): { senders: Sender[]; recovered: Set<string> } {
   const seen = new Set<string>();
@@ -281,20 +292,6 @@ function sourceSenders(values: readonly string[]): { senders: Sender[]; recovere
     }
   }
   return { senders, recovered };
-}
-
-/** The senders of mailbox values that are addresses, in order, each once (a Set keeps a long From linear). */
-function distinctSenders(values: readonly string[]): Sender[] {
-  const seen = new Set<string>();
-  const senders: Sender[] = [];
-  for (const raw of values) {
-    const sender = parseSender(raw);
-    if (sender !== null && !seen.has(sender.address)) {
-      seen.add(sender.address);
-      senders.push(sender);
-    }
-  }
-  return senders;
 }
 
 /** A line of a forwarded-header block: a short label, a colon and a value ("Subject: Hello", "Wysłano: wtorek"). */

@@ -7,7 +7,7 @@ import { COMMANDS } from "./commandNames";
 import type { CommandName } from "./commandNames";
 import { applyCommand, commandEffect, commandTarget, isOwnCopy, undoneEntries } from "./commands";
 import type { CommandMessage, CommandPlan, UndoneEntry } from "./commands";
-import { decideMessage, errorText, isDeferred, listedByVerdict, MessageReader, REASONS, scorePayload } from "./decision";
+import { decideMessage, errorText, isDeferred, listedByVerdict, MessageReader, REASONS, repliesToOwn, scorePayload } from "./decision";
 import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtected, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders } from "./folders";
@@ -1623,15 +1623,27 @@ export class Engine {
         await state.log(tested({ outcome: "no-verdict", reason: REASONS.forwardUnresolved, detail: "" }));
         continue;
       }
+      // While the user keeps replies to their own messages away from AI services, a test keeps them too: the lookup of
+      // a decision, before anything is read for the text, only to find (nobody is learned, no entry made).
+      const looked = state.settings.neverSendReplies;
+      const reply = looked ? await repliesToOwn({ state, mail, now, own: context.own, specialFolders: { sent: context.sentDefaults, inbox: context.inboxes, junk: context.junkFolders } }, message, reader.headers()) : null;
+      if (reply !== null) {
+        summary.failed += 1;
+        await state.log(tested({ outcome: "no-verdict", reason: reply === "own" ? REASONS.replyToOwn : REASONS.replyUnchecked, detail: "" }));
+        continue;
+      }
+      /** The switch for replies came on after the lookup was left out: whether the message is such a reply is not known. */
+      const keptAsReply = (): boolean => state.settings.neverSendReplies && !looked;
       const payload = await reader.payload(effective);
       /**
-       * The lists do not count for a test; the account, the choice for forwards, the service (still switched on, and
-       * one the user confirmed as it was then) and a reset do.
+       * The lists do not count for a test; the account, the choice for forwards, the switch for replies to the user's
+       * own messages, the service (still switched on, and one the user confirmed as it was then) and a reset do.
        */
       const mayGo = (point: AccessPoint): boolean =>
         !stopped() &&
         allowed(message) &&
         !forwardKept() &&
+        !keptAsReply() &&
         forwardResolution(state.settings) === resolvedWith &&
         state.accessPoints.some((item) => item.id === point.id && item.enabled && confirmed(item));
       let result: Awaited<ReturnType<typeof scorePayload>>;
