@@ -335,7 +335,7 @@ export async function runChain(
       }
       // A service that scored many messages in a row above the cutoff is checked with the sample that is not spam: held
       // before its verdict is used, the answer of this message counts for nothing.
-      if (options.notSpam !== undefined && mayChange(null) && !point.needsAttention && (await countSpam(point, value, options.notSpam, mayChange))) {
+      if (options.notSpam !== undefined && point.enabled && mayChange(null) && !point.needsAttention && (await countSpam(point, value, options.notSpam, mayChange))) {
         result.stateChanged = true;
       }
       result.verdict = { score: value, accessPoint: point.name, service: point.id, request };
