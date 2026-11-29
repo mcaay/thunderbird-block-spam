@@ -25,9 +25,15 @@ function addedText(entry: AddedEntry, list: "white" | "black"): string {
   return entry.overrides ? t(list === "white" ? "importAddedOverWhite" : "importAddedOverBlack", entry.value) : entry.value;
 }
 
-/** The forwarding mailboxes a replacing file adds, those its white list trusts marked, and what that means for AI services. */
+/**
+ * The forwarding mailboxes a replacing file adds, those its white list trusts marked and named first, and what that
+ * means for AI services. The first ten are named, the rest counted.
+ */
 function forwardingText(added: readonly ForwardingAdded[]): string {
-  return t("importForwarding", added.map((item) => (item.white ? t("importForwardingWhite", item.address) : item.address)).join(", "));
+  const ordered = [...added].sort((a, b) => Number(b.white) - Number(a.white));
+  const names = ordered.slice(0, ADDED_SHOWN).map((item) => (item.white ? t("importForwardingWhite", item.address) : item.address)).join(", ");
+  const more = ordered.length - Math.min(ordered.length, ADDED_SHOWN);
+  return more === 0 ? t("importForwarding", names) : t("importForwardingMore", names, more);
 }
 
 /** Sent folders by account, as the Outgoing mail pane names them: "Work (Sent, Clients)". */

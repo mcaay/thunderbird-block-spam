@@ -824,6 +824,9 @@
   "importForwarding": {
     "message": "Plik dodaje skrzynki przekazujące: $1. Ich poczta jest oceniana według pierwotnego nadawcy, którego w niej znaleziono, nigdy według skrzynki, i trafia do usług AI, gdy ten nadawca jest nieznany."
   },
+  "importForwardingMore": {
+    "message": "Plik dodaje skrzynki przekazujące: $1 i jeszcze $2. Ich poczta jest oceniana według pierwotnego nadawcy, którego w niej znaleziono, nigdy według skrzynki, i trafia do usług AI, gdy ten nadawca jest nieznany."
+  },
   "importForwardingWhite": {
     "message": "$1 (na białej liście)"
   },

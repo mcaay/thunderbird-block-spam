@@ -824,6 +824,9 @@
   "importForwarding": {
     "message": "The file adds forwarding mailboxes: $1. Their mail is judged by the original sender found in it, never by the mailbox, and goes to your AI services when that sender is unknown."
   },
+  "importForwardingMore": {
+    "message": "The file adds forwarding mailboxes: $1 and $2 more. Their mail is judged by the original sender found in it, never by the mailbox, and goes to your AI services when that sender is unknown."
+  },
   "importForwardingWhite": {
     "message": "$1 (on the white list)"
   },
