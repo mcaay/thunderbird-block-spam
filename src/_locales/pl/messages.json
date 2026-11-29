@@ -2193,10 +2193,10 @@
     "message": "Ich modele zamiast odpowiedzieć poprosiły o użycie narzędzia. Użyj zwykłych modeli, bez narzędzi i konektorów do poczty, plików czy internetu, bo trafia do nich treść poczty od nieznanych nadawców. Potem edytuj każdą z nich i naciśnij „Zapisz”."
   },
   "remedy_edit": {
-    "message": "Nie działa także z wbudowaną przykładową wiadomością. Edytuj tę usługę, sprawdź jej ustawienia i naciśnij „Zapisz”."
+    "message": "Zapytania do niej zawodzą bez względu na treść, także z wbudowaną przykładową wiadomością. Edytuj tę usługę, sprawdź jej ustawienia i naciśnij „Zapisz”."
   },
   "remedyMany_edit": {
-    "message": "Nie działają także z wbudowaną przykładową wiadomością. Edytuj każdą z nich, sprawdź jej ustawienia i naciśnij „Zapisz”."
+    "message": "Zapytania do nich zawodzą bez względu na treść, także z wbudowaną przykładową wiadomością. Edytuj każdą z nich, sprawdź jej ustawienia i naciśnij „Zapisz”."
   },
   "errorServiceChanged": {
     "message": "Ta usługa została w międzyczasie zmieniona, w innym oknie albo przez import, więc niczego nie zapisano. Zamknij edytor i otwórz go ponownie."

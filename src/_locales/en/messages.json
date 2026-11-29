@@ -2193,10 +2193,10 @@
     "message": "Their models asked to use a tool instead of answering. Use plain models, without tools or connectors to mail, files or the web, because the text of mail from unknown senders goes to them. Then edit each of them and press “Save”."
   },
   "remedy_edit": {
-    "message": "It fails with the built\u2011in sample email too. Edit this service, check its settings and press “Save”."
+    "message": "Its requests fail whatever they carry, also with the built\u2011in sample email. Edit this service, check its settings and press “Save”."
   },
   "remedyMany_edit": {
-    "message": "They fail with the built\u2011in sample email too. Edit each of them, check its settings and press “Save”."
+    "message": "Their requests fail whatever they carry, also with the built\u2011in sample email. Edit each of them, check its settings and press “Save”."
   },
   "errorServiceChanged": {
     "message": "This service was changed meanwhile, in another window or by an import, so nothing was saved. Close the editor and open it again."
