@@ -38,6 +38,8 @@ export const REASONS = {
   /** The user keeps the mail of this account away from AI services. */
   aiOffAccount: "ai-off-account",
   aiFailed: "ai-failed",
+  /** An answer was cut off at the output cap, or was far too long to be a score: no other service got the message. */
+  aiCutOff: "ai-cut-off",
   /** Automatic scoring is paused: the most messages an hour were sent already. */
   aiLimit: "ai-limit",
   /** Automatic scoring is paused: the most messages in 24 hours were sent already. */

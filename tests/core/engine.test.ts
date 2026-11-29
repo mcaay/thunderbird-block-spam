@@ -1850,6 +1850,16 @@ describe("test tools", () => {
     expect(h.log()[1]).toMatchObject({ test: true, outcome: "no-verdict", reason: "ai-failed", detail: "Primary: HTTP 401" });
   });
 
+  it("asks no later service in a test once an answer was cut off, and says so", async () => {
+    const h = await harness();
+    h.state.accessPoints = [accessPoint({ id: "a", name: "A" }), accessPoint({ id: "b", name: "B" })];
+    h.ai.replies = { a: new AccessPointError("cut-off", "the answer was cut off"), b: 0.1 };
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example" });
+    expect(await h.engine.scoreSelected([msg])).toEqual({ scored: 0, failed: 1 });
+    expect(h.ai.calls.map((call) => call.point)).toEqual(["a", "a"]);
+    expect(h.log()).toMatchObject([{ test: true, outcome: "no-verdict", reason: "ai-cut-off", detail: "A: the answer was cut off" }]);
+  });
+
   it("tests one access point with the built-in sample email", async () => {
     const h = await harness();
     const point = accessPoint({ needsAttention: true, cooldownUntil: 99, lastError: "HTTP 401" });

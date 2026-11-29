@@ -150,10 +150,10 @@ export interface Requests {
   clearJoinedAi: { request: Record<string, never>; result: null };
   /**
    * `unconfirmed`: the ChatGPT services whose end of session OpenAI did not confirm. `kept`: the optional permissions
-   * Thunderbird still grants after they were given back, or null when that could not be read. Everything here is
-   * deleted all the same.
+   * Thunderbird still grants after they were given back, or null when that could not be read. `signInsEnded`: a ChatGPT
+   * sign-in was ended, whose login on OpenAI's own page stays in Thunderbird. Everything here is deleted all the same.
    */
-  resetData: { request: Record<string, never>; result: { unconfirmed: string[]; kept: string[] | null } };
+  resetData: { request: Record<string, never>; result: { unconfirmed: string[]; kept: string[] | null; signInsEnded: boolean } };
   /**
    * The selection of a tab, and for a single message the sender the commands would act on. Without `confirm`, the
    * preview of Block and Trust: `count` is the whole selection and `ids` are its messages. With `confirm`, the

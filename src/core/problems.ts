@@ -2,7 +2,7 @@
 // that follows from it. The settings page shows one warning with a fix per problem, and
 // the popup and the toolbar button count and name them.
 
-import { SETUP_DIAGNOSTICS, SETUP_STATUSES } from "./chain";
+import { CUT_OFF_DIAGNOSTICS, SETUP_DIAGNOSTICS, SETUP_STATUSES } from "./chain";
 import { DIAGNOSTICS, parseDiagnostic } from "./diagnostics";
 import { accountWaitsForScan, resolveProtectedFolders } from "./folders";
 import type { ScoringLimit } from "./recent";
@@ -202,7 +202,8 @@ export function signedIn(point: Pick<AccessPoint, "type" | "auth">): boolean {
  * the plan's own.
  */
 function failsWhateverTheMessage(point: Pick<AccessPoint, "type" | "lastError">): boolean {
-  if (SETUP_DIAGNOSTICS.includes(point.lastError)) {
+  // A service held because its sample was cut off too cuts off every answer: its settings need a look as well.
+  if (SETUP_DIAGNOSTICS.includes(point.lastError) || CUT_OFF_DIAGNOSTICS.includes(point.lastError)) {
     return true;
   }
   const diagnostic = parseDiagnostic(point.lastError);

@@ -407,6 +407,9 @@ function testReason(result: Awaited<ReturnType<typeof scorePayload>>): string {
   if (result.withheld !== null) {
     return result.withheld === "encrypted" ? REASONS.encrypted : REASONS.unreadable;
   }
+  if (result.cutOff) {
+    return REASONS.aiCutOff; // an answer was cut off, and no other service got the message
+  }
   return result.available ? REASONS.aiFailed : REASONS.noAi;
 }
 

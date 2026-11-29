@@ -111,7 +111,7 @@ describe("what to do about a service that needs attention", () => {
 
   it("asks to check the settings after a failure that does not depend on the message", () => {
     const auth = { clientId: "c", subject: "s", email: "", idToken: "", accessToken: "a", refreshToken: "r", expiresAt: 0, earliestRefreshAt: 0, scopes: [] };
-    for (const lastError of ["HTTP 400", "HTTP 404: model_not_found", "HTTP 422", "the answer is not a number from 0.00 to 1.00", "the answer is not a probability", "the answer is missing", "the answer is empty", "the answer is too long"]) {
+    for (const lastError of ["HTTP 400", "HTTP 404: model_not_found", "HTTP 422", "the answer is not a number from 0.00 to 1.00", "the answer is not a probability", "the answer is missing", "the answer is empty", "the answer is too long", "the answer was cut off", "the answer is incomplete", "the answer is too large"]) {
       expect(remedyFor(accessPoint({ apiKey: "sk-1", lastError }), true), lastError).toBe("edit");
     }
     for (const lastError of ["HTTP 401", "HTTP 403", "HTTP 500", "the model refused to answer"]) {

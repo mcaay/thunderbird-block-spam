@@ -1058,7 +1058,7 @@ export async function scorePayload(
 ): Promise<ScoreResult> {
   const { state, ai, now } = deps;
   if (payload.withheld !== null) {
-    return { verdict: null, available: state.accessPoints.some((point) => point.enabled), attempts: [], stateChanged: false, cancelled: false, withheld: payload.withheld };
+    return { verdict: null, available: state.accessPoints.some((point) => point.enabled), attempts: [], stateChanged: false, cancelled: false, cutOff: false, withheld: payload.withheld };
   }
   const asked = (point: AccessPoint): SendGuard => ({ beforeSend: (checks) => beforeSend(point, checks) });
   const points = only === undefined ? state.accessPoints : only(state.accessPoints);
@@ -1547,7 +1547,8 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     return defer();
   }
   if (result.verdict === null) {
-    return noVerdict(REASONS.aiFailed, attemptsDetail(result));
+    // An answer that was cut off went to no other service: the message has no verdict, and the reason says why.
+    return noVerdict(result.cutOff ? REASONS.aiCutOff : REASONS.aiFailed, attemptsDetail(result));
   }
   // The answer of a service switched off, edited, removed or held while it answered decides nothing: the message is
   // decided again by a later check. Asked again right before the verdict lists, marks or moves.

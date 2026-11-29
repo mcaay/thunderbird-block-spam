@@ -2408,6 +2408,21 @@
   "plainModelHint": {
     "message": "Use a plain model, without tools or connectors to mail, files or the web, because the text of mail from unknown senders goes to it."
   },
+  "reason_ai_cut_off": {
+    "message": "An AI service’s answer was cut off or far too long, so the message was sent to no other service"
+  },
+  "keyHintSpend": {
+    "message": "Set a monthly spend limit for this key at the provider."
+  },
+  "chatgptLoginStaysTitle": {
+    "message": "Your OpenAI login in Thunderbird"
+  },
+  "chatgptLoginStays": {
+    "message": "Your login on OpenAI’s own page stays in Thunderbird. To end it, remove the cookies of openai.com and chatgpt.com under Thunderbird Settings, Privacy & Security, Web Content."
+  },
+  "consentRedacted": {
+    "message": "Links are sent without what follows ? or #, and codes, long numbers and token-like strings are replaced, so that one-time codes and reset links stay on this computer."
+  },
   "chatgptNumberedName": {
     "message": "ChatGPT plan $1"
   },
@@ -2535,7 +2550,7 @@
     "message": "Block Spam will send mail from unknown senders, those on neither list, to OpenAI at $1, in the background, to get a spam probability. These requests use your ChatGPT plan."
   },
   "chatgptConsentManage": {
-    "message": "You sign in on the page of OpenAI, at $1. Block Spam never sees your password. You can review and limit the usage in ChatGPT settings at any time."
+    "message": "You sign in on the page of OpenAI, at $1. Block Spam never sees your password. You can review and limit the usage in ChatGPT settings at any time. Signing in on the tab keeps you logged in at OpenAI inside Thunderbird; “$2” does not."
   },
   "chatgptContinue": {
     "message": "Continue with ChatGPT"

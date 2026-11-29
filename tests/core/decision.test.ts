@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { AccessPointError } from "../../src/core/chain";
 import { repliedIds } from "../../src/core/decision";
 import { withAccountAi } from "../../src/core/folders";
 import { entryKey } from "../../src/core/lists";
@@ -343,6 +344,28 @@ describe("decision for one message", () => {
       expect(h.log()).toMatchObject([
         { outcome: "no-verdict", action: "junk", reason: "ai-failed", detail: "A: HTTP 500; B: HTTP 429", score: null },
       ]);
+    });
+
+    it("sends a message whose answer was cut off to no other service, and applies the setting with a reason of its own", async () => {
+      const h = await protectedHarness();
+      h.state.accessPoints = [accessPoint({ id: "a", name: "A" }), accessPoint({ id: "b", name: "B" })];
+      // Cut off with the mail; the built-in sample is answered, so the service stays in use.
+      h.ai.replies = {
+        a: (_point, payload) => {
+          if (payload.includes("x@unknown.example")) {
+            throw new AccessPointError("cut-off", "the answer was cut off");
+          }
+          return 0.9;
+        },
+        b: 0.1,
+      };
+      h.state.settings.noVerdictAction = "junk";
+      const msg = h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+      await h.engine.tick();
+      expect(h.ai.calls.map((call) => call.point)).toEqual(["a", "a"]);
+      expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+      expect(h.log()).toMatchObject([{ outcome: "no-verdict", action: "junk", reason: "ai-cut-off", detail: "A: the answer was cut off", score: null }]);
+      expect(h.state.accessPoints[0]).toMatchObject({ needsAttention: false, lastError: "the answer was cut off" });
     });
 
     it("asks no AI service about an account the user keeps away from them, and reads nothing more of its mail", async () => {

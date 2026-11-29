@@ -427,7 +427,7 @@ describe("OpenAI-compatible chat adapter", () => {
     }
   });
 
-  it("caps the output only for OpenAI's own API before a service learned its cap, and a cut-off answer still fails", async () => {
+  it("caps the output only for OpenAI's own API before a service learned its cap, and a cut-off answer still fails, for this message finally", async () => {
     expect(OPENAI_MAX_COMPLETION_TOKENS).toBe(16000);
     for (const endpoint of ["https://api.openai.com/v1", "https://API.OpenAI.com./v1/", "https://api.openai.com:443/proxy/v1"]) {
       const { http, deps: d } = deps(reply("0.5"));
@@ -442,7 +442,7 @@ describe("OpenAI-compatible chat adapter", () => {
       expect(http.requests[0]?.json, endpoint).not.toHaveProperty("max_tokens");
     }
     const cut = deps(() => jsonResponse({ choices: [{ message: { content: "0.9" }, finish_reason: "length" }] }));
-    expect(await failure(scoreOpenAiChat(point, PROMPT, PAYLOAD, cut.deps))).toMatchObject({ kind: "transient", message: "the answer was cut off" });
+    expect(await failure(scoreOpenAiChat(point, PROMPT, PAYLOAD, cut.deps))).toMatchObject({ kind: "cut-off", message: "the answer was cut off" });
   });
 
   it("works without a key for local servers", async () => {
@@ -495,7 +495,7 @@ describe("OpenAI-compatible chat adapter", () => {
     expect(await failure(scoreOpenAiChat(point, PROMPT, PAYLOAD, empty.deps))).toMatchObject({ kind: "setup", message: "the answer is missing" });
     // A number the server says it cut off never counts.
     const cut = deps(() => jsonResponse({ choices: [{ message: { content: "0" }, finish_reason: "length" }] }));
-    expect(await failure(scoreOpenAiChat(point, PROMPT, PAYLOAD, cut.deps))).toMatchObject({ kind: "transient", message: "the answer was cut off" });
+    expect(await failure(scoreOpenAiChat(point, PROMPT, PAYLOAD, cut.deps))).toMatchObject({ kind: "cut-off", message: "the answer was cut off" });
   });
 
   it("never counts an answer that calls a tool or a function, whatever else it says", async () => {
@@ -669,7 +669,7 @@ describe("Anthropic adapter", () => {
     expect((await failure(scoreAnthropic(point, PROMPT, PAYLOAD, refused.deps))).message).toContain("refused");
     for (const reason of ["max_tokens", "pause_turn", "model_context_window_exceeded"]) {
       const cut = deps(message([{ type: "text", text: "0.9" }], reason));
-      expect((await failure(scoreAnthropic(point, PROMPT, PAYLOAD, cut.deps))).message, reason).toContain("cut off");
+      expect(await failure(scoreAnthropic(point, PROMPT, PAYLOAD, cut.deps)), reason).toMatchObject({ kind: "cut-off", message: "the answer was cut off" });
     }
   });
 

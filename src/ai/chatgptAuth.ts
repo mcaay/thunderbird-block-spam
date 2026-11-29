@@ -18,6 +18,16 @@ export const JWKS_URL = "https://auth.openai.com/.well-known/jwks.json";
 export const DISCOVERY_URL = "https://auth.openai.com/.well-known/openid-configuration";
 const RESOURCE = "https://api.openai.com/v1";
 export const REDIRECT_URI = "http://127.0.0.1:1455/auth/callback";
+/**
+ * The match patterns of the sign-in listener: the path of the callback alone and with its query, so that no other
+ * address on this computer reaches the add-on. A match pattern names no port: isCallbackUrl checks the exact origin, and
+ * parseCallback the state.
+ */
+export const CALLBACK_PATTERNS: readonly string[] = (() => {
+  const callback = new URL(REDIRECT_URI);
+  const path = `${callback.protocol}//${callback.hostname}${callback.pathname}`;
+  return [path, `${path}?*`];
+})();
 const SCOPES = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
 export const PLAN_SCOPE = "chatgpt.tokens.use.direct";
 /** The first-time registration entry point. Never saved and never used for a token exchange. */

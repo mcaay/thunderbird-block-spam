@@ -363,7 +363,8 @@ async function requestAnswer(
         } else if (failure === null) {
           output += event.delta;
           if (output.length > ANSWER_LIMIT) {
-            failure = new AccessPointError("setup", DIAGNOSTICS.tooLong);
+            // Cut off like an answer at the output cap: no other service gets the message.
+            failure = new AccessPointError("cut-off", DIAGNOSTICS.tooLong);
           }
         }
         return false;
@@ -380,10 +381,17 @@ async function requestAnswer(
         return true;
       }
       if (event.type === "response.incomplete") {
-        failure ??= new AccessPointError("transient", DIAGNOSTICS.incomplete);
+        // Incomplete at the output limit of the model is a cut-off, after which no other service gets the message; by
+        // the content filter it is a refusal of this one message, as in a chat answer.
+        const reason = (event.response as { incomplete_details?: { reason?: unknown } | null } | undefined)?.incomplete_details?.reason;
+        failure ??= reason === "content_filter" ? new AccessPointError("transient", DIAGNOSTICS.refused) : new AccessPointError("cut-off", DIAGNOSTICS.incomplete);
         return true;
       }
       return false;
+    }).catch((error: unknown) => {
+      // A stream larger than the limit is an answer far too long to be a score, as one that is cut off: no other service
+      // gets the message. A tool ends the reading before, and wins.
+      throw error instanceof AccessPointError && error.message === DIAGNOSTICS.tooLarge ? new AccessPointError("cut-off", DIAGNOSTICS.tooLarge) : error;
     });
     if (tool) {
       throw new AccessPointError("tool", DIAGNOSTICS.toolCall);

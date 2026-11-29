@@ -252,7 +252,12 @@ describe("ChatGPT plan adapter", () => {
 
   it("fails on incomplete responses and on output that is not just a number", async () => {
     const incomplete = setup({ [CHATGPT_RESPONSES_URL]: () => sseResponse([{ type: "response.incomplete", response: {} }]) });
-    expect((await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, incomplete.deps))).message).toBe("the answer is incomplete");
+    expect(await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, incomplete.deps))).toMatchObject({ kind: "cut-off", message: "the answer is incomplete" });
+    // Incomplete at the output limit is cut off; by the content filter it is a refusal of this one message.
+    const limited = setup({ [CHATGPT_RESPONSES_URL]: () => sseResponse([{ type: "response.incomplete", response: { incomplete_details: { reason: "max_output_tokens" } } }]) });
+    expect(await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, limited.deps))).toMatchObject({ kind: "cut-off", message: "the answer is incomplete" });
+    const filtered = setup({ [CHATGPT_RESPONSES_URL]: () => sseResponse([{ type: "response.incomplete", response: { incomplete_details: { reason: "content_filter" } } }]) });
+    expect(await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, filtered.deps))).toMatchObject({ kind: "transient", message: "the model refused to answer" });
     const chatty = setup({ [CHATGPT_RESPONSES_URL]: completed("I think 0.9") });
     expect(await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, chatty.deps))).toMatchObject({ kind: "setup", message: "the answer is not a number from 0.00 to 1.00" });
     const refusal = setup({
@@ -315,7 +320,16 @@ describe("ChatGPT plan adapter", () => {
           { type: "response.completed", response: {} },
         ]),
     });
-    expect(await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, deps))).toMatchObject({ kind: "setup", message: "the answer is too long" });
+    // Cut off like an answer at the output cap: no other service gets the message.
+    expect(await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, deps))).toMatchObject({ kind: "cut-off", message: "the answer is too long" });
+  });
+
+  it("counts a stream larger than the limit as an answer that was cut off", async () => {
+    const { deps } = setup({
+      [CHATGPT_RESPONSES_URL]: () =>
+        sseResponse(Array.from({ length: 9000 }, () => ({ type: "response.reasoning_summary_text.delta", delta: "x".repeat(500) }))),
+    });
+    expect(await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, deps))).toMatchObject({ kind: "cut-off", message: "the answer is too large" });
   });
 
   it("reads a refusal or an answer far too long to be a score to its end, because a tool in it wins", async () => {

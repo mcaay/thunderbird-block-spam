@@ -76,9 +76,10 @@ export async function scoreAnthropic(
   if (body?.stop_reason === "refusal") {
     throw new AccessPointError("transient", DIAGNOSTICS.refused);
   }
-  // An answer that stopped before its end never counts, also when what came is a number.
+  // An answer that stopped before its end never counts, also when what came is a number, and no other service gets the
+  // message: it would most likely be billed to its cap too.
   if (body?.stop_reason === "max_tokens" || body?.stop_reason === "pause_turn" || body?.stop_reason === "model_context_window_exceeded") {
-    throw new AccessPointError("transient", DIAGNOSTICS.cutOff);
+    throw new AccessPointError("cut-off", DIAGNOSTICS.cutOff);
   }
   // Only text blocks carry the answer (a thinking block is left out); one with anything but text gives no score.
   const score = parseLlmScore(textOfParts(blocks));

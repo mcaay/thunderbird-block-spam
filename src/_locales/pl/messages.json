@@ -2408,6 +2408,21 @@
   "plainModelHint": {
     "message": "Użyj zwykłego modelu, bez narzędzi i konektorów do poczty, plików czy internetu, bo trafia do niego treść poczty od nieznanych nadawców."
   },
+  "reason_ai_cut_off": {
+    "message": "Odpowiedź usługi AI została ucięta albo była o wiele za długa, więc wiadomość nie trafiła do żadnej innej usługi"
+  },
+  "keyHintSpend": {
+    "message": "Ustaw u dostawcy miesięczny limit wydatków dla tego klucza."
+  },
+  "chatgptLoginStaysTitle": {
+    "message": "Twoje logowanie do OpenAI w Thunderbirdzie"
+  },
+  "chatgptLoginStays": {
+    "message": "Twoje logowanie na stronie OpenAI zostaje w Thunderbirdzie. Aby je zakończyć, usuń ciasteczka openai.com i chatgpt.com w Thunderbirdzie (Ustawienia, Prywatność i bezpieczeństwo, Treści z sieci)."
+  },
+  "consentRedacted": {
+    "message": "Linki są wysyłane bez tego, co następuje po ? lub #, a kody, długie numery i ciągi podobne do tokenów są zastępowane, aby jednorazowe kody i linki do resetowania haseł zostawały na tym komputerze."
+  },
   "chatgptNumberedName": {
     "message": "Plan ChatGPT $1"
   },
@@ -2535,7 +2550,7 @@
     "message": "Block Spam będzie w tle wysyłać pocztę od nieznanych nadawców, czyli tych spoza obu list, do OpenAI na adres $1, aby uzyskać prawdopodobieństwo spamu. Te żądania są wliczane do planu ChatGPT."
   },
   "chatgptConsentManage": {
-    "message": "Logujesz się na stronie OpenAI pod adresem $1. Block Spam nigdy nie widzi hasła. Użycie możesz w każdej chwili sprawdzić i ograniczyć w ustawieniach ChatGPT."
+    "message": "Logujesz się na stronie OpenAI pod adresem $1. Block Spam nigdy nie widzi hasła. Użycie możesz w każdej chwili sprawdzić i ograniczyć w ustawieniach ChatGPT. Po zalogowaniu na karcie Twoje logowanie na stronie OpenAI zostaje w Thunderbirdzie; przy „$2” nie zostaje."
   },
   "chatgptContinue": {
     "message": "Kontynuuj z ChatGPT"

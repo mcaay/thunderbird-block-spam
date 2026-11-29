@@ -20,6 +20,7 @@ import { diagnosticSentence } from "../diagnostic";
 import {
   address,
   addressed,
+  announce,
   bar,
   button,
   byId,
@@ -36,6 +37,7 @@ import {
   learnMore,
   named,
   notice,
+  openAiLoginStays,
   option,
   paneLink,
   reconcile,
@@ -565,15 +567,17 @@ export function aiSection(shell: Shell): Section {
         h("p", {}, ...withDestination(t("chatgptConsentText", scoring), scoring)),
         t("consentWhat"),
         ...consentReplies(model),
+        t("consentRedacted"),
         t("consentNever"),
         ...consentAccounts(model),
         t("plainModelHint"),
         // Removing the add-on alone leaves the session at OpenAI open: said where the sign-in is agreed to, and in the
-        // editor. What a sign-in sends besides what the user types on OpenAI's page is in its details.
+        // editor. Signing in on the tab leaves OpenAI's own login in Thunderbird, the browser does not: said with the
+        // label of its button. What a sign-in sends besides what the user types on OpenAI's page is in its details.
         h(
           "p",
           {},
-          ...withDestination(t("chatgptConsentManage", signInHost), signInHost),
+          ...withDestination(t("chatgptConsentManage", signInHost, t("signInOpenBrowser")), signInHost),
           " ",
           ...withMore(t("chatgptRemoveFirst"), learnMore(t("signInTitle"), t("chatgptSignInHints"))),
         ),
@@ -885,10 +889,13 @@ export function aiSection(shell: Shell): Section {
         endpointHint.textContent = whole;
       }
     };
-    /** Said under the key field only for a server on this computer, where it is true. */
+    /**
+     * Said under the key field by where the server is: one on this computer usually needs no key, and a key of a
+     * provider can run up a bill, which a spend limit there bounds.
+     */
     const keyLocalHint = h("span");
     const drawKeyHint = (): void => {
-      const text = type !== "chatgpt" && isLocal(endpoint.value) ? ` ${t("keyHintLocal")}` : "";
+      const text = type === "chatgpt" ? "" : ` ${t(isLocal(endpoint.value) ? "keyHintLocal" : "keyHintSpend")}`;
       if (keyLocalHint.textContent !== text) {
         keyLocalHint.textContent = text;
       }
@@ -1032,6 +1039,7 @@ export function aiSection(shell: Shell): Section {
           h("p", {}, ...withDestination(t("consentText", destinationLabel(definition)), destinationLabel(definition))),
           t("consentWhat"),
           ...consentReplies(model),
+          t("consentRedacted"),
           t("consentNever"),
           // With more than one protected account: whose mail can go to the service, and how to keep one away.
           ...consentAccounts(model),
@@ -1518,11 +1526,14 @@ export function aiSection(shell: Shell): Section {
             confirmLabel: t("remove"),
             danger: true,
             onConfirm: async () => {
+              // Read before the service goes: a sign-in that ends with it leaves the login on OpenAI's own page, which is
+              // Thunderbird's, and Sign out said so already for one that ended before.
+              const ending = point.type === "chatgpt" && signedIn(point);
               const { revocationConfirmed } = await send("removeAccessPoint", { id: point.id, keep: editor?.held() ?? [] });
               tests.delete(point.id);
               forgetDiscarded();
-              if (!revocationConfirmed) {
-                await revocationUnconfirmed(t("chatgptRevocationUnconfirmed"));
+              if (ending || !revocationConfirmed) {
+                await openAiLoginStays(revocationConfirmed ? null : t("chatgptRevocationUnconfirmed"));
               }
             },
           }),
@@ -1590,8 +1601,11 @@ export function aiSection(shell: Shell): Section {
       button(t("chatgptSignOut"), () =>
         void guard(async () => {
           const { revocationConfirmed } = await send("signOut", { id: point.id });
-          // Signed out: the two buttons go, and the keyboard goes on in the editor.
-          group.hidden = true;
+          // Signed out: the two buttons go, and the keyboard goes on in the editor. Where they stood, the editor says that
+          // the login on OpenAI's own page stays in Thunderbird, and how to end it.
+          const said = h("div", { class: "description", attrs: { role: "status" } });
+          replace(group, said);
+          announce(said, t("chatgptLoginStays"));
           back();
           if (!revocationConfirmed) {
             await revocationUnconfirmed(t("chatgptRevocationUnconfirmed"));
