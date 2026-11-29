@@ -186,6 +186,24 @@ export class ThunderbirdMail implements MailPort {
     return withTimeout(this.shownText(messageId), "Timed out reading the text of the message");
   }
 
+  async forwardText(messageId: number): Promise<string> {
+    return withTimeout(this.forwarderText(messageId), "Timed out reading the text of the message");
+  }
+
+  /**
+   * The plain part the forwarding mailbox wrote, otherwise its HTML part converted. Its header block stands there as
+   * written, while the conversion of the HTML can quote it (Apple Mail puts it in a cited block).
+   */
+  private async forwarderText(messageId: number): Promise<string> {
+    const parts = (await browser.messages.listInlineTextParts(messageId)).filter((part) => part.content.trim() !== "");
+    const plain = parts.find((part) => part.contentType.toLowerCase().startsWith("text/plain"));
+    if (plain !== undefined) {
+      return plain.content;
+    }
+    const html = parts.find((part) => part.contentType.toLowerCase().startsWith("text/html"));
+    return html === undefined ? "" : browser.messengerUtilities.convertToPlainText(html.content);
+  }
+
   /**
    * The text the user sees: the HTML parts converted to plain text, in order, when the message has one, because
    * Thunderbird shows them, and a plain part next to them can say anything else; the plain parts only when it has

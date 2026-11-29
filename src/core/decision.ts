@@ -406,6 +406,7 @@ export function isDeferred(entry: LogEntry): boolean {
 export class MessageReader {
   private headersPromise: Promise<Record<string, string[]>> | null = null;
   private bodyPromise: Promise<string> | null = null;
+  private forwardPromise: Promise<string> | null = null;
 
   constructor(
     private readonly mail: MailPort,
@@ -426,11 +427,22 @@ export class MessageReader {
     return this.headersPromise;
   }
 
-  /** Empty for messages over 5 MB. */
+  /** The text the user sees, see MailPort.bodyText. Empty for messages over 5 MB. */
   bodyText(): Promise<string> {
     this.bodyPromise ??=
       this.message.size > MAX_BODY_MESSAGE_SIZE ? Promise.resolve("") : this.mail.bodyText(this.message.id);
     return this.bodyPromise;
+  }
+
+  /** The text a wrapped forward names its original sender in, see MailPort.forwardText. Empty for messages over 5 MB. */
+  forwardText(): Promise<string> {
+    this.forwardPromise ??=
+      this.mail.forwardText === undefined
+        ? this.bodyText()
+        : this.message.size > MAX_BODY_MESSAGE_SIZE
+          ? Promise.resolve("")
+          : this.mail.forwardText(this.message.id);
+    return this.forwardPromise;
   }
 
   /**
@@ -444,7 +456,7 @@ export class MessageReader {
       parseAddresses: (raw) => this.mail.parseAddresses(raw),
       headers: () => this.headers(),
       attachedMessageFrom: () => this.mail.attachedMessageFrom(this.message.id, this.message.subject),
-      bodyText: () => this.bodyText(),
+      bodyText: () => this.forwardText(),
     });
     if (effective.sender === null) {
       return effective;

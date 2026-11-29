@@ -30,6 +30,11 @@ export interface MailPort {
    * Rejects with ReadTimedOut when Thunderbird does not give it in time.
    */
   bodyText(messageId: number): Promise<string>;
+  /**
+   * The text a wrapped forward names its original sender in: the plain part the forwarding mailbox wrote, where its
+   * header block stands as written, otherwise its HTML part converted. Without it, bodyText is read. Rejects as bodyText.
+   */
+  forwardText?(messageId: number): Promise<string>;
   /** The MIME structure of a message as Thunderbird reports it without decrypting anything. Rejects when it cannot be read. */
   structure(messageId: number): Promise<MimePart>;
   /**

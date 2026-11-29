@@ -103,6 +103,14 @@ describe("the text of a message", () => {
     parts = [];
     expect(await mail.bodyText(1)).toBe("");
   });
+
+  it("of a wrapped forward is looked for in the plain part the forwarding mailbox wrote, and in its HTML part only without one", async () => {
+    let parts = [text("text/plain", "From: anna@customer.example"), text("text/html", "<blockquote>From: anna@customer.example</blockquote>")];
+    const mail = await mailWith({ listInlineTextParts: async () => parts }, converted);
+    expect(await mail.forwardText(1)).toBe("From: anna@customer.example");
+    parts = [text("text/plain", " "), text("text/html", "<p>From: anna@customer.example</p>")];
+    expect(await mail.forwardText(1)).toBe("From: anna@customer.example");
+  });
 });
 
 describe("a read that Thunderbird does not answer", () => {
@@ -115,7 +123,7 @@ describe("a read that Thunderbird does not answer", () => {
     const pending = () => new Promise<never>(() => undefined);
     const mail = await mailWith({ getHeaders: pending, getFull: pending, listInlineTextParts: pending, listAttachments: pending });
     const failed: string[] = [];
-    const reads = [mail.headers(1), mail.structure(1), mail.bodyText(1), mail.attachedMessageFrom(1, "Offer")];
+    const reads = [mail.headers(1), mail.structure(1), mail.bodyText(1), mail.forwardText(1), mail.attachedMessageFrom(1, "Offer")];
     for (const read of reads) {
       read.catch((error: unknown) => failed.push(error instanceof Error ? error.name : String(error)));
     }
@@ -123,7 +131,7 @@ describe("a read that Thunderbird does not answer", () => {
     expect(failed).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
     // A read that timed out says so, so that the decision waits for the next check instead of sending less.
-    expect(failed).toEqual(["ReadTimedOut", "ReadTimedOut", "ReadTimedOut", "ReadTimedOut"]);
+    expect(failed).toEqual(["ReadTimedOut", "ReadTimedOut", "ReadTimedOut", "ReadTimedOut", "ReadTimedOut"]);
   });
 });
 
