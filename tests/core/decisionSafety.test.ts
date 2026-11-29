@@ -485,7 +485,8 @@ describe("a reply from an unknown sender", () => {
     const h = await ready();
     h.ai.replies["*"] = 0.97;
     h.state.settings.noVerdictAction = "junk";
-    (h.state.settings as unknown as Record<string, unknown>).neverSendReplies = true;
+    // On by default, and so for settings stored before the switch existed.
+    delete (h.state.settings as unknown as Record<string, unknown>).neverSendReplies;
     const mine = h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["anna@client.example"], date: h.clock.now - 30 * DAY });
     // Somebody the user did not write to answers the user's message: the lists still do not know her.
     const reply = h.mail.put(INBOX1, { author: "eve@other.example", date: arrived(h), headers: { "in-reply-to": [`<${mine.headerMessageId}>`] } });
@@ -500,8 +501,8 @@ describe("a reply from an unknown sender", () => {
     expect(known).toMatchObject({ sender: "anna@client.example", outcome: "trusted" });
     expect(fittingAction(row)).toBe("block");
     expect(secondAction(row)).toBe("trust");
-    // Off, the default and the state of settings stored before the switch existed, such a reply is scored as before.
-    delete (h.state.settings as unknown as Record<string, unknown>).neverSendReplies;
+    // Switched off by the user, such a reply is scored as before.
+    h.state.settings.neverSendReplies = false;
     h.mail.put(INBOX1, { author: "zed@third.example", date: arrived(h), headers: { "in-reply-to": [`<${mine.headerMessageId}>`] } });
     await h.engine.tick();
     expect(h.ai.calls).toHaveLength(1);

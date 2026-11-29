@@ -192,6 +192,8 @@ export interface Requests {
 
 /** What an import did. `undoId` is set for a merge that can be taken back. */
 export type ImportReply = Omit<ImportReport, "undo"> & {
+  /** How many skipped items there are beyond those `skipped` names (see SKIPPED_SHOWN). */
+  skippedMore: number;
   undoId: string | null;
   /** AI services that were imported switched off, because protection is on and the sent mail was not scanned yet. */
   servicesOff: number;

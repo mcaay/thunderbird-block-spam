@@ -17,7 +17,7 @@ function unique(folders: readonly FolderRef[]): FolderRef[] {
 }
 
 /** Every folder with the sent special use, plus added folders, minus removed ones. */
-export function resolveSentFolders(defaults: readonly FolderRef[], settings: Settings): FolderRef[] {
+export function resolveSentFolders(defaults: readonly FolderRef[], settings: Pick<Settings, "sentFoldersAdded" | "sentFoldersRemoved">): FolderRef[] {
   const removed = new Set(settings.sentFoldersRemoved.map(folderKey));
   return unique([...defaults, ...settings.sentFoldersAdded]).filter((folder) => !removed.has(folderKey(folder)));
 }

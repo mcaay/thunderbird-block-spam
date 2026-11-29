@@ -22,6 +22,8 @@ import type { ShortcutKeys } from "../options/shortcutKeys";
 import { drawState } from "../options/state";
 import { localizePage, stringsLocale, t, tCode, tn } from "../tb/i18n";
 import { commandTitle } from "../tb/commandText";
+import { confirmText, readDestinations } from "./destinations";
+import type { Destination } from "./destinations";
 import { problemLines } from "../tb/stateText";
 import { RequestError, send } from "../tb/protocol";
 import type { CommandRecord, SettingsTarget, Status } from "../tb/protocol";
@@ -474,8 +476,8 @@ function showScoreMessage(message: string, isError = false, withLog = false): vo
   restoreFocus("score");
 }
 
-/** Confirmation: the content of the selected messages, and how many they are, is sent to the configured AI. */
-function confirmScoring(tabId: number, count: number, token: string, withoutAi: number): void {
+/** Confirmation: the content of the selected messages, and how many they are, is sent to the services named, in their order. */
+function confirmScoring(tabId: number, count: number, token: string, withoutAi: number, destinations: readonly Destination[] | undefined): void {
   const send_ = button(t("popupScoreSend"), () => {
     replace(scoreBox, h("p", { class: "description", attrs: { role: "status" } }, h("span", { class: "spinner" }), " ", t("popupScoring")));
     void (async () => {
@@ -503,7 +505,7 @@ function confirmScoring(tabId: number, count: number, token: string, withoutAi: 
   replace(
     scoreBox,
     // Mail of an account kept away from AI services is not sent by the test either.
-    h("p", { text: withoutAi === 0 ? t("popupScoreConfirm", count) : `${t("popupScoreConfirm", count)} ${tn("popupScoreWithoutAi", withoutAi)}` }),
+    h("p", { text: confirmText(count, withoutAi, destinations) }),
     h(
       "div",
       { class: "row" },
@@ -528,13 +530,16 @@ async function askToScore(): Promise<void> {
       showScoreMessage(t("popupNothingSelected"), true);
       return;
     }
-    const { count, limit, token, withoutAi } = await send("selection", { tabId, confirm: true });
+    const selection = await send("selection", { tabId, confirm: true });
+    const { count, limit, token, withoutAi } = selection;
+    // The services the mail would go to, in the order they are tried. Read leniently: a background without the list names none.
+    const destinations = readDestinations((selection as { destinations?: unknown }).destinations);
     if (count === 0) {
       showScoreMessage(t("popupNothingSelected"), true);
     } else if (count > limit || token === null) {
       showScoreMessage(t("popupScoreTooMany", limit), true);
     } else {
-      confirmScoring(tabId, count, token, withoutAi);
+      confirmScoring(tabId, count, token, withoutAi, destinations);
     }
   } catch (error) {
     showScoreMessage(errorText(error), true);

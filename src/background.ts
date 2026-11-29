@@ -41,7 +41,7 @@ import { accountAsksAi, accountProtected, accountProtectedSince, accountWaitsFor
 import type { FolderFacts } from "./core/folders";
 import { Engine, stopsBeforeNow } from "./core/engine";
 import type { CommandOutcome, CommandUndo, LogActionUndo, ScanProgress } from "./core/engine";
-import { applyImport, buildExport } from "./core/exportImport";
+import { applyImport, buildExport, firstSkipped } from "./core/exportImport";
 import { KEY_ACCESS_POINTS, KEY_APPROVED_DESTINATIONS, KEY_ATTENTION_NOTIFIED, KEY_LAST_COMMAND, KEY_LAST_IMPORT, KEY_PROTECTION_WISH, KEY_SETTINGS } from "./core/keys";
 import { KEY_CONSENT_BEFORE_PROMPT, KEY_PENDING_SIGN_IN } from "./core/keys";
 import { keyOf, sameEntry, writtenAt } from "./core/lists";
@@ -2527,13 +2527,22 @@ const handlers: Handlers = {
     const undoId = undo === null ? null : crypto.randomUUID();
     // One write: a failed one leaves the old configuration whole.
     await state.commit(scanned === undefined ? staged : { ...staged, scanned }, Date.now(), undo === null ? {} : { [KEY_LAST_IMPORT]: { id: undoId, ...undo } });
+    // The import is stored: from here on a step that fails is in the console, and the page still gets the result and
+    // its Undo, so that what was changed is said. Each step runs whatever became of the one before.
+    const afterImport = async (what: string, step: () => Promise<unknown>): Promise<void> => {
+      try {
+        await step();
+      } catch (error) {
+        console.warn(`Block Spam: after the import, ${what} failed`, error);
+      }
+    };
     if (undo === null) {
-      await store.remove([KEY_LAST_IMPORT]);
+      await afterImport("forgetting the earlier import", () => store.remove([KEY_LAST_IMPORT]));
     }
     if (report.mode === "replace") {
       // The services that waited for the scan are gone with the replaced ones, and a choice that waited is settled by the settings of the file.
       if (wish.services !== null || wish.servicesOutcome !== null || wish.noVerdict !== null || wish.noVerdictOutcome !== null) {
-        await saveWish({ ...wish, services: null, servicesOutcome: null, noVerdict: null, noVerdictOutcome: null });
+        await afterImport("settling what waited for the scan", () => saveWish({ ...wish, services: null, servicesOutcome: null, noVerdict: null, noVerdictOutcome: null }));
       }
       // The replaced ChatGPT sign-ins are gone: end their sessions. Their tokens are
       // cleared first, so that a token refresh still running is not installed.
@@ -2542,19 +2551,22 @@ const handlers: Handlers = {
         point.auth = null;
       }
       // Said after the import, as when one service is removed: the sign-in is gone here, the session may not be.
-      unconfirmed = await revokeAll(sessions);
+      await afterImport("ending the replaced sign-ins", async () => {
+        unconfirmed = await revokeAll(sessions);
+      });
       // A sign-in started again for a replaced service ends with it.
-      await cancelSignInOf(previous.map((point) => point.id));
+      await afterImport("ending a sign-in of a replaced service", () => cancelSignInOf(previous.map((point) => point.id)));
       // The hosts of the replaced services go back, unless a service of the committed file needs them.
-      await releaseHosts(previous.flatMap((point) => requiredOrigins(point) ?? []), state.accessPoints);
+      await afterImport("giving back the hosts", () => releaseHosts(previous.flatMap((point) => requiredOrigins(point) ?? []), state.accessPoints));
       // The agreements to the routes of the replaced services go with them: an imported service at such a route asks again.
-      await syncApprovals(state.accessPoints, null);
-      await releaseMailConsent(state);
-      await coverAccounts().catch((error: unknown) => console.warn("Block Spam: the scanned accounts could not be checked", error));
+      await afterImport("forgetting the agreements", () => syncApprovals(state.accessPoints, null));
+      await afterImport("giving back the permission to send mail", () => releaseMailConsent(state));
+      await afterImport("checking the scanned accounts", () => coverAccounts());
     }
     mail.resetCache();
-    await withKeepAlive(() => engine.sweepIfNeeded());
-    return { ...summary, undoId, servicesOff, noVerdictKept, unconfirmed };
+    await afterImport("the sweep of the screening folders", () => withKeepAlive(() => engine.sweepIfNeeded()));
+    // Counts, and the first skipped items only: a file can skip many thousands.
+    return { ...summary, ...firstSkipped(summary.skipped), undoId, servicesOff, noVerdictKept, unconfirmed };
   },
 
   async undoImport({ id }) {
