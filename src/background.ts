@@ -1889,33 +1889,23 @@ const handlers: Handlers = {
   async updateSettings({ patch }) {
     const { state } = need();
     asRecord(patch, "patch");
-    // The patch is applied to the settings as they are when it is written: a change made while the folders were
-    // looked up (protection, an account switched) is kept, never put back to what it was.
+    const lists = (settings: typeof state.settings) => [settings.sentFoldersAdded, settings.monitoredFoldersAdded, settings.screeningFolders];
     let next = applySettingsPatch(state.settings, patch);
-    for (let checked = 0; ; checked += 1) {
-      const lists = (settings: typeof state.settings) => [settings.sentFoldersAdded, settings.monitoredFoldersAdded, settings.screeningFolders];
-      const proposed = JSON.stringify(lists(next.settings));
-      if (proposed === JSON.stringify(lists(state.settings))) {
-        break;
-      }
-      // The menus of the page offer only folders that can be right in their list. The rule holds here too.
+    if (JSON.stringify(lists(next.settings)) !== JSON.stringify(lists(state.settings))) {
+      // The menus of the page offer only folders that can be right in their list. The rule holds here too. A patch
+      // replaces whole lists, so the folders it can add are known now, and their accounts are read first; then the
+      // patch is applied to the settings as they are now and checked, with no await before the write, so that a change
+      // made meanwhile (protection, an account switched) is kept, never put back to what it was.
       const [facts, sentDefaults, inboxes] = await Promise.all([
         folderFacts(new Set(lists(next.settings).flat().map((folder) => folder.accountId))),
         mail.specialFolders("sent"),
         mail.specialFolders("inbox"),
       ]);
-      const latest = applySettingsPatch(state.settings, patch);
-      if (JSON.stringify(lists(latest.settings)) !== proposed && checked < 3) {
-        // The folders changed meanwhile: the rule is checked again for what is written now.
-        next = latest;
-        continue;
-      }
-      const refused = refusedFolders(state.settings, latest.settings, facts, sentDefaults, inboxes);
+      next = applySettingsPatch(state.settings, patch);
+      const refused = refusedFolders(state.settings, next.settings, facts, sentDefaults, inboxes);
       if (refused.length > 0) {
         throw new ValidationError(`folders: not possible in this list: ${refused.map(folderKey).join(", ")}`, "folder-role");
       }
-      next = latest;
-      break;
     }
     const { settings, invalid } = next;
     const periodicChanged = settings.periodicCheck !== state.settings.periodicCheck;
