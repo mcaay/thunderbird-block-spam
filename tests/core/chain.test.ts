@@ -209,6 +209,14 @@ describe("chain", () => {
     expect(other[0]).toMatchObject({ needsAttention: true, lastError: "HTTP 404" });
   });
 
+  it("knows a tool hold stored before the kind of a hold was, by its diagnostic", () => {
+    const legacy = accessPoint({ needsAttention: true, lastError: "the answer asked to use a tool" });
+    expect(onToolHold(legacy)).toBe(true);
+    expect(onHold(legacy)).toBe(true);
+    expect(onHold(accessPoint({ needsAttention: true, lastError: "HTTP 401" }))).toBe(false);
+    expect(onHold(accessPoint({ needsAttention: false, hold: "sample" }))).toBe(false);
+  });
+
   it("holds a service for a tool when the sample of a failure that needs the user asked to use a tool", async () => {
     const list = points();
     const tool = new AccessPointError("tool", "the answer asked to use a tool");

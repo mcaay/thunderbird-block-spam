@@ -128,16 +128,24 @@ export function isAvailable(point: AccessPoint, now: number): boolean {
  * gets no mail until the user edits it and presses Save, the only thing that clears the hold. A later Test that
  * passes, the switch of the service and a new sign-in keep it.
  */
-export function onToolHold(point: Pick<AccessPoint, "needsAttention" | "hold">): boolean {
-  return point.needsAttention && point.hold === "tool";
+export function onToolHold(point: Pick<AccessPoint, "needsAttention" | "hold" | "lastError">): boolean {
+  return point.needsAttention && holdOf(point) === "tool";
 }
 
 /**
  * True while a service is held for either reason (see HoldKind): the switch of the service keeps it. A "sample" hold
  * also ends with a Test that passes, which shows that the service works again.
  */
-export function onHold(point: Pick<AccessPoint, "needsAttention" | "hold">): boolean {
-  return point.needsAttention && point.hold !== undefined;
+export function onHold(point: Pick<AccessPoint, "needsAttention" | "hold" | "lastError">): boolean {
+  return point.needsAttention && holdOf(point) !== undefined;
+}
+
+/**
+ * The kind of a hold as stored. A service held after a tool call by a build that did not store the kind yet still has
+ * the diagnostic of the tool call as its last error: that is a tool hold too.
+ */
+function holdOf(point: Pick<AccessPoint, "hold" | "lastError">): HoldKind | undefined {
+  return point.hold ?? (point.lastError === DIAGNOSTICS.toolCall ? "tool" : undefined);
 }
 
 export interface ChainOptions {
