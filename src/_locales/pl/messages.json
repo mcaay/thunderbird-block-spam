@@ -2202,7 +2202,7 @@
     "message": "Ta usługa została w międzyczasie zmieniona, w innym oknie albo przez import, więc niczego nie zapisano. Zamknij edytor i otwórz go ponownie."
   },
   "resetGrantsTitle": {
-    "message": "Niektóre uprawnienia mogły zostać"
+    "message": "Niektóre uprawnienia mogły pozostać"
   },
   "resetGrantsKept": {
     "message": "Wszystko inne zostało zresetowane, ale Thunderbird nadal przyznaje Block Spam: $1. Możesz to usunąć w sekcji Dodatki i motywy, w uprawnieniach Block Spam."

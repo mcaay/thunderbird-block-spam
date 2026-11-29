@@ -2184,7 +2184,7 @@
     "message": "Use a plain model, without tools or connectors to mail, files or the web, because the text of mail from unknown senders goes to it."
   },
   "chatgptRemoveFirst": {
-    "message": "Before you remove Block Spam, remove this service or use Reset: that ends the sign‑in at OpenAI, removing the add‑on alone does not."
+    "message": "Before you remove Block Spam, remove this service or use Reset: that ends the sign\u2011in at OpenAI, removing the add\u2011on alone does not."
   },
   "remedy_tool_call": {
     "message": "Its model asked to use a tool instead of answering. Use a plain model, without tools or connectors to mail, files or the web, because the text of mail from unknown senders goes to it. Then edit this service and press “Save”."
