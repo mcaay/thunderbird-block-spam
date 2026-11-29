@@ -21,6 +21,7 @@ import { SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort } from "./ports";
 import { folderKey, FolderNotFound, sameFolder } from "./ports";
 import { legacyProcessedId, PROCESSED_KEEP_DAYS, processedId } from "./processed";
+import { requestOf, sendsAsChecked } from "./recent";
 import { isSpam } from "./score";
 import type { AppState, ProcessedKind } from "./state";
 import type { AccessPoint, Entry, FolderRef, ListName, LogEntry, MessageInfo, Scope, Sender, Target } from "./types";
@@ -53,6 +54,8 @@ export interface EngineDeps {
   state: AppState;
   mail: MailPort;
   ai: AiPort;
+  /** True while the user's agreement covers the route a request of this service takes. Asked last before a request goes. */
+  routeApproved?: (point: AccessPoint) => boolean;
   now: () => number;
   /** Non-fatal problems, for the console. */
   warn?: (message: string, error?: unknown) => void;
@@ -305,6 +308,25 @@ function sentFields(sent: readonly Dispatch[]): Pick<LogEntry, "sentTo" | "sentT
   return sent.length === 0 ? {} : { sentTo: sent.map((item) => item.name), sentToIds: sent.map((item) => item.id) };
 }
 
+/** Options of a test of selected messages. */
+export interface ScoreSelectedOptions {
+  /** The messages the user confirmed to be sent, by id: no other one is. All of them when missing. */
+  eligible?: ReadonlySet<number>;
+  /** True once the test is to stop (a reset began): nothing more is read or sent. */
+  stopped?: () => boolean;
+}
+
+/** Why a test gave no verdict, when its account and the choice for forwards let it go. */
+function testReason(result: Awaited<ReturnType<typeof scorePayload>>): string {
+  if (result.cancelled && result.verdict === null) {
+    return REASON_UNDECIDED; // something changed before a request went, a service switched off for example
+  }
+  if (result.withheld !== null) {
+    return result.withheld === "encrypted" ? REASONS.encrypted : REASONS.unreadable;
+  }
+  return result.available ? REASONS.aiFailed : REASONS.noAi;
+}
+
 /**
  * The log entry of a decision that was not made after its mail went to a service: it records where the mail went
  * and decides nothing. The message stays open, so that the next check decides it by the state then.
@@ -373,6 +395,7 @@ export class Engine {
       state: this.deps.state,
       mail: this.deps.mail,
       ai: this.notingAi(sent),
+      ...(this.deps.routeApproved === undefined ? {} : { routeApproved: this.deps.routeApproved }),
       now: this.deps.now,
       accountName: context.accountName,
       junkFolder: async (accountId) => context.junk(accountId),
@@ -781,6 +804,9 @@ export class Engine {
         // it went, and decides nothing.
         if (sent.length > 0) {
           await state.log({ ...undecided(message, entry, sent), ...copyOf(message, id) });
+        } else {
+          // A request reserved and then called off went nowhere: its note goes.
+          await state.settleDispatches(id, false);
         }
         return;
       }
@@ -1425,11 +1451,18 @@ export class Engine {
    * Scores the given messages regardless of the lists and writes the scores to the
    * log marked as tests. Moves nothing and creates no entries.
    */
-  async scoreSelected(messages: readonly MessageInfo[]): Promise<TestScoreSummary> {
+  async scoreSelected(messages: readonly MessageInfo[], options: ScoreSelectedOptions = {}): Promise<TestScoreSummary> {
     const { state, mail, now } = this.deps;
     const context = await this.context();
     const summary: TestScoreSummary = { scored: 0, failed: 0 };
+    const stopped = options.stopped ?? ((): boolean => false);
+    /** Confirmed as one to send, and its account still asks AI services: a change after the question only takes messages away. */
+    const allowed = (message: MessageInfo): boolean => (options.eligible?.has(message.id) ?? true) && accountAsksAi(state.settings, message.accountId);
     for (const message of messages) {
+      if (stopped()) {
+        // A reset began: nothing more of the test is read or sent.
+        break;
+      }
       const reader = new MessageReader(mail, message);
       const effective = await reader.effectiveSender(state);
       // The user asked for the test, so every request may go, and each service that gets the mail is on the record.
@@ -1443,36 +1476,52 @@ export class Engine {
           ...copyOf(message, await processedId(message)),
           ...sentFields(sent),
         });
-      if (!accountAsksAi(state.settings, message.accountId)) {
-        // The user keeps this account away from AI services, and a test does not send its mail either: nothing more
-        // of it is read, and it counts as not scored.
+      if (!allowed(message)) {
+        // The user keeps this account away from AI services, also when it asked them only after the question: a test
+        // does not send its mail either. Nothing more of it is read, and it counts as not scored.
         summary.failed += 1;
         await state.log(await tested({ outcome: "no-verdict", reason: REASONS.aiOffAccount, detail: "" }));
         continue;
       }
+      /** A forward whose original sender cannot be found, which the user keeps away from AI services: a test keeps it too. */
+      const forwardKept = (): boolean => effective.sender === null && effective.forwarder !== null && state.settings.forwardUnresolved === "never";
+      if (forwardKept()) {
+        summary.failed += 1;
+        await state.log(await tested({ outcome: "no-verdict", reason: REASONS.forwardUnresolved, detail: "" }));
+        continue;
+      }
       const payload = await reader.payload(effective);
+      const copy = await processedId(message);
+      /** The lists do not count for a test; the account, the choice for forwards, the service and a reset do. */
+      const mayGo = (point: AccessPoint): boolean => !stopped() && allowed(message) && !forwardKept() && state.accessPoints.some((item) => item.id === point.id && item.enabled);
       let result: Awaited<ReturnType<typeof scorePayload>>;
       try {
-        // Every request may go, unless the account is kept away from AI services meanwhile.
-        result = await scorePayload({ state, ai: this.notingAi(sent), now }, payload, undefined, async () => accountAsksAi(state.settings, message.accountId));
+        result = await scorePayload({ state, ai: this.notingAi(sent), now }, payload, undefined, async (point) => {
+          // As for a decision: the request as checked, reserved, then checked again with nothing awaited before it goes.
+          const request = requestOf(point);
+          if (!mayGo(point)) {
+            return false;
+          }
+          try {
+            const dispatch = { accountId: message.accountId, account: context.accountName(message.accountId), copy, service: point.id, name: point.name, time: now(), test: true };
+            await state.reserveDispatch(dispatch, false, now());
+          } catch {
+            return false;
+          }
+          return mayGo(point) && sendsAsChecked(state.accessPoints, point, request, this.deps.routeApproved);
+        });
       } catch (error) {
         // The mail may have gone out before the failure: an entry says where, and the failure goes on as before.
         if (sent.length > 0) {
           await state.log(await tested({ outcome: "error", reason: "failed", detail: errorText(error) }));
+        } else {
+          await state.settleDispatches(copy, true).catch(() => undefined);
         }
         throw error;
       }
       const entry = await tested({
         outcome: "no-verdict",
-        reason: !accountAsksAi(state.settings, message.accountId)
-          ? REASONS.aiOffAccount
-          : result.withheld === "encrypted"
-            ? REASONS.encrypted
-            : result.withheld === "unreadable"
-              ? REASONS.unreadable
-              : result.available
-                ? REASONS.aiFailed
-                : REASONS.noAi,
+        reason: !allowed(message) ? REASONS.aiOffAccount : forwardKept() ? REASONS.forwardUnresolved : testReason(result),
         detail: result.attempts.map((attempt) => `${attempt.accessPoint}: ${attempt.error}`).join("; "),
       });
       if (result.verdict === null) {

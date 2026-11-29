@@ -24,12 +24,13 @@ import {
   PREFIX_PROCESSED_SENT,
 } from "./keys";
 import type { LogMeta } from "./keys";
-import { appendLog, validateLogEntry, validateLogMeta } from "./log";
+import { appendLog, unconfirmedEntries, validateLogEntry, validateLogMeta } from "./log";
 import { UNRESOLVED_FORWARD_DAYS, UnresolvedForwardIndex } from "./problems";
 import type { UnresolvedForwards } from "./problems";
 import type { KeyValueStore } from "./ports";
 import { ProcessedSet } from "./processed";
-import { KEY_PASSED, PassedIndex, ScoringCeiling } from "./recent";
+import { KEY_PASSED, KEY_PENDING_DISPATCHES, PassedIndex, PendingDispatches, ScoringCeiling } from "./recent";
+import type { PendingDispatch } from "./recent";
 import {
   asArray,
   asRecord,
@@ -147,6 +148,8 @@ export class AppState {
   readonly passed = new PassedIndex();
   /** How many messages were sent for scoring in the last hour, kept under its own key, apart from the log. */
   readonly ceiling: ScoringCeiling;
+  /** The requests whose message is not logged yet, kept under their own key, see PendingDispatches. */
+  private readonly pending = new PendingDispatches();
   /** Forwarded mail without its original sender that went to AI services, by the log. */
   private readonly unresolved = new UnresolvedForwardIndex();
 
@@ -337,7 +340,68 @@ export class AppState {
     // Chunks outside the range of the log are no part of it: what a Clear or a trim could not remove goes now. One
     // that cannot be removed now stays known, and the next Clear removes it.
     await state.dropLogKeys(state.unusedLogKeys()).catch(() => undefined);
+    // Requests whose message was never logged: the background stopped after they went, or right before. The Log says
+    // where the mail may have gone. When that cannot be stored now, they stay for the next start.
+    const interrupted = PendingDispatches.read(raw[KEY_PENDING_DISPATCHES]);
+    if (interrupted.length > 0) {
+      await state.logInterrupted(interrupted).catch(() => state.pending.set(interrupted));
+    } else if (raw[KEY_PENDING_DISPATCHES] !== undefined && (!Array.isArray(raw[KEY_PENDING_DISPATCHES]) || raw[KEY_PENDING_DISPATCHES].length > 0)) {
+      await store.remove([KEY_PENDING_DISPATCHES]).catch(() => undefined);
+    }
     return state;
+  }
+
+  /** Logs dispatches that were interrupted as not confirmed, and forgets them, in one write. */
+  private async logInterrupted(dispatches: readonly PendingDispatch[]): Promise<void> {
+    let meta = this.logMeta;
+    let chunk = this.lastLogChunk;
+    const writes: Record<string, unknown> = { [KEY_PENDING_DISPATCHES]: [] };
+    const removed: string[] = [];
+    for (const entry of unconfirmedEntries(dispatches)) {
+      const write = appendLog(meta, chunk, entry);
+      meta = write.meta;
+      chunk = write.chunk;
+      writes[logChunkKey(write.chunkIndex)] = write.chunk;
+      removed.push(...write.removeChunks.map(logChunkKey));
+    }
+    writes[KEY_LOG_META] = meta;
+    for (const key of Object.keys(writes).filter((name) => name.startsWith(PREFIX_LOG))) {
+      this.logKeys.add(key);
+    }
+    await this.put(writes);
+    this.logMeta = meta;
+    this.lastLogChunk = chunk;
+    await this.dropLogKeys(removed.filter((key) => writes[key] === undefined)).catch(() => undefined);
+  }
+
+  /**
+   * Notes a request before it carries the mail of a message (see PendingDispatches) and, with `count`, the message in
+   * the hourly ledger, in one write. Rejects when that cannot be stored: the request is not to go then.
+   */
+  async reserveDispatch(dispatch: PendingDispatch, count: boolean, now: number): Promise<void> {
+    const items = this.pending.with(dispatch);
+    this.pending.set(items);
+    const writes: Record<string, unknown> = { [KEY_PENDING_DISPATCHES]: items };
+    if (count) {
+      writes[KEY_SCORING_LEDGER] = this.ceiling.note(now);
+    }
+    try {
+      await this.put(writes);
+    } catch (error) {
+      // Not stored, so not sent: the note goes again, unless another one changed the list meanwhile.
+      const back = this.pending.all().filter((item) => item !== items.at(-1));
+      this.pending.set(back);
+      throw error;
+    }
+  }
+
+  /** Forgets the dispatches of a copy whose handling ended without an entry in the log: no request of it went. */
+  async settleDispatches(copy: string, test: boolean): Promise<void> {
+    const left = this.pending.without(copy, test);
+    if (left !== null) {
+      this.pending.set(left);
+      await this.put({ [KEY_PENDING_DISPATCHES]: left });
+    }
   }
 
   /** The keys of every chunk of the log, oldest first. */
@@ -644,6 +708,12 @@ export class AppState {
       for (const id of processed.ids) {
         this.recordProcessed(writes, processed.kind, id, processed.now);
       }
+    }
+    // The requests of this copy are on the record now: in the same write, they are settled.
+    const settled = entry.copy === undefined ? null : this.pending.without(entry.copy, entry.test);
+    if (settled !== null) {
+      this.pending.set(settled);
+      writes[KEY_PENDING_DISPATCHES] = settled;
     }
     await this.put(writes);
     await this.dropLogKeys(write.removeChunks.map(logChunkKey));

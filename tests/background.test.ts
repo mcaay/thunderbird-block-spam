@@ -343,6 +343,15 @@ describe("scoring selected messages", () => {
     expect(await background.send("setAccountAi", { accountId: "account1", on: false })).toMatchObject({ ok: true });
     expect(await background.send("selection", { tabId: 1, confirm: true })).toMatchObject({ ok: true, result: { count: 2, withoutAi: 2 } });
   });
+
+  it("sends only what the question counted: an account that asks AI services again after it stays left out", async () => {
+    const { http, background } = await setup(2);
+    expect(await background.send("setAccountAi", { accountId: "account1", on: false })).toMatchObject({ ok: true });
+    const token = await confirmed(background);
+    expect(await background.send("setAccountAi", { accountId: "account1", on: true })).toMatchObject({ ok: true });
+    expect(await background.send("scoreSelected", { tabId: 1, token })).toEqual({ ok: true, result: { selected: 2, scored: 0, failed: 2 } });
+    expect(http.requests).toHaveLength(0);
+  });
 });
 
 describe("the check every 5 minutes", () => {

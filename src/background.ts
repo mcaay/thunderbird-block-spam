@@ -139,8 +139,12 @@ let resets = 0;
 
 /** How long the confirmation of "Test AI on selected messages" stays valid. */
 const SCORE_TOKEN_MS = 2 * 60 * 1000;
-/** The selections the popup asked the user to confirm for the test: one use each, for exactly these messages. */
-const scoreTokens = new Map<string, { tabId: number; messages: MessageInfo[]; at: number }>();
+/**
+ * The selections the popup asked the user to confirm for the test: one use each, for exactly these messages. Only the
+ * eligible ones (of accounts that asked AI services when the question was asked) may be sent: a change since only
+ * takes messages away.
+ */
+const scoreTokens = new Map<string, { tabId: number; messages: MessageInfo[]; eligible: number[]; at: number }>();
 
 /** A tab id as the pages send it: a whole number. */
 function asTabId(value: unknown): number {
@@ -211,6 +215,11 @@ async function start(): Promise<void> {
       state,
       mail,
       ai,
+      // Asked last before a request goes, as the AI layer asks it before: the route is one the user agreed to.
+      routeApproved: (point) => {
+        const destination = destinationOf(point);
+        return destination === null || approved.has(destination);
+      },
       now: Date.now,
       warn: (message, error) => console.warn(`Block Spam: ${message}`, error ?? ""),
     });
@@ -2489,7 +2498,8 @@ const handlers: Handlers = {
         }
       }
       token = crypto.randomUUID();
-      scoreTokens.set(token, { tabId: tab, messages, at: now });
+      const eligible = messages.filter((message) => accountAsksAi(state.settings, message.accountId)).map((message) => message.id);
+      scoreTokens.set(token, { tabId: tab, messages, eligible, at: now });
     }
     return {
       count: test ? Math.min(messages.length, SCORE_SELECTED_LIMIT + 1) : messages.length,
@@ -2605,7 +2615,10 @@ const handlers: Handlers = {
       }
       const messages = claim.messages;
       mail.resetCache();
-      const job = withKeepAlive(() => engine.scoreSelected(messages));
+      // Only what the question counted as sent may go, and nothing once a reset began.
+      const era = resets;
+      const options = { eligible: new Set(claim.eligible), stopped: () => resetting || resets !== era };
+      const job = withKeepAlive(() => engine.scoreSelected(messages, options));
       scoringJob = job;
       const summary = await job;
       return { selected: messages.length, ...summary };

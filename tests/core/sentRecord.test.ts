@@ -2,17 +2,19 @@
 
 import { describe, expect, it } from "vitest";
 import { AccessPointError } from "../../src/core/chain";
-import { KEY_ACCESS_POINTS, KEY_ENTRIES, KEY_SCORING_LEDGER } from "../../src/core/keys";
+import { Engine } from "../../src/core/engine";
+import { withAccountAi } from "../../src/core/folders";
+import { KEY_ACCESS_POINTS, KEY_ENTRIES, KEY_SCORING_LEDGER, logChunkKey } from "../../src/core/keys";
 import { entryKey } from "../../src/core/lists";
-import { REASON_UNDECIDED, validateLogEntry } from "../../src/core/log";
+import { REASON_UNCONFIRMED, REASON_UNDECIDED, validateLogEntry } from "../../src/core/log";
 import { SendCancelled } from "../../src/core/ports";
 import type { AiPort } from "../../src/core/ports";
 import { processedId } from "../../src/core/processed";
-import { SCORING_PER_HOUR } from "../../src/core/recent";
+import { KEY_PENDING_DISPATCHES, SCORING_PER_HOUR } from "../../src/core/recent";
 import { ValidationError } from "../../src/core/settings";
 import { summarizeDay } from "../../src/core/stats";
 import type { AccessPoint, LogEntry } from "../../src/core/types";
-import { reload } from "../helpers/fakes";
+import { MemoryStore, reload } from "../helpers/fakes";
 import { accessPoint, harness, HOUR, INBOX1 } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
 
@@ -323,5 +325,179 @@ describe("the hourly ceiling", () => {
     expect(loaded.ceiling.pausedUntil(h.clock.now)).toBeNull();
     await loaded.ceiling.record(h.clock.now);
     expect(loaded.ceiling.pausedUntil(h.clock.now)).toBe(h.clock.now - 10 + HOUR);
+  });
+});
+
+describe("a request is reserved, then checked again", () => {
+  /** Makes `change` while the reservation of the first request is being stored. */
+  function duringReservation(h: Harness, change: () => void): void {
+    const set = h.store.set.bind(h.store);
+    let done = false;
+    h.store.set = async (items) => {
+      if (!done && KEY_PENDING_DISPATCHES in items) {
+        done = true;
+        change();
+      }
+      await set(items);
+    };
+  }
+
+  it("sends nothing when the sender, the account, the choice for forwards or the service changed while it was reserved, and decides the message later", async () => {
+    const cases: [string, (h: Harness) => void, Partial<LogEntry>][] = [
+      ["trusted", (h) => h.state.addEntry({ list: "white", kind: "address", value: "x@unknown.example", scope: "all", source: "manual" }, 1), { outcome: "trusted" }],
+      ["account", (h) => (h.state.settings.accountSwitches = withAccountAi(h.state.settings.accountSwitches, "account1", false)), { reason: "ai-off-account" }],
+      ["edited", (h) => ((h.state.accessPoints[0] as AccessPoint).endpoint = "https://other.example/v1"), { outcome: "passed", sentToIds: ["a"] }],
+      ["replaced", (h) => (h.state.accessPoints = h.state.accessPoints.map((point) => ({ ...point, apiKey: "another-key" }))), { outcome: "passed" }],
+      ["off", (h) => (h.state.accessPoints = h.state.accessPoints.map((point) => ({ ...point, enabled: false }))), { reason: "no-ai" }],
+    ];
+    for (const [name, change, later] of cases) {
+      const h = await ready();
+      h.state.accessPoints = [accessPoint({ id: "a", name: "A" })];
+      const sent = askingAi(h, () => 0.2);
+      duringReservation(h, () => change(h));
+      h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+      await h.engine.tick();
+      if (name !== "trusted") {
+        expect(h.log(), name).toEqual([]);
+        await h.engine.tick();
+      }
+      expect(h.log(), name).toMatchObject([later]);
+      // Only a later request, made with what the service holds then, carries the mail.
+      expect(sent, name).toEqual(name === "edited" || name === "replaced" ? ["a"] : []);
+      expect(h.store.data[KEY_PENDING_DISPATCHES], name).toEqual([]);
+    }
+  });
+
+  it("sends nothing to a route the user no longer agreed to, nor a forward the user keeps away meanwhile", async () => {
+    const h = await ready();
+    h.state.accessPoints = [accessPoint({ id: "a", name: "A" })];
+    let agreed = true;
+    const engine = new Engine({ state: h.state, mail: h.mail, ai: h.ai, routeApproved: () => agreed, now: () => h.clock.now });
+    const sent = askingAi(h, () => 0.2);
+    duringReservation(h, () => {
+      agreed = false;
+    });
+    h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+    await engine.tick();
+    expect(sent).toEqual([]);
+    expect(h.log()).toEqual([]);
+
+    h.state.settings.forwardingMailboxes = ["office@partner.example"];
+    h.state.refreshDerived();
+    agreed = true;
+    duringReservation(h, () => {
+      h.state.settings.forwardUnresolved = "never";
+    });
+    h.mail.put(INBOX1, { author: "office@partner.example", date: arrived(h), body: "No header block here." });
+    await engine.tick();
+    expect(sent).toEqual(["a"]);
+    await engine.tick();
+    expect(sent).toEqual(["a"]);
+    expect(h.log()).toMatchObject([{ outcome: "passed", sender: "x@unknown.example" }, { reason: "forward-unresolved", via: "office@partner.example" }]);
+  });
+
+  it("sends nothing when the reservation cannot be stored, and tries the message again with the next check", async () => {
+    const h = await ready();
+    const sent = askingAi(h, () => 0.2);
+    const set = h.store.set.bind(h.store);
+    let failing = true;
+    h.store.set = async (items) => {
+      if (failing && KEY_PENDING_DISPATCHES in items) {
+        throw new Error("disk full");
+      }
+      await set(items);
+    };
+    h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+    await h.engine.tick();
+    expect(sent).toEqual([]);
+    expect(h.log()).toEqual([]);
+    failing = false;
+    await h.engine.tick();
+    expect(sent).toEqual(["a"]);
+  });
+});
+
+describe("the record of a request before it goes", () => {
+  it("notes the copy, the service and the time before the request, with nothing of the message, and settles it with the decision", async () => {
+    const h = await ready();
+    const msg = h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h), subject: "Private matter" });
+    let noted: unknown = null;
+    askingAi(h, () => {
+      noted = structuredClone(h.store.data[KEY_PENDING_DISPATCHES]);
+      return 0.2;
+    });
+    await h.engine.tick();
+    expect(noted).toEqual([{ accountId: "account1", account: "Work", copy: await processedId(msg), service: "a", name: "A", time: h.clock.now, test: false }]);
+    expect(JSON.stringify(noted)).not.toContain("Private matter");
+    expect(JSON.stringify(noted)).not.toContain("x@unknown.example");
+    expect(h.store.data[KEY_PENDING_DISPATCHES]).toEqual([]);
+    expect(h.log()).toMatchObject([{ outcome: "passed", sentTo: ["A"] }]);
+  });
+
+  it("shows a request that went before Block Spam stopped as not confirmed, without any text of the message, and decides the message again", async () => {
+    const h = await ready();
+    h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h), subject: "Private matter" });
+    let interrupted: Record<string, unknown> = {};
+    askingAi(h, (point) => {
+      if (point.id === "a") {
+        throw new AccessPointError("transient", "HTTP 500");
+      }
+      // Thunderbird closes while the second service has the mail: storage stays as it is now.
+      interrupted = structuredClone(h.store.data);
+      return 0.2;
+    });
+    await h.engine.tick();
+    const store = new MemoryStore();
+    store.data = interrupted;
+    const restarted = await reload(store);
+    const entries = (store.data[logChunkKey(0)] ?? []) as LogEntry[];
+    expect(entries).toEqual([
+      {
+        time: h.clock.now,
+        accountId: "account1",
+        account: "Work",
+        sender: "",
+        via: "",
+        subject: "",
+        outcome: "no-verdict",
+        action: "none",
+        score: null,
+        accessPoint: "",
+        reason: REASON_UNCONFIRMED,
+        detail: "",
+        observed: false,
+        test: false,
+        messageId: "",
+        copy: expect.stringMatching(/^account1 =/),
+        sentTo: ["A", "B"],
+        sentToIds: ["a", "b"],
+      },
+    ]);
+    expect(store.data[KEY_PENDING_DISPATCHES]).toEqual([]);
+    // Not a decision about new mail, and the message is not recorded as handled.
+    expect(summarizeDay(entries, 0).checked).toBe(0);
+    expect(restarted.isProcessed("in", entries[0]?.copy ?? "")).toBe(false);
+    // Loaded again, it is logged once.
+    await reload(store);
+    expect(store.data[logChunkKey(0)]).toHaveLength(1);
+  });
+
+  it("forgets the note of a request that was reserved and then called off", async () => {
+    const h = await ready();
+    h.state.accessPoints = [accessPoint({ id: "a", name: "A" })];
+    const sent = askingAi(h, () => 0.2);
+    const set = h.store.set.bind(h.store);
+    h.store.set = async (items) => {
+      if (KEY_PENDING_DISPATCHES in items && h.state.settings.protection) {
+        h.state.settings.protection = false;
+      }
+      await set(items);
+    };
+    h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+    await h.engine.tick();
+    expect(sent).toEqual([]);
+    expect(h.log()).toEqual([]);
+    expect(h.store.data[KEY_PENDING_DISPATCHES]).toEqual([]);
+    expect(Object.keys(h.store.data).filter((key) => key.startsWith("log:"))).toEqual([]);
   });
 });

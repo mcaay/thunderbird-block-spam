@@ -11,6 +11,7 @@ import { Engine } from "../../src/core/engine";
 import { reload } from "../helpers/fakes";
 import { accessPoint, DAY, harness, HOUR, INBOX1, INBOX2, JUNK1, JUNK2, SCREEN1, SENT1, SENT2, unauthorized } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
+import type { AccessPoint } from "../../src/core/types";
 
 const MINUTE = 60 * 1000;
 
@@ -1042,6 +1043,72 @@ describe("test tools", () => {
     expect(await h.engine.scoreSelected([msg])).toEqual({ scored: 0, failed: 1 });
     expect(h.log()).toMatchObject([{ test: true, outcome: "no-verdict", reason: "ai-off-account" }]);
     expect(h.log()[0]?.sentTo).toBeUndefined();
+  });
+
+  it("sends only the messages the user confirmed: an account that asks AI services only after the question stays left out", async () => {
+    const h = await harness();
+    h.state.accessPoints = [accessPoint()];
+    const kept = h.mail.put(INBOX2, { author: "cold@outreach.example" });
+    const asked = h.mail.put(INBOX1, { author: "other@outreach.example" });
+    expect(await h.engine.scoreSelected([kept, asked], { eligible: new Set([asked.id]) })).toEqual({ scored: 1, failed: 1 });
+    expect(h.ai.calls.map((call) => call.payload.split("\n")[0])).toEqual(["From: other@outreach.example"]);
+    expect(h.log()[0]).toMatchObject({ test: true, outcome: "no-verdict", reason: "ai-off-account", sender: "cold@outreach.example" });
+  });
+
+  it("keeps a forward whose original sender cannot be found away from AI services in a test, when the user chose so, also meanwhile", async () => {
+    const h = await harness();
+    h.state.accessPoints = [accessPoint()];
+    h.state.settings.forwardingMailboxes = ["office@partner.example"];
+    h.state.refreshDerived();
+    h.state.settings.forwardUnresolved = "never";
+    const first = h.mail.put(INBOX1, { author: "office@partner.example", body: "No header block here." });
+    expect(await h.engine.scoreSelected([first])).toEqual({ scored: 0, failed: 1 });
+    expect(h.ai.calls).toEqual([]);
+    expect(h.log()[0]).toMatchObject({ test: true, outcome: "no-verdict", reason: "forward-unresolved", via: "office@partner.example" });
+
+    h.state.settings.forwardUnresolved = "score";
+    h.ai.score = async (_point: unknown, _prompt: string, _payload: string, beforeSend?: () => Promise<boolean>) => {
+      h.state.settings.forwardUnresolved = "never";
+      if (beforeSend !== undefined && !(await beforeSend())) {
+        throw new SendCancelled();
+      }
+      return 0.9;
+    };
+    const second = h.mail.put(INBOX1, { author: "office@partner.example", body: "Nor here." });
+    expect(await h.engine.scoreSelected([second])).toEqual({ scored: 0, failed: 1 });
+    expect(h.log()[1]).toMatchObject({ test: true, reason: "forward-unresolved" });
+    expect(h.log()[1]?.sentTo).toBeUndefined();
+  });
+
+  it("sends nothing more of a test once a reset began or its service was switched off, and says that it was not decided", async () => {
+    const h = await harness();
+    h.state.accessPoints = [accessPoint()];
+    let reset = false;
+    const sent: string[] = [];
+    h.ai.score = async (point: AccessPoint, _prompt: string, payload: string, beforeSend?: () => Promise<boolean>) => {
+      if (payload.includes("first@outreach.example")) {
+        reset = true;
+      }
+      if (payload.includes("third@outreach.example")) {
+        point.enabled = false;
+      }
+      if (beforeSend !== undefined && !(await beforeSend())) {
+        throw new SendCancelled();
+      }
+      sent.push(payload.split("\n")[0] ?? "");
+      return 0.9;
+    };
+    const first = h.mail.put(INBOX1, { author: "first@outreach.example" });
+    const second = h.mail.put(INBOX1, { author: "second@outreach.example" });
+    expect(await h.engine.scoreSelected([first, second], { stopped: () => reset })).toEqual({ scored: 0, failed: 1 });
+    expect(sent).toEqual([]);
+    expect(h.log()).toMatchObject([{ test: true, outcome: "no-verdict", reason: "undecided" }]);
+
+    const third = h.mail.put(INBOX1, { author: "third@outreach.example" });
+    expect(await h.engine.scoreSelected([third])).toEqual({ scored: 0, failed: 1 });
+    expect(sent).toEqual([]);
+    expect(h.log()[1]).toMatchObject({ test: true, outcome: "no-verdict", reason: "undecided" });
+    expect(h.store.data["pendingDispatches"] ?? []).toEqual([]);
   });
 
   it("logs a test without a verdict", async () => {
