@@ -334,9 +334,12 @@ export function validateEndpoint(raw: string): { ok: true; url: URL } | { ok: fa
   return { ok: false, reason: "invalid" };
 }
 
-/** True for a host name that names one server: not empty, and no "*", which a match pattern reads as any host. */
+/**
+ * True for a host name that names one server: not empty, no "*", which a match pattern reads as any host, and no empty
+ * label (".example.com", "a..example.com"); the dot that ends a fully qualified name is one.
+ */
 export function isConcreteHost(hostname: string): boolean {
-  return hostname !== "" && !hostname.includes("*");
+  return hostname !== "" && !hostname.includes("*") && !/^\.|\.\./.test(hostname);
 }
 
 export function isLoopbackHost(hostname: string): boolean {

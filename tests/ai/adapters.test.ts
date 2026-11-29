@@ -185,7 +185,16 @@ describe("HTTP helpers", () => {
   });
 
   it("takes only an address of one server, never a host that a permission would read as many", () => {
-    for (const endpoint of ["https://*/v1", "https://*.example.com/v1", "https://%2A.example.com/v1", "https://api.*.example/v1", "https://ex*ample.com/v1"]) {
+    for (const endpoint of [
+      "https://*/v1",
+      "https://*.example.com/v1",
+      "https://%2A.example.com/v1",
+      "https://\uFF0A.example.com/v1",
+      "https://api.*.example/v1",
+      "https://ex*ample.com/v1",
+      "https://.example.com/v1",
+      "https://api..example.com/v1",
+    ]) {
       expect(validateEndpoint(endpoint), endpoint).toEqual({ ok: false, reason: "invalid" });
       expect(requiredOrigins({ type: "openai-chat", endpoint }), endpoint).toBeNull();
       expect(checkDefinition({ type: "openai-chat", name: "Mine", enabled: true, endpoint, model: "m" }, true), endpoint).toEqual(["endpoint-invalid"]);
@@ -194,6 +203,8 @@ describe("HTTP helpers", () => {
     }
     expect(() => originPattern(new URL("https://*.example.com/v1"))).toThrow();
     expect(isConcreteHost("api.example.com")).toBe(true);
+    expect(isConcreteHost("api.example.com.")).toBe(true);
+    expect(isConcreteHost("[::1]")).toBe(true);
     expect(isConcreteHost("*")).toBe(false);
     expect(isServicePattern("https://api.example.com/*")).toBe(true);
     expect(isServicePattern("http://127.0.0.1/*")).toBe(true);

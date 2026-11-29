@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CHATGPT_MODELS_URL, CHATGPT_RESPONSES_URL, listChatGptModels, readEventStream, scoreChatGpt } from "../../src/ai/chatgpt";
 import { DISCOVERY_URL, signedOut, TOKEN_URL } from "../../src/ai/chatgptAuth";
+import { REQUEST_USER_AGENT } from "../../src/ai/http";
 import { AccessPointError } from "../../src/core/chain";
 import { SendCancelled } from "../../src/core/ports";
 import { fixedInstructions } from "../../src/core/score";
@@ -78,6 +79,7 @@ describe("ChatGPT plan adapter", () => {
     expect(sent?.headers.authorization).toBe("Bearer access-1");
     expect(sent?.credentials).toBe("omit");
     expect(sent?.headers["accept-language"]).toBe("en");
+    expect(sent?.headers["user-agent"]).toBe(REQUEST_USER_AGENT);
     const token = tokenOf((sent?.json as { input: { content: string }[] }).input[0]?.content ?? "");
     expect(sent?.json).toEqual({
       model: "gpt-6.2-sol",
