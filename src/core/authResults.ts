@@ -520,9 +520,7 @@ function spread(samples: readonly Sample[]): boolean {
  * server writes none never changes through samples, so that forged headers in mail that names a client cannot teach
  * a server: it is learned again only after a reset or with "Learn the server again". At most six samples of a day are
  * kept. A header that names a server gives a sample only when that server is one of the receiving server's own hops
- * (see authSample). It is stored under its own key, each account marked `received` for that rule; data that does not
- * validate, and an account stored without the mark (learned before the rule, or in an earlier form), is dropped and
- * learned anew.
+ * (see authSample). It is stored under its own key; data that does not validate is dropped and learned anew.
  */
 export class AuthServMemory {
   private readonly accounts: Map<string, AccountServer>;
@@ -538,8 +536,8 @@ export class AuthServMemory {
         if (value === null || typeof value !== "object" || Array.isArray(value)) {
           continue;
         }
-        const { usual, samples, received } = value as { usual?: unknown; samples?: unknown; received?: unknown };
-        if (received === true && (usual === null || (typeof usual === "string" && usual.length <= 255)) && Array.isArray(samples) && samples.every(isStoredSample)) {
+        const { usual, samples } = value as { usual?: unknown; samples?: unknown };
+        if ((usual === null || (typeof usual === "string" && usual.length <= 255)) && Array.isArray(samples) && samples.every(isStoredSample)) {
           this.accounts.set(accountId, { usual, samples: samples.slice(-AUTHSERV_SAMPLES).map(([id, count, domain, day]) => ({ id, count, domain, day })) });
         }
       }
@@ -629,7 +627,7 @@ export class AuthServMemory {
   private async save(): Promise<void> {
     await this.store?.set({
       [this.key]: Object.fromEntries(
-        [...this.accounts].map(([key, value]) => [key, { usual: value.usual, samples: value.samples.map((item): StoredSample => [item.id, item.count, item.domain, item.day]), received: true }]),
+        [...this.accounts].map(([key, value]) => [key, { usual: value.usual, samples: value.samples.map((item): StoredSample => [item.id, item.count, item.domain, item.day]) }]),
       ),
     });
   }

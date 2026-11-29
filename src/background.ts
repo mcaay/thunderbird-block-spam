@@ -1467,16 +1467,16 @@ browser.permissions.onAdded.addListener(() => ensureRedirectListener());
 
 /**
  * Reads the marker of consent given before Thunderbird asked for the permissions to send mail. It is set once, at the
- * first start of a version that knows it: true when services were there and Thunderbird was never seen to grant the
- * permissions, because those services were agreed to in the add-on's own consent dialog before Thunderbird could ask.
- * A new installation has no services then, so it starts with false: there a request needs both permissions.
+ * first start of a version that knows it: true when services were there, because they were agreed to in the add-on's
+ * own consent dialog before Thunderbird could ask. A new installation has no services then, so it starts with false:
+ * there a request needs both permissions.
  */
 async function loadConsentBeforePrompt(value: unknown, state: AppState): Promise<void> {
   if (value !== undefined) {
     consentBeforePrompt = value === true;
     return;
   }
-  consentBeforePrompt = state.accessPoints.length > 0 && !state.mailConsentSeen;
+  consentBeforePrompt = state.accessPoints.length > 0;
   await store.set({ [KEY_CONSENT_BEFORE_PROMPT]: consentBeforePrompt });
 }
 

@@ -264,13 +264,13 @@ export class AppState {
 
     let meta: Meta;
     // Stored before the scan was remembered: a scan that wrote entries is taken as complete, once, so that an
-    // update does not ask for the scan again.
-    const migratedScan = holdsScanEntries(entries) ? now : null;
+    // update does not ask for the scan again (null: the background fills it with every account and Sent folder).
+    const migratedScan = holdsScanEntries(entries) ? null : [];
     if (raw[KEY_META] === undefined) {
       meta = {
         lastTick: null,
         hostId: `urn:uuid:${crypto.randomUUID()}`,
-        scanned: migratedScan === null ? [] : null,
+        scanned: migratedScan,
         scanFrom: null,
         mailConsentSeen: false,
         forwardingChangedAt: null,
@@ -281,14 +281,11 @@ export class AppState {
     } else {
       const record = asRecord(raw[KEY_META], KEY_META);
       const lastTick = asTimeOrNull(record.lastTick, "meta.lastTick");
-      // An earlier version kept one marker for a complete scan; it is read only to fill the record of what was scanned.
-      const sentScanAt = asTimeOrNull(record.sentScanAt === undefined ? migratedScan : record.sentScanAt, "meta.sentScanAt");
       const mailConsentSeen = record.mailConsentSeen === undefined ? false : record.mailConsentSeen;
       if (typeof mailConsentSeen !== "boolean") {
         throw new ValidationError("meta.mailConsentSeen: expected a boolean");
       }
-      // Stored before the scan was remembered per account: a scan that counted as done covers what there is now.
-      const scanned = record.scanned === undefined ? (sentScanAt === null ? [] : null) : validateScanned(record.scanned);
+      const scanned = record.scanned === undefined ? migratedScan : validateScanned(record.scanned);
       const scanFrom = asTimeOrNull(record.scanFrom ?? null, "meta.scanFrom");
       const forwardingChangedAt = asTimeOrNull(record.forwardingChangedAt ?? null, "meta.forwardingChangedAt");
       meta = {

@@ -254,7 +254,7 @@ describe("the memory of the server that writes an account's headers", () => {
   });
 
   it("changes an established id only when all of the last 20 messages carry the new one, from three domains on three days", async () => {
-    const memory = new AuthServMemory(null, "authservIds", { a1: { usual: OWN, samples: [], received: true } });
+    const memory = new AuthServMemory(null, "authservIds", { a1: { usual: OWN, samples: [] } });
     // A burst on one day keeps at most six samples of it, which never make 20.
     for (let index = 0; index < 30; index += 1) {
       await memory.record("a1", at("mx.forged.example", 0, index % 4));
@@ -268,7 +268,7 @@ describe("the memory of the server that writes an account's headers", () => {
 
   it("never changes the state that the server writes no header through samples, until it is learned again", async () => {
     const writes: Record<string, unknown>[] = [];
-    const memory = new AuthServMemory({ set: async (items) => void writes.push(items), remove: async () => undefined }, "authservIds", { a1: { usual: NO_HEADER, samples: [], received: true } });
+    const memory = new AuthServMemory({ set: async (items) => void writes.push(items), remove: async () => undefined }, "authservIds", { a1: { usual: NO_HEADER, samples: [] } });
     for (let index = 0; index < 60; index += 1) {
       await memory.record("a1", at("mx.forged.example", Math.floor(index / 3), index % 5));
     }
@@ -287,24 +287,23 @@ describe("the memory of the server that writes an account's headers", () => {
     expect(memory.usualCount("a1")).toBe(2);
   });
 
-  it("learns anew what was stored before a server's header had to come from the receiving server's own hops, and drops data that does not validate", async () => {
+  it("drops stored data that does not validate, and learns it anew", async () => {
     const sample = [OWN, 1, "0000000a", 3];
     const writes: Record<string, unknown>[] = [];
     const memory = new AuthServMemory({ set: async (items) => void writes.push(items), remove: async () => undefined }, "authservIds", {
       a1: { usual: NO_HEADER, samples: [[NO_HEADER, 0]] },
-      a2: { usual: OWN, samples: [[1, 2]], received: true },
+      a2: { usual: OWN, samples: [[1, 2]] },
       a3: [OWN, OWN, OWN, OWN, OWN],
       a4: { usual: OWN, samples: [[OWN, 1]] },
-      a5: { usual: OWN, samples: [sample] },
-      a6: { usual: OWN, samples: [sample], received: true },
+      a6: { usual: OWN, samples: [sample] },
     });
-    for (const account of ["a1", "a2", "a3", "a4", "a5"]) {
+    for (const account of ["a1", "a2", "a3", "a4"]) {
       expect(memory.usual(account)).toBeNull();
     }
     expect(memory.usual("a6")).toBe(OWN);
     expect(memory.usualCount("a6")).toBe(1);
     await memory.record("a7", at(OWN, 1));
-    expect(writes.at(-1)).toMatchObject({ authservIds: { a6: { usual: OWN, received: true }, a7: { usual: null, received: true } } });
+    expect(writes.at(-1)).toEqual({ authservIds: { a6: { usual: OWN, samples: [sample] }, a7: { usual: null, samples: [[OWN, 1, expect.any(String), 1]] } } });
     expect(authSample(undefined, undefined)?.id).toBe(NO_HEADER);
     expect(new AuthServMemory(null, "authservIds", "nonsense").usual("a1")).toBeNull();
   });

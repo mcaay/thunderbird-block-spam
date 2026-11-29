@@ -102,7 +102,7 @@ afterEach(() => {
 });
 
 /** A complete scan read the Sent folder of the only account. */
-const SCANNED_META = { lastTick: 1, hostId: "urn:uuid:host", sentScanAt: 5, scanned: [{ accountId: "account1", folders: ["/Sent"] }], scanFrom: null, mailConsentSeen: false };
+const SCANNED_META = { lastTick: 1, hostId: "urn:uuid:host", scanned: [{ accountId: "account1", folders: ["/Sent"] }], scanFrom: null, mailConsentSeen: false };
 
 function stored(fake: FakeBrowser): AccessPoint[] {
   return fake.storage[KEY_ACCESS_POINTS] as AccessPoint[];
@@ -2626,7 +2626,7 @@ describe("the scan of the sent mail, remembered", () => {
 
   it("keeps an account that waits for its scan unprotected until then, and the user can protect it without the scan", async () => {
     const waiting = { ...defaultSettings(Date.now()), accountSwitches: [{ accountId: "account1", on: false, at: 1, scan: "waiting" }] };
-    const record = { lastTick: 1, hostId: "urn:uuid:host", sentScanAt: 5, scanned: [{ accountId: "account1", folders: [] }], scanFrom: null, mailConsentSeen: false };
+    const record = { lastTick: 1, hostId: "urn:uuid:host", scanned: [{ accountId: "account1", folders: [] }], scanFrom: null, mailConsentSeen: false };
     const { fake, background } = await setup({ [KEY_SETTINGS]: waiting, [KEY_META]: record });
     // Its sent mail was read by the scan that started by itself: the account is protected now.
     expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toEqual([{ accountId: "account1", on: true, at: expect.any(Number) }]);

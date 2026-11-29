@@ -641,7 +641,7 @@ describe("learning from sent mail", () => {
   });
 
   it("learns nothing from a copy in Sent that a receiving server delivered, unless the account's server verified the user as its author", async () => {
-    const h = await harness({ authservIds: { account1: { usual: "mx.mycompany.example", samples: [], received: true } } });
+    const h = await harness({ authservIds: { account1: { usual: "mx.mycompany.example", samples: [] } } });
     const date = h.clock.now + MINUTE;
     // Mail of somebody else in the user's name, filed into Sent by a server rule: the account's server failed it.
     const forged = h.mail.put(SENT1, {
