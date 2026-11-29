@@ -3024,9 +3024,10 @@ describe("the permission to send mail, withdrawn in Thunderbird", () => {
   });
 
   it("needs both on a new installation before anything is sent", async () => {
-    // A new installation starts without services, so it is marked false; a service added since has the host alone.
+    // A new installation starts without services, so it is marked false; a service added since was saved through its
+    // consent dialog, and has its destination and the host alone.
     for (const dataCollection of [new Set<string>(), new Set(["personalCommunications"])]) {
-      const { fake, background, http } = await setup(dataCollection, { consentBeforePrompt: false });
+      const { fake, background, http } = await setup(dataCollection, { consentBeforePrompt: false, approvedDestinations: [destinationOf(collector)] });
       expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({
         ok: true,
         result: { ok: false, error: "the permission to send mail to AI services was withdrawn in Thunderbird" },
@@ -3045,7 +3046,7 @@ describe("the permission to send mail, withdrawn in Thunderbird", () => {
 
   it("keeps the services of a new installation working when its Thunderbird starts to ask only later", async () => {
     // Agreed to in the add-on while Thunderbird had no data collection permissions: that consent came before it asked.
-    const { fake, background, http } = await setup(null, { consentBeforePrompt: false });
+    const { fake, background, http } = await setup(null, { consentBeforePrompt: false, approvedDestinations: [destinationOf(collector)] });
     expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: true } });
     expect(fake.storage.consentBeforePrompt).toBe(true);
     fake.dataCollection = new Set();
@@ -3338,6 +3339,46 @@ describe("the destinations agreed to", () => {
     expect(http.requests.map((request) => [request.credentials, request.headers["accept-language"], request.headers["user-agent"]])).toEqual([
       ["omit", "en", expect.stringMatching(/^Mozilla\/5\.0 Thunderbird(\/\d+)?$/)],
     ]);
+    // Done once, in one write with its marker: a record that goes missing since approves nothing.
+    expect(fake.storage).toMatchObject({ consentBeforePrompt: true, consentRecorded: true });
+    const restored = new FakeBrowser(fake.storage);
+    restored.granted.add("http://localhost/*");
+    delete restored.storage.approvedDestinations;
+    const again = await loadBackground(restored, http.fetch);
+    await settle();
+    expect(await again.send("testAccessPoint", { id: "ollama" })).toMatchObject({ ok: true, result: { ok: false } });
+    expect(http.requests).toHaveLength(1);
+    expect(restored.storage.approvedDestinations).toBeUndefined();
+  });
+
+  it("count on no other profile when their record is missing: the service is approved again by its Save, and no consent is carried over", async () => {
+    // Stored by a later version (it holds keys 1.0.5 never wrote), with the records of consent gone, as a partial restore leaves it.
+    for (const later of [{ passedSenders: { addresses: [], domains: [] } }, { consentRecorded: true }, { scoringLedger: [] }]) {
+      const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [ollama], ...later });
+      fake.granted.add("http://localhost/*");
+      const http = fakeFetch(answer);
+      const background = await loadBackground(fake, http.fetch);
+      await settle();
+      const name = Object.keys(later)[0] ?? "";
+      expect(await background.send("testAccessPoint", { id: "ollama" }), name).toMatchObject({ ok: true, result: { ok: false } });
+      expect(http.requests, name).toHaveLength(0);
+      expect(fake.storage.approvedDestinations, name).toBeUndefined();
+      // Saved through its consent dialog: approved, and it works again.
+      const definition = { type: "openai-chat", name: "Ollama", enabled: true, endpoint: ollama.endpoint, model: ollama.model } as const;
+      expect(await background.send("saveAccessPoint", { id: "ollama", definition, apiKey: null, base: baseOf(fake, "ollama"), approved: destinationOf(ollama) }), name).toMatchObject({ ok: true });
+      expect(await background.send("testAccessPoint", { id: "ollama" }), name).toMatchObject({ ok: true, result: { ok: true } });
+      expect(http.requests, name).toHaveLength(1);
+    }
+    // Consent given before Thunderbird asked is not carried over either: where Thunderbird asks, both permissions are needed.
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [ollama], approvedDestinations: [destinationOf(ollama)] });
+    fake.granted.add("http://localhost/*");
+    fake.dataCollection = new Set();
+    const http = fakeFetch(answer);
+    const background = await loadBackground(fake, http.fetch);
+    await settle();
+    expect(await background.send("testAccessPoint", { id: "ollama" })).toMatchObject({ ok: true, result: { ok: false, error: "the permission to send mail to AI services was withdrawn in Thunderbird" } });
+    expect(http.requests).toHaveLength(0);
+    expect(fake.storage.consentBeforePrompt).toBeUndefined();
   });
 
   it("send nothing to another port or path of an allowed host until the service is saved in the editor", async () => {

@@ -44,7 +44,7 @@ import { Engine, stopsBeforeNow } from "./core/engine";
 import type { CommandOutcome, CommandUndo, LogActionUndo, ScanProgress } from "./core/engine";
 import { applyImport, buildExport, firstSkipped } from "./core/exportImport";
 import { KEY_ACCESS_POINTS, KEY_APPROVED_DESTINATIONS, KEY_ATTENTION_NOTIFIED, KEY_LAST_COMMAND, KEY_LAST_IMPORT, KEY_PROTECTION_WISH, KEY_SETTINGS } from "./core/keys";
-import { KEY_CONSENT_BEFORE_PROMPT, KEY_PENDING_SIGN_IN } from "./core/keys";
+import { KEY_AUTHSERV, KEY_CONSENT_BEFORE_PROMPT, KEY_CONSENT_RECORDED, KEY_PASSED, KEY_PENDING_DISPATCHES, KEY_PENDING_REVOCATIONS, KEY_PENDING_SIGN_IN, KEY_SCORING_LEDGER, KEY_SENT_WATCHED } from "./core/keys";
 import { keyOf, sameEntry, writtenAt } from "./core/lists";
 import { validateLogEntry } from "./core/log";
 import { isLogAction, offersAction } from "./core/logAction";
@@ -253,8 +253,7 @@ async function start(): Promise<void> {
     app = { state, engine, ai };
     fatal = null;
     repair = null;
-    await loadApprovals(raw[KEY_APPROVED_DESTINATIONS], state.accessPoints);
-    await loadConsentBeforePrompt(raw[KEY_CONSENT_BEFORE_PROMPT], state);
+    await loadConsent(raw, state);
     unscannedProtected = [];
     autoScanned.clear();
     wish = readWish(raw[KEY_PROTECTION_WISH]);
@@ -1485,25 +1484,52 @@ browser.permissions.onAdded.addListener(() => ensureRedirectListener());
 // service. Where Thunderbird has none, nothing changes, and neither does consent given in the add-on before Thunderbird
 // asked for them, until Thunderbird is seen to grant them.
 
+/** The keys only versions after 1.0.5 write: a profile that holds any of them was not stored by 1.0.5 alone. */
+const KEYS_AFTER_105: readonly string[] = [
+  KEY_CONSENT_BEFORE_PROMPT,
+  KEY_APPROVED_DESTINATIONS,
+  KEY_CONSENT_RECORDED,
+  KEY_PENDING_REVOCATIONS,
+  KEY_SENT_WATCHED,
+  KEY_SCORING_LEDGER,
+  KEY_PASSED,
+  KEY_PENDING_DISPATCHES,
+  KEY_AUTHSERV,
+];
+
 /**
- * Reads the marker of consent given before Thunderbird asked for the permissions to send mail. It is set once, at the
- * first start of a version that knows it: true when services were there, because they were agreed to in the add-on's
- * own consent dialog before Thunderbird could ask. A new installation has no services then, so it starts with false:
- * there a request needs both permissions.
+ * True for stored data that version 1.0.5 left, as read before this start wrote anything: none of the keys later
+ * versions write. A new installation holds nothing at all, and has no service to approve.
  */
-async function loadConsentBeforePrompt(value: unknown, state: AppState): Promise<void> {
-  if (value !== undefined) {
-    consentBeforePrompt = value === true;
+function storedBy105(raw: Record<string, unknown>): boolean {
+  return !KEYS_AFTER_105.some((key) => raw[key] !== undefined);
+}
+
+/**
+ * Reads the records of consent: the destinations the user agreed to, and the marker of consent given before
+ * Thunderbird asked for the permissions to send mail (true when the services were agreed to in the add-on's own consent
+ * dialog before Thunderbird could ask). A profile that version 1.0.5 stored has neither: there every service was saved
+ * through its consent dialog, so its destinations count as approved and, when there are services, as agreed to before
+ * Thunderbird asked. That is done once, in one write with a marker of its own, and only on such a profile. On any other
+ * one a missing record approves nothing until the user saves the service through its consent dialog, and carries no
+ * consent over: a request needs both permissions there, as on a new installation.
+ */
+async function loadConsent(raw: Record<string, unknown>, state: AppState): Promise<void> {
+  if (storedBy105(raw)) {
+    approved = new Set(state.accessPoints.map((point) => destinationOf(point)).filter((destination): destination is string => destination !== null));
+    consentBeforePrompt = state.accessPoints.length > 0;
+    await store.set({ [KEY_APPROVED_DESTINATIONS]: [...approved], [KEY_CONSENT_BEFORE_PROMPT]: consentBeforePrompt, [KEY_CONSENT_RECORDED]: true });
     return;
   }
-  consentBeforePrompt = state.accessPoints.length > 0;
-  await store.set({ [KEY_CONSENT_BEFORE_PROMPT]: consentBeforePrompt });
+  const value = raw[KEY_APPROVED_DESTINATIONS];
+  approved = new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
+  consentBeforePrompt = raw[KEY_CONSENT_BEFORE_PROMPT] === true;
 }
 
 /**
  * Notes that Thunderbird grants the permissions to send mail, and says whether mail may be sent now: only while both
  * personal communications and personally identifying information are granted, except for consent given before
- * Thunderbird asked (see loadConsentBeforePrompt) while Thunderbird was never seen to grant them. A lookup that fails
+ * Thunderbird asked (see loadConsent) while Thunderbird was never seen to grant them. A lookup that fails
  * rejects, so that nothing is sent until Thunderbird can say again.
  */
 async function maySendMail(state: AppState): Promise<boolean> {
@@ -1636,19 +1662,6 @@ async function releaseUnneededHosts(points: readonly AccessPoint[], keep: readon
 /** The hosts an open editor obtained and still holds, as a page sends them. */
 function asKept(value: unknown): string[] {
   return value === undefined ? [] : asArray(value, "keep", asString);
-}
-
-/**
- * Reads the approved destinations. Before this was stored (the first start after an update from 1.0.5), the
- * destinations of the services there count as approved: every one of them was saved through its consent dialog.
- */
-async function loadApprovals(value: unknown, points: readonly AccessPoint[]): Promise<void> {
-  if (value === undefined) {
-    approved = new Set(points.map((point) => destinationOf(point)).filter((destination): destination is string => destination !== null));
-    await store.set({ [KEY_APPROVED_DESTINATIONS]: [...approved] });
-    return;
-  }
-  approved = new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
 }
 
 /**
