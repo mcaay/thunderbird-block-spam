@@ -86,6 +86,24 @@ describe("decision for one message", () => {
     expect(h.log().slice(2).map((entry) => entry.detail)).toEqual(["outreach.example [all]", "other@gmail.com [all]"]);
   });
 
+  it("never blocks the whole domain on SPF of the parent domain without a DMARC result, when only a subdomain signed", async () => {
+    const h = await protectedHarness();
+    h.state.accessPoints = [accessPoint()];
+    h.ai.replies["*"] = 0.95;
+    await learnServer(h);
+    const subdomainSigned = { "authentication-results": [`${SERVER}; spf=pass smtp.mailfrom=bounce@supplier.example; dkim=pass header.d=news.supplier.example`] };
+    h.mail.put(INBOX1, { author: "offers@news.supplier.example", date: arrived(h), headers: subdomainSigned });
+    h.mail.put(INBOX1, { author: "deals@news.supplier.example", date: arrived(h), headers: subdomainSigned });
+    await h.engine.tick();
+    // Each address is listed, the domain never: the signature established only the subdomain.
+    expect(h.log().map((entry) => entry.detail)).toEqual(["offers@news.supplier.example [all]", "deals@news.supplier.example [all]"]);
+    expect(h.state.entries.has(entryKey("domain", "supplier.example", "all"))).toBe(false);
+    // A signature of the domain itself establishes it.
+    h.mail.put(INBOX1, { author: "sales@news.supplier.example", date: arrived(h), headers: { "authentication-results": [`${SERVER}; dkim=pass header.d=supplier.example`] } });
+    await h.engine.tick();
+    expect(h.state.entries.get(entryKey("domain", "supplier.example", "all"))).toMatchObject({ list: "black", source: "ai" });
+  });
+
   it("moves spam from a sender the receiving server could not verify, but puts nobody on the black list", async () => {
     const h = await protectedHarness();
     h.state.accessPoints = [accessPoint()];
