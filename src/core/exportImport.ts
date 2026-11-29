@@ -66,6 +66,8 @@ export interface ExportedSettings {
   forwardUnresolved?: ForwardUnresolved;
   /** The accounts, by email address, whose mail is kept away from AI services. Missing in files of earlier versions. */
   accountsWithoutAi?: string[];
+  /** Replies to the user's own messages are never sent to an AI service. Missing in files of earlier versions. */
+  neverSendReplies?: boolean;
 }
 
 /** The Sent folders of one account that complete scans read, the account by its email address. */
@@ -195,6 +197,7 @@ export function buildExport(
           const account = item.ai === false ? references.get(item.accountId) : undefined;
           return account === undefined ? [] : [account];
         }),
+        neverSendReplies: settings.neverSendReplies,
       },
       accessPoints,
       // By email address, like everything of an account: another computer takes only what it has itself.
@@ -275,6 +278,8 @@ export interface ImportReport {
    */
   withoutAi: string[];
   forwardNever: boolean;
+  /** Replace only: replies to the user's own messages are never sent to an AI service, by the file's choice. */
+  repliesNever: boolean;
   /**
    * For a merge that changed the lists: how to take it back exactly. The keys of the entries it added, and the
    * entries it replaced (they were on the other list) as they were before.
@@ -404,6 +409,7 @@ function parseFile(value: unknown): ExportFile {
       ...(settings.accountsWithoutAi === undefined
         ? {}
         : { accountsWithoutAi: fileArray(settings.accountsWithoutAi, "file.settings.accountsWithoutAi", IMPORT_LIMITS.scannedAccounts, fileString) }),
+      ...(settings.neverSendReplies === undefined ? {} : { neverSendReplies: asBoolean(settings.neverSendReplies, "file.settings.neverSendReplies") }),
     },
     scanned:
       record.scanned === undefined
@@ -491,6 +497,7 @@ export function applyImport(
     scannedAccounts: [],
     withoutAi: [],
     forwardNever: false,
+    repliesNever: false,
     undo: null,
   };
 
@@ -638,7 +645,13 @@ export function applyImport(
     report.withoutAi.push(reference);
   }
   report.forwardNever = file.settings.forwardUnresolved === "never";
-  const settings: Settings = { ...patched, accountSwitches, forwardUnresolved: report.forwardNever ? "never" : patched.forwardUnresolved };
+  report.repliesNever = file.settings.neverSendReplies === true;
+  const settings: Settings = {
+    ...patched,
+    accountSwitches,
+    forwardUnresolved: report.forwardNever ? "never" : patched.forwardUnresolved,
+    neverSendReplies: report.repliesNever || patched.neverSendReplies,
+  };
 
   // What complete scans read, only for the accounts and folders found here.
   report.scanned = [];

@@ -339,6 +339,14 @@ export function aiSection(shell: Shell): Section {
     }
   });
 
+  /** A choice of what never goes to an AI service: replies to the user's own messages. */
+  const neverReplies: HTMLInputElement = h("input", {
+    type: "checkbox",
+    id: "never-send-replies",
+    attrs: { "aria-describedby": "never-send-replies-hint" },
+    onchange: () => void guard(() => send("updateSettings", { patch: { neverSendReplies: neverReplies.checked } })),
+  });
+
   replace(
     root,
     h("h1", { text: t("catAi"), tabIndex: -1 }),
@@ -394,6 +402,9 @@ export function aiSection(shell: Shell): Section {
         }),
       ),
     ),
+    h("h2", { text: t("privacyTitle") }),
+    h("div", { class: "check" }, neverReplies, h("label", { for: "never-send-replies", text: t("neverSendRepliesLabel") })),
+    h("div", { class: "description indent", id: "never-send-replies-hint", text: t("neverSendRepliesHint") }),
   );
 
   function drawPresetHint(): void {
@@ -1719,6 +1730,7 @@ export function aiSection(shell: Shell): Section {
         cutoffShown = storedCutoff;
       }
       sayCutoff();
+      neverReplies.checked = settings.neverSendReplies;
       maybeWelcome();
     },
     grantsChanged(next) {

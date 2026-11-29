@@ -56,6 +56,7 @@ export function defaultSettings(now: number): Settings {
     forwardingMailboxes: [],
     forwardLabels: [...DEFAULT_FORWARD_LABELS],
     forwardUnresolved: "score",
+    neverSendReplies: false,
     sentFoldersAdded: [],
     sentFoldersRemoved: [],
     monitoredFoldersAdded: [],
@@ -207,6 +208,8 @@ const SETTINGS_FIELDS: { [Name in keyof Settings]: (value: unknown, path: string
   forwardLabels: (value, path) => asArray(value, path, asString),
   // Settings stored before this option existed score such mail, as they always did.
   forwardUnresolved: (value, path) => (value === undefined ? "score" : asOneOf<ForwardUnresolved>(value, FORWARD_UNRESOLVED, path)),
+  // Settings stored before this option existed send such replies, as they always did.
+  neverSendReplies: (value, path) => (value === undefined ? false : asBoolean(value, path)),
   sentFoldersAdded: (value, path) => asArray(value, path, asFolderRef),
   sentFoldersRemoved: (value, path) => asArray(value, path, asFolderRef),
   monitoredFoldersAdded: (value, path) => asArray(value, path, asFolderRef),

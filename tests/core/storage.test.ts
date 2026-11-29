@@ -418,6 +418,16 @@ describe("settings and state", () => {
     expect(() => applySettingsPatch(defaultSettings(NOW), { forwardUnresolved: "maybe" })).toThrow();
   });
 
+  it("reads settings that were stored before replies to the user's messages could be kept from AI services: they are sent", () => {
+    const { neverSendReplies, ...older } = defaultSettings(NOW);
+    expect(neverSendReplies).toBe(false);
+    expect(validateSettings(older).neverSendReplies).toBe(false);
+    expect(invalidSettings(older)).toEqual([]);
+    expect(invalidSettings({ ...older, neverSendReplies: "yes" })).toEqual(["neverSendReplies"]);
+    expect(applySettingsPatch(defaultSettings(NOW), { neverSendReplies: true }).settings.neverSendReplies).toBe(true);
+    expect(() => applySettingsPatch(defaultSettings(NOW), { neverSendReplies: 1 })).toThrow();
+  });
+
   it("names the settings whose stored value is not valid, each on its own", () => {
     const base = defaultSettings(NOW);
     expect(invalidSettings(base)).toEqual([]);

@@ -77,6 +77,11 @@ export interface Settings {
    * "never" is never sent to an AI service and stays where it is.
    */
   forwardUnresolved: ForwardUnresolved;
+  /**
+   * True: a reply from a sender on neither list to a message the user wrote is never sent to an AI service; it is
+   * handled as mail without an AI verdict. False by default.
+   */
+  neverSendReplies: boolean;
   sentFoldersAdded: FolderRef[];
   sentFoldersRemoved: FolderRef[];
   monitoredFoldersAdded: FolderRef[];

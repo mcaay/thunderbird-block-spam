@@ -48,6 +48,7 @@ const SETTING_LABELS: Partial<Record<SettingName, () => string>> = {
   publicDomainsRemoved: () => t("publicRemovedTitle"),
   forwardingMailboxes: () => t("forwardingTitle"),
   forwardLabels: () => t("forwardLabelsTitle"),
+  neverSendReplies: () => t("neverSendRepliesLabel"),
   sentFoldersAdded: () => t("sentFoldersTitle"),
   sentFoldersRemoved: () => t("sentFoldersTitle"),
   monitoredFoldersAdded: () => t("monitoredTitle"),
@@ -68,6 +69,7 @@ function settingDefault(name: string): string {
       return t("settingDefaultPrompt");
     case "protection":
     case "observation":
+    case "neverSendReplies":
       return t("settingOff");
     case "smart":
     case "periodicCheck":

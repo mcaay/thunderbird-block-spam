@@ -41,6 +41,7 @@ export interface SettingsPatch {
   forwardingMailboxes?: string[];
   forwardLabels?: string[];
   forwardUnresolved?: ForwardUnresolved;
+  neverSendReplies?: boolean;
   sentFoldersAdded?: FolderRef[];
   sentFoldersRemoved?: FolderRef[];
   monitoredFoldersAdded?: FolderRef[];
@@ -101,6 +102,9 @@ export function applySettingsPatch(current: Settings, patch: unknown): { setting
         break;
       case "forwardUnresolved":
         settings.forwardUnresolved = asOneOf<ForwardUnresolved>(value, FORWARD_UNRESOLVED, key);
+        break;
+      case "neverSendReplies":
+        settings.neverSendReplies = asBoolean(value, key);
         break;
       case "cutoff":
         settings.cutoff = roundScore(validateCutoff(value, key));

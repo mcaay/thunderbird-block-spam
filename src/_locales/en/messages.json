@@ -803,6 +803,15 @@
   "scanDoneUntil": {
     "message": "Scan up to the end date finished. Messages read: $1. Entries added: $2. Mail sent after that date was not read: scan without an end date to put everyone you write to on the white list."
   },
+  "neverSendRepliesLabel": {
+    "message": "Never send replies to my own messages to AI services"
+  },
+  "neverSendRepliesHint": {
+    "message": "A reply from an unknown sender to a message you wrote is then handled like mail without an AI verdict."
+  },
+  "importRepliesNever": {
+    "message": "As in the file, replies to your own messages are never sent to an AI service."
+  },
   "scanNothingFound_one": {
     "message": "No sent mail was found for $2. If you have sent mail from this account, open its Sent folder in Thunderbird, wait until it has loaded, and scan again."
   },

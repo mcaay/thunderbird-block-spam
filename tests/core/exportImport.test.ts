@@ -119,6 +119,7 @@ describe("export", () => {
       screeningFolders: [{ account: "me@mycompany.example", path: "/Screening" }],
       forwardUnresolved: "score",
       accountsWithoutAi: [],
+      neverSendReplies: false,
     });
     expect(skipped).toBe(1);
   });
@@ -126,6 +127,7 @@ describe("export", () => {
   it("carries the choices that keep mail away from AI services: Replace takes them for the accounts here, a merge leaves them", () => {
     const kept = source();
     kept.settings.forwardUnresolved = "never";
+    kept.settings.neverSendReplies = true;
     kept.settings.accountSwitches = [
       { accountId: "account1", on: true, at: 5, ai: false },
       { accountId: "account9", on: true, at: 5, ai: false },
@@ -135,32 +137,39 @@ describe("export", () => {
     // By address, like everything of an account; an account that is gone is left out, and the local switches stay here.
     expect(file.settings.accountsWithoutAi).toEqual(["me@mycompany.example"]);
     expect(file.settings.forwardUnresolved).toBe("never");
+    expect(file.settings.neverSendReplies).toBe(true);
     expect(JSON.stringify(file)).not.toContain('"on":');
 
     const replaced = target();
     const report = applyImport(replaced, structuredClone(file), "replace", context());
-    expect(report).toMatchObject({ withoutAi: ["me@mycompany.example"], forwardNever: true });
+    expect(report).toMatchObject({ withoutAi: ["me@mycompany.example"], forwardNever: true, repliesNever: true });
     expect(replaced.settings.forwardUnresolved).toBe("never");
+    expect(replaced.settings.neverSendReplies).toBe(true);
     expect(replaced.settings.accountSwitches).toEqual([{ accountId: "account1", on: true, at: 0, ai: false }]);
 
     // A choice made here is never taken back by a file: Replace with a file that asks AI services keeps it.
     const strict = target();
-    strict.settings = { ...strict.settings, forwardUnresolved: "never", accountSwitches: [{ accountId: "account2", on: true, at: 7, ai: false }] };
+    strict.settings = { ...strict.settings, forwardUnresolved: "never", neverSendReplies: true, accountSwitches: [{ accountId: "account2", on: true, at: 7, ai: false }] };
     const open = buildExport(source(), ACCOUNTS, NOW).file;
     const kept2 = applyImport(strict, structuredClone(open), "replace", context());
-    expect(kept2).toMatchObject({ withoutAi: [], forwardNever: false });
+    expect(kept2).toMatchObject({ withoutAi: [], forwardNever: false, repliesNever: false });
     expect(strict.settings.forwardUnresolved).toBe("never");
+    expect(strict.settings.neverSendReplies).toBe(true);
     expect(strict.settings.accountSwitches).toEqual([{ accountId: "account2", on: true, at: 7, ai: false }]);
 
     // A merge leaves them as they are, and a file of an earlier version without them is read as before.
     const merged = target();
     const mergeReport = applyImport(merged, structuredClone(file), "merge", context());
-    expect(mergeReport).toMatchObject({ withoutAi: [], forwardNever: false });
+    expect(mergeReport).toMatchObject({ withoutAi: [], forwardNever: false, repliesNever: false });
     expect(merged.settings.forwardUnresolved).toBe("score");
+    expect(merged.settings.neverSendReplies).toBe(false);
     expect(merged.settings.accountSwitches).toEqual([]);
-    const { forwardUnresolved: _forward, accountsWithoutAi: _accounts, ...older } = file.settings;
-    expect(() => applyImport(target(), { ...structuredClone(file), settings: older }, "replace", context())).not.toThrow();
+    const { forwardUnresolved: _forward, accountsWithoutAi: _accounts, neverSendReplies: _replies, ...older } = file.settings;
+    const earlier = target();
+    expect(() => applyImport(earlier, { ...structuredClone(file), settings: older }, "replace", context())).not.toThrow();
+    expect(earlier.settings.neverSendReplies).toBe(false);
     expect(() => applyImport(target(), { ...structuredClone(file), settings: { ...older, forwardUnresolved: "always" } }, "replace", context())).toThrow(ValidationError);
+    expect(() => applyImport(target(), { ...structuredClone(file), settings: { ...older, neverSendReplies: "yes" } }, "replace", context())).toThrow(ValidationError);
   });
 
   it("never contains secrets, temporary state or local switches", () => {

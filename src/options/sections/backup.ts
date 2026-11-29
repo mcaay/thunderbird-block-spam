@@ -50,6 +50,7 @@ export function replaceSummary(file: unknown, settings: { prompt: string; cutoff
     cutoff?: unknown;
     forwardUnresolved?: unknown;
     accountsWithoutAi?: unknown;
+    neverSendReplies?: unknown;
   };
   const lines = [t("importReplaceSummary", count("white"), count("black"), services.length === 0 ? t("importReplaceNoServices") : services.join(", "))];
   if (settings !== null && fileSettings.prompt !== settings.prompt) {
@@ -73,6 +74,9 @@ export function replaceSummary(file: unknown, settings: { prompt: string; cutoff
   }
   if (fileSettings.forwardUnresolved === "never") {
     lines.push(t("importForwardNever"));
+  }
+  if (fileSettings.neverSendReplies === true) {
+    lines.push(t("importRepliesNever"));
   }
   return lines.join(" ");
 }
@@ -118,6 +122,9 @@ function reportLines(report: ImportReply): (string | Child[])[] {
     }
     if (report.forwardNever) {
       lines.push(t("importForwardNever"));
+    }
+    if (report.repliesNever) {
+      lines.push(t("importRepliesNever"));
     }
   }
   if (report.servicesOff > 0) {

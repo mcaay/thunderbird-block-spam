@@ -803,6 +803,15 @@
   "scanDoneUntil": {
     "message": "Skanowanie do daty końcowej zakończone. Przeczytane wiadomości: $1. Dodane wpisy: $2. Poczta wysłana po tej dacie nie została przeczytana: przeskanuj bez daty końcowej, aby wszyscy, do których piszesz, trafili na białą listę."
   },
+  "neverSendRepliesLabel": {
+    "message": "Nigdy nie wysyłaj do usług AI odpowiedzi na moje wiadomości"
+  },
+  "neverSendRepliesHint": {
+    "message": "Odpowiedź nieznanego nadawcy na Twoją wiadomość jest wtedy traktowana jak poczta bez oceny AI."
+  },
+  "importRepliesNever": {
+    "message": "Tak jak w pliku, odpowiedzi na Twoje wiadomości nigdy nie są wysyłane do usługi AI."
+  },
   "scanNothingFound_one": {
     "message": "Nie znaleziono wysłanej poczty konta $2. Jeśli była z niego wysyłana poczta, otwórz w Thunderbirdzie jego folder wysłanej poczty, poczekaj, aż się wczyta, i uruchom skanowanie ponownie."
   },
