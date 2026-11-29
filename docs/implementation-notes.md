@@ -638,6 +638,7 @@ What changed in layout and look, and why:
 - **No longer used, not removed.** `revocationUnconfirmedOf` says that Block Spam no longer uses the sign-ins, true after Reset and after "Replace everything", whose sessions wait in `pendingRevocations`.
 - **A missing permission, said once.** The AI pane also leaves out "Last problem" when the attention line names a missing permission to connect (`remedy` `permission`) and the last error is the same diagnostic (`parseDiagnostic` code `no-permission`), as for a service of a later profile whose destination is not approved.
 - **A test that sent nothing.** `popupScoreNone` says that the messages got no score and that the log says why, without "No AI service answered": a test that kept a reply to the user's own message, or mail of an account kept away from AI services, asked no service.
+- **Every author from the From header.** `MessageReader.effectiveSender` resolves the sender from `fromValue`: the values of the `from` header that `MailPort.headers` gives, joined, else `MessageInfo.author`, also when the read fails (after `READ_TIMEOUT_MS` for a read that stalls). In Thunderbird 153.7, `MessageHeader.author` of a message whose From is `spam@blocked.test, anna@customer.test` is `spam@blocked.test`, so `authors` and `coAuthorsOf` saw one author and `authorsDisagree` never answered true in the real program. The Sent watch (`writtenByUser`) still reads `MessageInfo.author`.
 
 ## Known limits
 

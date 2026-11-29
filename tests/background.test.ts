@@ -196,6 +196,10 @@ describe("incoming mail with unavailable headers", () => {
     // longer, and a time-out started after the jump would never fire.
     await settleUntil(() => vi.mocked(fake.api.messages.getHeaders).mock.calls.length > 0);
     await vi.advanceTimersByTimeAsync(30_000);
+    // The From header of the next message, which names every author, stalls as well: after its time-out Thunderbird's
+    // author decides, as before.
+    await settleUntil(() => vi.mocked(fake.api.messages.getHeaders).mock.calls.length > 1);
+    await vi.advanceTimersByTimeAsync(30_000);
     // The queue goes on after the first message is marked as processed, which takes a digest: wait for the move itself.
     await settleUntil(() => fake.moves.length > 0);
     // Whether the message is encrypted cannot be told without its headers.
