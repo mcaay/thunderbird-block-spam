@@ -24,6 +24,7 @@ import {
   KEY_SCORING_LEDGER,
   KEY_SENT_WATCHED,
   KEY_SETTINGS,
+  KEY_TRIES,
   KEY_TRUST_PASSES,
   logChunkKey,
   PREFIX_LOG,
@@ -37,7 +38,7 @@ import type { UnresolvedForwards } from "./problems";
 import type { KeyValueStore } from "./ports";
 import { ProcessedSet } from "./processed";
 import { REASONS } from "./reasons";
-import { PassedIndex, PendingDispatches, ScoringCeiling } from "./recent";
+import { INCOMING_TRIES, MessageTries, PassedIndex, PendingDispatches, ScoringCeiling, SENT_TRIES } from "./recent";
 import type { PendingDispatch } from "./recent";
 import {
   asArray,
@@ -246,6 +247,8 @@ export class AppState {
   readonly trustPasses = new PassedIndex();
   /** How many messages were sent for scoring in the last hour, kept under its own key, apart from the log. */
   readonly ceiling = new ScoringCeiling();
+  /** The tries and waits of messages that are not decided yet, kept under their own key, see MessageTries. */
+  readonly tries = new MessageTries();
   /** The requests whose message is not logged yet, kept under their own key, see PendingDispatches. */
   private readonly pending = new PendingDispatches();
   /** Forwarded mail without its original sender that went to AI services, by the log. */
@@ -473,6 +476,9 @@ export class AppState {
     // The messages sent for scoring in the last hour: the ceiling holds across an unload of the background, whatever
     // happens to the log.
     state.ceiling.load(raw[KEY_SCORING_LEDGER], now);
+    // The tries and waits of messages that are not decided yet: each check goes on where the one before it stopped,
+    // also when the background page was unloaded in between.
+    state.tries.load(raw[KEY_TRIES], now);
     // Chunks outside the range of the log are no part of it: what a Clear or a trim could not remove goes now. One
     // that cannot be removed now stays known, and the next Clear removes it.
     await state.dropLogKeys(state.unusedLogKeys()).catch(() => undefined);
@@ -926,15 +932,51 @@ export class AppState {
     return part !== null;
   }
 
-  /** Records several ids with one write. */
+  /** Records several ids with one write, which also drops what was counted for them (see MessageTries). */
   async markProcessedMany(kind: ProcessedKind, ids: readonly string[], now: number): Promise<void> {
     const writes: Record<string, unknown> = {};
     for (const id of ids) {
       this.recordProcessed(writes, kind, id, now);
     }
-    if (Object.keys(writes).length > 0) {
-      await this.put(writes);
+    const tries = this.triesWithout(kind, ids, now);
+    if (tries !== null) {
+      writes[KEY_TRIES] = tries;
     }
+    if (Object.keys(writes).length > 0) {
+      await this.put(writes).catch((error: unknown) => {
+        if (tries !== null) {
+          this.tries.unsaved();
+        }
+        throw error;
+      });
+    }
+  }
+
+  /**
+   * Forgets what was counted for messages that are handled now, and gives the record of tries to store with them when
+   * it changed, also by a count made while they were decided; null when there is nothing to store.
+   */
+  private triesWithout(kind: ProcessedKind, ids: readonly string[], now: number): ReturnType<MessageTries["changes"]> {
+    for (const id of ids) {
+      this.tries.forget(id, kind === "in" ? INCOMING_TRIES : SENT_TRIES);
+    }
+    return this.tries.changes(now);
+  }
+
+  /**
+   * Stores the tries and waits counted since the last write, for messages whose decision waits for the next check:
+   * a background page that is unloaded before that check then goes on counting where this one stopped. Nothing is
+   * written when nothing changed. When the write fails, the next one carries the record, and the error is passed on.
+   */
+  async saveTries(now: number): Promise<void> {
+    const tries = this.tries.changes(now);
+    if (tries === null) {
+      return;
+    }
+    await this.put({ [KEY_TRIES]: tries }).catch((error: unknown) => {
+      this.tries.unsaved();
+      throw error;
+    });
   }
 
   /** Removes the records older than 30 days; memory forgets them only once they are removed, so a failure is tried again. */
@@ -1000,8 +1042,10 @@ export class AppState {
 
   /**
    * Stages everything an entry brings along (the log chunk and its meta, the index of passed senders, the white list
-   * entry of a sender whose mail passed, the processed records and the settled notes of its requests) and stores it in
-   * one write. When that write fails, all of it is taken back in memory, so that nothing holds what storage does not.
+   * entry of a sender whose mail passed, the processed records, the settled notes of its requests and the record of
+   * tries without what was counted for its message) and stores it in one write. When that write fails, all of it is
+   * taken back in memory, so that nothing holds what storage does not; only the record of tries stays as it is, for the
+   * next write to carry: the message counts as handled, and nothing more is counted for it.
    */
   private async appendNow(entry: LogEntry, processed?: ProcessedRecord): Promise<void> {
     // An append waits for a Clear that runs, and goes to the log as the Clear leaves it.
@@ -1049,9 +1093,17 @@ export class AppState {
     if (settled !== null) {
       writes[KEY_PENDING_DISPATCHES] = settled.left;
     }
+    // What was counted for the message while it waited goes with its decision, in the same write.
+    const tries = this.triesWithout(processed?.kind ?? "in", processed?.ids ?? [], processed?.now ?? entry.time);
+    if (tries !== null) {
+      writes[KEY_TRIES] = tries;
+    }
     try {
       await this.put(writes);
     } catch (error) {
+      if (tries !== null) {
+        this.tries.unsaved();
+      }
       settled?.undo();
       if (processed !== undefined) {
         for (const id of recorded) {

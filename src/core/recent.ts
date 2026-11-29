@@ -1,6 +1,6 @@
-// What recent decisions and requests leave behind: the senders whose mail passed, the tries of messages that could not
-// be read, how many messages were sent for scoring in the last hour and the last 24 hours and the requests whose
-// message is not logged yet, and the check right before a request goes.
+// What recent decisions and requests leave behind: the senders whose mail passed, the tries and waits of messages that
+// are not decided yet, how many messages were sent for scoring in the last hour and the last 24 hours and the requests
+// whose message is not logged yet, and the check right before a request goes.
 
 import { parseSender, registrableDomain } from "./address";
 import { isAvailable, requestOf, sameRequest } from "./chain";
@@ -112,31 +112,152 @@ function remember(set: Set<string>, digest: string): boolean {
   return true;
 }
 
+/** How many messages the record of tries keeps at most: those touched longest ago go first. */
+export const TRIES_LIMIT = 2000;
+/** A message that no check touched for this many days is dropped from the record of tries. */
+export const TRIES_KEEP_DAYS = 30;
+
 /**
- * Tries per key, in memory, of at most 1000 keys, the oldest going first: a restart only means more tries. `limit`
- * says which try is the last one.
+ * What is counted per message, check by check, up to a limit: "unreadable" (its sender, its encryption or its text
+ * could not be read), "reply-incomplete" (a recipient of the user's message it answers could not be read),
+ * "reply-check" (whether it answers one of the user's own could not be checked), "reply-wait" (the message it answers
+ * was not found yet), and for a sent message "sent" (its recipients could not be read by a watch).
  */
-export class TryCounter {
-  private readonly counts = new Map<string, number>();
+export type TryKind = "unreadable" | "reply-incomplete" | "reply-check" | "reply-wait" | "sent";
+/**
+ * What is remembered of a message: "awaited" (the message it answers was looked for at as many checks as intended,
+ * so that a later try does not wait again) and "own" (it was found to answer one of the user's own messages, so that
+ * a later try whose lookup fails still knows it).
+ */
+export type TryMark = "awaited" | "own";
+/** What the decision of an incoming message counts and remembers until the message is decided, */
+export const INCOMING_TRIES: readonly (TryKind | TryMark)[] = ["unreadable", "reply-incomplete", "reply-check", "reply-wait", "awaited"];
+/** and what the Sent watch counts for a sent message until it is recorded. */
+export const SENT_TRIES: readonly (TryKind | TryMark)[] = ["sent"];
 
-  constructor(private readonly limit: number) {}
+const TRY_NAMES: ReadonlySet<string> = new Set<TryKind | TryMark>(["unreadable", "reply-incomplete", "reply-check", "reply-wait", "sent", "awaited", "own"]);
 
-  /** Counts one more try and says whether it was the last one, after which the key starts over. */
-  last(key: string): boolean {
-    const count = (this.counts.get(key) ?? 0) + 1;
-    if (count >= this.limit) {
-      this.counts.delete(key);
+/** A stored record of one message: its identity, when a check last touched it, and what is counted or remembered. */
+export type StoredTries = [id: string, time: number, counts: Record<string, number>];
+
+/**
+ * The tries and waits of messages that are not decided yet, by the identity of the message (see processedId: the
+ * account and a hash, no sender and no subject). The background page is unloaded between the checks, so the record is
+ * stored under its own key: with the decision it belongs to when the message is decided (see AppState.log), which
+ * also drops what was counted for it, and by itself when the decision waits for the next check (see
+ * AppState.saveTries). It keeps at most TRIES_LIMIT messages, and none that no check touched for TRIES_KEEP_DAYS.
+ */
+export class MessageTries {
+  /** Per message, in the order they were last touched. */
+  private readonly records = new Map<string, { time: number; counts: Map<string, number> }>();
+  /** True while memory holds a change that is not stored yet. */
+  private changed = false;
+
+  /** Takes the stored record, read leniently: what is no record of a message, or is too old, is left out. */
+  load(value: unknown, now: number): void {
+    this.records.clear();
+    this.changed = false;
+    const since = now - TRIES_KEEP_DAYS * DAY_MS;
+    for (const item of Array.isArray(value) ? value.slice(-TRIES_LIMIT) : []) {
+      if (!Array.isArray(item)) {
+        continue;
+      }
+      const [id, time, counts] = item as unknown[];
+      if (typeof id !== "string" || typeof time !== "number" || !Number.isFinite(time) || time <= since || counts === null || typeof counts !== "object" || Array.isArray(counts)) {
+        continue;
+      }
+      const kept = new Map<string, number>();
+      for (const [name, count] of Object.entries(counts)) {
+        if (TRY_NAMES.has(name) && typeof count === "number" && Number.isInteger(count) && count > 0 && count < 1000) {
+          kept.set(name, count);
+        }
+      }
+      if (kept.size > 0) {
+        this.records.set(id, { time, counts: kept });
+      }
+    }
+  }
+
+  /** The record of a message as the newest one, the one touched longest ago going once there are too many. */
+  private touch(id: string, now: number): Map<string, number> {
+    const counts = this.records.get(id)?.counts ?? new Map<string, number>();
+    this.records.delete(id);
+    this.records.set(id, { time: now, counts });
+    if (this.records.size > TRIES_LIMIT) {
+      const oldest = this.records.keys().next().value;
+      if (oldest !== undefined) {
+        this.records.delete(oldest);
+      }
+    }
+    this.changed = true;
+    return counts;
+  }
+
+  /** Drops a record that holds nothing any more. */
+  private settle(id: string): void {
+    if (this.records.get(id)?.counts.size === 0) {
+      this.records.delete(id);
+    }
+  }
+
+  /**
+   * Counts one more try of a kind for a message and says whether it was the last one (`limit` says which try that
+   * is), after which the count starts over.
+   */
+  last(id: string, kind: TryKind, limit: number, now: number): boolean {
+    const counts = this.touch(id, now);
+    const count = (counts.get(kind) ?? 0) + 1;
+    if (count >= limit) {
+      counts.delete(kind);
+      this.settle(id);
       return true;
     }
-    if (!this.counts.has(key) && this.counts.size >= 1000) {
-      this.counts.delete(this.counts.keys().next().value ?? "");
-    }
-    this.counts.set(key, count);
+    counts.set(kind, count);
     return false;
   }
 
-  forget(key: string): void {
-    this.counts.delete(key);
+  /** Remembers something of a message. */
+  mark(id: string, mark: TryMark, now: number): void {
+    if (!this.marked(id, mark)) {
+      this.touch(id, now).set(mark, 1);
+    }
+  }
+
+  marked(id: string, mark: TryMark): boolean {
+    return this.records.get(id)?.counts.has(mark) === true;
+  }
+
+  /** Forgets what is counted or remembered of a message under these names. */
+  forget(id: string, names: readonly (TryKind | TryMark)[]): void {
+    const counts = this.records.get(id)?.counts;
+    if (counts === undefined) {
+      return;
+    }
+    for (const name of names) {
+      this.changed = counts.delete(name) || this.changed;
+    }
+    this.settle(id);
+  }
+
+  /** The record to store when it changed since it was last taken, without the messages that are too old; null otherwise. */
+  changes(now: number): StoredTries[] | null {
+    const since = now - TRIES_KEEP_DAYS * DAY_MS;
+    for (const [id, record] of this.records) {
+      if (record.time <= since) {
+        this.records.delete(id);
+        this.changed = true;
+      }
+    }
+    if (!this.changed) {
+      return null;
+    }
+    this.changed = false;
+    return [...this.records].map(([id, record]) => [id, record.time, Object.fromEntries(record.counts)]);
+  }
+
+  /** The record taken with `changes` could not be stored: the next write carries it. */
+  unsaved(): void {
+    this.changed = true;
   }
 }
 

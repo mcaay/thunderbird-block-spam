@@ -37,6 +37,8 @@ export const KEY_PENDING_SENT = "pendingSentCopies";
 export const KEY_TRUST_PASSES = "trustPasses";
 /** The requests whose message is not logged yet, see PendingDispatches. */
 export const KEY_PENDING_DISPATCHES = "pendingDispatches";
+/** The tries and waits of messages that are not decided yet, by the identity of the message, see MessageTries. */
+export const KEY_TRIES = "messageTries";
 /** Which server writes the Authentication-Results headers of each account, see AuthServMemory. */
 export const KEY_AUTHSERV = "authservIds";
 /**

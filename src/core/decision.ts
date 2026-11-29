@@ -19,7 +19,8 @@ import { MoveCancelled, moveMessages } from "./move";
 import { buildPayload, MAX_BODY_MESSAGE_SIZE, NOT_SPAM_SAMPLE_PAYLOAD, SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort, MimePart, SendGuard } from "./ports";
 import { sameFolder } from "./ports";
-import { forwardResolution, reserveThenCheck, TryCounter } from "./recent";
+import { forwardResolution, reserveThenCheck } from "./recent";
+import type { TryKind } from "./recent";
 import { isSpam } from "./score";
 import type { AppState } from "./state";
 import type { AccessPoint, Action, Entry, FolderRef, LogEntry, MessageInfo, Outcome, Sender, Target } from "./types";
@@ -461,25 +462,13 @@ interface Layout {
  */
 type ShownText = { kind: "text"; text: string } | { kind: "large" } | { kind: "encrypted" } | { kind: "unreadable" } | { kind: "unread" } | { kind: "untold" };
 
-/** How often the decision waits for a message whose encryption, sender or text cannot be read: the third time it decides. */
+/**
+ * How often the decision waits for a message whose encryption, sender or text cannot be read, or for the message a
+ * reply answers: the third time it decides. The tries are counted per message in the stored record of tries (see
+ * MessageTries in core/recent.ts), by the identity of the message, so that a background page that is unloaded between
+ * the checks goes on counting where it stopped.
+ */
 const UNREADABLE_TRIES = 3;
-
-/** Memory of the decisions, kept per state in memory: a new state starts with none, and a restart only means more tries. */
-function perState<T>(make: () => T): (state: AppState) => T {
-  const all = new WeakMap<AppState, T>();
-  return (state) => {
-    let value = all.get(state);
-    if (value === undefined) {
-      value = make();
-      all.set(state, value);
-    }
-    return value;
-  };
-}
-
-/** The tries so far per message; lastUnreadableTry counts one more and says whether it was the last one. */
-const unreadableTries = perState(() => new TryCounter(UNREADABLE_TRIES));
-const lastUnreadableTry = (state: AppState, key: string): boolean => unreadableTries(state).last(key);
 
 /**
  * How many of the newest References of a reply are looked up, next to In-Reply-To. Older ones are not: counting them
@@ -506,46 +495,32 @@ interface ReplyLookup {
 /** The lookup of a message that names no other one. */
 const NOT_A_REPLY: ReplyLookup = { found: false, incomplete: false, unchecked: false, trusted: false };
 
-/** The messages found to answer one of the user's own, so that a later try whose lookup fails still knows it. In memory. */
-const confirmedReplies = perState(() => new Set<string>());
-/** The replies whose original message was looked for at three checks, so that a later try does not wait again. In memory. */
-const awaitedReplies = perState(() => new Set<string>());
-
-/** Adds a key to a memory of at most 1000 keys, the oldest going first. */
-function remember(memory: Set<string>, key: string): void {
-  if (!memory.has(key) && memory.size >= 1000) {
-    const oldest = memory.values().next().value;
-    if (oldest !== undefined) {
-      memory.delete(oldest);
-    }
+/**
+ * Remembers that a message (`copy`, its identity) answers one of the user's own (`found`), and says whether it was
+ * found now or at an earlier try, so that a later try whose lookup fails still knows it. Kept in the stored record of
+ * tries, also after the message is decided, for a later test of it.
+ */
+function answersOwnMessage(state: AppState, copy: string, found: boolean, now: number): boolean {
+  if (found) {
+    state.tries.mark(copy, "own", now);
   }
-  memory.add(key);
-}
-
-/** Remembers that a message answers one of the user's own (`found`), and says whether it was found now or before. */
-function answersOwnMessage(state: AppState, key: string, found: boolean): boolean {
-  const confirmed = confirmedReplies(state);
-  if (!found) {
-    return confirmed.has(key);
-  }
-  remember(confirmed, key);
-  return true;
+  return found || state.tries.marked(copy, "own");
 }
 
 /**
  * Counts one more check of a reply whose original message is not found, and says whether it waited enough: true at
  * the third check, as for a message that cannot be read, and at every later try of the same message, which a change
- * that defers its decision after the wait brings.
+ * that defers its decision after the wait brings. Both are kept in the stored record of tries until the message is
+ * decided.
  */
-function awaitedReply(state: AppState, key: string): boolean {
-  const awaited = awaitedReplies(state);
-  if (awaited.has(key)) {
+function awaitedReply(state: AppState, copy: string, now: number): boolean {
+  if (state.tries.marked(copy, "awaited")) {
     return true;
   }
-  if (!lastUnreadableTry(state, `reply-wait ${key}`)) {
+  if (!state.tries.last(copy, "reply-wait", UNREADABLE_TRIES, now)) {
     return false;
   }
-  remember(awaited, key);
+  state.tries.mark(copy, "awaited", now);
   return true;
 }
 
@@ -1124,6 +1099,10 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   // What tells who sent a forwarded message, as the sender is resolved: a request goes only while it holds.
   const resolvedWith = forwardResolution(state.settings);
   const effective = await reader.effectiveSender(state);
+  // The identity of the message, by which its tries are counted and its requests noted.
+  const copy = await processedId(message);
+  /** Counts one more try of a kind for this message, and says whether it was the last one: the third. */
+  const lastTry = (kind: TryKind): boolean => state.tries.last(copy, kind, UNREADABLE_TRIES, now());
   const observing = (): boolean => state.settings.observation;
   // With the settings as they are when asked, the Inbox folders tell which folders are monitored.
   const inboxes = deps.specialFolders.inbox;
@@ -1313,7 +1292,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   if (effective.source === "unreadable") {
     // Thunderbird failed to parse the sender, or to read a part that names it: without a list lookup nothing is
     // decided, and nothing is sent. The third time the message is left where it is.
-    return lastUnreadableTry(state, `${message.accountId} ${message.id}`) ? finish("no-verdict", "none", REASONS.unreadable, "") : defer();
+    return lastTry("unreadable") ? finish("no-verdict", "none", REASONS.unreadable, "") : defer();
   }
 
   // Several authors in From, one of them on a list although the sender is not, or one blocked and one trusted: whom
@@ -1348,12 +1327,11 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     // While the user keeps replies away from AI services, a reply in a conversation with a trusted sender is kept too.
     const trustedToo = state.settings.neverSendReplies;
     const lookup = ids.length > 0 ? await learnRepliedTo(deps, message, ids, true, trustedToo) : NOT_A_REPLY;
-    const key = `${message.accountId} ${message.id}`;
-    answersOwn = answersOwnMessage(state, key, lookup.found);
+    answersOwn = answersOwnMessage(state, copy, lookup.found, now());
     inTrustedThread = lookup.trusted && !answersOwn;
     replyUnchecked = lookup.unchecked && !answersOwn && !inTrustedThread;
     threadUnknown = ids.length > 0 && !trustedToo;
-    if (lookup.incomplete && listed() === null && !lastUnreadableTry(state, `reply ${key}`)) {
+    if (lookup.incomplete && listed() === null && !lastTry("reply-incomplete")) {
       // The user's message was found, but a recipient of it could not be read, and it may be this sender: the decision
       // waits, at most three times, as for a sent message of a Sent folder whose recipients cannot be read. The
       // message answers the user's own all the same.
@@ -1374,11 +1352,11 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
       }
       if (replyUnchecked) {
         // Whether it answers the user's own message is not known: it waits, and the third time it stays, not sent.
-        return lastUnreadableTry(state, `reply-check ${key}`) ? finish("no-verdict", "none", REASONS.replyUnchecked, "") : defer();
+        return lastTry("reply-check") ? finish("no-verdict", "none", REASONS.replyUnchecked, "") : defer();
       }
     }
     unfound = ids.length > 0 && !answersOwn;
-    if (unfound && listed() === null && !awaitedReply(state, key)) {
+    if (unfound && listed() === null && !awaitedReply(state, copy, now())) {
       // None of them is the user's own message yet: a message sent from another device is found only once Thunderbird
       // has loaded its Sent folder. The decision waits, and the third time it goes on as before.
       return defer();
@@ -1459,7 +1437,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
       return finish("no-verdict", "none", REASONS.encrypted, "");
     }
     if (encryption === "unreadable") {
-      return lastUnreadableTry(state, `${message.accountId} ${message.id}`) ? finish("no-verdict", "none", REASONS.unreadable, "") : defer();
+      return lastTry("unreadable") ? finish("no-verdict", "none", REASONS.unreadable, "") : defer();
     }
     return null;
   };
@@ -1499,7 +1477,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   let payload = await reader.payload(effective);
   if (payload.withheld === "unreadable") {
     // Its encryption cannot be told, or Thunderbird did not give its text: the message waits for the next check.
-    if (!lastUnreadableTry(state, `${message.accountId} ${message.id}`)) {
+    if (!lastTry("unreadable")) {
       return defer();
     }
     if (payload.textUnread !== true) {
@@ -1536,7 +1514,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   // Then consent and the grants, and then everything again: a change cancels, the note goes, and the message is decided
   // again by a later check.
   const reserve = async (point: AccessPoint): Promise<() => Promise<void>> => {
-    const dispatch = { accountId: message.accountId, account: deps.accountName(message.accountId), copy: await processedId(message), service: point.id, name: point.name, time: now(), test: false };
+    const dispatch = { accountId: message.accountId, account: deps.accountName(message.accountId), copy, service: point.id, name: point.name, time: now(), test: false };
     const release = await state.reserveDispatch(dispatch, !counted, now());
     counted = true;
     return release;
@@ -1712,7 +1690,7 @@ export async function replyOf(deps: ReplyDeps, message: MessageInfo, headers: Pr
   if (ids.length === 0) {
     return "none";
   }
-  if (confirmedReplies(deps.state).has(`${message.accountId} ${message.id}`)) {
+  if (deps.state.tries.marked(await processedId(message), "own")) {
     return "own";
   }
   const lookup = await learnRepliedTo(deps, message, ids, false, true);

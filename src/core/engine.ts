@@ -23,7 +23,7 @@ import { NOT_SPAM_SAMPLE_PAYLOAD, SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort } from "./ports";
 import { folderKey, FolderNotFound, sameFolder } from "./ports";
 import { legacyProcessedId, PROCESSED_KEEP_DAYS, processedId } from "./processed";
-import { forwardResolution, reserveThenCheck, TryCounter } from "./recent";
+import { forwardResolution, reserveThenCheck } from "./recent";
 import { isSpam } from "./score";
 import type { AppState, ProcessedKind } from "./state";
 import type { AccessPoint, Entry, FolderRef, ListName, LogEntry, MessageInfo, OutputCap, Scope, Sender, Settings, Target } from "./types";
@@ -453,12 +453,6 @@ export class Engine {
    * which runs before every decision of a job.
    */
   private sentUnread = new Set<string>();
-  /**
-   * Per sent message (its identity), how many watches in a row could not read its recipients. In memory: a restart
-   * only means more watches.
-   */
-  private readonly sentFailures = new TryCounter(SENT_UNREADABLE_WATCHES);
-
   constructor(private readonly deps: EngineDeps) {}
 
   private warn(message: string, error?: unknown): void {
@@ -641,14 +635,15 @@ export class Engine {
             changed += learned.changed;
             // One the user did not write is recorded: it teaches nothing, now or later.
             if (learned.unreadable === null) {
-              this.sentFailures.forget(seen.id);
               fresh.push(seen.id);
               continue;
             }
             // Its recipients could not be read, so someone the user wrote to may not be on the white list: the message
             // is read again by the next watch, and the account's mail from unknown senders waits meanwhile. The third
-            // watch that cannot read it records it as unreadable, says so in the Log, and the wait ends.
-            if (this.sentFailures.last(seen.id)) {
+            // watch that cannot read it records it as unreadable, says so in the Log, and the wait ends. The watches are
+            // counted in the stored record of tries (see MessageTries), so that they add up across unloads of the
+            // background page; recording the message drops its count.
+            if (state.tries.last(seen.id, "sent", SENT_UNREADABLE_WATCHES, now())) {
               unreadable.push({ message, id: seen.id });
               continue;
             }
@@ -662,6 +657,8 @@ export class Engine {
           for (const { message, id } of unreadable) {
             await state.log(this.sentUnreadableEntry(context, message, id), { kind: "sent", ids: [id], now: now() });
           }
+          // A count that could not be stored only means one more watch after an unload.
+          await state.saveTries(now()).catch((error: unknown) => this.warn("The tries of a sent message could not be stored", error));
           if (!reading || !watched(folder)) {
             break;
           }
@@ -1052,6 +1049,10 @@ export class Engine {
       });
     }
     if (isDeferred(entry)) {
+      // What was counted for a message that waits for the next check (a text that could not be read, the message a reply
+      // answers) is stored now, so that the next check goes on from it, also after an unload of the background page. A
+      // count that cannot be stored only means one more try then.
+      await state.saveTries(now()).catch((error: unknown) => this.warn("The tries of a message could not be stored", error));
       if (!listedByVerdict(entry, state.entries)) {
         // The decision was not made (something changed meanwhile): the message is not recorded as processed, so that
         // the next check decides it by the state then. Checked before the copy is added, since a new object is no
