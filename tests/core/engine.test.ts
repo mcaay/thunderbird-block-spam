@@ -1073,8 +1073,10 @@ describe("learning from sent mail", () => {
     const h = await harness();
     h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["anna@client.example"], date: h.clock.now - DAY, headers: { "delivered-to": ["me@mycompany.example"] } });
     h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["bob@partner.example"], date: h.clock.now - DAY });
+    // A message sent to oneself holds nobody: it is not kept.
+    h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["me@mycompany.example"], date: h.clock.now - DAY, headers: { "delivered-to": ["me@mycompany.example"] } });
     const progress = await h.engine.scan({ from: null, to: null }, () => undefined, () => false);
-    expect(progress).toMatchObject({ scanned: 2, skipped: 0, added: 1, errors: [] });
+    expect(progress).toMatchObject({ scanned: 3, skipped: 0, added: 1, errors: [] });
     expect(h.state.pendingSent.all()).toHaveLength(1);
     expect(h.state.entries.has(entryKey("domain", "client.example", "all"))).toBe(false);
   });

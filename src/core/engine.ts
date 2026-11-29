@@ -757,11 +757,12 @@ export class Engine {
   private async keepPending(message: MessageInfo, own: ReadonlySet<string>): Promise<{ error: unknown } | null> {
     const { state } = this.deps;
     const { addresses, unreadable } = await recipientsOf(message, (raw) => this.parsedAddresses(raw));
-    const folder = message.folder === null ? null : { ...message.folder };
-    await state.pendingSent.add(
-      { accountId: message.accountId, messageId: message.headerMessageId, copy: await processedId(message), folder },
-      pendingTargets(addresses, own, state.publicDomains),
-    );
+    const targets = pendingTargets(addresses, own, state.publicDomains);
+    // A message only to the user's own addresses (one sent to oneself) holds nobody and would teach nobody.
+    if (targets.length > 0) {
+      const folder = message.folder === null ? null : { ...message.folder };
+      await state.pendingSent.add({ accountId: message.accountId, messageId: message.headerMessageId, copy: await processedId(message), folder }, targets);
+    }
     return unreadable;
   }
 
