@@ -821,6 +821,15 @@
   "listsHiddenCharacter": {
     "message": "Zawiera niewidoczny znak, więc nigdy nie pasuje do poczty. Usuń wpis i dodaj adres ponownie."
   },
+  "scanNoSentFolder_one": {
+    "message": "Thunderbird nie zna folderu wysłanej poczty konta $2. Jeśli wysyłasz z niego pocztę, wybierz ten folder w panelu $3, w części $4, i przeskanuj ponownie; jeśli nigdy tego nie robisz, chroń je bez skanowania."
+  },
+  "scanNoSentFolder_few": {
+    "message": "Thunderbird nie zna folderów wysłanej poczty kont $2. Jeśli wysyłasz z nich pocztę, wybierz ich foldery w panelu $3, w części $4, i przeskanuj ponownie; jeśli nigdy tego nie robisz, chroń je bez skanowania."
+  },
+  "scanNoSentFolder_many": {
+    "message": "Thunderbird nie zna folderów wysłanej poczty kont $2. Jeśli wysyłasz z nich pocztę, wybierz ich foldery w panelu $3, w części $4, i przeskanuj ponownie; jeśli nigdy tego nie robisz, chroń je bez skanowania."
+  },
   "importPublicRemoved": {
     "message": "Plik traktuje $1 jako domeny firmowe: każdy nadawca z takiej domeny jest wtedy zaufany lub blokowany razem z całą domeną, a Twój adres w niej sprawia, że zaufany jest cały dostawca."
   },

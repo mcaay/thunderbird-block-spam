@@ -821,6 +821,15 @@
   "listsHiddenCharacter": {
     "message": "Holds an invisible character, so it never matches mail. Remove it and add the address again."
   },
+  "scanNoSentFolder_one": {
+    "message": "Thunderbird knows no Sent folder of $2. If you send mail from it, choose that folder under $3, $4, and scan again; if you never do, protect it without the scan."
+  },
+  "scanNoSentFolder_few": {
+    "message": "Thunderbird knows no Sent folder of $2. If you send mail from them, choose their Sent folders under $3, $4, and scan again; if you never do, protect them without the scan."
+  },
+  "scanNoSentFolder_many": {
+    "message": "Thunderbird knows no Sent folder of $2. If you send mail from them, choose their Sent folders under $3, $4, and scan again; if you never do, protect them without the scan."
+  },
   "importPublicRemoved": {
     "message": "The file treats $1 as company domains: every sender there is then trusted or blocked as one domain, and your own address there makes the whole provider trusted."
   },

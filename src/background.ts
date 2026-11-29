@@ -41,7 +41,7 @@ import { COMMAND_LABELS, COMMANDS, isCommandName } from "./core/commandNames";
 import type { CommandName } from "./core/commandNames";
 import { errorText } from "./core/decision";
 import { applySettingsPatch, manualEntry } from "./core/edit";
-import { accountAsksAi, accountProtected, accountProtectedSince, accountWaitsForScan, chosenFolders, coverageOf, folderFactsOf, mayJoin, newScreeningFolders, refusedFolders, resolveSentFolders, scanResult, screeningFolderPaths, unscannedAccounts, withAccountAi, withAccountSwitch } from "./core/folders";
+import { accountAsksAi, accountProtected, accountProtectedSince, accountWaitsForScan, chosenFolders, coverageOf, folderFactsOf, mayJoin, newScreeningFolders, refusedFolders, resolveSentFolders, scanResult, screeningFolderPaths, unscannedAccounts, withAccountAi, withAccountSwitch, withoutSentFolder } from "./core/folders";
 import type { FolderFacts } from "./core/folders";
 import { Engine, stopsBeforeNow } from "./core/engine";
 import type { CommandUndo, LogActionUndo, ScanProgress } from "./core/engine";
@@ -718,10 +718,15 @@ let unscannedProtected: string[] = [];
 /** Accounts whose automatic scan started in this session: one that failed or was cancelled is not repeated by itself. */
 const autoScanned = new Set<string>();
 
-/** The accounts there are and the Sent folders a scan reads now. */
-async function sentFacts(state: AppState): Promise<{ accountIds: string[]; sent: FolderRef[] }> {
-  const [accounts, sentDefaults] = await Promise.all([mail.accounts(), mail.specialFolders("sent")]);
-  return { accountIds: accounts.map((account) => account.id), sent: resolveSentFolders(sentDefaults, state.settings) };
+/**
+ * The accounts there are, the Sent folders a scan reads now, and the accounts with an Inbox and no Sent folder, of
+ * which a scan reads nothing (see withoutSentFolder).
+ */
+async function sentFacts(state: AppState): Promise<{ accountIds: string[]; sent: FolderRef[]; noSent: string[] }> {
+  const [accounts, sentDefaults, inboxes] = await Promise.all([mail.accounts(), mail.specialFolders("sent"), mail.specialFolders("inbox")]);
+  const accountIds = accounts.map((account) => account.id);
+  const sent = resolveSentFolders(sentDefaults, state.settings);
+  return { accountIds, sent, noSent: withoutSentFolder(accountIds, sent, inboxes) };
 }
 
 /**
@@ -740,7 +745,7 @@ async function coverAccounts(): Promise<void> {
     return;
   }
   const { state, engine } = app;
-  const { accountIds, sent } = await sentFacts(state);
+  const { accountIds, sent, noSent } = await sentFacts(state);
   if (app?.state !== state) {
     return;
   }
@@ -750,7 +755,9 @@ async function coverAccounts(): Promise<void> {
     // No account to scan again: as before, such an installation counts as not scanned.
     await state.setScanned([]);
   }
-  const unscanned = unscannedAccounts(accountIds, sent, state.scanned ?? []);
+  // An account with an Inbox and no Sent folder waits like one whose Sent folder gave nothing, until a Sent folder of it
+  // is chosen and read, or the user protects it without the scan.
+  const unscanned = unscannedAccounts(accountIds, sent, state.scanned ?? [], noSent);
   if (legacy || (state.scanned ?? []).length > 0) {
     const now = Date.now();
     let switches = state.settings.accountSwitches;
@@ -779,8 +786,12 @@ async function coverAccounts(): Promise<void> {
     // Every account protected now can send from now on: covered by a scan, or protected by the user without it.
     await state.recordCouldSend(accountIds.filter((accountId) => accountProtected(state.settings, accountId)));
   }
-  unscannedProtected = unscanned.filter((accountId) => accountProtected(state.settings, accountId));
-  const waiting = accountIds.filter((accountId) => accountWaitsForScan(state.settings, accountId) && !autoScanned.has(accountId));
+  // One without a Sent folder that the user protects without the scan has nothing a scan could read: it counts as read.
+  const skippedWithoutSent = (accountId: string): boolean =>
+    noSent.includes(accountId) && state.settings.accountSwitches.some((item) => item.accountId === accountId && item.scan === "skipped");
+  unscannedProtected = unscanned.filter((accountId) => accountProtected(state.settings, accountId) && !skippedWithoutSent(accountId));
+  // A scan reads nothing of an account without a Sent folder: none is started for it.
+  const waiting = accountIds.filter((accountId) => accountWaitsForScan(state.settings, accountId) && !autoScanned.has(accountId) && !noSent.includes(accountId));
   if (waiting.length > 0 && scan?.progress.running !== true) {
     for (const accountId of waiting) {
       autoScanned.add(accountId);
@@ -997,6 +1008,8 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
   scanJob = engineJob(async () => {
     // What the scan reads, taken as it starts: only that counts as scanned when it has run to its end.
     let reads: ReturnType<typeof coverageOf> | null = null;
+    /** The accounts with an Inbox and no Sent folder as the scan starts: it reads nothing of them. */
+    let noSent: string[] = [];
     // How many messages each Sent folder gave (by folderKey): the progress names the folder that is being read.
     const counted = new Map<string, number>();
     let seen = 0;
@@ -1004,6 +1017,7 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
       if (app?.engine === engine) {
         const facts = await sentFacts(app.state);
         reads = coverageOf(facts.accountIds, facts.sent);
+        noSent = facts.noSent;
       }
       current.progress = await engine.scan(
         { from, to },
@@ -1028,7 +1042,7 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
       // loaded it yet, also when another folder of its account gave mail. Its account waits like one that came after the
       // scan, and the automatic scan is not started for it again now.
       const gave = await foldersThatGave(reads, counted, from !== null || to !== null).catch(() => new Set<string>());
-      const result = scanResult(reads, (folder) => gave.has(folderKey(folder)), state.scanned ?? []);
+      const result = scanResult(reads, (folder) => gave.has(folderKey(folder)), state.scanned ?? [], noSent);
       const nothing = [...new Set(result.missing.map((folder) => folder.accountId))];
       for (const accountId of nothing) {
         autoScanned.add(accountId);
@@ -1036,7 +1050,7 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
       await afterCompleteScan(state, result.read, from, result.whole).catch((error: unknown) => console.error("Block Spam: the end of the scan could not be stored", error));
       // Named only while no scan read it, earlier or now.
       const facts = await sentFacts(state).catch(() => null);
-      const unscanned = facts === null ? null : unscannedAccounts(facts.accountIds, facts.sent, state.scanned ?? []);
+      const unscanned = facts === null ? null : unscannedAccounts(facts.accountIds, facts.sent, state.scanned ?? [], facts.noSent);
       current.empty = unscanned === null ? nothing : nothing.filter((accountId) => unscanned.includes(accountId));
       current.emptyFolders = result.missing.filter((folder) => current.empty.includes(folder.accountId));
     }

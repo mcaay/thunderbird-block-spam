@@ -66,17 +66,28 @@ export function withCoverage(scanned: readonly ScannedAccount[], read: readonly 
 }
 
 /**
+ * The accounts that have an Inbox and no Sent folder, after the added and removed lists: a scan reads nothing of them,
+ * so nothing shows that their mail does not come from people the user wrote to. They count as read only when the user
+ * protects them without the scan, see unscannedAccounts.
+ */
+export function withoutSentFolder(accountIds: readonly string[], sentFolders: readonly FolderRef[], inboxes: readonly FolderRef[]): string[] {
+  return accountIds.filter((accountId) => inboxes.some((folder) => folder.accountId === accountId) && !sentFolders.some((folder) => folder.accountId === accountId));
+}
+
+/**
  * What a scan that ran to its end read, folder by folder. `reads` is what it was to read (see coverageOf), `gave`
  * tells whether a folder gave the scan its contents: messages, or a folder confirmed to hold none. The record of an
  * account takes the folders read now and those an earlier complete scan read (`scanned`); an account with Sent folders
  * none of which is read so is not recorded, and one without a Sent folder is. `whole` names the accounts all of whose
- * Sent folders are read, `missing` the folders whose contents were not there and that no scan read: Thunderbird may not
- * have loaded them, so their account is not covered.
+ * Sent folders are read, but none of `noSent` (see withoutSentFolder), of which the scan read nothing; `missing` the
+ * folders whose contents were not there and that no scan read: Thunderbird may not have loaded them, so their account
+ * is not covered.
  */
 export function scanResult(
   reads: readonly ScannedAccount[],
   gave: (folder: FolderRef) => boolean,
   scanned: readonly ScannedAccount[],
+  noSent: readonly string[] = [],
 ): { read: ScannedAccount[]; whole: string[]; missing: FolderRef[] } {
   const read: ScannedAccount[] = [];
   const whole: string[] = [];
@@ -89,18 +100,21 @@ export function scanResult(
       continue;
     }
     read.push({ accountId: item.accountId, folders });
-    if (folders.length === item.folders.length) {
+    if (folders.length === item.folders.length && !noSent.includes(item.accountId)) {
       whole.push(item.accountId);
     }
   }
   return { read, whole, missing };
 }
 
-/** The accounts that no complete scan read, or one of whose Sent folders it did not read. */
-export function unscannedAccounts(accountIds: readonly string[], sentFolders: readonly FolderRef[], scanned: readonly ScannedAccount[]): string[] {
+/**
+ * The accounts that no complete scan read, or one of whose Sent folders it did not read, and those of `noSent` (see
+ * withoutSentFolder), whatever a record says: no scan reads anything of them.
+ */
+export function unscannedAccounts(accountIds: readonly string[], sentFolders: readonly FolderRef[], scanned: readonly ScannedAccount[], noSent: readonly string[] = []): string[] {
   return accountIds.filter((accountId) => {
     const record = scanned.find((item) => item.accountId === accountId);
-    return record === undefined || sentFolders.some((folder) => folder.accountId === accountId && !record.folders.includes(folder.path));
+    return noSent.includes(accountId) || record === undefined || sentFolders.some((folder) => folder.accountId === accountId && !record.folders.includes(folder.path));
   });
 }
 

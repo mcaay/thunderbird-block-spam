@@ -19,7 +19,7 @@ import type { Child, Keyed } from "../dom";
 import { formatDate, formatLogTime, formatScore, formatShortTime } from "../format";
 import { icon } from "../icons";
 import { logReader } from "../logData";
-import { accountName, forgetAccounts } from "../model";
+import { accountName, forgetAccounts, waitingWithoutSent } from "../model";
 import type { Model } from "../model";
 import { requestMailConsent } from "../permissions";
 import { actsOnUnknownSenders } from "../../core/problems";
@@ -332,16 +332,20 @@ export function overviewSection(shell: Shell): Section {
         // Accounts that came after the scan are protected once a scan has read their sent mail. Until then nothing of theirs is sent or moved.
         // Those whose Sent folders gave the last scan no message are named apart: Thunderbird may not have loaded them yet.
         const found = scanning ? [] : (current.status.scan?.empty ?? []);
-        const waiting = problem.accountIds.filter((id) => !found.includes(id)).map((id) => isolated(accountName(current, id)));
-        const nothing = problem.accountIds.filter((id) => found.includes(id)).map((id) => emptyAccountName(current, id));
+        // Those with an Inbox and no Sent folder are named apart too: a scan reads nothing of them until a Sent folder is chosen.
+        const noSent = waitingWithoutSent(current, problem.accountIds);
+        const waiting = problem.accountIds.filter((id) => !found.includes(id) && !noSent.includes(id)).map((id) => isolated(accountName(current, id)));
+        const nothing = problem.accountIds.filter((id) => found.includes(id) && !noSent.includes(id)).map((id) => emptyAccountName(current, id));
+        const noSentNames = noSent.map((id) => isolated(accountName(current, id)));
         const text = [
           ...(problem.acting ? [beforeScanText(problem, on)] : []),
           ...(waiting.length === 0
             ? []
             : [scanning ? tn("warnScanWaitingRunning", waiting.length, waiting.join(", ")) : tn("warnScanWaiting", waiting.length, waiting.join(", "))]),
           ...(nothing.length === 0 ? [] : [tn("scanNothingFound", nothing.length, nothing.join(", "))]),
+          ...(noSentNames.length === 0 ? [] : [tn("scanNoSentFolder", noSentNames.length, noSentNames.join(", "), t("catLearning"), t("sentFoldersTitle"))]),
         ].join(" ");
-        const scanButton: HTMLButtonElement = button(t(nothing.length > 0 ? "scanAgain" : "scanStart"), () => void whileBusy(scanButton, () => guard(startFullScan)));
+        const scanButton: HTMLButtonElement = button(t(nothing.length > 0 || noSent.length > 0 ? "scanAgain" : "scanStart"), () => void whileBusy(scanButton, () => guard(startFullScan)));
         scanButton.dataset.focus = "scan-first";
         if (scanning) {
           // The scan is running and has not learned anyone yet: the button has nothing to start, and step 1 below shows its progress.

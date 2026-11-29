@@ -2841,6 +2841,38 @@ describe("the scan of the sent mail, remembered", () => {
     expect(fake.notificationIds.filter((id) => id === "joined-ai")).toHaveLength(1);
   });
 
+  it("keeps an account with an Inbox and no Sent folder waiting, also when an earlier scan recorded it, until it is protected without the scan", async () => {
+    const now = Date.now();
+    // The Sent folder is removed from the list: Thunderbird knows none of this account, and a scan reads nothing of it.
+    const settings = { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000, sentFoldersRemoved: [{ accountId: "account1", path: "/Sent" }] };
+    const point = accessPoint({ id: "ai", type: "openai-chat", endpoint: COLLECTOR });
+    const recorded = { lastTick: now - 1000, hostId: "urn:uuid:host", scanned: [{ accountId: "account1", folders: [] }], scanFrom: null, mailConsentSeen: false };
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: settings, [KEY_ACCESS_POINTS]: [point], [KEY_META]: recorded });
+    fake.granted.add("https://collector.example/*");
+    const stranger = { ...FakeBrowser.header(7, "Pitch <pitch@vendor.example>"), date: new Date(now) };
+    fake.folderMessages.set("f-inbox", [stranger]);
+    const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.1" } }] }));
+    const background = await loadBackground(fake, http.fetch);
+    await settle();
+    expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toMatchObject([{ accountId: "account1", on: false, scan: "waiting" }]);
+    // No scan is started for it: it would read nothing. Its mail waits, and nothing of it is sent.
+    const status = await background.send("getStatus", {});
+    expect(status).toMatchObject({ ok: true, result: { scan: null } });
+    background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, stranger.folder, { id: null, messages: [stranger] });
+    await settle();
+    expect(http.requests).toHaveLength(0);
+    // Protected without the scan: there is nothing a scan could read, so the setup counts as done and its mail is handled.
+    expect(await background.send("setAccountProtection", { accountId: "account1", on: true })).toEqual({ ok: true, result: null });
+    await settle();
+    expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toMatchObject([{ accountId: "account1", on: true, scan: "skipped" }]);
+    expect(await scanComplete(background)).toBe(true);
+    const later = { ...FakeBrowser.header(8, "Pitch <pitch@vendor.example>"), date: new Date(Date.now() + 1000) };
+    fake.folderMessages.set("f-inbox", [later]);
+    background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, later.folder, { id: null, messages: [later] });
+    await settleUntil(() => http.requests.length > 0);
+    expect(http.requests).toHaveLength(1);
+  });
+
   it("announces an account whose earlier scan read only some of its Sent folders, when it becomes protected after its scan or when the unread folder goes", async () => {
     const now = Date.now();
     // An earlier scan read /Sent of the account; its second Sent folder gave nothing, so it waited and never sent.
