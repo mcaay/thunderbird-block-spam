@@ -12,7 +12,7 @@ import { accountAsksAi, accountProtected, accountProtectedSince, resolveMonitore
 import { learnRecipients, syncIdentities } from "./learning";
 import { entryKey, keyOf, matchSender } from "./lists";
 import type { EntryMap } from "./lists";
-import { REASON_UNDECIDED } from "./log";
+import { logEntry, REASON_UNDECIDED } from "./log";
 import { applyLogAction, expectsMove } from "./logAction";
 import type { LogAction, LogChange } from "./logAction";
 import { moveMessages } from "./move";
@@ -313,25 +313,9 @@ function sentFields(sent: readonly Dispatch[]): Pick<LogEntry, "sentTo" | "sentT
  * The log entry of a decision that was not made after its mail went to a service: it records where the mail went
  * and decides nothing. The message stays open, so that the next check decides it by the state then.
  */
-function undecided(entry: LogEntry, sent: readonly Dispatch[]): LogEntry {
-  return {
-    time: entry.time,
-    accountId: entry.accountId,
-    account: entry.account,
-    sender: entry.sender,
-    via: entry.via,
-    subject: entry.subject,
-    outcome: "no-verdict",
-    action: "none",
-    score: null,
-    accessPoint: "",
-    reason: REASON_UNDECIDED,
-    detail: "",
-    observed: false,
-    test: false,
-    messageId: entry.messageId,
-    ...sentFields(sent),
-  };
+function undecided(message: MessageInfo, entry: LogEntry, sent: readonly Dispatch[]): LogEntry {
+  const { time, account, sender, via } = entry;
+  return logEntry(message, time, account, { sender, via, outcome: "no-verdict", reason: REASON_UNDECIDED, ...sentFields(sent) });
 }
 
 export class Engine {
@@ -799,23 +783,11 @@ export class Engine {
       entry = await decideMessage(this.decisionDeps(context, sent), message);
     } catch (error) {
       // Every failure leaves mail where it is. The message is not retried.
-      entry = {
-        time: now(),
-        accountId: message.accountId,
-        account: context.accountName(message.accountId),
-        sender: "",
-        via: "",
-        subject: message.subject,
-        outcome: "error",
-        action: "none",
-        score: null,
-        accessPoint: "",
+      entry = logEntry(message, now(), context.accountName(message.accountId), {
         reason: "failed",
         detail: errorText(error),
         observed: state.settings.observation,
-        test: false,
-        messageId: message.headerMessageId,
-      };
+      });
     }
     this.readHeaders = null;
     if (isDeferred(entry)) {
@@ -825,7 +797,7 @@ export class Engine {
         // longer the deferred one. Mail that went to a service before that stays on the record: an entry says where
         // it went, and decides nothing.
         if (sent.length > 0) {
-          await state.log({ ...undecided(entry, sent), ...copyOf(message, id) });
+          await state.log({ ...undecided(message, entry, sent), ...copyOf(message, id) });
         }
         return;
       }
@@ -912,24 +884,15 @@ export class Engine {
             release.push({
               message,
               sender: effective.sender,
-              entry: {
-                time: now(),
-                accountId: message.accountId,
-                account: context.accountName(message.accountId),
+              entry: logEntry(message, now(), context.accountName(message.accountId), {
                 sender: effective.sender.address,
                 via: effective.forwarder ?? "",
-                subject: message.subject,
                 outcome: "released",
                 action: "inbox",
-                score: null,
-                accessPoint: "",
                 reason: REASONS.whitelisted,
                 detail: `${match.value} [${match.scope}]`,
-                observed: false,
-                test: false,
-                messageId: message.headerMessageId,
                 ...copyOf(message, await processedId(message)),
-              },
+              }),
             });
           }
         }
@@ -1482,23 +1445,15 @@ export class Engine {
       const effective = await reader.effectiveSender(state);
       // The user asked for the test, so every request may go, and each service that gets the mail is on the record.
       const sent: Dispatch[] = [];
-      const tested = async (fields: Pick<LogEntry, "outcome" | "reason" | "detail">): Promise<LogEntry> => ({
-        time: now(),
-        accountId: message.accountId,
-        account: context.accountName(message.accountId),
-        sender: effective.sender?.address ?? "",
-        via: effective.forwarder ?? "",
-        subject: message.subject,
-        action: "none",
-        score: null,
-        accessPoint: "",
-        observed: false,
-        test: true,
-        messageId: message.headerMessageId,
-        ...fields,
-        ...copyOf(message, await processedId(message)),
-        ...sentFields(sent),
-      });
+      const tested = async (fields: Pick<LogEntry, "outcome" | "reason" | "detail">): Promise<LogEntry> =>
+        logEntry(message, now(), context.accountName(message.accountId), {
+          sender: effective.sender?.address ?? "",
+          via: effective.forwarder ?? "",
+          test: true,
+          ...fields,
+          ...copyOf(message, await processedId(message)),
+          ...sentFields(sent),
+        });
       if (!accountAsksAi(state.settings, message.accountId)) {
         // The user keeps this account away from AI services, and a test does not send its mail either: nothing more
         // of it is read, and it counts as not scored.

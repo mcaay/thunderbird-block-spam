@@ -2,7 +2,7 @@
 
 import type { LogMeta } from "./keys";
 import { asArray, asBoolean, asNumber, asOneOf, asRecord, asString, ValidationError } from "./settings";
-import type { Action, FolderRef, LogEntry, Outcome } from "./types";
+import type { Action, FolderRef, LogEntry, MessageInfo, Outcome } from "./types";
 
 /** Each logged decision rewrites the newest chunk, so chunks are kept small. */
 export const LOG_CHUNK_SIZE = 50;
@@ -21,6 +21,28 @@ export const REASON_UNDECIDED = "undecided";
 
 export { EMPTY_LOG_META, logChunkKey } from "./keys";
 export type { LogMeta } from "./keys";
+
+/** The entry about a message in an account of this name, with nothing decided: `fields` on top of the empty values. */
+export function logEntry(message: MessageInfo, time: number, account: string, fields: Partial<LogEntry> = {}): LogEntry {
+  return {
+    time,
+    accountId: message.accountId,
+    account,
+    sender: "",
+    via: "",
+    subject: message.subject,
+    outcome: "error",
+    action: "none",
+    score: null,
+    accessPoint: "",
+    reason: "",
+    detail: "",
+    observed: false,
+    test: false,
+    messageId: message.headerMessageId,
+    ...fields,
+  };
+}
 
 export interface LogWrite {
   meta: LogMeta;

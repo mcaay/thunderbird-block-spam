@@ -10,6 +10,7 @@ import { resolveEffectiveSender } from "./forward";
 import type { EffectiveSender } from "./forward";
 import { learnRecipients } from "./learning";
 import { entryKey, keyOf, matchSender } from "./lists";
+import { logEntry } from "./log";
 import { processedId } from "./processed";
 import { MoveCancelled, moveMessages } from "./move";
 import { buildPayload, MAX_BODY_MESSAGE_SIZE, SAMPLE_PAYLOAD } from "./payload";
@@ -583,23 +584,10 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
   const listed = (): Entry | null =>
     effective.sender === null ? null : matchSender(state.entries, effective.sender, message.accountId);
 
-  const entry: LogEntry = {
-    time: now(),
-    accountId: message.accountId,
-    account: deps.accountName(message.accountId),
+  const entry = logEntry(message, now(), deps.accountName(message.accountId), {
     sender: effective.sender?.address ?? "",
     via: effective.forwarder ?? "",
-    subject: message.subject,
-    outcome: "error",
-    action: "none",
-    score: null,
-    accessPoint: "",
-    reason: "",
-    detail: "",
-    observed: false,
-    test: false,
-    messageId: message.headerMessageId,
-  };
+  });
   const defer = (): LogEntry => {
     deferredEntries.add(entry);
     return entry;
