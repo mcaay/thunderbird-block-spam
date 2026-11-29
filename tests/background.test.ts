@@ -1976,6 +1976,21 @@ describe("the models of a service that is not saved yet", () => {
     expect(stored(fake)).toEqual([saved]);
     expect(await background.send("listModelsFor", { id: "gone", definition: draft, apiKey: null })).toEqual({ ok: false, error: "errorAccessPointGone" });
   });
+
+  it("lists the models of a ChatGPT plan with the sign-in of the stored service, and of none without one", async () => {
+    const auth = { clientId: "c", subject: "s", email: "", idToken: "", accessToken: "a", refreshToken: "r", expiresAt: Date.now() + 3_600_000, earliestRefreshAt: 0, scopes: [] };
+    const plan = accessPoint({ id: "plan", name: "ChatGPT plan", type: "chatgpt", endpoint: CHATGPT_RESPONSES_URL, model: "", apiKey: "", auth });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [plan] });
+    fake.granted.add("https://auth.openai.com/*");
+    fake.granted.add("https://api.openai.com/*");
+    const http = fakeFetch(() => jsonResponse({ models: [{ slug: "gpt-6-luna", visibility: "list" }, { slug: "hidden", visibility: "hide" }] }));
+    const background = await loadBackground(fake, http.fetch);
+    const definition = { type: "chatgpt", name: "ChatGPT plan", enabled: true, endpoint: "", model: "" } as const;
+    expect(await background.send("listModelsFor", { id: "plan", definition, apiKey: null })).toEqual({ ok: true, result: [{ id: "gpt-6-luna", label: "gpt-6-luna" }] });
+    expect(http.requests.map((request) => [request.url, request.headers.authorization])).toEqual([[CHATGPT_MODELS_URL, "Bearer a"]]);
+    expect(await background.send("listModelsFor", { id: null, definition, apiKey: null })).toMatchObject({ ok: false, error: "errorChatgptNeedsSignIn" });
+    expect(http.requests).toHaveLength(1);
+  });
 });
 
 describe("showing something in the settings page from the popup", () => {
