@@ -172,10 +172,10 @@ export class ThunderbirdMail implements MailPort {
     return emailsOf(await browser.messengerUtilities.parseMailboxString(raw));
   }
 
-  async headers(messageId: number): Promise<Record<string, string[]>> {
+  async headers(messageId: number, within?: number): Promise<Record<string, string[]>> {
     // A chunked IMAP fetch can leave getHeaders pending indefinitely. The decision then waits for the next check
     // instead of blocking the whole queue.
-    const raw = await withTimeout(browser.messages.getHeaders(messageId), "Timed out reading message headers");
+    const raw = await withTimeout(browser.messages.getHeaders(messageId), "Timed out reading message headers", within);
     const headers: Record<string, string[]> = {};
     for (const [name, values] of Object.entries(raw)) {
       headers[name.toLowerCase()] = Array.isArray(values) ? values.map(String) : [String(values)];
@@ -275,16 +275,16 @@ export class ThunderbirdMail implements MailPort {
 }
 
 /**
- * A native read that can stay pending for ever (a chunked IMAP fetch) rejects after 30 seconds with ReadTimedOut. The
- * native request cannot be cancelled; what it gives later is dropped.
+ * A native read that can stay pending for ever (a chunked IMAP fetch) rejects after `within` milliseconds (30 seconds
+ * unless the caller wants less) with ReadTimedOut. The native request cannot be cancelled; what it gives later is dropped.
  */
-async function withTimeout<T>(read: Promise<T>, message: string): Promise<T> {
+async function withTimeout<T>(read: Promise<T>, message: string, within = READ_TIMEOUT_MS): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       read,
       new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new ReadTimedOut(message)), READ_TIMEOUT_MS);
+        timer = setTimeout(() => reject(new ReadTimedOut(message)), within);
       }),
     ]);
   } finally {

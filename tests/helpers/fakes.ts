@@ -179,7 +179,7 @@ export class FakeMail implements MailPort {
     return fakeParseAddresses(raw);
   }
 
-  async headers(messageId: number): Promise<Record<string, string[]>> {
+  async headers(messageId: number, _within?: number): Promise<Record<string, string[]>> {
     this.headerReads += 1;
     return this.find(messageId).headers ?? {};
   }

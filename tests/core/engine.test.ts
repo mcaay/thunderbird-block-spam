@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AccessPointError, onToolHold } from "../../src/core/chain";
-import { monitoredSince, NEWEST_COUNT, receivedTime, WINDOW_MS } from "../../src/core/engine";
+import { monitoredSince, NEWEST_COUNT, receivedTime, SENT_HEADERS_MS, WINDOW_MS } from "../../src/core/engine";
 import { DIAGNOSTICS } from "../../src/core/diagnostics";
 import type { ScanProgress } from "../../src/core/engine";
 import { withAccountAi } from "../../src/core/folders";
@@ -9,6 +9,7 @@ import { logEntry } from "../../src/core/log";
 import { REASON_SENT_UNREADABLE } from "../../src/core/reasons";
 import { entryKey } from "../../src/core/lists";
 import type { SendGuard } from "../../src/core/ports";
+import { ReadTimedOut } from "../../src/core/ports";
 import { legacyProcessedId, processedId } from "../../src/core/processed";
 import { Engine } from "../../src/core/engine";
 import { NOT_SPAM_SAMPLE_PAYLOAD, SAMPLE_PAYLOAD } from "../../src/core/payload";
@@ -925,9 +926,24 @@ describe("learning from sent mail", () => {
     await h.engine.tick();
     expect([...h.state.entries.values()].filter((entry) => entry.source === "sent").map((entry) => entry.value)).toEqual(["client.example"]);
     expect(h.state.isProcessed("sent", await processedId(mixed))).toBe(true);
+    // The scan reads no headers: Thunderbird's author, which names the user in all three, decides alone.
+    const reads = h.mail.headerReads;
     const result = await h.engine.scan({ from: null, to: null }, () => undefined, () => false);
-    expect(result).toMatchObject({ scanned: 3, skipped: 2, errors: [] });
-    expect(h.state.entries.has(entryKey("domain", "evil-partner.example", "all"))).toBe(false);
+    expect(result).toMatchObject({ scanned: 3, skipped: 0, errors: [] });
+    expect(h.mail.headerReads).toBe(reads);
+  });
+
+  it("scans by Thunderbird's author alone, without reading a header, also where the headers never come", async () => {
+    const h = await harness();
+    const date = h.clock.now - DAY;
+    h.mail.put(SENT1, { author: "Me <me@mycompany.example>", recipients: ["anna@client.example"], date });
+    h.mail.put(SENT1, { author: "Eve <eve@evil.example>", recipients: ["x@evil-partner.example"], date });
+    h.mail.put(SENT2, { author: "me@gmail.com", recipients: ["bob@partner.example"], date });
+    // An IMAP server that never gives the headers of a copy it does not keep offline.
+    h.mail.headers = () => new Promise<never>(() => undefined);
+    const result = await h.engine.scan({ from: null, to: null }, () => undefined, () => false);
+    expect(result).toMatchObject({ running: false, scanned: 3, skipped: 1, errors: [] });
+    expect([...h.state.entries.values()].filter((entry) => entry.source === "scan").map((entry) => entry.value).sort()).toEqual(["client.example", "partner.example"]);
   });
 
   it("waits for a sent message whose From header cannot be parsed or whose headers cannot be read, as for one whose recipients cannot be read", async () => {
@@ -967,9 +983,9 @@ describe("learning from sent mail", () => {
     await h.engine.tick();
     expect([...h.state.entries.values()].filter((entry) => entry.source === "sent").map((entry) => entry.value).sort()).toEqual(["client.example", "partner.example"]);
     expect(h.state.isProcessed("sent", await processedId(vacation))).toBe(true);
+    // The scan reads no headers, so it cannot tell them: Thunderbird's author, the user, decides.
     const result = await h.engine.scan({ from: null, to: null }, () => undefined, () => false);
-    expect(result).toMatchObject({ scanned: 5, skipped: 3, errors: [] });
-    expect(h.state.entries.has(entryKey("domain", "outreach.example", "all"))).toBe(false);
+    expect(result).toMatchObject({ scanned: 5, skipped: 0, errors: [] });
   });
 
   it("learns nothing from a copy in Sent that a receiving server delivered, unless the account's server verified the user as its author", async () => {
@@ -1002,9 +1018,11 @@ describe("learning from sent mail", () => {
     expect(h.state.isProcessed("sent", await processedId(colleague))).toBe(true);
     expect((h.engine as unknown as { sentUnread: Set<string> }).sentUnread.has("account1")).toBe(false);
 
+    // The scan reads no headers, so only Thunderbird's author decides: it names the user, or a domain of the user's own.
+    const reads = h.mail.headerReads;
     const result = await h.engine.scan({ from: null, to: null }, () => undefined, () => false);
-    expect(result).toMatchObject({ scanned: 5, skipped: 3, errors: [] });
-    expect([...h.state.entries.values()].filter((entry) => entry.value.includes("attacker") || entry.value.includes("colleague-client") || entry.value.includes("foreign"))).toEqual([]);
+    expect(result).toMatchObject({ scanned: 5, skipped: 0, errors: [] });
+    expect(h.mail.headerReads).toBe(reads);
   });
 
   it("tells a delivered copy in Sent also by SPF, ARC, the marks of a spam filter and Exchange's mark of mail from outside", async () => {
@@ -1029,22 +1047,29 @@ describe("learning from sent mail", () => {
     expect([...h.state.entries.values()].filter((entry) => entry.source === "sent").map((entry) => entry.value).sort()).toEqual(["internal.example", "submitted.example"]);
   });
 
-  it("learns nothing from a delivered copy in Sent while the account's server is not known, and waits for a sent message whose headers cannot be read", async () => {
+  it("learns nothing from a delivered copy in Sent while the account's server is not known, and judges a sent message whose headers do not come by its author", async () => {
     const h = await harness();
     h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["b@verified.example"], date: h.clock.now + MINUTE, headers: { "authentication-results": ["mx.mycompany.example; dmarc=pass header.from=mycompany.example"] } });
     const unread = h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["c@later.example"], date: h.clock.now + MINUTE });
+    const stranger = h.mail.put(SENT1, { author: "eve@evil.example", recipients: ["d@evil-partner.example"], date: h.clock.now + MINUTE });
     const headers = h.mail.headers.bind(h.mail);
-    h.mail.headers = async (id) => (id === unread.id ? Promise.reject(new Error("headers unavailable")) : headers(id));
+    const waited: (number | undefined)[] = [];
+    h.mail.headers = async (id, within) => {
+      waited.push(within);
+      return id === unread.id ? Promise.reject(new ReadTimedOut("Timed out reading message headers")) : headers(id);
+    };
     h.clock.now += 5 * MINUTE;
     await h.engine.tick();
     expect(h.state.entries.has(entryKey("domain", "verified.example", "all"))).toBe(false);
-    // Whether the user wrote it is not known: it is read again by the next watch, as one whose recipients cannot be read.
-    expect(h.state.isProcessed("sent", await processedId(unread))).toBe(false);
-    expect((h.engine as unknown as { sentUnread: Set<string> }).sentUnread.has("account1")).toBe(true);
-    h.mail.headers = headers;
-    h.clock.now += 5 * MINUTE;
-    await h.engine.tick();
+    // The watch waits a few seconds for headers, and then Thunderbird's author, the user, decides: it teaches at once.
+    expect(waited.length).toBeGreaterThan(0);
+    expect(waited.every((within) => within === SENT_HEADERS_MS)).toBe(true);
     expect(h.state.entries.has(entryKey("domain", "later.example", "all"))).toBe(true);
+    expect(h.state.isProcessed("sent", await processedId(unread))).toBe(true);
+    expect((h.engine as unknown as { sentUnread: Set<string> }).sentUnread.has("account1")).toBe(false);
+    // Somebody else's author still teaches nothing, and nothing of it is read.
+    expect(h.state.entries.has(entryKey("domain", "evil-partner.example", "all"))).toBe(false);
+    expect(h.state.isProcessed("sent", await processedId(stranger))).toBe(true);
   });
 
   it("keeps a delivered copy of the user's own in Sent while the account's server is not known, holds the mail of its recipients, and decides it once the server is learned", async () => {
@@ -1096,16 +1121,15 @@ describe("learning from sent mail", () => {
     expect((await reload(h.store)).pendingSent.all()).toEqual([]);
   });
 
-  it("counts a copy that waits for the account's server as read by the scan", async () => {
+  it("keeps no copy waiting for the account's server in a scan, which reads no headers", async () => {
     const h = await harness();
     h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["anna@client.example"], date: h.clock.now - DAY, headers: { "delivered-to": ["me@mycompany.example"] } });
     h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["bob@partner.example"], date: h.clock.now - DAY });
-    // A message sent to oneself holds nobody: it is not kept.
     h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["me@mycompany.example"], date: h.clock.now - DAY, headers: { "delivered-to": ["me@mycompany.example"] } });
     const progress = await h.engine.scan({ from: null, to: null }, () => undefined, () => false);
-    expect(progress).toMatchObject({ scanned: 3, skipped: 0, added: 1, errors: [] });
-    expect(h.state.pendingSent.all()).toHaveLength(1);
-    expect(h.state.entries.has(entryKey("domain", "client.example", "all"))).toBe(false);
+    expect(progress).toMatchObject({ scanned: 3, skipped: 0, added: 2, errors: [] });
+    expect(h.state.pendingSent.all()).toEqual([]);
+    expect(h.state.entries.has(entryKey("domain", "client.example", "all"))).toBe(true);
   });
 
   it("learns at once from a live send, in observation mode and with protection off", async () => {

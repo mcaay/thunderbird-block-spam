@@ -12,7 +12,7 @@ import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders, uniqueFolders } from "./folders";
 import { coAuthorsOf, forwardKeptAway } from "./forward";
-import { learnRecipientsOf, pendingTargets, recipientsOf, sentCopyByUser, syncIdentities } from "./learning";
+import { authoredByUser, learnRecipientsOf, pendingTargets, recipientsOf, sentCopyByUser, syncIdentities } from "./learning";
 import { entryKey, keyOf, matchRead, matchSender, sameEntry, writtenAt } from "./lists";
 import { LOG_MESSAGE_ID_LIMIT, logEntry } from "./log";
 import { REASON_SENT_UNREADABLE, REASON_UNDECIDED, REASONS } from "./reasons";
@@ -53,6 +53,12 @@ const SCAN_SAVE_MS = 5000;
 const RECIPIENT_CACHE_LIMIT = 5000;
 /** How many watches a sent message whose recipients cannot be read holds back its account's mail from unknown senders. */
 const SENT_UNREADABLE_WATCHES = 3;
+/**
+ * How long the watch of the Sent folders waits for the headers of one new sent message before its author decides
+ * alone: on an IMAP account whose Sent folder Thunderbird does not keep offline the headers come from the server, and
+ * a fetch there can stay pending for ever.
+ */
+export const SENT_HEADERS_MS = 5000;
 
 interface EngineDeps {
   state: AppState;
@@ -730,11 +736,40 @@ export class Engine {
    * return receipt was not written by the user. Its headers are read once. The error when Thunderbird's parser fails
    * or the headers cannot be read: who wrote it is not known then. "pending": a delivered copy of the user's own
    * addresses while the account's server is not learned yet, which waits for it (see PendingSentCopies).
+   * How the headers are read depends on who asks (`how`):
+   * - "scan": not at all. Thunderbird's author of the copy decides alone (see authoredByUser), as it holds it for every
+   *   copy: on an IMAP account whose Sent folder it does not keep offline the headers of each copy come from the server,
+   *   one at a time, and a scan of tens of thousands of messages would take days.
+   * - "watch": within SENT_HEADERS_MS. When Thunderbird does not give them in that time, or cannot read them, the author
+   *   decides alone, as for the scan, so that a message the user sent always teaches its recipients.
+   * - "strict": in the usual time, and a copy whose headers cannot be read is not known (a copy that waits for the server
+   *   of its account, see recheckPendingSent).
    */
-  private async writtenByUser(message: MessageInfo, own: ReadonlySet<string>): Promise<boolean | "pending" | { error: unknown }> {
+  private async writtenByUser(message: MessageInfo, own: ReadonlySet<string>, how: "scan" | "watch" | "strict"): Promise<boolean | "pending" | { error: unknown }> {
     const { state, mail } = this.deps;
+    const parse = (raw: string): Promise<string[]> => this.parsedAddresses(raw);
     try {
-      return await sentCopyByUser(state, own, message.accountId, message.author, () => mail.headers(message.id), (raw) => this.parsedAddresses(raw));
+      if (how === "scan") {
+        return await authoredByUser(state, own, message.author, parse);
+      }
+      let unreadHeaders = false;
+      const headers = async (): Promise<Record<string, string[]>> => {
+        try {
+          return await mail.headers(message.id, how === "watch" ? SENT_HEADERS_MS : undefined);
+        } catch (error) {
+          unreadHeaders = true;
+          throw error;
+        }
+      };
+      try {
+        return await sentCopyByUser(state, own, message.accountId, message.author, headers, parse);
+      } catch (error) {
+        if (how !== "watch" || !unreadHeaders) {
+          throw error;
+        }
+        this.warn("The headers of a sent message did not come in time, so its author decides alone", error);
+        return await authoredByUser(state, own, message.author, parse);
+      }
     } catch (error) {
       this.warn("The authors or the headers of a sent message could not be read", error);
       return { error };
@@ -753,7 +788,7 @@ export class Engine {
     own: ReadonlySet<string>,
     source: "sent" | "scan",
   ): Promise<{ changed: number; unreadable: { error: unknown } | null; skipped: boolean }> {
-    const written = await this.writtenByUser(message, own);
+    const written = await this.writtenByUser(message, own, source === "scan" ? "scan" : "watch");
     if (written === "pending") {
       return { changed: 0, unreadable: await this.keepPending(message, own), skipped: false };
     }
@@ -797,7 +832,7 @@ export class Engine {
       try {
         const found = await this.matchingCopies(item.accountId, item.messageId, item.copy, (folder) => sent.some((candidate) => sameFolder(candidate, folder)), 1);
         const message = found === "ambiguous" ? undefined : (found.find((copy) => sameFolder(copy.folder, item.folder)) ?? found[0]);
-        const written = message === undefined ? false : await this.writtenByUser(message, context.own);
+        const written = message === undefined ? false : await this.writtenByUser(message, context.own, "strict");
         if (written === true && message !== undefined) {
           changed += (await this.learnRecipientsOf(message, context.own, "sent")).changed;
         }

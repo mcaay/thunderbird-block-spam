@@ -2783,15 +2783,15 @@ describe("the scan of the sent mail, remembered", () => {
     expect((fake.storage[KEY_ACCESS_POINTS] as AccessPoint[])[0]?.enabled).toBe(true);
   });
 
-  it("is taken from entries of a scan stored before it was remembered, and the accounts are scanned again by themselves", async () => {
+  it("is taken from entries of a scan stored before it was remembered: what there is counts as read, nothing is scanned again and nothing waits", async () => {
     const scanned = { list: "white", kind: "domain", value: "customer.example", scope: "all", source: "scan", addedAt: 5 };
     const { fake, background } = await setup({ [KEY_ENTRIES]: [scanned], [KEY_META]: { lastTick: 1, hostId: "urn:uuid:host" } });
     // Nothing asks "scan first": the installation counted as scanned, and still does.
     expect(await scanComplete(background)).toBe(true);
-    // An earlier version took the scan as complete without proof: the account was scanned again, without a question,
-    // and the record holds what that scan read.
+    // An earlier version took its scan as complete, and so does this one: no scan starts by itself, and the record holds
+    // the Sent folders there are.
     const status = await background.send("getStatus", {});
-    expect(status).toMatchObject({ ok: true, result: { scan: { running: false, cancelled: false, scanned: 2, errors: [] } } });
+    expect(status).toMatchObject({ ok: true, result: { scan: null } });
     expect(meta(fake)).toEqual({
       lastTick: expect.any(Number),
       hostId: "urn:uuid:host",
@@ -2799,23 +2799,23 @@ describe("the scan of the sent mail, remembered", () => {
       scanFrom: null,
       mailConsentSeen: false,
       forwardingChangedAt: null,
-      // Protected again, not newly: nothing is announced.
+      // Protected as before, not newly: nothing is announced.
       joinedAi: [],
       joinedNotice: [],
       // No screening folder was chosen since the time is kept.
       screeningSince: {},
       monitoredSince: {},
-      // Protected again by its scan: its mail can go to AI services, as it could before the update.
+      // Its mail can go to AI services, as it could before the update.
       couldSend: ["account1"],
     });
-    // Protected again from the moment it was before, so that mail that came during the scan is handled after it.
-    expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toEqual([{ accountId: "account1", on: true, at: 0 }]);
+    // The account was never switched: it is protected throughout.
+    expect((fake.storage[KEY_SETTINGS] as Settings | undefined)?.accountSwitches ?? []).toEqual([]);
     const none = await setup({ [KEY_ENTRIES]: [{ ...scanned, source: "sent" }], [KEY_META]: { lastTick: 1, hostId: "urn:uuid:host" } });
     expect(await scanComplete(none.background)).toBe(false);
     expect(meta(none.fake).scanned).toEqual([]);
   });
 
-  it("keeps the mail of an account away from an AI service while it is scanned again after an update, and handles it after", async () => {
+  it("goes on protecting every account after an update from a version without the record, and handles new mail at once", async () => {
     const now = Date.now();
     const scanned = { list: "white", kind: "domain", value: "customer.example", scope: "all", source: "scan", addedAt: 5 };
     const settings = { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000 };
@@ -2823,34 +2823,43 @@ describe("the scan of the sent mail, remembered", () => {
     // The first start after the update: the scan entries are there, the record is not.
     const fake = new FakeBrowser({ [KEY_SETTINGS]: settings, [KEY_ACCESS_POINTS]: [point], [KEY_ENTRIES]: [scanned], [KEY_META]: { lastTick: now - 1000, hostId: "urn:uuid:host" } });
     fake.granted.add("https://collector.example/*");
-    // A client the user wrote to, whose earlier scan was not complete.
     fake.folderMessages.set("f-sent", [{ ...sent(1), recipients: ["anna@client.example"] }]);
-    const client = { ...FakeBrowser.header(7, "Anna <anna@client.example>"), date: new Date(now) };
-    fake.folderMessages.set("f-inbox", [client]);
+    const customer = { ...FakeBrowser.header(7, "Bob <bob@customer.example>"), date: new Date(now) };
+    const stranger = { ...FakeBrowser.header(8, "Pitch <pitch@vendor.example>"), date: new Date(now) };
+    fake.folderMessages.set("f-inbox", [customer, stranger]);
     const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.97" } }] }));
-    const scanning = deferred<void>();
     const list = fake.api.messages.list;
-    // The scan of the Sent folder is held until the new mail has come.
+    let sentListed = 0;
     fake.api.messages.list = (async (folderId: string) => {
       if (folderId === "f-sent") {
-        await scanning.promise;
+        sentListed += 1;
       }
       return list(folderId);
     }) as typeof list;
     const background = await loadBackground(fake, http.fetch);
     await settle();
-    background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, client.folder, { id: null, messages: [client] });
+    // No scan read the Sent folder, and the account never waited.
+    expect(sentListed).toBe(0);
+    expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toEqual([]);
+    background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, customer.folder, { id: null, messages: [customer, stranger] });
     await settle();
-    expect(http.requests).toHaveLength(0);
-    expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toMatchObject([{ accountId: "account1", on: false, scan: "waiting", since: 0 }]);
-    scanning.resolve();
+    // The customer of the earlier scan is trusted at once; the stranger is scored and moved.
+    expect(http.requests).toHaveLength(1);
+    expect(http.requests[0]?.body).toContain("vendor.example");
+    expect(fake.moves.map((move) => move.ids)).toEqual([[8]]);
+  });
+
+  it("protects again an account that an earlier start of this version left waiting for the scan of an update", async () => {
+    const now = Date.now();
+    const scanned = { list: "white", kind: "domain", value: "customer.example", scope: "all", source: "scan", addedAt: 5 };
+    // Left so by an earlier start: waiting, with the moment it was protected from, and still no record.
+    const settings = { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000, accountSwitches: [{ accountId: "account1", on: false, at: now - 500, scan: "waiting" as const, since: 0 }] };
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: settings, [KEY_ENTRIES]: [scanned], [KEY_META]: { lastTick: now - 1000, hostId: "urn:uuid:host" } });
+    const background = await loadBackground(fake, fakeFetch({}).fetch);
     await settle();
     expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toEqual([{ accountId: "account1", on: true, at: 0 }]);
-    // The scan put the client on the white list: her mail is trusted when it is handled, and sent nowhere.
-    background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, client.folder, { id: null, messages: [client] });
-    await settle();
-    expect(http.requests).toHaveLength(0);
-    expect(fake.moves).toEqual([]);
+    expect(meta(fake).scanned).toEqual([{ accountId: "account1", folders: ["/Sent"] }]);
+    expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { scan: null } });
   });
 
   it("protects an account added later with the lists only while AI services are not asked about such accounts, and says how to ask them", async () => {

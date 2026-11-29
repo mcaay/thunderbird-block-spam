@@ -200,9 +200,8 @@ export async function sentByUser(
   context: SentCopyContext,
   every?: (headers: Record<string, string[]>) => Promise<readonly (Sender | null)[]>,
 ): Promise<boolean | "pending"> {
-  const { own, publicDomains } = context;
-  const domains = ownDomainsOf(own, publicDomains);
-  const mine = (sender: Sender | null): sender is Sender => sender !== null && (own.has(sender.address) || (!isPublic(sender, publicDomains) && domains.has(sender.domain)));
+  const { own } = context;
+  const mine = usersSender(own, context.publicDomains);
   if (authors.length === 0 || !authors.every(mine)) {
     return false;
   }
@@ -240,6 +239,27 @@ export async function sentCopyByUser(
   return sentByUser(first, headers, { own, publicDomains: state.publicDomains, usualId: state.authServ.usual(accountId), usualCount: state.authServ.usualCount(accountId) }, (read) =>
     fromAuthors(read, author, parse),
   );
+}
+
+/**
+ * Whether Thunderbird's author of a copy in a Sent folder names only the user: one of the user's addresses, or an
+ * address at a domain of the user's own (not at a public provider). What Thunderbird holds of every copy without
+ * asking the server of its account: no header is read. Rejects when the parser fails.
+ */
+export async function authoredByUser(
+  state: Pick<AppState, "publicDomains">,
+  own: ReadonlySet<string>,
+  author: string,
+  parse: (raw: string) => Promise<string[]>,
+): Promise<boolean> {
+  const authors = author.trim() === "" ? [] : (await parse(author)).map(parseSender);
+  return authors.length > 0 && authors.every(usersSender(own, state.publicDomains));
+}
+
+/** Whether a sender is the user: one of the user's addresses, or an address at a domain of the user's own. */
+function usersSender(own: ReadonlySet<string>, publicDomains: ReadonlySet<string>): (sender: Sender | null) => sender is Sender {
+  const domains = ownDomainsOf(own, publicDomains);
+  return (sender: Sender | null): sender is Sender => sender !== null && (own.has(sender.address) || (!isPublic(sender, publicDomains) && domains.has(sender.domain)));
 }
 
 /** ownDomains, kept per set of the user's addresses while the public domains stay the same: a scan asks for every message. */

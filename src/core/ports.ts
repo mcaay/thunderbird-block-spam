@@ -18,8 +18,11 @@ export interface MailPort {
   messageCount(folder: FolderRef): Promise<number | null>;
   /** Addresses contained in one or more mailbox header values. */
   parseAddresses(raw: string): Promise<string[]>;
-  /** All headers of a message, keyed by lowercase name. */
-  headers(messageId: number): Promise<Record<string, string[]>>;
+  /**
+   * All headers of a message, keyed by lowercase name. Rejects with ReadTimedOut when Thunderbird does not give them
+   * within `within` milliseconds, by default the time any read of a message may take.
+   */
+  headers(messageId: number, within?: number): Promise<Record<string, string[]>>;
   /**
    * Raw From value of the attached message (message/rfc822) of an attached-forward wrapper with this subject (see
    * isForwardWrapper in core/forward.ts), or null when the message is none.

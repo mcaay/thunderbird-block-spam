@@ -41,7 +41,7 @@ import { COMMAND_LABELS, COMMANDS, isCommandName } from "./core/commandNames";
 import type { CommandName } from "./core/commandNames";
 import { errorText } from "./core/decision";
 import { applySettingsPatch, manualEntry } from "./core/edit";
-import { accountAsksAi, accountProtected, accountProtectedSince, accountWaitsForScan, chosenFolders, coverageOf, folderFactsOf, mayJoin, newScreeningFolders, refusedFolders, resolveSentFolders, scanResult, screeningFolderPaths, unscannedAccounts, withAccountAi, withAccountSwitch, withoutSentFolder } from "./core/folders";
+import { accountAsksAi, accountProtected, accountWaitsForScan, chosenFolders, coverageOf, folderFactsOf, mayJoin, newScreeningFolders, refusedFolders, resolveSentFolders, scanResult, screeningFolderPaths, unscannedAccounts, withAccountAi, withAccountSwitch, withoutSentFolder } from "./core/folders";
 import type { FolderFacts } from "./core/folders";
 import { Engine, stopsBeforeNow } from "./core/engine";
 import type { CommandUndo, LogActionUndo, ScanProgress } from "./core/engine";
@@ -759,10 +759,10 @@ async function sentFacts(state: AppState): Promise<{ accountIds: string[]; sent:
 
 /**
  * Brings the protection of every account in line with what complete scans read. Runs before mail is handled.
- * - An installation from before the record took a scan as complete from the entries it wrote, which proves nothing
- *   about the accounts and Sent folders there are now: each protected account waits for a scan that starts by itself,
- *   without a question, and is protected again from the moment it was before, so that mail that arrived meanwhile is
- *   handled after the scan. Until then the installation counts as scanned, so nothing asks "scan first".
+ * - An installation from before the record took a scan as complete from the entries it wrote, and so does this
+ *   version: the accounts and Sent folders there are at its first start count as read, so that an update neither stops
+ *   protecting an account nor scans again by itself. An account that an earlier start of this version left waiting for
+ *   such a scan is protected again from the moment it was before.
  * - After a complete scan, an account, or a Sent folder of it, that no scan read is not protected yet: it waits for a
  *   scan, which starts by itself, so that none of its mail goes to an AI service before. A failed or cancelled one
  *   leaves it waiting, with the warning; the user can still protect it without the scan.
@@ -777,22 +777,21 @@ async function coverAccounts(): Promise<void> {
   if (app?.state !== state) {
     return;
   }
-  // Null: taken over from an earlier version, nothing of it proven.
-  const legacy = state.scanned === null;
-  if (legacy && accountIds.length === 0) {
-    // No account to scan again: as before, such an installation counts as not scanned.
-    await state.setScanned([]);
+  if (state.scanned === null) {
+    // Taken over from an earlier version, which took its scan as complete: it reads what there is now. Without an
+    // account, as before, such an installation counts as not scanned.
+    await state.setScanned(coverageOf(accountIds, sent));
   }
   // An account with an Inbox and no Sent folder waits like one whose Sent folder gave nothing, until a Sent folder of it
   // is chosen and read, or the user protects it without the scan.
   const unscanned = unscannedAccounts(accountIds, sent, state.scanned ?? []);
-  if (legacy || (state.scanned ?? []).length > 0) {
+  if ((state.scanned ?? []).length > 0) {
     const now = Date.now();
     let switches = state.settings.accountSwitches;
     for (const accountId of unscanned) {
       const item = switches.find((candidate) => candidate.accountId === accountId);
       if (accountProtected(state.settings, accountId) && item?.scan !== "skipped") {
-        switches = withAccountSwitch(switches, accountId, false, now, "waiting", legacy ? accountProtectedSince(state.settings, accountId) : undefined);
+        switches = withAccountSwitch(switches, accountId, false, now, "waiting");
       }
     }
     // An account that waited and is covered now (the Sent folder that was not read is gone) is protected from now on,
