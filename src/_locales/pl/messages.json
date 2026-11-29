@@ -825,7 +825,7 @@
     "message": "Pominięto $1: na tym komputerze więcej niż jedno konto ma adres $2."
   },
   "importAddressMissing": {
-    "message": "Plik nie zawiera adresu tych usług AI, bo poprzedni był nieprawidłowy: $1. Wpisz go ponownie w kategorii $2."
+    "message": "Plik nie zawiera adresu tych usług AI, bo zapisany adres był nieprawidłowy: $1. Wpisz go ponownie w kategorii $2."
   },
   "exportAddressLeftOut": {
     "message": "Adres tych usług był nieprawidłowy, więc w pliku są bez niego i wyłączone: $1. Po imporcie wpisz go ponownie."

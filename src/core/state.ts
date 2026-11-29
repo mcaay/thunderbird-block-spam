@@ -458,9 +458,10 @@ export class AppState {
   /**
    * Writes the settings, both lists, the services and the record of what scans read in one storage write, and only
    * then takes them as the live state: a write that fails leaves the old state whole. `extra` joins the same write.
-   * `next.settings` is made from the settings as they are when this is called; a change of the settings made while
-   * the write runs (an account kept away from AI services, protection switched off) is kept: what the commit changed
-   * is applied to the settings of that moment, which are then written again.
+   * `next` is made from the state as it is when this is called; a change made while the write runs (an account kept
+   * away from AI services, protection switched off, a sender trusted by hand) is kept: what the commit changed is
+   * applied to the settings of that moment, the entries changed meanwhile stay as they are then, and both are written
+   * again.
    */
   async commit(
     next: { settings: Settings; entries: EntryMap; accessPoints: AccessPoint[]; scanned?: readonly ScannedAccount[] },
@@ -472,6 +473,8 @@ export class AppState {
     const scanFrom = next.scanned === undefined || (scanned !== null && scanned.length > 0) ? this.scanFrom : null;
     const forwardingChangedAt = forwardingOf(next.settings) === forwardingOf(this.settings) ? this.forwardingChangedAt : now;
     const base = structuredClone(this.settings);
+    // Entries are replaced, never changed in place: a key that holds another entry after the write was changed meanwhile.
+    const baseEntries = new Map(this.entries);
     await this.put({
       ...extra,
       [KEY_SETTINGS]: next.settings,
@@ -482,6 +485,18 @@ export class AppState {
     this.forwardingChangedAt = forwardingChangedAt;
     const settings = rebaseSettings(this.settings, base, next.settings);
     const changedMeanwhile = JSON.stringify(settings) !== JSON.stringify(next.settings);
+    let entriesMeanwhile = false;
+    for (const key of new Set([...baseEntries.keys(), ...this.entries.keys()])) {
+      const entry = this.entries.get(key);
+      if (entry !== baseEntries.get(key)) {
+        entriesMeanwhile = true;
+        if (entry === undefined) {
+          next.entries.delete(key);
+        } else {
+          next.entries.set(key, entry);
+        }
+      }
+    }
     this.settings = settings;
     this.entries = next.entries;
     this.accessPoints = next.accessPoints;
@@ -492,6 +507,9 @@ export class AppState {
     if (changedMeanwhile) {
       // What was written meanwhile holds the earlier settings with the change: the settings in force replace it.
       await this.saveSettings();
+    }
+    if (entriesMeanwhile) {
+      await this.saveEntries();
     }
   }
 

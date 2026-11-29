@@ -465,6 +465,34 @@ describe("settings and state", () => {
     expect(accountAsksAi(again.settings, "account1")).toBe(false);
   });
 
+  it("never undoes a trust by hand made while an import is written", async () => {
+    const { state, store } = await makeState();
+    const write = store.set.bind(store);
+    let release = (): void => undefined;
+    let held = true;
+    store.set = async (items) => {
+      if (held) {
+        held = false;
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      }
+      await write(items);
+    };
+    const imported = { list: "white" as const, kind: "domain" as const, value: "imported.example", scope: "all", source: "sent" as const, addedAt: 1 };
+    const entries = new Map(state.entries);
+    entries.set(`domain all imported.example`, imported);
+    const committing = state.commit({ settings: state.settings, entries, accessPoints: [...state.accessPoints] }, NOW);
+    // Meanwhile a sender is trusted by hand, as a command does it.
+    state.addEntry({ list: "white", kind: "address", value: "client@customer.example", scope: "all", source: "manual" }, NOW);
+    const saving = state.saveEntries();
+    release();
+    await Promise.all([committing, saving]);
+    const values = (map: Iterable<{ value: string }>) => [...map].map((entry) => entry.value).sort();
+    expect(values(state.entries.values())).toEqual(["client@customer.example", "imported.example"]);
+    expect(values((await reload(store)).entries.values())).toEqual(["client@customer.example", "imported.example"]);
+  });
+
   it("reads settings that were stored before replies to the user's messages could be kept from AI services: they are sent", () => {
     const { neverSendReplies, ...older } = defaultSettings(NOW);
     expect(neverSendReplies).toBe(false);
