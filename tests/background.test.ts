@@ -280,6 +280,54 @@ describe("reset", () => {
     expect(fake.storage[KEY_ACCESS_POINTS]).toBeUndefined();
   });
 
+  it("ends a sign-in that is still being opened: its tab closes and nothing of it is stored, also when its service is removed or a new one starts", async () => {
+    for (const ending of ["reset", "remove", "replace"] as const) {
+      const plan = accessPoint({ id: "plan", type: "chatgpt", endpoint: "https://api.openai.com/v1/responses", model: "gpt-6-luna", apiKey: "" });
+      const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [plan] });
+      for (const origin of CHATGPT_ORIGINS) {
+        fake.granted.add(origin);
+      }
+      const openai = await fakeOpenAi();
+      const background = await loadBackground(fake, openai.http.fetch);
+      await settle();
+      // The tab of the first attempt opens only when the test lets it.
+      const tabs = fake.api.tabs as unknown as { create: (properties: { url: string }) => Promise<{ id: number }> };
+      const create = tabs.create.bind(tabs);
+      const opened = deferred<void>();
+      let first = true;
+      tabs.create = async (properties) => {
+        const tab = await create(properties);
+        if (first) {
+          first = false;
+          await opened.promise;
+        }
+        return tab;
+      };
+      const starting = background.send("startSignIn", { accessPointId: "plan", openTab: true });
+      await settleUntil(() => fake.openedTabs.length === 1);
+      if (ending === "reset") {
+        expect(await background.send("resetData", {}), ending).toMatchObject({ ok: true });
+      } else if (ending === "remove") {
+        expect(await background.send("removeAccessPoint", { id: "plan" }), ending).toMatchObject({ ok: true });
+      } else {
+        expect(await background.send("startSignIn", { accessPointId: null, openTab: false }), ending).toMatchObject({ ok: true });
+      }
+      opened.resolve();
+      expect(await starting, ending).toEqual({ ok: false, error: "signInNoneInProgress" });
+      await settle();
+      // The tab the ended attempt opened is closed again, and what is stored and shown is the newer attempt or none.
+      expect(fake.closedTabs, ending).toContain(100);
+      const status = await background.send("getStatus", {});
+      if (ending === "replace") {
+        expect((fake.storage.pendingSignIn as { accessPointId: string | null }).accessPointId).toBeNull();
+        expect(status).toMatchObject({ ok: true, result: { signIn: { accessPointId: null } } });
+      } else {
+        expect(fake.storage.pendingSignIn, ending).toBeUndefined();
+        expect(status, ending).toMatchObject({ ok: true, result: { signIn: { url: null } } });
+      }
+    }
+  });
+
   it("is final: a scan that was running when it started writes nothing of the old state after it", async () => {
     const sent = Array.from({ length: 400 }, (_, index) => ({ ...FakeBrowser.header(index + 1, "Me <me@mycompany.example>", "f-sent"), recipients: [`person${index}@customer${index}.example`] }));
     const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()) });

@@ -1234,12 +1234,24 @@ browser.menus.onClicked.addListener((info) => {
 // of the navigation to the loopback callback. Pasting the address is the fallback.
 
 /**
- * Ends the sign-in attempt. Unless a new attempt replaces it at once, what it needed is given back: the redirect is
- * no longer read, and webRequest and the hosts it asked for go back when nothing else needs them.
+ * An attempt that is being opened (its verifier made, its tab opened) and is not the sign-in in progress yet: it is
+ * registered before anything is awaited, so that cancelling, a new attempt, removing its service and Reset end it too.
+ * `turn` is the value of signInTurn it was opened at.
+ */
+let opening: { turn: number; accessPointId: string | null } | null = null;
+/** Counts the starts and ends of sign-in attempts: an attempt that is being opened is over once it changed. */
+let signInTurn = 0;
+
+/**
+ * Ends the sign-in attempt, also one that is still being opened: that one closes the tab it opens and stores nothing.
+ * Unless a new attempt replaces it at once, what it needed is given back: the redirect is no longer read, and
+ * webRequest and the hosts it asked for go back when nothing else needs them.
  */
 async function clearSignIn(closeTab: boolean, release = true): Promise<void> {
   const tabId = signIn?.tabId ?? null;
   signIn = null;
+  opening = null;
+  signInTurn += 1;
   if (signInTimer !== null) {
     clearTimeout(signInTimer);
     signInTimer = null;
@@ -1272,9 +1284,10 @@ function restoredAttempt(value: unknown, state: AppState): StoredSignIn | null {
   return { ...checked, afterScan: afterScan === true ? true : afterScan === false ? false : null };
 }
 
-/** Removing, replacing or signing out a service ends the sign-in that was started for it. */
+/** Removing, replacing or signing out a service ends the sign-in that was started for it, also one still being opened. */
 async function cancelSignInOf(ids: readonly string[]): Promise<void> {
-  if (signIn?.accessPointId !== null && signIn?.accessPointId !== undefined && ids.includes(signIn.accessPointId)) {
+  const accessPointId = signIn === null ? (opening?.accessPointId ?? null) : signIn.accessPointId;
+  if (accessPointId !== null && ids.includes(accessPointId)) {
     signInError = "";
     await clearSignIn(true);
   }
@@ -1538,7 +1551,7 @@ browser.permissions.onAdded.addListener((added) => {
 
 /** No service is left: the permission to send mail goes back too, and a new service asks for it again. */
 async function releaseMailConsent(state: AppState): Promise<void> {
-  if (state.accessPoints.length > 0 || signIn !== null) {
+  if (state.accessPoints.length > 0 || signIn !== null || opening !== null) {
     return;
   }
   const granted = await browser.permissions.getAll().catch(() => null);
@@ -1585,7 +1598,7 @@ function neededOrigins(points: readonly AccessPoint[]): Set<string> {
       needed.add(origin);
     }
   }
-  if (signIn !== null) {
+  if (signIn !== null || opening !== null) {
     for (const origin of SIGN_IN_ORIGINS) {
       needed.add(origin);
     }
@@ -1675,7 +1688,7 @@ async function saveWithApproval(state: AppState, agreed: string | null): Promise
 
 /** No sign-in is being completed: the redirect is not read any more, and webRequest and the sign-in's hosts go back unless still needed. */
 async function releaseSignInAccess(): Promise<void> {
-  if (signIn !== null) {
+  if (signIn !== null || opening !== null) {
     return;
   }
   browser.webRequest?.onBeforeRequest.removeListener(onLoopbackRequest);
@@ -2474,41 +2487,68 @@ const handlers: Handlers = {
     if (point !== null && point.type !== "chatgpt") {
       throw new Error(t("errorAccessPointGone"));
     }
-    if (signIn !== null) {
-      // The new attempt needs what the old one had: nothing is given back.
-      await clearSignIn(true, false);
-    }
-    const auth = point?.auth ?? null;
-    const { url, shareUrl, pending } = await beginSignIn({
-      // Each service has its own host id, made at its first sign-in. One registered before kept the profile's.
-      hostId: auth === null ? newHostId() : auth.hostId !== undefined && auth.hostId !== "" ? auth.hostId : state.hostId,
-      returning: auth === null ? null : { clientId: auth.clientId, subject: auth.subject, email: auth.email, idToken: auth.idToken },
-      accessPointId,
-      now: Date.now(),
-    });
-    if (openTab) {
-      try {
+    // The new attempt needs what the old one had: nothing is given back. The old one ends here, one still being
+    // opened included, and this one is registered before anything is awaited: cancelling, another attempt, removing
+    // its service and Reset end it while it is opened.
+    const replaced = signIn !== null ? clearSignIn(true, false) : null;
+    const attempt = { turn: (signInTurn += 1), accessPointId };
+    opening = attempt;
+    /** True once the attempt was ended while it was opened: it opens nothing more, and stores nothing. */
+    const over = (): boolean => signInTurn !== attempt.turn;
+    const ended = (): Error => new Error(t("signInNoneInProgress"));
+    try {
+      await replaced;
+      if (over()) {
+        throw ended();
+      }
+      const auth = point?.auth ?? null;
+      const { url, shareUrl, pending } = await beginSignIn({
+        // Each service has its own host id, made at its first sign-in. One registered before kept the profile's.
+        hostId: auth === null ? newHostId() : auth.hostId !== undefined && auth.hostId !== "" ? auth.hostId : state.hostId,
+        returning: auth === null ? null : { clientId: auth.clientId, subject: auth.subject, email: auth.email, idToken: auth.idToken },
+        accessPointId,
+        now: Date.now(),
+      });
+      if (over()) {
+        throw ended();
+      }
+      if (openTab) {
         const windowId = sender.tab?.windowId;
         // "relaxed" keeps the whole sign-in, including the redirect, inside the tab.
-        const tab = await browser.tabs.create(
-          windowId === undefined ? { url, linkHandler: "relaxed" } : { url, windowId, linkHandler: "relaxed" },
-        );
-        pending.tabId = tab.id ?? null;
-      } catch (error) {
-        console.warn("Block Spam: the sign-in tab could not be opened", error);
+        const tab = await browser.tabs
+          .create(windowId === undefined ? { url, linkHandler: "relaxed" } : { url, windowId, linkHandler: "relaxed" })
+          .catch((error: unknown) => {
+            console.warn("Block Spam: the sign-in tab could not be opened", error);
+            return null;
+          });
+        if (over()) {
+          // Ended while the tab opened: the tab of an attempt that is over closes again.
+          if (tab?.id !== undefined) {
+            await browser.tabs.remove(tab.id).catch(() => undefined);
+          }
+          throw ended();
+        }
+        pending.tabId = tab?.id ?? null;
+      }
+      // Stored and shown for "Copy" and "Open in my browser": the address without the hints that name the account.
+      // From here on it is the sign-in in progress, with nothing awaited before: whatever ends it now finds it.
+      opening = null;
+      signIn = { ...pending, url: shareUrl, afterScan: afterScan === true ? true : afterScan === false ? false : null };
+      if (afterScan === true && accessPointId === null && scanStillNeeded(state) && scan?.progress.running !== true) {
+        // "Scan first" was the answer: the scan starts now, and the new service follows it when the sign-in is complete.
+        beginScan(need().engine, null, null);
+      }
+      signInError = "";
+      ensureRedirectListener();
+      watchSignIn(signIn);
+      // A clearSignIn from here on removes what this stores after it: the writes are made in order.
+      await store.set({ [KEY_PENDING_SIGN_IN]: signIn });
+      return { url: shareUrl };
+    } finally {
+      if (opening === attempt) {
+        opening = null;
       }
     }
-    // Stored and shown for "Copy" and "Open in my browser": the address without the hints that name the account.
-    signIn = { ...pending, url: shareUrl, afterScan: afterScan === true ? true : afterScan === false ? false : null };
-    if (afterScan === true && accessPointId === null && scanStillNeeded(state) && scan?.progress.running !== true) {
-      // "Scan first" was the answer: the scan starts now, and the new service follows it when the sign-in is complete.
-      beginScan(need().engine, null, null);
-    }
-    signInError = "";
-    await store.set({ [KEY_PENDING_SIGN_IN]: signIn });
-    ensureRedirectListener();
-    watchSignIn(signIn);
-    return { url: shareUrl };
   },
 
   async finishSignIn(args) {
