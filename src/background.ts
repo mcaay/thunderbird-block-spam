@@ -2938,7 +2938,9 @@ const handlers: Handlers = {
     }
     await afterImport("the sweep of the screening folders", () => engineJob(() => engine.sweepIfNeeded()));
     // Counts, and the first skipped items only: a file can skip many thousands.
-    return { ...summary, ...firstSkipped(summary.skipped), undoId, servicesOff, noVerdictKept, unconfirmed };
+    // Once a replaced sign-in ended, the report says that the login on OpenAI's own page stays in Thunderbird, as Reset does.
+    const signInsEnded = sessions.length > 0 || unconfirmed.length > 0;
+    return { ...summary, ...firstSkipped(summary.skipped), undoId, servicesOff, noVerdictKept, unconfirmed, signInsEnded };
   },
 
   async undoImport({ id }) {

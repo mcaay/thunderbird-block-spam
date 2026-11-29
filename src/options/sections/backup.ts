@@ -263,6 +263,10 @@ function reportLines(report: ImportReply, accounts: readonly AccountView[]): (st
     // Block Spam no longer uses the replaced sign-ins; that OpenAI ended their sessions is not certain, and the next start asks again.
     lines.push(t("revocationUnconfirmedOf", report.unconfirmed.join(", ")));
   }
+  if (report.signInsEnded) {
+    // As after Reset: ending the replaced sign-ins does not end the login on OpenAI's own page in Thunderbird.
+    lines.push(t("chatgptLoginStays"));
+  }
   if (report.noVerdictKept) {
     lines.push(tNodes("importNoVerdictKept", pane("incoming", t("catIncoming"))));
   }
