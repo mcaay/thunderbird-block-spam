@@ -19,6 +19,7 @@ import type { ExportResult, ImportMode, ImportReport } from "../core/exportImpor
 import type { LogAction } from "../core/logAction";
 import type { UnresolvedForwards } from "../core/problems";
 import type { MovingAction, NoVerdictOutcome, ServicesOutcome, WishOutcome } from "../core/protectionWish";
+import type { ScoringLimit } from "../core/recent";
 import type { Entry, FolderRef, ListName, LogEntry } from "../core/types";
 
 /** What a block or trust command did. The popup shows it, with Undo while it can be taken back. */
@@ -291,8 +292,10 @@ export interface Status {
   signIn: SignInStatus;
   /** A test of selected messages is running. */
   scoring: boolean;
-  /** Until when scoring is paused because the most messages an hour were sent, or null. */
+  /** Until when automatic scoring is paused because the most messages an hour or in 24 hours were sent, or null. */
   scoringPausedUntil: number | null;
+  /** Which ceiling paused it, or null. */
+  scoringLimit: ScoringLimit | null;
   /** Forwarded mail of the last days whose original sender was not found and that went to AI services, per forwarding mailbox. */
   unresolvedForwards: UnresolvedForwards[];
   /** Mail goes to AI services on consent given before Thunderbird asked for it, and Thunderbird can record it now (the problem `consent-carried`). */

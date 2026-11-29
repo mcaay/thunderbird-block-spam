@@ -1444,8 +1444,9 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     return unsafeStop;
   }
   const headers = await readHeaders();
-  if (state.ceiling.pausedUntil(now()) !== null) {
-    return noVerdict(REASONS.aiLimit, "");
+  const pause = state.ceiling.pause(now());
+  if (pause !== null) {
+    return noVerdict(pause.limit === "day" ? REASONS.aiLimitDay : REASONS.aiLimit, "");
   }
 
   let payload = await reader.payload(effective);
@@ -1480,7 +1481,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     !forwardKeptAway(effective, state.settings) &&
     forwardResolution(state.settings) === resolvedWith &&
     state.accessPoints.some((item) => item.id === point.id && item.enabled);
-  // The message counts against the hourly ceiling once, when its first request is reserved: a failure before that
+  // The message counts against the ceilings once, when its first request is reserved: a failure before that
   // costs nothing, and a request called off after it still counts, which errs on the side of sending less.
   let counted = false;
   // Reserved first: the request is on the record, and the message counted at its first request, before anything goes.

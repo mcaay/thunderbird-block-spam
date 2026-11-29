@@ -10,7 +10,7 @@ import { deliveries, validateLogEntry } from "../../src/core/log";
 import { REASON_UNCONFIRMED, REASON_UNDECIDED } from "../../src/core/reasons";
 import type { AiPort, SendGuard } from "../../src/core/ports";
 import { processedId } from "../../src/core/processed";
-import { SCORING_PER_HOUR } from "../../src/core/recent";
+import { SCORING_PER_DAY, SCORING_PER_HOUR } from "../../src/core/recent";
 import { ValidationError } from "../../src/core/settings";
 import { summarizeDay } from "../../src/core/stats";
 import type { AccessPoint, LogEntry } from "../../src/core/types";
@@ -293,7 +293,7 @@ describe("the record of where the mail went", () => {
   });
 });
 
-describe("the hourly ceiling", () => {
+describe("the ceilings of an hour and of 24 hours", () => {
   /** Fills the ceiling up to `count` messages sent now. */
   function fill(h: Harness, count: number): void {
     for (let index = 0; index < count; index += 1) {
@@ -337,7 +337,7 @@ describe("the hourly ceiling", () => {
     const pausedUntil = h.clock.now - 20 * 60 * 1000 + HOUR;
     expect(h.state.ceiling.pausedUntil(h.clock.now)).toBe(pausedUntil);
     await h.state.clearLog();
-    // Times only, the newest of the hour, at most as many as the ceiling counts.
+    // Times only, of the last 24 hours, at most as many as the ceiling of a day counts.
     const ledger = h.store.data[KEY_SCORING_LEDGER] as unknown[];
     expect(ledger).toHaveLength(SCORING_PER_HOUR);
     expect(ledger.every((time) => typeof time === "number")).toBe(true);
@@ -346,16 +346,25 @@ describe("the hourly ceiling", () => {
     expect(loaded.ceiling.pausedUntil(pausedUntil)).toBeNull();
   });
 
-  it("reads a damaged ledger leniently and keeps no time from outside the last hour", async () => {
+  it("reads a damaged ledger leniently and keeps no time from outside the last 24 hours", async () => {
     const h = await ready();
-    h.store.data[KEY_SCORING_LEDGER] = [h.clock.now - 10, "x", null, h.clock.now - HOUR - 1, h.clock.now + HOUR];
+    const DAY = 24 * HOUR;
+    // A time of two hours ago counts for the day only, one of more than a day ago and one ahead of the clock for nothing.
+    h.store.data[KEY_SCORING_LEDGER] = [h.clock.now - 10, "x", null, h.clock.now - 2 * HOUR, h.clock.now - DAY - 1, h.clock.now + HOUR];
     const loaded = await reload(h.store, h.clock.now);
     for (let index = 0; index < SCORING_PER_HOUR - 2; index += 1) {
       loaded.ceiling.note(h.clock.now);
     }
     expect(loaded.ceiling.pausedUntil(h.clock.now)).toBeNull();
     loaded.ceiling.note(h.clock.now);
-    expect(loaded.ceiling.pausedUntil(h.clock.now)).toBe(h.clock.now - 10 + HOUR);
+    expect(loaded.ceiling.pause(h.clock.now)).toEqual({ until: h.clock.now - 10 + HOUR, limit: "hour" });
+    // An hour later only the day counts: 301 messages, far below its ceiling.
+    expect(loaded.ceiling.pausedUntil(h.clock.now + HOUR)).toBeNull();
+    for (let index = 0; index < SCORING_PER_DAY; index += 1) {
+      loaded.ceiling.note(h.clock.now + HOUR + index);
+    }
+    // At most as many times as the ceiling of a day counts are kept.
+    expect(loaded.ceiling.note(h.clock.now + HOUR + SCORING_PER_DAY)).toHaveLength(SCORING_PER_DAY);
   });
 });
 

@@ -5,6 +5,7 @@
 import { SETUP_DIAGNOSTICS, SETUP_STATUSES } from "./chain";
 import { DIAGNOSTICS, parseDiagnostic } from "./diagnostics";
 import { accountWaitsForScan, resolveProtectedFolders } from "./folders";
+import type { ScoringLimit } from "./recent";
 import { aiHealth } from "./stats";
 import type { AccessPoint, FolderRef, LogEntry, Settings } from "./types";
 
@@ -29,8 +30,11 @@ export type Problem =
   | { kind: "attention"; remedy: Remedy; accessPointIds: string[] }
   /** AI services are switched on, none of them would be asked now, and waiting can change that. */
   | { kind: "ai-down" }
-  /** The most messages an hour were sent for scoring: scoring is paused until then (epoch milliseconds). */
-  | { kind: "ai-limit"; until: number }
+  /**
+   * The most messages an hour, or in 24 hours (`limit`), were sent for automatic scoring: it is paused until then
+   * (epoch milliseconds). A test of selected messages still sends.
+   */
+  | { kind: "ai-limit"; until: number; limit: ScoringLimit }
   /** Mail without a verdict goes to a screening folder, but these monitored accounts have none. */
   | { kind: "no-screening"; accountIds: string[] }
   /**
@@ -121,8 +125,10 @@ export interface ProblemInput {
   accounts: readonly AccountFacts[];
   /** True while no scan of the sent mail has run to its end. Contacts learned in other ways never stand in for it. */
   scanNeeded: boolean;
-  /** Until when scoring is paused because the most messages an hour were sent, or null. */
+  /** Until when automatic scoring is paused because the most messages an hour or in 24 hours were sent, or null. */
   scoringPausedUntil?: number | null;
+  /** Which ceiling paused it, see ScoringCeiling. The one of an hour when missing. */
+  scoringLimit?: ScoringLimit | null;
   /** Forwarded mail of the last days whose original sender was not found and that went to AI services, see UnresolvedForwardIndex. */
   unresolvedForwards?: readonly UnresolvedForwards[];
   /** False only for a service whose host this computer is known not to allow. Without it every host counts as allowed. */
@@ -276,7 +282,7 @@ export function findProblems(input: ProblemInput): Problem[] {
   }
   const until = input.scoringPausedUntil ?? null;
   if (until !== null && until > now && accessPoints.some((point) => point.enabled)) {
-    problems.push({ kind: "ai-limit", until });
+    problems.push({ kind: "ai-limit", until, limit: input.scoringLimit ?? "hour" });
   }
   if (settings.noVerdictAction === "screening") {
     const withoutScreening = monitored.filter((item) => !settings.screeningFolders.some((folder) => folder.accountId === item.id)).map((account) => account.id);

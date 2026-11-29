@@ -522,6 +522,7 @@ async function updateAttention(mode: AttentionMode): Promise<void> {
         hostGranted: (point) => !refused.has(point.id),
         now: Date.now(),
         scoringPausedUntil: state.ceiling.pausedUntil(Date.now()),
+        scoringLimit: state.ceiling.pause(Date.now())?.limit ?? null,
         unresolvedForwards: state.unresolvedForwards(Date.now()),
         consentCarried: await consentCarried(state),
       })
@@ -2129,6 +2130,7 @@ const handlers: Handlers = {
       },
       scoring: scoringJob !== null,
       scoringPausedUntil: app === null ? null : app.state.ceiling.pausedUntil(Date.now()),
+      scoringLimit: app?.state.ceiling.pause(Date.now())?.limit ?? null,
       unresolvedForwards: app === null ? [] : app.state.unresolvedForwards(Date.now()),
       consentCarried: app === null ? false : await consentCarried(app.state),
       joinedAi: app?.state.joinedNotice ?? [],

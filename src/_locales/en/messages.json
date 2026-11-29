@@ -1316,6 +1316,12 @@
   "logHint": {
     "message": "The last 5,000 decisions and test scores of Block Spam, without the text of any message."
   },
+  "reason_ai_limit_day": {
+    "message": "Automatic scoring was paused, since at most 2,000 messages in 24 hours are sent for it; “Test AI on selected messages” still sends the messages you confirm"
+  },
+  "warnAiLimitDay": {
+    "message": "At most 2,000 messages in 24 hours are sent for automatic scoring, and that many were sent. Automatic scoring is paused until $1; until then mail from unknown senders is handled as mail without an AI verdict. “Test AI on selected messages” still sends the messages you confirm."
+  },
   "logUnconfirmedTo": {
     "message": "Delivery not confirmed: $1"
   },
@@ -1659,7 +1665,7 @@
     "message": "The original sender of a forwarded message cannot be verified, so only this message was moved"
   },
   "reason_ai_limit": {
-    "message": "Scoring is paused: at most 300 messages an hour are sent for scoring"
+    "message": "Automatic scoring was paused, since at most 300 messages an hour are sent for it; “Test AI on selected messages” still sends the messages you confirm"
   },
   "reason_sender_failed": {
     "message": "The sender failed verification by the receiving server: the message was left where it is and not sent to an AI service"
@@ -1677,10 +1683,10 @@
     "message": "This is the domain of one of your own addresses. Block single addresses instead."
   },
   "cause_ai_limit": {
-    "message": "AI scoring is paused"
+    "message": "automatic AI scoring is paused"
   },
   "warnAiLimit": {
-    "message": "At most 300 messages an hour are sent for scoring, and that many were sent. Scoring is paused until $1; until then mail from unknown senders is handled as mail without an AI verdict."
+    "message": "At most 300 messages an hour are sent for automatic scoring, and that many were sent. Automatic scoring is paused until $1; until then mail from unknown senders is handled as mail without an AI verdict. “Test AI on selected messages” still sends the messages you confirm."
   },
   "logWouldAddScoped": {
     "message": "Would be added to the black list: $1 ($2)"

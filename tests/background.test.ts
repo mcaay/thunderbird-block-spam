@@ -386,11 +386,11 @@ describe("the hourly ceiling of scoring", () => {
     const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.1" } }] }));
     const background = await loadBackground(fake, http.fetch);
     await settle();
-    expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { scoringPausedUntil: null } });
+    expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { scoringPausedUntil: null, scoringLimit: null } });
     background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, messages[0]?.folder, { id: null, messages });
     await settleUntil(() => http.requests.length >= 300);
     const reply = await background.send("getStatus", {});
-    expect(reply).toMatchObject({ ok: true, result: { scoringPausedUntil: expect.any(Number) } });
+    expect(reply).toMatchObject({ ok: true, result: { scoringPausedUntil: expect.any(Number), scoringLimit: "hour" } });
     expect(reply.ok && (reply.result.scoringPausedUntil ?? 0) > Date.now()).toBe(true);
   });
 });

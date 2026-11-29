@@ -9,7 +9,7 @@ import { manualEntry } from "../../src/core/edit";
 import { entryKey } from "../../src/core/lists";
 import type { AiPort, MailPort, MimePart } from "../../src/core/ports";
 import { findProblems } from "../../src/core/problems";
-import { PASSED_LIMIT, PassedIndex, SCORING_PER_HOUR, ScoringCeiling } from "../../src/core/recent";
+import { PASSED_LIMIT, PassedIndex, SCORING_PER_DAY, SCORING_PER_HOUR, ScoringCeiling } from "../../src/core/recent";
 import { validateSettings, ValidationError } from "../../src/core/settings";
 import type { AccessPoint, LogEntry } from "../../src/core/types";
 import { logLabel, logResult } from "../../src/options/logLabels";
@@ -1955,8 +1955,80 @@ describe("the ceiling of messages sent for scoring", () => {
     expect(h.ai.calls).toHaveLength(0);
     expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
     expect(h.log()[0]).toMatchObject({ outcome: "no-verdict", reason: "ai-limit" });
-    const problems = findProblems({ settings: h.state.settings, accessPoints: h.state.accessPoints, accounts: [], scanNeeded: false, now: h.clock.now, scoringPausedUntil: h.state.ceiling.pausedUntil(h.clock.now) });
-    expect(problems).toContainEqual({ kind: "ai-limit", until: h.clock.now + HOUR });
+    const pause = h.state.ceiling.pause(h.clock.now);
+    expect(pause).toEqual({ until: h.clock.now + HOUR, limit: "hour" });
+    const problems = findProblems({ settings: h.state.settings, accessPoints: h.state.accessPoints, accounts: [], scanNeeded: false, now: h.clock.now, scoringPausedUntil: pause?.until, scoringLimit: pause?.limit });
+    expect(problems).toContainEqual({ kind: "ai-limit", until: h.clock.now + HOUR, limit: "hour" });
+  });
+
+  it("pauses scoring for a day above 2,000 messages in 24 hours, also when no hour reached its ceiling, and says which ceiling", async () => {
+    const ceiling = new ScoringCeiling();
+    const start = 1_000_000_000;
+    // 2,000 messages over 20 hours: 100 an hour, far below the ceiling of an hour.
+    const spacing = (20 * HOUR) / SCORING_PER_DAY;
+    for (let index = 0; index < SCORING_PER_DAY - 1; index += 1) {
+      ceiling.note(start + index * spacing);
+    }
+    const last = start + (SCORING_PER_DAY - 1) * spacing;
+    expect(ceiling.pause(last)).toBeNull();
+    ceiling.note(last);
+    expect(ceiling.pause(last)).toEqual({ until: start + DAY, limit: "day" });
+    // The pause ends when the oldest of them is 24 hours old, and the next one keeps it from coming back at once.
+    expect(ceiling.pause(start + DAY)).toBeNull();
+    ceiling.note(start + DAY);
+    expect(ceiling.pause(start + DAY)).toEqual({ until: start + spacing + DAY, limit: "day" });
+
+    const h = await ready();
+    // 2,000 messages from 23 hours ago on, none of them in the last hour.
+    for (let index = 0; index < SCORING_PER_DAY; index += 1) {
+      h.state.ceiling.note(h.clock.now - 23 * HOUR + index * 30_000);
+    }
+    const msg = h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+    h.state.settings.noVerdictAction = "junk";
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+    expect(h.log()[0]).toMatchObject({ outcome: "no-verdict", reason: "ai-limit-day" });
+    const pause = h.state.ceiling.pause(h.clock.now);
+    expect(pause).toEqual({ until: h.clock.now - 23 * HOUR + DAY, limit: "day" });
+    const problems = findProblems({ settings: h.state.settings, accessPoints: h.state.accessPoints, accounts: [], scanNeeded: false, now: h.clock.now, scoringPausedUntil: pause?.until, scoringLimit: pause?.limit });
+    expect(problems).toContainEqual({ kind: "ai-limit", until: h.clock.now + HOUR, limit: "day" });
+  });
+
+  it("pauses until the later of both pauses when both ceilings are reached", () => {
+    const start = 1_000_000_000;
+    /** 1,700 messages right after start, and 300 more right before `now`. */
+    const filled = (now: number): ScoringCeiling => {
+      const ceiling = new ScoringCeiling();
+      for (let index = 0; index < SCORING_PER_DAY - SCORING_PER_HOUR; index += 1) {
+        ceiling.note(start + index);
+      }
+      for (let index = 0; index < SCORING_PER_HOUR; index += 1) {
+        ceiling.note(now - SCORING_PER_HOUR + index);
+      }
+      return ceiling;
+    };
+    // The pause of the hour would end an hour before the one of the day.
+    const early = start + DAY - 2 * HOUR;
+    expect(filled(early).pause(early)).toEqual({ until: start + DAY, limit: "day" });
+    expect(filled(early).pausedUntil(early)).toBe(start + DAY);
+    // The pause of the hour ends after the one of the day: it goes on once the oldest message of the day is gone.
+    const late = start + DAY - 10 * 60 * 1000;
+    const ceiling = filled(late);
+    expect(ceiling.pause(late)).toEqual({ until: late - SCORING_PER_HOUR + HOUR, limit: "hour" });
+    expect(ceiling.pause(start + DAY)).toEqual({ until: late - SCORING_PER_HOUR + HOUR, limit: "hour" });
+  });
+
+  it("still sends a test of selected messages that the user confirmed, and does not count it", async () => {
+    const h = await ready();
+    for (let index = 0; index < SCORING_PER_HOUR; index += 1) {
+      h.state.ceiling.note(h.clock.now);
+    }
+    const until = h.state.ceiling.pausedUntil(h.clock.now);
+    const msg = h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+    expect(await h.engine.scoreSelected([msg])).toEqual({ scored: 1, failed: 0 });
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.state.ceiling.pausedUntil(h.clock.now)).toBe(until);
   });
 });
 

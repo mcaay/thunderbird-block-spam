@@ -1,6 +1,6 @@
 // What recent decisions and requests leave behind: the senders whose mail passed, the tries of messages that could not
-// be read, how many messages were sent for scoring in the last hour and the requests whose message is not logged yet,
-// and the check right before a request goes.
+// be read, how many messages were sent for scoring in the last hour and the last 24 hours and the requests whose
+// message is not logged yet, and the check right before a request goes.
 
 import { parseSender, registrableDomain } from "./address";
 import { isAvailable, requestOf, sameRequest } from "./chain";
@@ -140,33 +140,62 @@ export class TryCounter {
   }
 }
 
-/** At most this many messages are sent for scoring in any hour. */
+/** At most this many messages are sent for automatic scoring in any hour, */
 export const SCORING_PER_HOUR = 300;
+/** and at most this many in any 24 hours. */
+export const SCORING_PER_DAY = 2000;
 const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+
+/** The ceiling that paused automatic scoring: the one of an hour, or the one of 24 hours. */
+export type ScoringLimit = "hour" | "day";
+
+/** Until when automatic scoring is paused (epoch milliseconds), and which ceiling paused it. */
+export interface ScoringPause {
+  until: number;
+  limit: ScoringLimit;
+}
 
 /**
- * When messages were sent for scoring in the last hour, oldest first: a ledger of times and nothing else (no sender,
- * subject or id). It is stored under its own key with every message it counts (see AppState.reserveDispatch), so that
- * neither an unload of the background page nor clearing the log starts the count anew. Only the newest
- * SCORING_PER_HOUR times are kept: the pause ends when the oldest of them is an hour old, as it would with all of them.
+ * When messages were sent for automatic scoring in the last 24 hours, oldest first: a ledger of times and nothing else
+ * (no sender, subject or id). It is stored under its own key with every message it counts (see
+ * AppState.reserveDispatch), so that neither an unload of the background page nor clearing the log starts the count
+ * anew. Only the newest SCORING_PER_DAY times are kept: each pause ends when the oldest time it counts leaves its
+ * window, as it would with all of them. A test of selected messages is not counted and never paused.
  */
 export class ScoringCeiling {
   private times: number[] = [];
 
   private prune(now: number): void {
-    const since = now - HOUR_MS;
+    const since = now - DAY_MS;
     if (this.times.length > 0 && (this.times[0] as number) <= since) {
       this.times = this.times.filter((time) => time > since);
     }
-    if (this.times.length > SCORING_PER_HOUR) {
-      this.times = this.times.slice(-SCORING_PER_HOUR);
+    if (this.times.length > SCORING_PER_DAY) {
+      this.times = this.times.slice(-SCORING_PER_DAY);
     }
   }
 
-  /** Until when scoring is paused, or null when a message may be sent now. */
-  pausedUntil(now: number): number | null {
+  /**
+   * Until when automatic scoring is paused, and by which ceiling, or null when a message may be sent now. When both
+   * ceilings are reached, the pause that ends later counts.
+   */
+  pause(now: number): ScoringPause | null {
     this.prune(now);
-    return this.times.length >= SCORING_PER_HOUR ? (this.times[0] as number) + HOUR_MS : null;
+    const hour = this.times.filter((time) => time > now - HOUR_MS);
+    const pauses: ScoringPause[] = [];
+    if (hour.length >= SCORING_PER_HOUR) {
+      pauses.push({ until: (hour[hour.length - SCORING_PER_HOUR] as number) + HOUR_MS, limit: "hour" });
+    }
+    if (this.times.length >= SCORING_PER_DAY) {
+      pauses.push({ until: (this.times[this.times.length - SCORING_PER_DAY] as number) + DAY_MS, limit: "day" });
+    }
+    return pauses.reduce<ScoringPause | null>((later, pause) => (later === null || pause.until >= later.until ? pause : later), null);
+  }
+
+  /** Until when automatic scoring is paused, or null when a message may be sent now. */
+  pausedUntil(now: number): number | null {
+    return this.pause(now)?.until ?? null;
   }
 
   /** Counts one message in memory, when the first service gets its mail, and returns the ledger to store. */
@@ -180,9 +209,9 @@ export class ScoringCeiling {
     return [...this.times];
   }
 
-  /** The stored ledger, read leniently: what is not a time of the last hour is left out. */
+  /** The stored ledger, read leniently: what is not a time of the last 24 hours is left out. */
   load(value: unknown, now: number): void {
-    const since = now - HOUR_MS;
+    const since = now - DAY_MS;
     const stored = Array.isArray(value) ? value.filter((time): time is number => typeof time === "number" && time > since && time <= now) : [];
     this.times = stored.sort((a, b) => a - b);
     this.prune(now);
