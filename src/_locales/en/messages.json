@@ -2232,7 +2232,7 @@
     "message": "ChatGPT plan $1"
   },
   "chatgptSignInHints": {
-    "message": "Each sign\u2011in sends OpenAI a random identifier of this service, the same every time, and the first one also the name Block Spam. A sign\u2011in again in the tab Block Spam opens also names your account, so that OpenAI offers it: its address at OpenAI and, unless you signed out, the ID token of the last sign\u2011in. The address you copy or open in another browser carries neither."
+    "message": "Each sign\u2011in sends OpenAI a random identifier of this service, the same every time, and the first one also the name Block Spam. Signing in again in the tab that Block Spam opens also names your account, so that OpenAI offers it: its address at OpenAI and, unless you signed out, the ID token of the last sign\u2011in. The address you copy or open in another browser carries neither."
   },
   "apTestHeld": {
     "message": "The sample scored $1, but the service stays out of use until you edit it and press “Save”."
