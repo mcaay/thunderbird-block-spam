@@ -6,11 +6,11 @@ import { withAccountAi } from "../../src/core/folders";
 import { KEY_ENTRIES } from "../../src/core/keys";
 import { REASON_SENT_UNREADABLE } from "../../src/core/log";
 import { entryKey } from "../../src/core/lists";
-import { SendCancelled } from "../../src/core/ports";
+import type { SendGuard } from "../../src/core/ports";
 import { legacyProcessedId, processedId } from "../../src/core/processed";
 import { Engine } from "../../src/core/engine";
 import { reload } from "../helpers/fakes";
-import { accessPoint, DAY, harness, HOUR, INBOX1, INBOX2, JUNK1, JUNK2, SCREEN1, SENT1, SENT2, unauthorized } from "../helpers/harness";
+import { accessPoint, DAY, harness, HOUR, INBOX1, INBOX2, JUNK1, JUNK2, SCREEN1, SENT1, SENT2, sendThrough, unauthorized } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
 import type { AccessPoint } from "../../src/core/types";
 
@@ -1151,11 +1151,9 @@ describe("test tools", () => {
     const h = await harness();
     h.state.accessPoints = [accessPoint()];
     const msg = h.mail.put(INBOX1, { author: "cold@outreach.example" });
-    h.ai.score = async (_point: unknown, _prompt: string, _payload: string, beforeSend?: () => Promise<boolean>) => {
+    h.ai.score = async (_point: unknown, _prompt: string, _payload: string, guard?: SendGuard) => {
       h.state.settings.accountSwitches = withAccountAi(h.state.settings.accountSwitches, "account1", false);
-      if (beforeSend !== undefined && !(await beforeSend())) {
-        throw new SendCancelled();
-      }
+      await sendThrough(guard);
       return 0.9;
     };
     expect(await h.engine.scoreSelected([msg])).toEqual({ scored: 0, failed: 1 });
@@ -1185,11 +1183,9 @@ describe("test tools", () => {
     expect(h.log()[0]).toMatchObject({ test: true, outcome: "no-verdict", reason: "forward-unresolved", via: "office@partner.example" });
 
     h.state.settings.forwardUnresolved = "score";
-    h.ai.score = async (_point: unknown, _prompt: string, _payload: string, beforeSend?: () => Promise<boolean>) => {
+    h.ai.score = async (_point: unknown, _prompt: string, _payload: string, guard?: SendGuard) => {
       h.state.settings.forwardUnresolved = "never";
-      if (beforeSend !== undefined && !(await beforeSend())) {
-        throw new SendCancelled();
-      }
+      await sendThrough(guard);
       return 0.9;
     };
     const second = h.mail.put(INBOX1, { author: "office@partner.example", body: "Nor here." });
@@ -1203,16 +1199,14 @@ describe("test tools", () => {
     h.state.accessPoints = [accessPoint()];
     let reset = false;
     const sent: string[] = [];
-    h.ai.score = async (point: AccessPoint, _prompt: string, payload: string, beforeSend?: () => Promise<boolean>) => {
+    h.ai.score = async (point: AccessPoint, _prompt: string, payload: string, guard?: SendGuard) => {
       if (payload.includes("first@outreach.example")) {
         reset = true;
       }
       if (payload.includes("third@outreach.example")) {
         point.enabled = false;
       }
-      if (beforeSend !== undefined && !(await beforeSend())) {
-        throw new SendCancelled();
-      }
+      await sendThrough(guard);
       sent.push(payload.split("\n")[0] ?? "");
       return 0.9;
     };

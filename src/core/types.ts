@@ -224,13 +224,21 @@ export interface LogEntry {
    * not known: its Log row only moves the message, as Block does, and never lists anybody. Missing otherwise.
    */
   unread?: boolean;
-  /** The AI services the mail was sent to, in order, also those that failed before another answered. */
+  /**
+   * The AI services a request with the mail went to, in order, also those that failed before another answered. Those
+   * in `unanswered` may not have got it.
+   */
   sentTo?: string[];
   /**
    * The ids of the services in sentTo, in the same order, so that two services of one name stay apart. Missing in
    * entries logged before they were kept.
    */
   sentToIds?: string[];
+  /**
+   * The ids of the services in sentTo whose request got no HTTP answer (a network error, a timeout): the Log says that
+   * their delivery is not confirmed, not that the mail was sent to them. Missing when every one answered.
+   */
+  unanswered?: string[];
 }
 
 /** Message metadata supplied by the mail layer. */

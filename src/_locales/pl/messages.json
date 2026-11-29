@@ -1199,6 +1199,9 @@
   "logHint": {
     "message": "Ostatnie 5000 decyzji i ocen testowych Block Spam, bez treści wiadomości."
   },
+  "logUnconfirmedTo": {
+    "message": "Dostarczenie niepotwierdzone: $1"
+  },
   "reason_unconfirmed": {
     "message": "Dostarczenie niepotwierdzone: Block Spam zatrzymał się, zanim usługa odpowiedziała, więc zapisano tylko usługę i czas"
   },

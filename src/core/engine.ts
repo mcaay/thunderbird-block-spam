@@ -21,7 +21,7 @@ import { SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort } from "./ports";
 import { folderKey, FolderNotFound, sameFolder } from "./ports";
 import { legacyProcessedId, PROCESSED_KEEP_DAYS, processedId } from "./processed";
-import { forwardResolution, requestOf, sendsAsChecked } from "./recent";
+import { afterReservation, forwardResolution, requestOf, sendsAsChecked } from "./recent";
 import { isSpam } from "./score";
 import type { AppState, ProcessedKind } from "./state";
 import type { AccessPoint, Entry, FolderRef, ListName, LogEntry, MessageInfo, Scope, Sender, Target } from "./types";
@@ -301,15 +301,25 @@ interface LoggedMove {
   copy: string;
 }
 
-/** A service that got the mail of a message, as it was named then. */
+/** A service a request with the mail of a message went to, as it was named then, and whether it answered. */
 interface Dispatch {
   id: string;
   name: string;
+  /** It gave an HTTP answer: only then did it get the mail for certain. */
+  answered: boolean;
 }
 
-/** Where the mail of a message went, for its log entry: the names for the Log, the ids so that two services of one name stay apart. */
-function sentFields(sent: readonly Dispatch[]): Pick<LogEntry, "sentTo" | "sentToIds"> {
-  return sent.length === 0 ? {} : { sentTo: sent.map((item) => item.name), sentToIds: sent.map((item) => item.id) };
+/**
+ * Where the mail of a message went, for its log entry: the names for the Log, the ids so that two services of one name
+ * stay apart, and the ids of those whose request got no answer (a network error, a timeout), whose delivery is not
+ * confirmed.
+ */
+function sentFields(sent: readonly Dispatch[]): Pick<LogEntry, "sentTo" | "sentToIds" | "unanswered"> {
+  if (sent.length === 0) {
+    return {};
+  }
+  const unanswered = sent.filter((item) => !item.answered).map((item) => item.id);
+  return { sentTo: sent.map((item) => item.name), sentToIds: sent.map((item) => item.id), ...(unanswered.length === 0 ? {} : { unanswered }) };
 }
 
 /** Options of a test of selected messages. */
@@ -415,28 +425,36 @@ export class Engine {
 
   /**
    * The AI layer for the mail of one message, which notes in `sent` every service the mail goes to, by id and with
-   * its name then: one whose request `beforeSend` let go, also when it failed afterwards, and one that answered. The
-   * sample a probe sends carries no `beforeSend` and is not mail.
+   * its name then: one whose request left after every check, also when it failed afterwards, and whether it answered.
+   * The sample a probe sends carries no guard and is not mail.
    */
   private notingAi(sent: Dispatch[]): AiPort {
-    const note = (point: AccessPoint): void => {
-      if (!sent.some((item) => item.id === point.id)) {
-        sent.push({ id: point.id, name: point.name });
+    const note = (point: AccessPoint, answered: boolean): void => {
+      const known = sent.find((item) => item.id === point.id);
+      if (known === undefined) {
+        sent.push({ id: point.id, name: point.name, answered });
+      } else {
+        known.answered ||= answered;
       }
     };
     return {
-      score: async (point, prompt, payload, beforeSend) => {
-        if (beforeSend === undefined) {
+      score: async (point, prompt, payload, guard) => {
+        if (guard === undefined) {
           return this.deps.ai.score(point, prompt, payload);
         }
-        const score = await this.deps.ai.score(point, prompt, payload, async () => {
-          const go = await beforeSend();
-          if (go) {
-            note(point);
-          }
-          return go;
+        const score = await this.deps.ai.score(point, prompt, payload, {
+          beforeSend: (checks) => guard.beforeSend(checks),
+          sending: () => {
+            note(point, false);
+            guard.sending?.();
+          },
+          answered: () => {
+            note(point, true);
+            guard.answered?.();
+          },
         });
-        note(point);
+        // A score is an answer.
+        note(point, true);
         return score;
       },
     };
@@ -1580,20 +1598,23 @@ export class Engine {
         !stopped() && allowed(message) && !forwardKept() && forwardResolution(state.settings) === resolvedWith && state.accessPoints.some((item) => item.id === point.id && item.enabled);
       let result: Awaited<ReturnType<typeof scorePayload>>;
       try {
-        result = await scorePayload({ state, ai: this.notingAi(sent), now }, payload, undefined, async (point) => {
-          // As for a decision: the request as checked, reserved, then checked again with nothing awaited before it goes.
+        const asked = async (point: AccessPoint, checks: () => Promise<void>): Promise<boolean> => {
+          // As for a decision: the request as read, reserved, then consent and the grants, then checked again with
+          // nothing awaited before it goes.
           const request = requestOf(point);
           if (!mayGo(point)) {
             return false;
           }
+          let release: () => Promise<void>;
           try {
             const dispatch = { accountId: message.accountId, account: context.accountName(message.accountId), copy, service: point.id, name: point.name, time: now(), test: true };
-            await state.reserveDispatch(dispatch, false, now());
+            release = await state.reserveDispatch(dispatch, false, now());
           } catch {
             return false;
           }
-          return mayGo(point) && sendsAsChecked(state.accessPoints, point, request, this.deps.routeApproved);
-        });
+          return afterReservation(checks, () => mayGo(point) && sendsAsChecked(state.accessPoints, point, request, this.deps.routeApproved), release);
+        };
+        result = await scorePayload({ state, ai: this.notingAi(sent), now }, payload, undefined, asked);
       } catch (error) {
         // The mail may have gone out before the failure: an entry says where, and the failure goes on as before.
         if (sent.length > 0) {

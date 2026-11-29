@@ -7,7 +7,6 @@ import { applyCommand, commandEffect } from "../../src/core/commands";
 import { applyLogAction, expectsMove, fittingAction, logOffer, offersAction, secondAction } from "../../src/core/logAction";
 import { manualEntry } from "../../src/core/edit";
 import { entryKey } from "../../src/core/lists";
-import { SendCancelled } from "../../src/core/ports";
 import type { AiPort, MimePart } from "../../src/core/ports";
 import { findProblems } from "../../src/core/problems";
 import { PASSED_LIMIT, PassedIndex, SCORING_PER_HOUR, ScoringCeiling } from "../../src/core/recent";
@@ -15,7 +14,7 @@ import { ValidationError } from "../../src/core/settings";
 import type { AccessPoint, LogEntry } from "../../src/core/types";
 import { logLabel, logResult } from "../../src/options/logLabels";
 import { reload } from "../helpers/fakes";
-import { accessPoint, DAY, harness, HOUR, INBOX1, JUNK1, SCREEN1, SENT1 } from "../helpers/harness";
+import { accessPoint, DAY, harness, HOUR, INBOX1, JUNK1, SCREEN1, SENT1, sendThrough } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
 
 const SERVER = "mx.mycompany.example";
@@ -42,14 +41,12 @@ const hop = (domain: string): string => `from mail.${domain} (mail.${domain} [19
 const deliveredBy = (domain: string): Record<string, string[]> => ({ ...verifiedBy(domain), received: [hop(domain)] });
 const blackEntries = (h: Harness): string[] => [...h.state.entries.values()].filter((entry) => entry.list === "black").map((entry) => entry.value);
 
-/** An AI that asks beforeSend right before its request, as the AI layer does. */
+/** An AI that asks the guard right before its request, as the AI layer does. */
 function askingAi(h: Harness, reply: (point: AccessPoint) => number | Promise<number>): string[] {
   const sent: string[] = [];
   const ai: AiPort = {
-    async score(point, _prompt, _payload, beforeSend) {
-      if (beforeSend !== undefined && !(await beforeSend())) {
-        throw new SendCancelled();
-      }
+    async score(point, _prompt, _payload, guard) {
+      await sendThrough(guard);
       sent.push(point.name);
       return reply(point);
     },
@@ -965,12 +962,10 @@ describe("the decision must still be wanted", () => {
     const h = await ready();
     const sent: string[] = [];
     const ai: AiPort = {
-      async score(point, _prompt, _payload, beforeSend) {
+      async score(point, _prompt, _payload, guard) {
         // The account is switched off after the chain took the service up, right before the request.
         h.state.settings.accountSwitches = [{ accountId: "account1", on: false, at: h.clock.now }];
-        if (beforeSend !== undefined && !(await beforeSend())) {
-          throw new SendCancelled();
-        }
+        await sendThrough(guard);
         sent.push(point.name);
         return 0.99;
       },

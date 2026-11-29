@@ -15,9 +15,9 @@ import { logEntry } from "./log";
 import { processedId } from "./processed";
 import { MoveCancelled, moveMessages } from "./move";
 import { buildPayload, MAX_BODY_MESSAGE_SIZE, SAMPLE_PAYLOAD } from "./payload";
-import type { AiPort, MailPort, MimePart } from "./ports";
+import type { AiPort, MailPort, MimePart, SendGuard } from "./ports";
 import { sameFolder } from "./ports";
-import { forwardResolution, requestOf, sendsAsChecked } from "./recent";
+import { afterReservation, forwardResolution, requestOf, sendsAsChecked } from "./recent";
 import { isSpam } from "./score";
 import type { AppState } from "./state";
 import type { AccessPoint, Action, Entry, FolderRef, LogEntry, MessageInfo, Outcome, Sender, Target } from "./types";
@@ -644,20 +644,21 @@ export interface ScoreResult extends ChainResult {
 /**
  * Runs the chain with the current prompt and stores changed access point state.
  * The chain ends early when stop() turns true before an access point is asked. `beforeSend` is asked right before
- * every request that carries the payload; the AI layer of the caller notes where the mail went (Engine.notingAi).
- * A withheld payload is never sent.
+ * every request that carries the payload, with the checks of the AI layer to await after its reservation (see
+ * SendGuard); the AI layer of the caller notes where the mail went (Engine.notingAi). A withheld payload is never
+ * sent.
  */
 export async function scorePayload(
   deps: Pick<DecisionDeps, "state" | "ai" | "now">,
   payload: Payload,
   stop?: (point: AccessPoint) => boolean,
-  beforeSend?: (point: AccessPoint) => Promise<boolean>,
+  beforeSend?: (point: AccessPoint, checks: () => Promise<void>) => Promise<boolean>,
 ): Promise<ScoreResult> {
   const { state, ai, now } = deps;
   if (payload.withheld !== null) {
     return { verdict: null, available: state.accessPoints.some((point) => point.enabled), attempts: [], stateChanged: false, cancelled: false, withheld: payload.withheld };
   }
-  const asked = (point: AccessPoint): (() => Promise<boolean>) | undefined => (beforeSend === undefined ? undefined : () => beforeSend(point));
+  const asked = (point: AccessPoint): SendGuard | undefined => (beforeSend === undefined ? undefined : { beforeSend: (checks) => beforeSend(point, checks) });
   const result = await runChain(state.accessPoints, (point) => ai.score(point, state.settings.prompt, payload.text, asked(point)), now, {
     probe: (point) => ai.score(point, state.settings.prompt, SAMPLE_PAYLOAD),
     stop,
@@ -996,24 +997,25 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   // The message counts against the hourly ceiling once, when the first service gets its mail: a failure before any
   // request costs nothing.
   let counted = false;
-  const result = await scorePayload(deps, payload, (point) => !wanted(point), async (point) => {
-    // The request as the AI layer checked it, read before anything here is awaited.
+  const result = await scorePayload(deps, payload, (point) => !wanted(point), async (point, checks) => {
+    // The request as the AI layer read it, read before anything here is awaited.
     const request = requestOf(point);
     if (!wanted(point)) {
       return false;
     }
     // Reserved first: the request is on the record, and the message counted at its first request, before anything
     // goes. A reservation that cannot be stored sends nothing.
+    let release: () => Promise<void>;
     try {
       const dispatch = { accountId: message.accountId, account: deps.accountName(message.accountId), copy: await processedId(message), service: point.id, name: point.name, time: now(), test: false };
-      await state.reserveDispatch(dispatch, !counted, now());
+      release = await state.reserveDispatch(dispatch, !counted, now());
     } catch {
       return false;
     }
     counted = true;
-    // Then checked again, with nothing awaited before the request goes: a change cancels, and the message is decided
-    // again by a later check.
-    return wanted(point) && sendsAsChecked(state.accessPoints, point, request, deps.routeApproved);
+    // Then consent and the grants, and then everything again, with nothing awaited before the request goes: a change
+    // cancels, the note goes, and the message is decided again by a later check.
+    return afterReservation(checks, () => wanted(point) && sendsAsChecked(state.accessPoints, point, request, deps.routeApproved), release);
   });
   if (result.verdict !== null) {
     entry.score = result.verdict.score;

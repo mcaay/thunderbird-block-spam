@@ -75,14 +75,29 @@ export class SendCancelled extends Error {
   }
 }
 
+/** What the caller of AiPort.score is asked and told about each request that carries the payload. */
+export interface SendGuard {
+  /**
+   * Asked right before every request that carries the payload, a resend after a renewed sign-in included. The caller
+   * reserves the request, then awaits `checks`, the AI layer's own checks (consent, the host and the agreed
+   * destination), which reject when one fails, and then checks its own state again with nothing awaited before it
+   * answers. The AI layer then checks that the request is still the one it read, also with nothing awaited, and sends
+   * it. When the answer is false, or `checks` was not awaited, nothing is sent and the call rejects with SendCancelled.
+   */
+  beforeSend(checks: () => Promise<void>): Promise<boolean>;
+  /** Told when a request that `beforeSend` let go is handed to the network. */
+  sending?(): void;
+  /** Told when that request got an HTTP answer, a success or an HTTP error: the service got the mail. */
+  answered?(): void;
+}
+
 export interface AiPort {
   /**
    * Scores a payload with one access point and returns a number from 0.00 to 1.00.
-   * Rejects with an AccessPointError. `beforeSend`, when given, is asked right before every request that carries
-   * the payload, a resend after a renewed sign-in included; when it answers false, nothing is sent and the call
-   * rejects with SendCancelled.
+   * Rejects with an AccessPointError. `guard`, when given, is asked right before every request that carries the
+   * payload, see SendGuard; when it answers false, nothing is sent and the call rejects with SendCancelled.
    */
-  score(point: AccessPoint, prompt: string, payload: string, beforeSend?: () => Promise<boolean>): Promise<number>;
+  score(point: AccessPoint, prompt: string, payload: string, guard?: SendGuard): Promise<number>;
 }
 
 /** Persistent key-value storage, written through one serialized queue. */

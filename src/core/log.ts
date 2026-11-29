@@ -168,14 +168,41 @@ export function validateLogEntry(value: unknown, path: string): LogEntry {
   };
 }
 
-/** The ids of the services in sentTo: one for each of them, or none in entries logged before they were kept. */
-function sentToIds(record: Record<string, unknown>, path: string): Pick<LogEntry, "sentToIds"> {
+/**
+ * The ids of the services in sentTo: one for each of them, or none in entries logged before they were kept. Those that
+ * gave no answer are some of them.
+ */
+function sentToIds(record: Record<string, unknown>, path: string): Pick<LogEntry, "sentToIds" | "unanswered"> {
   if (record.sentToIds === undefined) {
+    if (record.unanswered !== undefined) {
+      throw new ValidationError(`${path}.unanswered: expected the ids of the services in sentTo`);
+    }
     return {};
   }
   const ids = asArray(record.sentToIds, `${path}.sentToIds`, asString);
   if (!Array.isArray(record.sentTo) || record.sentTo.length !== ids.length) {
     throw new ValidationError(`${path}.sentToIds: expected one id for each service in sentTo`);
   }
-  return { sentToIds: ids };
+  if (record.unanswered === undefined) {
+    return { sentToIds: ids };
+  }
+  const unanswered = asArray(record.unanswered, `${path}.unanswered`, asString);
+  if (unanswered.some((id) => !ids.includes(id))) {
+    throw new ValidationError(`${path}.unanswered: expected the ids of the services in sentTo`);
+  }
+  return { sentToIds: ids, unanswered };
+}
+
+/**
+ * The services of an entry the mail was sent to, which answered, and those whose delivery is not confirmed: their
+ * request got no answer, or Block Spam stopped before their message was logged.
+ */
+export function deliveries(entry: Pick<LogEntry, "sentTo" | "sentToIds" | "unanswered" | "reason">): { sent: string[]; unconfirmed: string[] } {
+  const names = entry.sentTo ?? [];
+  if (entry.reason === REASON_UNCONFIRMED) {
+    return { sent: [], unconfirmed: [...names] };
+  }
+  const unanswered = new Set(entry.unanswered ?? []);
+  const open = (index: number): boolean => unanswered.has(entry.sentToIds?.[index] ?? "");
+  return { sent: names.filter((_, index) => !open(index)), unconfirmed: names.filter((_, index) => open(index)) };
 }

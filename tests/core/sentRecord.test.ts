@@ -6,16 +6,15 @@ import { Engine } from "../../src/core/engine";
 import { withAccountAi } from "../../src/core/folders";
 import { KEY_ACCESS_POINTS, KEY_ENTRIES, KEY_SCORING_LEDGER, logChunkKey } from "../../src/core/keys";
 import { entryKey } from "../../src/core/lists";
-import { REASON_UNCONFIRMED, REASON_UNDECIDED, validateLogEntry } from "../../src/core/log";
-import { SendCancelled } from "../../src/core/ports";
-import type { AiPort } from "../../src/core/ports";
+import { deliveries, REASON_UNCONFIRMED, REASON_UNDECIDED, validateLogEntry } from "../../src/core/log";
+import type { AiPort, SendGuard } from "../../src/core/ports";
 import { processedId } from "../../src/core/processed";
 import { KEY_PENDING_DISPATCHES, SCORING_PER_HOUR } from "../../src/core/recent";
 import { ValidationError } from "../../src/core/settings";
 import { summarizeDay } from "../../src/core/stats";
 import type { AccessPoint, LogEntry } from "../../src/core/types";
 import { MemoryStore, reload } from "../helpers/fakes";
-import { accessPoint, harness, HOUR, INBOX1 } from "../helpers/harness";
+import { accessPoint, harness, HOUR, INBOX1, sendThrough } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
 
 const SERVER = "mx.mycompany.example";
@@ -36,14 +35,12 @@ const arrived = (h: Harness): number => h.clock.now - 10 * 60 * 1000;
 /** Headers of the account's own server that verify the sender. */
 const verified = { "authentication-results": [`${SERVER}; dkim=pass header.d=unknown.example; dmarc=pass header.from=unknown.example`] };
 
-/** An AI that asks beforeSend right before its request, as the AI layer does, and says which services it sent to. */
+/** An AI that asks the guard right before its request, as the AI layer does, and says which services it sent to. */
 function askingAi(h: Harness, reply: (point: AccessPoint) => number | Promise<number>): string[] {
   const sent: string[] = [];
   const ai: AiPort = {
-    async score(point, _prompt, _payload, beforeSend) {
-      if (beforeSend !== undefined && !(await beforeSend())) {
-        throw new SendCancelled();
-      }
+    async score(point, _prompt, _payload, guard) {
+      await sendThrough(guard);
       sent.push(point.id);
       return reply(point);
     },
@@ -60,6 +57,60 @@ const failsFirst = (point: AccessPoint): number => {
 };
 
 describe("the record of where the mail went", () => {
+  it("names as sent to only a service that answered, and says that the delivery is not confirmed for one whose connection failed", async () => {
+    const h = await ready();
+    h.ai.score = async (point: AccessPoint, _prompt: string, _payload: string, guard?: SendGuard) => {
+      // The request to A goes, and its connection fails before any answer.
+      await sendThrough(guard, point.id !== "a");
+      if (point.id === "a") {
+        throw new AccessPointError("transient", "network error");
+      }
+      return 0.2;
+    };
+    h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+    await h.engine.tick();
+    const [entry] = h.log();
+    expect(entry).toMatchObject({ outcome: "passed", sentTo: ["A", "B"], sentToIds: ["a", "b"], unanswered: ["a"] });
+    expect(deliveries(entry as LogEntry)).toEqual({ sent: ["B"], unconfirmed: ["A"] });
+    // A service that answered with an HTTP error got the mail.
+    expect(deliveries({ sentTo: ["A", "B"], sentToIds: ["a", "b"], reason: "ai-below" })).toEqual({ sent: ["A", "B"], unconfirmed: [] });
+    // Where Block Spam stopped before the message was logged, no delivery is confirmed.
+    expect(deliveries({ sentTo: ["A"], sentToIds: ["a"], reason: REASON_UNCONFIRMED })).toEqual({ sent: [], unconfirmed: ["A"] });
+  });
+
+  it("accepts as unanswered only services the entry names", () => {
+    const entry = { time: 1, accountId: "a", account: "A", sender: "", via: "", subject: "", outcome: "passed", action: "none", score: 0.1, accessPoint: "A", reason: "ai-below", detail: "", observed: false, test: false, messageId: "" };
+    expect(validateLogEntry({ ...entry, sentTo: ["A", "B"], sentToIds: ["a", "b"], unanswered: ["a"] }, "log").unanswered).toEqual(["a"]);
+    expect(() => validateLogEntry({ ...entry, sentTo: ["A"], sentToIds: ["a"], unanswered: ["c"] }, "log")).toThrow(ValidationError);
+    expect(() => validateLogEntry({ ...entry, sentTo: ["A"], unanswered: ["a"] }, "log")).toThrow(ValidationError);
+  });
+
+  it("checks consent and the grants after the reservation, and a request called off then leaves no note that it was sent", async () => {
+    const h = await ready();
+    const notes: unknown[] = [];
+    h.ai.score = async (point: AccessPoint, _prompt: string, _payload: string, guard?: SendGuard) => {
+      if (guard === undefined) {
+        return 0.2; // the built-in sample of a probe
+      }
+      if (point.id === "a") {
+        await guard.beforeSend(async () => {
+          // The request is reserved before the checks, and the user withdrew the permission meanwhile.
+          notes.push(structuredClone(h.store.data[KEY_PENDING_DISPATCHES]));
+          throw new AccessPointError("auth", "the permission to send mail to AI services was withdrawn in Thunderbird");
+        });
+        throw new Error("not reached");
+      }
+      notes.push(structuredClone(h.store.data[KEY_PENDING_DISPATCHES]));
+      await sendThrough(guard);
+      return 0.2;
+    };
+    h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+    await h.engine.tick();
+    expect(notes).toEqual([[expect.objectContaining({ service: "a", test: false })], []]);
+    expect(h.log()).toMatchObject([{ outcome: "passed", accessPoint: "B", sentTo: ["B"], sentToIds: ["b"] }]);
+    expect(h.store.data[KEY_PENDING_DISPATCHES]).toEqual([]);
+  });
+
   it("names every service by its id, so that two services of one name stay apart", async () => {
     const h = await ready();
     h.state.accessPoints = [accessPoint({ id: "a", name: "OpenAI" }), accessPoint({ id: "b", name: "OpenAI" })];
