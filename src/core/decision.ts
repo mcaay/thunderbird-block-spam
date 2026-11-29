@@ -795,7 +795,8 @@ export class MessageReader {
     }
     let text: string;
     try {
-      // Thunderbird's list of inline text parts may give the text inside a multipart attachment with that of the message.
+      // Thunderbird's list of inline text parts may give the text inside a multipart attachment with that of the
+      // message: such a message is read from its structure, outside the attachment.
       text = layout.filed === true && layout.structure !== null ? await this.textOutside(layout.structure) : await this.inlineText();
     } catch {
       return { kind: "unread" };
