@@ -2183,6 +2183,9 @@
   "plainModelHint": {
     "message": "Use a plain model, without tools or connectors to mail, files or the web, because the text of mail from unknown senders goes to it."
   },
+  "chatgptRemoveFirst": {
+    "message": "Before you remove Block Spam, remove this service or use Reset: that ends the sign‑in at OpenAI, removing the add‑on alone does not."
+  },
   "signInSessionOpen": {
     "message": "OpenAI did not confirm that the session of this sign\u2011in ended. You can disconnect the app in ChatGPT settings."
   },

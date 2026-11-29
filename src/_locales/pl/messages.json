@@ -2183,6 +2183,9 @@
   "plainModelHint": {
     "message": "Użyj zwykłego modelu, bez narzędzi i konektorów do poczty, plików czy internetu, bo trafia do niego treść poczty od nieznanych nadawców."
   },
+  "chatgptRemoveFirst": {
+    "message": "Zanim usuniesz Block Spam, usuń tę usługę albo użyj „Zresetuj wszystko…”: wtedy OpenAI kończy logowanie, a samo usunięcie dodatku tego nie robi."
+  },
   "signInSessionOpen": {
     "message": "OpenAI nie potwierdziło zakończenia sesji tego logowania. Aplikację możesz odłączyć w ustawieniach ChatGPT."
   },

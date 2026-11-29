@@ -528,7 +528,8 @@ export function aiSection(shell: Shell): Section {
   function startChatGpt(accessPointId: string | null, afterScan: boolean | null = null): void {
     void dialog({
       title: t("chatgptConsentTitle"),
-      body: [t("chatgptConsentText"), t("consentWhat"), t("consentNever"), t("plainModelHint"), t("chatgptConsentManage")],
+      // Removing the add-on alone leaves the session at OpenAI open: said where the sign-in is agreed to, and in the editor.
+      body: [t("chatgptConsentText"), t("consentWhat"), t("consentNever"), t("plainModelHint"), `${t("chatgptConsentManage")} ${t("chatgptRemoveFirst")}`],
       confirmLabel: t("chatgptContinue"),
       onConfirm: async () => {
         // webRequest on the loopback address lets the add-on read the sign-in redirect.
@@ -1529,7 +1530,8 @@ export function aiSection(shell: Shell): Section {
       ),
       point.name,
     );
-    replace(group, email === "" ? null : h("div", { class: "description" }, ...addressed(t("chatgptSignedInAs", email))), h("div", { class: "row" }, again, out));
+    const signedInAs = email === "" ? [] : [...addressed(t("chatgptSignedInAs", email)), " "];
+    replace(group, h("div", { class: "description" }, ...signedInAs, t("chatgptRemoveFirst")), h("div", { class: "row" }, again, out));
     return group;
   }
 
