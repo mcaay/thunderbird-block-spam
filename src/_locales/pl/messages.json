@@ -2802,7 +2802,7 @@
     "message": "Zastąpić listy, ustawienia i usługi AI?"
   },
   "importReplaceText": {
-    "message": "Obecne listy, ustawienia i usługi AI zostaną zastąpione zawartością pliku. Klucze i dane logowania zostaną usunięte z tego komputera. Tej czynności nie można cofnąć."
+    "message": "Obecne listy, ustawienia i usługi AI zostaną zastąpione zawartością pliku. Klucze zostaną usunięte z tego komputera, a logowania zakończone. Tej czynności nie można cofnąć."
   },
   "importReplaceConfirm": {
     "message": "Zastąp"

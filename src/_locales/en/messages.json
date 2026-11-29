@@ -2802,7 +2802,7 @@
     "message": "Replace lists, settings and AI services?"
   },
   "importReplaceText": {
-    "message": "Your current lists, settings and AI services are replaced by the file. Keys and sign\u2011ins are removed from this computer. This cannot be undone."
+    "message": "Your current lists, settings and AI services are replaced by the file. Keys are removed from this computer and sign\u2011ins are ended. This cannot be undone."
   },
   "importReplaceConfirm": {
     "message": "Replace"
