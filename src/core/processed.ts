@@ -138,6 +138,23 @@ export class ProcessedSet {
     return { key: partKey(day, part.index), ids: part.ids };
   }
 
+  /** Takes back the record of an id that add made at `now`, when the write that was to store it failed. */
+  forget(id: string, now: number): void {
+    const entry = this.byDay.get(dayKey(now));
+    if (entry === undefined || !entry.ids.delete(id)) {
+      return;
+    }
+    if (isLegacy(id)) {
+      this.legacy -= 1;
+    }
+    for (const part of entry.parts) {
+      const index = part.ids.indexOf(id);
+      if (index !== -1) {
+        part.ids.splice(index, 1);
+      }
+    }
+  }
+
   /** The key suffixes of the parts of days older than 30 days, which prune drops. */
   expired(now: number): string[] {
     const oldest = dayKey(now - PROCESSED_KEEP_DAYS * DAY_MS);

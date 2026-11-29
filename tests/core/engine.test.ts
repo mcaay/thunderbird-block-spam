@@ -5,7 +5,7 @@ import { DIAGNOSTICS } from "../../src/core/diagnostics";
 import type { ScanProgress } from "../../src/core/engine";
 import { withAccountAi } from "../../src/core/folders";
 import { KEY_ENTRIES } from "../../src/core/keys";
-import { REASON_SENT_UNREADABLE } from "../../src/core/log";
+import { logEntry, REASON_SENT_UNREADABLE } from "../../src/core/log";
 import { entryKey } from "../../src/core/lists";
 import type { SendGuard } from "../../src/core/ports";
 import { legacyProcessedId, processedId } from "../../src/core/processed";
@@ -641,6 +641,78 @@ describe("a monitored folder that is removed", () => {
     expect(h.ai.calls).toHaveLength(1);
     expect(pagesRead).toBe(1);
     expect(h.log()).toMatchObject([{ outcome: "no-verdict", reason: "undecided" }]);
+  });
+});
+
+describe("a decision whose write fails", () => {
+  /** Fails every write of the log while `failing.on` is set. */
+  function failLogWrites(h: Harness): { on: boolean } {
+    const failing = { on: true };
+    const set = h.store.set.bind(h.store);
+    h.store.set = async (items) => {
+      if (failing.on && Object.keys(items).some((key) => key.startsWith("log"))) {
+        throw new Error("disk full");
+      }
+      return set(items);
+    };
+    return failing;
+  }
+
+  async function ready(): Promise<Harness> {
+    const h = await harness();
+    h.state.accessPoints = [accessPoint()];
+    h.protect();
+    return h;
+  }
+
+  it("takes back the log row, the passed sender and the processed record, and the next check only writes them", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.2;
+    const msg = h.mail.put(INBOX1, { author: "x@prospect.example", date: h.clock.now + MINUTE });
+    const failing = failLogWrites(h);
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.log()).toEqual([]);
+    expect(h.state.passed.has({ kind: "address", value: "x@prospect.example" })).toBe(false);
+    // The message was handled all the same: it is not decided again.
+    expect(h.state.isProcessed("in", await processedId(msg))).toBe(true);
+    // Another entry written meanwhile does not bring the failed row along.
+    failing.on = false;
+    await h.state.log(logEntry(msg, h.clock.now, "Work", { outcome: "error", reason: "failed" }));
+    expect(h.log().map((entry) => entry.outcome)).toEqual(["error"]);
+
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.log().map((entry) => entry.outcome)).toEqual(["error", "passed"]);
+    expect(h.state.passed.has({ kind: "address", value: "x@prospect.example" })).toBe(true);
+    // Stored with it: a restart knows the message as handled.
+    expect((await reload(h.store)).isProcessed("in", await processedId(msg))).toBe(true);
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.log()).toHaveLength(2);
+  });
+
+  it("moves a message once although its decision is written only at a later check", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.99;
+    const msg = h.mail.put(INBOX1, { author: "x@cold.example", date: h.clock.now + MINUTE });
+    const failing = failLogWrites(h);
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+    // Still failing: the decision waits for the next check, and a copy of the message found again is not decided again.
+    h.mail.put(INBOX1, { ...msg, id: msg.id + 1000, folder: INBOX1 });
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    failing.on = false;
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.mail.moves).toHaveLength(1);
+    expect(h.log()).toMatchObject([{ outcome: "spam", action: "junk", copy: await processedId(msg) }]);
+    expect(h.log()).toHaveLength(1);
   });
 });
 

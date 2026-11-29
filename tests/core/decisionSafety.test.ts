@@ -149,6 +149,20 @@ describe("an AI verdict never lists a service that carries other people's messag
     index.clear();
     expect(index.has({ kind: "domain", value: "real.example" })).toBe(false);
   });
+
+  it("takes an add back exactly, the oldest digest it let go included", () => {
+    const index = new PassedIndex();
+    for (let index_ = 0; index_ < PASSED_LIMIT; index_ += 1) {
+      index.add({ outcome: "passed", test: false, sender: `a${index_}@d${index_}.example` });
+    }
+    expect(index.added({ outcome: "spam", test: false, sender: "b@spam.example" })).toBeNull();
+    const undo = index.added({ outcome: "passed", test: false, sender: "new@fresh.example" });
+    expect(index.has({ kind: "domain", value: "d0.example" })).toBe(false);
+    undo?.();
+    expect(index.has({ kind: "domain", value: "fresh.example" })).toBe(false);
+    expect(index.has({ kind: "domain", value: "d0.example" })).toBe(true);
+    expect(index.stored().domains).toHaveLength(PASSED_LIMIT);
+  });
 });
 
 describe("an AI verdict lists a sender only with the word of the account's server", () => {

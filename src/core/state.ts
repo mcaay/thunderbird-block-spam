@@ -49,6 +49,13 @@ import type { AccessPoint, Entry, LogEntry, Settings } from "./types";
 
 export type ProcessedKind = "in" | "sent";
 
+/** The messages a log entry records as processed, in the same write, and when they were handled. */
+export interface ProcessedRecord {
+  kind: ProcessedKind;
+  ids: readonly string[];
+  now: number;
+}
+
 interface Meta {
   /** Time of the previous tick. Null before the first tick. */
   lastTick: number | null;
@@ -185,6 +192,15 @@ export class AppState {
   private readonly logKeys: Set<string>;
   /** The Clear that runs: an append waits for it, so that nothing is written into a chunk it is removing. */
   private clearing: Promise<void> | null = null;
+  /** The appends of the log, one after the other (see append). */
+  private appending: Promise<void> = Promise.resolve();
+  /**
+   * Decisions whose write failed, with the messages they record as processed, oldest first: in memory, written again
+   * by writeUnwritten. A restart forgets them, and their messages are then decided again.
+   */
+  private readonly unwritten: { entry: LogEntry; processed: ProcessedRecord }[] = [];
+  /** The unwritten decisions a writeUnwritten is writing, so that one running at the same time does not write them twice. */
+  private readonly rewriting = new Set<{ entry: LogEntry; processed: ProcessedRecord }>();
   private entriesSave: Promise<void> | null = null;
   /** Set by a reset: this state is gone, and nothing it still holds is written any more. */
   private retired = false;
@@ -747,8 +763,9 @@ export class AppState {
     }
   }
 
+  /** Whether a message was handled: recorded as processed, or decided by a decision whose write failed (see log). */
   isProcessed(kind: ProcessedKind, id: string): boolean {
-    return this.processed[kind].has(id);
+    return this.processed[kind].has(id) || this.unwritten.some((item) => item.processed.kind === kind && item.processed.ids.includes(id));
   }
 
   /** Whether records of the identity used before the size was part of it are still held, see legacyProcessedId. */
@@ -756,12 +773,13 @@ export class AppState {
     return this.processed[kind].holdsLegacy();
   }
 
-  /** Records a processed message in memory and adds the part that changed to the writes. */
-  private recordProcessed(writes: Record<string, unknown>, kind: ProcessedKind, id: string, now: number): void {
+  /** Records a processed message in memory and adds the part that changed to the writes. False when it was recorded already. */
+  private recordProcessed(writes: Record<string, unknown>, kind: ProcessedKind, id: string, now: number): boolean {
     const part = this.processed[kind].add(id, now);
     if (part !== null) {
       writes[(kind === "in" ? PREFIX_PROCESSED_IN : PREFIX_PROCESSED_SENT) + part.key] = part.ids;
     }
+    return part !== null;
   }
 
   /** Records several ids with one write. */
@@ -789,17 +807,59 @@ export class AppState {
   }
 
   /**
-   * Appends a log entry. When the entry is the decision about an incoming or sent
-   * message, the message is recorded as processed in the same write.
+   * Appends a log entry. When the entry is the decision about an incoming or sent message, the message is recorded as
+   * processed in the same write. A decision whose write fails is kept in memory: its message counts as processed, so
+   * that it is not decided again and nothing of it is sent or moved twice, and the next check writes it
+   * (writeUnwritten). The error is passed on.
    */
-  async log(
-    entry: LogEntry,
-    processed?: { kind: ProcessedKind; ids: readonly string[]; now: number },
-  ): Promise<void> {
+  async log(entry: LogEntry, processed?: ProcessedRecord): Promise<void> {
     if (isDeferred(entry)) {
       // The decision was not made: the message is left for the next check.
       return;
     }
+    try {
+      await this.append(entry, processed);
+    } catch (error) {
+      if (processed !== undefined) {
+        this.unwritten.push({ entry, processed });
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Writes the decisions whose write failed (see log), oldest first, each as one write with what it brings along: only
+   * a write, so that nothing of their messages is sent or moved again. One that fails again stays for the next check,
+   * and so do those after it; the error is passed on.
+   */
+  async writeUnwritten(): Promise<void> {
+    for (const item of [...this.unwritten]) {
+      if (!this.unwritten.includes(item) || this.rewriting.has(item)) {
+        continue; // written, or being written, by a call that runs at the same time
+      }
+      this.rewriting.add(item);
+      try {
+        await this.append(item.entry, item.processed);
+        this.unwritten.splice(this.unwritten.indexOf(item), 1);
+      } finally {
+        this.rewriting.delete(item);
+      }
+    }
+  }
+
+  /** Appends one entry after the appends before it, so that each one's write is staged and taken back alone. */
+  private append(entry: LogEntry, processed?: ProcessedRecord): Promise<void> {
+    const run = this.appending.then(() => this.appendNow(entry, processed));
+    this.appending = run.catch(() => undefined);
+    return run;
+  }
+
+  /**
+   * Stages everything an entry brings along (the log chunk and its meta, the index of passed senders, the white list
+   * entry of a sender whose mail passed, the processed records and the settled notes of its requests) and stores it in
+   * one write. When that write fails, all of it is taken back in memory, so that nothing holds what storage does not.
+   */
+  private async appendNow(entry: LogEntry, processed?: ProcessedRecord): Promise<void> {
     // An append waits for a Clear that runs, and goes to the log as the Clear leaves it.
     while (this.clearing !== null) {
       await this.clearing.catch(() => undefined);
@@ -808,14 +868,14 @@ export class AppState {
     // in the same write. Read first: an entry whose sender was listed meanwhile is logged as one that passed.
     const trust = trustOnPass(entry, this);
     const held = trust === null ? null : this.entriesAt([keyOf(trust)]);
-    const passed = this.passed.add(entry);
-    this.unresolved.add(entry);
+    const passed = this.passed.added(entry);
+    const logBefore = { meta: this.logMeta, chunk: this.lastLogChunk };
     const write = appendLog(this.logMeta, this.lastLogChunk, entry);
     this.logMeta = write.meta;
     this.lastLogChunk = write.chunk;
     this.logKeys.add(logChunkKey(write.chunkIndex));
     const writes: Record<string, unknown> = { [logChunkKey(write.chunkIndex)]: write.chunk, [KEY_LOG_META]: write.meta };
-    if (passed) {
+    if (passed !== null) {
       // In the same write as the decision: the index outlives the log, which keeps only its last 5000 decisions.
       writes[KEY_PASSED] = this.passed.stored();
     }
@@ -824,9 +884,11 @@ export class AppState {
       writes[KEY_ENTRIES] = [...this.entries.values()];
     }
     const added = held === null ? null : this.entriesAt(held.keys());
-    if (processed !== undefined) {
-      for (const id of processed.ids) {
-        this.recordProcessed(writes, processed.kind, id, processed.now);
+    /** The ids this write records: those not recorded already. */
+    const recorded: string[] = [];
+    for (const id of processed?.ids ?? []) {
+      if (processed !== undefined && this.recordProcessed(writes, processed.kind, id, processed.now)) {
+        recorded.push(id);
       }
     }
     // The requests of this copy are on the record now: in the same write, they are settled.
@@ -838,6 +900,17 @@ export class AppState {
       await this.put(writes);
     } catch (error) {
       settled?.undo();
+      if (processed !== undefined) {
+        for (const id of recorded) {
+          this.processed[processed.kind].forget(id, processed.now);
+        }
+      }
+      passed?.();
+      // A Clear that ran meanwhile left the log as it wants it.
+      if (this.logMeta === write.meta && this.lastLogChunk === write.chunk) {
+        this.logMeta = logBefore.meta;
+        this.lastLogChunk = logBefore.chunk;
+      }
       // The entry goes with its decision, unless it changed again meanwhile.
       for (const [key, before] of held ?? []) {
         if (this.entries.get(key) !== added?.get(key)) {
@@ -851,7 +924,10 @@ export class AppState {
       }
       throw error;
     }
-    await this.dropLogKeys(write.removeChunks.map(logChunkKey));
+    this.unresolved.add(entry);
+    // The entry is stored: chunks beyond the limit that cannot be removed now stay known, and the next Clear or start
+    // removes them.
+    await this.dropLogKeys(write.removeChunks.map(logChunkKey)).catch(() => undefined);
   }
 
   /** Forgets the requests of a copy in memory; `undo` notes them again when the write that settles them fails. Null when there are none. */

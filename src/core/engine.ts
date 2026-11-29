@@ -542,6 +542,7 @@ export class Engine {
     if (options.sweep === true || (this.releasesWait && !state.settings.observation)) {
       state.whiteAdded = true;
     }
+    await this.writeUnwritten();
     const context = await this.context();
 
     if (syncIdentities(state.entries, context.own, state.publicDomains, started) > 0) {
@@ -560,6 +561,14 @@ export class Engine {
     }
     await state.setLastTick(started);
     await state.pruneProcessed(started);
+  }
+
+  /**
+   * Writes the decisions whose write failed before, as writes only: their messages were handled, and nothing of them is
+   * sent or moved again. One that cannot be stored now waits for the next check.
+   */
+  private async writeUnwritten(): Promise<void> {
+    await this.deps.state.writeUnwritten().catch((error: unknown) => this.warn("Decisions whose write failed could not be stored yet", error));
   }
 
   /**
@@ -874,6 +883,7 @@ export class Engine {
     if (!state.settings.protection) {
       return;
     }
+    await this.writeUnwritten();
     const context = await this.context();
     // A folder of an account whose protection is switched off is not among them.
     if (!this.monitors(context, folder)) {

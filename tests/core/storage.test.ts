@@ -246,6 +246,20 @@ describe("processed set", () => {
     expect(set.add("new", NOW)).toEqual({ key: "2026-11-21:1", ids: ["new"] });
   });
 
+  it("takes back a record whose write failed, and only that one", () => {
+    const set = new ProcessedSet({ "2026-11-21": ["kept"] });
+    set.add("failed", NOW);
+    set.add("other", NOW);
+    set.forget("failed", NOW);
+    expect(set.has("failed")).toBe(false);
+    expect(set.has("kept")).toBe(true);
+    // The part that holds the others is written without it.
+    expect(set.add("next", NOW)).toEqual({ key: "2026-11-21", ids: ["kept", "other", "next"] });
+    // A record of another day stays.
+    set.forget("kept", NOW + DAY);
+    expect(set.has("kept")).toBe(true);
+  });
+
   it("prunes buckets after 30 days", () => {
     const set = new ProcessedSet({ "2026-10-21": ["old"], "2026-10-22": ["edge"], "2026-11-21": ["new"] });
     expect(set.expired(NOW)).toEqual(["2026-10-21"]);
