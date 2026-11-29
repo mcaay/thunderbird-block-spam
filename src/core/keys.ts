@@ -31,6 +31,8 @@ export const KEY_SENT_WATCHED = "sentWatched";
 export const KEY_SCORING_LEDGER = "scoringLedger";
 /** The senders whose mail passed, as digests, see PassedIndex. */
 export const KEY_PASSED = "passedSenders";
+/** The senders whose passed mail counts as the first pass for trusting them, as digests, see AppState.trustPasses. */
+export const KEY_TRUST_PASSES = "trustPasses";
 /** The requests whose message is not logged yet, see PendingDispatches. */
 export const KEY_PENDING_DISPATCHES = "pendingDispatches";
 /** Which server writes the Authentication-Results headers of each account, see AuthServMemory. */

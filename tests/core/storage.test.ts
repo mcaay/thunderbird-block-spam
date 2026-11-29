@@ -968,8 +968,8 @@ describe("settings and state", () => {
     /** A state that trusts passed senders, whose first write of a decision fails. */
     const failing = async (): Promise<{ state: AppState; store: MemoryStore; entry: LogEntry }> => {
       const { state, store } = await makeState({ settings: { ...defaultSettings(NOW), protection: true, protectionOnAt: NOW, trustPassedSenders: true } });
-      // An earlier message of the sender passed: this one is the second, which may trust the address.
-      state.passed.add({ outcome: "passed", test: false, sender: "anna@newclient.example" });
+      // An earlier verified message of the sender passed: this one is the second, which may trust the address.
+      state.trustPasses.add({ outcome: "passed", test: false, sender: "anna@newclient.example" });
       const set = store.set.bind(store);
       let fails = true;
       store.set = async (items) => {
@@ -1039,7 +1039,7 @@ describe("settings and state", () => {
     await state.clearLog({ passed: true });
     expect(state.passed.has(anna)).toBe(false);
     expect(store.data.lastCommand).toBeUndefined();
-    expect(writes).toEqual([{ logMeta: store.data.logMeta, passedSenders: { addresses: [], domains: [] } }]);
+    expect(writes).toEqual([{ logMeta: store.data.logMeta, passedSenders: { addresses: [], domains: [] }, trustPasses: { addresses: [], domains: [] } }]);
     expect((await reload(store)).passed.has(anna)).toBe(false);
   });
 

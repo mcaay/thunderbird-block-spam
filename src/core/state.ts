@@ -22,6 +22,7 @@ import {
   KEY_SCORING_LEDGER,
   KEY_SENT_WATCHED,
   KEY_SETTINGS,
+  KEY_TRUST_PASSES,
   logChunkKey,
   PREFIX_LOG,
   PREFIX_PROCESSED_IN,
@@ -234,6 +235,11 @@ export class AppState {
   readonly authServ: AuthServMemory;
   /** The senders whose mail passed in a real decision of the log. */
   readonly passed = new PassedIndex();
+  /**
+   * The senders whose mail passed as a direct message the account's server verified, with its text read (see
+   * LogEntry.verifiedPass): only such a pass counts as the first one when senders whose mail passed are trusted.
+   */
+  readonly trustPasses = new PassedIndex();
   /** How many messages were sent for scoring in the last hour, kept under its own key, apart from the log. */
   readonly ceiling = new ScoringCeiling();
   /** The requests whose message is not logged yet, kept under their own key, see PendingDispatches. */
@@ -282,6 +288,7 @@ export class AppState {
       authServ: unknown;
       sentWatched: unknown;
       passed: unknown;
+      trustPasses: unknown;
     },
   ) {
     this.settings = parts.settings;
@@ -309,6 +316,11 @@ export class AppState {
     if (!this.passed.restore(parts.passed)) {
       for (const entry of parts.logEntries) {
         this.passed.add(entry);
+      }
+    }
+    if (!this.trustPasses.restore(parts.trustPasses)) {
+      for (const entry of parts.logEntries.filter(verifiedPass)) {
+        this.trustPasses.add(entry);
       }
     }
     for (const entry of parts.logEntries) {
@@ -442,10 +454,14 @@ export class AppState {
       authServ: raw[KEY_AUTHSERV],
       sentWatched: raw[KEY_SENT_WATCHED],
       passed: raw[KEY_PASSED],
+      trustPasses: raw[KEY_TRUST_PASSES],
     });
     if (!PassedIndex.valid(raw[KEY_PASSED])) {
       // Built from the log: stored, so that clearing the log keeps it.
       await store.set({ [KEY_PASSED]: state.passed.stored() });
+    }
+    if (!PassedIndex.valid(raw[KEY_TRUST_PASSES])) {
+      await store.set({ [KEY_TRUST_PASSES]: state.trustPasses.stored() });
     }
     // The messages sent for scoring in the last hour: the ceiling holds across an unload of the background, whatever
     // happens to the log.
@@ -995,6 +1011,7 @@ export class AppState {
     const trust = trustOnPass(entry, this);
     const held = trust === null ? null : this.entriesAt([keyOf(trust)]);
     const passed = this.passed.added(entry);
+    const verified = verifiedPass(entry) ? this.trustPasses.added(entry) : null;
     const logBefore = { meta: this.logMeta, chunk: this.lastLogChunk };
     const write = appendLog(this.logMeta, this.lastLogChunk, entry);
     this.logMeta = write.meta;
@@ -1004,6 +1021,9 @@ export class AppState {
     if (passed !== null) {
       // In the same write as the decision: the index outlives the log, which keeps only its last 5000 decisions.
       writes[KEY_PASSED] = this.passed.stored();
+    }
+    if (verified !== null) {
+      writes[KEY_TRUST_PASSES] = this.trustPasses.stored();
     }
     if (trust !== null) {
       this.addEntry(trust, entry.time);
@@ -1032,6 +1052,7 @@ export class AppState {
         }
       }
       passed?.();
+      verified?.();
       // A Clear that ran meanwhile left the log as it wants it.
       if (this.logMeta === write.meta && this.lastLogChunk === write.chunk) {
         this.logMeta = logBefore.meta;
@@ -1093,9 +1114,14 @@ export class AppState {
       this.unresolved.clear();
       // Unless the user forgets them, the senders whose mail passed stay known: an AI verdict on their later mail still
       // lists nobody. Forgotten only once that is stored, so that a write that fails keeps them, in memory too.
-      await this.put(forgetPassed ? { [KEY_LOG_META]: this.logMeta, [KEY_PASSED]: { addresses: [], domains: [] } } : { [KEY_LOG_META]: this.logMeta });
+      await this.put(
+        forgetPassed
+          ? { [KEY_LOG_META]: this.logMeta, [KEY_PASSED]: { addresses: [], domains: [] }, [KEY_TRUST_PASSES]: { addresses: [], domains: [] } }
+          : { [KEY_LOG_META]: this.logMeta },
+      );
       if (forgetPassed) {
         this.passed.clear();
+        this.trustPasses.clear();
       }
     })();
     this.clearing = run;
@@ -1107,4 +1133,9 @@ export class AppState {
       }
     }
   }
+}
+
+/** A real decision that passed, which counts as the first pass for trusting its sender (see LogEntry.verifiedPass). */
+function verifiedPass(entry: LogEntry): boolean {
+  return entry.verifiedPass === true && entry.outcome === "passed" && !entry.test && entry.forged !== true && entry.observed !== true;
 }

@@ -621,10 +621,10 @@ export function listedByVerdict(entry: LogEntry, entries: EntryMap): boolean {
  * The white list entry that the log entry of a decision brings along, to be stored in the same write: the address of
  * a sender whose mail passed, while the user trusts such senders (REASONS.aiBelowTrusted), in the scope of new
  * entries. Null for any other entry, and when the sender is on a list by now, observation mode came on, or no earlier
- * real message of the address passed (the index of passed senders, read before this entry joins it, no longer holds
- * it): the entry is then logged as one that passed.
+ * real message of the address passed under the same checks (the record of verified passes, read before this entry
+ * joins it, no longer holds it): the entry is then logged as one that passed.
  */
-export function trustOnPass(entry: LogEntry, state: Pick<AppState, "entries" | "newEntryScope" | "passed">): NewEntry | null {
+export function trustOnPass(entry: LogEntry, state: Pick<AppState, "entries" | "newEntryScope" | "trustPasses">): NewEntry | null {
   if (entry.reason !== REASONS.aiBelowTrusted) {
     return null;
   }
@@ -634,7 +634,7 @@ export function trustOnPass(entry: LogEntry, state: Pick<AppState, "entries" | "
     entry.test ||
     entry.observed ||
     matchSender(state.entries, sender, entry.accountId) !== null ||
-    !state.passed.has({ kind: "address", value: sender.address })
+    !state.trustPasses.has({ kind: "address", value: sender.address })
   ) {
     entry.reason = REASONS.aiBelow;
     return null;
@@ -1560,15 +1560,14 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   if (!isSpam(result.verdict.score, state.settings.cutoff)) {
     // With "Trust senders whose mail passed" on, a direct sender that the account's server verified on its newest
     // header goes on the white list by its address, never by its domain, with the log entry (see trustOnPass), on its
-    // second passed message: an earlier real message of the address passed already, so that one message that only
-    // looks harmless never makes its sender unchecked.
+    // second passed message: an earlier real message of the address passed already under the same checks (the record
+    // of verified passes, apart from the index of every sender whose mail passed), so that one message that only looks
+    // harmless never makes its sender unchecked. Such a pass is marked on its entry while the switch is off too.
     const trusting = state.settings.trustPassedSenders;
     const sender = effective.sender;
-    const direct =
-      trusting &&
+    const verifiedPass =
       !observing() &&
       sender !== null &&
-      state.passed.has({ kind: "address", value: sender.address }) &&
       effective.source === "from" &&
       effective.recovered !== true &&
       effective.authors === undefined &&
@@ -1578,6 +1577,10 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
       !isRelay(sender) &&
       !(await reader.carriedForOthers(sender)) &&
       checkSender(headers["authentication-results"], sender, true, usualId, state.authServ.usualCount(message.accountId)).kind === "verified";
+    const direct = verifiedPass && trusting && state.trustPasses.has({ kind: "address", value: sender.address });
+    if (verifiedPass) {
+      entry.verifiedPass = true;
+    }
     return finish("passed", "none", direct ? REASONS.aiBelowTrusted : REASONS.aiBelow, "");
   }
   if (payload.textUnread === true) {
