@@ -208,7 +208,6 @@ export async function confirmSend(beforeSend: (() => Promise<boolean>) | undefin
   }
 }
 
-
 /**
  * Sends a request and reads the whole response within the timeout. Network errors
  * and timeouts become transient failures. A redirect fails too, unless the caller
@@ -300,7 +299,7 @@ export function postForm(
  * Endpoints on loopback addresses may use http. All others must use https. An address with a user name or a
  * password is refused ("secret"): a key belongs in the key field, never in an address that is exported. An address
  * must name one server: a host with "*" (also written as %2A), which a host permission would read as every server of
- * a domain or every server at all, is not valid.
+ * a domain or every server at all, or with an empty label, is not valid.
  */
 export function validateEndpoint(raw: string): { ok: true; url: URL } | { ok: false; reason: "invalid" | "insecure" | "secret" } {
   let url: URL;

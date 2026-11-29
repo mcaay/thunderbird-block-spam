@@ -2097,7 +2097,7 @@
     "message": "OpenAI did not confirm that the session of this sign\u2011in ended. You can disconnect the app in ChatGPT settings."
   },
   "modelSearch": {
-    "message": "Search the models"
+    "message": "Search models"
   },
   "modelsShown": {
     "message": "The menu shows $1 of $2 models. Type part of a name to find another one."
