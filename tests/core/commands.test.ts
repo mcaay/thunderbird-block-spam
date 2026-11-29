@@ -16,6 +16,27 @@ describe("command names", () => {
 });
 
 describe("block", () => {
+  it("only moves a message whose From the receiving server failed, by address and by domain, until Block anyway lists the sender", async () => {
+    const h = await harness();
+    const headers = { "authentication-results": ["mx.mycompany.example; spf=fail smtp.mailfrom=attacker.example; dmarc=fail header.from=mail.outreach.example"] };
+    const msg = h.mail.put(INBOX1, { author: "mike@mail.outreach.example", headers });
+    const black = (): string[] => [...h.state.entries.values()].filter((entry) => entry.list === "black").map((entry) => entry.value);
+    const domain = await h.engine.runCommand("block-domain", [msg]);
+    expect(domain.plan).toMatchObject({ targets: [], lifted: [], forgedSpared: [{ value: "outreach.example", moved: true }], forgedTargets: [], entriesChanged: false });
+    expect(domain.undo.moves).toHaveLength(1);
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+    expect(black()).toEqual([]);
+    const address = await h.engine.runCommand("block-address", [msg]);
+    expect(address.plan).toMatchObject({ targets: [], forgedSpared: [{ value: "mike@mail.outreach.example", moved: false }], moves: [] });
+    // "Block anyway" lists the sender, here by address, and Trust works as before.
+    const anyway = await h.engine.runCommand("block-address", [msg], true);
+    expect(anyway.plan).toMatchObject({ targets: [{ kind: "address", value: "mike@mail.outreach.example" }], forgedSpared: [], forgedTargets: ["mike@mail.outreach.example"], entriesChanged: true });
+    expect(black()).toEqual(["mike@mail.outreach.example"]);
+    const trust = await h.engine.runCommand("trust-domain", [msg]);
+    expect(trust.plan.targets).toEqual([{ kind: "domain", value: "outreach.example" }]);
+    expect(h.mail.ids(INBOX1)).toEqual([msg.id]);
+  });
+
   it("block address adds the address with source manual and moves the message to Junk", async () => {
     const h = await harness();
     const msg = h.mail.put(INBOX1, { author: "Cold <Cold@Outreach.example>" });

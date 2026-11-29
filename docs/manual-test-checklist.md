@@ -156,6 +156,7 @@ Practical result: `messages.listInlineTextParts` returned exactly `[{"contentTyp
 - [ ] Trust on a message in the Spam folder moves it back to the Inbox.
 - [ ] Smart on: block domain on a `gmail.com` sender blocks only the address. Smart off: it blocks `gmail.com`.
 - [ ] A message sent by yourself is ignored.
+- [ ] A message whose From your mail server failed (`dmarc=fail` in its newest Authentication-Results header), from a sender on neither list: Block (shortcut, context menu, popup) moves it to Spam, puts nobody on the black list and says "The receiving server says this message was not sent by …: it was moved to Spam and … was not blocked." The popup shows "Block … anyway" under the address row and under the domain row; its tooltip says that the sender's real mail then goes to Spam too, and a click lists the sender. Its Log row offers "Move to Spam" with "Block … anyway" under it.
 - [ ] The desktop notification is titled "Block Spam", names what was added and how many messages were moved ("Blocked: name@example.com", "Moved to the Spam folder: 1"), and says that the command can be undone from the Block Spam button in the toolbar.
 - [ ] After a shortcut, open the popup: the command stands at its top with the time it was made, Undo and Dismiss. Undo removes the entry, puts back an entry the command had replaced, and moves the message back. After Thunderbird was left alone for a minute (the background page is suspended) the command is still offered.
 - [ ] The shortcuts can be changed under "Manage Extension Shortcuts", and the settings page shows the new binding.
@@ -262,6 +263,7 @@ Export and import:
 - [ ] "Import" is unavailable until a file is chosen.
 - [ ] Export, then import with Merge and with Replace on a second profile. The file is chosen with the button "Choose file", and the report counts the entries and names what was skipped. Account-scoped entries follow the account with the same email address.
 - [ ] Stored data that is not valid (edit the add-on's storage by hand in a test profile, for example replace an older `log:` chunk with text): protection is off, the page shows only the Overview with the error, "Download the raw data…" and "Reset everything…", the popup shows the data problem, the toolbar button has a badge, and the reset gives a working add-on again.
+- [ ] The file "Download the raw data…" saves holds only `settings`, `entries`, `accessPoints` (no key, no token, no address that is not `https` or `http` to this computer), `meta` (no `hostId`), `authservIds`, `logMeta` and the `log:` chunks, nothing of `processed:`, `scoringLedger`, `pendingDispatches` or `lastCommand`.
 - [ ] One stored setting that is not valid (for example `settings.cutoff` set to 7): the page names the setting with its default and offers "Reset only this setting" first. It sets back that setting only, and the page says so.
 
 Block and trust:
