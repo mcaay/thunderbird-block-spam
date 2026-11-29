@@ -842,8 +842,14 @@
   "importSkippedMore_many": {
     "message": "Skipped $1 more items."
   },
-  "consentAccounts": {
-    "message": "Mail of these accounts can go to the service: $1. To keep the mail of one away from AI services, untick “$2” under its name on $3."
+  "consentAccounts_one": {
+    "message": "Mail of one account can go to the service: $2. To keep it away from AI services, untick “$3” under its name on $4."
+  },
+  "consentAccounts_few": {
+    "message": "Mail of these accounts can go to the service: $2. To keep the mail of one away from AI services, untick “$3” under its name on $4."
+  },
+  "consentAccounts_many": {
+    "message": "Mail of these accounts can go to the service: $2. To keep the mail of one away from AI services, untick “$3” under its name on $4."
   },
   "joinedAi_one": {
     "message": "Block Spam now protects $2: its mail from unknown senders goes to your AI services. To keep it away from them, untick “$3” under the account’s name on $4."

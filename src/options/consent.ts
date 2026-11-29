@@ -2,7 +2,7 @@
 // mail can go to the services, and the switch that keeps the mail of one away.
 
 import { accountAsksAi, accountProtected, accountWaitsForScan } from "../core/folders";
-import { t } from "../tb/i18n";
+import { t, tn } from "../tb/i18n";
 import { accountName } from "./model";
 import type { Model } from "./model";
 
@@ -21,5 +21,5 @@ export function consentAccounts(model: Model | null): string[] {
   if (protectedAccounts.length < 2 || asking.length === 0) {
     return [];
   }
-  return [t("consentAccounts", asking.map((account) => accountName(model, account.id)).join(", "), t("accountAskAi"), t("catIncoming"))];
+  return [tn("consentAccounts", asking.length, asking.map((account) => accountName(model, account.id)).join(", "), t("accountAskAi"), t("catIncoming"))];
 }
