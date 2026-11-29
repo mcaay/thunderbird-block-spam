@@ -204,6 +204,11 @@ export interface LogEntry {
   folder?: FolderRef;
   /** Block Spam marked the message read when it moved it to Junk. Trust from the log marks it unread again. */
   markedRead?: boolean;
+  /**
+   * The account's server explicitly failed the From of the message (DMARC failed for its domain): the message was
+   * forged, and its Log row moves it back without listing anybody. Missing otherwise.
+   */
+  forged?: boolean;
   /** The AI services the mail was sent to, in order, also those that failed before another answered. */
   sentTo?: string[];
   /**

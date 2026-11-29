@@ -3,7 +3,33 @@
 import { addressLike, normalizeAddress, parseSender } from "./address";
 import type { Sender } from "./types";
 
-export const DEFAULT_FORWARD_LABELS: readonly string[] = ["From:", "Od:", "Nadawca:"];
+/** The default labels of earlier versions: settings that still hold exactly these get the labels of more languages. */
+export const EARLIER_FORWARD_LABELS: readonly string[] = ["From:", "Od:", "Nadawca:"];
+
+/**
+ * The label of the sender in the header block of a forward, in the languages mail programs write it: English,
+ * Polish, German, French, Spanish and Portuguese, Italian, Dutch, Swedish, Danish and Norwegian, Finnish, Hungarian,
+ * Czech, Russian and Bulgarian, Ukrainian, Turkish.
+ */
+export const DEFAULT_FORWARD_LABELS: readonly string[] = [
+  "From:",
+  "Od:",
+  "Nadawca:",
+  "Von:",
+  "Absender:",
+  "De:",
+  "Expéditeur:",
+  "Da:",
+  "Van:",
+  "Från:",
+  "Fra:",
+  "Lähettäjä:",
+  "Feladó:",
+  "Odesílatel:",
+  "От:",
+  "Від:",
+  "Kimden:",
+];
 
 /** How many characters of the body are searched for a forwarded-header label. */
 export const FORWARD_BODY_LIMIT = 20000;
@@ -22,7 +48,10 @@ export interface EffectiveSender {
   /** Normalized address of the forwarding mailbox for a wrapped forward, otherwise null. */
   forwarder: string | null;
   source: SenderSource;
-  /** Every author From names that is an address, the sender first, when there is more than one. */
+  /**
+   * Every author From names that is an address, in order, when there is more than one; for a wrapped forward these
+   * are the outer authors, kept apart from the original sender that was found.
+   */
   authors?: readonly Sender[];
   /**
    * True when no mailbox of From could be parsed and the sender is only an address found in its raw value: it is
@@ -32,9 +61,11 @@ export interface EffectiveSender {
   /**
    * What the account's server found when it failed the From of a message whose sender is on the white list (for a
    * wrapped forward, the forwarding mailbox): the white list does not trust it, and a block command only moves it.
-   * Set by MessageReader.effectiveSender.
+   * Empty, with `unread`, when the headers of such a message cannot be read. Set by MessageReader.effectiveSender.
    */
   failed?: string;
+  /** True when the headers of a message whose sender is on the white list cannot be read: see `failed`. */
+  unread?: true;
 }
 
 /** Lazy access to the parts of a message that only wrapped forwards need. */
@@ -120,6 +151,8 @@ export async function resolveEffectiveSender(
     return authors.length > 1 ? { sender: from, forwarder: null, source: "from", authors } : { sender: from, forwarder: null, source: "from" };
   }
 
+  // The outer authors stay with the result, so that every one of them is checked against the lists.
+  const outer = authors.length > 1 ? { authors } : {};
   const accept = (values: readonly string[]): Sender | null => {
     for (const raw of values) {
       const sender = parseSender(raw);
@@ -134,7 +167,7 @@ export async function resolveEffectiveSender(
    * A read that failed is not an absent source: the sender is not known now, and the decision waits. So is
    * Thunderbird's parser failing, which is not a malformed value.
    */
-  const unreadable: EffectiveSender = { sender: null, forwarder: from.address, source: "unreadable" };
+  const unreadable: EffectiveSender = { sender: null, forwarder: from.address, source: "unreadable", ...outer };
   let headers: Record<string, string[]>;
   try {
     headers = await sources.headers();
@@ -151,7 +184,7 @@ export async function resolveEffectiveSender(
       }
       const sender = accept(addresses);
       if (sender !== null) {
-        return { sender, forwarder: from.address, source: name };
+        return { sender, forwarder: from.address, source: name, ...outer };
       }
     }
   }
@@ -165,7 +198,7 @@ export async function resolveEffectiveSender(
   const line = extractForwardedFrom(body, labels);
   const inBody = line === null ? null : accept([line]);
   if (inBody !== null) {
-    return { sender: inBody, forwarder: from.address, source: "body" };
+    return { sender: inBody, forwarder: from.address, source: "body", ...outer };
   }
 
   let attachedFrom: string | null;
@@ -183,42 +216,68 @@ export async function resolveEffectiveSender(
     }
     const sender = accept(addresses);
     if (sender !== null) {
-      return { sender, forwarder: from.address, source: "attachment" };
+      return { sender, forwarder: from.address, source: "attachment", ...outer };
     }
   }
 
-  return { sender: null, forwarder: from.address, source: "none" };
+  return { sender: null, forwarder: from.address, source: "none", ...outer };
 }
 
 /** A line of a forwarded-header block: a short label, a colon and a value ("Subject: Hello", "Wysłano: wtorek"). */
 const HEADER_LINE = /^[\p{L}][\p{L}\p{M} .-]{0,30}[*_]*\s*:\s*\S/u;
 
 /**
- * Returns the address on the labelled line of the forwarded-header block at the top of the forwarded part, or
- * null. That block is the first group of header lines in the body: the forwarding mailbox writes it above the
- * forwarded text, after its own note and a separator line, if any. A labelled line further down, in quoted text or
- * in the forwarded text itself, was written by somebody else and never names the sender.
+ * The line a mail program writes above the header block of a forward or of the message it answers: a text between
+ * runs of dashes ("---------- Forwarded message ---------", "-------- Original Message --------", "-----Ursprüngliche
+ * Nachricht-----"), the line of underscores Outlook writes, or Apple Mail's "Begin forwarded message:" and its
+ * common translations.
+ */
+const FORWARD_MARKER = /^(?:-{2,}\s*[^-\s][^-]{0,60}?\s*-{2,}|_{10,}|begin forwarded message\s*:|początek przekazanej wiadomości\s*:|anfang der weitergeleiteten nachricht\s*:|début du message réexpédié\s*:|inicio del mensaje reenviado\s*:|inizio messaggio inoltrato\s*:|begin doorgestuurd bericht\s*:|vidarebefordrat brev\s*:)\s*$/iu;
+
+/**
+ * Returns the address on the labelled line of the forwarded-header block, or null. That block is the header block at
+ * the top of the forwarded part, or the one right after the first forward marker (see FORWARD_MARKER), below the
+ * forwarding mailbox's own note. A labelled line anywhere else, in prose, in quoted text or in the forwarded text
+ * itself, was written by somebody else and never names the sender; nor does a block after a later marker.
  */
 export function extractForwardedFrom(body: string, labels: readonly string[]): string | null {
   const wanted = labels.map(normalizeLabel).filter((label) => label !== "");
   if (wanted.length === 0) {
     return null;
   }
-  let inBlock = false;
-  for (const rawLine of body.slice(0, FORWARD_BODY_LIMIT).split(/\r?\n/)) {
-    // The emphasis marks that HTML to text conversion leaves around bold labels. A quote marker is kept: quoted text
-    // is never the forwarding mailbox's block.
-    const line = rawLine.slice(0, FORWARD_LINE_LIMIT).replace(/^[\s*_]+/, "");
+  // The emphasis marks that HTML to text conversion leaves around bold labels. A quote marker is kept: quoted text is
+  // never the forwarding mailbox's block.
+  const lines = body
+    .slice(0, FORWARD_BODY_LIMIT)
+    .split(/\r?\n/)
+    .map((rawLine) => rawLine.slice(0, FORWARD_LINE_LIMIT).replace(/^[\s*_]+(?=[^\s*_])/, "").trimEnd());
+  const nextLine = (from: number): number => {
+    let index = from;
+    while (index < lines.length && (lines[index] as string).replace(/^[\s*_]+$/, "") === "") {
+      index += 1;
+    }
+    return index;
+  };
+  let start = nextLine(0);
+  if (start >= lines.length) {
+    return null;
+  }
+  if (!HEADER_LINE.test(lines[start] as string)) {
+    // Not at the top: only right after the first forward marker.
+    const marker = lines.findIndex((line, index) => index >= start && FORWARD_MARKER.test(line.trim()));
+    if (marker < 0) {
+      return null;
+    }
+    start = nextLine(marker + 1);
+  }
+  for (let index = start; index < lines.length; index += 1) {
+    const line = (lines[index] as string).replace(/^[\s*_]+/, "");
     if (line === "") {
       continue;
     }
     if (!HEADER_LINE.test(line)) {
-      if (inBlock) {
-        return null; // the block ended without a labelled line
-      }
-      continue;
+      return null; // the block ended without a labelled line
     }
-    inBlock = true;
     const lower = line.toLowerCase();
     for (const label of wanted) {
       if (!lower.startsWith(label)) {

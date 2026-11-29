@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { defaultSettings } from "../../src/core/settings";
+import { AppState, KEY_SETTINGS } from "../../src/core/state";
+import { MemoryStore } from "../helpers/fakes";
 import { bareSubject, DEFAULT_FORWARD_LABELS, extractForwardedFrom, FORWARD_LINE_LIMIT, isForwardWrapper, resolveEffectiveSender } from "../../src/core/forward";
 import type { ForwardSources } from "../../src/core/forward";
 import { fakeParseAddresses } from "../helpers/fakes";
@@ -199,9 +202,44 @@ describe("extractForwardedFrom", () => {
   });
 
   it("supports extended labels", () => {
-    expect(extractForwardedFrom("Von: Hans <hans@firma.example>", [...labels, "Von:"])).toBe("hans@firma.example");
-    expect(extractForwardedFrom("Von: Hans <hans@firma.example>", labels)).toBeNull();
+    expect(extractForwardedFrom("Saatja: Mari <mari@firma.example>", [...labels, "Saatja:"])).toBe("mari@firma.example");
+    expect(extractForwardedFrom("Saatja: Mari <mari@firma.example>", labels)).toBeNull();
     expect(extractForwardedFrom("De : jean@exemple.example", ["De"])).toBe("jean@exemple.example");
+  });
+
+  it("gives settings that hold the earlier default labels the labels of more languages", async () => {
+    const store = new MemoryStore();
+    await AppState.load({ [KEY_SETTINGS]: { ...defaultSettings(1), forwardLabels: ["From:", "Od:", "Nadawca:"] } }, store, [], 1);
+    expect((store.data[KEY_SETTINGS] as { forwardLabels: string[] }).forwardLabels).toEqual([...DEFAULT_FORWARD_LABELS]);
+    const own = await AppState.load({ [KEY_SETTINGS]: { ...defaultSettings(1), forwardLabels: ["From:", "Von:"] } }, new MemoryStore(), [], 1);
+    expect(own.settings.forwardLabels).toEqual(["From:", "Von:"]);
+  });
+
+  it("knows the label of the sender in the languages mail programs write it", () => {
+    for (const label of ["Von:", "De:", "Da:", "Van:", "Från:", "Fra:", "Lähettäjä:", "Feladó:", "От:", "Від:", "Kimden:", "Expéditeur:"]) {
+      expect(extractForwardedFrom(`${label} Name <name@firma.example>`, labels)).toBe("name@firma.example");
+    }
+  });
+
+  it("reads a label line only in the block at the top or right after the first forward marker, never in prose", () => {
+    const prose = "Hi, have a look at this.\nFrom: boss@client.example said this was fine.";
+    expect(extractForwardedFrom(prose, labels)).toBeNull();
+    const markers = [
+      "---------- Forwarded message ---------",
+      "-------- Original Message --------",
+      "-----Ursprüngliche Nachricht-----",
+      "---------- Wiadomość przekazana dalej ---------",
+      "________________________________",
+      "Begin forwarded message:",
+      "Początek przekazanej wiadomości:",
+    ];
+    for (const marker of markers) {
+      expect(extractForwardedFrom(`See below.\n\n${marker}\nFrom: Cold <cold@outreach.example>\nSubject: Offer`, labels)).toBe("cold@outreach.example");
+    }
+    // A marker in the forwarder's prose is no marker, and a block after a later marker is never read.
+    expect(extractForwardedFrom("FYI -- see below -- thanks\nFrom: boss@client.example", labels)).toBeNull();
+    const later = "---------- Forwarded message ---------\nGesendet: Montag\nBetreff: Angebot\n\nText\n---------- Forwarded message ---------\nFrom: boss@client.example";
+    expect(extractForwardedFrom(later, labels)).toBeNull();
   });
 
   it("returns null without labels or for an empty body", () => {
@@ -222,6 +260,7 @@ describe("extractForwardedFrom", () => {
   });
 
   it("handles Windows line endings", () => {
-    expect(extractForwardedFrom("Hi\r\nFrom: a@b.example\r\nTo: me", labels)).toBe("a@b.example");
+    expect(extractForwardedFrom("Hi\r\n---------- Forwarded message ---------\r\nFrom: a@b.example\r\nTo: me", labels)).toBe("a@b.example");
+    expect(extractForwardedFrom("From: a@b.example\r\nTo: me", labels)).toBe("a@b.example");
   });
 });

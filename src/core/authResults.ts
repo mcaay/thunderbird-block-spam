@@ -11,13 +11,15 @@ const SUMMARY_LIMIT = 200;
 
 /**
  * - verified: DMARC passed for the sender's domain, or with no DMARC result a DKIM signature of the sender's
- *   registrable domain passed, in the headers of the account's server.
+ *   registrable domain passed, in the headers of the account's server. `domain` is true when a passing result names
+ *   the registrable domain itself; when the results establish only a host below it (a From, or a signature, of
+ *   news.example.com), they say nothing of the rest of the domain, and only the address may be listed.
  * - unverified: the account's server checked the message and shows neither.
  * - unknown: nothing can be said. no-header: the message carries no header of the account's server, or that server
  *   writes none. foreign: the newest header was written by somebody else, or the account's server is not known yet.
  */
 export type SenderCheck =
-  | { kind: "verified" }
+  | { kind: "verified"; domain: boolean }
   | { kind: "unverified"; summary: string }
   | { kind: "unknown"; why: "no-header" | "foreign" };
 
@@ -152,13 +154,18 @@ export function parseAuthenticationResults(value: string): AuthHeader {
   return { authservId, results };
 }
 
-/** The registrable domain a property names, or null. An identity such as "@mail.example.com" names its domain. */
-function domainOf(value: string | undefined): string | null {
+/** The host a property names, or null. An identity such as "@mail.example.com" names its host. */
+function hostOf(value: string | undefined): string | null {
   if (value === undefined) {
     return null;
   }
-  const domain = normalizeDomain(value.slice(value.lastIndexOf("@") + 1).replace(/\.$/, ""));
-  return domain === null ? null : registrableDomain(domain);
+  return normalizeDomain(value.slice(value.lastIndexOf("@") + 1).replace(/\.$/, ""));
+}
+
+/** The registrable domain a property names, or null. */
+function domainOf(value: string | undefined): string | null {
+  const host = hostOf(value);
+  return host === null ? null : registrableDomain(host);
 }
 
 /** What a message's first Authentication-Results header says about who wrote it, as the account remembers it. */
@@ -212,14 +219,17 @@ function serverHeaders(values: readonly string[] | undefined, usualId: string): 
   return headers.length === 0 && (values?.length ?? 0) > 0 ? null : headers;
 }
 
-/** The DMARC results about the sender's From domain. `fromHeader`: a result without header.from is about it too. */
+/**
+ * The DMARC results about the sender's From. An explicit header.from counts only when it names the very host of the
+ * From: a sibling host or the parent domain is another From. `fromHeader`: a result without header.from is about it too.
+ */
 function dmarcFor(results: readonly AuthResult[], sender: Sender, fromHeader: boolean): AuthResult[] {
   return results.filter((item) => {
     if (item.method !== "dmarc") {
       return false;
     }
-    const domain = domainOf(item.properties.get("header.from"));
-    return domain === null ? fromHeader && !item.properties.has("header.from") : domain === sender.domain;
+    const host = hostOf(item.properties.get("header.from"));
+    return host === null ? fromHeader && !item.properties.has("header.from") : host === sender.host;
   });
 }
 
@@ -265,17 +275,22 @@ export function checkSender(values: readonly string[] | undefined, sender: Sende
   const dmarc = dmarcFor(results, sender, fromHeader);
   const differ = new Set(dmarcResults.map((item) => item.result)).size > 1;
   let verified: boolean;
-  // DMARC results only about another From domain: the server read another From than Thunderbird did.
+  const signer = (item: AuthResult): string | undefined => item.properties.get("header.d") ?? item.properties.get("header.i");
+  const signatures = newest.filter((item) => item.method === "dkim" && item.result === "pass" && domainOf(signer(item)) === sender.domain);
+  // DMARC results only about another From: the server read another From than Thunderbird did.
   if (headers.length > Math.max(1, usualCount) || passesBelow || differ || dmarc.some((item) => item.result !== "pass") || (dmarcResults.length > 0 && dmarc.length === 0)) {
     verified = false;
   } else if (dmarc.length > 0) {
     verified = true;
   } else {
-    verified = newest.some(
-      (item) => item.method === "dkim" && item.result === "pass" && domainOf(item.properties.get("header.d") ?? item.properties.get("header.i")) === sender.domain,
-    );
+    verified = signatures.length > 0;
   }
-  return verified ? { kind: "verified" } : { kind: "unverified", summary: summaryOf(results) };
+  if (!verified) {
+    return { kind: "unverified", summary: summaryOf(results) };
+  }
+  // The registrable domain itself is established by a From at it that DMARC passed, or by a signature of it.
+  const domain = (dmarc.length > 0 && sender.host === sender.domain) || signatures.some((item) => hostOf(signer(item)) === sender.domain);
+  return { kind: "verified", domain };
 }
 
 /**
@@ -301,35 +316,78 @@ export const KEY_AUTHSERV = "authservIds";
 export const AUTHSERV_SAMPLES = 20;
 /** Fewer samples than this say nothing yet. */
 export const AUTHSERV_MIN_SAMPLES = 5;
+/** The samples that establish an id, or change it, come from at least this many sender domains... */
+export const AUTHSERV_MIN_DOMAINS = 3;
+/** ...on at least this many different days. */
+export const AUTHSERV_MIN_DAYS = 3;
+/** At most this many samples of one day are kept, so that the samples always span several days. */
+const AUTHSERV_PER_DAY = 6;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** What one sample of the memory says, with where and when it came from. */
+interface Sample extends AuthSample {
+  /** A digest of the sender's registrable domain: the memory holds no domain itself. */
+  domain: string;
+  /** The day the message was handled, in days since 1970 (UTC). */
+  day: number;
+}
 
 /** What the memory keeps of one account: the established id, null while there is none, and the last samples. */
 interface AccountServer {
   usual: string | null;
-  samples: AuthSample[];
+  samples: Sample[];
 }
 
-/** A stored sample: [id, count]. */
-type StoredSample = [string, number];
+/** A stored sample: [id, count, digest of the sender's domain, day]. */
+type StoredSample = [string, number, string, number];
 
 function isStoredSample(value: unknown): value is StoredSample {
   return (
     Array.isArray(value) &&
-    value.length === 2 &&
+    value.length === 4 &&
     typeof value[0] === "string" &&
     value[0].length <= 255 &&
     Number.isInteger(value[1]) &&
     (value[1] as number) >= 0 &&
-    (value[1] as number) <= 1000
+    (value[1] as number) <= 1000 &&
+    typeof value[2] === "string" &&
+    /^[0-9a-f]{8}$/.test(value[2]) &&
+    Number.isInteger(value[3]) &&
+    (value[3] as number) >= 0
   );
+}
+
+/** A sample stored by the earlier version: [id, count]. */
+function isEarlierSample(value: unknown): boolean {
+  return Array.isArray(value) && value.length === 2 && typeof value[0] === "string" && value[0].length <= 255 && Number.isInteger(value[1]);
+}
+
+/** A short digest of a domain (FNV-1a, 32 bits): only whether two samples come from the same domain is needed. */
+function domainDigest(domain: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < domain.length; index += 1) {
+    hash ^= domain.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
+}
+
+/** Samples that come from enough sender domains on enough days to establish what they agree on. */
+function spread(samples: readonly Sample[]): boolean {
+  return new Set(samples.map((item) => item.domain)).size >= AUTHSERV_MIN_DOMAINS && new Set(samples.map((item) => item.day)).size >= AUTHSERV_MIN_DAYS;
 }
 
 /**
  * Which server writes the Authentication-Results headers of each account, learned only from direct messages of
- * senders on the white list: anybody can send mail from unknown senders in bulk, with any header in it. The first
- * learning takes the id that more than half of at least five such messages carry. An established id (the state that
- * the server writes none included) changes only when all of the last 20 samples carry the new one. It is stored
- * under its own key; data that does not validate, and the samples of earlier versions, which counted every message,
- * are dropped, which only means it is learned again.
+ * senders on the white list, recorded after the check of a failed From and never from a From that failed, was
+ * recovered or names several authors: anybody can send mail from unknown senders in bulk, with any header in it.
+ * The first learning takes the id that more than half of at least five such messages carry, once the messages with
+ * it come from at least three sender domains on at least three days. An established id changes only when all of the
+ * last 20 samples carry the new one, from at least three sender domains on at least three days. The state that the
+ * server writes none never changes through samples, so that forged headers in mail that names a client cannot teach
+ * a server: it is learned again only after a reset or with "Learn the server again". At most six samples of a day are
+ * kept. It is stored under its own key; data that does not validate is dropped, and samples of earlier versions,
+ * which did not say where and when they came from, are dropped while the id they established is kept.
  */
 export class AuthServMemory {
   private readonly accounts: Map<string, AccountServer>;
@@ -346,8 +404,13 @@ export class AuthServMemory {
           continue;
         }
         const { usual, samples } = value as { usual?: unknown; samples?: unknown };
-        if ((usual === null || (typeof usual === "string" && usual.length <= 255)) && Array.isArray(samples) && samples.every(isStoredSample)) {
-          this.accounts.set(accountId, { usual, samples: samples.slice(-AUTHSERV_SAMPLES).map(([id, count]) => ({ id, count })) });
+        if ((usual === null || (typeof usual === "string" && usual.length <= 255)) && Array.isArray(samples)) {
+          if (samples.every(isStoredSample)) {
+            this.accounts.set(accountId, { usual, samples: samples.slice(-AUTHSERV_SAMPLES).map(([id, count, domain, day]) => ({ id, count, domain, day })) });
+          } else if (samples.every(isEarlierSample)) {
+            // Samples of the earlier version say nothing of where and when they came from: the id they established stays.
+            this.accounts.set(accountId, { usual, samples: [] });
+          }
         }
       }
     }
@@ -382,32 +445,61 @@ export class AuthServMemory {
   }
 
   /**
-   * Remembers the sample of a direct message from a sender on the white list (see authSample). Stored only when the
-   * memory changed.
+   * Remembers the sample of a direct message from a sender on the white list (see authSample), with the registrable
+   * domain of its sender and the time it was handled. Stored only when the memory changed.
    */
-  async record(accountId: string, id: string, count = id === NO_HEADER ? 0 : 1): Promise<void> {
+  async record(accountId: string, sample: AuthSample & { domain: string; time: number }): Promise<void> {
     const memory = this.accounts.get(accountId) ?? { usual: null, samples: [] };
-    const sample: AuthSample = { id: id.slice(0, 255), count: Math.max(0, Math.min(1000, Math.trunc(count))) };
-    const samples = [...memory.samples, sample].slice(-AUTHSERV_SAMPLES);
+    const id = sample.id.slice(0, 255);
+    const next: Sample = {
+      id,
+      count: Math.max(0, Math.min(1000, Math.trunc(sample.count))),
+      domain: domainDigest(sample.domain),
+      day: Math.max(0, Math.floor(sample.time / DAY_MS)),
+    };
+    let samples = [...memory.samples];
+    const sameDay = samples.reduce((last, item, index) => (item.day === next.day ? index : last), -1);
+    if (sameDay >= 0 && samples.filter((item) => item.day === next.day).length >= AUTHSERV_PER_DAY) {
+      // A day already gave its share: its newest sample stands for it, so that the samples keep spanning several days.
+      samples[sameDay] = next;
+    } else {
+      samples = [...samples, next].slice(-AUTHSERV_SAMPLES);
+    }
     let usual = memory.usual;
     if (usual === null) {
       if (samples.length >= AUTHSERV_MIN_SAMPLES) {
-        usual = samples.find((item) => samples.filter((other) => other.id === item.id).length * 2 > samples.length)?.id ?? null;
+        const candidate = samples.find((item) => samples.filter((other) => other.id === item.id).length * 2 > samples.length)?.id;
+        if (candidate !== undefined && spread(samples.filter((item) => item.id === candidate))) {
+          usual = candidate;
+        }
       }
-    } else if (samples.length === AUTHSERV_SAMPLES && samples.every((item) => item.id === sample.id)) {
-      usual = sample.id;
+    } else if (usual !== NO_HEADER && id !== usual && samples.length === AUTHSERV_SAMPLES && samples.every((item) => item.id === id) && spread(samples)) {
+      usual = id;
     }
     const same =
       usual === memory.usual &&
       samples.length === memory.samples.length &&
-      samples.every((item, index) => item.id === memory.samples[index]?.id && item.count === memory.samples[index]?.count);
+      samples.every((item, index) => {
+        const before = memory.samples[index];
+        return before !== undefined && item.id === before.id && item.count === before.count && item.domain === before.domain && item.day === before.day;
+      });
     if (same) {
       return;
     }
     this.accounts.set(accountId, { usual, samples });
+    await this.save();
+  }
+
+  /** Forgets what was learned of every account, so that it is learned again from the next messages ("Learn the server again"). */
+  async forget(): Promise<void> {
+    this.accounts.clear();
+    await this.save();
+  }
+
+  private async save(): Promise<void> {
     await this.store?.set({
       [this.key]: Object.fromEntries(
-        [...this.accounts].map(([key, value]) => [key, { usual: value.usual, samples: value.samples.map((item): StoredSample => [item.id, item.count]) }]),
+        [...this.accounts].map(([key, value]) => [key, { usual: value.usual, samples: value.samples.map((item): StoredSample => [item.id, item.count, item.domain, item.day]) }]),
       ),
     });
   }

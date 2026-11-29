@@ -340,7 +340,7 @@ describe("settings and state", () => {
       smart: true,
       cutoff: 0.85,
       prompt: DEFAULT_PROMPT,
-      forwardLabels: ["From:", "Od:", "Nadawca:"],
+      forwardLabels: ["From:", "Od:", "Nadawca:", "Von:", "Absender:", "De:", "Expéditeur:", "Da:", "Van:", "Från:", "Fra:", "Lähettäjä:", "Feladó:", "Odesílatel:", "От:", "Від:", "Kimden:"],
     });
     expect(validateSettings(structuredClone(settings))).toEqual(settings);
   });

@@ -44,6 +44,22 @@ describe("the structure of a message as Thunderbird reports it", () => {
     const broken = await mailWith({ getFull: async () => Promise.reject(new Error("Message not found")) });
     await expect(broken.structure(3)).rejects.toThrow("Message not found");
   });
+
+  it("says where it stopped reading a structure nested deeper than is looked at", async () => {
+    let full: Record<string, unknown> = { contentType: "application/pgp-encrypted" };
+    for (let index = 0; index < 40; index += 1) {
+      full = { contentType: "multipart/mixed", parts: [full] };
+    }
+    const mail = await mailWith({ getFull: async () => full });
+    let part = await mail.structure(1);
+    let depth = 0;
+    while (part.parts[0] !== undefined) {
+      part = part.parts[0];
+      depth += 1;
+    }
+    expect(depth).toBe(32);
+    expect(part.truncated).toBe(true);
+  });
 });
 
 describe("the attached message of a forward", () => {

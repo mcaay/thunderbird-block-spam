@@ -2208,6 +2208,11 @@ const handlers: Handlers = {
     return null;
   },
 
+  async relearnServer() {
+    await need().state.authServ.forget();
+    return null;
+  },
+
   async exportData() {
     const { state } = need();
     return buildExport(state, await mail.accounts(), Date.now());

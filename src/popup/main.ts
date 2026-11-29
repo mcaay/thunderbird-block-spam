@@ -249,17 +249,21 @@ function outcomeText(entry: LogEntry, withAction: boolean): string {
   return `${tCode("outcome", entry.outcome)}${score}${action}${marker === "" ? "" : ` (${marker})`}`;
 }
 
-/** What Block Spam decided about the selected message, as a row that opens its entry in the log. */
-function decisionOf(sender: SenderInfo): HTMLElement | null {
+/** The log entry of the selected message: the decision itself before a test score of it. */
+function decisionEntry(sender: SenderInfo): LogEntry | undefined {
   if (sender.messageId === "") {
-    return null;
+    return undefined;
   }
   // The sender writes the Message-ID: an entry that knows its copy must be about this very copy.
   const entries = log.filter(
     (entry) => entry.messageId === sender.messageId && entry.accountId === sender.accountId && (entry.copy === undefined || entry.copy === sender.copy),
   );
-  // The decision itself comes before a test score of the same message.
-  const entry = entries.find((item) => !item.test) ?? entries[0];
+  return entries.find((item) => !item.test) ?? entries[0];
+}
+
+/** What Block Spam decided about the selected message, as a row that opens its entry in the log. */
+function decisionOf(sender: SenderInfo): HTMLElement | null {
+  const entry = decisionEntry(sender);
   if (entry === undefined) {
     return null;
   }
@@ -311,7 +315,16 @@ async function drawSelection(tabId: number | null, quiet = false): Promise<void>
   }
   const many = count > 1 || sender === null;
   const unchanged = (command: CommandName): boolean => sender?.unchanged.includes(command) === true;
-  const title = (command: CommandName): string => commandTitle(command, sender?.effects[command]);
+  // A message the receiving server says was forged: trusting its sender also lets forged mail from it in, and the
+  // trust buttons say so.
+  const forged = !many && sender !== null && decisionEntry(sender)?.forged === true;
+  const title = (command: CommandName): string => {
+    const target = sender?.effects[command]?.target;
+    if (forged && command.startsWith("trust") && target !== undefined) {
+      return t(target.kind === "domain" ? "logTitleForgedTrustDomain" : "logTitleForgedTrustAddress", target.value);
+    }
+    return commandTitle(command, sender?.effects[command]);
+  };
   const parts: Child[] = [];
   /** What stands between the address row and the domain row: the line that names the domain. */
   let domainLine: Child = null;

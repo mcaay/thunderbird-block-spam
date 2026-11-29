@@ -22,7 +22,7 @@ function sender(address: string): Sender {
   return parsed;
 }
 
-const supplier = sender("invoices@mail.supplier.example");
+const supplier = sender("invoices@supplier.example");
 const victim = sender("billing@victim.example");
 /** The id the account's mail usually carries. */
 const OWN = "mx.mycompany.example";
@@ -30,13 +30,13 @@ const OWN = "mx.mycompany.example";
 describe("the Authentication-Results headers of the account's server", () => {
   it("verifies the sender by DMARC for its domain", () => {
     const header = "mx.mycompany.example; spf=pass smtp.mailfrom=supplier.example; dkim=none; dmarc=pass (p=reject dis=none) header.from=supplier.example";
-    expect(checkSender([header], supplier, true, OWN)).toEqual({ kind: "verified" });
+    expect(checkSender([header], supplier, true, OWN)).toEqual({ kind: "verified", domain: true });
   });
 
   it("verifies the sender by a DKIM signature of its registrable domain when there is no DMARC result", () => {
-    expect(checkSender(["mx.mycompany.example; dkim=pass header.d=mail.supplier.example header.s=s1"], supplier, true, OWN)).toEqual({ kind: "verified" });
+    expect(checkSender(["mx.mycompany.example; dkim=pass header.d=mail.supplier.example header.s=s1"], supplier, true, OWN)).toEqual({ kind: "verified", domain: false });
     // An older server writes the identity of the signature instead of its domain.
-    expect(checkSender(["mx.mycompany.example; dkim=pass header.i=@supplier.example"], supplier, true, OWN)).toEqual({ kind: "verified" });
+    expect(checkSender(["mx.mycompany.example; dkim=pass header.i=@supplier.example"], supplier, true, OWN)).toEqual({ kind: "verified", domain: true });
   });
 
   it("decides by DMARC first: a DMARC result that is not pass leaves the sender unverified whatever DKIM says", () => {
@@ -47,6 +47,19 @@ describe("the Authentication-Results headers of the account's server", () => {
   it("leaves the sender unverified when the DMARC results are only about another From domain", () => {
     const header = "mx.mycompany.example; dkim=pass header.d=supplier.example; dmarc=pass header.from=other.example";
     expect(checkSender([header], supplier, true, OWN)).toMatchObject({ kind: "unverified" });
+  });
+
+  it("compares header.from with the very host of the From, and says when only a host below the domain is established", () => {
+    const news = sender("offers@news.supplier.example");
+    // A sibling host, or the parent domain, is another From.
+    expect(checkSender(["mx.mycompany.example; dmarc=pass header.from=shop.supplier.example"], news, true, OWN)).toMatchObject({ kind: "unverified" });
+    expect(checkSender(["mx.mycompany.example; dmarc=pass header.from=supplier.example"], news, true, OWN)).toMatchObject({ kind: "unverified" });
+    expect(explicitFailure(["mx.mycompany.example; dmarc=fail header.from=shop.supplier.example"], news, OWN)).toBeNull();
+    // DMARC passed for the subdomain only: the rest of the domain is not established.
+    expect(checkSender(["mx.mycompany.example; dmarc=pass header.from=News.Supplier.Example."], news, true, OWN)).toEqual({ kind: "verified", domain: false });
+    expect(checkSender(["mx.mycompany.example; dkim=pass header.d=news.supplier.example"], news, true, OWN)).toEqual({ kind: "verified", domain: false });
+    // A signature of the registrable domain itself establishes it.
+    expect(checkSender(["mx.mycompany.example; dkim=pass header.d=supplier.example; dmarc=pass header.from=news.supplier.example"], news, true, OWN)).toEqual({ kind: "verified", domain: true });
   });
 
   it("leaves the sender unverified when two DMARC results differ", () => {
@@ -89,10 +102,10 @@ describe("the Authentication-Results headers of the account's server", () => {
     expect(checkSender([newest, forged], supplier, true, OWN, 2)).toMatchObject({ kind: "unverified" });
     // A server that writes one header per check: the later ones can only make the sender unverified.
     const perCheck = ["mx.mycompany.example; dmarc=pass header.from=supplier.example", "mx.mycompany.example; spf=pass smtp.mailfrom=supplier.example"];
-    expect(checkSender(perCheck, supplier, true, OWN, 2)).toEqual({ kind: "verified" });
+    expect(checkSender(perCheck, supplier, true, OWN, 2)).toEqual({ kind: "verified", domain: true });
     expect(checkSender(perCheck, supplier, true, OWN, 1)).toMatchObject({ kind: "unverified" });
     expect(checkSender([perCheck[0] as string, "mx.mycompany.example; dmarc=fail header.from=supplier.example"], supplier, true, OWN, 2)).toMatchObject({ kind: "unverified" });
-    expect(checkSender([perCheck[0] as string, "mx.other.example; dmarc=fail"], supplier, true, OWN)).toEqual({ kind: "verified" });
+    expect(checkSender([perCheck[0] as string, "mx.other.example; dmarc=fail"], supplier, true, OWN)).toEqual({ kind: "verified", domain: true });
   });
 
   it("counts the headers of the newest server from the top", () => {
@@ -105,11 +118,11 @@ describe("the Authentication-Results headers of the account's server", () => {
     const header = "spf=pass (sender IP is 192.0.2.1) smtp.mailfrom=supplier.example; dkim=pass (signature was verified) header.d=supplier.example;dmarc=pass action=none header.from=supplier.example;compauth=pass reason=100";
     expect(parseAuthenticationResults(header).authservId).toBeNull();
     expect(firstAuthservId([header])).toBe(NO_ID);
-    expect(checkSender([header], supplier, true, NO_ID)).toEqual({ kind: "verified" });
+    expect(checkSender([header], supplier, true, NO_ID)).toEqual({ kind: "verified", domain: true });
   });
 
   it("counts a DMARC result without the domain only for the From of the message itself", () => {
-    expect(checkSender(["mx.mycompany.example; dmarc=pass"], supplier, true, OWN)).toEqual({ kind: "verified" });
+    expect(checkSender(["mx.mycompany.example; dmarc=pass"], supplier, true, OWN)).toEqual({ kind: "verified", domain: true });
     // The sender of a wrapped forward came from the text of the message: the result is about the forwarding mailbox.
     expect(checkSender(["mx.mycompany.example; dmarc=pass"], supplier, false, OWN)).toMatchObject({ kind: "unverified" });
   });
@@ -151,55 +164,90 @@ describe("the Authentication-Results headers of the account's server", () => {
 });
 
 describe("the memory of the server that writes an account's headers", () => {
-  it("learns the id more than half of the first messages carry, once there are enough of them", async () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  /** The sample of a message from a sender at domain number `domain`, handled on day `day`. */
+  const at = (id: string, day: number, domain = day, count = id === NO_HEADER ? 0 : 1) => ({ id, count, domain: `client${domain}.example`, time: day * DAY + 1000 });
+
+  it("learns the id more than half of the first messages carry, once they come from three sender domains on three days", async () => {
     const writes: Record<string, unknown>[] = [];
     const memory = new AuthServMemory({ set: async (items) => void writes.push(items), remove: async () => undefined }, "authservIds", undefined);
-    await memory.record("a1", "mx.forged.example");
-    for (let index = 0; index < AUTHSERV_MIN_SAMPLES - 2; index += 1) {
-      await memory.record("a1", OWN);
+    await memory.record("a1", at("mx.forged.example", 0));
+    for (let index = 0; index < AUTHSERV_MIN_SAMPLES - 1; index += 1) {
+      await memory.record("a1", at(OWN, 0, index));
     }
+    // Enough samples from enough domains, but all of one day.
     expect(memory.usual("a1")).toBeNull();
-    await memory.record("a1", OWN);
+    await memory.record("a1", at(OWN, 1, 0));
+    expect(memory.usual("a1")).toBeNull();
+    await memory.record("a1", at(OWN, 2, 0));
     expect(memory.usual("a1")).toBe(OWN);
     expect(memory.usual("a2")).toBeNull();
-    expect(writes.at(-1)).toEqual({ authservIds: { a1: { usual: OWN, samples: [["mx.forged.example", 1], [OWN, 1], [OWN, 1], [OWN, 1], [OWN, 1]] } } });
+    const stored = (writes.at(-1)?.authservIds as Record<string, { usual: string; samples: unknown[][] }>).a1;
+    expect(stored?.usual).toBe(OWN);
+    expect(stored?.samples.map((sample) => [sample[0], sample[1], sample[3]])).toEqual([["mx.forged.example", 1, 0], [OWN, 1, 0], [OWN, 1, 0], [OWN, 1, 0], [OWN, 1, 0], [OWN, 1, 1], [OWN, 1, 2]]);
+    // The memory holds no domain, only a digest of it.
+    expect(JSON.stringify(writes)).not.toContain("client");
   });
 
-  it("changes an established id only when all of the last 20 messages carry the new one", async () => {
+  it("is not established by a burst of messages of one day, or by messages of one sender domain", async () => {
+    const burst = new AuthServMemory(null, "authservIds", undefined);
+    for (let index = 0; index < 40; index += 1) {
+      await burst.record("a1", at("mx.forged.example", 0, index));
+    }
+    expect(burst.usual("a1")).toBeNull();
+    const one = new AuthServMemory(null, "authservIds", undefined);
+    for (let day = 0; day < 30; day += 1) {
+      await one.record("a1", at("mx.forged.example", day, 7));
+    }
+    expect(one.usual("a1")).toBeNull();
+  });
+
+  it("changes an established id only when all of the last 20 messages carry the new one, from three domains on three days", async () => {
     const memory = new AuthServMemory(null, "authservIds", { a1: { usual: OWN, samples: Array.from({ length: 30 }, () => [OWN, 1]) } });
-    for (let index = 0; index < AUTHSERV_SAMPLES - 1; index += 1) {
-      await memory.record("a1", "mx.forged.example");
+    // A burst on one day keeps at most six samples of it, which never make 20.
+    for (let index = 0; index < 30; index += 1) {
+      await memory.record("a1", at("mx.forged.example", 0, index % 4));
     }
     expect(memory.usual("a1")).toBe(OWN);
-    await memory.record("a1", "mx.forged.example");
-    expect(memory.usual("a1")).toBe("mx.forged.example");
-    // The state that the server writes no header is an established one as well.
-    const none = new AuthServMemory(null, "authservIds", { a1: { usual: NO_HEADER, samples: [] } });
-    for (let index = 0; index < AUTHSERV_SAMPLES - 1; index += 1) {
-      await none.record("a1", "mx.forged.example");
+    for (let index = 0; index < AUTHSERV_SAMPLES; index += 1) {
+      await memory.record("a1", at("mx.new.example", 1 + Math.floor(index / 6), index % 4));
     }
-    await none.record("a1", NO_HEADER);
-    expect(none.usual("a1")).toBe(NO_HEADER);
+    expect(memory.usual("a1")).toBe("mx.new.example");
+  });
+
+  it("never changes the state that the server writes no header through samples, until it is learned again", async () => {
+    const writes: Record<string, unknown>[] = [];
+    const memory = new AuthServMemory({ set: async (items) => void writes.push(items), remove: async () => undefined }, "authservIds", { a1: { usual: NO_HEADER, samples: [] } });
+    for (let index = 0; index < 60; index += 1) {
+      await memory.record("a1", at("mx.forged.example", Math.floor(index / 3), index % 5));
+    }
+    expect(memory.usual("a1")).toBe(NO_HEADER);
+    await memory.forget();
+    expect(memory.usual("a1")).toBeNull();
+    expect(writes.at(-1)).toEqual({ authservIds: {} });
   });
 
   it("knows how many headers with the usual id the account's mail carries", async () => {
     const memory = new AuthServMemory(null, "authservIds", undefined);
     expect(memory.usualCount("a1")).toBe(1);
-    for (const count of [2, 2, 2, 1, 3]) {
-      await memory.record("a1", OWN, count);
+    for (const [day, count] of [2, 2, 2, 1, 3].entries()) {
+      await memory.record("a1", at(OWN, day, day, count));
     }
     expect(memory.usualCount("a1")).toBe(2);
   });
 
-  it("learns that a server writes no header, and drops stored data that does not validate, and the samples of earlier versions", async () => {
+  it("keeps the id the earlier version established without its samples, and drops stored data that does not validate", async () => {
     const memory = new AuthServMemory(null, "authservIds", {
       a1: { usual: NO_HEADER, samples: [[NO_HEADER, 0]] },
       a2: { usual: OWN, samples: [[1, 2]] },
       a3: [OWN, OWN, OWN, OWN, OWN],
+      a4: { usual: OWN, samples: [[OWN, 1]] },
     });
     expect(memory.usual("a1")).toBe(NO_HEADER);
     expect(memory.usual("a2")).toBeNull();
     expect(memory.usual("a3")).toBeNull();
+    expect(memory.usual("a4")).toBe(OWN);
+    expect(memory.usualCount("a4")).toBe(1);
     expect(firstAuthservId(undefined)).toBe(NO_HEADER);
     expect(new AuthServMemory(null, "authservIds", "nonsense").usual("a1")).toBeNull();
   });

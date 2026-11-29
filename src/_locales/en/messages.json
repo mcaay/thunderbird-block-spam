@@ -1346,6 +1346,33 @@
   "logUnverifiedObserved": {
     "message": "The receiving server could not verify the sender ($1), so nothing would be put on the black list"
   },
+  "relearnServerTitle": {
+    "message": "The server that checks senders"
+  },
+  "relearnServerHint": {
+    "message": "Block Spam learns by itself which server checks the senders of your mail; learn it again after you move your mail to another provider."
+  },
+  "relearnServer": {
+    "message": "Learn the server again"
+  },
+  "relearnServerDone": {
+    "message": "It is learned again from the next messages"
+  },
+  "notifyUnreadSender": {
+    "message": "The headers of this message could not be read: it was moved to Spam, and $1 stays on the white list."
+  },
+  "logTitleForgedTrustDomain": {
+    "message": "The receiving server says this message was not sent by $1: trusting the domain also keeps forged mail from it out of Spam."
+  },
+  "logTitleForgedTrustAddress": {
+    "message": "The receiving server says this message was not sent by $1: trusting the address also keeps forged mail from it out of Spam."
+  },
+  "logTitle_move_inbox_forged": {
+    "message": "The receiving server says this message was not sent by $1: only the message goes back to the Inbox, and nobody is put on the white list."
+  },
+  "logResult_message_only_white": {
+    "message": "$1 was not put on the white list."
+  },
   "reason_unreadable": {
     "message": "Thunderbird could not read the message, so it was left where it is and not sent to an AI service"
   },

@@ -333,7 +333,12 @@ export function logSection(): Section {
     const label = tCode("logLabel", said.label);
     // An action that changes the lists is named by the entry it changes, one that only moves the message by the message.
     const object = offered.change === "none" ? (entry.subject === "" ? t("logNoSubject") : entry.subject) : offered.target.value;
-    return { label, title: tCode("logTitle", said.title, ...said.titleArgs), name: t("labelNamed", label, object), action: said.acts ? action : null };
+    // Trusting the sender of a message the receiving server says was forged: the tooltip says what that also lets in.
+    const forgedTrust = action === "trust" && fittingAction(entry) === "inbox" && offered.change === "add";
+    const title = forgedTrust
+      ? t(offered.target.kind === "domain" ? "logTitleForgedTrustDomain" : "logTitleForgedTrustAddress", offered.target.value)
+      : tCode("logTitle", said.title, ...said.titleArgs);
+    return { label, title, name: t("labelNamed", label, object), action: said.acts ? action : null };
   }
 
   /** The action that fits a row, and for a sender that passed a second one that trusts it. */

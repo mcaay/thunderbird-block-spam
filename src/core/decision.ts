@@ -8,7 +8,9 @@ import type { ChainResult } from "./chain";
 import { accountAsksAi, accountProtected } from "./folders";
 import { resolveEffectiveSender } from "./forward";
 import type { EffectiveSender } from "./forward";
+import { learnRecipients } from "./learning";
 import { entryKey, keyOf, matchSender } from "./lists";
+import { processedId } from "./processed";
 import { MoveCancelled, moveMessages } from "./move";
 import { buildPayload, MAX_BODY_MESSAGE_SIZE, SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort, MimePart } from "./ports";
@@ -78,28 +80,124 @@ export interface Payload {
 /** The first line of an OpenPGP message in ASCII armor. */
 const PGP_ARMOR = "-----BEGIN PGP MESSAGE-----";
 
-/** An encrypted Content-Type: OpenPGP/MIME, or S/MIME with enveloped data (signed-only S/MIME says so). */
-function encryptedType(type: string): boolean {
-  if (/^\s*multipart\/encrypted\b/.test(type) || /^\s*application\/pgp-encrypted\b/.test(type)) {
-    return true;
+type Encryption = "encrypted" | "plain" | "unreadable";
+
+/**
+ * The values of the parameters of a Content-Type value, by lowercased name, unquoted. Null when they cannot be read:
+ * an unterminated quote, a comment, or a parameter in the split or encoded form of RFC 2231 ("smime-type*0=").
+ */
+function contentTypeParameters(type: string): Map<string, string[]> | null {
+  const parameters = new Map<string, string[]>();
+  let index = type.indexOf(";");
+  while (index >= 0 && index < type.length) {
+    index += 1;
+    const equals = type.indexOf("=", index);
+    const next = type.indexOf(";", index);
+    if (equals < 0 || (next >= 0 && next < equals)) {
+      if (/[("]/.test(type.slice(index, next < 0 ? type.length : next))) {
+        return null;
+      }
+      index = next;
+      continue;
+    }
+    const name = type.slice(index, equals).trim().toLowerCase();
+    if (name.includes("*") || name.includes("(") || name.includes('"')) {
+      return null;
+    }
+    let position = equals + 1;
+    while (position < type.length && /\s/.test(type.charAt(position))) {
+      position += 1;
+    }
+    let value = "";
+    if (type.charAt(position) === '"') {
+      position += 1;
+      while (position < type.length && type.charAt(position) !== '"') {
+        if (type.charAt(position) === "\\" && position + 1 < type.length) {
+          position += 1;
+        }
+        value += type.charAt(position);
+        position += 1;
+      }
+      if (position >= type.length) {
+        return null;
+      }
+      position += 1;
+    } else {
+      while (position < type.length && type.charAt(position) !== ";") {
+        value += type.charAt(position);
+        position += 1;
+      }
+    }
+    const rest = type.indexOf(";", position);
+    const between = type.slice(position, rest < 0 ? type.length : rest);
+    if (/[("]/.test(value) || between.trim() !== "") {
+      return null;
+    }
+    parameters.set(name, [...(parameters.get(name) ?? []), value.trim().toLowerCase()]);
+    index = rest;
   }
-  if (/^\s*application\/(x-)?pkcs7-mime\b/.test(type)) {
-    // Without an smime-type the content is taken to be enveloped.
-    const kind = /smime-type\s*=\s*"?([a-z-]+)/.exec(type)?.[1];
-    return kind === undefined || kind === "enveloped-data" || kind === "authenveloped-data";
-  }
-  return false;
+  return parameters;
 }
 
-/** An encrypted part at any depth, a part Thunderbird says it decrypted, or the armor of an OpenPGP message in a text part. */
-function holdsEncrypted(part: MimePart, depth: number): boolean {
-  if (encryptedType(part.contentType) || (part.decryption !== undefined && part.decryption !== "none")) {
-    return true;
+/**
+ * What a Content-Type says: OpenPGP/MIME and S/MIME with enveloped data (or no smime-type) are encrypted, signed-only
+ * S/MIME says so in its parsed parameters. An S/MIME part whose kind cannot be told (an unknown, repeated or
+ * unreadable smime-type, or compressed data, which can hold anything) is unreadable.
+ */
+function typeEncryption(type: string): Encryption {
+  const media = /^\s*([^;\s(]*)/.exec(type)?.[1] ?? "";
+  if (media === "multipart/encrypted" || media === "application/pgp-encrypted") {
+    return "encrypted";
+  }
+  if (media !== "application/pkcs7-mime" && media !== "application/x-pkcs7-mime") {
+    return "plain";
+  }
+  const parameters = contentTypeParameters(type);
+  if (parameters === null) {
+    return "unreadable";
+  }
+  const kinds = new Set(parameters.get("smime-type") ?? []);
+  if (kinds.size === 0) {
+    // Without an smime-type the content is taken to be enveloped.
+    return "encrypted";
+  }
+  const [kind] = kinds;
+  if (kinds.size > 1) {
+    return "unreadable";
+  }
+  if (kind === "enveloped-data" || kind === "authenveloped-data") {
+    return "encrypted";
+  }
+  return kind === "signed-data" || kind === "certs-only" ? "plain" : "unreadable";
+}
+
+/** Parts nested deeper than this are not looked at: the structure counts as unreadable. */
+const MAX_STRUCTURE_DEPTH = 64;
+
+/**
+ * An encrypted part at any depth, a part Thunderbird says it decrypted, or the armor of an OpenPGP message in a text
+ * part: "encrypted". A structure that was cut at its depth limit, or an S/MIME part whose kind cannot be told:
+ * "unreadable", unless an encrypted part was found.
+ */
+function structureEncryption(part: MimePart, depth: number): Encryption {
+  const own = typeEncryption(part.contentType);
+  if (own === "encrypted" || (part.decryption !== undefined && part.decryption !== "none")) {
+    return "encrypted";
   }
   if (part.body !== undefined && part.body.includes(PGP_ARMOR)) {
-    return true;
+    return "encrypted";
   }
-  return depth < 64 && part.parts.some((inner) => holdsEncrypted(inner, depth + 1));
+  let found: Encryption = own === "unreadable" || part.truncated === true ? "unreadable" : "plain";
+  for (const inner of part.parts) {
+    const result = depth + 1 >= MAX_STRUCTURE_DEPTH ? "unreadable" : structureEncryption(inner, depth + 1);
+    if (result === "encrypted") {
+      return "encrypted";
+    }
+    if (result === "unreadable") {
+      found = "unreadable";
+    }
+  }
+  return found;
 }
 
 /** How often the decision waits for a message whose encryption or sender cannot be told: the third time it decides. */
@@ -128,6 +226,41 @@ function lastUnreadableTry(state: AppState, key: string): boolean {
   }
   tries.set(key, count);
   return false;
+}
+
+/** How many of the ids a reply names (In-Reply-To first, then the newest References) are looked up. */
+export const REPLY_LOOKUPS = 5;
+
+/** The messages whose replied-to mail was not found once: the next check scores them. In memory, like the tries above. */
+const replyWaits = new WeakMap<AppState, Set<string>>();
+
+/** True the first time a reply's own message is not found: the decision waits once, for a Sent folder still loading. */
+function firstReplyWait(state: AppState, key: string): boolean {
+  let waits = replyWaits.get(state);
+  if (waits === undefined) {
+    waits = new Set();
+    replyWaits.set(state, waits);
+  }
+  if (waits.has(key)) {
+    waits.delete(key);
+    return false;
+  }
+  if (waits.size >= 1000) {
+    const oldest = waits.values().next().value;
+    if (oldest !== undefined) {
+      waits.delete(oldest);
+    }
+  }
+  waits.add(key);
+  return true;
+}
+
+/** The Message-IDs a reply names, without angle brackets: In-Reply-To first, then References from the newest. */
+export function repliedIds(headers: Record<string, string[]>): string[] {
+  const ids = (values: readonly string[] | undefined): string[] =>
+    [...(values ?? []).join(" ").slice(0, 20000).matchAll(/<([^<>\s]{1,250})>/g)].map((match) => match[1] as string);
+  const all = [...ids(headers["in-reply-to"]), ...ids(headers["references"]).reverse()];
+  return [...new Set(all)].slice(0, REPLY_LOOKUPS);
 }
 
 /** Decisions that were not made: the message is left for the next check. See isDeferred. */
@@ -180,8 +313,12 @@ export class MessageReader {
     if (effective.sender === null || matchSender(state.entries, effective.sender, this.message.accountId)?.list !== "white") {
       return effective;
     }
-    const failed = await this.failedVerification(state, effective);
-    return failed === null ? effective : { ...effective, failed };
+    const verification = await this.failedVerification(state, effective);
+    if (verification === null) {
+      return effective;
+    }
+    // Headers that cannot be read say nothing: the sender is not released and not listed by a block command either.
+    return verification.kind === "failed" ? { ...effective, failed: verification.summary } : { ...effective, failed: "", unread: true };
   }
 
   /**
@@ -204,7 +341,8 @@ export class MessageReader {
     } catch {
       return "unreadable";
     }
-    if (encryptedType(type)) {
+    const top = typeEncryption(type);
+    if (top === "encrypted") {
       return "encrypted";
     }
     let structure: MimePart;
@@ -213,16 +351,22 @@ export class MessageReader {
     } catch {
       return "unreadable";
     }
-    return holdsEncrypted(structure, 0) ? "encrypted" : "plain";
+    const inside = structureEncryption(structure, 0);
+    return inside === "plain" ? top : inside;
   }
 
   /**
-   * The summary of the receiving server when its own header says DMARC failed for the From domain of the message:
-   * the white list then does not trust the sender. For a wrapped forward the headers describe the forwarding mailbox,
-   * so its original sender is trusted only while the server does not fail the forwarding mailbox. Null otherwise,
-   * also when the headers cannot be read or the account's server is not known yet.
+   * "failed", with the summary of the receiving server, when its own header says DMARC failed for the From domain of
+   * the message: the white list then does not trust the sender. For a wrapped forward the headers describe the
+   * forwarding mailbox, so its original sender is trusted only while the server does not fail the forwarding mailbox.
+   * "unreadable" when the headers cannot be read, so that nothing can be said: the screening sweep does not release
+   * such a message, and a block command only moves it. Null otherwise, also while the account's server is not known.
    */
-  async failedVerification(state: AppState, effective: EffectiveSender, usualId = state.authServ.usual(this.message.accountId)): Promise<string | null> {
+  async failedVerification(
+    state: AppState,
+    effective: EffectiveSender,
+    usualId = state.authServ.usual(this.message.accountId),
+  ): Promise<{ kind: "failed"; summary: string } | { kind: "unreadable" } | null> {
     const checked = effective.forwarder !== null ? parseSender(effective.forwarder) : effective.source === "from" ? effective.sender : null;
     if (checked === null) {
       return null;
@@ -231,15 +375,17 @@ export class MessageReader {
     try {
       headers = await this.headers();
     } catch {
-      return null;
+      return { kind: "unreadable" };
     }
-    return explicitFailure(headers["authentication-results"], checked, usualId);
+    const summary = explicitFailure(headers["authentication-results"], checked, usualId);
+    return summary === null ? null : { kind: "failed", summary };
   }
 
   /**
    * True when the headers show that the message was carried for somebody else: a mailing list (List-Id or List-Post),
-   * or a Sender of another registrable domain than the From, also one that cannot be read. Reply-To says nothing of
-   * the kind: anybody can write one.
+   * a Sender of another registrable domain than the From, also one that cannot be read, or a Reply-To of another
+   * registrable domain, also one that cannot be read: a booking site, a contact form or a help desk sends in its own
+   * name and has the answer go to the person it carries.
    */
   async carriedForOthers(sender: Sender): Promise<boolean> {
     let headers: Record<string, string[]>;
@@ -253,11 +399,18 @@ export class MessageReader {
       return true;
     }
     const value = (headers["sender"] ?? []).find((item) => item.trim() !== "");
-    if (value === undefined) {
+    if (value !== undefined) {
+      const [first] = await this.addressesOf([value]);
+      if (first === undefined || parseSender(first)?.domain !== sender.domain) {
+        return true;
+      }
+    }
+    const replyTo = (headers["reply-to"] ?? []).filter((item) => item.trim() !== "");
+    if (replyTo.length === 0) {
       return false;
     }
-    const [first] = await this.addressesOf([value]);
-    return first === undefined || parseSender(first)?.domain !== sender.domain;
+    const answers = await this.addressesOf(replyTo);
+    return answers.length === 0 || answers.some((address) => parseSender(address)?.domain !== sender.domain);
   }
 
   /**
@@ -558,10 +711,27 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
     return lastUnreadableTry(state, `${message.accountId} ${message.id}`) ? finish("no-verdict", "none", REASONS.unreadable, "") : defer();
   }
 
-  // Several authors in From, one of them on a list although the first is not: whom the message is from is not clear,
+  /**
+   * The other authors From names: every outer author but the sender and the forwarding mailboxes, also of a wrapped
+   * forward. One of them on a list makes whom the message is from unclear.
+   */
+  const coAuthors = (effective.authors ?? []).filter((author) => author.address !== effective.sender?.address && !state.forwardingMailboxes.has(author.address));
+  const coAuthorListed = (): boolean => coAuthors.some((author) => matchSender(state.entries, author, message.accountId) !== null);
+  // Several authors in From, one of them on a list although the sender is not: whom the message is from is not clear,
   // so it is not sent anywhere, stays where it is, and nobody is listed.
-  if (listed() === null && (effective.authors ?? []).some((author) => matchSender(state.entries, author, message.accountId) !== null)) {
+  if (listed() === null && coAuthorListed()) {
     return finish("no-verdict", "none", REASONS.severalAuthors, "");
+  }
+
+  // A reply from an unknown sender to mail of the user's own: the user's message may not have been learned yet (sent
+  // from a phone or webmail, a Sent folder not loaded). Its recipients are learned first, and the lists decide.
+  if (listed() === null && effective.sender !== null) {
+    const headers = await readHeaders();
+    const ids = headers === null ? [] : repliedIds(headers);
+    if (ids.length > 0 && !(await learnRepliedTo(deps, message, ids)) && listed() === null && firstReplyWait(state, `${message.accountId} ${message.id}`)) {
+      // None of them is the user's own message yet: the decision waits once, then scores as before.
+      return defer();
+    }
   }
 
   // For a wrapped forward whose original sender is unknown, the forwarding
@@ -569,20 +739,21 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
   const match = listed();
   if (match !== null) {
     if (match.list === "white") {
-      // Only direct mail of a sender the user writes to teaches which server writes the account's headers: mail from
-      // unknown senders, which anybody can send in bulk, never does. Nor does mail from the user's own addresses and
-      // domains, which often stays inside the user's own server and carries no such header.
-      const headers = await readHeaders();
-      if (headers !== null && effective.source === "from" && match.source !== "identity") {
-        const sample = authSample(headers["authentication-results"]);
-        await state.authServ.record(message.accountId, sample.id, sample.count);
-      }
       // The white list trusts a From that the account's server explicitly failed no more: it is not sent anywhere.
       // It is left where it is, whatever the setting for mail without a verdict, because a sender the user writes
       // to is never moved to Spam: a real message of a client can fail too, on a mailing list that changes it.
       const failure = await reader.failedVerification(state, effective, usualId);
-      if (failure !== null) {
-        return finish("no-verdict", "none", REASONS.senderFailed, failure);
+      if (failure?.kind === "failed") {
+        return finish("no-verdict", "none", REASONS.senderFailed, failure.summary);
+      }
+      // Only direct mail of a sender the user writes to teaches which server writes the account's headers: mail from
+      // unknown senders, which anybody can send in bulk, never does. Nor does mail from the user's own addresses and
+      // domains, which often stays inside the user's own server and carries no such header, nor a From that was
+      // recovered from an unreadable value or names several authors. It is recorded after the failure check.
+      const headers = await readHeaders();
+      if (headers !== null && effective.source === "from" && effective.sender !== null && effective.recovered !== true && effective.authors === undefined && match.source !== "identity") {
+        const sample = authSample(headers["authentication-results"]);
+        await state.authServ.record(message.accountId, { ...sample, domain: effective.sender.domain, time: now() });
       }
     }
     return byList(match);
@@ -593,16 +764,6 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
     // white list yet. Mail from unknown senders waits, neither sent nor moved, until the Sent folders are read.
     return defer();
   }
-  if (!accountAsksAi(state.settings, message.accountId)) {
-    // The user keeps this account away from AI services: nothing more of the message is read.
-    return noVerdict(REASONS.aiOffAccount, "");
-  }
-
-  if (effective.sender === null && effective.forwarder !== null && state.settings.forwardUnresolved === "never") {
-    // The user keeps forwarded mail whose original sender cannot be found away from AI services.
-    return finish("no-verdict", "none", REASONS.forwardUnresolved, "");
-  }
-
   /**
    * Encrypted mail stays where it is and is never sent. Mail whose encryption cannot be told (its headers or its
    * structure cannot be read) waits for the next check; the third time it is left where it is, not sent.
@@ -620,6 +781,17 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
   /** The setting for mail without a verdict: mail it would move is checked first, so that encrypted mail stays. */
   const withoutVerdict = async (reason: string): Promise<LogEntry> =>
     state.settings.noVerdictAction === "leave" ? noVerdict(reason, "") : ((await unsafe()) ?? noVerdict(reason, ""));
+
+  if (!accountAsksAi(state.settings, message.accountId)) {
+    // The user keeps this account away from AI services: nothing of the message is sent, and mail the setting for
+    // mail without a verdict would move is checked for encryption first, as on every other path without a verdict.
+    return withoutVerdict(REASONS.aiOffAccount);
+  }
+
+  if (effective.sender === null && effective.forwarder !== null && state.settings.forwardUnresolved === "never") {
+    // The user keeps forwarded mail whose original sender cannot be found away from AI services.
+    return finish("no-verdict", "none", REASONS.forwardUnresolved, "");
+  }
 
   if (!state.accessPoints.some((point) => point.enabled)) {
     return withoutVerdict(REASONS.noAi);
@@ -642,9 +814,17 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
   if (payload.withheld !== null) {
     return finish("no-verdict", "none", payload.withheld === "encrypted" ? REASONS.encrypted : REASONS.unreadable, "");
   }
-  /** Still to be scored by this service: nothing changed that would decide the message otherwise. */
+  /**
+   * Still to be scored by this service: nothing changed that would decide the message otherwise. Protection, the
+   * account's switch for AI services, the sender and every other author, and the service are checked right before
+   * every request.
+   */
   const wanted = (point: AccessPoint): boolean =>
-    active() && listed() === null && state.accessPoints.some((item) => item.id === point.id && item.enabled);
+    active() &&
+    accountAsksAi(state.settings, message.accountId) &&
+    listed() === null &&
+    !coAuthorListed() &&
+    state.accessPoints.some((item) => item.id === point.id && item.enabled);
   // The message counts against the hourly ceiling once, when the first service gets its mail: a failure before any
   // request costs nothing.
   let counted = false;
@@ -670,7 +850,11 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
   if (later !== null) {
     return byList(later);
   }
-  if (result.cancelled || !active()) {
+  if (coAuthorListed()) {
+    return finish("no-verdict", "none", REASONS.severalAuthors, "");
+  }
+  if (result.cancelled || !active() || !accountAsksAi(state.settings, message.accountId)) {
+    // The account kept away from AI services meanwhile: the next check takes the path without a verdict.
     return defer();
   }
   if (result.verdict === null) {
@@ -690,6 +874,10 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
     // The Authentication-Results describe the forwarding mailbox, never the original sender.
     return finish("spam", "junk", REASONS.aiForward, "");
   }
+  if (effective.authors !== undefined) {
+    // A From of several authors: whom the message is from is not clear, so nobody is listed.
+    return finish("spam", "junk", REASONS.aiAbove, "");
+  }
   if (isRelay(sender) || (await reader.carriedForOthers(sender))) {
     return finish("spam", "junk", REASONS.aiRelay, "");
   }
@@ -704,10 +892,19 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
   }
   const check = checkSender(headers["authentication-results"], sender, true, usualId, state.authServ.usualCount(message.accountId));
   if (check.kind === "unverified") {
+    if (explicitFailure(headers["authentication-results"], sender, usualId) !== null) {
+      // The server says the From was forged: the Log row moves the message back without trusting anybody.
+      entry.forged = true;
+    }
     return finish("spam", "junk", REASONS.aiUnverified, check.summary);
   }
   if (check.kind === "unknown") {
     return finish("spam", "junk", check.why === "no-header" ? REASONS.aiNoHeader : REASONS.aiForeign, "");
+  }
+  if (target.kind === "domain" && !check.domain) {
+    // The server established only a host below the registrable domain (news.example.com): the rest of the domain
+    // may be run by others, so only the address is listed.
+    target = { kind: "address", value: sender.address };
   }
   if (target.kind === "domain" && !isPublic(sender, state.publicDomains)) {
     // The domain of one of the user's own addresses is never put on the black list: only the address is.
@@ -733,6 +930,76 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo): P
     await state.saveEntriesOrPutBack(held);
   }
   return finish("spam", "junk", REASONS.aiAbove, detail);
+}
+
+/**
+ * Looks up the messages a reply names in its account and learns the recipients of each one that is the user's own:
+ * in a Sent folder, or written by one of the user's addresses. A From is written by whoever sends a message, so a
+ * copy written by one of the user's addresses counts outside a Sent folder only when it was never received: not in a
+ * folder that receives mail (an Inbox, a monitored folder, Spam, a screening folder) and never handled as incoming
+ * mail. True when one was found. A lookup that fails finds nothing.
+ */
+async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: readonly string[]): Promise<boolean> {
+  const { state, mail, now } = deps;
+  let sent: FolderRef[] = [];
+  let receiving: FolderRef[] = [];
+  let own = new Set<string>();
+  try {
+    sent = await mail.specialFolders("sent");
+    receiving = [...(await mail.specialFolders("inbox")), ...(await mail.specialFolders("junk")), ...state.settings.monitoredFoldersAdded, ...state.settings.screeningFolders];
+    own = new Set((await mail.identities()).map((identity) => normalizeAddress(identity.email) ?? "").filter((address) => address !== ""));
+  } catch {
+    return false;
+  }
+  const received = async (copy: MessageInfo): Promise<boolean> =>
+    receiving.some((folder) => sameFolder(folder, copy.folder)) || state.isProcessed("in", await processedId(copy));
+  let found = false;
+  for (const id of ids) {
+    const copies: MessageInfo[] = [];
+    try {
+      // The lookup pages; a handful of copies is enough to find the user's own one.
+      for await (const page of mail.findByMessageId(message.accountId, id)) {
+        copies.push(...page);
+        if (copies.length >= 10) {
+          break;
+        }
+      }
+    } catch {
+      continue;
+    }
+    for (const copy of copies) {
+      const author = parseSender(copy.author) ?? parseSender(addressLike(copy.author) ?? "");
+      // Written by the user, as the Sent watch requires, and either kept in a Sent folder or never received.
+      const mine = author !== null && own.has(author.address) && (sent.some((folder) => sameFolder(folder, copy.folder)) || !(await received(copy)));
+      if (!mine) {
+        continue;
+      }
+      found = true;
+      const addresses: string[] = [];
+      for (const raw of [...copy.recipients, ...copy.ccList, ...copy.bccList]) {
+        if (raw.trim() === "") {
+          continue;
+        }
+        try {
+          addresses.push(...(await mail.parseAddresses(raw)));
+        } catch {
+          // A recipient that cannot be parsed is learned with the next check of the Sent folders.
+        }
+      }
+      const { changed } = learnRecipients(
+        { entries: state.entries, publicDomains: state.publicDomains, ownAddresses: own, accountId: copy.accountId, scope: state.newEntryScope(copy.accountId), source: "sent", now: now() },
+        addresses,
+      );
+      if (changed > 0) {
+        state.whiteAdded = true;
+        await state.saveEntries();
+      }
+    }
+    if (found) {
+      return true;
+    }
+  }
+  return found;
 }
 
 export function errorText(error: unknown): string {

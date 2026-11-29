@@ -49,6 +49,8 @@ export interface MimePart {
   /** Thunderbird's own word that the part was encrypted ("success", "fail" or "skipped"), where it gives one. */
   decryption?: string;
   parts: MimePart[];
+  /** True when the parts inside were not read, because the structure is nested deeper than is looked at. */
+  truncated?: boolean;
 }
 
 /** Thrown by the mail layer for a folder that does not exist (any more): it holds nothing to read. */

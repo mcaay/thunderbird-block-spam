@@ -25,7 +25,8 @@ const SERVER = "mx.mycompany.example";
 /** The account's server is known, as after a few messages: its headers are read from now on. */
 async function learnServer(h: Harness, accountId = "account1"): Promise<void> {
   for (let index = 0; index < 5; index += 1) {
-    await h.state.authServ.record(accountId, SERVER);
+    // Agreeing samples of clients at five domains on five days, as the memory needs them.
+    await h.state.authServ.record(accountId, { id: SERVER, count: 1, domain: `client${index}.example`, time: index * 24 * 60 * 60 * 1000 });
   }
 }
 
@@ -63,7 +64,8 @@ describe("decision for one message", () => {
     h.state.accessPoints = [accessPoint()];
     h.ai.replies["*"] = 0.93;
     await learnServer(h);
-    const company = h.mail.put(INBOX1, { author: "Mike <mike@mail.outreach.example>", date: arrived(h), headers: verifiedBy("outreach.example") });
+    // DMARC names the very host of the From, and the signature the registrable domain, as servers write them.
+    const company = h.mail.put(INBOX1, { author: "Mike <mike@mail.outreach.example>", date: arrived(h), headers: { "authentication-results": [`${SERVER}; dkim=pass header.d=outreach.example; dmarc=pass header.from=mail.outreach.example`] } });
     const personal = h.mail.put(INBOX1, { author: "spammer@gmail.com", date: arrived(h), headers: verifiedBy("gmail.com") });
     await h.engine.tick();
     expect(h.mail.ids(JUNK1).sort()).toEqual([company.id, personal.id].sort());
@@ -562,7 +564,7 @@ describe("forwarded mail", () => {
   it("blocks a wrapped forward from a blacklisted original sender found in the body", async () => {
     const h = await forwardHarness();
     h.state.addEntry({ list: "black", kind: "domain", value: "outreach.example", scope: "all", source: "manual" }, 1);
-    const msg = h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), body: "FYI\n\nOd: Cold <cold@outreach.example>\nTemat: Oferta" });
+    const msg = h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), body: "FYI\n\n---------- Wiadomość przekazana dalej ---------\nOd: Cold <cold@outreach.example>\nTemat: Oferta" });
     await h.engine.tick();
     expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
     expect(h.ai.calls).toHaveLength(0);

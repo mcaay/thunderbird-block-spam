@@ -5,6 +5,7 @@ import { buildPublicDomains } from "./address";
 import { AuthServMemory, KEY_AUTHSERV } from "./authResults";
 import { isDeferred } from "./decision";
 import { withCoverage } from "./folders";
+import { DEFAULT_FORWARD_LABELS, EARLIER_FORWARD_LABELS } from "./forward";
 import type { ScannedAccount } from "./folders";
 import { addEntry, entriesFromArray, keyOf, removeEntry } from "./lists";
 import type { AddResult, EntryMap, NewEntry } from "./lists";
@@ -25,7 +26,7 @@ import type { LogMeta } from "./keys";
 import { appendLog, validateLogEntry, validateLogMeta } from "./log";
 import type { KeyValueStore } from "./ports";
 import { ProcessedSet } from "./processed";
-import { PassedIndex, ScoringCeiling } from "./recent";
+import { KEY_PASSED, PassedIndex, ScoringCeiling } from "./recent";
 import {
   asArray,
   asRecord,
@@ -163,6 +164,7 @@ export class AppState {
       logEntries: LogEntry[];
       authServ: unknown;
       sentWatched: unknown;
+      passed: unknown;
     },
   ) {
     this.settings = parts.settings;
@@ -180,8 +182,11 @@ export class AppState {
     this.authServ = new AuthServMemory(store, KEY_AUTHSERV, parts.authServ);
     this.sentWatched = sentWatchedFrom(parts.sentWatched);
     this.ceiling = new ScoringCeiling((times) => this.put({ [KEY_SCORING_LEDGER]: times }));
-    for (const entry of parts.logEntries) {
-      this.passed.add(entry);
+    // The senders whose mail passed are kept under their own key; an installation from before is built from the log.
+    if (!this.passed.restore(parts.passed)) {
+      for (const entry of parts.logEntries) {
+        this.passed.add(entry);
+      }
     }
     this.refreshDerived();
   }
@@ -205,6 +210,11 @@ export class AppState {
       fresh[KEY_SETTINGS] = settings;
     } else {
       settings = validateSettings(raw[KEY_SETTINGS]);
+      if (settings.forwardLabels.join("\n") === EARLIER_FORWARD_LABELS.join("\n")) {
+        // The labels an earlier version had by default, unchanged: the labels of more languages join them.
+        settings = { ...settings, forwardLabels: [...DEFAULT_FORWARD_LABELS] };
+        fresh[KEY_SETTINGS] = settings;
+      }
     }
 
     const entries = entriesFromArray(raw[KEY_ENTRIES] === undefined ? [] : validateEntries(raw[KEY_ENTRIES]));
@@ -286,7 +296,12 @@ export class AppState {
       logEntries,
       authServ: raw[KEY_AUTHSERV],
       sentWatched: raw[KEY_SENT_WATCHED],
+      passed: raw[KEY_PASSED],
     });
+    if (!PassedIndex.valid(raw[KEY_PASSED])) {
+      // Built from the log: stored, so that clearing the log keeps it.
+      await store.set({ [KEY_PASSED]: state.passed.stored() });
+    }
     // The messages sent for scoring in the last hour: the ceiling holds across an unload of the background, whatever
     // happens to the log. Before its ledger was kept, the log tells them, once.
     if (raw[KEY_SCORING_LEDGER] === undefined) {
@@ -545,11 +560,15 @@ export class AppState {
       // The decision was not made: the message is left for the next check.
       return;
     }
-    this.passed.add(entry);
+    const passed = this.passed.add(entry);
     const write = appendLog(this.logMeta, this.lastLogChunk, entry);
     this.logMeta = write.meta;
     this.lastLogChunk = write.chunk;
     const writes: Record<string, unknown> = { [logChunkKey(write.chunkIndex)]: write.chunk, [KEY_LOG_META]: write.meta };
+    if (passed) {
+      // In the same write as the decision: the index outlives the log, which keeps only its last 5000 decisions.
+      writes[KEY_PASSED] = this.passed.stored();
+    }
     if (processed !== undefined) {
       for (const id of processed.ids) {
         this.recordProcessed(writes, processed.kind, id, processed.now);
@@ -569,7 +588,7 @@ export class AppState {
     // Chunk numbers keep growing, so a page that still shows old chunks never mixes them with new ones.
     this.logMeta = { first: this.logMeta.last + 1, last: this.logMeta.last + 1 };
     this.lastLogChunk = [];
-    this.passed.clear();
+    // The senders whose mail passed stay known: an AI verdict on their later mail still lists nobody.
     await this.drop(keys);
     await this.put({ [KEY_LOG_META]: this.logMeta });
   }
