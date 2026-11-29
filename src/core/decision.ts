@@ -662,6 +662,8 @@ export interface DecisionDeps {
    * when that fails, whose domain is the user's own is not known, and an AI verdict lists the address only.
    */
   own?: ReadonlySet<string>;
+  /** The Sent, Inbox and Junk folders of Thunderbird, as the engine read them for this check. Without them they are looked up. */
+  specialFolders?: Readonly<Record<"sent" | "inbox" | "junk", readonly FolderRef[]>>;
 }
 
 /** What scoring gave. `withheld`: the payload was never sent, see Payload. */
@@ -1183,12 +1185,13 @@ async function learnRepliedTo(deps: DecisionDeps, message: MessageInfo, ids: rea
   const { state, mail, now } = deps;
   let sent: FolderRef[] = [];
   let receiving: FolderRef[] = [];
-  let own = new Set<string>();
+  let own: ReadonlySet<string> = new Set();
+  const special = async (use: "sent" | "inbox" | "junk"): Promise<readonly FolderRef[]> => deps.specialFolders?.[use] ?? mail.specialFolders(use);
   try {
     // The Sent folders as the Sent watch and the scan read them: with the folders the user added, without those removed.
-    sent = resolveSentFolders(await mail.specialFolders("sent"), state.settings);
-    receiving = [...(await mail.specialFolders("inbox")), ...(await mail.specialFolders("junk")), ...state.settings.monitoredFoldersAdded, ...state.settings.screeningFolders];
-    own = new Set((await mail.identities()).map((identity) => normalizeAddress(identity.email) ?? "").filter((address) => address !== ""));
+    sent = resolveSentFolders(await special("sent"), state.settings);
+    receiving = [...(await special("inbox")), ...(await special("junk")), ...state.settings.monitoredFoldersAdded, ...state.settings.screeningFolders];
+    own = deps.own ?? new Set((await mail.identities()).map((identity) => normalizeAddress(identity.email) ?? "").filter((address) => address !== ""));
   } catch {
     return { found: false, incomplete: false, unchecked: true };
   }

@@ -73,6 +73,7 @@ interface Context {
   isJunk(folder: FolderRef | null): boolean;
   inboxes: FolderRef[];
   sentDefaults: FolderRef[];
+  junkFolders: FolderRef[];
 }
 
 export interface ScanOptions {
@@ -415,6 +416,7 @@ export class Engine {
       isJunk: (folder) => junkFolders.some((junk) => sameFolder(junk, folder)),
       inboxes,
       sentDefaults,
+      junkFolders,
     };
   }
 
@@ -429,6 +431,7 @@ export class Engine {
       junkFolder: async (accountId) => context.junk(accountId),
       sentUnread: (accountId) => this.sentUnread.has(accountId),
       own: context.own,
+      specialFolders: { sent: context.sentDefaults, inbox: context.inboxes, junk: context.junkFolders },
     };
   }
 
