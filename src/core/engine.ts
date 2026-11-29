@@ -328,6 +328,11 @@ export interface ScoreSelectedOptions {
   eligible?: ReadonlySet<number>;
   /** True once the test is to stop (a reset began): nothing more is read or sent. */
   stopped?: () => boolean;
+  /**
+   * True for a service the user confirmed the test for, as it is now (the same type and route as when the question
+   * named it): the mail goes to no other one. All of them when missing.
+   */
+  services?: (point: AccessPoint) => boolean;
 }
 
 /** Why a test gave no verdict, when its account and the choice for forwards let it go. */
@@ -1558,6 +1563,8 @@ export class Engine {
     const stopped = options.stopped ?? ((): boolean => false);
     /** Confirmed as one to send, and its account still asks AI services: a change after the question only takes messages away. */
     const allowed = (message: MessageInfo): boolean => (options.eligible?.has(message.id) ?? true) && accountAsksAi(state.settings, message.accountId);
+    /** A service the question named, as it was then: a change after the question only takes services away. */
+    const confirmed = (point: AccessPoint): boolean => options.services?.(point) ?? true;
     for (const message of messages) {
       if (stopped()) {
         // A reset began: nothing more of the test is read or sent.
@@ -1593,9 +1600,16 @@ export class Engine {
       }
       const payload = await reader.payload(effective);
       const copy = await processedId(message);
-      /** The lists do not count for a test; the account, the choice for forwards, the service and a reset do. */
+      /**
+       * The lists do not count for a test; the account, the choice for forwards, the service (still switched on, and
+       * one the user confirmed as it was then) and a reset do.
+       */
       const mayGo = (point: AccessPoint): boolean =>
-        !stopped() && allowed(message) && !forwardKept() && forwardResolution(state.settings) === resolvedWith && state.accessPoints.some((item) => item.id === point.id && item.enabled);
+        !stopped() &&
+        allowed(message) &&
+        !forwardKept() &&
+        forwardResolution(state.settings) === resolvedWith &&
+        state.accessPoints.some((item) => item.id === point.id && item.enabled && confirmed(item));
       let result: Awaited<ReturnType<typeof scorePayload>>;
       try {
         const asked = async (point: AccessPoint, checks: () => Promise<void>): Promise<boolean> => {
@@ -1614,7 +1628,8 @@ export class Engine {
           }
           return afterReservation(checks, () => mayGo(point) && sendsAsChecked(state.accessPoints, point, request, this.deps.routeApproved), release);
         };
-        result = await scorePayload({ state, ai: this.notingAi(sent), now }, payload, undefined, asked);
+        // A service the user did not confirm is left out of the chain, so that the others are still asked.
+        result = await scorePayload({ state, ai: this.notingAi(sent), now }, payload, undefined, asked, confirmed);
       } catch (error) {
         // The mail may have gone out before the failure: an entry says where, and the failure goes on as before.
         if (sent.length > 0) {
