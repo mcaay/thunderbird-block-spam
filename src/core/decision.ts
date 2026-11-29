@@ -996,8 +996,8 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     !(effective.sender === null && effective.forwarder !== null && state.settings.forwardUnresolved === "never") &&
     forwardResolution(state.settings) === resolvedWith &&
     state.accessPoints.some((item) => item.id === point.id && item.enabled);
-  // The message counts against the hourly ceiling once, when the first service gets its mail: a failure before any
-  // request costs nothing.
+  // The message counts against the hourly ceiling once, when its first request is reserved: a failure before that
+  // costs nothing, and a request called off after it still counts, which errs on the side of sending less.
   let counted = false;
   const result = await scorePayload(deps, payload, (point) => !wanted(point), async (point, checks) => {
     // The request as the AI layer read it, read before anything here is awaited.
