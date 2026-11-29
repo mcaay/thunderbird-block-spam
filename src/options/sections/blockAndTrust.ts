@@ -4,7 +4,7 @@
 import { COMMAND_LABELS, COMMANDS } from "../../core/commandNames";
 import { t } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
-import { button, byId, checkRow, description, guard, h, learnMore, replace, withMore } from "../dom";
+import { button, byId, checkRow, description, guard, h, learnMore, paneLink, replace, withMore } from "../dom";
 import type { Model } from "../model";
 import type { Section, Shell } from "../section";
 import { loadShortcutKeys } from "../shortcutKeys";
@@ -62,14 +62,7 @@ export function blockAndTrustSection(shell: Shell): Section {
         " ",
         t("otherWaysLog"),
         " ",
-        h("a", {
-          href: "#log",
-          text: t("otherWaysLogLink"),
-          onclick: (event) => {
-            event.preventDefault();
-            shell.go("log");
-          },
-        }),
+        paneLink("log", t("otherWaysLogLink"), () => shell.go("log")),
       ),
     ),
   );

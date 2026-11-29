@@ -6,15 +6,15 @@ import { authSample, checkSender, explicitFailure } from "./authResults";
 import { isAvailable, runChain, verdictHolds } from "./chain";
 import type { ChainResult, Verdict } from "./chain";
 import { accountAsksAi, accountProtected, resolveProtectedFolders, resolveSentFolders } from "./folders";
-import { forwardKeptAway, resolveEffectiveSender } from "./forward";
+import { coAuthorsOf, forwardKeptAway, resolveEffectiveSender } from "./forward";
 import type { EffectiveSender } from "./forward";
-import { deliveredBy, learnRecipients, recipientsOf, sentByUser } from "./learning";
-import type { SentCopyContext } from "./learning";
+import { deliveredBy, learnRecipientsOf, recipientsOf, sentCopyByUser } from "./learning";
 import { aiListedAnotherAddress, entryKey, keyOf, matchSender } from "./lists";
 import type { EntryMap, NewEntry } from "./lists";
-import { neverBlockedDomains } from "./logAction";
+import { neverBlockedDomains } from "./commands";
 import { logEntry } from "./log";
 import { processedId } from "./processed";
+import { REASONS } from "./reasons";
 import { MoveCancelled, moveMessages } from "./move";
 import { buildPayload, MAX_BODY_MESSAGE_SIZE, SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort, MimePart, SendGuard } from "./ports";
@@ -23,69 +23,6 @@ import { forwardResolution, reserveThenCheck, TryCounter } from "./recent";
 import { isSpam } from "./score";
 import type { AppState } from "./state";
 import type { AccessPoint, Action, Entry, FolderRef, LogEntry, MessageInfo, Outcome, Sender, Target } from "./types";
-
-/** Reason codes written to the log. The settings page translates them. */
-export const REASONS = {
-  whiteAddress: "white-address",
-  whiteDomain: "white-domain",
-  blackAddress: "black-address",
-  blackDomain: "black-domain",
-  aiAbove: "ai-above",
-  /** Scored as spam, but the receiving server could not verify the sender: nothing is put on the black list. */
-  aiUnverified: "ai-unverified",
-  /** Scored as spam, but the headers could not be read: nothing is put on the black list. */
-  aiUnread: "ai-unread",
-  /** Scored as spam without the text, which Thunderbird did not give three times: nothing is put on the black list. */
-  aiTextUnread: "ai-text-unread",
-  /** Scored as spam on its headers alone, because its Content-Type headers name different types: nothing is put on the black list. */
-  aiTypeUntold: "ai-type-untold",
-  /** Scored as spam on its headers alone, because the message is larger than 5 MB: nothing is put on the black list. */
-  aiTooLarge: "ai-too-large",
-  /** Scored as spam, but no header of the account's server verifies senders: nothing is put on the black list. */
-  aiNoHeader: "ai-no-header",
-  /** Scored as spam, but the verification does not come from the account's server: nothing is put on the black list. */
-  aiForeign: "ai-foreign",
-  /** Scored as spam while the account's server is still learned from mail of the white list: nothing is put on the black list yet. */
-  aiServerLearning: "ai-server-learning",
-  /** Scored as spam, but the account's server writes headers that name no server, which prove nothing: nothing is listed. */
-  aiUnnamed: "ai-unnamed",
-  /** Not above the cutoff, and the user trusts senders whose mail passed: the verified address went on the white list. */
-  aiBelowTrusted: "ai-below-trusted",
-  /** Scored as spam, but earlier mail of the sender passed: only the message is moved. */
-  aiPassedBefore: "ai-passed-before",
-  /** Scored as spam, but the sender carries messages of other people: only the message is moved. */
-  aiRelay: "ai-relay",
-  /** Scored as spam, but the original sender of a forwarded message cannot be verified: only the message is moved. */
-  aiForward: "ai-forward",
-  aiBelow: "ai-below",
-  noAi: "no-ai",
-  /** The user keeps the mail of this account away from AI services. */
-  aiOffAccount: "ai-off-account",
-  aiFailed: "ai-failed",
-  /** Scoring is paused: the most messages an hour were sent already. */
-  aiLimit: "ai-limit",
-  /** The receiving server says the sender on the white list was forged: the message is not trusted and not sent. */
-  senderFailed: "sender-failed",
-  /** Encrypted mail is never sent to an AI service. */
-  encrypted: "encrypted",
-  /** Whether the message is encrypted, or who sent it, could not be told three times: it is left where it is and never sent. */
-  unreadable: "unreadable",
-  /** From names several authors, one of them on a list: the message is not sent, stays where it is, and nobody is listed. */
-  severalAuthors: "several-authors",
-  /** The original sender of a wrapped forward cannot be found, and the user keeps such mail from AI services. */
-  forwardUnresolved: "forward-unresolved",
-  /** A reply to a message of the user's own from a sender on neither list, and the user keeps such replies from AI services. */
-  replyToOwn: "reply-to-own",
-  /** Whether the message answers one of the user's own could not be checked three times, and the user keeps such replies from AI services. */
-  replyUnchecked: "reply-unchecked",
-  /** None of the messages a reply names was found at three checks, and the user keeps such replies from AI services. */
-  replyNotFound: "reply-not-found",
-  senderUnparsed: "sender-unparsed",
-  noJunkFolder: "no-junk-folder",
-  noScreeningFolder: "no-screening-folder",
-  moveFailed: "move-failed",
-  whitelisted: "whitelisted",
-} as const;
 
 /** The From of the text sent to an AI service when no address can be read from it. */
 const NO_READABLE_ADDRESS = "(no readable address)";
@@ -124,7 +61,7 @@ const PGP_ARMOR_END = "-----END PGP MESSAGE-----";
  * The text without the OpenPGP messages it holds: every block from the first line of an armor to its last line, or to
  * the end of the text when the last line is missing. One pass, so that many blocks cost no time.
  */
-export function withoutArmor(text: string): string {
+function withoutArmor(text: string): string {
   const kept: string[] = [];
   let from = 0;
   for (;;) {
@@ -704,10 +641,14 @@ export function isDeferred(entry: LogEntry): boolean {
 }
 
 /** Reads the expensive parts of a message at most once. */
+/** A read that runs at its first call, once: every later call gets the same promise. */
+function once<T>(read: () => Promise<T>): () => Promise<T> {
+  let promise: Promise<T> | null = null;
+  return () => (promise ??= read());
+}
+
 export class MessageReader {
   private headersPromise: Promise<Record<string, string[]>> | null = null;
-  private bodyPromise: Promise<string> | null = null;
-  private forwardPromise: Promise<string> | null = null;
 
   constructor(
     private readonly mail: MailPort,
@@ -735,10 +676,7 @@ export class MessageReader {
    * may be encrypted, because Thunderbird can decrypt for that read, and without a multipart attachment that holds
    * text (see Layout.filed).
    */
-  private inlineText(): Promise<string> {
-    this.bodyPromise ??= this.mail.bodyText(this.message.id);
-    return this.bodyPromise;
-  }
+  private readonly inlineText = once(() => this.mail.bodyText(this.message.id));
 
   /**
    * The text a wrapped forward names its original sender in, whatever the size of the message (only the start of the
@@ -746,10 +684,7 @@ export class MessageReader {
    * attachment that holds text, the first text part outside them as the structure gives it. Rejects when it cannot be
    * read, also when the structure cannot.
    */
-  forwardText(): Promise<string> {
-    this.forwardPromise ??= this.readForwardText();
-    return this.forwardPromise;
-  }
+  readonly forwardText = once(() => this.readForwardText());
 
   private async readForwardText(): Promise<string> {
     const layout = await this.layout();
@@ -759,7 +694,7 @@ export class MessageReader {
     if (layout.sealed || layout.filed === true) {
       return layout.structure === null ? "" : this.textOutside(layout.structure, true);
     }
-    return this.mail.forwardText === undefined ? this.inlineText() : this.mail.forwardText(this.message.id);
+    return this.mail.forwardText(this.message.id);
   }
 
   /**
@@ -767,12 +702,7 @@ export class MessageReader {
    * read. Thunderbird can decrypt such mail for add-ons, so encryption is told from what it reports without decrypting:
    * every Content-Type of the headers, and the structure (see holdsSealed).
    */
-  layout(): Promise<Layout | null> {
-    this.layoutPromise ??= this.readLayout();
-    return this.layoutPromise;
-  }
-
-  private layoutPromise: Promise<Layout | null> | null = null;
+  readonly layout = once(() => this.readLayout());
 
   private async readLayout(): Promise<Layout | null> {
     let top: Encryption;
@@ -837,12 +767,7 @@ export class MessageReader {
   }
 
   /** The text for an AI service, read once, see ShownText. */
-  private shownText(): Promise<ShownText> {
-    this.shownPromise ??= this.readShown();
-    return this.shownPromise;
-  }
-
-  private shownPromise: Promise<ShownText> | null = null;
+  private readonly shownText = once(() => this.readShown());
 
   private async readShown(): Promise<ShownText> {
     const layout = await this.layout();
@@ -1073,16 +998,16 @@ export interface DecisionDeps {
   routeApproved(point: AccessPoint): boolean;
   now: () => number;
   accountName(accountId: string): string;
-  junkFolder(accountId: string): Promise<FolderRef | null>;
+  junkFolder(accountId: string): FolderRef | null;
   /** True when the last watch could not read every Sent folder of the account: its mail from unknown senders waits. */
-  sentUnread?(accountId: string): boolean;
+  sentUnread(accountId: string): boolean;
   /**
    * The user's own addresses, normalized, as the engine read them for this check. Without them they are looked up;
    * when that fails, whose domain is the user's own is not known, and an AI verdict lists the address only.
    */
   own?: ReadonlySet<string>;
-  /** The Sent, Inbox and Junk folders of Thunderbird, as the engine read them for this check. Without them they are looked up. */
-  specialFolders?: Readonly<Record<"sent" | "inbox" | "junk", readonly FolderRef[]>>;
+  /** The Sent, Inbox and Junk folders of Thunderbird, as the engine read them for this check. */
+  specialFolders: Readonly<Record<"sent" | "inbox" | "junk", readonly FolderRef[]>>;
 }
 
 /** What scoring gave. `withheld`: the payload was never sent, see Payload. */
@@ -1100,15 +1025,15 @@ interface ScoreResult extends ChainResult {
 export async function scorePayload(
   deps: Pick<DecisionDeps, "state" | "ai" | "now">,
   payload: Payload,
-  stop?: (point: AccessPoint) => boolean,
-  beforeSend?: (point: AccessPoint, checks: () => Promise<void>) => Promise<boolean>,
+  stop: ((point: AccessPoint) => boolean) | undefined,
+  beforeSend: (point: AccessPoint, checks: () => Promise<void>) => Promise<boolean>,
   only?: (point: AccessPoint) => boolean,
 ): Promise<ScoreResult> {
   const { state, ai, now } = deps;
   if (payload.withheld !== null) {
     return { verdict: null, available: state.accessPoints.some((point) => point.enabled), attempts: [], stateChanged: false, cancelled: false, withheld: payload.withheld };
   }
-  const asked = (point: AccessPoint): SendGuard | undefined => (beforeSend === undefined ? undefined : { beforeSend: (checks) => beforeSend(point, checks) });
+  const asked = (point: AccessPoint): SendGuard => ({ beforeSend: (checks) => beforeSend(point, checks) });
   const points = only === undefined ? state.accessPoints : state.accessPoints.filter(only);
   const result = await runChain(points, (point) => ai.score(point, state.settings.prompt, payload.text, asked(point)), now, {
     probe: (point) => ai.score(point, state.settings.prompt, SAMPLE_PAYLOAD),
@@ -1127,8 +1052,14 @@ function matchReason(entry: Entry): string {
   return entry.kind === "address" ? REASONS.blackAddress : REASONS.blackDomain;
 }
 
-function matchDetail(entry: Entry): string {
+/** The detail of a log entry that names a list entry: its value and its scope. */
+export function entryDetail(entry: Pick<Entry, "value" | "scope">): string {
   return `${entry.value} [${entry.scope}]`;
+}
+
+/** The detail of a log entry without a verdict: what each service that was asked failed with. */
+export function attemptsDetail(result: Pick<ChainResult, "attempts">): string {
+  return result.attempts.map((attempt) => `${attempt.accessPoint}: ${attempt.error}`).join("; ");
 }
 
 const RELAYS: ReadonlySet<string> = new Set(RELAY_SERVICES);
@@ -1164,7 +1095,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   const effective = await reader.effectiveSender(state);
   const observing = (): boolean => state.settings.observation;
   // With the settings as they are when asked, the Inbox folders tell which folders are monitored.
-  const inboxes = deps.specialFolders?.inbox ?? (await mail.specialFolders("inbox").catch(() => []));
+  const inboxes = deps.specialFolders.inbox;
   /** Protection is on, the account still protected, and the message's own folder still one of its monitored folders. */
   const active = (): boolean =>
     state.settings.protection &&
@@ -1218,14 +1149,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     entry.unread = true;
   }
 
-  /**
-   * The other authors From names: every outer author but the sender, also of a wrapped forward, and every other
-   * mailbox of the source that names the original sender of a wrapped forward. Only this message's own forwarding
-   * mailbox is left out, never every configured one: one of them on a list makes whom the message is from unclear.
-   */
-  const coAuthors = [...(effective.authors ?? []), ...(effective.originalAuthors ?? [])].filter(
-    (author) => author.address !== effective.sender?.address && author.address !== effective.forwarder,
-  );
+  const coAuthors = coAuthorsOf(effective);
   const coAuthorListed = (): boolean => coAuthors.some((author) => matchSender(state.entries, author, message.accountId) !== null);
   /**
    * True when another author does not agree with the entry that decides the sender (`decided`, null for a sender on
@@ -1254,10 +1178,8 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
    */
   const counts = (): boolean => verdict === null || verdictHolds(verdict, state.accessPoints);
   /** The folder a decision moves the message to, as the settings say now. */
-  const targetOf = async (action: Action): Promise<FolderRef | null> =>
-    action === "junk"
-      ? await deps.junkFolder(message.accountId)
-      : (state.settings.screeningFolders.find((folder) => folder.accountId === message.accountId) ?? null);
+  const targetOf = (action: Action): FolderRef | null =>
+    action === "junk" ? deps.junkFolder(message.accountId) : (state.settings.screeningFolders.find((folder) => folder.accountId === message.accountId) ?? null);
   const finish = async (outcome: Outcome, action: Action, reason: string, detail: string): Promise<LogEntry> => {
     entry.outcome = outcome;
     entry.reason = reason;
@@ -1273,7 +1195,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     }
     // The entry that decides the sender as the decision is made: none for a sender on neither list.
     const decidedBy = unlisted ? null : (listedBy ?? listed());
-    const target = await targetOf(action);
+    const target = targetOf(action);
     if (target === null) {
       entry.action = "none";
       entry.reason = action === "junk" ? REASONS.noJunkFolder : REASONS.noScreeningFolder;
@@ -1296,10 +1218,10 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
      * protection still on, the same entry (or none) deciding the sender, no other author that disagrees with it, the
      * verdict still counting, the same folder to move to.
      */
-    const proceed = async (): Promise<boolean> => {
+    const proceed = (): boolean => {
       const now = listed();
       const same = now === null || decidedBy === null ? now === decidedBy : keyOf(now) === keyOf(decidedBy) && now.list === decidedBy.list;
-      return !observing() && active() && same && !authorsDisagree(decidedBy) && counts() && sameFolder(await targetOf(action), target);
+      return !observing() && active() && same && !authorsDisagree(decidedBy) && counts() && sameFolder(targetOf(action), target);
     };
     try {
       // Mail moved to Junk is marked read, when the user wants that.
@@ -1345,8 +1267,8 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     }
     listedBy = match;
     return match.list === "white"
-      ? finish("trusted", "none", matchReason(match), matchDetail(match))
-      : finish("blocked", "junk", matchReason(match), matchDetail(match));
+      ? finish("trusted", "none", matchReason(match), entryDetail(match))
+      : finish("blocked", "junk", matchReason(match), entryDetail(match));
   };
 
   const noVerdict = (reason: string, detail: string): Promise<LogEntry> => {
@@ -1460,7 +1382,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     return byList(match);
   }
   unlisted = true;
-  if (deps.sentUnread?.(message.accountId) === true) {
+  if (deps.sentUnread(message.accountId)) {
     // A Sent folder of the account could not be read: someone the user wrote to from another device may not be on the
     // white list yet. Mail from unknown senders waits, neither sent nor moved, until the Sent folders are read.
     return defer();
@@ -1498,8 +1420,8 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   if (!state.accessPoints.some((point) => point.enabled)) {
     return withoutVerdict(REASONS.noAi);
   }
-  // Every enabled access point cools down or needs attention: the chain would skip
-  // them all, so headers and body are not read for nothing.
+  // Every enabled access point cools down or needs attention: the chain would skip them all, so the text is not read
+  // for nothing, and the setting for mail without a verdict applies.
   if (!state.accessPoints.some((point) => isAvailable(point, now()))) {
     return withoutVerdict(REASONS.aiFailed);
   }
@@ -1576,7 +1498,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     return defer();
   }
   if (result.verdict === null) {
-    return noVerdict(REASONS.aiFailed, result.attempts.map((attempt) => `${attempt.accessPoint}: ${attempt.error}`).join("; "));
+    return noVerdict(REASONS.aiFailed, attemptsDetail(result));
   }
   // The answer of a service switched off, edited, removed or held while it answered decides nothing: the message is
   // decided again by a later check. Asked again right before the verdict lists, marks or moves.
@@ -1588,7 +1510,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   if (!isSpam(result.verdict.score, state.settings.cutoff)) {
     // With "Trust senders whose mail passed" on, a direct sender that the account's server verified on its newest
     // header goes on the white list by its address, never by its domain, with the log entry (see trustOnPass).
-    const trusting = (state.settings as { trustPassedSenders?: boolean }).trustPassedSenders === true;
+    const trusting = state.settings.trustPassedSenders;
     const sender = effective.sender;
     const direct =
       trusting &&
@@ -1675,7 +1597,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     target = { kind: "address", value: sender.address };
   }
   const scope = state.newEntryScope(message.accountId);
-  const detail = `${target.value} [${scope}]`;
+  const detail = entryDetail({ value: target.value, scope });
   verdictEntries.set(entry, entryKey(target.kind, target.value, scope));
   if (!observing()) {
     if (!active()) {
@@ -1753,14 +1675,12 @@ function receivedBy(headers: Record<string, string[]>): boolean {
  */
 async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readonly string[], learn = true): Promise<ReplyLookup> {
   const { state, mail, now } = deps;
-  let sent: FolderRef[] = [];
-  let receiving: FolderRef[] = [];
+  const special = deps.specialFolders;
+  // The Sent folders as the Sent watch and the scan read them: with the folders the user added, without those removed.
+  const sent = resolveSentFolders(special.sent, state.settings);
+  const receiving = [...special.inbox, ...special.junk, ...state.settings.monitoredFoldersAdded, ...state.settings.screeningFolders];
   let own: ReadonlySet<string> = new Set();
-  const special = async (use: "sent" | "inbox" | "junk"): Promise<readonly FolderRef[]> => deps.specialFolders?.[use] ?? mail.specialFolders(use);
   try {
-    // The Sent folders as the Sent watch and the scan read them: with the folders the user added, without those removed.
-    sent = resolveSentFolders(await special("sent"), state.settings);
-    receiving = [...(await special("inbox")), ...(await special("junk")), ...state.settings.monitoredFoldersAdded, ...state.settings.screeningFolders];
     own = deps.own ?? new Set((await mail.identities()).map((identity) => normalizeAddress(identity.email) ?? "").filter((address) => address !== ""));
   } catch {
     return { found: false, incomplete: false, unchecked: true };
@@ -1790,8 +1710,7 @@ async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readon
       return "unknown";
     }
     if (kept) {
-      const context: SentCopyContext = { own, publicDomains: state.publicDomains, usualId: state.authServ.usual(copy.accountId), usualCount: state.authServ.usualCount(copy.accountId) };
-      return sentByUser(authors, headers, context).catch(() => "unknown" as const);
+      return sentCopyByUser(state, own, copy.accountId, authors, headers).catch(() => "unknown" as const);
     }
     if (authors.length === 0 || !authors.every((author) => author !== null && own.has(author.address)) || state.isProcessed("in", await processedId(copy))) {
       return false;
@@ -1845,10 +1764,7 @@ async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readon
       const { addresses, unreadable } = await recipientsOf(copy, (raw) => mail.parseAddresses(raw));
       // A recipient that cannot be parsed is not learned: the lookup is incomplete.
       incomplete ||= unreadable !== null;
-      const { changed } = learnRecipients(
-        { entries: state.entries, publicDomains: state.publicDomains, ownAddresses: own, accountId: copy.accountId, scope: state.newEntryScope(copy.accountId), source: "sent", now: now() },
-        addresses,
-      );
+      const { changed } = learnRecipientsOf(state, own, copy.accountId, "sent", now(), addresses);
       if (changed > 0) {
         state.whiteAdded = true;
         await state.saveEntries();

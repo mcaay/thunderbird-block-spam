@@ -21,9 +21,8 @@ export function toMessageInfo(header: tb.MessageHeader): MessageInfo | null {
     return null;
   }
   const date = header.date instanceof Date ? header.date.getTime() : new Date(header.date).getTime();
-  // The folder the message is in, also when a unified view shows it; the type of earlier versions counts too.
-  const type = (folder as { type?: unknown }).type;
-  const uses = [...(folder.specialUse ?? []), ...(typeof type === "string" ? [type] : [])];
+  // The folder the message is in, also when a unified view shows it.
+  const uses = folder.specialUse ?? [];
   return {
     id: header.id,
     accountId: folder.accountId,
@@ -81,10 +80,29 @@ export async function* messagePages(first: tb.MessageList): AsyncIterable<Messag
 export class ThunderbirdMail implements MailPort {
   /** Folder ids per account. Folder ids are only valid within a session, so they are never stored. */
   private folderIds = new Map<string, Promise<Map<string, string>>>();
+  /** The inline text parts of the message read last, so that its text and the text of a wrapped forward are one read. */
+  private inline: { messageId: number; parts: Promise<tb.InlineTextPart[]> } | null = null;
 
-  /** Forgets cached folder ids. Called when a job starts. */
+  /** Forgets cached folder ids and text parts. Called when a job starts. */
   resetCache(): void {
     this.folderIds.clear();
+    this.inline = null;
+  }
+
+  /** The inline text parts of a message that hold text, kept while it is the message read last; a read that fails is not kept. */
+  private inlineParts(messageId: number): Promise<tb.InlineTextPart[]> {
+    if (this.inline !== null && this.inline.messageId === messageId) {
+      return this.inline.parts;
+    }
+    const parts = browser.messages.listInlineTextParts(messageId).then((list) => list.filter((part) => part.content.trim() !== ""));
+    const kept = { messageId, parts };
+    this.inline = kept;
+    parts.catch(() => {
+      if (this.inline === kept) {
+        this.inline = null;
+      }
+    });
+    return parts;
   }
 
   async accounts(): Promise<AccountInfo[]> {
@@ -166,18 +184,8 @@ export class ThunderbirdMail implements MailPort {
   }
 
   async structure(messageId: number): Promise<MimePart> {
-    let full: tb.MessagePart;
-    try {
-      // Without decrypting: an encrypted part keeps its type, and inline OpenPGP its armor.
-      full = await withTimeout(browser.messages.getFull(messageId, { decrypt: false }), "Timed out reading the message");
-    } catch (error) {
-      if (!/decrypt/i.test(error instanceof Error ? error.message : String(error))) {
-        throw error;
-      }
-      // A Thunderbird without the option: an encrypted part it decrypted says so in decryptionStatus.
-      full = await withTimeout(browser.messages.getFull(messageId), "Timed out reading the message");
-    }
-    return toMimePart(full, 0);
+    // Without decrypting: an encrypted part keeps its type, and inline OpenPGP its armor.
+    return toMimePart(await withTimeout(browser.messages.getFull(messageId, { decrypt: false }), "Timed out reading the message"), 0);
   }
 
   async attachedMessageFrom(messageId: number, subject: string): Promise<string | null> {
@@ -208,7 +216,7 @@ export class ThunderbirdMail implements MailPort {
    * written, while the conversion of the HTML can quote it (Apple Mail puts it in a cited block).
    */
   private async forwarderText(messageId: number): Promise<string> {
-    const parts = (await browser.messages.listInlineTextParts(messageId)).filter((part) => part.content.trim() !== "");
+    const parts = await this.inlineParts(messageId);
     const plain = parts.find((part) => part.contentType.toLowerCase().startsWith("text/plain"));
     if (plain !== undefined) {
       return plain.content;
@@ -223,7 +231,7 @@ export class ThunderbirdMail implements MailPort {
    * none. Remote content is never loaded: the conversion keeps the text alone.
    */
   private async shownText(messageId: number): Promise<string> {
-    const parts = (await browser.messages.listInlineTextParts(messageId)).filter((part) => part.content.trim() !== "");
+    const parts = await this.inlineParts(messageId);
     const ofType = (type: string) => parts.filter((part) => part.contentType.toLowerCase().startsWith(type));
     const html = ofType("text/html");
     if (html.length > 0) {

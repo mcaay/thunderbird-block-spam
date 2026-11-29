@@ -4,15 +4,14 @@
 import { DIAGNOSTICS } from "../core/diagnostics";
 import { AccessPointError } from "../core/chain";
 import { parseProbability } from "../core/score";
+import { isRecord } from "../core/settings";
 import type { AccessPoint } from "../core/types";
-import { confirmSend, postJson, requestAddress, statusError } from "./http";
+import { postMail, requestAddress } from "./http";
 import type { FetchLike } from "./http";
 
-export const QUESTION_NAME = "spam";
+const QUESTION_NAME = "spam";
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-}
+const asRecord = (value: unknown): Record<string, unknown> | null => (isRecord(value) ? value : null);
 
 /** Reads answers.spam from the response, also when nested under "result" as Cloudflare's REST API does. */
 export function readSystemOneAnswer(body: unknown): Record<string, unknown> | null {
@@ -56,16 +55,12 @@ export async function scoreSystemOne(
   if (point.apiKey !== "") {
     headers.authorization = `Bearer ${point.apiKey}`;
   }
-  await confirmSend(deps.beforeSend);
-  const response = await postJson(deps.fetch, url, headers, body);
-  if (!response.ok) {
-    throw statusError(response.status, response.body, response.retryAfter, deps.now());
-  }
+  const reply = await postMail(deps, url, headers, body);
   // An envelope that says the call did not succeed (Cloudflare's "success") holds no answer that counts.
-  if (asRecord(response.body)?.success === false) {
+  if (asRecord(reply)?.success === false) {
     throw new AccessPointError("setup", DIAGNOSTICS.answerMissing);
   }
-  const answer = readSystemOneAnswer(response.body);
+  const answer = readSystemOneAnswer(reply);
   if (answer === null) {
     throw new AccessPointError("setup", DIAGNOSTICS.answerMissing);
   }

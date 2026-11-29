@@ -87,6 +87,17 @@ export interface EffectiveSender {
   forged?: true;
 }
 
+/**
+ * The other authors of a message: every author From names besides the sender, also the outer authors of a wrapped
+ * forward, and every other mailbox of the source that names its original sender. Only this message's own forwarding
+ * mailbox is left out, never every configured one: one of them on a list makes whom the message is from unclear.
+ */
+export function coAuthorsOf(effective: EffectiveSender): Sender[] {
+  return [...(effective.authors ?? []), ...(effective.originalAuthors ?? [])].filter(
+    (author) => author.address !== effective.sender?.address && author.address !== effective.forwarder,
+  );
+}
+
 /** Lazy access to the parts of a message that only wrapped forwards need. */
 export interface ForwardSources {
   /** The addresses of the mailboxes in a header value, in order. Rejects when Thunderbird's parser fails. */
@@ -98,7 +109,7 @@ export interface ForwardSources {
    * message is none.
    */
   attachedMessageFrom(): Promise<string | null>;
-  /** Plain-text body. */
+  /** The text a wrapped forward names its original sender in, see MessageReader.forwardText. */
   bodyText(): Promise<string>;
 }
 
@@ -131,9 +142,10 @@ export function isForwardWrapper(subject: string, attachments: readonly { messag
 /**
  * The effective sender is the address in From, except when From is a forwarding
  * mailbox. Then it is the first of: X-Original-From, X-Original-Sender (both read
- * together, as one source), the address on the first body line that starts with a
- * forwarded-header label, the From of the first attached message. The forwarding
- * mailbox itself is never the effective sender.
+ * together, as one source), the address on the labelled line of the forwarded-header
+ * block (see extractForwardedAddresses), the From of the attached message of an
+ * attached-forward wrapper (see isForwardWrapper). The forwarding mailbox itself is
+ * never the effective sender.
  *
  * The body line comes before the attachment because the forwarding mailbox writes it,
  * while an attached message is whatever the original sender attached: an inline
@@ -199,70 +211,42 @@ export async function resolveEffectiveSender(
     };
   };
 
-  /**
-   * A read that failed is not an absent source: the sender is not known now, and the decision waits. So is
-   * Thunderbird's parser failing, which is not a malformed value.
-   */
-  const unreadable: EffectiveSender = { sender: null, forwarder: from.address, source: "unreadable", ...outer };
-  let headers: Record<string, string[]>;
   try {
-    headers = await sources.headers();
-  } catch {
-    return unreadable;
-  }
-  // Both headers are one source: every mailbox of every value of either is kept, X-Original-From first, so that one
-  // of them on a list is seen when they name different senders.
-  const named: Record<"x-original-from" | "x-original-sender", string[]> = { "x-original-from": [], "x-original-sender": [] };
-  for (const name of ["x-original-from", "x-original-sender"] as const) {
-    for (const value of headers[name] ?? []) {
-      try {
+    // Both headers are one source: every mailbox of every value of either is kept, X-Original-From first, so that one
+    // of them on a list is seen when they name different senders.
+    const headers = await sources.headers();
+    const named: Record<"x-original-from" | "x-original-sender", string[]> = { "x-original-from": [], "x-original-sender": [] };
+    for (const name of ["x-original-from", "x-original-sender"] as const) {
+      for (const value of headers[name] ?? []) {
         // A value the parser finds no mailbox in is kept as it is, for the address it may still hold.
         const mailboxes = await sources.parseAddresses(value);
         named[name].push(...(mailboxes.length > 0 ? mailboxes : [value]));
-      } catch {
-        return unreadable;
       }
     }
-  }
-  const originalFrom = new Set(sourceSenders(named["x-original-from"]).senders.map((item) => item.address));
-  const inHeaders = found([...named["x-original-from"], ...named["x-original-sender"]], (sender) =>
-    originalFrom.has(sender.address) ? "x-original-from" : "x-original-sender",
-  );
-  if (inHeaders !== null) {
-    return inHeaders;
-  }
-
-  let body: string;
-  try {
-    body = await sources.bodyText();
-  } catch {
-    return unreadable;
-  }
-  const inBody = found(extractForwardedAddresses(body, labels), "body");
-  if (inBody !== null) {
-    return inBody;
-  }
-
-  let attachedFrom: string | null;
-  try {
-    attachedFrom = await sources.attachedMessageFrom();
-  } catch {
-    return unreadable;
-  }
-  if (attachedFrom !== null) {
-    let addresses: string[];
-    try {
-      addresses = await sources.parseAddresses(attachedFrom);
-      addresses = addresses.length > 0 ? addresses : [attachedFrom];
-    } catch {
-      return unreadable;
+    const originalFrom = new Set(sourceSenders(named["x-original-from"]).senders.map((item) => item.address));
+    const inHeaders = found([...named["x-original-from"], ...named["x-original-sender"]], (sender) =>
+      originalFrom.has(sender.address) ? "x-original-from" : "x-original-sender",
+    );
+    if (inHeaders !== null) {
+      return inHeaders;
     }
-    const inAttachment = found(addresses, "attachment");
-    if (inAttachment !== null) {
-      return inAttachment;
+    const inBody = found(extractForwardedAddresses(await sources.bodyText(), labels), "body");
+    if (inBody !== null) {
+      return inBody;
     }
+    const attachedFrom = await sources.attachedMessageFrom();
+    if (attachedFrom !== null) {
+      const addresses = await sources.parseAddresses(attachedFrom);
+      const inAttachment = found(addresses.length > 0 ? addresses : [attachedFrom], "attachment");
+      if (inAttachment !== null) {
+        return inAttachment;
+      }
+    }
+  } catch {
+    // A read that failed is not an absent source: the sender is not known now, and the decision waits. So is
+    // Thunderbird's parser failing, which is not a malformed value.
+    return { sender: null, forwarder: from.address, source: "unreadable", ...outer };
   }
-
   return { sender: null, forwarder: from.address, source: "none", ...outer };
 }
 
@@ -306,20 +290,13 @@ const HEADER_LINE = /^[\p{L}][\p{L}\p{M} .-]{0,30}[*_]*\s*:\s*\S/u;
 const FORWARD_MARKER = /^(?:-{2,}\s*[^-\s][^-]{0,60}?\s*-{2,}|_{10,}|begin forwarded message\s*:|początek przekazanej wiadomości\s*:|anfang der weitergeleiteten nachricht\s*:|début du message réexpédié\s*:|inicio del mensaje reenviado\s*:|inizio messaggio inoltrato\s*:|begin doorgestuurd bericht\s*:|vidarebefordrat brev\s*:)\s*$/iu;
 
 /**
- * Returns the address on the labelled line of the forwarded-header block, or null. That block is the header block at
- * the top of the forwarded part, or the one right after the first forward marker (see FORWARD_MARKER), below the
- * forwarding mailbox's own note. A labelled line anywhere else, in prose, in quoted text or in the forwarded text
- * itself, was written by somebody else and never names the sender; nor does a block after a later marker.
+ * Every address on the labelled line of the forwarded-header block, the one that names the sender first: a forwarded
+ * message of several authors names them all there. That block is the header block at the top of the forwarded part,
+ * or the one right after the first forward marker (see FORWARD_MARKER), below the forwarding mailbox's own note. A
+ * labelled line anywhere else, in prose, in quoted text or in the forwarded text itself, was written by somebody else
+ * and never names the sender; nor does a block after a later marker.
  */
-export function extractForwardedFrom(body: string, labels: readonly string[]): string | null {
-  return extractForwardedAddresses(body, labels)[0] ?? null;
-}
-
-/**
- * Every address on the labelled line of the forwarded-header block (see extractForwardedFrom), the one that names the
- * sender first: a forwarded message of several authors names them all there.
- */
-function extractForwardedAddresses(body: string, labels: readonly string[]): string[] {
+export function extractForwardedAddresses(body: string, labels: readonly string[]): string[] {
   const wanted = labels.map(normalizeLabel).filter((label) => label !== "");
   if (wanted.length === 0) {
     return [];

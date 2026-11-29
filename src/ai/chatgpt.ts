@@ -12,10 +12,10 @@ import {
   confirmSend,
   errorCodeFromBody,
   knownErrorCode,
-  NO_REDIRECT,
   parseRetryAfter,
   privateInit,
   readBody,
+  readBounded,
   request,
   RESPONSE_LIMIT_BYTES,
   statusError,
@@ -225,10 +225,7 @@ export async function readEventStream(
   onEvent: (event: Record<string, unknown> | null) => boolean,
   limit: number = RESPONSE_LIMIT_BYTES,
 ): Promise<void> {
-  const reader = stream.getReader();
-  const decoder = new TextDecoder();
   let buffer = "";
-  let size = 0;
   const boundaries = /\r?\n\r?\n/g;
   // Each chunk is searched once: only the new text, plus the three characters a
   // boundary can reach back into what was searched before.
@@ -250,38 +247,27 @@ export async function readEventStream(
     }
     return onEvent(typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null);
   };
-  try {
+  await readBounded(stream, limit, (piece, done) => {
+    buffer += piece;
     for (;;) {
-      const { done, value } = await reader.read();
-      size += value?.byteLength ?? 0;
-      if (size > limit) {
-        throw new AccessPointError("transient", DIAGNOSTICS.tooLarge);
+      boundaries.lastIndex = searchFrom;
+      const boundary = boundaries.exec(buffer);
+      if (boundary === null) {
+        searchFrom = Math.max(0, buffer.length - 3);
+        break;
       }
-      buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done });
-      for (;;) {
-        boundaries.lastIndex = searchFrom;
-        const boundary = boundaries.exec(buffer);
-        if (boundary === null) {
-          searchFrom = Math.max(0, buffer.length - 3);
-          break;
-        }
-        const block = buffer.slice(0, boundary.index);
-        buffer = buffer.slice(boundary.index + boundary[0].length);
-        searchFrom = 0;
-        if (flush(block)) {
-          return;
-        }
-      }
-      if (done) {
-        if (buffer.trim() !== "") {
-          flush(buffer);
-        }
-        return;
+      const block = buffer.slice(0, boundary.index);
+      buffer = buffer.slice(boundary.index + boundary[0].length);
+      searchFrom = 0;
+      if (flush(block)) {
+        return true;
       }
     }
-  } finally {
-    await reader.cancel().catch(() => undefined);
-  }
+    if (done && buffer.trim() !== "") {
+      flush(buffer);
+    }
+    return false;
+  });
 }
 
 export async function scoreChatGpt(point: AccessPoint, prompt: string, payload: string, deps: ChatGptDeps): Promise<number> {
@@ -334,7 +320,6 @@ async function requestAnswer(
           store: false,
           stream: true,
         }),
-        redirect: NO_REDIRECT,
         signal,
       }),
     );

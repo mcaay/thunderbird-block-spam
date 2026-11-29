@@ -2,8 +2,23 @@
 
 import { DIAGNOSTICS } from "./diagnostics";
 import { SendCancelled } from "./ports";
-import { requestOf, sameRequest } from "./recent";
 import type { AccessPoint, HoldKind, OutputCap } from "./types";
+
+/**
+ * The fields a request of a service is made of: its type, address, key and model. A request reads them once, before
+ * anything is awaited, and is sent only while the service still holds them all (sameRequest), so that an edit saved
+ * while the request was prepared (another address with another key) never pairs the key of one address with another
+ * one.
+ */
+type RequestFields = Pick<AccessPoint, "type" | "endpoint" | "apiKey" | "model">;
+
+export function requestOf(point: AccessPoint): RequestFields {
+  return { type: point.type, endpoint: point.endpoint, apiKey: point.apiKey, model: point.model };
+}
+
+export function sameRequest(a: RequestFields, b: RequestFields): boolean {
+  return a.type === b.type && a.endpoint === b.endpoint && a.apiKey === b.apiKey && a.model === b.model;
+}
 
 export const DEFAULT_COOLDOWN_MS = 10 * 60 * 1000;
 /** A cool-down never lasts longer, whatever a server asks for. */
@@ -128,24 +143,25 @@ export function isAvailable(point: AccessPoint, now: number): boolean {
  * gets no mail until the user edits it and presses Save, the only thing that clears the hold. A later Test that
  * passes, the switch of the service and a new sign-in keep it.
  */
-export function onToolHold(point: Pick<AccessPoint, "needsAttention" | "hold" | "lastError">): boolean {
-  return point.needsAttention && holdOf(point) === "tool";
+export function onToolHold(point: Pick<AccessPoint, "needsAttention" | "hold">): boolean {
+  return point.needsAttention && point.hold === "tool";
 }
 
 /**
  * True while a service is held for either reason (see HoldKind): the switch of the service keeps it. A "sample" hold
  * also ends with a Test that passes, which shows that the service works again.
  */
-export function onHold(point: Pick<AccessPoint, "needsAttention" | "hold" | "lastError">): boolean {
-  return point.needsAttention && holdOf(point) !== undefined;
+export function onHold(point: Pick<AccessPoint, "needsAttention" | "hold">): boolean {
+  return point.needsAttention && point.hold !== undefined;
 }
 
-/**
- * The kind of a hold as stored. A service held after a tool call by a build that did not store the kind yet still has
- * the diagnostic of the tool call as its last error: that is a tool hold too.
- */
-function holdOf(point: Pick<AccessPoint, "hold" | "lastError">): HoldKind | undefined {
-  return point.hold ?? (point.lastError === DIAGNOSTICS.toolCall ? "tool" : undefined);
+/** Clears what a failure left on a service (needs attention, the hold and the last error), unless `held` keeps all of it. */
+export function clearFailure(point: Pick<AccessPoint, "needsAttention" | "hold" | "lastError">, held: boolean): void {
+  point.needsAttention = held;
+  if (!held) {
+    delete point.hold;
+    point.lastError = "";
+  }
 }
 
 export interface ChainOptions {

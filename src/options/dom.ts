@@ -20,16 +20,11 @@ interface Props {
   placeholder?: string;
   href?: string;
   for?: string;
-  name?: string;
-  min?: string;
-  max?: string;
-  step?: string;
   label?: string;
   rows?: number;
   checked?: boolean;
   disabled?: boolean;
   selected?: boolean;
-  readOnly?: boolean;
   hidden?: boolean;
   open?: boolean;
   colSpan?: number;
@@ -549,8 +544,6 @@ const ROW_CONTROLS = "button, a[href]";
 interface TabStop {
   /** Call after the rows were drawn: rows that are new join, and exactly one control stays reachable with Tab. */
   sync(): void;
-  /** The control Tab enters the table at, or null while no row has one. */
-  stop(): HTMLElement | null;
 }
 
 /**
@@ -626,7 +619,7 @@ export function oneTabStop(body: HTMLElement): TabStop {
     control?.focus();
   });
   sync();
-  return { sync, stop: () => stop };
+  return { sync };
 }
 
 // ---------------------------------------------------------------------------
@@ -740,10 +733,10 @@ export function notice(afterClose?: () => HTMLElement | null): Notice {
 
 /**
  * Before a row of a list is removed: moves the keyboard focus to the remove button of
- * the row after it, or else of the row before it, or else to the given control, so
- * that the focus does not vanish with the row.
+ * the row after it, or else of the row before it, so that the focus does not vanish
+ * with the row.
  */
-function focusNeighbor(row: Element, fallback: HTMLElement | null): void {
+function focusNeighbor(row: Element): void {
   const find = (start: Element | null, step: (element: Element) => Element | null): HTMLElement | null => {
     for (let sibling = start; sibling !== null; sibling = step(sibling)) {
       const candidate = sibling.querySelector<HTMLElement>("button.remove");
@@ -753,11 +746,7 @@ function focusNeighbor(row: Element, fallback: HTMLElement | null): void {
     }
     return null;
   };
-  const target =
-    find(row.nextElementSibling, (element) => element.nextElementSibling) ??
-    find(row.previousElementSibling, (element) => element.previousElementSibling) ??
-    fallback;
-  target?.focus();
+  (find(row.nextElementSibling, (element) => element.nextElementSibling) ?? find(row.previousElementSibling, (element) => element.previousElementSibling))?.focus();
 }
 
 /** The remove button of a row: one icon everywhere, a trash can. */
@@ -836,7 +825,6 @@ interface DialogOptions {
   /** Paragraphs of the message. */
   body: (string | Node)[];
   confirmLabel: string;
-  cancelLabel?: string;
   /** For messages that can only be acknowledged. */
   hideCancel?: boolean;
   /** The confirm button deletes something: it gets the destructive style. */
@@ -911,7 +899,7 @@ export function dialog(options: DialogOptions): Promise<DialogResult> {
       },
       options.danger === true ? "destructive" : "primary",
     );
-    const cancel = options.hideCancel === true ? null : button(options.cancelLabel ?? t("cancel"), () => close("cancel"));
+    const cancel = options.hideCancel === true ? null : button(t("cancel"), () => close("cancel"));
     const extra = options.extraLabel === undefined ? null : button(options.extraLabel, () => close("extra"));
     append(box, [
       h("h2", { id: titleId, text: options.title }),
@@ -1183,7 +1171,7 @@ export function removedRows(redraw: () => void): RemovedRows {
         // The quiet row goes: the keyboard goes on with the row next to it, or with what follows the list.
         const row = close.closest<HTMLElement>("[data-key]");
         if (row !== null && row.contains(document.activeElement)) {
-          focusNeighbor(row, null);
+          focusNeighbor(row);
           if (row.contains(document.activeElement)) {
             focusAfter(row);
           }

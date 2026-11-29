@@ -75,15 +75,7 @@ describe("the structure of a message as Thunderbird reports it", () => {
     });
   });
 
-  it("is asked for without the option where Thunderbird does not know it, and fails as it fails otherwise", async () => {
-    const getFull = vi.fn(async (_id: number, options?: { decrypt?: boolean }) => {
-      if (options !== undefined) {
-        throw new Error('Type error for parameter options (Property "decrypt" is unsupported by Thunderbird) for messages.getFull.');
-      }
-      return { contentType: "text/plain", body: "Hi" };
-    });
-    const mail = await mailWith({ getFull });
-    expect(await mail.structure(3)).toEqual({ contentType: "text/plain", body: "Hi", parts: [] });
+  it("fails as Thunderbird fails to read it", async () => {
     const broken = await mailWith({ getFull: async () => Promise.reject(new Error("Message not found")) });
     await expect(broken.structure(3)).rejects.toThrow("Message not found");
   });
@@ -145,11 +137,15 @@ describe("the text of a message", () => {
     let parts = [text("text/plain", "Plain"), text("text/html", "<p>First</p>"), text("text/html", "  "), text("text/html", "<p>Second</p>")];
     const mail = await mailWith({ listInlineTextParts: async () => parts }, converted);
     expect(await mail.bodyText(1)).toBe("First\n\nSecond");
+    // Each message of these is another job: its parts are read anew.
     parts = [text("text/plain", "Body"), text("text/plain", "Footer")];
+    mail.resetCache();
     expect(await mail.bodyText(1)).toBe("Body\n\nFooter");
     parts = [text("text/html", " "), text("text/plain", "Only plain")];
+    mail.resetCache();
     expect(await mail.bodyText(1)).toBe("Only plain");
     parts = [];
+    mail.resetCache();
     expect(await mail.bodyText(1)).toBe("");
   });
 
@@ -158,7 +154,29 @@ describe("the text of a message", () => {
     const mail = await mailWith({ listInlineTextParts: async () => parts }, converted);
     expect(await mail.forwardText(1)).toBe("From: anna@customer.example");
     parts = [text("text/plain", " "), text("text/html", "<p>From: anna@customer.example</p>")];
+    mail.resetCache();
     expect(await mail.forwardText(1)).toBe("From: anna@customer.example");
+  });
+
+  it("reads the text parts of a message once for its text and for the text of a wrapped forward, and again after a failed read", async () => {
+    let reads = 0;
+    let fail = false;
+    const listInlineTextParts = async () => {
+      reads += 1;
+      if (fail) {
+        throw new Error("not downloaded yet");
+      }
+      return [text("text/plain", "From: anna@customer.example"), text("text/html", "<p>Hello</p>")];
+    };
+    const mail = await mailWith({ listInlineTextParts }, converted);
+    expect(await mail.forwardText(1)).toBe("From: anna@customer.example");
+    expect(await mail.bodyText(1)).toBe("Hello");
+    expect(reads).toBe(1);
+    fail = true;
+    await expect(mail.bodyText(2)).rejects.toThrow("not downloaded yet");
+    fail = false;
+    expect(await mail.bodyText(2)).toBe("Hello");
+    expect(reads).toBe(3);
   });
 });
 

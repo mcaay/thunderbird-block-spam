@@ -1,5 +1,5 @@
-// HTTP helpers shared by the access point adapters: timeout, error classification
-// and diagnostics that never hold the words of a provider.
+// HTTP helpers shared by the access point adapters: timeout, error classification,
+// diagnostics that never hold the words of a provider, and the text of an answer.
 
 import { DIAGNOSTICS, httpDiagnostic, networkDiagnostic, timeoutDiagnostic } from "../core/diagnostics";
 import { AccessPointError, MAX_COOLDOWN_MS, REQUEST_TIMEOUT_MS, SETUP_STATUSES } from "../core/chain";
@@ -45,7 +45,7 @@ export function errorCodeFromBody(body: unknown): string {
   return "";
 }
 
-/** The documented error codes of the ChatGPT plan, each of which the plan adapter maps to a failure of its own. */
+/** The documented error codes of the ChatGPT plan: the plan adapter maps most of them to a failure of its own, the others fail by their status. */
 const PLAN_ERROR_CODES = [
   "subscription_sharing_usage_limit_exceeded",
   "subscription_sharing_usage_unavailable",
@@ -140,30 +140,41 @@ interface HttpResult {
 /** No answer that an access point or the sign-in needs comes near this size. */
 export const RESPONSE_LIMIT_BYTES = 4 * 1024 * 1024;
 
-/** Reads a response body as text. Fails as a transient error when it is larger than the limit. */
-export async function readText(response: Response, limit: number = RESPONSE_LIMIT_BYTES): Promise<string> {
-  if (response.body === null) {
-    return "";
-  }
-  const reader = response.body.getReader();
+/**
+ * Reads a stream up to the limit and hands each piece of its text to `onText` (`done` with the last, which may be
+ * empty) until that returns true. Fails as a transient error when the stream is larger than the limit. The stream is
+ * cancelled however the reading ends.
+ */
+export async function readBounded(stream: ReadableStream<Uint8Array>, limit: number, onText: (text: string, done: boolean) => boolean): Promise<void> {
+  const reader = stream.getReader();
   const decoder = new TextDecoder();
   let size = 0;
-  let text = "";
   try {
     for (;;) {
       const { done, value } = await reader.read();
-      if (done) {
-        return text + decoder.decode();
-      }
-      size += value.byteLength;
+      size += value?.byteLength ?? 0;
       if (size > limit) {
         throw new AccessPointError("transient", DIAGNOSTICS.tooLarge);
       }
-      text += decoder.decode(value, { stream: true });
+      if (onText(decoder.decode(value ?? new Uint8Array(), { stream: !done }), done) || done) {
+        return;
+      }
     }
   } finally {
     await reader.cancel().catch(() => undefined);
   }
+}
+
+/** Reads a response body as text. Fails as a transient error when it is larger than the limit. */
+export async function readText(response: Response, limit: number = RESPONSE_LIMIT_BYTES): Promise<string> {
+  let text = "";
+  if (response.body !== null) {
+    await readBounded(response.body, limit, (piece) => {
+      text += piece;
+      return false;
+    });
+  }
+  return text;
 }
 
 /** Reads a response body as JSON, or as the raw text when it is not JSON. */
@@ -194,7 +205,10 @@ export const REQUEST_USER_AGENT = requestUserAgent(typeof navigator === "undefin
 /**
  * What every request to an AI service or the sign-in carries: no cookies or stored logins of Thunderbird
  * (`credentials: "omit"`), "en" in place of the user's list of languages, the User-Agent above in place of
- * Thunderbird's own, and no Referer (`referrerPolicy: "no-referrer"`). Plain header objects stay plain.
+ * Thunderbird's own, and no Referer (`referrerPolicy: "no-referrer"`). Plain header objects stay plain. No request
+ * follows a redirect (`redirect: "error"`): the address was checked against the https rule, the consent and the host
+ * permission, the place it redirects to was not, and a POST would send the mail or a token there again. A server
+ * that redirects fails like a network error.
  */
 export function privateInit(init: RequestInit = {}): RequestInit {
   const headers: Record<string, string> = {};
@@ -203,7 +217,7 @@ export function privateInit(init: RequestInit = {}): RequestInit {
   });
   headers["accept-language"] = REQUEST_LANGUAGE;
   headers["user-agent"] = REQUEST_USER_AGENT;
-  return { ...init, headers, credentials: "omit", referrerPolicy: "no-referrer" };
+  return { ...init, headers, credentials: "omit", referrerPolicy: "no-referrer", redirect: "error" };
 }
 
 /** Asked right before a request that carries the mail: when the answer is false, nothing is sent. */
@@ -214,9 +228,8 @@ export async function confirmSend(beforeSend: (() => Promise<boolean>) | undefin
 }
 
 /**
- * Sends a request and reads the whole response within the timeout. Network errors
- * and timeouts become transient failures. A redirect fails too, unless the caller
- * asks for one: the address was checked, the place it redirects to was not.
+ * Sends a request and reads the whole response within the timeout. Network errors, timeouts and redirects (see
+ * privateInit) become transient failures.
  */
 export async function request(
   fetchFn: FetchLike,
@@ -225,7 +238,7 @@ export async function request(
   timeoutMs: number = REQUEST_TIMEOUT_MS,
 ): Promise<HttpResult> {
   return withTimeout(timeoutMs, async (signal) => {
-    const response = await fetchFn(url, privateInit({ redirect: NO_REDIRECT, ...init, signal }));
+    const response = await fetchFn(url, privateInit({ ...init, signal }));
     return {
       status: response.status,
       ok: response.ok,
@@ -255,30 +268,39 @@ export async function withTimeout<T>(timeoutMs: number, run: (signal: AbortSigna
 }
 
 /**
- * A POST carries the mail payload or a token. A redirect would send it again to an
- * address that was never checked against the https rule, the consent or the host
- * permission, so it fails as a network error instead.
+ * Posts the mail to an AI service as JSON and returns the answer. `beforeSend` is asked right before, with nothing
+ * awaited between its answer and the request; an HTTP error status fails as statusError says.
  */
-export const NO_REDIRECT: RequestRedirect = "error";
-
-export function postJson(
-  fetchFn: FetchLike,
+export async function postMail(
+  deps: { fetch: FetchLike; now: () => number; beforeSend?: () => Promise<boolean> },
   url: string,
   headers: Record<string, string>,
   body: unknown,
-  timeoutMs?: number,
-): Promise<HttpResult> {
-  return request(
-    fetchFn,
-    url,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json", ...headers },
-      body: JSON.stringify(body),
-      redirect: NO_REDIRECT,
-    },
-    timeoutMs,
-  );
+): Promise<unknown> {
+  await confirmSend(deps.beforeSend);
+  const response = await request(deps.fetch, url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  if (!response.ok) {
+    throw statusError(response.status, response.body, response.retryAfter, deps.now());
+  }
+  return response.body;
+}
+
+/**
+ * The text of the parts of an answer: only text parts carry it, and their text must be a string. A part of another
+ * type (thinking, for example) is left out; a text part with anything else is a malformed answer.
+ */
+export function textOfParts(parts: readonly unknown[]): string {
+  let text = "";
+  for (const part of parts) {
+    if (typeof part === "object" && part !== null && (part as { type?: unknown }).type === "text") {
+      const value = (part as { text?: unknown }).text;
+      if (typeof value !== "string") {
+        throw new AccessPointError("setup", DIAGNOSTICS.malformed);
+      }
+      text += value;
+    }
+  }
+  return text;
 }
 
 export function postForm(
@@ -294,7 +316,6 @@ export function postForm(
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
       body: new URLSearchParams(fields).toString(),
-      redirect: NO_REDIRECT,
     },
     timeoutMs,
   );

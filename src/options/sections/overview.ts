@@ -500,35 +500,21 @@ export function overviewSection(shell: Shell): Section {
    * mail from unknown senders goes to it from now on. Said once, with the way to the switch that keeps an account away.
    */
   function renderJoined(current: Model): void {
-    const ids = (current.status.joinedAi ?? []).filter((id) => current.accounts.some((account) => account.id === id));
+    const ids = current.status.joinedAi.filter((id) => current.accounts.some((account) => account.id === id));
     const names = ids.map((id) => isolated(accountName(current, id)));
-    const signature = ids.length === 0 ? "" : JSON.stringify(names);
-    if (joinedNotice.dataset.signature === signature) {
-      return;
-    }
-    joinedNotice.dataset.signature = signature;
     const [first] = ids;
-    if (first === undefined) {
-      joinedNotice.removeAttribute("aria-label");
-      replace(joinedNotice);
-      return;
-    }
-    const text = tn("joinedAi", names.length, names.join(", "), t("accountAskAi"), t("catIncoming"));
-    const box = bar("information", [text], [
-      // The switch of the first account named, on the pane it is set on.
-      button(t("showSetting"), () => shell.go("incoming", { kind: "account-ai", accountId: first })),
-      closeButton(() =>
-        void guard(async () => {
-          // The bar goes away: the keyboard goes back to the switch of the group.
-          protection.input.focus();
-          await send("clearJoinedAi", {});
-          await shell.refresh();
-        }),
-      ),
-    ]);
-    box.setAttribute("role", "status");
-    joinedNotice.setAttribute("aria-label", text);
-    replace(joinedNotice, box);
+    renderOutcome(
+      joinedNotice,
+      first === undefined ? null : { kind: "joined", first },
+      JSON.stringify(names),
+      (joined) => ({
+        kind: "information",
+        text: tn("joinedAi", names.length, names.join(", "), t("accountAskAi"), t("catIncoming")),
+        // The switch of the first account named, on the pane it is set on.
+        buttons: [button(t("showSetting"), () => shell.go("incoming", { kind: "account-ai", accountId: joined.first }))],
+      }),
+      () => send("clearJoinedAi", {}),
+    );
   }
 
   /** The choice to move mail without an AI verdict that waited for the scan: what became of it, with the way to the menu. */
@@ -545,14 +531,15 @@ export function overviewSection(shell: Shell): Section {
   }
 
   /**
-   * What became of something that waited for the scan, as a bar with the way to it, until it is dismissed. Drawn again
-   * only when what it says changed (`signature`); no outcome, or an empty signature, takes the bar away.
+   * What became of something that waited for the scan, or a notice, as a bar with the way to it, until it is
+   * dismissed. Drawn again only when what it says changed (`signature`); no outcome, or an empty signature, takes the
+   * bar away. A bar of an outcome is a success when the outcome is "on", otherwise a warning, unless `content` says.
    */
   function renderOutcome<T extends { kind: string }>(
     holder: HTMLElement,
     outcome: T | null,
     signature: string,
-    content: (outcome: T) => { text: string; buttons: HTMLElement[] },
+    content: (outcome: T) => { kind?: "information"; text: string; buttons: HTMLElement[] },
     clear: () => Promise<unknown>,
   ): void {
     const signed = outcome === null ? "" : signature;
@@ -565,8 +552,8 @@ export function overviewSection(shell: Shell): Section {
       replace(holder);
       return;
     }
-    const { text, buttons } = content(outcome);
-    const box = bar(outcome.kind === "on" ? "success" : "warning", [text], [
+    const { kind, text, buttons } = content(outcome);
+    const box = bar(kind ?? (outcome.kind === "on" ? "success" : "warning"), [text], [
       ...buttons,
       closeButton(() =>
         void guard(async () => {
@@ -745,14 +732,7 @@ export function overviewSection(shell: Shell): Section {
     const { keys } = await loadShortcutKeys().catch(() => ({ keys: new Map<string, string>() }));
     const block = keys.get("block-address");
     const trust = keys.get("trust-address");
-    const all = h("a", {
-      href: "#block-and-trust",
-      text: t("byHandAll"),
-      onclick: (event) => {
-        event.preventDefault();
-        shell.go("block-and-trust");
-      },
-    });
+    const all = paneLink("block-and-trust", t("byHandAll"), () => shell.go("block-and-trust"));
     const signature = `${block ?? ""}|${trust ?? ""}`;
     if (byHand.dataset.signature === signature) {
       return;
@@ -811,13 +791,13 @@ export function overviewSection(shell: Shell): Section {
       fatalBox.hidden = true;
       body.hidden = false;
       renderBody(next);
-      // Today's figures come from the log.
+      // Today's figures come from the log, and only the status line says them.
       void (async () => {
         const summary = summarizeDay(await logReader.load(), startOfToday());
         const changed = today === null || JSON.stringify(summary) !== JSON.stringify(today);
         today = summary;
         if (changed && model === next) {
-          renderBody(next);
+          renderStatusLine(next);
         }
       })().catch((error: unknown) => console.error("Block Spam: the status line could not be drawn", error));
     },

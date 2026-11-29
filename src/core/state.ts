@@ -39,6 +39,7 @@ import {
   asRecord,
   asString,
   defaultSettings,
+  isRecord,
   rebaseSettings,
   validateAccessPoints,
   validateEntries,
@@ -85,7 +86,7 @@ function accountIdList(value: unknown): string[] {
 /** Moments per account of the meta, read leniently: what is not a time is left out, and a missing record is empty. */
 function accountTimes(value: unknown): Record<string, number> {
   const times: Record<string, number> = {};
-  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+  if (isRecord(value)) {
     for (const [accountId, time] of Object.entries(value)) {
       if (typeof time === "number" && Number.isFinite(time)) {
         times[accountId] = time;
@@ -124,7 +125,7 @@ function validateScanned(value: unknown): ScannedAccount[] | null {
  */
 function sentWatchedFrom(value: unknown): Map<string, number> {
   const watched = new Map<string, number>();
-  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+  if (isRecord(value)) {
     for (const [accountId, time] of Object.entries(value)) {
       if (typeof time === "number" && Number.isFinite(time)) {
         watched.set(accountId, time);
@@ -262,7 +263,8 @@ export class AppState {
     this.logMeta = parts.logMeta;
     this.lastLogChunk = parts.lastLogChunk;
     this.logKeys = new Set(parts.logKeys);
-    this.authServ = new AuthServMemory(store, KEY_AUTHSERV, parts.authServ);
+    // Its writes go through put, so that a state a reset retired writes nothing of what it learned either.
+    this.authServ = new AuthServMemory({ set: (items) => this.put(items), remove: (keys) => this.drop(keys) }, KEY_AUTHSERV, parts.authServ);
     this.sentWatched = sentWatchedFrom(parts.sentWatched);
     // The senders whose mail passed are kept under their own key; an installation from before is built from the log.
     if (!this.passed.restore(parts.passed)) {
@@ -594,17 +596,22 @@ export class AppState {
     try {
       await (extra === undefined ? this.saveEntries() : this.put({ ...extra, [KEY_ENTRIES]: [...this.entries.values()] }));
     } catch (error) {
-      for (const [key, entry] of before) {
-        if (this.entries.get(key) !== after.get(key)) {
-          continue;
-        }
-        if (entry === undefined) {
-          this.entries.delete(key);
-        } else {
-          this.entries.set(key, entry);
-        }
-      }
+      this.putBack(before, after);
       throw error;
+    }
+  }
+
+  /** Gives each key what it held `before` a change, unless it changed again since it held `after`. */
+  private putBack(before: ReadonlyMap<string, Entry | undefined>, after: ReadonlyMap<string, Entry | undefined>): void {
+    for (const [key, entry] of before) {
+      if (this.entries.get(key) !== after.get(key)) {
+        continue;
+      }
+      if (entry === undefined) {
+        this.entries.delete(key);
+      } else {
+        this.entries.set(key, entry);
+      }
     }
   }
 
@@ -965,15 +972,8 @@ export class AppState {
         this.lastLogChunk = logBefore.chunk;
       }
       // The entry goes with its decision, unless it changed again meanwhile.
-      for (const [key, before] of held ?? []) {
-        if (this.entries.get(key) !== added?.get(key)) {
-          continue;
-        }
-        if (before === undefined) {
-          this.entries.delete(key);
-        } else {
-          this.entries.set(key, before);
-        }
+      if (held !== null && added !== null) {
+        this.putBack(held, added);
       }
       throw error;
     }

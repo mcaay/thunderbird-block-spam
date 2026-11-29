@@ -33,9 +33,9 @@ export interface MailPort {
   bodyText(messageId: number): Promise<string>;
   /**
    * The text a wrapped forward names its original sender in: the plain part the forwarding mailbox wrote, where its
-   * header block stands as written, otherwise its HTML part converted. Without it, bodyText is read. Rejects as bodyText.
+   * header block stands as written, otherwise its HTML part converted. Rejects as bodyText.
    */
-  forwardText?(messageId: number): Promise<string>;
+  forwardText(messageId: number): Promise<string>;
   /** An HTML text as plain text, without loading anything, as bodyText converts it. Rejects as bodyText. */
   plainText(html: string): Promise<string>;
   /** The MIME structure of a message as Thunderbird reports it without decrypting anything. Rejects when it cannot be read. */

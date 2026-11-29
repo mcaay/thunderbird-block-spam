@@ -48,7 +48,6 @@ describe("the question before the AI test of selected messages", () => {
 
   it("falls back to the AI services in general without the list, and counts what is not sent", async () => {
     const { confirmText } = await texts();
-    expect(confirmText(4, 0, undefined)).toBe("popupScoreConfirm(4, popupScoreYourServices)");
     expect(confirmText(4, 0, [])).toBe("popupScoreConfirm(4, popupScoreYourServices)");
     expect(confirmText(4, 1, [cloud("OpenAI", "api.openai.com")])).toBe("popupScoreConfirm(4, popupScoreDestination(OpenAI, api.openai.com)) popupScoreWithoutAi_one(1)");
   });
@@ -59,15 +58,5 @@ describe("the question before the AI test of selected messages", () => {
       "popupScoreConfirm(2, popupScoreDestination(OpenAI, api.openai.com)) popupScoreWithoutAi_one(1) popupScoreReplies(neverSendRepliesLabel)",
     );
     expect(confirmText(2, 0, [cloud("OpenAI", "api.openai.com")], false)).toBe("popupScoreConfirm(2, popupScoreDestination(OpenAI, api.openai.com))");
-  });
-
-  it("reads the services of the background leniently, with or without their hosts", async () => {
-    const { readDestinations } = await texts();
-    expect(readDestinations([{ name: "OpenAI", local: false, host: "api.openai.com" }, { name: "Ollama", local: true }])).toEqual([
-      { name: "OpenAI", local: false, host: "api.openai.com" },
-      { name: "Ollama", local: true, host: "" },
-    ]);
-    expect(readDestinations([{ name: "OpenAI", local: false, host: 7 }])).toBe(undefined);
-    expect(readDestinations("OpenAI")).toBe(undefined);
   });
 });

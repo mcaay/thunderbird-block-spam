@@ -3,7 +3,7 @@
 
 import { normalizeAddress, normalizeDomain, registrableDomain } from "./address";
 import type { NewEntry } from "./lists";
-import { folderKey } from "./ports";
+import { uniqueFolders } from "./folders";
 import { roundScore } from "./score";
 import {
   asArray,
@@ -12,8 +12,12 @@ import {
   asOneOf,
   asRecord,
   asString,
+  ENTRY_KINDS,
   FORWARD_UNRESOLVED,
   LANGUAGE_CHOICES,
+  LIST_NAMES,
+  NEW_ENTRY_SCOPES,
+  NO_VERDICT_ACTIONS,
   normalizeAddressList,
   normalizeDomainList,
   validateCutoff,
@@ -51,18 +55,11 @@ export interface SettingsPatch {
 }
 
 function folderList(value: unknown, path: string): FolderRef[] {
-  const seen = new Set<string>();
-  const result: FolderRef[] = [];
-  for (const item of asArray(value, path, asFolderRef)) {
-    if (item.accountId === "" || item.path === "") {
-      throw new ValidationError(`${path}: a folder needs an account and a path`);
-    }
-    if (!seen.has(folderKey(item))) {
-      seen.add(folderKey(item));
-      result.push(item);
-    }
+  const folders = asArray(value, path, asFolderRef);
+  if (folders.some((item) => item.accountId === "" || item.path === "")) {
+    throw new ValidationError(`${path}: a folder needs an account and a path`);
   }
-  return result;
+  return uniqueFolders(folders);
 }
 
 function stringList(value: unknown, path: string): string[] {
@@ -82,37 +79,25 @@ export function applySettingsPatch(current: Settings, patch: unknown): { setting
   for (const [key, value] of Object.entries(input)) {
     switch (key) {
       case "observation":
-        settings.observation = asBoolean(value, key);
-        break;
       case "smart":
-        settings.smart = asBoolean(value, key);
-        break;
       case "periodicCheck":
-        settings.periodicCheck = asBoolean(value, key);
-        break;
       case "markJunkRead":
-        settings.markJunkRead = asBoolean(value, key);
+      case "neverSendReplies":
+      case "keepUnfoundReplies":
+      case "trustPassedSenders":
+        settings[key] = asBoolean(value, key);
         break;
       case "language":
         settings.language = asOneOf<LanguageChoice>(value, LANGUAGE_CHOICES, key);
         break;
       case "newEntryScope":
-        settings.newEntryScope = asOneOf<NewEntryScope>(value, ["shared", "account"], key);
+        settings.newEntryScope = asOneOf(value, NEW_ENTRY_SCOPES, key);
         break;
       case "noVerdictAction":
-        settings.noVerdictAction = asOneOf<NoVerdictAction>(value, ["leave", "junk", "screening"], key);
+        settings.noVerdictAction = asOneOf(value, NO_VERDICT_ACTIONS, key);
         break;
       case "forwardUnresolved":
         settings.forwardUnresolved = asOneOf<ForwardUnresolved>(value, FORWARD_UNRESOLVED, key);
-        break;
-      case "neverSendReplies":
-        settings.neverSendReplies = asBoolean(value, key);
-        break;
-      case "keepUnfoundReplies":
-        settings.keepUnfoundReplies = asBoolean(value, key);
-        break;
-      case "trustPassedSenders":
-        settings.trustPassedSenders = asBoolean(value, key);
         break;
       case "cutoff":
         settings.cutoff = roundScore(validateCutoff(value, key));
@@ -207,9 +192,9 @@ export function manualEntry(
   ownDomains: ReadonlySet<string> = new Set(),
   ownAddresses: ReadonlySet<string> = new Set(),
 ): NewEntry {
-  const list = asOneOf(input.list, ["white", "black"] as const, "list");
+  const list = asOneOf(input.list, LIST_NAMES, "list");
   const raw = asString(input.value, "value");
-  const kind = input.kind === undefined ? inferKind(raw) : asOneOf(input.kind, ["address", "domain"] as const, "kind");
+  const kind = input.kind === undefined ? inferKind(raw) : asOneOf(input.kind, ENTRY_KINDS, "kind");
   const scope = asString(input.scope, "scope");
   if (scope !== SCOPE_ALL && !accountIds.includes(scope)) {
     throw new ValidationError("scope: unknown account", "account-unknown");

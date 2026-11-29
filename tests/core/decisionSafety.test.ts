@@ -481,7 +481,10 @@ describe("an AI verdict lists a sender only with the word of the account's serve
       throw new Error("identities unavailable");
     };
     const other = h.mail.put(INBOX1, { author: "sales@vendor.example", date: arrived(h), headers: verifiedBy("vendor.example") });
-    await decideMessage({ state: h.state, mail: h.mail, ai: h.ai, routeApproved: () => true, now: () => h.clock.now, accountName: (id) => id, junkFolder: async () => JUNK1 }, other);
+    await decideMessage(
+      { state: h.state, mail: h.mail, ai: h.ai, routeApproved: () => true, now: () => h.clock.now, accountName: (id) => id, junkFolder: () => JUNK1, sentUnread: () => false, specialFolders: { sent: [], inbox: [INBOX1], junk: [JUNK1] } },
+      other,
+    );
     expect(h.state.entries.has(entryKey("domain", "vendor.example", "all"))).toBe(false);
     expect(h.state.entries.get(entryKey("address", "sales@vendor.example", "all"))).toMatchObject({ list: "black", source: "ai" });
   });
@@ -793,7 +796,7 @@ describe("spam whose From the account's server explicitly failed", () => {
     // A decision that moved nothing is undone as any other.
     expect(fittingAction({ ...row, observed: true })).toBe("trust");
     expect(fittingAction({ ...row, action: "none" })).toBe("trust");
-    const offer = logOffer({ entries: h.state.entries, publicDomains: h.state.publicDomains, newEntryScope: () => "all" }, row, "inbox");
+    const offer = logOffer({ entries: h.state.entries, publicDomains: h.state.publicDomains, newEntryScope: () => "all", own: new Set<string>() }, row, "inbox");
     expect(offer && logLabel(offer, expectsMove(row, "inbox"))).toMatchObject({ label: "move-inbox", title: "move-inbox-forged", acts: true });
     const before = structuredClone([...h.state.entries]);
     const outcome = await h.engine.runLogAction(row, "inbox");
@@ -837,7 +840,7 @@ describe("a sender on the white list whose From the account's server failed", ()
     await h.engine.tick();
     const row = h.log()[0] as LogEntry;
     expect(fittingAction(row)).toBe("spam");
-    const offer = logOffer({ entries: h.state.entries, publicDomains: h.state.publicDomains, newEntryScope: () => "all" }, row, "spam");
+    const offer = logOffer({ entries: h.state.entries, publicDomains: h.state.publicDomains, newEntryScope: () => "all", own: new Set<string>() }, row, "spam");
     expect(offer && logLabel(offer, expectsMove(row, "spam"))).toMatchObject({ label: "move-junk", title: "move-junk-failed", acts: true });
     const before = structuredClone([...h.state.entries]);
     const outcome = await h.engine.runLogAction(row, "spam");
@@ -1683,7 +1686,7 @@ describe("the decision must still be wanted", () => {
     expect(fittingAction(row)).toBe("spam");
     expect(secondAction(row)).toBeNull();
     expect(offersAction(row, "block")).toBe(false);
-    const offer = logOffer({ entries: h.state.entries, publicDomains: h.state.publicDomains, newEntryScope: () => "all" }, row, "spam");
+    const offer = logOffer({ entries: h.state.entries, publicDomains: h.state.publicDomains, newEntryScope: () => "all", own: new Set<string>() }, row, "spam");
     expect(offer).toMatchObject({ change: "message", unread: true });
     expect(offer && logLabel(offer, expectsMove(row, "spam"))).toMatchObject({ label: "move-junk", title: "move-junk-unread", acts: true });
     expect(() => applyLogAction(h.state, row, "block", new Set(), h.clock.now)).toThrow(ValidationError);
@@ -1924,7 +1927,7 @@ describe("the user's own domain", () => {
   it("is never offered as a whole by a Log action that blocks", async () => {
     const h = await ready();
     const row = { accountId: "account1", sender: "it@mycompany.example", outcome: "passed" } as const;
-    const lists = { entries: h.state.entries, publicDomains: h.state.publicDomains, newEntryScope: () => "all" };
+    const lists = { entries: h.state.entries, publicDomains: h.state.publicDomains, newEntryScope: () => "all", own: new Set<string>() };
     // The identity entries of the own domain were removed by hand: the user's addresses still name it.
     h.state.entries.clear();
     expect(logOffer(lists, row, "block")?.target).toEqual({ kind: "domain", value: "mycompany.example" });

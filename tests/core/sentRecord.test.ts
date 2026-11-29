@@ -6,7 +6,8 @@ import { Engine } from "../../src/core/engine";
 import { withAccountAi } from "../../src/core/folders";
 import { KEY_ACCESS_POINTS, KEY_ENTRIES, KEY_PENDING_DISPATCHES, KEY_SCORING_LEDGER, logChunkKey } from "../../src/core/keys";
 import { entryKey } from "../../src/core/lists";
-import { deliveries, REASON_UNCONFIRMED, REASON_UNDECIDED, validateLogEntry } from "../../src/core/log";
+import { deliveries, validateLogEntry } from "../../src/core/log";
+import { REASON_UNCONFIRMED, REASON_UNDECIDED } from "../../src/core/reasons";
 import type { AiPort, SendGuard } from "../../src/core/ports";
 import { processedId } from "../../src/core/processed";
 import { SCORING_PER_HOUR } from "../../src/core/recent";
@@ -285,7 +286,7 @@ describe("the record of where the mail went", () => {
       test: false,
       messageId: "m1",
     };
-    expect(validateLogEntry({ ...entry, sentTo: ["A"] }, "entry")).toEqual({ ...entry, sentTo: ["A"] });
+    expect(() => validateLogEntry({ ...entry, sentTo: ["A"] }, "entry")).toThrow(ValidationError);
     expect(validateLogEntry({ ...entry, sentTo: ["A", "A"], sentToIds: ["a", "b"] }, "entry")).toEqual({ ...entry, sentTo: ["A", "A"], sentToIds: ["a", "b"] });
     expect(() => validateLogEntry({ ...entry, sentTo: ["A"], sentToIds: ["a", "b"] }, "entry")).toThrow(ValidationError);
     expect(() => validateLogEntry({ ...entry, sentToIds: ["a"] }, "entry")).toThrow(ValidationError);

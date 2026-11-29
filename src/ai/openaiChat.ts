@@ -5,7 +5,7 @@ import { DIAGNOSTICS } from "../core/diagnostics";
 import { AccessPointError } from "../core/chain";
 import { llmInstructions, llmPayload, markerToken, parseLlmScore } from "../core/score";
 import type { AccessPoint, OutputCap } from "../core/types";
-import { confirmSend, postJson, request, requestAddress, statusError } from "./http";
+import { postMail, request, requestAddress, statusError, textOfParts } from "./http";
 import type { FetchLike } from "./http";
 
 export interface ModelOption {
@@ -146,17 +146,7 @@ function replyText(message: Record<string, unknown>): string {
   if (!Array.isArray(content)) {
     throw new AccessPointError("setup", DIAGNOSTICS.malformed);
   }
-  let text = "";
-  for (const part of content) {
-    if (typeof part === "object" && part !== null && (part as { type?: unknown }).type === "text") {
-      const value = (part as { text?: unknown }).text;
-      if (typeof value !== "string") {
-        throw new AccessPointError("setup", DIAGNOSTICS.malformed);
-      }
-      text += value;
-    }
-  }
-  return text;
+  return textOfParts(content);
 }
 
 /**
@@ -188,12 +178,7 @@ export async function scoreOpenAiChat(
     ],
     ...capFields(cap ?? point.outputCap, url),
   };
-  await confirmSend(deps.beforeSend);
-  const response = await postJson(deps.fetch, url, headers, body);
-  if (!response.ok) {
-    throw statusError(response.status, response.body, response.retryAfter, deps.now());
-  }
-  const choices = (response.body as { choices?: unknown } | null)?.choices;
+  const choices = ((await postMail(deps, url, headers, body)) as { choices?: unknown } | null)?.choices;
   // No request offers tools. A model that asks for one anyway was steered by the email or runs as an agent with tools
   // of its own: its answer never counts, whatever else it says. Every choice is looked at first, before a refusal, a
   // cut-off or the score of the first one, so that nothing else can hide a tool.

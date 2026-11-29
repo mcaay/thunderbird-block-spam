@@ -1,9 +1,10 @@
 // Undoing a logged decision where it is seen: trust or block the sender of one log entry.
 
-import { ownDomains, parseSender, smartTarget } from "./address";
-import { identityDomains } from "./commands";
+import { parseSender, smartTarget } from "./address";
+import { neverBlockedDomains } from "./commands";
 import { entryKey, keyOf, matchSender, senderEntries } from "./lists";
 import type { EntryMap } from "./lists";
+import { REASONS } from "./reasons";
 import { ValidationError } from "./settings";
 import type { AppState } from "./state";
 import type { Entry, ListName, LogEntry, Scope, Sender, Target } from "./types";
@@ -18,11 +19,11 @@ export function isLogAction(value: unknown): value is LogAction {
 
 /**
  * A decision whose Log row only moves the message to Junk and never lists anybody: the server failed the From of a
- * sender on the white list (REASONS.senderFailed of core/decision.ts, which the pages do not load), or the headers of
+ * sender on the white list (REASONS.senderFailed), or the headers of
  * such a message could not be read, so that it is not known to be the sender's either. Block does the same.
  */
 function onlyMovesMessage(entry: { outcome: LogEntry["outcome"]; reason?: string; unread?: boolean }): boolean {
-  return entry.reason === "sender-failed" || (entry.unread === true && entry.outcome === "trusted");
+  return entry.reason === REASONS.senderFailed || (entry.unread === true && entry.outcome === "trusted");
 }
 
 /**
@@ -65,10 +66,9 @@ export function secondAction(entry: Pick<LogEntry, "outcome" | "action" | "test"
     // Trusting the sender of a forged message stays possible, quietly: it also keeps forged mail from it out of Spam.
     return "trust";
   }
-  // REASONS.replyToOwn, replyUnchecked and replyNotFound of core/decision.ts: a reply to the user's own message (or one
-  // that may be, or one whose original message was not found) that was kept from AI services is decided by the user,
-  // with Block or Trust.
-  const keptReply = entry.reason === "reply-to-own" || entry.reason === "reply-unchecked" || entry.reason === "reply-not-found";
+  // A reply to the user's own message (or one that may be, or one whose original message was not found) that was kept
+  // from AI services is decided by the user, with Block or Trust.
+  const keptReply = entry.reason === REASONS.replyToOwn || entry.reason === REASONS.replyUnchecked || entry.reason === REASONS.replyNotFound;
   return (entry.outcome === "passed" || keptReply) && fittingAction(entry) === "block" ? "trust" : null;
 }
 
@@ -124,11 +124,6 @@ function decidingWithout(entries: EntryMap, sender: Sender, accountId: string, w
   return matchSender(rest, sender, accountId);
 }
 
-/** The domains never put on the black list as a whole: those of the user's own addresses and of the identity entries of the lists. */
-export function neverBlockedDomains(own: Iterable<string>, publicDomains: ReadonlySet<string>, entries: EntryMap): Set<string> {
-  return new Set([...ownDomains(own, publicDomains), ...identityDomains(entries)]);
-}
-
 /**
  * What an action of a log row would change, given the lists as they are now. A command never changes more than its
  * label says, so the action works on the entry that decided:
@@ -149,7 +144,7 @@ export function neverBlockedDomains(own: Iterable<string>, publicDomains: Readon
  * many rows of the same lists; read here otherwise.
  */
 export function logOffer(
-  state: { entries: EntryMap; publicDomains: ReadonlySet<string>; newEntryScope: (accountId: string) => Scope; own?: ReadonlySet<string>; ownDomains?: ReadonlySet<string> },
+  state: { entries: EntryMap; publicDomains: ReadonlySet<string>; newEntryScope: (accountId: string) => Scope; own: ReadonlySet<string>; ownDomains?: ReadonlySet<string> },
   entry: Pick<LogEntry, "accountId" | "sender" | "outcome"> & { unread?: boolean },
   action: LogAction,
 ): LogOffer | null {
@@ -157,7 +152,7 @@ export function logOffer(
   if (sender === null) {
     return null;
   }
-  if (state.own?.has(sender.address) === true) {
+  if (state.own.has(sender.address)) {
     // Mail in the user's own name, forged or not: Block only moves the message to Junk, because the user's own
     // address is never put on the black list, and nothing else is offered.
     return action === "block" || action === "spam"
@@ -191,7 +186,7 @@ export function logOffer(
   const target = smartTarget(sender, state.publicDomains);
   if (action === "block" && target.kind === "domain") {
     // The domain of one of the user's own addresses is never put on the black list as a whole: only the address is.
-    const own = state.ownDomains ?? neverBlockedDomains(state.own ?? [], state.publicDomains, state.entries);
+    const own = state.ownDomains ?? neverBlockedDomains(state.own, state.publicDomains, state.entries);
     if (own.has(target.value)) {
       return { action, change: "add", list, target: { kind: "address", value: sender.address }, scope, behind: null };
     }

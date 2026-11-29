@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AccessPointError, capRefused, DEFAULT_COOLDOWN_MS, isAvailable, MAX_COOLDOWN_MS, onHold, onToolHold, OUTPUT_CAPS, REQUEST_TIMEOUT_MS, runChain, verdictHolds } from "../../src/core/chain";
-import { requestOf } from "../../src/core/recent";
+import { requestOf } from "../../src/core/chain";
 import { validateAccessPoints } from "../../src/core/settings";
 import type { AccessPoint } from "../../src/core/types";
 import { accessPoint, harness, HOUR, INBOX1, quota, transient, unauthorized } from "../helpers/harness";
@@ -209,10 +209,8 @@ describe("chain", () => {
     expect(other[0]).toMatchObject({ needsAttention: true, lastError: "HTTP 404" });
   });
 
-  it("knows a tool hold stored before the kind of a hold was, by its diagnostic", () => {
-    const legacy = accessPoint({ needsAttention: true, lastError: "the answer asked to use a tool" });
-    expect(onToolHold(legacy)).toBe(true);
-    expect(onHold(legacy)).toBe(true);
+  it("holds a service only while it needs attention with the kind of a hold", () => {
+    expect(onToolHold(accessPoint({ needsAttention: true, hold: "tool" }))).toBe(true);
     expect(onHold(accessPoint({ needsAttention: true, lastError: "HTTP 401" }))).toBe(false);
     expect(onHold(accessPoint({ needsAttention: false, hold: "sample" }))).toBe(false);
   });

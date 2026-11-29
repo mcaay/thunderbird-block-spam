@@ -229,7 +229,7 @@ export interface LogEntry {
   action: Action;
   score: number | null;
   accessPoint: string;
-  /** Machine-readable reason code, see REASONS in decision.ts. */
+  /** Machine-readable reason code, see core/reasons.ts. */
   reason: string;
   detail: string;
   observed: boolean;
@@ -265,8 +265,8 @@ export interface LogEntry {
    */
   sentTo?: string[];
   /**
-   * The ids of the services in sentTo, in the same order, so that two services of one name stay apart. Missing in
-   * entries logged before they were kept.
+   * The ids of the services in sentTo, in the same order, so that two services of one name stay apart. Missing
+   * exactly when sentTo is.
    */
   sentToIds?: string[];
   /**

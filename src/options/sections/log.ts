@@ -1,13 +1,15 @@
 // Log: the last 5000 decisions, newest first, with filters by decision, by time and by
 // account, a search, and one action per row that undoes the decision where it is seen.
 
-import { buildPublicDomains, parseSender } from "../../core/address";
+import { buildPublicDomains } from "../../core/address";
 import type { LogActionOutcome, LogActionUndo } from "../../core/engine";
 import { entriesFromArray } from "../../core/lists";
 import type { EntryMap } from "../../core/lists";
 import { logEntryKey } from "../../core/keys";
 import { deliveries } from "../../core/log";
-import { expectsMove, fittingAction, logOffer, neverBlockedDomains, secondAction } from "../../core/logAction";
+import { REASON_UNCONFIRMED, REASONS } from "../../core/reasons";
+import { neverBlockedDomains } from "../../core/commands";
+import { expectsMove, fittingAction, logOffer, secondAction } from "../../core/logAction";
 import type { LogAction } from "../../core/logAction";
 import { SCOPE_ALL } from "../../core/types";
 import type { LogEntry, Outcome, Settings } from "../../core/types";
@@ -31,24 +33,24 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** The times a log is looked through by. */
 const PERIODS = ["all", "today", "yesterday", "week", "month", "older"] as const;
 type Period = (typeof PERIODS)[number];
-/** Whether a moment falls into a period, counted in whole days back from today. */
-function inPeriod(time: number, period: Period, now: number): boolean {
+/** Whether a moment falls into a period, counted in whole days back from today: the bounds are taken once per draw. */
+function inPeriod(period: Period, now: number): (time: number) => boolean {
   if (period === "all") {
-    return true;
+    return () => true;
   }
   const today = new Date(now).setHours(0, 0, 0, 0);
   const yesterday = new Date(today).setDate(new Date(today).getDate() - 1);
   switch (period) {
     case "today":
-      return time >= today;
+      return (time) => time >= today;
     case "yesterday":
-      return time >= yesterday && time < today;
+      return (time) => time >= yesterday && time < today;
     case "week":
-      return time >= today - 6 * DAY_MS;
+      return (time) => time >= today - 6 * DAY_MS;
     case "month":
-      return time >= today - 29 * DAY_MS;
+      return (time) => time >= today - 29 * DAY_MS;
     default:
-      return time < today - 29 * DAY_MS;
+      return (time) => time < today - 29 * DAY_MS;
   }
 }
 
@@ -87,28 +89,25 @@ export function logSection(): Section {
   const gone = new Map<string, "gone" | "ambiguous">();
 
   const undoHint = h("span");
+  /** Another filter, period, account or search: the first page of what matches, nothing marked. */
+  const refilter = (): void => {
+    limit = LOG_PAGE;
+    highlighted = null;
+    draw();
+  };
   const filter = h(
     "select",
     {
       id: "log-filter",
       // The label next to it says "Show:". The name says what is shown.
       attrs: { "aria-label": t("logFilterName") },
-      onchange: () => {
-        limit = LOG_PAGE;
-        highlighted = null;
-        draw();
-      },
+      onchange: refilter,
     },
     option("all", t("logAll")),
     ...OUTCOMES.map((outcome) => option(outcome, tCode("outcome", outcome))),
     option("tests", t("logTests")),
     option("observed", t("logObserved")),
   );
-  const refilter = (): void => {
-    limit = LOG_PAGE;
-    highlighted = null;
-    draw();
-  };
   const period = h(
     "select",
     { id: "log-period", onchange: refilter, attrs: { "aria-label": t("logPeriodLabel") } },
@@ -121,11 +120,7 @@ export function logSection(): Section {
     id: "log-search",
     placeholder: t("logSearch"),
     attrs: { "aria-label": t("logSearchLabel") },
-    oninput: () => {
-      limit = LOG_PAGE;
-      highlighted = null;
-      draw();
-    },
+    oninput: refilter,
   });
   const rows = h("tbody", { attrs: { role: "rowgroup" } });
   /** The table body is one tab stop: the arrow keys move between its rows and between the controls of a row, and Tab leaves it for what follows. */
@@ -204,7 +199,7 @@ export function logSection(): Section {
     // Neither a sender nor a forwarding mailbox: the From field could not be read, and the
     // message was handled as mail from an unknown sender. The row says why no sender is shown.
     // An entry about requests whose delivery is not confirmed keeps nothing of the message, the sender included.
-    const unread = entry.sender === "" && entry.via === "" && entry.reason !== "sender-unparsed" && entry.reason !== "unconfirmed";
+    const unread = entry.sender === "" && entry.via === "" && entry.reason !== REASONS.senderUnparsed && entry.reason !== REASON_UNCONFIRMED;
     // The services the mail was sent to, also one that failed before the next answered, and apart from them those
     // whose delivery is not confirmed: their request got no answer, or Block Spam stopped before the entry was logged.
     const { sent, unconfirmed } = deliveries(entry);
@@ -212,24 +207,24 @@ export function logSection(): Section {
       ...(sent.length > 0 ? [t("logSentTo", sent.map(isolated).join(", "))] : []),
       ...(unconfirmed.length > 0 ? [t("logUnconfirmedTo", unconfirmed.map(isolated).join(", "))] : []),
     ];
-    return [...(unread ? [...lines, tCode("reason", "sender-unparsed")] : lines), ...where];
+    return [...(unread ? [...lines, tCode("reason", REASONS.senderUnparsed)] : lines), ...where];
   }
 
   function decisionLines(entry: LogEntry): string[] {
     // A score names the service that gave it, in the sentence that says why: no column depends on the length of that name.
-    const above = entry.reason === "ai-above" || entry.reason === "ai-unverified";
-    const scored = entry.accessPoint !== "" && (above || entry.reason === "ai-below");
+    const above = entry.reason === REASONS.aiAbove || entry.reason === REASONS.aiUnverified;
+    const scored = entry.accessPoint !== "" && (above || entry.reason === REASONS.aiBelow);
     const reason = scored ? t(above ? "logScoredAbove" : "logScoredNotAbove", isolated(entry.accessPoint)) : tCode("reason", entry.reason);
-    if (entry.reason === "ai-unverified") {
+    if (entry.reason === REASONS.aiUnverified) {
       // The receiving server could not verify the sender: the detail is what it found, and nobody was listed.
-      return [scored ? reason : tCode("reason", "ai-above"), t(entry.observed ? "logUnverifiedObserved" : "logUnverified", isolated(entry.detail))];
+      return [scored ? reason : tCode("reason", REASONS.aiAbove), t(entry.observed ? "logUnverifiedObserved" : "logUnverified", isolated(entry.detail))];
     }
     const listed = parseEntryDetail(entry.detail);
     if (listed === null) {
       return entry.detail === "" ? [reason] : [reason, ...attemptsLines(entry.detail)];
     }
     const only = listed.scope === SCOPE_ALL || model === null ? null : t("scopeOnlyAccount", isolated(accountName(model, listed.scope)));
-    if (entry.reason === "ai-above") {
+    if (entry.reason === REASONS.aiAbove) {
       const added =
         only === null
           ? t(entry.observed ? "logWouldAdd" : "logAdded", listed.value)
@@ -250,16 +245,23 @@ export function logSection(): Section {
     const parts = [listedForged ? t("notifyForgedBlocked", outcome.target.value) : tCode("logResult", said.code, ...said.args)];
     if (outcome.move === "moved") {
       parts.push(t(white ? "logMovedInbox" : "logMovedJunk"));
-    } else if (outcome.move === "not-found") {
-      parts.push(t("logMoveNotFound"));
-    } else if (outcome.move === "ambiguous") {
-      parts.push(t("logMoveAmbiguous"));
     } else if (outcome.move === "no-folder") {
       parts.push(t(white ? "logMoveNoInbox" : "logMoveNoJunk"));
-    } else if (outcome.move === "failed") {
-      parts.push(t("logMoveFailed", isolated(outcome.failure)));
+    } else {
+      parts.push(...missedMove(outcome));
     }
     return parts.join(" ");
+  }
+
+  /** What a row says about a move that did not happen: the message is gone, there are several, or the move failed. */
+  function missedMove(outcome: { move: string; failure: string }): string[] {
+    if (outcome.move === "not-found") {
+      return [t("logMoveNotFound")];
+    }
+    if (outcome.move === "ambiguous") {
+      return [t("logMoveAmbiguous")];
+    }
+    return outcome.move === "failed" ? [t("logMoveFailed", isolated(outcome.failure))] : [];
   }
 
   function act(entry: LogEntry, key: string, action: LogAction): void {
@@ -293,12 +295,8 @@ export function logSection(): Section {
       const folder = model === null ? null : folderView(model, data.move.from);
       const place = folder === null ? "folder" : backPlace(folder.specialUse);
       parts.push(place === "folder" ? tCode("logBack", place, isolated(folder?.name ?? data.move.from.path.replace(/^\//, ""))) : tCode("logBack", place));
-    } else if (outcome.move === "not-found") {
-      parts.push(t("logMoveNotFound"));
-    } else if (outcome.move === "ambiguous") {
-      parts.push(t("logMoveAmbiguous"));
-    } else if (outcome.move === "failed") {
-      parts.push(t("logMoveFailed", isolated(outcome.failure)));
+    } else {
+      parts.push(...missedMove(outcome));
     }
     return parts.join(" ");
   }
@@ -333,11 +331,11 @@ export function logSection(): Section {
 
   /** What one action of a row would do, given the decision and the lists as they are now. Its label names exactly what it changes. */
   function offerOf(entry: LogEntry, action: LogAction): Offer | null {
-    const sender = parseSender(entry.sender);
-    if (sender === null || lists === null) {
+    if (lists === null) {
       return null;
     }
-    // One of the user's own addresses: logOffer offers only Block, which moves the message and lists nobody.
+    // Null without a sender to act on. One of the user's own addresses: logOffer offers only Block, which moves the
+    // message and lists nobody.
     const offered = logOffer(lists, entry, action);
     if (offered === null) {
       return null;
@@ -534,9 +532,10 @@ export function logSection(): Section {
     const where = account.hidden ? "all" : account.value;
     // The whole name of the chosen account, for when the menu is too narrow for it.
     account.title = where === "all" ? "" : (account.selectedOptions[0]?.textContent ?? "");
+    const inWhen = inPeriod(when, now);
     const matching = entries.filter(
       (entry) =>
-        inPeriod(entry.time, when, now) &&
+        inWhen(entry.time) &&
         (where === "all" || entry.accountId === where) &&
         (filter.value === "all"
           ? true
@@ -627,6 +626,9 @@ export function logSection(): Section {
     replace(undoHint, ...(trust === undefined || block === undefined ? [t("logUndoHint")] : tNodes("logUndoHintKey", h("kbd", { text: trust }), h("kbd", { text: block }))));
   }
 
+  /** The public domains as the settings last gave them, see render. */
+  let domains: { key: string; set: Set<string> } | null = null;
+
   undoHint.textContent = t("logUndoHint");
   browser.commands.onChanged.addListener(() => void guard(drawUndoHint));
   void guard(drawUndoHint);
@@ -641,7 +643,12 @@ export function logSection(): Section {
       }
       const scopeSetting: Settings["newEntryScope"] = settings.newEntryScope;
       const entries = entriesFromArray(next.entries);
-      const publicDomains = buildPublicDomains(BUNDLED_PUBLIC_DOMAINS, settings.publicDomainsAdded, settings.publicDomainsRemoved);
+      // The public domains are built again only when the settings change them: there are some 4,800.
+      const domainsKey = JSON.stringify([settings.publicDomainsAdded, settings.publicDomainsRemoved]);
+      if (domains?.key !== domainsKey) {
+        domains = { key: domainsKey, set: buildPublicDomains(BUNDLED_PUBLIC_DOMAINS, settings.publicDomainsAdded, settings.publicDomainsRemoved) };
+      }
+      const publicDomains = domains.set;
       const own = ownAddresses(next);
       lists = { entries, publicDomains, own, ownDomains: neverBlockedDomains(own, publicDomains, entries), newEntryScope: (accountId) => (scopeSetting === "shared" ? SCOPE_ALL : accountId) };
       void guard(load);

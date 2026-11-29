@@ -1,10 +1,8 @@
 // What the page says about the state of an AI service: whether this computer allows
-// its host, and what to do when it needs attention.
+// its host and the destination its consent named.
 
 import { destinationOf, requiredOrigins } from "../ai/presets";
-import { KEY_APPROVED_DESTINATIONS } from "../core/keys";
-import { remedyFor } from "../core/problems";
-import type { Remedy } from "../core/problems";
+import { approvedDestinations, KEY_APPROVED_DESTINATIONS } from "../core/keys";
 import type { AccessPoint } from "../core/types";
 
 /** Host permission patterns and whether they are granted, as far as the page has asked. */
@@ -28,8 +26,7 @@ export function hostGranted(point: AccessPoint): boolean {
 export async function refreshGrants(points: readonly AccessPoint[]): Promise<boolean> {
   let changed = false;
   try {
-    const value = (await browser.storage.local.get(KEY_APPROVED_DESTINATIONS))[KEY_APPROVED_DESTINATIONS];
-    const next = new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
+    const next = approvedDestinations((await browser.storage.local.get(KEY_APPROVED_DESTINATIONS))[KEY_APPROVED_DESTINATIONS]);
     if (approved === null || next.size !== approved.size || [...next].some((item) => !approved?.has(item))) {
       approved = next;
       changed = true;
@@ -50,9 +47,4 @@ export async function refreshGrants(points: readonly AccessPoint[]): Promise<boo
     }
   }
   return changed;
-}
-
-/** Why a service needs attention, as far as the page knows what this computer allows. */
-export function remedyOf(point: AccessPoint): Remedy {
-  return remedyFor(point, hostGranted(point));
 }

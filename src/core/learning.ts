@@ -2,8 +2,9 @@
 
 import { isPublic, ownDomains, parseSender, smartTarget } from "./address";
 import { checkSender } from "./authResults";
-import { addEntry, entryKey, keyOf, matchSender } from "./lists";
+import { addEntry, entryKey, liftDeciding, senderEntries } from "./lists";
 import type { EntryMap } from "./lists";
+import type { AppState } from "./state";
 import { SCOPE_ALL } from "./types";
 import type { MessageInfo, Scope, Sender } from "./types";
 
@@ -41,16 +42,8 @@ export function learnRecipient(ctx: LearnContext, rawAddress: string): LearnStat
   if (ctx.ownAddresses.has(recipient.address)) {
     return "own";
   }
-  for (const scope of new Set([ctx.accountId, SCOPE_ALL])) {
-    for (const key of [
-      entryKey("address", recipient.address, scope),
-      entryKey("domain", recipient.domain, scope),
-    ]) {
-      const entry = ctx.entries.get(key);
-      if (entry !== undefined && entry.list === "black" && entry.source === "manual") {
-        return "manual-block";
-      }
-    }
+  if ([...senderEntries(ctx.entries, recipient, ctx.accountId).values()].some((entry) => entry.list === "black" && entry.source === "manual")) {
+    return "manual-block";
   }
   const target = smartTarget(recipient, ctx.publicDomains);
   const result = addEntry(
@@ -62,15 +55,7 @@ export function learnRecipient(ctx: LearnContext, rawAddress: string): LearnStat
   // that would still decide this recipient: an account-scoped entry while new entries
   // are shared, or an address entry from when the domain was public. Manual blocks
   // were excluded above and are never touched.
-  let removed = false;
-  for (;;) {
-    const deciding = matchSender(ctx.entries, recipient, ctx.accountId);
-    if (deciding === null || deciding.list === "white" || deciding.source !== "ai") {
-      break;
-    }
-    ctx.entries.delete(keyOf(deciding));
-    removed = true;
-  }
+  const removed = liftDeciding(ctx.entries, recipient, ctx.accountId, (entry) => entry.list !== "white" && entry.source === "ai").length > 0;
   if (result === "added") {
     return "added";
   }
@@ -108,6 +93,18 @@ export async function recipientsOf(
   return { addresses, unreadable };
 }
 
+/** learnRecipients for a message the user sent from an account, into the scope of new entries. */
+export function learnRecipientsOf(
+  state: Pick<AppState, "entries" | "publicDomains" | "newEntryScope">,
+  own: ReadonlySet<string>,
+  accountId: string,
+  source: LearnContext["source"],
+  now: number,
+  addresses: readonly string[],
+): LearnSummary {
+  return learnRecipients({ entries: state.entries, publicDomains: state.publicDomains, ownAddresses: own, accountId, scope: state.newEntryScope(accountId), source, now }, addresses);
+}
+
 export function learnRecipients(ctx: LearnContext, rawAddresses: readonly string[]): LearnSummary {
   let changed = 0;
   for (const raw of rawAddresses) {
@@ -125,7 +122,7 @@ export function learnRecipients(ctx: LearnContext, rawAddresses: readonly string
  * message it sent carries none of them; a copy that holds one came in from outside. Received lines are not among
  * them: many servers keep them on mail the user submitted.
  */
-export const DELIVERY_HEADERS = ["delivered-to", "x-original-to", "authentication-results", "received-spf", "arc-seal", "arc-authentication-results", "x-spam-status", "x-spam-flag"] as const;
+const DELIVERY_HEADERS = ["delivered-to", "x-original-to", "authentication-results", "received-spf", "arc-seal", "arc-authentication-results", "x-spam-status", "x-spam-flag"] as const;
 
 /** Exchange's mark of a message it took in from outside without a sign-in, which it writes on delivery only. */
 const EXCHANGE_AUTH_AS = "x-ms-exchange-organization-authas";
@@ -171,6 +168,17 @@ export async function sentByUser(authors: readonly (Sender | null)[], headers: (
   return authors.every(
     (author) => author !== null && own.has(author.address) && checkSender(read["authentication-results"], author, true, context.usualId, context.usualCount).kind === "verified",
   );
+}
+
+/** sentByUser for a copy in a Sent folder of an account, with what is known now of the server of that account. */
+export function sentCopyByUser(
+  state: Pick<AppState, "publicDomains" | "authServ">,
+  own: ReadonlySet<string>,
+  accountId: string,
+  authors: readonly (Sender | null)[],
+  headers: () => Promise<Record<string, string[]>>,
+): Promise<boolean> {
+  return sentByUser(authors, headers, { own, publicDomains: state.publicDomains, usualId: state.authServ.usual(accountId), usualCount: state.authServ.usualCount(accountId) });
 }
 
 /** ownDomains, kept per set of the user's addresses while the public domains stay the same: a scan asks for every message. */

@@ -3,11 +3,10 @@
 import { ownDomains, smartTarget } from "./address";
 import type { CommandName } from "./commandNames";
 import type { EffectiveSender } from "./forward";
-import { entryKey, keyOf, matchSender, senderEntries, writtenAt } from "./lists";
+import { entryKey, keyOf, liftDeciding, matchSender, senderEntries, writtenAt } from "./lists";
 import type { EntryMap } from "./lists";
 import { sameFolder } from "./ports";
 import type { AppState } from "./state";
-import { SCOPE_ALL } from "./types";
 import type { Entry, ListName, MessageInfo, Scope, Sender, Target } from "./types";
 
 export interface CommandMessage {
@@ -93,7 +92,7 @@ interface CommandEffect {
  * (see EffectiveSender.failed), so a block command changes nothing on the lists and the entry deciding it stays.
  */
 export function commandEffect(
-  state: Pick<AppState, "settings" | "publicDomains" | "entries">,
+  state: Pick<AppState, "settings" | "publicDomains" | "entries" | "newEntryScope">,
   command: CommandName,
   sender: Sender,
   accountId: string,
@@ -101,7 +100,7 @@ export function commandEffect(
 ): CommandEffect {
   const list: ListName = command.startsWith("block") ? "black" : "white";
   const target = commandTarget(state, command, sender);
-  const scope: Scope = state.settings.newEntryScope === "shared" ? SCOPE_ALL : accountId;
+  const scope = state.newEntryScope(accountId);
   if (failed && list === "black") {
     return { target, scope, change: "none", lifted: [], kept: matchSender(state.entries, sender, accountId) };
   }
@@ -109,15 +108,7 @@ export function commandEffect(
   const existing = state.entries.get(key);
   const after = senderEntries(state.entries, sender, accountId);
   after.set(key, { list, kind: target.kind, value: target.value, scope, source: "manual", addedAt: 0 });
-  const lifted: Entry[] = [];
-  for (;;) {
-    const deciding = matchSender(after, sender, accountId);
-    if (deciding === null || deciding.list === list) {
-      break;
-    }
-    lifted.push(deciding);
-    after.delete(keyOf(deciding));
-  }
+  const lifted = liftDeciding(after, sender, accountId, (entry) => entry.list !== list);
   const deciding = matchSender(state.entries, sender, accountId);
   const kept = deciding !== null && deciding.list !== list && after.get(keyOf(deciding)) === deciding ? deciding : null;
   return { target, scope, change: existing === undefined ? "added" : existing.list === list ? "none" : "moved", lifted, kept };
@@ -143,6 +134,11 @@ export function identityDomains(entries: EntryMap): Set<string> {
   return domains;
 }
 
+/** The domains never put on the black list as a whole: those of the user's own addresses and of the identity entries of the lists. */
+export function neverBlockedDomains(own: Iterable<string>, publicDomains: ReadonlySet<string>, entries: EntryMap): Set<string> {
+  return new Set([...ownDomains(own, publicDomains), ...identityDomains(entries)]);
+}
+
 /**
  * The entry a command adds for a sender, and whether the command works on the domain. The domain of one of the
  * user's own addresses (`own`, by default those the lists know of) is never put on the black list: a block command
@@ -152,13 +148,14 @@ export function commandTarget(
   state: Pick<AppState, "settings" | "publicDomains" | "entries">,
   command: CommandName,
   sender: Sender,
-  own: ReadonlySet<string> = identityDomains(state.entries),
+  own?: ReadonlySet<string>,
 ): Target {
   if (!command.endsWith("domain")) {
     return { kind: "address", value: sender.address };
   }
   const target: Target = state.settings.smart ? smartTarget(sender, state.publicDomains) : { kind: "domain", value: sender.domain };
-  return command.startsWith("block") && target.kind === "domain" && own.has(target.value) ? { kind: "address", value: sender.address } : target;
+  // The lists are looked through for the identity domains only when a block would list a domain.
+  return command.startsWith("block") && target.kind === "domain" && (own ?? identityDomains(state.entries)).has(target.value) ? { kind: "address", value: sender.address } : target;
 }
 
 /**
@@ -192,15 +189,12 @@ export function applyCommand(
     undo: { remove: [], restore: [], written: [] },
   };
   const seen = new Set<string>();
-  const own = ownDomains(ownAddresses, state.publicDomains);
-  for (const domain of identityDomains(state.entries)) {
-    own.add(domain);
-  }
+  const own = neverBlockedDomains(ownAddresses, state.publicDomains, state.entries);
   /** Every key the command touches, with the entry that held it before. The first touch counts. */
   const before = new Map<string, Entry | undefined>();
-  const touch = (key: string): void => {
+  const touch = (key: string, held = state.entries.get(key)): void => {
     if (!before.has(key)) {
-      before.set(key, state.entries.get(key));
+      before.set(key, held);
     }
   };
 
@@ -249,13 +243,8 @@ export function applyCommand(
       }
       // The command is the user's newest decision about this sender. An older entry
       // of the other list that would still decide this sender is removed.
-      for (;;) {
-        const deciding = matchSender(state.entries, sender, item.message.accountId);
-        if (deciding === null || deciding.list === list) {
-          break;
-        }
-        touch(keyOf(deciding));
-        state.removeEntry(keyOf(deciding));
+      for (const deciding of liftDeciding(state.entries, sender, item.message.accountId, (entry) => entry.list !== list)) {
+        touch(keyOf(deciding), deciding);
         plan.entriesChanged = true;
         if (!plan.lifted.some((entry) => keyOf(entry) === keyOf(deciding))) {
           plan.lifted.push(deciding);

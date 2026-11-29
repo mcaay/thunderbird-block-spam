@@ -4,6 +4,7 @@
 
 import { isIpLiteral, normalizeDomain, registrableDomain } from "./address";
 import type { KeyValueStore } from "./ports";
+import { isRecord } from "./settings";
 import type { Sender } from "./types";
 
 /** The longest summary of the results that the log keeps. */
@@ -329,14 +330,7 @@ export function authSample(values: readonly string[] | undefined, received: read
       return null;
     }
   }
-  let count = 0;
-  for (const value of list) {
-    if ((parseAuthenticationResults(value).authservId ?? NO_ID) !== id) {
-      break;
-    }
-    count += 1;
-  }
-  return { id, count };
+  return { id, count: serverHeaders(list, id)?.length ?? 0 };
 }
 
 /**
@@ -553,9 +547,9 @@ export class AuthServMemory {
     raw: unknown,
   ) {
     this.accounts = new Map();
-    if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
-      for (const [accountId, value] of Object.entries(raw as Record<string, unknown>)) {
-        if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    if (isRecord(raw)) {
+      for (const [accountId, value] of Object.entries(raw)) {
+        if (!isRecord(value)) {
           continue;
         }
         const { usual, samples } = value as { usual?: unknown; samples?: unknown };

@@ -6,6 +6,8 @@
 // or found no sent mail in an account it was to read, the wish is dropped and the page
 // says why.
 
+import { isRecord } from "./settings";
+
 type WishOutcomeKind = "on" | "cancelled" | "errors" | "empty";
 
 export interface WishOutcome {
@@ -66,10 +68,6 @@ export function isNoWish(wish: ProtectionWish): boolean {
     wish.noVerdict === null &&
     wish.noVerdictOutcome === null
   );
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isTime(value: unknown): value is number {

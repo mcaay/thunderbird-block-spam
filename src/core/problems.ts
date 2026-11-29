@@ -87,7 +87,12 @@ export class UnresolvedForwardIndex {
     if (entry.test || entry.via === "" || entry.sender !== "" || (entry.sentTo?.length ?? 0) === 0) {
       return;
     }
-    this.times.set(entry.via, [...(this.times.get(entry.via) ?? []), entry.time]);
+    const times = this.times.get(entry.via);
+    if (times === undefined) {
+      this.times.set(entry.via, [entry.time]);
+    } else {
+      times.push(entry.time);
+    }
   }
 
   clear(): void {

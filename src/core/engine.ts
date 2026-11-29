@@ -2,20 +2,20 @@
 // Everything here works against ports, so it runs unchanged under test.
 
 import { addressLike, normalizeAddress, parseSender } from "./address";
-import { AccessPointError, capRefused, onToolHold, OUTPUT_CAPS } from "./chain";
+import { AccessPointError, capRefused, clearFailure, onToolHold, OUTPUT_CAPS, requestOf, sameRequest } from "./chain";
 import { COMMANDS } from "./commandNames";
 import type { CommandName } from "./commandNames";
 import { applyCommand, commandEffect, commandTarget, isOwnCopy, undoneEntries } from "./commands";
 import type { CommandMessage, CommandPlan, UndoneEntry } from "./commands";
-import { decideMessage, errorText, isDeferred, listedByVerdict, MessageReader, REASONS, repliesToOwn, scorePayload } from "./decision";
+import { attemptsDetail, decideMessage, entryDetail, errorText, isDeferred, listedByVerdict, MessageReader, repliesToOwn, scorePayload } from "./decision";
 import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders } from "./folders";
-import { forwardKeptAway } from "./forward";
-import type { EffectiveSender } from "./forward";
-import { learnRecipients, recipientsOf, sentByUser, syncIdentities } from "./learning";
+import { coAuthorsOf, forwardKeptAway } from "./forward";
+import { learnRecipientsOf, recipientsOf, sentCopyByUser, syncIdentities } from "./learning";
 import { entryKey, keyOf, matchSender, sameEntry, writtenAt } from "./lists";
-import { logEntry, REASON_SENT_UNREADABLE, REASON_UNDECIDED } from "./log";
+import { logEntry } from "./log";
+import { REASON_SENT_UNREADABLE, REASON_UNDECIDED, REASONS } from "./reasons";
 import { applyLogAction, expectsMove } from "./logAction";
 import type { LogAction, LogChange } from "./logAction";
 import { moveMessages } from "./move";
@@ -23,7 +23,7 @@ import { SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort } from "./ports";
 import { folderKey, FolderNotFound, sameFolder } from "./ports";
 import { legacyProcessedId, PROCESSED_KEEP_DAYS, processedId } from "./processed";
-import { forwardResolution, requestOf, reserveThenCheck, sameRequest, TryCounter } from "./recent";
+import { forwardResolution, reserveThenCheck, TryCounter } from "./recent";
 import { isSpam } from "./score";
 import type { AppState, ProcessedKind } from "./state";
 import type { AccessPoint, Entry, FolderRef, ListName, LogEntry, MessageInfo, OutputCap, Scope, Sender, Settings, Target } from "./types";
@@ -100,11 +100,8 @@ export interface ScanProgress {
   folder: FolderRef | null;
   scanned: number;
   added: number;
-  /**
-   * Messages read that the user did not write (see Engine.writtenByUser), so that nobody was learned from them. Missing
-   * before the scan reports for the first time.
-   */
-  skipped?: number;
+  /** Messages read that the user did not write (see Engine.writtenByUser), so that nobody was learned from them. */
+  skipped: number;
   errors: string[];
   /**
    * How many messages the scan will read, when that is known: the Sent folders say how
@@ -233,7 +230,7 @@ export type MoveResult = "none" | "moved" | "not-found" | "ambiguous" | "no-fold
 export interface LogActionUndo {
   accountId: string;
   messageId: string;
-  /** The exact copy the action moved, see CommandMove.copy. Missing when it moved nothing, and in older records. */
+  /** The exact copy the action moved, see CommandMove.copy. Missing when it moved nothing. */
   copy?: string;
   /** Keys of entries to remove. */
   remove: string[];
@@ -293,16 +290,6 @@ function heldBefore(undo: { remove: readonly string[]; restore: readonly Entry[]
   return before;
 }
 
-/**
- * The other authors of a message, as decideMessage takes them: every author From names besides the sender, also the
- * outer authors of a wrapped forward, and every other mailbox of the source that names its original sender. Only this
- * message's own forwarding mailbox is left out.
- */
-function coAuthorsOf(effective: EffectiveSender): Sender[] {
-  return [...(effective.authors ?? []), ...(effective.originalAuthors ?? [])].filter(
-    (author) => author.address !== effective.sender?.address && author.address !== effective.forwarder,
-  );
-}
 
 /** True while the screening sweep may release mail: protection is on. */
 function sweepsNow(settings: Settings): boolean {
@@ -425,8 +412,6 @@ export class Engine {
    * only means more watches.
    */
   private readonly sentFailures = new TryCounter(SENT_UNREADABLE_WATCHES);
-  /** The headers the tick read to tell when a message arrived, so that its decision does not read them again. */
-  private readHeaders: { id: number; headers: Promise<Record<string, string[]>> } | null = null;
 
   constructor(private readonly deps: EngineDeps) {}
 
@@ -482,7 +467,7 @@ export class Engine {
       routeApproved: this.deps.routeApproved,
       now: this.deps.now,
       accountName: context.accountName,
-      junkFolder: async (accountId) => context.junk(accountId),
+      junkFolder: (accountId) => context.junk(accountId),
       sentUnread: (accountId) => this.sentUnread.has(accountId),
       own: context.own,
       specialFolders: { sent: context.sentDefaults, inbox: context.inboxes, junk: context.junkFolders },
@@ -550,13 +535,11 @@ export class Engine {
     await this.watchSentFolders(context);
     if (state.settings.protection) {
       // Once a day, and at startup: reading the newest messages costs a read of each whole folder, which on a large
-      // Inbox is too much to do every hour.
+      // Inbox is too much to do at every check.
       const newest = options.sweep === true || state.lastTick === null || Math.floor(started / DAY_MS) !== Math.floor(state.lastTick / DAY_MS);
       await this.handleMonitoredFolders(context, started, newest);
     }
-    if (state.whiteAdded) {
-      await this.sweepScreening(context);
-    }
+    await this.sweepIfNeeded(context);
     await state.setLastTick(started);
     await state.pruneProcessed(started);
   }
@@ -710,9 +693,8 @@ export class Engine {
       return { error };
     }
     const { state, mail } = this.deps;
-    const context = { own, publicDomains: state.publicDomains, usualId: state.authServ.usual(message.accountId), usualCount: state.authServ.usualCount(message.accountId) };
     try {
-      return await sentByUser(authors.map(parseSender), () => mail.headers(message.id), context);
+      return await sentCopyByUser(state, own, message.accountId, authors.map(parseSender), () => mail.headers(message.id));
     } catch (error) {
       this.warn("The headers of a sent message could not be read", error);
       return { error };
@@ -720,63 +702,43 @@ export class Engine {
   }
 
   /**
-   * Learns the To, Cc and Bcc recipients of one sent message. A message of a Sent folder (`live` false) teaches only
-   * when the user wrote it, see writtenByUser; `skipped` says that it did not. Returns the number of changed entries,
-   * and the first failure of the address parser (an exception, not a value that holds no address), or null.
+   * Learns the To, Cc and Bcc recipients of one message of a Sent folder, only when the user wrote it, see
+   * writtenByUser; `skipped` says that it did not. Returns the number of changed entries, and the first failure of the
+   * address parser (an exception, not a value that holds no address), or null.
    */
   private async learnMessage(
     message: MessageInfo,
     own: ReadonlySet<string>,
     source: "sent" | "scan",
-    live = false,
   ): Promise<{ changed: number; unreadable: { error: unknown } | null; skipped: boolean }> {
-    const { state, now } = this.deps;
-    if (!live) {
-      const written = await this.writtenByUser(message, own);
-      if (written !== true) {
-        return { changed: 0, unreadable: written === false ? null : written, skipped: written === false };
-      }
+    const written = await this.writtenByUser(message, own);
+    if (written !== true) {
+      return { changed: 0, unreadable: written === false ? null : written, skipped: written === false };
     }
+    return { ...(await this.learnRecipientsOf(message, own, source)), skipped: false };
+  }
+
+  /** Learns the To, Cc and Bcc recipients of a message the user sent, see learnMessage. */
+  private async learnRecipientsOf(
+    message: Pick<MessageInfo, "accountId" | "recipients" | "ccList" | "bccList">,
+    own: ReadonlySet<string>,
+    source: "sent" | "scan",
+  ): Promise<{ changed: number; unreadable: { error: unknown } | null }> {
+    const { state, now } = this.deps;
     const { addresses, unreadable } = await recipientsOf(message, (raw) =>
       this.parsedAddresses(raw).catch((error: unknown) => {
         this.warn("A recipient could not be parsed", error);
         throw error;
       }),
     );
-    const { changed } = learnRecipients(
-      {
-        entries: state.entries,
-        publicDomains: state.publicDomains,
-        ownAddresses: own,
-        accountId: message.accountId,
-        scope: state.newEntryScope(message.accountId),
-        source,
-        now: now(),
-      },
-      addresses,
-    );
-    return { changed, unreadable, skipped: false };
+    return { changed: learnRecipientsOf(state, own, message.accountId, source, now(), addresses).changed, unreadable };
   }
 
-  /** Live send: teaches the recipients immediately. */
+  /** Live send: teaches the recipients immediately. The user just sent the message, so who wrote it is not asked. */
   async learnFromSend(accountId: string, rawRecipients: readonly string[]): Promise<void> {
     const { state } = this.deps;
     const context = await this.context();
-    const message: MessageInfo = {
-      id: 0,
-      accountId,
-      folder: null,
-      headerMessageId: "",
-      author: "",
-      recipients: [...rawRecipients],
-      ccList: [],
-      bccList: [],
-      subject: "",
-      date: 0,
-      size: 0,
-      read: true,
-    };
-    if ((await this.learnMessage(message, context.own, "sent", true)).changed > 0) {
+    if ((await this.learnRecipientsOf({ accountId, recipients: [...rawRecipients], ccList: [], bccList: [] }, context.own, "sent")).changed > 0) {
       state.whiteAdded = true;
       await state.saveEntries();
       await this.sweepScreening(context);
@@ -863,7 +825,7 @@ export class Engine {
         if (seen.done || tried.has(seen.id)) {
           continue;
         }
-        const arrival = await this.arrival(message);
+        const { time: arrival, headers } = await this.arrival(message);
         if (byArrival && arrival === 0) {
           // Nothing tells when it arrived: the date window decides about it. Only a message the window will never
           // see is recorded, so that it is not read again; one inside the window may have been left for the next
@@ -879,7 +841,7 @@ export class Engine {
           continue;
         }
         tried.add(seen.id);
-        await this.handleIncoming(context, message, seen);
+        await this.handleIncoming(context, message, seen, headers);
       }
       // The next page is read only while the folder is still monitored.
       return this.monitors(context, folder);
@@ -893,7 +855,8 @@ export class Engine {
    * folders first, so that a reply to mail the user sent from a phone or webmail comes from someone on the white list
    * once Thunderbird holds that mail in a Sent folder. They are read from the last watch that read them (see
    * watchSentFolders), so that each new message costs only what was sent since, also while the periodic check is off.
-   * Mail that arrived before the second in which protection was switched on is never handled.
+   * Mail that arrived before protection was switched on, as a whole or again by hand for its account (the later second
+   * of the two), is never handled.
    */
   async handleNewMail(folder: FolderRef, pages: AsyncIterable<MessageInfo[]>): Promise<void> {
     const { state } = this.deps;
@@ -921,10 +884,18 @@ export class Engine {
         if (seen.done || tried.has(seen.id)) {
           continue;
         }
-        if (message.date === 0 || message.date >= protectionOnAt || (await this.arrivedSince(message, protectionOnAt))) {
-          tried.add(seen.id);
-          await this.handleIncoming(context, message, seen);
+        // The Date header is written by the sender, so a message dated before protection was switched on may still have
+        // arrived since: the newest Received header, written by the receiving server, tells.
+        let headers: Promise<Record<string, string[]>> | undefined;
+        if (message.date !== 0 && message.date < protectionOnAt) {
+          const arrival = await this.arrival(message);
+          if (arrival.time === 0 || arrival.time < protectionOnAt) {
+            continue;
+          }
+          headers = arrival.headers;
         }
+        tried.add(seen.id);
+        await this.handleIncoming(context, message, seen, headers);
       }
       if (!this.monitors(context, folder)) {
         return;
@@ -933,29 +904,24 @@ export class Engine {
   }
 
   /**
-   * The Date header is written by the sender, so a message dated before a moment may
-   * still have arrived at or after it. The newest Received header is written by the
-   * receiving server and tells when the message really arrived.
+   * When a message arrived, by its newest Received header (0 when that cannot be told), and the headers read for it,
+   * which its decision takes so that it does not read them again.
    */
-  private async arrivedSince(message: MessageInfo, time: number): Promise<boolean> {
-    const arrival = await this.arrival(message);
-    return arrival !== 0 && arrival >= time;
-  }
-
-  /** When a message arrived, by its newest Received header. 0 when that cannot be told. The headers are kept for its decision. */
-  private async arrival(message: MessageInfo): Promise<number> {
+  private async arrival(message: MessageInfo): Promise<{ time: number; headers: Promise<Record<string, string[]>> }> {
     const headers = this.deps.mail.headers(message.id);
-    this.readHeaders = { id: message.id, headers };
     try {
       const received = (await headers)["received"]?.[0];
-      return received === undefined ? 0 : receivedTime(received);
+      return { time: received === undefined ? 0 : receivedTime(received), headers };
     } catch {
-      return 0;
+      return { time: 0, headers };
     }
   }
 
-  /** `checked`: whether it was handled already, as the tick found right before, with nothing handled since. */
-  private async handleIncoming(context: Context, message: MessageInfo, checked?: { id: string; done: boolean }): Promise<void> {
+  /**
+   * `checked`: whether it was handled already, as the tick found right before, with nothing handled since. `headers`:
+   * the headers read already to tell when it arrived.
+   */
+  private async handleIncoming(context: Context, message: MessageInfo, checked?: { id: string; done: boolean }, headers?: Promise<Record<string, string[]>>): Promise<void> {
     const { state, now } = this.deps;
     const { id, done } = checked ?? (await this.seen("in", message));
     if (done) {
@@ -965,16 +931,15 @@ export class Engine {
     const sent: Dispatch[] = [];
     let entry: LogEntry;
     try {
-      entry = await decideMessage(this.decisionDeps(context, sent), message, this.readHeaders?.id === message.id ? this.readHeaders.headers : undefined);
+      entry = await decideMessage(this.decisionDeps(context, sent), message, headers);
     } catch (error) {
       // Every failure leaves mail where it is. The message is not retried.
       entry = logEntry(message, now(), context.accountName(message.accountId), {
-        reason: "failed",
+        reason: REASONS.failed,
         detail: errorText(error),
         observed: state.settings.observation,
       });
     }
-    this.readHeaders = null;
     if (isDeferred(entry)) {
       if (!listedByVerdict(entry, state.entries)) {
         // The decision was not made (something changed meanwhile): the message is not recorded as processed, so that
@@ -1001,10 +966,10 @@ export class Engine {
     await state.log(entry, { kind: "in", ids: [id], now: now() });
   }
 
-  /** Runs the screening sweep when a white list entry was added since the last one. */
-  async sweepIfNeeded(): Promise<void> {
+  /** Runs the screening sweep when a white list entry was added since the last one, in `context` when given. */
+  async sweepIfNeeded(context?: Context): Promise<void> {
     if (this.deps.state.whiteAdded) {
-      await this.sweepScreening(await this.context());
+      await this.sweepScreening(context ?? (await this.context()));
     }
   }
 
@@ -1099,7 +1064,7 @@ export class Engine {
                 outcome: "released",
                 action: "inbox",
                 reason: REASONS.whitelisted,
-                detail: `${match.value} [${match.scope}]`,
+                detail: entryDetail(match),
                 ...copyOf(message, await processedId(message)),
               }),
             });
@@ -1250,7 +1215,7 @@ export class Engine {
             const learned = await this.learnMessage(message, context.own, "scan");
             changed += learned.changed;
             if (learned.skipped) {
-              progress.skipped = (progress.skipped ?? 0) + 1;
+              progress.skipped += 1;
             }
             if (learned.unreadable !== null && !unreadable) {
               unreadable = true;
@@ -1306,8 +1271,8 @@ export class Engine {
     const screening = new Set(state.settings.screeningFolders.map(folderKey));
     const selected: CommandMessage[] = [];
     for (const message of messages) {
-      // A sender whose From the server failed is listed all the same, and the command says so.
-      const effective = await new MessageReader(mail, message).effectiveSender(state, true);
+      // A sender whose From the server failed is listed all the same by Block, and the command says so: only Block reads it.
+      const effective = await new MessageReader(mail, message).effectiveSender(state, command.startsWith("block"));
       const location = context.isJunk(message.folder)
         ? "junk"
         : message.folder !== null && screening.has(folderKey(message.folder))
@@ -1364,9 +1329,7 @@ export class Engine {
       }
     }
 
-    if (state.whiteAdded) {
-      await this.sweepScreening(context);
-    }
+    await this.sweepIfNeeded(context);
     return outcome;
   }
 
@@ -1443,7 +1406,6 @@ export class Engine {
    * copy matches.
    */
   async undoCommand(undo: CommandUndo): Promise<CommandUndoOutcome> {
-    const { state } = this.deps;
     const context = await this.context();
     const lists = await this.takeBackStored(undo);
     const outcome: CommandUndoOutcome = { moved: 0, notFound: 0, ambiguous: 0, failures: [], back: [], entries: lists.entries, kept: lists.kept };
@@ -1460,9 +1422,7 @@ export class Engine {
         outcome.notFound += 1;
       }
     }
-    if (state.whiteAdded) {
-      await this.sweepScreening(context);
-    }
+    await this.sweepIfNeeded(context);
     return outcome;
   }
 
@@ -1667,9 +1627,7 @@ export class Engine {
     }
     const readBefore = read !== null && moved.changed ? { readBefore: !read } : {};
 
-    if (state.whiteAdded) {
-      await this.sweepScreening(context);
-    }
+    await this.sweepIfNeeded(context);
     return {
       list: plan.list,
       change: plan.change,
@@ -1693,7 +1651,6 @@ export class Engine {
    * came from. `kept` names the entries that were changed since and left as they are.
    */
   async undoLogAction(undo: LogActionUndo): Promise<{ move: MoveResult; failure: string; kept: string[] }> {
-    const { state } = this.deps;
     const context = await this.context();
     const lists = await this.takeBackStored(undo);
     let moved: { move: MoveResult; failure: string } = { move: "none", failure: "" };
@@ -1701,9 +1658,7 @@ export class Engine {
     if (move !== null) {
       moved = await this.moveLogged(undo.accountId, undo.messageId, undo.copy, (folder) => sameFolder(folder, move.to), move.from, move.readBefore ?? null);
     }
-    if (state.whiteAdded) {
-      await this.sweepScreening(context);
-    }
+    await this.sweepIfNeeded(context);
     return { move: moved.move, failure: moved.failure, kept: lists.kept };
   }
 
@@ -1787,7 +1742,7 @@ export class Engine {
       } catch (error) {
         // The mail may have gone out before the failure: an entry says where, and the failure goes on as before.
         if (sent.length > 0) {
-          await state.log(tested({ outcome: "error", reason: "failed", detail: errorText(error) }));
+          await state.log(tested({ outcome: "error", reason: REASONS.failed, detail: errorText(error) }));
         } else {
           await state.settleDispatches(copy, true).catch(() => undefined);
         }
@@ -1796,7 +1751,7 @@ export class Engine {
       const entry = tested({
         outcome: "no-verdict",
         reason: !allowed(message) ? REASONS.aiOffAccount : forwardKept() ? REASONS.forwardUnresolved : testReason(result),
-        detail: result.attempts.map((attempt) => `${attempt.accessPoint}: ${attempt.error}`).join("; "),
+        detail: attemptsDetail(result),
       });
       if (result.verdict === null) {
         summary.failed += 1;
@@ -1854,12 +1809,8 @@ export class Engine {
       // Read when the answer is there: a hold after a tool call that another request set meanwhile stays too.
       const held = onToolHold(point);
       if (current && ((point.needsAttention && !held) || point.cooldownUntil !== 0 || (point.lastError !== "" && !held))) {
-        point.needsAttention = held;
-        if (!held) {
-          delete point.hold;
-        }
+        clearFailure(point, held);
         point.cooldownUntil = 0;
-        point.lastError = held ? point.lastError : "";
         changed = true;
       }
       if (changed) {

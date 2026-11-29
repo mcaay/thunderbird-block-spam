@@ -7,13 +7,15 @@
 import type { CommandName } from "../core/commandNames";
 import { physicalFolder } from "../core/folders";
 import { processedId } from "../core/processed";
+import { REASONS } from "../core/reasons";
 import type { SenderInfo } from "../core/engine";
 import { KEY_ACCESS_POINTS, KEY_SETTINGS, logEntryKey } from "../core/keys";
 import { storedSettings } from "../core/settings";
-import { findProblems, protectionState } from "../core/problems";
-import type { AccountFacts, Problem, UnresolvedForwards } from "../core/problems";
+import { protectionState } from "../core/problems";
+import type { AccountFacts, Problem } from "../core/problems";
 import type { AccessPoint, Entry, LogEntry, Settings } from "../core/types";
-import { hostGranted, refreshGrants } from "../options/aiState";
+import { refreshGrants } from "../options/aiState";
+import { problemsOf } from "../options/problems";
 import { address, addressed, button, byId, errorText, h, iconButton, named, replace, setUnavailable, tNodes } from "../options/dom";
 import type { Child } from "../options/dom";
 import { formatFullTime, formatLogTime, formatScore, formatShortTime } from "../options/format";
@@ -24,7 +26,7 @@ import type { ShortcutKeys } from "../options/shortcutKeys";
 import { drawState } from "../options/state";
 import { localizePage, stringsLocale, t, tCode, tn } from "../tb/i18n";
 import { commandTitle } from "../tb/commandText";
-import { confirmText, readDestinations } from "./destinations";
+import { confirmText } from "./destinations";
 import type { Destination } from "./destinations";
 import { messagePages } from "../tb/mail";
 import { problemLines } from "../tb/stateText";
@@ -48,7 +50,7 @@ const footer = h("section", { class: "footer" });
 let lastCommand: { record: CommandRecord; own: boolean } | null = null;
 /** What Undo did. Shown in place of the command it took back. */
 let undone: { lines: string[]; failed: boolean } | null = null;
-let shortcuts: ShortcutKeys = { mac: false, keys: new Map() };
+let shortcuts: ShortcutKeys = { keys: new Map() };
 let log: LogEntry[] = [];
 
 async function activeTabId(): Promise<number | null> {
@@ -93,20 +95,12 @@ async function accountFacts(): Promise<AccountFacts[]> {
 }
 
 /** The warnings the Overview of the settings page shows at the moment, one per cause. They matter here while protection is on. */
-async function currentProblems(
-  settings: Settings,
-  accessPoints: AccessPoint[],
-  accounts: AccountFacts[],
-  scanNeeded: boolean,
-  scoringPausedUntil: number | null,
-  unresolvedForwards: readonly UnresolvedForwards[],
-  consentCarried: boolean,
-): Promise<Problem[]> {
+async function currentProblems(settings: Settings, accessPoints: AccessPoint[], accounts: AccountFacts[], status: Status): Promise<Problem[]> {
   if (!settings.protection) {
     return [];
   }
   await refreshGrants(accessPoints.filter((point) => point.enabled && point.needsAttention)).catch(() => false);
-  return findProblems({ settings, accessPoints, accounts, scanNeeded, hostGranted, now: Date.now(), scoringPausedUntil, unresolvedForwards, consentCarried });
+  return problemsOf({ settings, accessPoints, accounts, status });
 }
 
 /**
@@ -242,7 +236,7 @@ function commandButton(label: string, name: string, command: CommandName, tabId:
           return;
         }
         undone = null;
-        lastCommand = { record: { id: "", time: Date.now(), source: "popup", lines: [errorText(error)], failed: true, undoable: false }, own: true };
+        lastCommand = { record: { id: "", time: Date.now(), lines: [errorText(error)], failed: true, undoable: false }, own: true };
       }
       drawCommand(tabId);
       log = await logReader.load();
@@ -317,9 +311,8 @@ async function legacyEntryIsThis(sender: SenderInfo | null): Promise<boolean> {
   }
 }
 
-/** What Block Spam decided about the selected message, as a row that opens its entry in the log. */
-function decisionOf(sender: SenderInfo, legacy: boolean): HTMLElement | null {
-  const entry = decisionEntry(sender, legacy);
+/** What Block Spam decided about the selected message (see decisionEntry), as a row that opens its entry in the log. */
+function decisionOf(entry: LogEntry | undefined): HTMLElement | null {
   if (entry === undefined) {
     return null;
   }
@@ -327,7 +320,7 @@ function decisionOf(sender: SenderInfo, legacy: boolean): HTMLElement | null {
   const time = formatShortTime(entry.time, Date.now());
   // The row says the reason, not only its tooltip, where the message was left where it is and sent nowhere: "No
   // verdict" alone would not say why.
-  const said = ["sender-failed", "unreadable", "several-authors", "forward-unresolved", "reply-to-own", "reply-unchecked"].includes(entry.reason);
+  const said = ([REASONS.senderFailed, REASONS.unreadable, REASONS.severalAuthors, REASONS.forwardUnresolved, REASONS.replyToOwn, REASONS.replyUnchecked] as string[]).includes(entry.reason);
   const row = h(
     "button",
     {
@@ -377,7 +370,8 @@ async function drawSelection(tabId: number | null, quiet = false): Promise<void>
   const unchanged = (command: CommandName): boolean => sender?.unchanged.includes(command) === true;
   // A message the receiving server says was forged: trusting its sender also lets forged mail from it in, and the
   // trust buttons say so.
-  const forged = !many && sender !== null && decisionEntry(sender, legacy)?.forged === true;
+  const decided = !many && sender !== null ? decisionEntry(sender, legacy) : undefined;
+  const forged = decided?.forged === true;
   const title = (command: CommandName): string => {
     const target = sender?.effects[command]?.target;
     if (forged && command.startsWith("trust") && target !== undefined) {
@@ -420,7 +414,7 @@ async function drawSelection(tabId: number | null, quiet = false): Promise<void>
       // What the lists say about this sender, and what was decided about this very message.
       parts.push(listLine(sender.deciding));
     }
-    parts.push(decisionOf(sender, legacy));
+    parts.push(decisionOf(decided));
     if (sender.address === "") {
       parts.push(h("p", { class: "description", text: t("popupUnknownSender") }));
     } else if (sender.domainTarget?.kind === "domain") {
@@ -517,7 +511,7 @@ function showScoreMessage(message: string, isError = false, withLog = false): vo
 }
 
 /** Confirmation: the content of the selected messages, and how many they are, is sent to the services named, in their order. */
-function confirmScoring(tabId: number, count: number, token: string, withoutAi: number, destinations: readonly Destination[] | undefined, repliesKept: boolean): void {
+function confirmScoring(tabId: number, count: number, token: string, withoutAi: number, destinations: readonly Destination[], repliesKept: boolean): void {
   const send_ = button(t("popupScoreSend"), () => {
     replace(scoreBox, h("p", { class: "description", attrs: { role: "status" } }, h("span", { class: "spinner" }), " ", t("popupScoring")));
     void (async () => {
@@ -571,11 +565,10 @@ async function askToScore(): Promise<void> {
       return;
     }
     const [selection, stored] = await Promise.all([send("selection", { tabId, confirm: true }), browser.storage.local.get(KEY_SETTINGS)]);
-    const { count, limit, token, withoutAi } = selection;
+    // The services the mail would go to, in the order they are tried.
+    const { count, limit, token, withoutAi, destinations } = selection;
     // While replies to the user's own messages are kept from AI services, the test does not send them either.
     const repliesKept = storedSettings(stored[KEY_SETTINGS])?.neverSendReplies !== false;
-    // The services the mail would go to, in the order they are tried. Read leniently: a background without the list names none.
-    const destinations = readDestinations((selection as { destinations?: unknown }).destinations);
     if (count === 0) {
       showScoreMessage(t("popupNothingSelected"), true);
     } else if (count > limit || token === null) {
@@ -679,10 +672,12 @@ function watchWish(waiting: boolean): void {
 }
 
 async function draw(): Promise<void> {
-  const [status, stored, keys] = await Promise.all([
+  // When the accounts cannot be read, the problems of the AI services are still found, and the popup does not claim that there is no account.
+  const [status, stored, keys, accounts] = await Promise.all([
     send("getStatus", {}),
     browser.storage.local.get([KEY_SETTINGS, KEY_ACCESS_POINTS]),
     loadShortcutKeys().catch(() => shortcuts),
+    accountFacts().catch(() => null),
   ]);
   shortcuts = keys;
   // Settings stored by an older version lack the settings added since: they are read with their defaults.
@@ -699,9 +694,7 @@ async function draw(): Promise<void> {
   const scanned = status.scanComplete;
   // The popup points at setup until then, or until protection was switched on without it.
   const setupDone = scanned || settings.protection;
-  // When the accounts cannot be read, the problems of the AI services are still found, and the popup does not claim that there is no account.
-  const accounts = await accountFacts().catch(() => null);
-  const problems = await currentProblems(settings, accessPoints, accounts ?? [], !scanned, status.scoringPausedUntil, status.unresolvedForwards, status.consentCarried);
+  const problems = await currentProblems(settings, accessPoints, accounts ?? [], status);
   const shown = protectionState({
     invalid: false,
     accounts: accounts === null ? 1 : accounts.length,

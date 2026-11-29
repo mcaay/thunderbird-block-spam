@@ -1,6 +1,7 @@
 // The decision log: stored in chunks and capped at 5000 entries. Message bodies are never stored.
 
 import type { LogMeta } from "./keys";
+import { REASON_UNCONFIRMED } from "./reasons";
 import type { PendingDispatch } from "./recent";
 import { asArray, asBoolean, asFolderRef, asNumber, asOneOf, asRecord, asString, ValidationError } from "./settings";
 import type { Action, LogEntry, MessageInfo, Outcome } from "./types";
@@ -13,23 +14,6 @@ const LOG_SUBJECT_LIMIT = 200;
 const LOG_DETAIL_LIMIT = 300;
 /** A longer Message-ID is not stored: it could not be looked up when cut. */
 const LOG_MESSAGE_ID_LIMIT = 300;
-/**
- * The reason of an entry that only records where the mail of a message went: its decision was not made, because
- * something changed while it was being scored (protection paused, the account or a service switched off). It
- * decides nothing, and the message is not recorded as processed.
- */
-export const REASON_UNDECIDED = "undecided";
-/**
- * The reason of an entry about requests that went out, or were about to, when the background stopped before their
- * message was logged: their delivery is not confirmed. It names the services and the time, and nothing of the message.
- */
-export const REASON_UNCONFIRMED = "unconfirmed";
-/**
- * The reason of an entry about a sent message whose recipients Thunderbird could not read at three watches in a row:
- * nobody was learned from it, and the mail of its account no longer waits for it.
- */
-export const REASON_SENT_UNREADABLE = "sent-unreadable";
-
 /**
  * The entries of the Log for dispatches that were interrupted (see PendingDispatches): one per copy and kind, with
  * every service its mail went to, in the order they were asked. No sender, subject or Message-ID: the record keeps none.
@@ -169,13 +153,16 @@ export function validateLogEntry(value: unknown, path: string): LogEntry {
 }
 
 /**
- * The ids of the services in sentTo: one for each of them, or none in entries logged before they were kept. Those that
- * gave no answer are some of them.
+ * The ids of the services in sentTo, one for each of them, none when the mail was sent nowhere. Those that gave no
+ * answer are some of them.
  */
 function sentToIds(record: Record<string, unknown>, path: string): Pick<LogEntry, "sentToIds" | "unanswered"> {
   if (record.sentToIds === undefined) {
     if (record.unanswered !== undefined) {
       throw new ValidationError(`${path}.unanswered: expected the ids of the services in sentTo`);
+    }
+    if (record.sentTo !== undefined) {
+      throw new ValidationError(`${path}.sentToIds: expected one id for each service in sentTo`);
     }
     return {};
   }

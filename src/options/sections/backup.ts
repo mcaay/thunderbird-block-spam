@@ -121,44 +121,52 @@ function replaceSummary(
   // What the file says about the scan of the sent mail: with it no scan runs, so the people the user writes to who
   // are not on its white list count as unknown senders; without it the scan is still to be done.
   lines.push(preview.scanned.length > 0 ? t("importReplaceScanned", names(preview.scanned)) : t("importReplaceScannedNone"));
-  // The choices of the file that keep mail away from AI services, for the accounts here: they are taken over.
-  if (preview.withoutAi.length > 0) {
-    lines.push(t("importWithoutAi", names(preview.withoutAi)));
+  lines.push(...effectLines(preview, preview.withoutAi.length === 0 ? "" : names(preview.withoutAi), accounts));
+  return lines.join(" ");
+}
+
+/**
+ * What a Replace changes about mail, as the question before it and the report after it say it: the choices of the
+ * file that keep mail away from AI services (`withoutAi` names the accounts here, "" for none), what sends more mail
+ * to them (mailboxes judged by the original sender, contacts no longer learned), the folders the file starts to act
+ * on, and what starts acting on mail.
+ */
+function effectLines(effects: Pick<ImportReply, "forwardNever" | "repliesNever" | "unfoundKept" | "trustPassed" | "forwarding" | "sentRemoved" | "monitoredAdded" | "screeningSet" | "movesMail" | "observationOff">, withoutAi: string, accounts: readonly AccountView[]): string[] {
+  const lines: string[] = [];
+  if (withoutAi !== "") {
+    lines.push(t("importWithoutAi", withoutAi));
   }
-  if (preview.forwardNever) {
+  if (effects.forwardNever) {
     lines.push(t("importForwardNever"));
   }
-  if (preview.repliesNever) {
+  if (effects.repliesNever) {
     lines.push(t("importRepliesNever"));
   }
-  if (preview.unfoundKept) {
+  if (effects.unfoundKept) {
     lines.push(t("importUnfoundKept"));
   }
-  if (preview.trustPassed !== null) {
-    lines.push(t(preview.trustPassed ? "importTrustPassedOn" : "importTrustPassedOff"));
+  if (effects.trustPassed !== null) {
+    lines.push(t(effects.trustPassed ? "importTrustPassedOn" : "importTrustPassedOff"));
   }
-  // What sends more mail to AI services with the file: mailboxes judged by the original sender, contacts no longer learned.
-  if (preview.forwarding.length > 0) {
-    lines.push(forwardingText(preview.forwarding));
+  if (effects.forwarding.length > 0) {
+    lines.push(forwardingText(effects.forwarding));
   }
-  if (preview.sentRemoved.length > 0) {
-    lines.push(t("importSentRemoved", foldersText(preview.sentRemoved, accounts)));
+  if (effects.sentRemoved.length > 0) {
+    lines.push(t("importSentRemoved", foldersText(effects.sentRemoved, accounts)));
   }
-  // The folders the file starts to act on: more folders whose new mail is checked, and the screening folders it sets.
-  if (preview.monitoredAdded.length > 0) {
-    lines.push(t("importMonitoredAdded", foldersText(preview.monitoredAdded, accounts)));
+  if (effects.monitoredAdded.length > 0) {
+    lines.push(t("importMonitoredAdded", foldersText(effects.monitoredAdded, accounts)));
   }
-  if (preview.screeningSet.length > 0) {
-    lines.push(t("importScreeningSet", foldersText(preview.screeningSet, accounts)));
+  if (effects.screeningSet.length > 0) {
+    lines.push(t("importScreeningSet", foldersText(effects.screeningSet, accounts)));
   }
-  // What starts acting on mail with the file.
-  if (preview.movesMail !== null) {
-    lines.push(t(preview.movesMail === "junk" ? "importMovesMail_junk" : "importMovesMail_screening"));
+  if (effects.movesMail !== null) {
+    lines.push(t(effects.movesMail === "junk" ? "importMovesMail_junk" : "importMovesMail_screening"));
   }
-  if (preview.observationOff) {
+  if (effects.observationOff) {
     lines.push(t("importObservationOff"));
   }
-  return lines.join(" ");
+  return lines;
 }
 
 /** A pane that a line of the report names: a link that opens it. */
@@ -197,39 +205,7 @@ function reportLines(report: ImportReply, accounts: readonly AccountView[]): (st
   if (report.mode === "replace") {
     lines.push(t("importReplaced", report.accessPoints));
     lines.push(report.scannedAccounts.length > 0 ? t("importScanned", report.scannedAccounts.join(", ")) : t("importScannedNone"));
-    if (report.withoutAi.length > 0) {
-      lines.push(t("importWithoutAi", report.withoutAi.join(", ")));
-    }
-    if (report.forwardNever) {
-      lines.push(t("importForwardNever"));
-    }
-    if (report.repliesNever) {
-      lines.push(t("importRepliesNever"));
-    }
-    if (report.unfoundKept) {
-      lines.push(t("importUnfoundKept"));
-    }
-    if (report.trustPassed !== null) {
-      lines.push(t(report.trustPassed ? "importTrustPassedOn" : "importTrustPassedOff"));
-    }
-    if (report.forwarding.length > 0) {
-      lines.push(forwardingText(report.forwarding));
-    }
-    if (report.sentRemoved.length > 0) {
-      lines.push(t("importSentRemoved", foldersText(report.sentRemoved, accounts)));
-    }
-    if (report.monitoredAdded.length > 0) {
-      lines.push(t("importMonitoredAdded", foldersText(report.monitoredAdded, accounts)));
-    }
-    if (report.screeningSet.length > 0) {
-      lines.push(t("importScreeningSet", foldersText(report.screeningSet, accounts)));
-    }
-    if (report.movesMail !== null) {
-      lines.push(t(report.movesMail === "junk" ? "importMovesMail_junk" : "importMovesMail_screening"));
-    }
-    if (report.observationOff) {
-      lines.push(t("importObservationOff"));
-    }
+    lines.push(...effectLines(report, report.withoutAi.join(", "), accounts));
     if (report.addressMissing.length > 0) {
       lines.push(tNodes("importAddressMissing", report.addressMissing.join(", "), pane("ai", t("catAi"))));
     }
