@@ -564,7 +564,7 @@ describe("forwarded mail", () => {
   it("blocks a wrapped forward from a blacklisted original sender found in the body", async () => {
     const h = await forwardHarness();
     h.state.addEntry({ list: "black", kind: "domain", value: "outreach.example", scope: "all", source: "manual" }, 1);
-    const msg = h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), body: "FYI\n\nOd: Cold <cold@outreach.example>\nTemat: Oferta" });
+    const msg = h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), body: "FYI\n\n---------- Wiadomość przekazana dalej ---------\nOd: Cold <cold@outreach.example>\nTemat: Oferta" });
     await h.engine.tick();
     expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
     expect(h.ai.calls).toHaveLength(0);

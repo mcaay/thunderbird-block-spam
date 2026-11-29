@@ -5,6 +5,7 @@ import { buildPublicDomains } from "./address";
 import { AuthServMemory, KEY_AUTHSERV } from "./authResults";
 import { isDeferred } from "./decision";
 import { withCoverage } from "./folders";
+import { DEFAULT_FORWARD_LABELS, EARLIER_FORWARD_LABELS } from "./forward";
 import type { ScannedAccount } from "./folders";
 import { addEntry, entriesFromArray, keyOf, removeEntry } from "./lists";
 import type { AddResult, EntryMap, NewEntry } from "./lists";
@@ -183,6 +184,11 @@ export class AppState {
       fresh[KEY_SETTINGS] = settings;
     } else {
       settings = validateSettings(raw[KEY_SETTINGS]);
+      if (settings.forwardLabels.join("\n") === EARLIER_FORWARD_LABELS.join("\n")) {
+        // The labels an earlier version had by default, unchanged: the labels of more languages join them.
+        settings = { ...settings, forwardLabels: [...DEFAULT_FORWARD_LABELS] };
+        fresh[KEY_SETTINGS] = settings;
+      }
     }
 
     const entries = entriesFromArray(raw[KEY_ENTRIES] === undefined ? [] : validateEntries(raw[KEY_ENTRIES]));
