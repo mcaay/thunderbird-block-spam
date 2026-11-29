@@ -66,24 +66,24 @@ export async function scoreAnthropic(
     throw statusError(response.status, response.body, response.retryAfter, deps.now());
   }
   const body = response.body as { stop_reason?: unknown; content?: unknown } | null;
-  // Always check the stop reason before reading the content. A refusal here means that
-  // the model and, where one was asked for, its fallback both declined.
+  const blocks = Array.isArray(body?.content) ? body.content : [];
+  // No request offers tools. An answer that uses one (a client tool, a server tool or an MCP connector, or the result of
+  // one) never counts, whatever else it says. Every block is looked at first, before a refusal or a cut-off.
+  const usesTool = blocks.some((block) => {
+    const type = typeof block === "object" && block !== null ? (block as { type?: unknown }).type : null;
+    return typeof type === "string" && (type.endsWith("tool_use") || type.endsWith("tool_result"));
+  });
+  if (body?.stop_reason === "tool_use" || usesTool) {
+    throw new AccessPointError("tool", DIAGNOSTICS.toolCall);
+  }
+  // Then the stop reason, before the text is read. A refusal here means that the model and, where one was asked for,
+  // its fallback both declined.
   if (body?.stop_reason === "refusal") {
     throw new AccessPointError("transient", DIAGNOSTICS.refused);
   }
   // An answer that stopped before its end never counts, also when what came is a number.
   if (body?.stop_reason === "max_tokens" || body?.stop_reason === "pause_turn" || body?.stop_reason === "model_context_window_exceeded") {
     throw new AccessPointError("transient", DIAGNOSTICS.cutOff);
-  }
-  const blocks = Array.isArray(body?.content) ? body.content : [];
-  // No request offers tools. An answer that uses one (a client tool, a server tool or an MCP connector) never
-  // counts, whatever else it says.
-  const usesTool = blocks.some((block) => {
-    const type = typeof block === "object" && block !== null ? (block as { type?: unknown }).type : null;
-    return typeof type === "string" && type.endsWith("tool_use");
-  });
-  if (body?.stop_reason === "tool_use" || usesTool) {
-    throw new AccessPointError("tool", DIAGNOSTICS.toolCall);
   }
   const text = blocks
     .map((block) =>

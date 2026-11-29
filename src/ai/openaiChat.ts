@@ -63,6 +63,52 @@ function authHeaders(point: AccessPoint): Record<string, string> {
   return point.apiKey === "" ? {} : { authorization: `Bearer ${point.apiKey}` };
 }
 
+/** The host of OpenAI's own API, whose models all accept the output cap below. */
+const OPENAI_API_HOST = "api.openai.com";
+/**
+ * A hard limit on billed output for requests to OpenAI's own API: room for a reasoning model's thinking plus the short
+ * answer, the value the Anthropic requests use. Other compatible servers get none: some refuse a cap above the output
+ * limit of their model, and a lower one would cut reasoning models off mid-answer. A cut-off answer fails anyway.
+ */
+export const OPENAI_MAX_COMPLETION_TOKENS = 16000;
+
+/** True when a chat route goes to OpenAI's own API, the OpenAI preset or any other service at that host. */
+function toOpenAiApi(route: string): boolean {
+  try {
+    return new URL(route).hostname.replace(/\.$/, "") === OPENAI_API_HOST;
+  } catch {
+    return false;
+  }
+}
+
+/** True for the type of an item, a content part or a block that is about a tool: a call, a use or its result. */
+function isToolType(type: unknown): boolean {
+  return typeof type === "string" && (type.includes("tool_call") || type.includes("function_call") || type.endsWith("tool_use") || type.endsWith("tool_result"));
+}
+
+/**
+ * True when a choice of the answer asks for a tool or a function, in any of the forms compatible servers use: tool
+ * calls, a legacy function call, a finish reason that says so, or a content part of a tool.
+ */
+function choiceUsesTool(choice: unknown): boolean {
+  if (typeof choice !== "object" || choice === null) {
+    return false;
+  }
+  const { message, finish_reason: finish } = choice as { message?: unknown; finish_reason?: unknown };
+  if (finish === "tool_calls" || finish === "function_call") {
+    return true;
+  }
+  if (typeof message !== "object" || message === null) {
+    return false;
+  }
+  const { tool_calls: toolCalls, function_call: functionCall, content } = message as Record<string, unknown>;
+  return (
+    (Array.isArray(toolCalls) && toolCalls.length > 0) ||
+    (typeof functionCall === "object" && functionCall !== null) ||
+    (Array.isArray(content) && content.some((part) => typeof part === "object" && part !== null && isToolType((part as { type?: unknown }).type)))
+  );
+}
+
 /** Text of the first choice. Content may be a string or a list of text parts. */
 function replyText(message: Record<string, unknown>): string {
   const content = message.content;
@@ -99,6 +145,7 @@ export async function scoreOpenAiChat(
       { role: "system", content: llmInstructions(prompt, token) },
       { role: "user", content: llmPayload(payload, token) },
     ],
+    ...(toOpenAiApi(url) ? { max_completion_tokens: OPENAI_MAX_COMPLETION_TOKENS } : {}),
   };
   await confirmSend(deps.beforeSend);
   const response = await postJson(deps.fetch, url, headers, body);
@@ -106,6 +153,12 @@ export async function scoreOpenAiChat(
     throw statusError(response.status, response.body, response.retryAfter, deps.now());
   }
   const choices = (response.body as { choices?: unknown } | null)?.choices;
+  // No request offers tools. A model that asks for one anyway was steered by the email or runs as an agent with tools
+  // of its own: its answer never counts, whatever else it says. Every choice is looked at first, before a refusal, a
+  // cut-off or the score of the first one, so that nothing else can hide a tool.
+  if (Array.isArray(choices) && choices.some(choiceUsesTool)) {
+    throw new AccessPointError("tool", DIAGNOSTICS.toolCall);
+  }
   const choice = Array.isArray(choices) ? (choices[0] as Record<string, unknown> | undefined) : undefined;
   const message = choice?.message as Record<string, unknown> | undefined;
   if (typeof message !== "object" || message === null) {
@@ -117,17 +170,6 @@ export async function scoreOpenAiChat(
   // An answer the server says it cut off never counts, also when what came is a number.
   if (choice?.finish_reason === "length") {
     throw new AccessPointError("transient", DIAGNOSTICS.cutOff);
-  }
-  // No request offers tools. A model that asks for one anyway was steered by the email or runs as an agent with
-  // tools of its own: its answer never counts, whatever else it says.
-  const toolCalls = message.tool_calls;
-  if (
-    (Array.isArray(toolCalls) && toolCalls.length > 0) ||
-    (typeof message.function_call === "object" && message.function_call !== null) ||
-    choice?.finish_reason === "tool_calls" ||
-    choice?.finish_reason === "function_call"
-  ) {
-    throw new AccessPointError("tool", DIAGNOSTICS.toolCall);
   }
   const score = parseLlmScore(replyText(message));
   if (score === null) {
