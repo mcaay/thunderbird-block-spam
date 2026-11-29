@@ -855,7 +855,7 @@
     "message": "Never send replies to my own messages to AI services"
   },
   "neverSendRepliesHint": {
-    "message": "A reply from an unknown sender to a message you wrote is then handled like mail without an AI verdict."
+    "message": "A reply from an unknown sender to a message you wrote then stays where it is, whatever you chose for mail without an AI verdict."
   },
   "importRepliesNever": {
     "message": "As in the file, replies to your own messages are never sent to an AI service."

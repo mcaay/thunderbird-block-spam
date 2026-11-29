@@ -855,7 +855,7 @@
     "message": "Nigdy nie wysyłaj do usług AI odpowiedzi na moje wiadomości"
   },
   "neverSendRepliesHint": {
-    "message": "Odpowiedź nieznanego nadawcy na Twoją wiadomość jest wtedy traktowana jak poczta bez oceny AI."
+    "message": "Odpowiedź nieznanego nadawcy na Twoją wiadomość zostaje wtedy tam, gdzie jest, niezależnie od ustawienia dla poczty bez oceny AI."
   },
   "importRepliesNever": {
     "message": "Tak jak w pliku, odpowiedzi na Twoje wiadomości nigdy nie są wysyłane do usługi AI."
