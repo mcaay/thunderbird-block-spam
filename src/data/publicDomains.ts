@@ -5,9 +5,12 @@
 // from appendix A of the design specification. See THIRD_PARTY_LICENSES.md.
 //
 // It also holds platforms on which many unrelated senders share one domain (newsletter
-// and shop platforms such as substack.com, tenant addresses under onmicrosoft.com). They
-// are treated like a public mail provider, so that one verdict on one sender never
-// blocks or trusts the whole platform.
+// and shop platforms such as substack.com, tenant addresses under onmicrosoft.com), and
+// the alias services whose every address stands for another person (mozmail.com,
+// simplelogin.com, privaterelay.appleid.com and the like), with providers the seed lacks
+// (mailbox.org, the domains of Tuta, country domains of GMX and AOL). They are treated
+// like a public mail provider, so that one verdict on one sender never blocks or trusts
+// the whole platform. tests/core/address.test.ts names the ones that must stay.
 //
 // One domain per line, sorted. Users add and remove domains in settings; those
 // changes are stored separately and never rewrite this file.
@@ -132,6 +135,7 @@ adam.com.au
 add3000.pp.ua
 addcom.de
 address.com
+addy.io
 adelphia.net
 adexec.com
 adfarrow.com
@@ -162,6 +166,7 @@ ajaxapp.net
 ak47.hu
 aknet.kg
 albawaba.com
+aleeas.com
 alex4all.com
 alexandria.cc
 algeria.com
@@ -206,6 +211,8 @@ animalwoman.net
 anjungcafe.com
 annsmail.com
 ano-mail.net
+anonaddy.com
+anonaddy.me
 anonmails.de
 anonymous.to
 anote.com
@@ -219,7 +226,10 @@ antongijsen.com
 antwerpen.com
 anymoment.com
 anytimenow.com
+aol.co.uk
 aol.com
+aol.de
+aol.fr
 aon.at
 apexmail.com
 apmail.com
@@ -266,6 +276,7 @@ atheist.com
 athenachu.net
 atina.cl
 atl.lv
+atlas.cz
 atlaswebmail.com
 atmc.net
 atozasia.com
@@ -290,6 +301,7 @@ awsom.net
 axoskate.com
 ayna.com
 azazazatashkent.tk
+azet.sk
 azimiweb.com
 azmeil.tk
 bachelorboy.com
@@ -695,6 +707,7 @@ dangerous-minds.com
 dansegulvet.com
 dasdasdascyka.tk
 data54.com
+daum.net
 davegracey.com
 dawnsonmail.com
 dawsonmail.com
@@ -742,6 +755,7 @@ disinfo.net
 dispomail.eu
 disposable.com
 dispose.it
+disroot.org
 dm.w3internet.co.uk
 dmailman.com
 dnainternet.net
@@ -1256,10 +1270,14 @@ gmail.com.br
 gmail.ru
 gmx.at
 gmx.ch
+gmx.co.uk
 gmx.com
 gmx.de
+gmx.es
+gmx.fr
 gmx.li
 gmx.net
+gmx.us
 go.com
 go.ro
 go.ru
@@ -1636,6 +1654,7 @@ katamail.com
 kayafmmail.co.za
 kbjrmail.com
 kcks.com
+keemail.me
 keg-party.com
 keinpardon.de
 keko.com.ar
@@ -3131,6 +3150,7 @@ mailbox.as
 mailbox.co.za
 mailbox.gr
 mailbox.hu
+mailbox.org
 mailbox72.biz
 mailbox80.biz
 mailbr.com.br
@@ -3314,6 +3334,7 @@ motormania.com
 movemail.com
 movieluver.com
 mox.pp.ua
+mozmail.com
 mp4.it
 mr-potatohead.com
 mscold.com
@@ -3620,6 +3641,7 @@ partybombe.de
 partyheld.de
 partynight.at
 parvazi.com
+passmail.net
 passwordmail.com
 pathfindermail.com
 pconnections.net
@@ -3734,6 +3756,7 @@ press.co.jp
 priest.com
 primposta.com
 primposta.hu
+privaterelay.appleid.com
 privy-mail.com
 privymail.de
 pro.hu
@@ -3827,6 +3850,7 @@ reggaefan.com
 registerednurses.com
 regspaces.tk
 reincarnate.com
+relay.firefox.com
 religious.com
 remail.ga
 renren.com
@@ -3844,6 +3868,7 @@ richmondhill.com
 rickymail.com
 rin.ru
 riopreto.com.br
+riseup.net
 rklips.com
 rn.com
 ro.ru
@@ -3941,6 +3966,7 @@ servermaps.net
 sesmail.com
 sexmagnet.com
 seznam.cz
+sfr.fr
 shahweb.net
 shaniastuff.com
 shared-files.de
@@ -3973,6 +3999,8 @@ sialkotian.com
 sialkotoye.com
 sify.com
 silkroad.net
+simplelogin.com
+simplelogin.fr
 sina.cn
 sina.com
 sinamail.com
@@ -3994,6 +4022,7 @@ slave-auctions.net
 slingshot.com
 slippery.email
 slipry.net
+slmail.me
 slo.net
 slotter.com
 smap.4nmv.ru
@@ -4102,6 +4131,7 @@ starplace.com
 starspath.com
 start.com.au
 startkeys.com
+startmail.com
 stinkefinger.net
 stipte.nl
 stoned.com
@@ -4393,7 +4423,10 @@ turkey.com
 turual.com
 tut.by
 tuta.com
+tuta.io
+tutamail.com
 tutanota.com
+tutanota.de
 tvstar.com
 twc.com
 twcny.com
@@ -4518,6 +4551,7 @@ vodafonethuis.nl
 volcanomail.com
 vollbio.de
 volloeko.de
+volny.cz
 vomoto.com
 vorsicht-bissig.de
 vorsicht-scharf.de
@@ -4792,6 +4826,7 @@ zoemail.com
 zoemail.org
 zoho.com
 zohomail.com
+zohomail.eu
 zomg.info
 zonnet.nl
 zoominternet.net
