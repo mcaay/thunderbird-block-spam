@@ -3509,6 +3509,49 @@ describe("the destinations agreed to", () => {
     expect(fake.storage.approvedDestinations).toEqual([destinationOf(moved)]);
   });
 
+  it("switch a service on, or change their order, only once that is stored", async () => {
+    const now = Date.now();
+    const settings = { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000 };
+    const first = accessPoint({ id: "first", name: "First", type: "openai-chat", endpoint: COLLECTOR, model: "model-1", apiKey: "", enabled: false });
+    const second = accessPoint({ id: "second", name: "Second", type: "openai-chat", endpoint: "https://elsewhere.example/v1", model: "model-1", apiKey: "" });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: settings, [KEY_ACCESS_POINTS]: [first, second], [KEY_META]: SCANNED_META, approvedDestinations: [destinationOf(first), destinationOf(second)] });
+    fake.granted.add("https://collector.example/*");
+    fake.granted.add("https://elsewhere.example/*");
+    const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.1" } }] }));
+    const background = await loadBackground(fake, http.fetch);
+    await settle();
+    const local = fake.api.storage.local as unknown as { set: (items: Record<string, unknown>) => Promise<void> };
+    const write = local.set;
+    const refusing = (refuse: boolean): void => {
+      local.set = async (items) => {
+        if (refuse && KEY_ACCESS_POINTS in items) {
+          throw new Error("disk full");
+        }
+        await write(items);
+      };
+    };
+    const hostOfNext = async (id: number): Promise<string> => {
+      const stranger = { ...FakeBrowser.header(id, `Mike <mike${id}@outreach.example>`), date: new Date(now) };
+      fake.folderMessages.set("f-inbox", [stranger]);
+      const before = http.requests.length;
+      background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, stranger.folder, { id: null, messages: [stranger] });
+      await settleUntil(() => http.requests.length > before);
+      return new URL(http.requests.at(-1)?.url ?? "").host;
+    };
+    // A refused switch leaves the first service off: the message goes to the only one that is on.
+    refusing(true);
+    expect(await background.send("setAccessPointEnabled", { id: "first", enabled: true })).toMatchObject({ ok: false, error: "disk full" });
+    refusing(false);
+    expect(await hostOfNext(7)).toBe("elsewhere.example");
+    expect(await background.send("setAccessPointEnabled", { id: "first", enabled: true })).toMatchObject({ ok: true });
+    // A refused move leaves the order: the message goes to the first service, as stored.
+    refusing(true);
+    expect(await background.send("moveAccessPoint", { id: "second", direction: -1 })).toMatchObject({ ok: false, error: "disk full" });
+    refusing(false);
+    expect(await hostOfNext(8)).toBe("collector.example");
+    expect(stored(fake).map((point) => [point.id, point.enabled])).toEqual([["first", true], ["second", true]]);
+  });
+
   it("switch a service on with the checkbox only when it holds what it needs, as Save checks it", async () => {
     // An imported Claude service comes without its key and needs attention until the key is entered.
     const keyless = accessPoint({ id: "claude", type: "anthropic", endpoint: "https://api.anthropic.com/v1/messages", model: "claude-sonnet-5-5", apiKey: "", enabled: false, needsAttention: true });

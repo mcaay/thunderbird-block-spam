@@ -1712,12 +1712,17 @@ async function switchService(state: AppState, point: AccessPoint, enabled: boole
     }
   }
   const switched = point.enabled !== enabled;
-  const held = onHold(point);
-  Object.assign(point, { enabled, needsAttention: held, cooldownUntil: 0, lastError: held ? point.lastError : "" });
-  if (!held) {
-    delete point.hold;
-  }
-  await state.saveAccessPoints();
+  // Staged like a Save: the service in use is switched only once the write succeeded, with a hold it has by then.
+  const apply = (target: AccessPoint): void => {
+    const held = onHold(target);
+    Object.assign(target, { enabled, needsAttention: held, cooldownUntil: 0, lastError: held ? target.lastError : "" });
+    if (!held) {
+      delete target.hold;
+    }
+  };
+  const staged: AccessPoint = { ...point };
+  apply(staged);
+  await saveStaged(state, state.accessPoints.map((item) => (item === point ? staged : item)), null, () => apply(point));
   return switched;
 }
 
@@ -1741,6 +1746,10 @@ function editServices<T>(edit: () => Promise<T>): Promise<T> {
 async function saveStaged(state: AppState, next: readonly AccessPoint[], agreed: string | null, commit: () => void): Promise<void> {
   const nextApproved = approvalsWith(next, agreed);
   await state.saveStagedAccessPoints(next, nextApproved === null ? {} : { [KEY_APPROVED_DESTINATIONS]: [...nextApproved] });
+  if (resetting || app?.state !== state) {
+    // A reset began while it was stored: nothing of the old state, its approvals included, comes back after it.
+    throw new Error(t("errorNotReady"));
+  }
   commit();
   if (nextApproved !== null) {
     approved = nextApproved;
@@ -2574,14 +2583,26 @@ const handlers: Handlers = {
       throw new ValidationError("direction: expected -1 or 1");
     }
     await editServices(async () => {
-      const index = state.accessPoints.findIndex((item) => item.id === id);
-      const target = index + (direction < 0 ? -1 : 1);
-      const moving = state.accessPoints[index];
-      const other = state.accessPoints[target];
-      if (moving !== undefined && other !== undefined) {
-        state.accessPoints[index] = other;
-        state.accessPoints[target] = moving;
-        await state.saveAccessPoints();
+      /** The services with this one moved by one place, or null when it cannot move that way. */
+      const moved = (points: readonly AccessPoint[]): AccessPoint[] | null => {
+        const index = points.findIndex((item) => item.id === id);
+        const target = index + (direction < 0 ? -1 : 1);
+        const moving = points[index];
+        const other = points[target];
+        if (index < 0 || moving === undefined || other === undefined) {
+          return null;
+        }
+        const next = [...points];
+        next[index] = other;
+        next[target] = moving;
+        return next;
+      };
+      const next = moved(state.accessPoints);
+      if (next !== null) {
+        // Staged like a Save: the order mail goes by changes only once the write succeeded.
+        await saveStaged(state, next, null, () => {
+          state.accessPoints = moved(state.accessPoints) ?? state.accessPoints;
+        });
       }
     });
     return null;
