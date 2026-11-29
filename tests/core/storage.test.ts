@@ -546,8 +546,10 @@ describe("settings and state", () => {
     expect(state.meta.screeningSince).toEqual({});
     const before = state.settings;
     state.settings = { ...before, screeningFolders: [{ accountId: "a1", path: "/Screening" }] };
-    await state.saveSettingsChanged(before, NOW + 5);
+    const saving = state.saveSettingsChanged(before, NOW + 5);
+    // Taken at once, with the settings in force: a sweep that runs while they are stored never sees the folder without its time.
     expect(state.meta.screeningSince).toEqual({ a1: NOW + 5 });
+    await saving;
     expect((await reload(store)).meta.screeningSince).toEqual({ a1: NOW + 5 });
     // Another change keeps the time of a folder that stays; a commit (an import) that sets another folder starts it again.
     const kept = state.settings;

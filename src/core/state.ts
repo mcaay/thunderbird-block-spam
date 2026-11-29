@@ -725,19 +725,19 @@ export class AppState {
   /**
    * Stores the settings, and with them in the same write what their change from `before` started: the time the
    * settings of forwarded mail changed (see forwardingChangedAt) and the time a screening folder was chosen (see
-   * screeningSince).
+   * screeningSince). Both are taken at once, like the settings the caller put in force already, so that the sweep never
+   * sees a new screening folder without its time.
    */
   async saveSettingsChanged(before: Settings, now: number): Promise<void> {
     this.refreshDerived();
-    const forwardingChangedAt = forwardingOf(before) !== forwardingOf(this.settings) ? now : this.forwardingChangedAt;
+    const forwardingChanged = forwardingOf(before) !== forwardingOf(this.settings);
     const screeningSince = screeningSinceAfter(this.screeningSince, before, this.settings, now);
-    if (forwardingChangedAt === this.forwardingChangedAt && JSON.stringify(screeningSince) === JSON.stringify(this.screeningSince)) {
-      await this.put({ [KEY_SETTINGS]: this.settings });
-      return;
-    }
-    await this.put({ [KEY_SETTINGS]: this.settings, [KEY_META]: this.metaWith({ forwardingChangedAt, screeningSince }) });
-    this.forwardingChangedAt = forwardingChangedAt;
+    const sinceChanged = JSON.stringify(screeningSince) !== JSON.stringify(this.screeningSince);
     this.screeningSince = screeningSince;
+    if (forwardingChanged) {
+      this.forwardingChangedAt = now;
+    }
+    await this.put(forwardingChanged || sinceChanged ? { [KEY_SETTINGS]: this.settings, [KEY_META]: this.metaWith() } : { [KEY_SETTINGS]: this.settings });
   }
 
   /**
