@@ -1320,7 +1320,7 @@
     "message": "Automatic scoring was paused, since at most 2,000 messages in 24 hours are sent for it; “Test AI on selected messages” still sends the messages you confirm"
   },
   "warnAiLimitDay": {
-    "message": "At most 2,000 messages in 24 hours are sent for automatic scoring, and that many were sent. Automatic scoring is paused until $1; until then mail from unknown senders is handled as mail without an AI verdict. “Test AI on selected messages” still sends the messages you confirm."
+    "message": "Automatic scoring sends at most 2,000 messages in 24 hours, and that limit is reached. It is paused until $1; until then mail from unknown senders is handled as mail without an AI verdict. “Test AI on selected messages” still sends the messages you confirm."
   },
   "logUnconfirmedTo": {
     "message": "Delivery not confirmed: $1"
@@ -1683,10 +1683,10 @@
     "message": "This is the domain of one of your own addresses. Block single addresses instead."
   },
   "cause_ai_limit": {
-    "message": "automatic AI scoring is paused"
+    "message": "automatic AI scoring is paused until $1"
   },
   "warnAiLimit": {
-    "message": "At most 300 messages an hour are sent for automatic scoring, and that many were sent. Automatic scoring is paused until $1; until then mail from unknown senders is handled as mail without an AI verdict. “Test AI on selected messages” still sends the messages you confirm."
+    "message": "Automatic scoring sends at most 300 messages an hour, and that limit is reached. It is paused until $1; until then mail from unknown senders is handled as mail without an AI verdict. “Test AI on selected messages” still sends the messages you confirm."
   },
   "logWouldAddScoped": {
     "message": "Would be added to the black list: $1 ($2)"

@@ -4,18 +4,21 @@
 import type { Problem, UnknownSenderEffects } from "../core/problems";
 import type { MovingAction, WishOutcome } from "../core/protectionWish";
 import type { AccessPoint } from "../core/types";
+import { formatLogTime } from "../options/format";
 import { isolated, t, tCode } from "./i18n";
 
 /**
  * The problems by their short names, as one phrase: "no Junk folder; AI service not used: OpenAI". `isolate`: each name
- * of a service is isolated (see `isolated`), for a page that draws it.
+ * of a service is isolated (see `isolated`), for a page that draws it. A pause of automatic scoring says until when.
  */
 export function problemNames(problems: readonly Problem[], accessPoints: readonly Pick<AccessPoint, "id" | "name">[], isolate = false): string {
   return problems
     .map((problem) =>
       problem.kind === "attention"
         ? tCode("cause", problem.kind, problem.accessPointIds.map((id) => accessPoints.find((point) => point.id === id)?.name ?? id).map((name) => (isolate ? isolated(name) : name)).join(", "))
-        : tCode("cause", problem.kind),
+        : problem.kind === "ai-limit"
+          ? tCode("cause", problem.kind, formatLogTime(problem.until, Date.now()))
+          : tCode("cause", problem.kind),
     )
     .join("; ");
 }
