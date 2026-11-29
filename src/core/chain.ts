@@ -155,6 +155,15 @@ export function onHold(point: Pick<AccessPoint, "needsAttention" | "hold">): boo
   return point.needsAttention && point.hold !== undefined;
 }
 
+/** Clears what a failure left on a service (needs attention, the hold and the last error), unless `held` keeps all of it. */
+export function clearFailure(point: Pick<AccessPoint, "needsAttention" | "hold" | "lastError">, held: boolean): void {
+  point.needsAttention = held;
+  if (!held) {
+    delete point.hold;
+    point.lastError = "";
+  }
+}
+
 export interface ChainOptions {
   /**
    * Scores the built-in sample email. Some services answer 401 or 403 because of the

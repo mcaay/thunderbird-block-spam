@@ -2,7 +2,7 @@
 // Everything here works against ports, so it runs unchanged under test.
 
 import { addressLike, normalizeAddress, parseSender } from "./address";
-import { AccessPointError, capRefused, onToolHold, OUTPUT_CAPS, requestOf, sameRequest } from "./chain";
+import { AccessPointError, capRefused, clearFailure, onToolHold, OUTPUT_CAPS, requestOf, sameRequest } from "./chain";
 import { COMMANDS } from "./commandNames";
 import type { CommandName } from "./commandNames";
 import { applyCommand, commandEffect, commandTarget, isOwnCopy, undoneEntries } from "./commands";
@@ -1809,12 +1809,8 @@ export class Engine {
       // Read when the answer is there: a hold after a tool call that another request set meanwhile stays too.
       const held = onToolHold(point);
       if (current && ((point.needsAttention && !held) || point.cooldownUntil !== 0 || (point.lastError !== "" && !held))) {
-        point.needsAttention = held;
-        if (!held) {
-          delete point.hold;
-        }
+        clearFailure(point, held);
         point.cooldownUntil = 0;
-        point.lastError = held ? point.lastError : "";
         changed = true;
       }
       if (changed) {

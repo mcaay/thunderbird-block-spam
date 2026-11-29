@@ -5,7 +5,7 @@
 import { createAi } from "./ai";
 import type { Ai } from "./ai";
 import { CHATGPT_RESPONSES_URL, settleRefreshes, settleRefreshOf } from "./ai/chatgpt";
-import { AccessPointError, onHold, onToolHold } from "./core/chain";
+import { AccessPointError, clearFailure, onHold, onToolHold } from "./core/chain";
 import { DIAGNOSTICS } from "./core/diagnostics";
 import {
   beginSignIn,
@@ -138,7 +138,7 @@ interface RunningScan {
 let scan: RunningScan | null = null;
 /** The job of the scan that runs, so that a reset can wait for its end. */
 let scanJob: Promise<void> | null = null;
-/** The run of "Score selected messages", so that a reset can wait for its end. */
+/** The run of "Test AI on selected messages" while it runs, so that a reset can wait for its end. */
 let scoringJob: Promise<unknown> | null = null;
 /** Set while a reset runs: no new work starts, and the state that is being deleted writes nothing any more. */
 let resetting = false;
@@ -198,7 +198,6 @@ function sameMessages(a: readonly MessageInfo[], b: readonly MessageInfo[]): boo
 }
 /** What waits for the scan, as stored: "switch protection on", AI services to be switched on, and the choice to move mail without a verdict. See core/protectionWish. */
 let wish: ProtectionWish = NO_WISH;
-let scoring = false;
 let signIn: StoredSignIn | null = null;
 let signInError = "";
 let releaseSignInHold: (() => void) | null = null;
@@ -331,32 +330,44 @@ function need(): App {
 /** Set by Thunderbird's startup and by an installation or update: the next tick also sweeps the screening folders. */
 let sweepOnTick = false;
 
-function requestTick(startup = false, periodic = false): void {
-  if (startup) {
-    sweepOnTick = true;
-  }
+/**
+ * A job on mail, after the jobs before it: once the background is ready, while no reset runs and `wanted` says so, and
+ * only once the coverage of the scan was checked, because an account that came after the scan is not protected before
+ * its own scan. The badge and the notification follow it.
+ */
+function mailJob(run: (engine: Engine) => Promise<void>, key?: string, wanted: (state: AppState) => boolean = () => true): void {
   queue.add(
     () =>
       withKeepAlive(async () => {
         await ready;
-        if (app === null || resetting) {
-          return;
-        }
-        if (periodic && !app.state.settings.periodicCheck) {
-          // An alarm that was still set when the check every 5 minutes was switched off.
+        if (app === null || resetting || !wanted(app.state)) {
           return;
         }
         mail.resetCache();
         if (!(await coverageChecked())) {
           return;
         }
-        // Read when the tick runs, so a tick that was already waiting picks it up too.
-        const sweep = sweepOnTick;
-        sweepOnTick = false;
-        await app.engine.tick({ sweep });
+        await run(app.engine);
         requestAttention("loud");
       }),
+    key,
+  );
+}
+
+function requestTick(startup = false, periodic = false): void {
+  if (startup) {
+    sweepOnTick = true;
+  }
+  // An alarm that was still set when the check every 5 minutes was switched off runs nothing.
+  mailJob(
+    async (engine) => {
+      // Read when the tick runs, so a tick that was already waiting picks it up too.
+      const sweep = sweepOnTick;
+      sweepOnTick = false;
+      await engine.tick({ sweep });
+    },
     "tick",
+    (state) => !periodic || state.settings.periodicCheck,
   );
 }
 
@@ -405,21 +416,7 @@ browser.messages.onNewMailReceived.addListener((folder, list) => {
   if (accountId === undefined) {
     return;
   }
-  queue.add(() =>
-    withKeepAlive(async () => {
-      await ready;
-      if (app === null || resetting) {
-        return;
-      }
-      mail.resetCache();
-      // An account that came after the scan is not protected before its own scan.
-      if (!(await coverageChecked())) {
-        return;
-      }
-      await app.engine.handleNewMail({ accountId, path: folder.path }, messagePages(list));
-      requestAttention("loud");
-    }),
-  );
+  mailJob((engine) => engine.handleNewMail({ accountId, path: folder.path }, messagePages(list)));
 });
 
 // After the start: the setting is known only then. A start that follows a repair of stored data sets it again.
@@ -1415,11 +1412,7 @@ async function completeAttempt(pending: StoredSignIn, callbackUrl: string): Prom
     revocations = revocations.filter((item) => item.clientId !== auth.clientId);
     // A new sign-in clears what a missing or refused sign-in left, a hold after a failure that the sample got too
     // included, but not the hold after an answer that asked to use a tool: only Save in the editor clears that.
-    if (!onToolHold(point)) {
-      point.needsAttention = false;
-      delete point.hold;
-      point.lastError = "";
-    }
+    clearFailure(point, onToolHold(point));
     point.cooldownUntil = 0;
     await state.saveAccessPoints(replacedKept ? { [KEY_PENDING_REVOCATIONS]: revocations } : {});
     if (waits) {
@@ -1709,11 +1702,8 @@ async function switchService(state: AppState, point: AccessPoint, enabled: boole
   const switched = point.enabled !== enabled;
   // Staged like a Save: the service in use is switched only once the write succeeded, with a hold it has by then.
   const apply = (target: AccessPoint): void => {
-    const held = onHold(target);
-    Object.assign(target, { enabled, needsAttention: held, cooldownUntil: 0, lastError: held ? target.lastError : "" });
-    if (!held) {
-      delete target.hold;
-    }
+    clearFailure(target, onHold(target));
+    Object.assign(target, { enabled, cooldownUntil: 0 });
   };
   const staged: AccessPoint = { ...point };
   apply(staged);
@@ -2127,7 +2117,7 @@ const handlers: Handlers = {
         capture: browser.webRequest !== undefined,
         accessPointId: signIn?.accessPointId ?? null,
       },
-      scoring,
+      scoring: scoringJob !== null,
       scoringPausedUntil: app === null ? null : app.state.ceiling.pausedUntil(Date.now()),
       unresolvedForwards: app === null ? [] : app.state.unresolvedForwards(Date.now()),
       consentCarried: app === null ? false : await consentCarried(app.state),
@@ -3143,7 +3133,7 @@ const handlers: Handlers = {
   async scoreSelected({ tabId, token }) {
     const { engine } = need();
     const tab = asTabId(tabId);
-    if (scoring) {
+    if (scoringJob !== null) {
       throw new Error(t("errorScoringRunning"));
     }
     // Claimed before anything is awaited: one confirmation is one run, for the messages the user saw counted.
@@ -3154,28 +3144,27 @@ const handlers: Handlers = {
     if (claim === undefined || claim.tabId !== tab || Date.now() - claim.at > SCORE_TOKEN_MS) {
       throw new ValidationError("selection: confirm the messages again", "selection-changed");
     }
-    scoring = true;
-    try {
+    // Only what the question counted as sent may go, only to the services it named as they were then, and nothing
+    // once a reset began, also one that began while the selection was read again.
+    const era = resets;
+    const run = (async () => {
       const current = await messagesOfTab(await browser.tabs.get(tab), SCORE_SELECTED_LIMIT);
       if (!sameMessages(current, claim.messages)) {
         // Another selection than the one confirmed: the popup asks again.
         throw new ValidationError("selection: the selection changed since it was confirmed", "selection-changed");
       }
       const messages = claim.messages;
-      // Only what the question counted as sent may go, only to the services it named as they were then, and nothing
-      // once a reset began.
-      const era = resets;
       const options = {
         eligible: new Set(claim.eligible),
         stopped: () => resetting || resets !== era,
         services: (point: AccessPoint) => confirmedDestination(claim.destinations, point),
       };
-      const job = engineJob(() => engine.scoreSelected(messages, options));
-      scoringJob = job;
-      const summary = await job;
-      return { selected: messages.length, ...summary };
+      return { selected: messages.length, ...(await engineJob(() => engine.scoreSelected(messages, options))) };
+    })();
+    scoringJob = run;
+    try {
+      return await run;
     } finally {
-      scoring = false;
       scoringJob = null;
     }
   },
