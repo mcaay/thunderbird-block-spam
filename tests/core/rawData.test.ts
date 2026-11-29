@@ -1,6 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { rawDataWithoutSecrets } from "../../src/core/rawData";
-import { KEY_AUTHSERV, KEY_PASSED } from "../../src/core/keys";
+import {
+  KEY_APPROVED_DESTINATIONS,
+  KEY_ATTENTION_NOTIFIED,
+  KEY_AUTHSERV,
+  KEY_CONSENT_BEFORE_PROMPT,
+  KEY_CONSENT_RECORDED,
+  KEY_LAST_COMMAND,
+  KEY_LAST_IMPORT,
+  KEY_PASSED,
+  KEY_PENDING_DISPATCHES,
+  KEY_PROTECTION_WISH,
+  KEY_SCORING_LEDGER,
+  KEY_SENT_WATCHED,
+} from "../../src/core/keys";
 
 describe("the raw data offered for download", () => {
   const auth = { clientId: "oaiapp_1", subject: "user-1", email: "user@example.com", idToken: "id-1", accessToken: "access-1", refreshToken: "refresh-1", expiresAt: 5, earliestRefreshAt: 0, scopes: ["openid"] };
@@ -59,6 +72,51 @@ describe("the raw data offered for download", () => {
     // The stored data itself is not changed.
     expect(meta.hostId).toBe("urn:uuid:1234");
     expect(servers.account1.samples).toHaveLength(1);
+  });
+
+  it("is built from an explicit list of what rescues the settings, the lists, the services and the log, and leaves out the rest", () => {
+    const kept = {
+      settings: { schemaVersion: 1 },
+      entries: [{ list: "white", value: "customer.example" }],
+      accessPoints: [{ id: "openai", type: "openai-chat", endpoint: "https://api.example.com/v1" }],
+      meta: { lastTick: 7, scanned: [], screeningSince: { account1: 5 } },
+      [KEY_AUTHSERV]: { account1: { usual: "mx.mycompany.example" } },
+      logMeta: { first: 0, last: 1 },
+      "log:0": [{ sender: "anna@customer.example" }],
+      "log:1": [{ sender: "cold@outreach.example" }],
+    };
+    const raw = {
+      ...kept,
+      // When each account was active, which service got a message, and what undoes the last command and import.
+      "processed:in:20261128": ["account1 <m1@outreach.example>"],
+      "processed:sent:20261128": ["account1 <s1@mycompany.example>"],
+      [KEY_SCORING_LEDGER]: [1764316800000],
+      [KEY_PENDING_DISPATCHES]: [{ messageId: "m1@outreach.example", service: "openai" }],
+      [KEY_LAST_COMMAND]: { id: "c1", undo: { moves: [{ messageId: "m1@outreach.example" }] } },
+      [KEY_LAST_IMPORT]: { undo: { remove: ["address all cold@outreach.example"] } },
+      [KEY_SENT_WATCHED]: { account1: 1764316800000 },
+      [KEY_APPROVED_DESTINATIONS]: ["openai-chat https://api.example.com/v1/chat/completions"],
+      [KEY_CONSENT_BEFORE_PROMPT]: true,
+      [KEY_CONSENT_RECORDED]: true,
+      [KEY_ATTENTION_NOTIFIED]: ["openai"],
+      [KEY_PROTECTION_WISH]: { protection: true },
+      // A key of a later version, and one whose name an object has itself.
+      futureRecord: "sk-future",
+      constructor: "sk-constructor",
+    };
+    expect(rawDataWithoutSecrets(raw)).toEqual(kept);
+    // A meta of another shape rescues nothing, and a field nobody named is left out.
+    expect(rawDataWithoutSecrets({ meta: "sk-meta" })).toEqual({});
+    expect(rawDataWithoutSecrets({ meta: { lastTick: 7, extra: "sk-extra" } })).toEqual({ meta: { lastTick: 7 } });
+  });
+
+  it("writes the address of a service through the sanitizer of the export, and leaves out one that is no address a request can go to", () => {
+    const endpoints = ["Authorization: Bearer sk-header", "http://remote.example/v1", "https://*.example.com/v1", "http://localhost:11434/v1?key=sk-query", "https://api.example.com/v1"];
+    const cleaned = rawDataWithoutSecrets({ accessPoints: endpoints.map((endpoint, index) => ({ id: `p${index}`, endpoint })) });
+    expect(cleaned).toEqual({
+      accessPoints: [{ id: "p0" }, { id: "p1" }, { id: "p2" }, { id: "p3", endpoint: "http://localhost:11434/v1" }, { id: "p4", endpoint: "https://api.example.com/v1" }],
+    });
+    expect(JSON.stringify(cleaned)).not.toMatch(/sk-/);
   });
 
   it("reads malformed data leniently, and keeps only fields it knows to be safe, whatever the shape", () => {

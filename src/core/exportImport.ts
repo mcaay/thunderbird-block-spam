@@ -3,6 +3,7 @@
 // folder choices are exported with the account's email address.
 
 import { normalizeAddress, ownDomains, parseSender, smartTarget } from "./address";
+import { downloadedEndpoint } from "./endpoint";
 import { accountAsksAi, newlyMonitored, newScreeningFolders, refusedFolders, resolveSentFolders, withAccountAi } from "./folders";
 import type { FolderFacts, FolderSettings, ScannedAccount } from "./folders";
 import { addEntry, entriesFromArray, entryKey, keyOf } from "./lists";
@@ -131,24 +132,23 @@ export interface ExportResult {
   skipped: number;
   /** Services whose address was written without its user name, password, query or fragment, and switched off. */
   shortened: number;
-  /** The names of the services whose stored address is no address: it is left out, and they are written switched off. */
+  /**
+   * The names of the services whose stored address is no address a request can go to (see downloadedEndpoint): it is
+   * left out, and they are written switched off.
+   */
   invalid: string[];
 }
 
 /**
- * The address of a service as a backup writes it: without what can carry a credential (the user name and password,
- * the query and the fragment), `shortened` when it held one of them. A stored value that is no address cannot be told
- * apart from a secret, so it is left out (`invalid`, written as ""), and its address is to be entered again.
+ * The address of a service as a backup writes it, through the sanitizer the raw data uses too (downloadedEndpoint):
+ * without what can carry a credential (the user name and password, the query and the fragment), `shortened` when it
+ * held one of them. A stored value that is then no address a request can go to (https to one server, or http to this
+ * computer) cannot be told apart from a secret, so it is left out (`invalid`, written as ""), and its address is to be
+ * entered again. So every address of a backup is one its import takes.
  */
 function exportedEndpoint(endpoint: string): { endpoint: string; change: "none" | "shortened" | "invalid" } {
-  let url: URL;
-  try {
-    url = new URL(endpoint);
-  } catch {
-    return { endpoint: "", change: "invalid" };
-  }
-  const holds = url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "" || endpoint.includes("?") || endpoint.includes("#");
-  return holds ? { endpoint: `${url.protocol}//${url.host}${url.pathname}`, change: "shortened" } : { endpoint, change: "none" };
+  const written = downloadedEndpoint(endpoint);
+  return written === null ? { endpoint: "", change: "invalid" } : { endpoint: written.endpoint, change: written.shortened ? "shortened" : "none" };
 }
 
 export function buildExport(
