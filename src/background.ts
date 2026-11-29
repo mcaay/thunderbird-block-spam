@@ -44,7 +44,7 @@ import type { CommandOutcome, CommandUndo, LogActionUndo, ScanProgress } from ".
 import { applyImport, buildExport } from "./core/exportImport";
 import { KEY_ACCESS_POINTS, KEY_APPROVED_DESTINATIONS, KEY_ATTENTION_NOTIFIED, KEY_LAST_COMMAND, KEY_LAST_IMPORT, KEY_PROTECTION_WISH, KEY_SETTINGS } from "./core/keys";
 import { KEY_CONSENT_BEFORE_PROMPT, KEY_PENDING_SIGN_IN } from "./core/keys";
-import { keyOf } from "./core/lists";
+import { keyOf, sameEntry } from "./core/lists";
 import { validateLogEntry } from "./core/log";
 import { isLogAction } from "./core/logAction";
 import { folderKey } from "./core/ports";
@@ -1652,18 +1652,15 @@ function asFolderRef(value: unknown, path: string): FolderRef {
   return { accountId: asString(record.accountId, `${path}.accountId`), path: asString(record.path, `${path}.path`) };
 }
 
-/** True when two entries are the same: list, kind, value, scope, source and date. */
-function sameEntry(a: Entry | undefined, b: Entry | undefined): boolean {
-  return a === b || (a !== undefined && b !== undefined && keyOf(a) === keyOf(b) && a.list === b.list && a.source === b.source && a.addedAt === b.addedAt);
-}
-
 /**
  * Takes a change of the lists back, key by key, but only where the key still holds what the change left there
  * (`wrote`; a key it does not name must be empty). A key changed since is left alone and counted. Without `wrote`
  * (a record of an earlier version) every key is taken back.
  */
 function undoChanges(state: AppState, remove: readonly string[], restore: readonly Entry[], wrote: readonly Entry[] | undefined): { removed: number; restored: number; changedSince: number } {
-  const unchanged = (key: string): boolean => wrote === undefined || sameEntry(state.entries.get(key), wrote.find((entry) => keyOf(entry) === key));
+  // The first entry of a key counts, as a search from the start would find it.
+  const written = wrote === undefined ? undefined : new Map(wrote.toReversed().map((entry) => [keyOf(entry), entry]));
+  const unchanged = (key: string): boolean => written === undefined || sameEntry(state.entries.get(key), written.get(key));
   let removed = 0;
   let restored = 0;
   let changedSince = 0;
@@ -2416,14 +2413,15 @@ const handlers: Handlers = {
   async undoImport({ id }) {
     const { state, engine } = need();
     const raw = (await browser.storage.local.get(KEY_LAST_IMPORT))[KEY_LAST_IMPORT];
-    let stored: { id: string; remove: string[]; restore: ReturnType<typeof validateEntry>[]; wrote: ReturnType<typeof validateEntry>[] };
+    let stored: { id: string; remove: string[]; restore: Entry[]; wrote: Entry[] | undefined };
     try {
       const record = asRecord(raw, "lastImport");
       stored = {
         id: asString(record.id, "lastImport.id"),
         remove: asArray(record.remove, "lastImport.remove", asString),
         restore: asArray(record.restore, "lastImport.restore", validateEntry),
-        wrote: record.wrote === undefined ? [] : asArray(record.wrote, "lastImport.wrote", validateEntry),
+        // A record of an earlier version has none: every key is taken back.
+        wrote: record.wrote === undefined ? undefined : asArray(record.wrote, "lastImport.wrote", validateEntry),
       };
     } catch {
       throw new ValidationError("undo: there is no import to take back", "undo-gone");
@@ -2432,7 +2430,7 @@ const handlers: Handlers = {
       throw new ValidationError("undo: another import was made since", "undo-gone");
     }
     const held = state.entriesAt([...stored.remove, ...stored.restore.map(keyOf)]);
-    const undone = undoChanges(state, stored.remove, stored.restore, stored.wrote.length === 0 && Array.isArray(asRecord(raw, "lastImport").wrote) === false ? undefined : stored.wrote);
+    const undone = undoChanges(state, stored.remove, stored.restore, stored.wrote);
     // One write: the lists as they were and the record, consumed. When it fails, the lists are put back and the record
     // stays, so that Undo can be pressed again, also after a restart.
     await state.saveEntriesOrPutBack(held, { [KEY_LAST_IMPORT]: null });

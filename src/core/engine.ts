@@ -12,7 +12,7 @@ import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtected, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders } from "./folders";
 import { learnRecipients, syncIdentities } from "./learning";
-import { entryKey, keyOf, matchSender } from "./lists";
+import { entryKey, keyOf, matchSender, sameEntry } from "./lists";
 import type { EntryMap } from "./lists";
 import { logEntry, REASON_UNDECIDED } from "./log";
 import { applyLogAction, expectsMove } from "./logAction";
@@ -268,13 +268,6 @@ export function receivedTime(value: string): number {
  */
 function wholeSecond(time: number): number {
   return Math.floor(time / 1000) * 1000;
-}
-
-function sameEntry(a: Entry | undefined, b: Entry | undefined): boolean {
-  if (a === undefined || b === undefined) {
-    return a === b;
-  }
-  return a.list === b.list && a.kind === b.kind && a.value === b.value && a.scope === b.scope && a.source === b.source && a.addedAt === b.addedAt;
 }
 
 /** What a change left at the keys it touched, for Undo to compare with: the entries there now. A key it emptied has none. */

@@ -24,6 +24,14 @@ export function keyOf(entry: Pick<Entry, "kind" | "value" | "scope">): string {
   return entryKey(entry.kind, entry.value, entry.scope);
 }
 
+/** True when two entries are the same: list, kind, value, scope, source and date. Two missing entries are the same. */
+export function sameEntry(a: Entry | undefined, b: Entry | undefined): boolean {
+  if (a === undefined || b === undefined) {
+    return a === b;
+  }
+  return a.list === b.list && a.kind === b.kind && a.value === b.value && a.scope === b.scope && a.source === b.source && a.addedAt === b.addedAt;
+}
+
 export function entriesFromArray(entries: readonly Entry[]): EntryMap {
   const map: EntryMap = new Map();
   for (const entry of entries) {
