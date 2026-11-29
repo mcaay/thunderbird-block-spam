@@ -1698,16 +1698,54 @@ async function syncApprovals(points: readonly AccessPoint[], agreed: string | nu
 }
 
 /**
- * Stores the services and, in the same write, the destination the consent dialog named: the approval is never read
- * back from a service that another request may have changed in the meantime. It counts at once, like the edit it was
- * given for, so that a second Save while this one is stored keeps it.
+ * The checkbox of a service. Only the switch changes: what the service is and where it sends its mail stay as stored.
+ * Switching clears "needs attention" and the cool-down, as saving does, but not a hold: after an answer that asked to
+ * use a tool only Save in the editor clears it, and after a failure that the built-in sample got too, Save or a Test
+ * that passes, which shows that the service works again. True when the switch changed.
  */
-async function saveWithApproval(state: AppState, agreed: string | null): Promise<void> {
-  const next = approvalsWith(state.accessPoints, agreed);
-  if (next !== null) {
-    approved = next;
+async function switchService(state: AppState, point: AccessPoint, enabled: boolean): Promise<boolean> {
+  if (enabled) {
+    // Checked as Save checks the service as it is stored: one that lacks what it needs (a key, a model) stays off.
+    const problems = saveProblems({ type: point.type, name: point.name, enabled, endpoint: point.endpoint, model: point.model }, point, null);
+    if (problems.length > 0) {
+      throw new Error(problems.map((problem) => tCode("problem", problem)).join(" "));
+    }
   }
-  await state.saveAccessPoints(next === null ? {} : { [KEY_APPROVED_DESTINATIONS]: [...next] });
+  const switched = point.enabled !== enabled;
+  const held = onHold(point);
+  Object.assign(point, { enabled, needsAttention: held, cooldownUntil: 0, lastError: held ? point.lastError : "" });
+  if (!held) {
+    delete point.hold;
+  }
+  await state.saveAccessPoints();
+  return switched;
+}
+
+/** The edits of the services from the pages, one at a time: an edit never stages on what another one is storing. */
+let serviceEdits: Promise<unknown> = Promise.resolve();
+
+function editServices<T>(edit: () => Promise<T>): Promise<T> {
+  const run = serviceEdits.then(edit, edit);
+  serviceEdits = run.catch(() => undefined);
+  return run;
+}
+
+/**
+ * Saves the services as `next` holds them, staged: the services, the destination the consent dialog named and the
+ * cleared holds go to storage in one write, and only once it succeeded does `commit` make them the live ones, which
+ * mail goes by, together with the approval. A write that fails leaves the previous configuration in use, and its
+ * approvals. The approval is never read back from a service that another request may have changed in the meantime.
+ * What was stored meanwhile from the live services (a renewed sign-in, the state of another service) is stored again
+ * after the commit, so that storage holds what is live.
+ */
+async function saveStaged(state: AppState, next: readonly AccessPoint[], agreed: string | null, commit: () => void): Promise<void> {
+  const nextApproved = approvalsWith(next, agreed);
+  await state.saveStagedAccessPoints(next, nextApproved === null ? {} : { [KEY_APPROVED_DESTINATIONS]: [...nextApproved] });
+  commit();
+  if (nextApproved !== null) {
+    approved = nextApproved;
+  }
+  await state.saveAccessPoints().catch((error: unknown) => console.warn("Block Spam: the services could not be stored again", errorText(error)));
 }
 
 /** No sign-in is being completed: the redirect is not read any more, and webRequest and the sign-in's hosts go back unless still needed. */
@@ -2366,74 +2404,70 @@ const handlers: Handlers = {
     const base = args.base === undefined || args.base === null ? null : asBase(args.base);
     const keep = asKept(args.keep);
     const editor = args.editor === undefined ? null : asString(args.editor, "editor");
-    const existing = id === null ? null : findPoint(state, id);
-    if (existing !== null && existing.type !== definition.type) {
-      throw new Error(t("errorTypeChange"));
-    }
-    // An edit of a service that was changed since the page read it (in another window, by an import) is stale: none
-    // of it is applied. The agreement is the destination of what is saved, never of another one.
-    if ((existing !== null && (base === null || !sameBase(existing, base))) || (agreed !== null && agreed !== destinationOf(definition))) {
-      throw new Error(t("errorServiceChanged"));
-    }
-    if (existing === null && definition.type === "chatgpt") {
-      throw new Error(t("errorChatgptNeedsSignIn"));
-    }
-    // A stored key stays with the origin it was entered for, and a new address holds no secret.
-    const apiKey = keyFor(existing, definition.endpoint, newKey);
-    const problems = saveProblems(definition, existing, newKey);
-    if (problems.length > 0) {
-      throw new Error(problems.map((problem) => tCode("problem", problem)).join(" "));
-    }
-    // Saved: what the editor held for the addresses it tried before is not held any more, and goes back below.
-    if (editor !== null) {
-      editorHolds.delete(editor);
-    }
-    if (existing === null) {
-      const point = newAccessPoint(crypto.randomUUID(), definition, apiKey);
-      state.accessPoints.push(point);
-      await saveWithApproval(state, agreed);
+    // Checked and staged once the edits before it are stored, on what they left.
+    return editServices(async () => {
+      const existing = id === null ? null : findPoint(state, id);
+      if (existing !== null && existing.type !== definition.type) {
+        throw new Error(t("errorTypeChange"));
+      }
+      // An edit of a service that was changed since the page read it (in another window, by an import) is stale: none
+      // of it is applied. The agreement is the destination of what is saved, never of another one.
+      if ((existing !== null && (base === null || !sameBase(existing, base))) || (agreed !== null && agreed !== destinationOf(definition))) {
+        throw new Error(t("errorServiceChanged"));
+      }
+      if (existing === null && definition.type === "chatgpt") {
+        throw new Error(t("errorChatgptNeedsSignIn"));
+      }
+      // A stored key stays with the origin it was entered for, and a new address holds no secret.
+      const apiKey = keyFor(existing, definition.endpoint, newKey);
+      const problems = saveProblems(definition, existing, newKey);
+      if (problems.length > 0) {
+        throw new Error(problems.map((problem) => tCode("problem", problem)).join(" "));
+      }
+      let saved: AccessPoint;
+      if (existing === null) {
+        const point = newAccessPoint(crypto.randomUUID(), definition, apiKey);
+        await saveStaged(state, [...state.accessPoints, point], agreed, () => {
+          state.accessPoints.push(point);
+        });
+        saved = point;
+      } else {
+        // Editing an access point clears "needs attention", either hold and the cool-down. The editor has no switch: the
+        // service stays switched on or off as it is when the Save is stored, also when the scan switched it on while the
+        // editor was open. The output cap belongs to the address and the model: a new one of either is tested again,
+        // right after this Save. The service in use is changed only once the write succeeded, in place, so that a
+        // renewal of its sign-in that runs meanwhile keeps what it renewed.
+        const capKept = existing.endpoint === definition.endpoint && existing.model === definition.model;
+        const cleared = (point: AccessPoint): void => {
+          Object.assign(point, definition, { enabled: existing.enabled, apiKey, needsAttention: false, cooldownUntil: 0, lastError: "" });
+          delete point.hold;
+          if (!capKept) {
+            delete point.outputCap;
+          }
+        };
+        const staged: AccessPoint = { ...existing };
+        cleared(staged);
+        await saveStaged(state, state.accessPoints.map((point) => (point === existing ? staged : point)), agreed, () => cleared(existing));
+        saved = existing;
+      }
+      // Saved: what the editor held for the addresses it tried before is not held any more. A service that moved to
+      // another host gives the old one back, unless another service still needs it, and so does every other host
+      // nothing needs any more.
+      if (editor !== null) {
+        editorHolds.delete(editor);
+      }
       await releaseUnneededHosts(state.accessPoints, keep);
-      return { id: point.id };
-    }
-    // Editing an access point clears "needs attention", either hold and the cool-down. The editor has no switch: the
-    // service stays switched on or off as it is now, also when the scan switched it on while the editor was open. The
-    // output cap belongs to the address and the model: a new one of either is tested again, right after this Save.
-    const capKept = existing.endpoint === definition.endpoint && existing.model === definition.model;
-    Object.assign(existing, definition, { enabled: existing.enabled, apiKey, needsAttention: false, cooldownUntil: 0, lastError: "" });
-    delete existing.hold;
-    if (!capKept) {
-      delete existing.outputCap;
-    }
-    await saveWithApproval(state, agreed);
-    // A service that moved to another host gives the old one back, unless another service still needs it, and so
-    // does every other host nothing needs any more.
-    await releaseUnneededHosts(state.accessPoints, keep);
-    return { id: existing.id };
+      return { id: saved.id };
+    });
   },
 
   async setAccessPointEnabled(args) {
     const { state } = need();
-    const point = findPoint(state, asId(args.id, "id"));
+    const id = asId(args.id, "id");
     const enabled = asBoolean(args.enabled, "enabled");
     const keep = asKept(args.keep);
-    if (enabled) {
-      // Checked as Save checks the service as it is stored: one that lacks what it needs (a key, a model) stays off.
-      const problems = saveProblems({ type: point.type, name: point.name, enabled, endpoint: point.endpoint, model: point.model }, point, null);
-      if (problems.length > 0) {
-        throw new Error(problems.map((problem) => tCode("problem", problem)).join(" "));
-      }
-    }
-    const switched = point.enabled !== enabled;
-    // Only the switch changes: what the service is and where it sends its mail stay as stored. Switching clears
-    // "needs attention" and the cool-down, as saving does, but not a hold: after an answer that asked to use a tool
-    // only Save in the editor clears it, and after a failure that the built-in sample got too, Save or a Test that
-    // passes, which shows that the service works again.
-    const held = onHold(point);
-    Object.assign(point, { enabled, needsAttention: held, cooldownUntil: 0, lastError: held ? point.lastError : "" });
-    if (!held) {
-      delete point.hold;
-    }
-    await state.saveAccessPoints();
+    const point = findPoint(state, id);
+    const switched = await editServices(() => switchService(state, findPoint(state, id), enabled));
     await releaseUnneededHosts(state.accessPoints, keep);
     if (switched) {
       // Switched by hand: a service that waited for the scan is settled by this, and what its wish came to is history.
@@ -2446,14 +2480,18 @@ const handlers: Handlers = {
     const { state } = need();
     const id = asId(args.id, "id");
     const keep = asKept(args.keep);
-    const point = findPoint(state, id);
-    // Cleared before revoking, so that a token refresh still running is not installed. The session goes into the
-    // private record in the same write as the services without this one, and stays there until OpenAI confirms its end.
-    const auth = point.auth;
-    point.auth = null;
-    state.accessPoints = state.accessPoints.filter((item) => item.id !== id);
-    revocations = keptWith(id, point.name, auth);
-    await state.saveAccessPoints({ [KEY_PENDING_REVOCATIONS]: revocations });
+    findPoint(state, id);
+    const point = await editServices(async () => {
+      const removed = findPoint(state, id);
+      // Cleared before revoking, so that a token refresh still running is not installed. The session goes into the
+      // private record in the same write as the services without this one, and stays there until OpenAI confirms its end.
+      const auth = removed.auth;
+      removed.auth = null;
+      state.accessPoints = state.accessPoints.filter((item) => item.id !== id);
+      revocations = keptWith(id, removed.name, auth);
+      await state.saveAccessPoints({ [KEY_PENDING_REVOCATIONS]: revocations });
+      return removed;
+    });
     await settleServiceWish(id);
     // A sign-in started again for this service ends with it.
     await cancelSignInOf([id]);
@@ -2535,15 +2573,17 @@ const handlers: Handlers = {
     if (direction !== -1 && direction !== 1) {
       throw new ValidationError("direction: expected -1 or 1");
     }
-    const index = state.accessPoints.findIndex((item) => item.id === id);
-    const target = index + (direction < 0 ? -1 : 1);
-    const moving = state.accessPoints[index];
-    const other = state.accessPoints[target];
-    if (moving !== undefined && other !== undefined) {
-      state.accessPoints[index] = other;
-      state.accessPoints[target] = moving;
-      await state.saveAccessPoints();
-    }
+    await editServices(async () => {
+      const index = state.accessPoints.findIndex((item) => item.id === id);
+      const target = index + (direction < 0 ? -1 : 1);
+      const moving = state.accessPoints[index];
+      const other = state.accessPoints[target];
+      if (moving !== undefined && other !== undefined) {
+        state.accessPoints[index] = other;
+        state.accessPoints[target] = moving;
+        await state.saveAccessPoints();
+      }
+    });
     return null;
   },
 
@@ -2678,7 +2718,8 @@ const handlers: Handlers = {
     // that it ended: Sign out again and the next start try it again, also when this write fails.
     revocations = keptWith(point.id, point.name, auth);
     await cancelSignInOf([point.id]);
-    await state.saveAccessPoints({ [KEY_PENDING_REVOCATIONS]: revocations });
+    // Stored after the edits of the services before it, with the record as it is then.
+    await editServices(() => state.saveAccessPoints({ [KEY_PENDING_REVOCATIONS]: revocations }));
     await endKeptSessions((item) => item.id === point.id);
     // A renewal that ran meanwhile got a session of its own: it is ended and kept the same way (endRenewedSession).
     await settleRefreshOf(point.id);

@@ -3458,6 +3458,55 @@ describe("the destinations agreed to", () => {
     expect((await background.send("setAccessPointEnabled", { id: "ollama", enabled: "no" } as never)).ok).toBe(false);
   });
 
+  it("change where mail goes only once the Save is stored: a write that fails leaves the previous service in use", async () => {
+    const now = Date.now();
+    const settings = { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000 };
+    const collector = accessPoint({ id: "ai", name: "Collector", type: "openai-chat", endpoint: COLLECTOR, model: "model-1", apiKey: "" });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: settings, [KEY_ACCESS_POINTS]: [collector], [KEY_META]: SCANNED_META, approvedDestinations: [destinationOf(collector)] });
+    fake.granted.add("https://collector.example/*");
+    // The consent dialog of the edit obtained the new host.
+    fake.granted.add("https://elsewhere.example/*");
+    const strangers = [7, 8].map((id) => ({ ...FakeBrowser.header(id, `Mike <mike${id}@outreach.example>`), date: new Date(now) }));
+    const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.1" } }] }));
+    const background = await loadBackground(fake, http.fetch);
+    await settle();
+    // The Save of a new address is being stored, and is refused, while a message from an unknown sender waits.
+    const local = fake.api.storage.local as unknown as { set: (items: Record<string, unknown>) => Promise<void> };
+    const write = local.set;
+    const refused = deferred<void>();
+    local.set = async (items) => {
+      if (JSON.stringify(items[KEY_ACCESS_POINTS] ?? "").includes("elsewhere.example")) {
+        await refused.promise;
+        throw new Error("disk full");
+      }
+      await write(items);
+    };
+    const moved = { type: "openai-chat", name: "Collector", enabled: true, endpoint: "https://elsewhere.example/v1", model: "model-1" } as const;
+    const saving = background.send("saveAccessPoint", { id: "ai", definition: moved, apiKey: null, approved: destinationOf(moved), base: baseOf(fake, "ai") });
+    await settle();
+    const arrive = (stranger: (typeof strangers)[number]): void => {
+      fake.folderMessages.set("f-inbox", [stranger]);
+      background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, stranger.folder, { id: null, messages: [stranger] });
+    };
+    // The first one waits behind the write, which is refused.
+    arrive(strangers[0] as (typeof strangers)[number]);
+    await settle();
+    refused.resolve();
+    expect(await saving).toMatchObject({ ok: false, error: "disk full" });
+    await settleUntil(() => http.requests.length > 0);
+    arrive(strangers[1] as (typeof strangers)[number]);
+    await settleUntil(() => http.requests.length > 1);
+    // Both messages went to the service as it was: the one that waited for the write, and the one after it.
+    expect(http.requests.map((request) => new URL(request.url).host)).toEqual(["collector.example", "collector.example"]);
+    expect(stored(fake)[0]).toMatchObject({ endpoint: COLLECTOR });
+    expect(fake.storage.approvedDestinations).toEqual([destinationOf(collector)]);
+    // Stored at the next Save, it is the new address that gets the mail.
+    local.set = write;
+    expect(await background.send("saveAccessPoint", { id: "ai", definition: moved, apiKey: null, approved: destinationOf(moved), base: baseOf(fake, "ai") })).toMatchObject({ ok: true });
+    expect(stored(fake)[0]).toMatchObject({ endpoint: moved.endpoint });
+    expect(fake.storage.approvedDestinations).toEqual([destinationOf(moved)]);
+  });
+
   it("switch a service on with the checkbox only when it holds what it needs, as Save checks it", async () => {
     // An imported Claude service comes without its key and needs attention until the key is entered.
     const keyless = accessPoint({ id: "claude", type: "anthropic", endpoint: "https://api.anthropic.com/v1/messages", model: "claude-sonnet-5-5", apiKey: "", enabled: false, needsAttention: true });
