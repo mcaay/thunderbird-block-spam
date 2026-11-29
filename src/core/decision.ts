@@ -418,11 +418,30 @@ function holdsSealed(part: MimePart, depth: number): boolean {
 }
 
 /**
+ * True when a part is a file: a file name in one of its Content-Type or Content-Disposition values or given by
+ * Thunderbird, or an attachment disposition.
+ */
+function filePart(part: MimePart): boolean {
+  const types = [part.contentType, ...(part.otherTypes ?? [])];
+  return partNames(part).length > 0 || types.some((type) => fileNames(type).length > 0) || (part.dispositions ?? []).some((value) => mediaType(value) === "attachment");
+}
+
+/**
+ * True when one of the types of a part is a message type: below the top, an attached message. Thunderbird gives such a
+ * part the type message/rfc822 and the headers of the attached message, so that its own Content-Type can stand first.
+ */
+function messagePart(part: MimePart): boolean {
+  return [part.contentType, ...(part.otherTypes ?? [])].some((type) => mediaType(type).startsWith("message/"));
+}
+
+/**
  * The text parts Thunderbird shows of a message, in order, outside every part that may be encrypted: text/plain and
- * text/html parts that are no file (no attachment disposition, no file name), never inside an attached message.
+ * text/html parts that are no file, never inside an attached message. A file or an attached message below the top is
+ * left out with every part inside it before those are looked at, so that the plain or HTML text of a multipart
+ * attachment never counts as text of the message.
  */
 function shownParts(part: MimePart, depth: number, found: MimePart[]): void {
-  if (sealedPart(part, depth) || (depth > 0 && mediaType(part.contentType) === "message/rfc822")) {
+  if (sealedPart(part, depth) || (depth > 0 && (filePart(part) || messagePart(part)))) {
     return;
   }
   if (part.parts.length > 0) {
@@ -432,9 +451,7 @@ function shownParts(part: MimePart, depth: number, found: MimePart[]): void {
     return;
   }
   const media = mediaType(part.contentType);
-  const types = [part.contentType, ...(part.otherTypes ?? [])];
-  const file = partNames(part).length > 0 || types.some((type) => fileNames(type).length > 0) || (part.dispositions ?? []).some((value) => mediaType(value) === "attachment");
-  if ((media === "text/plain" || media === "text/html") && part.body !== undefined && !file) {
+  if ((media === "text/plain" || media === "text/html") && part.body !== undefined && !filePart(part)) {
     found.push(part);
   }
 }
