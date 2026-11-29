@@ -447,8 +447,8 @@ export function aiSection(shell: Shell): Section {
   function saveCutoff(): void {
     cutoffStepped = false;
     // A comma is the decimal sign of many languages: it is read as one.
-    const value = Number(cutoff.value.trim().replace(",", "."));
-    if (cutoff.value.trim() === "" || !Number.isFinite(value) || value < 0 || value > 1) {
+    const value = cutoffNumber(cutoff.value);
+    if (value === null) {
       cutoffError.set(tCode("invalid", "cutoff-range"));
       cutoffStatus.clear();
       return;
