@@ -2740,17 +2740,24 @@ const handlers: Handlers = {
     }
     // A hold after an answer that asked to use a tool stays until the service is saved, also across a new sign-in.
     // Any other hold is the sign-in's now: signing in again clears it.
-    if (!onToolHold(point)) {
-      point.lastError = "";
-      delete point.hold;
-    }
-    point.needsAttention = true;
+    const needsSignIn = (): void => {
+      if (!onToolHold(point)) {
+        point.lastError = "";
+        delete point.hold;
+      }
+      point.needsAttention = true;
+    };
+    needsSignIn();
     // The session is kept in the private record, in the same write as the service without it, until OpenAI confirms
     // that it ended: Sign out again and the next start try it again, also when this write fails.
     revocations = keptWith(point.id, point.name, auth);
     await cancelSignInOf([point.id]);
-    // Stored after the edits of the services before it, with the record as it is then.
-    await editServices(() => state.saveAccessPoints({ [KEY_PENDING_REVOCATIONS]: revocations }));
+    // Stored after the edits of the services before it, with the record as it is then: a Save that was being stored
+    // meanwhile cleared what the service needs, which it needs again.
+    await editServices(async () => {
+      needsSignIn();
+      await state.saveAccessPoints({ [KEY_PENDING_REVOCATIONS]: revocations });
+    });
     await endKeptSessions((item) => item.id === point.id);
     // A renewal that ran meanwhile got a session of its own: it is ended and kept the same way (endRenewedSession).
     await settleRefreshOf(point.id);
