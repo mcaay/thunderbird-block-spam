@@ -645,7 +645,7 @@ async function coverAccounts(): Promise<void> {
   const legacy = state.scanned === null;
   if (legacy && accountIds.length === 0) {
     // No account to scan again: as before, such an installation counts as not scanned.
-    await state.setScanned([], null);
+    await state.setScanned([]);
   }
   const unscanned = unscannedAccounts(accountIds, sent, state.scanned ?? []);
   if (legacy || (state.scanned ?? []).length > 0) {
@@ -700,7 +700,7 @@ async function coverageChecked(): Promise<boolean> {
  */
 async function afterCompleteScan(state: AppState, read: ReturnType<typeof coverageOf>, from: number | null): Promise<void> {
   if (read.length > 0) {
-    await state.recordScan(read, from, Date.now());
+    await state.recordScan(read, from);
   }
   const now = Date.now();
   let switches = state.settings.accountSwitches;

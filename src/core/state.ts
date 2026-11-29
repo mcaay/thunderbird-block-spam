@@ -48,8 +48,6 @@ interface Meta {
   lastTick: number | null;
   /** Stable, opaque host id for ChatGPT plan sign-in (ext_agent_host_id). */
   hostId: string;
-  /** When a scan of the sent mail last ran to its end, see AppState.sentScanAt. */
-  sentScanAt: number | null;
   /** See AppState.scanned. */
   scanned: ScannedAccount[] | null;
   /** See AppState.scanFrom. */
@@ -103,15 +101,10 @@ export class AppState {
   lastTick: number | null;
   hostId: string;
   /**
-   * When a scan of the sent mail ran to its end with no folder left unread and no end date, so that everyone the
-   * user wrote to is on the white list. Null until then. Contacts learned in other ways (a message sent, the Sent
-   * folders watched, a trust by hand) never stand in for it: until it is set, people the user writes to count as
-   * unknown senders.
-   */
-  sentScanAt: number | null;
-  /**
-   * What complete scans of the sent mail read: per account, its Sent folders. An account, or a Sent folder of it,
-   * that is not in it was never scanned, and the people the user writes to from there count as unknown senders.
+   * What complete scans of the sent mail read (each ran to its end with no folder left unread and no end date that
+   * had passed): per account, its Sent folders. An account, or a Sent folder of it, that is not in it was never
+   * scanned, and the people the user writes to from there count as unknown senders. Contacts learned in other ways
+   * (a message sent, the Sent folders watched, a trust by hand) never stand in for it.
    * Null for an installation from before this that counts as scanned: the background fills it with every account
    * and Sent folder there is, once.
    */
@@ -178,7 +171,6 @@ export class AppState {
     this.accessPoints = parts.accessPoints;
     this.lastTick = parts.meta.lastTick;
     this.hostId = parts.meta.hostId;
-    this.sentScanAt = parts.meta.sentScanAt;
     this.scanned = parts.meta.scanned;
     this.scanFrom = parts.meta.scanFrom;
     this.mailConsentSeen = parts.meta.mailConsentSeen;
@@ -238,7 +230,6 @@ export class AppState {
       meta = {
         lastTick: null,
         hostId: `urn:uuid:${crypto.randomUUID()}`,
-        sentScanAt: migratedScan,
         scanned: migratedScan === null ? [] : null,
         scanFrom: null,
         mailConsentSeen: false,
@@ -251,6 +242,7 @@ export class AppState {
       if (lastTick !== null && (typeof lastTick !== "number" || !Number.isFinite(lastTick))) {
         throw new ValidationError("meta.lastTick: expected a number or null");
       }
+      // An earlier version kept one marker for a complete scan; it is read only to fill the record of what was scanned.
       const sentScanAt = record.sentScanAt === undefined ? migratedScan : record.sentScanAt;
       if (sentScanAt !== null && (typeof sentScanAt !== "number" || !Number.isFinite(sentScanAt))) {
         throw new ValidationError("meta.sentScanAt: expected a number or null");
@@ -269,8 +261,8 @@ export class AppState {
       if (forwardingChangedAt !== null && (typeof forwardingChangedAt !== "number" || !Number.isFinite(forwardingChangedAt))) {
         throw new ValidationError("meta.forwardingChangedAt: expected a number or null");
       }
-      meta = { lastTick, hostId: asString(record.hostId, "meta.hostId"), sentScanAt, scanned, scanFrom, mailConsentSeen, forwardingChangedAt };
-      if (record.sentScanAt === undefined || record.scanned === undefined) {
+      meta = { lastTick, hostId: asString(record.hostId, "meta.hostId"), scanned, scanFrom, mailConsentSeen, forwardingChangedAt };
+      if (record.scanned === undefined) {
         fresh[KEY_META] = meta;
       }
     }
@@ -459,11 +451,10 @@ export class AppState {
     await this.put({ [KEY_SENT_WATCHED]: Object.fromEntries(this.sentWatched) });
   }
 
-  /** Remembers a scan of the sent mail that ran to its end, see sentScanAt and scanned: what it read joins the record. */
-  async recordScan(read: readonly ScannedAccount[], from: number | null, time: number): Promise<void> {
+  /** Remembers a scan of the sent mail that ran to its end, see scanned: what it read joins the record. */
+  async recordScan(read: readonly ScannedAccount[], from: number | null): Promise<void> {
     this.scanned = withCoverage(this.scanned ?? [], read);
     this.scanFrom = from;
-    this.sentScanAt = time;
     await this.saveMeta();
   }
 
@@ -478,7 +469,6 @@ export class AppState {
   ): Promise<void> {
     // Without a new record of scans (a merge), the record and its dates stay as they are.
     const scanned = next.scanned === undefined ? this.scanned : withCoverage([], next.scanned);
-    const sentScanAt = next.scanned === undefined ? this.sentScanAt : scanned === null || scanned.length === 0 ? null : now;
     const scanFrom = next.scanned === undefined || (scanned !== null && scanned.length > 0) ? this.scanFrom : null;
     const forwardingChangedAt = forwardingOf(next.settings) === forwardingOf(this.settings) ? this.forwardingChangedAt : now;
     await this.put({
@@ -486,23 +476,21 @@ export class AppState {
       [KEY_SETTINGS]: next.settings,
       [KEY_ENTRIES]: [...next.entries.values()],
       [KEY_ACCESS_POINTS]: next.accessPoints,
-      [KEY_META]: { lastTick: this.lastTick, hostId: this.hostId, sentScanAt, scanned, scanFrom, mailConsentSeen: this.mailConsentSeen, forwardingChangedAt } satisfies Meta,
+      [KEY_META]: { lastTick: this.lastTick, hostId: this.hostId, scanned, scanFrom, mailConsentSeen: this.mailConsentSeen, forwardingChangedAt } satisfies Meta,
     });
     this.forwardingChangedAt = forwardingChangedAt;
     this.settings = next.settings;
     this.entries = next.entries;
     this.accessPoints = next.accessPoints;
     this.scanned = scanned;
-    this.sentScanAt = sentScanAt;
     this.scanFrom = scanFrom;
     this.whiteAdded = true;
     this.refreshDerived();
   }
 
   /** Replaces the record of what scans read (an import, or the first start after an update). Empty forgets every scan. */
-  async setScanned(scanned: readonly ScannedAccount[], time: number | null): Promise<void> {
+  async setScanned(scanned: readonly ScannedAccount[]): Promise<void> {
     this.scanned = withCoverage([], scanned);
-    this.sentScanAt = scanned.length === 0 ? null : (time ?? this.sentScanAt);
     if (scanned.length === 0) {
       this.scanFrom = null;
     }
@@ -539,7 +527,6 @@ export class AppState {
       [KEY_META]: {
         lastTick: this.lastTick,
         hostId: this.hostId,
-        sentScanAt: this.sentScanAt,
         scanned: this.scanned,
         scanFrom: this.scanFrom,
         mailConsentSeen: this.mailConsentSeen,

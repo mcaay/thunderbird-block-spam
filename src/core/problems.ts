@@ -122,7 +122,7 @@ export interface ProblemInput {
  * A scan that ran to its end without an error has put everyone the sent mail names on
  * the white list, also when that is nobody (a mailbox that has sent nothing yet). The
  * progress of a scan is kept for the session only; the background remembers in storage
- * that one ran to its end with no end date (AppState.sentScanAt).
+ * what scans that ran to their end with no end date read (AppState.scanned).
  */
 export function scanIsComplete(scan: { running: boolean; cancelled: boolean; errors: readonly string[] } | null): boolean {
   return scan !== null && !scan.running && !scan.cancelled && scan.errors.length === 0;

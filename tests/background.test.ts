@@ -239,7 +239,7 @@ describe("reset", () => {
     // Only what a fresh start writes: no entry the scan learned, no record of the scan.
     const entries = (fake.storage[KEY_ENTRIES] as { source: string }[] | undefined) ?? [];
     expect(entries.filter((entry) => entry.source === "scan")).toEqual([]);
-    expect(fake.storage[KEY_META]).toMatchObject({ sentScanAt: null, scanned: [] });
+    expect(fake.storage[KEY_META]).toMatchObject({ scanned: [] });
   });
 
   it("runs no shortcut and no command of the context menu while it deletes everything", async () => {
@@ -2148,7 +2148,9 @@ describe("forwarded mail sent without its original sender", () => {
 describe("the scan of the sent mail, remembered", () => {
   type Settings = ReturnType<typeof defaultSettings>;
   const sent = (id: number): tb.MessageHeader => ({ ...FakeBrowser.header(id, "Me <me@mycompany.example>", "f-sent"), recipients: [`person${id}@customer${id}.example`] });
-  const meta = (fake: FakeBrowser) => fake.storage[KEY_META] as { sentScanAt?: number | null; scanned?: unknown };
+  const meta = (fake: FakeBrowser) => fake.storage[KEY_META] as { scanned?: unknown };
+  /** What a complete scan of the Sent folder of the one account records. */
+  const READ_SENT = [{ accountId: "account1", folders: ["/Sent"] }];
   const scanComplete = async (background: Background) => {
     const reply = await background.send("getStatus", {});
     if (!reply.ok) {
@@ -2200,7 +2202,7 @@ describe("the scan of the sent mail, remembered", () => {
     await background.send("startScan", { from: Date.UTC(2020, 0, 1), to: null });
     await settle();
     // A start date alone is the user's choice of how far back the contacts go: the scan counts.
-    expect(meta(fake).sentScanAt).toEqual(expect.any(Number));
+    expect(meta(fake).scanned).toEqual(READ_SENT);
     const again = await loadBackground(fake, fakeFetch({}).fetch);
     await settle();
     expect(await scanComplete(again)).toBe(true);
@@ -2210,19 +2212,19 @@ describe("the scan of the sent mail, remembered", () => {
     const { fake, background } = await setup();
     await background.send("startScan", { from: null, to: Date.UTC(2020, 0, 1) });
     await settle();
-    expect(meta(fake).sentScanAt).toBeNull();
+    expect(meta(fake).scanned).toEqual([]);
     expect(await scanComplete(background)).toBe(false);
     await background.send("startScan", { from: null, to: null });
     await background.send("cancelScan", {});
     await settle();
-    expect(meta(fake).sentScanAt).toBeNull();
+    expect(meta(fake).scanned).toEqual([]);
   });
 
   it("is stored for a scan whose end date has not passed: it reads everything up to now", async () => {
     const { fake, background } = await setup();
     await background.send("startScan", { from: null, to: Date.now() + 86_400_000 });
     await settle();
-    expect(meta(fake).sentScanAt).toEqual(expect.any(Number));
+    expect(meta(fake).scanned).toEqual(READ_SENT);
     expect(await scanComplete(background)).toBe(true);
   });
 
@@ -2243,7 +2245,7 @@ describe("the scan of the sent mail, remembered", () => {
     await background.send("startScan", { from: null, to: Date.UTC(2020, 0, 1) });
     await background.send("enableAfterScan", { id: "jev" });
     await settle();
-    expect(meta(fake).sentScanAt).toEqual(expect.any(Number));
+    expect(meta(fake).scanned).toEqual(READ_SENT);
     expect((fake.storage[KEY_ACCESS_POINTS] as AccessPoint[])[0]?.enabled).toBe(true);
   });
 
@@ -2259,7 +2261,6 @@ describe("the scan of the sent mail, remembered", () => {
     expect(meta(fake)).toEqual({
       lastTick: expect.any(Number),
       hostId: "urn:uuid:host",
-      sentScanAt: expect.any(Number),
       scanned: [{ accountId: "account1", folders: ["/Sent"] }],
       scanFrom: null,
       mailConsentSeen: false,
@@ -2269,7 +2270,7 @@ describe("the scan of the sent mail, remembered", () => {
     expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toEqual([{ accountId: "account1", on: true, at: 0 }]);
     const none = await setup({ [KEY_ENTRIES]: [{ ...scanned, source: "sent" }], [KEY_META]: { lastTick: 1, hostId: "urn:uuid:host" } });
     expect(await scanComplete(none.background)).toBe(false);
-    expect(meta(none.fake).sentScanAt).toBeNull();
+    expect(meta(none.fake).scanned).toEqual([]);
   });
 
   it("keeps the mail of an account away from an AI service while it is scanned again after an update, and handles it after", async () => {
@@ -2406,7 +2407,7 @@ describe("the scan of the sent mail, remembered", () => {
     const entry = { list: "white", kind: "domain", value: "customer.example", scope: "all", addedAt: 9, source: "scan" };
     await background.send("importData", { file: { ...file, entries: [entry], scanned: [] }, mode: "replace" });
     expect(await scanComplete(background)).toBe(false);
-    expect(meta(fake).sentScanAt).toBeNull();
+    expect(meta(fake).scanned).toEqual([]);
     // Entries of a scan in someone else's lists say nothing about the sent mail here.
     const merged = await background.send("importData", { file: { ...file, entries: [{ ...entry, value: "other.example" }] }, mode: "merge" });
     expect(merged).toMatchObject({ ok: true, result: { scanned: null, scannedAccounts: [] } });
