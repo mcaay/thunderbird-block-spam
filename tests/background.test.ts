@@ -3090,7 +3090,7 @@ describe("the destinations agreed to", () => {
   it("send nothing to another port or path of an allowed host until the service is saved in the editor", async () => {
     // As a Replace import leaves it: the host is allowed for another local service, this port never was.
     const imported = { ...ollama, id: "imported", endpoint: "http://localhost:9999/v1" };
-    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [ollama, imported], approvedDestinations: ["http://localhost:11434/v1"] });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [ollama, imported], approvedDestinations: [destinationOf(ollama)] });
     fake.granted.add("http://localhost/*");
     const http = fakeFetch(answer);
     const background = await loadBackground(fake, http.fetch);
@@ -3176,29 +3176,6 @@ describe("the destinations agreed to", () => {
     expect(http.requests).toHaveLength(0);
   });
 
-  it("carry an agreement of an earlier version over only to the type and the real route it was given for", async () => {
-    // The earlier form named neither the type nor /chat/completions. A decision model and a chat service at the same
-    // address share it, so it cannot tell which of them was agreed to: neither keeps it.
-    const decision = accessPoint({ id: "decision", type: "systemone", endpoint: "http://localhost:8000/v1", model: "", apiKey: "" });
-    const chat = accessPoint({ id: "chat", type: "openai-chat", endpoint: "http://localhost:8000/v1", model: "m", apiKey: "" });
-    const fake = new FakeBrowser({
-      [KEY_SETTINGS]: defaultSettings(Date.now()),
-      [KEY_ACCESS_POINTS]: [ollama, decision, chat],
-      consentBeforePrompt: false,
-      approvedDestinations: ["http://localhost:11434/v1", "http://localhost:8000/v1"],
-    });
-    fake.granted.add("http://localhost/*");
-    const http = fakeFetch(answer);
-    const background = await loadBackground(fake, http.fetch);
-    await settle();
-    expect(fake.storage.approvedDestinations).toEqual(["openai-chat http://localhost:11434/v1/chat/completions"]);
-    for (const id of ["decision", "chat"]) {
-      expect(await background.send("testAccessPoint", { id }), id).toMatchObject({ ok: true, result: { ok: false } });
-    }
-    expect(await background.send("testAccessPoint", { id: "ollama" })).toMatchObject({ ok: true, result: { ok: true } });
-    expect(http.requests.map((request) => request.url)).toEqual(["http://localhost:11434/v1/chat/completions"]);
-  });
-
   it("never stay with an import that changes the type of a service at the same address", async () => {
     // A decision model at a gateway was agreed to. A chat service at the same address posts to another route
     // (/chat/completions), and a decision model at the chat route reads another consent dialog.
@@ -3226,22 +3203,8 @@ describe("the destinations agreed to", () => {
     }
   });
 
-  it("carry over once to the route of a stored service that only adds a trailing slash, never to one with a query", async () => {
-    const slash = accessPoint({ id: "slash", type: "systemone", endpoint: "http://localhost:8000/v1/systemone/", model: "", apiKey: "" });
-    const query = accessPoint({ id: "query", type: "systemone", endpoint: "http://localhost:8000/v1/systemone?upstream=b", model: "", apiKey: "" });
-    // As the version before routes stored them: without the trailing slash and without the query.
-    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [slash, query], approvedDestinations: ["http://localhost:8000/v1/systemone"] });
-    fake.granted.add("http://localhost/*");
-    const http = fakeFetch(() => jsonResponse({ answers: { spam: { type: "noul", noul: 0.9 } } }));
-    const background = await loadBackground(fake, http.fetch);
-    await settle();
-    expect(await background.send("testAccessPoint", { id: "slash" })).toMatchObject({ ok: true, result: { ok: true } });
-    expect(await background.send("testAccessPoint", { id: "query" })).toMatchObject({ ok: true, result: { ok: false } });
-    expect(http.requests.map((request) => request.url)).toEqual(["http://localhost:8000/v1/systemone/"]);
-  });
-
   it("go with the services that Replace replaces, and an imported route with a query arrives switched off", async () => {
-    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [ollama], approvedDestinations: ["http://localhost:11434/v1"] });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [ollama], approvedDestinations: [destinationOf(ollama)] });
     fake.granted.add("http://localhost/*");
     const http = fakeFetch(answer);
     const background = await loadBackground(fake, http.fetch);

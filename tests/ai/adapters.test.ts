@@ -27,9 +27,7 @@ import {
   checkImportedDefinition,
   destinationLabel,
   destinationOf,
-  earlierDestinationsOf,
   FIXED_ENDPOINTS,
-  isTypedDestination,
   newAccessPoint,
   normalizeDefinition,
   PRESET_GROUPS,
@@ -1058,19 +1056,6 @@ describe("adapter registry", () => {
     expect(routeOf({ type: "systemone", endpoint: "http://localhost:11434/v1/chat/completions" })).toBe(routeOf({ type: "openai-chat", endpoint: "http://localhost:11434/v1" }));
     expect(routeOf({ type: "anthropic", endpoint: "https://elsewhere.example" })).toBe(ANTHROPIC_MESSAGES_URL);
     expect(routeOf({ type: "openai-chat", endpoint: "nonsense" })).toBeNull();
-  });
-
-  it("reads the forms in which earlier versions stored an agreement, by the rules of the type", () => {
-    expect(earlierDestinationsOf({ type: "openai-chat", endpoint: "http://localhost:11434/v1/" }, false)).toEqual(["http://localhost:11434/v1"]);
-    expect(earlierDestinationsOf({ type: "systemone", endpoint: "http://localhost:8000/v1/systemone/" }, true)).toEqual([
-      "http://localhost:8000/v1/systemone/",
-      "http://localhost:8000/v1/systemone",
-    ]);
-    expect(earlierDestinationsOf({ type: "systemone", endpoint: "https://api.example.com/" }, false)).toEqual(["https://api.example.com"]);
-    expect(earlierDestinationsOf({ type: "systemone", endpoint: "http://localhost:8000/v1?upstream=b" }, true)).toHaveLength(1);
-    expect(earlierDestinationsOf({ type: "anthropic", endpoint: ANTHROPIC_MESSAGES_URL }, true)).toEqual([]);
-    expect(isTypedDestination("openai-chat http://localhost:11434/v1/chat/completions")).toBe(true);
-    expect(isTypedDestination("http://localhost:11434/v1")).toBe(false);
   });
 
   it("computes SHA-256 as the standard says", async () => {

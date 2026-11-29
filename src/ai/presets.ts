@@ -212,43 +212,6 @@ export function destinationOf(point: Pick<AccessPoint, "type" | "endpoint">): st
   return `${point.type} ${url.search === "" ? site : `${site}?sha256=${sha256Hex(url.search)}`}`;
 }
 
-/** True for an agreement in the form destinationOf writes, which names the type first. */
-export function isTypedDestination(destination: string): boolean {
-  return /^[a-z-]+ \S+$/.test(destination);
-}
-
-/**
- * The forms in which earlier versions stored the agreement to the address of an access point: without its type, the
- * address of a chat service without /chat/completions, a query or a fragment by the digest of both, a path "/" as
- * none; and, before routes (`former`), scheme, host, port and path without trailing slashes, only for an address
- * without a query or a fragment. An agreement carries over from them once, to the type and the real route of the
- * access point (see loadApprovals in the background).
- */
-export function earlierDestinationsOf(point: Pick<AccessPoint, "type" | "endpoint">, former: boolean): string[] {
-  const checked = validateEndpoint(point.endpoint);
-  if (FIXED_ENDPOINTS[point.type] !== undefined || !checked.ok) {
-    return [];
-  }
-  const chat = point.type === "openai-chat";
-  const forms: string[] = [];
-  try {
-    const url = new URL(chat ? point.endpoint.trim().replace(/\/+$/, "") : point.endpoint.trim());
-    const site = `${url.protocol}//${url.host}`;
-    const rest = url.search + url.hash;
-    forms.push(
-      rest !== ""
-        ? `${site}${url.pathname}?sha256=${sha256Hex(rest)}`
-        : `${site}${chat ? url.pathname.replace(/\/+$/, "") : url.pathname === "/" ? "" : url.pathname}`,
-    );
-  } catch {
-    return [];
-  }
-  if (former && checked.url.search === "" && checked.url.hash === "" && !/[?#]/.test(point.endpoint)) {
-    forms.push(`${checked.url.protocol}//${checked.url.host}${checked.url.pathname.replace(/\/+$/, "")}`);
-  }
-  return forms;
-}
-
 /**
  * What the consent dialog names as the place the mail goes to: the address the request is posted to (routeOf), its
  * scheme, host, port, path and the query of an older address included.

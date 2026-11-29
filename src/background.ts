@@ -24,8 +24,6 @@ import { isLoopbackHost, isServicePattern, privateInit, validateEndpoint } from 
 import {
   checkImportedDefinition,
   destinationOf,
-  earlierDestinationsOf,
-  isTypedDestination,
   KEY_REQUIRED_TYPES,
   keyFor,
   newAccessPoint,
@@ -255,8 +253,7 @@ async function start(): Promise<void> {
     app = { state, engine, ai };
     fatal = null;
     repair = null;
-    // The marker below is written at the first start of the version that also reads destinations as routes.
-    await loadApprovals(raw[KEY_APPROVED_DESTINATIONS], state.accessPoints, raw[KEY_CONSENT_BEFORE_PROMPT] === undefined);
+    await loadApprovals(raw[KEY_APPROVED_DESTINATIONS], state.accessPoints);
     await loadConsentBeforePrompt(raw[KEY_CONSENT_BEFORE_PROMPT], state);
     unscannedProtected = [];
     autoScanned.clear();
@@ -1630,40 +1627,16 @@ function isServiceHost(origin: string): boolean {
 }
 
 /**
- * Reads the approved destinations. Before this was stored (the first start after an update), the destinations of the
- * services there count as approved. An agreement in a form of an earlier version, which named no type and, for a chat
- * service, not its real route (see earlierDestinationsOf), carries over once to the type and the real route of each
- * stored service whose earlier form it is, and only while no service of another type has that form too: a service of
- * another type at the same address, as a replacing import could bring, was never agreed to. At the first start of the
- * version that reads destinations as routes (`routesNew`), the form before routes counts as well, so that a service
- * whose address differs from an agreed destination only by a trailing slash keeps it; an address with a query or a
- * fragment does not, because no agreement ever named its query.
+ * Reads the approved destinations. Before this was stored (the first start after an update from 1.0.5), the
+ * destinations of the services there count as approved: every one of them was saved through its consent dialog.
  */
-async function loadApprovals(value: unknown, points: readonly AccessPoint[], routesNew: boolean): Promise<void> {
+async function loadApprovals(value: unknown, points: readonly AccessPoint[]): Promise<void> {
   if (value === undefined) {
     approved = new Set(points.map((point) => destinationOf(point)).filter((destination): destination is string => destination !== null));
     await store.set({ [KEY_APPROVED_DESTINATIONS]: [...approved] });
     return;
   }
-  const stored = Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
-  approved = new Set(stored.filter(isTypedDestination));
-  const earlier = new Set(stored.filter((item) => !isTypedDestination(item)));
-  if (earlier.size === 0) {
-    return;
-  }
-  const typesAt = new Map<string, Set<string>>();
-  for (const point of points) {
-    for (const form of earlierDestinationsOf(point, routesNew)) {
-      typesAt.set(form, (typesAt.get(form) ?? new Set<string>()).add(point.type));
-    }
-  }
-  for (const point of points) {
-    const destination = destinationOf(point);
-    if (destination !== null && earlierDestinationsOf(point, routesNew).some((form) => earlier.has(form) && typesAt.get(form)?.size === 1)) {
-      approved.add(destination);
-    }
-  }
-  await store.set({ [KEY_APPROVED_DESTINATIONS]: [...approved] });
+  approved = new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
 }
 
 /**
