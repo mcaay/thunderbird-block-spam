@@ -804,13 +804,13 @@ export function overviewSection(shell: Shell): Section {
       fatalBox.hidden = true;
       body.hidden = false;
       renderBody(next);
-      // Today's figures come from the log.
+      // Today's figures come from the log, and only the status line says them.
       void (async () => {
         const summary = summarizeDay(await logReader.load(), startOfToday());
         const changed = today === null || JSON.stringify(summary) !== JSON.stringify(today);
         today = summary;
         if (changed && model === next) {
-          renderBody(next);
+          renderStatusLine(next);
         }
       })().catch((error: unknown) => console.error("Block Spam: the status line could not be drawn", error));
     },
