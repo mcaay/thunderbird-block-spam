@@ -812,6 +812,24 @@
   "importRepliesNever": {
     "message": "Tak jak w pliku, odpowiedzi na Twoje wiadomości nigdy nie są wysyłane do usługi AI."
   },
+  "importMovesMail_junk": {
+    "message": "Tak jak w pliku, poczta bez oceny AI jest przenoszona do Spamu."
+  },
+  "importMovesMail_screening": {
+    "message": "Tak jak w pliku, poczta bez oceny AI jest przenoszona do folderu do sprawdzenia."
+  },
+  "importObservationOff": {
+    "message": "Tak jak w pliku, tryb obserwacji jest wyłączony: decyzje przenoszą pocztę i dopisują nadawców do czarnej listy."
+  },
+  "importSkippedAmbiguous": {
+    "message": "Pominięto $1: na tym komputerze więcej niż jedno konto ma adres $2."
+  },
+  "importAddressMissing": {
+    "message": "Plik nie zawiera adresu tych usług AI, bo poprzedni był nieprawidłowy: $1. Wpisz go ponownie w kategorii $2."
+  },
+  "exportAddressLeftOut": {
+    "message": "Adres tych usług był nieprawidłowy, więc w pliku są bez niego i wyłączone: $1. Po imporcie wpisz go ponownie."
+  },
   "scanNothingFound_one": {
     "message": "Nie znaleziono wysłanej poczty konta $2. Jeśli była z niego wysyłana poczta, otwórz w Thunderbirdzie jego folder wysłanej poczty, poczekaj, aż się wczyta, i uruchom skanowanie ponownie."
   },

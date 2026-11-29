@@ -34,6 +34,7 @@ import {
   asRecord,
   asString,
   defaultSettings,
+  rebaseSettings,
   validateAccessPoints,
   validateEntries,
   validateSettings,
@@ -457,6 +458,9 @@ export class AppState {
   /**
    * Writes the settings, both lists, the services and the record of what scans read in one storage write, and only
    * then takes them as the live state: a write that fails leaves the old state whole. `extra` joins the same write.
+   * `next.settings` is made from the settings as they are when this is called; a change of the settings made while
+   * the write runs (an account kept away from AI services, protection switched off) is kept: what the commit changed
+   * is applied to the settings of that moment, which are then written again.
    */
   async commit(
     next: { settings: Settings; entries: EntryMap; accessPoints: AccessPoint[]; scanned?: readonly ScannedAccount[] },
@@ -467,6 +471,7 @@ export class AppState {
     const scanned = next.scanned === undefined ? this.scanned : withCoverage([], next.scanned);
     const scanFrom = next.scanned === undefined || (scanned !== null && scanned.length > 0) ? this.scanFrom : null;
     const forwardingChangedAt = forwardingOf(next.settings) === forwardingOf(this.settings) ? this.forwardingChangedAt : now;
+    const base = structuredClone(this.settings);
     await this.put({
       ...extra,
       [KEY_SETTINGS]: next.settings,
@@ -475,13 +480,19 @@ export class AppState {
       [KEY_META]: { lastTick: this.lastTick, hostId: this.hostId, scanned, scanFrom, mailConsentSeen: this.mailConsentSeen, forwardingChangedAt } satisfies Meta,
     });
     this.forwardingChangedAt = forwardingChangedAt;
-    this.settings = next.settings;
+    const settings = rebaseSettings(this.settings, base, next.settings);
+    const changedMeanwhile = JSON.stringify(settings) !== JSON.stringify(next.settings);
+    this.settings = settings;
     this.entries = next.entries;
     this.accessPoints = next.accessPoints;
     this.scanned = scanned;
     this.scanFrom = scanFrom;
     this.whiteAdded = true;
     this.refreshDerived();
+    if (changedMeanwhile) {
+      // What was written meanwhile holds the earlier settings with the change: the settings in force replace it.
+      await this.saveSettings();
+    }
   }
 
   /** Replaces the record of what scans read. Empty forgets every scan (an earlier installation without an account to scan). */

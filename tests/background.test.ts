@@ -1359,13 +1359,14 @@ describe("import while protection is on and the sent mail was not scanned", () =
     const fake = new FakeBrowser({ [KEY_SETTINGS]: on });
     const background = await loadBackground(fake, fakeFetch({}).fetch);
     const reply = await background.send("importData", { file: moving(await exportOf(background)), mode: "replace" });
-    expect(reply).toMatchObject({ ok: true, result: { mode: "replace", noVerdictKept: true } });
+    // What stays where it is is not said to be moved.
+    expect(reply).toMatchObject({ ok: true, result: { mode: "replace", noVerdictKept: true, movesMail: null } });
     expect((fake.storage[KEY_SETTINGS] as Settings).noVerdictAction).toBe("leave");
 
     // A choice that moves mail already is the user's own: the file may change the folder.
     const already = new FakeBrowser({ [KEY_SETTINGS]: { ...on, noVerdictAction: "screening" } });
     const second = await loadBackground(already, fakeFetch({}).fetch);
-    expect(await second.send("importData", { file: moving(await exportOf(second)), mode: "replace" })).toMatchObject({ ok: true, result: { noVerdictKept: false } });
+    expect(await second.send("importData", { file: moving(await exportOf(second)), mode: "replace" })).toMatchObject({ ok: true, result: { noVerdictKept: false, movesMail: "junk" } });
     expect((already.storage[KEY_SETTINGS] as Settings).noVerdictAction).toBe("junk");
 
     // While protection is off the choice is taken over: the question comes when protection is switched on.

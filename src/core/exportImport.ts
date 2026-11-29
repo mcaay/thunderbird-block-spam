@@ -2,7 +2,7 @@
 // and the access point definitions without secrets. Account-scoped entries and
 // folder choices are exported with the account's email address.
 
-import { ownDomains, parseSender } from "./address";
+import { ownDomains, parseSender, smartTarget } from "./address";
 import { accountAsksAi, refusedFolders, withAccountAi } from "./folders";
 import type { FolderFacts, ScannedAccount } from "./folders";
 import { addEntry, entriesFromArray, entryKey, keyOf } from "./lists";
@@ -24,7 +24,7 @@ import {
 import { applySettingsPatch } from "./edit";
 import type { SettingsPatch } from "./edit";
 import { SCOPE_ALL } from "./types";
-import type { AccessPoint, AccessPointType, AccountInfo, Entry, FolderRef, ForwardUnresolved, Settings } from "./types";
+import type { AccessPoint, AccessPointType, AccountInfo, Entry, FolderRef, ForwardUnresolved, NoVerdictAction, Settings } from "./types";
 
 export const EXPORT_FORMAT = "block-spam-export";
 export const EXPORT_VERSION = 1;
@@ -98,27 +98,51 @@ export function accountReference(account: AccountInfo): string {
   return account.email ?? `name:${account.name}`;
 }
 
+/**
+ * The accounts here that a reference of a file names. Two accounts can share one (the same address of their first
+ * identity, or the same name without an identity). A choice that keeps mail away from AI services applies to each of
+ * them (`all`); what belongs to one account (its entries, its folders, what a scan read) is taken only when exactly one
+ * account has the reference (`one`). The line before "Replace everything" and the import resolve with this alone.
+ */
+export function accountResolver(accounts: readonly AccountInfo[]): { all: (reference: string) => string[]; one: (reference: string) => string | undefined } {
+  const ids = new Map<string, string[]>();
+  for (const account of accounts) {
+    const reference = accountReference(account);
+    ids.set(reference, [...(ids.get(reference) ?? []), account.id]);
+  }
+  return {
+    all: (reference) => ids.get(reference) ?? [],
+    one: (reference) => {
+      const found = ids.get(reference);
+      return found?.length === 1 ? found[0] : undefined;
+    },
+  };
+}
+
 export interface ExportResult {
   file: ExportFile;
   /** Entries and folder choices of accounts that no longer exist. They are left out. */
   skipped: number;
   /** Services whose address was written without its user name, password, query or fragment, and switched off. */
   shortened: number;
+  /** The names of the services whose stored address is no address: it is left out, and they are written switched off. */
+  invalid: string[];
 }
 
 /**
- * The address of a service without what can carry a credential: the user name and password, the query and the
- * fragment. Null when it holds none of them (or is no address), and it is written as it is.
+ * The address of a service as a backup writes it: without what can carry a credential (the user name and password,
+ * the query and the fragment), `shortened` when it held one of them. A stored value that is no address cannot be told
+ * apart from a secret, so it is left out (`invalid`, written as ""), and its address is to be entered again.
  */
-function withoutCredentialParts(endpoint: string): string | null {
+function exportedEndpoint(endpoint: string): { endpoint: string; change: "none" | "shortened" | "invalid" } {
   let url: URL;
   try {
     url = new URL(endpoint);
   } catch {
-    return null;
+    return { endpoint: "", change: "invalid" };
   }
   const holds = url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "" || endpoint.includes("?") || endpoint.includes("#");
-  return holds ? `${url.protocol}//${url.host}${url.pathname}` : null;
+  return holds ? { endpoint: `${url.protocol}//${url.host}${url.pathname}`, change: "shortened" } : { endpoint, change: "none" };
 }
 
 export function buildExport(
@@ -159,18 +183,22 @@ export function buildExport(
   // Secrets (API keys, sign-in tokens) and temporary state are never exported, and neither is a credential in an
   // address: a shortened address may lack what the service needs, so that service comes switched off.
   let shortened = 0;
+  const invalid: string[] = [];
   const accessPoints = source.accessPoints.map((point): ExportedAccessPoint => {
-    const clean = withoutCredentialParts(point.endpoint);
-    if (clean !== null) {
+    const written = exportedEndpoint(point.endpoint);
+    if (written.change === "shortened") {
       shortened += 1;
+    } else if (written.change === "invalid") {
+      invalid.push(point.name);
     }
-    return { type: point.type, name: point.name, enabled: clean === null && point.enabled, endpoint: clean ?? point.endpoint, model: point.model };
+    return { type: point.type, name: point.name, enabled: written.change === "none" && point.enabled, endpoint: written.endpoint, model: point.model };
   });
 
   const { settings } = source;
   return {
     skipped,
     shortened,
+    invalid,
     file: {
       format: EXPORT_FORMAT,
       version: EXPORT_VERSION,
@@ -209,15 +237,43 @@ export function buildExport(
   };
 }
 
+/** What "Replace everything" with a file changes here that the user must know before it runs. */
+export interface ReplacePreview {
+  /** The accounts here, by id, whose sent mail the file counts as scanned. */
+  scanned: string[];
+  /** The accounts here, by id, whose mail the file keeps away from AI services. */
+  withoutAi: string[];
+  forwardNever: boolean;
+  repliesNever: boolean;
+  /** The file's choice for mail without an AI verdict, when it moves such mail and differs from the choice here. */
+  movesMail: Exclude<NoVerdictAction, "leave"> | null;
+  /** Observation mode is on here and off in the file: decisions move mail from then on. */
+  observationOff: boolean;
+}
+
 /**
- * The accounts here, by their reference, whose sent mail a replacing import of this file counts as scanned: those
- * the file's record names, as "Replace everything" takes them. Read leniently, before the file is checked.
+ * What a replacing import of this file would change here, as `applyImport` and the background then do it, read
+ * leniently before the file is checked, for the line before "Replace everything".
  */
-export function scannedByFile(file: unknown, accounts: readonly AccountInfo[]): string[] {
-  const record = typeof file === "object" && file !== null ? (file as { scanned?: unknown }).scanned : undefined;
-  const here = new Set(accounts.map(accountReference));
-  const named = (Array.isArray(record) ? record : []).map((item: unknown) => (typeof item === "object" && item !== null ? (item as { account?: unknown }).account : undefined));
-  return [...new Set(named.filter((account): account is string => typeof account === "string" && here.has(account)))];
+export function replacePreview(file: unknown, here: { settings: Pick<Settings, "noVerdictAction" | "observation" | "protection">; accounts: readonly AccountInfo[] }): ReplacePreview {
+  const record = (typeof file === "object" && file !== null ? file : {}) as { scanned?: unknown; settings?: unknown };
+  const settings = (typeof record.settings === "object" && record.settings !== null ? record.settings : {}) as Record<string, unknown>;
+  const resolve = accountResolver(here.accounts);
+  const references = (value: unknown, of: (item: unknown) => unknown): string[] =>
+    (Array.isArray(value) ? value : []).map(of).filter((item): item is string => typeof item === "string");
+  const scanned = [...new Set(references(record.scanned, (item) => (typeof item === "object" && item !== null ? (item as { account?: unknown }).account : undefined)).flatMap((reference) => resolve.one(reference) ?? []))];
+  const withoutAi = [...new Set(references(settings.accountsWithoutAi, (item) => item).flatMap(resolve.all))];
+  const action = settings.noVerdictAction;
+  // Without any scan in the file and with protection on, the background keeps mail without a verdict where it is.
+  const kept = here.settings.protection && scanned.length === 0 && here.settings.noVerdictAction === "leave";
+  return {
+    scanned,
+    withoutAi,
+    forwardNever: settings.forwardUnresolved === "never",
+    repliesNever: settings.neverSendReplies === true,
+    movesMail: (action === "junk" || action === "screening") && action !== here.settings.noVerdictAction && !kept ? action : null,
+    observationOff: here.settings.observation && settings.observation === false,
+  };
 }
 
 export type ImportMode = "merge" | "replace";
@@ -233,6 +289,8 @@ export interface SkippedItem {
   refused?: boolean;
   /** True for a black list entry of the user's own domain, which is never put on the black list. */
   ownDomain?: boolean;
+  /** True when more than one account here has the reference: what belongs to one account is not guessed. */
+  ambiguous?: boolean;
 }
 
 /** An entry a merge added, as the report names it. */
@@ -280,6 +338,12 @@ export interface ImportReport {
   forwardNever: boolean;
   /** Replace only: replies to the user's own messages are never sent to an AI service, by the file's choice. */
   repliesNever: boolean;
+  /** Replace only: the file's choice for mail without an AI verdict when it moves such mail and differs from the choice here. */
+  movesMail: Exclude<NoVerdictAction, "leave"> | null;
+  /** Replace only: observation mode was on here and the file switches it off. */
+  observationOff: boolean;
+  /** Replace only: the services of the file without an address (a backup leaves out one that is no address): enter it again. */
+  addressMissing: string[];
   /**
    * For a merge that changed the lists: how to take it back exactly. The keys of the entries it added, and the
    * entries it replaced (they were on the other list) as they were before.
@@ -442,7 +506,8 @@ function parseFile(value: unknown): ExportFile {
  * imported entry replaces an existing entry with the same key in the other list.
  * Replace overwrites lists, settings and access point definitions. In both modes
  * account-scoped items are attached to the local account with the same email
- * address, and items whose account is not found are skipped and reported.
+ * address, and items whose account is not found, or is more than one account here,
+ * are skipped and reported (see accountResolver).
  */
 export function applyImport(
   target: ImportTarget,
@@ -453,10 +518,17 @@ export function applyImport(
   const file = parseFile(rawFile);
   // Everything is checked before anything changes, in both modes, also what Merge
   // does not apply: a file with an invalid item is rejected as a whole.
+  // A service whose address a backup left out (it was no address) comes switched off, and its address is entered again.
+  const addressMissing: string[] = [];
   const definitions = file.accessPoints.map((definition, index) => {
-    const checked = context.checkAccessPoint(definition);
-    if (checked.problems.length > 0) {
-      throw new ValidationError(`file.accessPoints[${index}]: ${checked.problems.join(", ")}`);
+    const left = definition.endpoint.trim() === "";
+    const checked = context.checkAccessPoint(left ? { ...definition, enabled: false } : definition);
+    const problems = checked.problems.filter((problem) => !(left && problem === "endpoint-invalid"));
+    if (problems.length > 0) {
+      throw new ValidationError(`file.accessPoints[${index}]: ${problems.join(", ")}`);
+    }
+    if (left && checked.definition.endpoint.trim() === "") {
+      addressMissing.push(checked.definition.name);
     }
     return checked.definition;
   });
@@ -476,13 +548,15 @@ export function applyImport(
     throw new ValidationError(`file.settings: not valid: ${checked.invalid.join(", ")}`);
   }
 
-  const accountIds = new Map<string, string>();
-  for (const account of context.accounts) {
-    const reference = accountReference(account);
-    if (!accountIds.has(reference)) {
-      accountIds.set(reference, account.id);
+  const resolve = accountResolver(context.accounts);
+  /** The one account here a reference names, or the skipped item that says why there is none. */
+  const accountOf = (reference: string, kind: string, item: string): string | SkippedItem => {
+    const accountId = resolve.one(reference);
+    if (accountId !== undefined) {
+      return accountId;
     }
-  }
+    return resolve.all(reference).length > 1 ? { kind, item, account: reference, ambiguous: true } : { kind, item, account: reference };
+  };
   const report: ImportReport = {
     mode,
     entriesAdded: 0,
@@ -498,6 +572,9 @@ export function applyImport(
     withoutAi: [],
     forwardNever: false,
     repliesNever: false,
+    movesMail: null,
+    observationOff: false,
+    addressMissing: [],
     undo: null,
   };
 
@@ -512,8 +589,24 @@ export function applyImport(
       own.add(domain);
     }
   }
+  // An entry is the user's own (source "identity", which the lists treat as one of the user's addresses or domains)
+  // only when it is the white smart target of an identity here: a file cannot make a sender the user's own.
+  const identityTargets = new Set<string>();
+  const publicSets = mode === "replace" && context.publicDomainsOf !== undefined ? [context.publicDomains, context.publicDomainsOf(checked.settings)] : [context.publicDomains];
+  for (const address of identities) {
+    const sender = parseSender(address);
+    if (sender === null) {
+      continue;
+    }
+    for (const publicDomains of publicSets) {
+      const smart = smartTarget(sender, publicDomains);
+      identityTargets.add(`${smart.kind} ${smart.value}`);
+    }
+  }
   const imported: Entry[] = [];
-  for (const entry of file.entries) {
+  for (const fileEntry of file.entries) {
+    const entry =
+      fileEntry.source === "identity" && !(fileEntry.list === "white" && identityTargets.has(`${fileEntry.kind} ${fileEntry.value}`)) ? { ...fileEntry, source: "manual" as const } : fileEntry;
     if (entry.list === "black" && entry.kind === "domain" && own.has(entry.value)) {
       report.skipped.push({ kind: "entry", item: entry.value, account: "", ownDomain: true });
       continue;
@@ -522,11 +615,11 @@ export function applyImport(
       imported.push({ ...entry, scope: SCOPE_ALL });
       continue;
     }
-    const accountId = accountIds.get(entry.scope.account);
-    if (accountId === undefined) {
-      report.skipped.push({ kind: "entry", item: entry.value, account: entry.scope.account });
-    } else {
+    const accountId = accountOf(entry.scope.account, "entry", entry.value);
+    if (typeof accountId === "string") {
       imported.push({ ...entry, scope: accountId });
+    } else {
+      report.skipped.push(accountId);
     }
   }
 
@@ -583,9 +676,9 @@ export function applyImport(
   const folders = (list: readonly ExportedFolder[], kind: string): FolderRef[] => {
     const result: FolderRef[] = [];
     for (const folder of list) {
-      const accountId = accountIds.get(folder.account);
-      if (accountId === undefined) {
-        report.skipped.push({ kind, item: folder.path, account: folder.account });
+      const accountId = accountOf(folder.account, kind, folder.path);
+      if (typeof accountId !== "string") {
+        report.skipped.push(accountId);
         continue;
       }
       const local = { accountId, path: folder.path };
@@ -633,19 +726,27 @@ export function applyImport(
   } satisfies SettingsPatch).settings;
   // The choices to keep mail away from AI services come with the file for the accounts found here, and a choice made
   // here is never taken back by it: a restored backup sends nothing that either computer kept away.
+  // A reference that more than one account here has keeps each of them away: a privacy choice is never guessed.
   let accountSwitches = patched.accountSwitches;
   for (const reference of file.settings.accountsWithoutAi ?? []) {
-    const accountId = accountIds.get(reference);
-    if (accountId === undefined || report.withoutAi.includes(reference)) {
+    const accountIds = resolve.all(reference);
+    if (accountIds.length === 0 || report.withoutAi.includes(reference)) {
       continue;
     }
-    if (accountAsksAi({ accountSwitches }, accountId)) {
-      accountSwitches = withAccountAi(accountSwitches, accountId, false);
+    for (const accountId of accountIds) {
+      if (accountAsksAi({ accountSwitches }, accountId)) {
+        accountSwitches = withAccountAi(accountSwitches, accountId, false);
+      }
     }
     report.withoutAi.push(reference);
   }
   report.forwardNever = file.settings.forwardUnresolved === "never";
   report.repliesNever = file.settings.neverSendReplies === true;
+  // What starts acting on mail with the file is said: moving mail without a verdict, and the end of observation.
+  const action = file.settings.noVerdictAction;
+  report.movesMail = action !== "leave" && action !== target.settings.noVerdictAction ? action : null;
+  report.observationOff = target.settings.observation && !file.settings.observation;
+  report.addressMissing = addressMissing;
   const settings: Settings = {
     ...patched,
     accountSwitches,
@@ -653,10 +754,11 @@ export function applyImport(
     neverSendReplies: report.repliesNever || patched.neverSendReplies,
   };
 
-  // What complete scans read, only for the accounts and folders found here.
+  // What complete scans read, only for the accounts and folders found here, and only for a reference that names one
+  // account: the scan of one account never stands in for another.
   report.scanned = [];
   for (const item of file.scanned ?? []) {
-    const accountId = accountIds.get(item.account);
+    const accountId = resolve.one(item.account);
     if (accountId === undefined || report.scanned.some((known) => known.accountId === accountId)) {
       continue;
     }

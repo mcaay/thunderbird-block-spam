@@ -2350,6 +2350,8 @@ const handlers: Handlers = {
           // user writes to would be moved without the question having been asked. It stays where it is, and the report says so.
           staged.settings = { ...staged.settings, noVerdictAction: "leave" };
           noVerdictKept = true;
+          // Then nothing starts moving: the report says that it stays where it is instead.
+          report.movesMail = null;
         }
       }
     }

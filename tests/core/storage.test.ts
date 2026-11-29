@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applySettingsPatch } from "../../src/core/edit";
+import { accountAsksAi, withAccountAi, withAccountSwitch } from "../../src/core/folders";
 import { EMPTY_LOG_META, KEY_ENTRIES, KEY_SETTINGS, logChunkKey } from "../../src/core/keys";
 import type { LogMeta } from "../../src/core/keys";
 import { appendLog, LOG_CHUNK_SIZE, LOG_MAX_CHUNKS, LOG_MAX_ENTRIES, validateLogEntry } from "../../src/core/log";
@@ -11,6 +12,7 @@ import {
   defaultSettings,
   invalidSettings,
   isSettingName,
+  rebaseSettings,
   validateAccessPoints,
   validateEntries,
   storedSettings,
@@ -416,6 +418,51 @@ describe("settings and state", () => {
     expect(invalidSettings({ ...older, forwardUnresolved: "maybe" })).toEqual(["forwardUnresolved"]);
     expect(applySettingsPatch(defaultSettings(NOW), { forwardUnresolved: "never" }).settings.forwardUnresolved).toBe("never");
     expect(() => applySettingsPatch(defaultSettings(NOW), { forwardUnresolved: "maybe" })).toThrow();
+  });
+
+  it("applies what an import changed to the settings as they are now: a choice made meanwhile stays, field by field and per account", () => {
+    const base = defaultSettings(NOW);
+    base.accountSwitches = [{ accountId: "a1", on: true, at: 1 }];
+    // The import: another cutoff, and account a1 kept away from AI services by the file.
+    const ours = { ...structuredClone(base), cutoff: 0.5, accountSwitches: withAccountAi(base.accountSwitches, "a1", false) };
+    // Meanwhile: a1 switched off, a2 kept away from AI services, replies never sent.
+    const live = { ...structuredClone(base), neverSendReplies: true, accountSwitches: withAccountAi(withAccountSwitch(base.accountSwitches, "a1", false, 9), "a2", false) };
+    const result = rebaseSettings(live, base, ours);
+    expect(result.cutoff).toBe(0.5);
+    expect(result.neverSendReplies).toBe(true);
+    expect(result.accountSwitches.find((item) => item.accountId === "a1")).toMatchObject({ on: false, at: 9, ai: false });
+    expect(accountAsksAi(result, "a2")).toBe(false);
+    // Nothing changed meanwhile: the import's settings as they are.
+    expect(rebaseSettings(structuredClone(base), base, ours)).toEqual(ours);
+  });
+
+  it("never undoes a choice of the settings made while an import is written", async () => {
+    const { state, store } = await makeState();
+    const write = store.set.bind(store);
+    let release = (): void => undefined;
+    let held = true;
+    // The first write, the import's, waits until the account was switched and stored.
+    store.set = async (items) => {
+      if (held) {
+        held = false;
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      }
+      await write(items);
+    };
+    const next = { settings: { ...structuredClone(state.settings), cutoff: 0.5 }, entries: new Map(state.entries), accessPoints: [...state.accessPoints] };
+    const committing = state.commit(next, NOW);
+    // As the switch on the Incoming pane does it, while the import is written.
+    state.settings.accountSwitches = withAccountAi(state.settings.accountSwitches, "account1", false);
+    const saving = state.saveSettings();
+    release();
+    await Promise.all([committing, saving]);
+    expect(state.settings.cutoff).toBe(0.5);
+    expect(accountAsksAi(state.settings, "account1")).toBe(false);
+    const again = await reload(store);
+    expect(again.settings.cutoff).toBe(0.5);
+    expect(accountAsksAi(again.settings, "account1")).toBe(false);
   });
 
   it("reads settings that were stored before replies to the user's messages could be kept from AI services: they are sent", () => {

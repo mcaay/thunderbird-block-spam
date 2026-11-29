@@ -812,6 +812,24 @@
   "importRepliesNever": {
     "message": "As in the file, replies to your own messages are never sent to an AI service."
   },
+  "importMovesMail_junk": {
+    "message": "As in the file, mail without an AI verdict is moved to the Spam folder."
+  },
+  "importMovesMail_screening": {
+    "message": "As in the file, mail without an AI verdict is moved to a screening folder."
+  },
+  "importObservationOff": {
+    "message": "As in the file, observation mode is off: decisions move mail and put senders on the black list."
+  },
+  "importSkippedAmbiguous": {
+    "message": "Skipped $1: more than one account here has the address $2."
+  },
+  "importAddressMissing": {
+    "message": "The file has no address for these AI services, because the one they had was not valid: $1. Enter it again under $2."
+  },
+  "exportAddressLeftOut": {
+    "message": "The address of these services was not valid, so the file has them without it and switched off: $1. After an import, enter it again."
+  },
   "scanNothingFound_one": {
     "message": "No sent mail was found for $2. If you have sent mail from this account, open its Sent folder in Thunderbird, wait until it has loaded, and scan again."
   },
