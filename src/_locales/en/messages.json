@@ -1407,7 +1407,7 @@
     "message": "The receiving server could not verify the sender ($1), so nothing would be put on the black list"
   },
   "reason_reply_to_own": {
-    "message": "It answers a message of yours, so it was left where it is and not sent to an AI service"
+    "message": "The message answers one of yours, so it was left where it is and not sent to an AI service"
   },
   "tipForgedBlock": {
     "message": "The receiving server says this message was not sent by $1. Once $1 is on the black list, its real mail goes to Spam too."

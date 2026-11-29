@@ -913,7 +913,10 @@ describe("encrypted mail", () => {
     // An ordinary attachment with an encoded name, Thunderbird's type of a message and a type without its detail are plain.
     const attachment = part("application/octet-stream", { filename: "invoice.pdf", disposition: "attachment; filename*=utf-8''faktura%20pa%c5%badziernik.pdf" });
     const signed = part("application/pkcs7-mime; smime-type=signed-data", { otherTypes: ["application/pkcs7-mime"] });
-    h.mail.put(INBOX1, { author: "plain@unknown.example", date: arrived(h), structure: part("multipart/mixed; boundary=a", { otherTypes: ["message/rfc822"], parts: [part("text/plain", { body: "Hi" }), attachment, signed] }) });
+    // A program that names the type of an unnamed attachment, or the registered form of an "x-" type, is no disagreement.
+    const named = part('application/octet-stream; name="report.pdf"', { otherTypes: ["application/pdf"] });
+    const registered = part("application/x-pkcs7-mime; smime-type=signed-data", { otherTypes: ["application/pkcs7-mime"] });
+    h.mail.put(INBOX1, { author: "plain@unknown.example", date: arrived(h), structure: part("multipart/mixed; boundary=a", { otherTypes: ["message/rfc822"], parts: [part("text/plain", { body: "Hi" }), attachment, signed, named, registered] }) });
     for (let tick = 0; tick < 3; tick += 1) {
       await h.engine.tick();
     }

@@ -253,12 +253,14 @@ function typeEncryption(type: string, names: readonly string[] = []): Encryption
  * different media types, so that a plain first value never hides an encrypted one; "plain" otherwise. A value
  * without parameters next to one of the same media type with parameters is that value without its detail, as
  * Thunderbird reports a type, and adds nothing; message/rfc822 next to another type is the envelope of a message
- * whose own header gives the other.
+ * whose own header gives the other, and application/octet-stream next to another type is that type unnamed (each is
+ * still read, so that a .p7m file counts). An "x-" type is its registered one ("application/x-pkcs7-mime").
  */
 function typesEncryption(types: readonly string[], names: readonly string[]): Encryption {
   const values = types.map((type) => type.trim().toLowerCase()).filter((type) => type !== "");
-  const detailed = new Set(values.filter((type) => type.includes(";")).map(mediaType));
-  const telling = values.filter((type) => type.includes(";") || !detailed.has(mediaType(type)));
+  const kind = (type: string): string => mediaType(type).replace("/x-", "/");
+  const detailed = new Set(values.filter((type) => type.includes(";")).map(kind));
+  const telling = values.filter((type) => type.includes(";") || !detailed.has(kind(type)));
   let result: Encryption = "plain";
   for (const type of telling) {
     const said = typeEncryption(type, names);
@@ -269,9 +271,11 @@ function typesEncryption(types: readonly string[], names: readonly string[]): En
       result = "unreadable";
     }
   }
-  const media = new Set(telling.map(mediaType));
-  if (media.size > 1) {
-    media.delete("message/rfc822");
+  const media = new Set(telling.map(kind));
+  for (const generic of ["message/rfc822", "application/octet-stream"]) {
+    if (media.size > 1) {
+      media.delete(generic);
+    }
   }
   return media.size > 1 ? "unreadable" : result;
 }

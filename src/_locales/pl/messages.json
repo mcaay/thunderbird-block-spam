@@ -1410,7 +1410,7 @@
     "message": "To odpowiedź na Twoją wiadomość, więc została na miejscu i nie trafiła do usługi AI"
   },
   "tipForgedBlock": {
-    "message": "Serwer odbiorczy twierdzi, że ta wiadomość nie pochodzi od $1. Gdy $1 trafi na czarną listę, prawdziwa poczta od $1 też trafi do Spamu."
+    "message": "Serwer odbiorczy twierdzi, że ta wiadomość nie pochodzi od $1. Gdy $1 znajdzie się na czarnej liście, prawdziwa poczta od $1 też trafi do Spamu."
   },
   "notifyForgedBlocked": {
     "message": "Serwer odbiorczy twierdzi, że ta wiadomość nie pochodzi od $1. $1 jest teraz na czarnej liście, więc prawdziwa poczta od $1 też trafia do Spamu."
