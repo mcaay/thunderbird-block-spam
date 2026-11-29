@@ -6,7 +6,7 @@ import { isLoopbackHost, originPattern, validateEndpoint } from "../../ai/http";
 import { checkDefinition, destinationLabel, destinationOf, endpointOrigin, FIXED_ENDPOINTS, normalizeDefinition, PRESET_GROUPS, PRESETS, routeOf, saveProblems } from "../../ai/presets";
 import { onToolHold } from "../../core/chain";
 import type { AccessPointDefinition, DefinitionProblem, Preset } from "../../ai/presets";
-import { DIAGNOSTICS } from "../../core/diagnostics";
+import { DIAGNOSTICS, parseDiagnostic } from "../../core/diagnostics";
 import { approvedDestinations, KEY_APPROVED_DESTINATIONS } from "../../core/keys";
 import { remedyFor, signedIn } from "../../core/problems";
 import { FIXED_INSTRUCTIONS, isSpam } from "../../core/score";
@@ -1419,8 +1419,10 @@ export function aiSection(shell: Shell): Section {
       const until = formatLogTime(point.cooldownUntil, now);
       lines.push(h("div", { class: "service-state paused", text: others ? `${t("apCoolingDown", until)} ${t("apCoolingOthers")}` : t("apCoolingDown", until) }));
     }
-    // A tool call and a withdrawn permission are named by the line above, with what to do: the last problem would say it twice.
-    if (point.lastError !== "" && remedy !== "tool-call" && remedy !== "consent") {
+    // A tool call, a withdrawn permission and a missing permission to connect are named by the line above, with what to
+    // do: the last problem would say it twice.
+    const saidAbove = remedy === "tool-call" || remedy === "consent" || (remedy === "permission" && parseDiagnostic(point.lastError)?.code === "no-permission");
+    if (point.lastError !== "" && !saidAbove) {
       // A failure that neither paused the service nor needs the user: say that it simply is tried again.
       const retried = point.enabled && !point.needsAttention && point.cooldownUntil <= now;
       lines.push(h("div", { class: "service-state detail", text: t(retried ? "apLastErrorRetry" : "apLastError", diagnosticSentence(point.lastError)) }));
