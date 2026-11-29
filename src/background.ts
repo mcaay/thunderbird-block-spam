@@ -5,7 +5,7 @@
 import { createAi } from "./ai";
 import type { Ai } from "./ai";
 import { CHATGPT_RESPONSES_URL, settleRefreshes, settleRefreshOf } from "./ai/chatgpt";
-import { onToolHold } from "./core/chain";
+import { onHold, onToolHold } from "./core/chain";
 import { DIAGNOSTICS } from "./core/diagnostics";
 import {
   beginSignIn,
@@ -1395,10 +1395,11 @@ async function completeAttempt(pending: StoredSignIn, callbackUrl: string): Prom
     const ended = clearSignIn(true);
     ended.catch(() => undefined); // awaited below; this only keeps an early failure from going unhandled
     point.auth = auth;
-    // A new sign-in clears what a missing or refused sign-in left, but not the hold after an answer that asked to use a
-    // tool: only Save in the editor clears that.
+    // A new sign-in clears what a missing or refused sign-in left, a hold after a failure that the sample got too
+    // included, but not the hold after an answer that asked to use a tool: only Save in the editor clears that.
     if (!onToolHold(point)) {
       point.needsAttention = false;
+      delete point.hold;
       point.lastError = "";
     }
     point.cooldownUntil = 0;
@@ -2281,9 +2282,15 @@ const handlers: Handlers = {
       await releaseUnneededHosts(state.accessPoints, keep);
       return { id: point.id };
     }
-    // Editing an access point clears "needs attention" and the cool-down. The editor has no switch: the service stays
-    // switched on or off as it is now, also when the scan switched it on while the editor was open.
+    // Editing an access point clears "needs attention", either hold and the cool-down. The editor has no switch: the
+    // service stays switched on or off as it is now, also when the scan switched it on while the editor was open. The
+    // output cap belongs to the address and the model: a new one of either is tested again, right after this Save.
+    const capKept = existing.endpoint === definition.endpoint && existing.model === definition.model;
     Object.assign(existing, definition, { enabled: existing.enabled, apiKey, needsAttention: false, cooldownUntil: 0, lastError: "" });
+    delete existing.hold;
+    if (!capKept) {
+      delete existing.outputCap;
+    }
     await saveWithApproval(state, agreed);
     // A service that moved to another host gives the old one back, unless another service still needs it, and so
     // does every other host nothing needs any more.
@@ -2305,10 +2312,14 @@ const handlers: Handlers = {
     }
     const switched = point.enabled !== enabled;
     // Only the switch changes: what the service is and where it sends its mail stay as stored. Switching clears
-    // "needs attention" and the cool-down, as saving does, but not the hold after an answer that asked to use a tool:
-    // only Save in the editor clears that.
-    const held = onToolHold(point);
+    // "needs attention" and the cool-down, as saving does, but not a hold: after an answer that asked to use a tool
+    // only Save in the editor clears it, and after a failure that the built-in sample got too, Save or a Test that
+    // passes, which shows that the service works again.
+    const held = onHold(point);
     Object.assign(point, { enabled, needsAttention: held, cooldownUntil: 0, lastError: held ? point.lastError : "" });
+    if (!held) {
+      delete point.hold;
+    }
     await state.saveAccessPoints();
     await releaseUnneededHosts(state.accessPoints, keep);
     if (switched) {
@@ -2513,7 +2524,11 @@ const handlers: Handlers = {
       point.auth = signedOut(auth);
     }
     // A hold after an answer that asked to use a tool stays until the service is saved, also across a new sign-in.
-    point.lastError = onToolHold(point) ? point.lastError : "";
+    // Any other hold is the sign-in's now: signing in again clears it.
+    if (!onToolHold(point)) {
+      point.lastError = "";
+      delete point.hold;
+    }
     point.needsAttention = true;
     await cancelSignInOf([point.id]);
     await state.saveAccessPoints();

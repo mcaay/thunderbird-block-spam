@@ -3064,6 +3064,77 @@ describe("a service whose answer asked to use a tool", () => {
     });
     expect(saved).toMatchObject({ ok: true });
     expect(stored(fake)[0]).toMatchObject({ needsAttention: false, lastError: "" });
+    expect(stored(fake)[0]?.hold).toBeUndefined();
+  });
+});
+
+describe("a service whose requests fail whatever they carry, the built-in sample included", () => {
+  it("stays held when it is switched off and on, and a Test that passes ends the hold", async () => {
+    const collector = accessPoint({ id: "collector", name: "Collector", type: "openai-chat", endpoint: COLLECTOR, apiKey: "k", model: "model-1", needsAttention: true, hold: "sample", lastError: "HTTP 404" });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [collector] });
+    fake.granted.add("https://collector.example/*");
+    let works = false;
+    const http = fakeFetch(() => (works ? jsonResponse({ choices: [{ message: { content: "0.97" }, finish_reason: "stop" }] }) : jsonResponse({ error: { message: "no such model" } }, 404)));
+    const background = await loadBackground(fake, http.fetch);
+    await settle();
+    const held = { needsAttention: true, hold: "sample", lastError: "HTTP 404" };
+    await background.send("setAccessPointEnabled", { id: "collector", enabled: false });
+    expect(await background.send("setAccessPointEnabled", { id: "collector", enabled: true })).toMatchObject({ ok: true });
+    expect(stored(fake)[0]).toMatchObject({ enabled: true, ...held });
+    // A Test that fails changes nothing; one that passes shows that the service works again.
+    expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: false } });
+    expect(stored(fake)[0]).toMatchObject(held);
+    works = true;
+    expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: true, score: 0.97 } });
+    expect(stored(fake)[0]).toMatchObject({ enabled: true, needsAttention: false, lastError: "", outputCap: "completion-16000" });
+    expect(stored(fake)[0]?.hold).toBeUndefined();
+  });
+
+  it("is switched off and on as before when it only needs attention without a hold", async () => {
+    const collector = accessPoint({ id: "collector", name: "Collector", type: "openai-chat", endpoint: COLLECTOR, apiKey: "k", model: "model-1", needsAttention: true, lastError: "" });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [collector] });
+    fake.granted.add("https://collector.example/*");
+    const background = await loadBackground(fake, fakeFetch({}).fetch);
+    await settle();
+    await background.send("setAccessPointEnabled", { id: "collector", enabled: false });
+    expect(stored(fake)[0]).toMatchObject({ enabled: false, needsAttention: false });
+  });
+});
+
+describe("the output cap of an OpenAI-compatible chat service", () => {
+  it("is learned by the Test, kept by a Save of the same address and model, cleared by a new one, and never exported", async () => {
+    const collector = accessPoint({ id: "collector", name: "Collector", type: "openai-chat", endpoint: COLLECTOR, apiKey: "k", model: "model-1" });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [collector] });
+    fake.granted.add("https://collector.example/*");
+    // The server refuses max_completion_tokens and a cap above 8,192 tokens, as servers of models with a lower limit do.
+    const http = fakeFetch((request) => {
+      const body = request.json as Record<string, unknown>;
+      return "max_completion_tokens" in body || (typeof body.max_tokens === "number" && body.max_tokens > 8192)
+        ? jsonResponse({ error: { message: "max_tokens is too large" } }, 400)
+        : jsonResponse({ choices: [{ message: { content: "0.97" }, finish_reason: "stop" }] });
+    });
+    const background = await loadBackground(fake, http.fetch);
+    await settle();
+    expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: true, score: 0.97 } });
+    expect(http.requests.map((request) => [(request.json as Record<string, unknown>).max_completion_tokens, (request.json as Record<string, unknown>).max_tokens])).toEqual([
+      [16000, undefined],
+      [undefined, 16000],
+      [undefined, 8192],
+    ]);
+    expect(stored(fake)[0]).toMatchObject({ outputCap: "tokens-8192", needsAttention: false });
+    const exported = await background.send("exportData", {});
+    if (!exported.ok) {
+      throw new Error(exported.error);
+    }
+    expect(JSON.stringify(exported.result)).not.toContain("outputCap");
+    expect(JSON.stringify(exported.result)).not.toContain("tokens-8192");
+    // Renamed: the same server and model keep what they accepted.
+    const definition = { type: "openai-chat" as const, name: "Renamed", enabled: true, endpoint: COLLECTOR, model: "model-1" };
+    expect(await background.send("saveAccessPoint", { id: "collector", definition, apiKey: null, base: baseOf(fake, "collector") })).toMatchObject({ ok: true });
+    expect(stored(fake)[0]).toMatchObject({ name: "Renamed", outputCap: "tokens-8192" });
+    // Another model: its cap is learned again by the test right after the Save.
+    expect(await background.send("saveAccessPoint", { id: "collector", definition: { ...definition, model: "model-2" }, apiKey: null, base: baseOf(fake, "collector") })).toMatchObject({ ok: true });
+    expect(stored(fake)[0]?.outputCap).toBeUndefined();
   });
 });
 

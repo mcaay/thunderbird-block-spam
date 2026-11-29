@@ -6,7 +6,7 @@ import { logChunkKey } from "../../src/core/keys";
 import { SendCancelled } from "../../src/core/ports";
 import type { AiPort, SendGuard } from "../../src/core/ports";
 import type { AppState } from "../../src/core/state";
-import type { AccessPoint, FolderRef, LogEntry } from "../../src/core/types";
+import type { AccessPoint, FolderRef, LogEntry, OutputCap } from "../../src/core/types";
 import { FakeMail, makeState, MemoryStore, NOW } from "./fakes";
 
 export const HOUR = 60 * 60 * 1000;
@@ -20,20 +20,21 @@ export const SENT2: FolderRef = { accountId: "account2", path: "/Sent" };
 export const JUNK2: FolderRef = { accountId: "account2", path: "/Junk" };
 export const SCREEN1: FolderRef = { accountId: "account1", path: "/Screening" };
 
-export type Reply = number | Error | ((point: AccessPoint, payload: string) => number | Promise<number>);
+export type Reply = number | Error | ((point: AccessPoint, payload: string, cap?: OutputCap) => number | Promise<number>);
 
 export class FakeAi implements AiPort {
-  calls: { point: string; prompt: string; payload: string }[] = [];
+  /** `cap` only when the caller gave one: the test of a service, trying an output cap. */
+  calls: { point: string; prompt: string; payload: string; cap?: OutputCap }[] = [];
   /** Reply per access point id. "*" is the default. */
   replies: Record<string, Reply> = { "*": 0.5 };
 
-  async score(point: AccessPoint, prompt: string, payload: string): Promise<number> {
-    this.calls.push({ point: point.id, prompt, payload });
+  async score(point: AccessPoint, prompt: string, payload: string, _guard?: SendGuard, cap?: OutputCap): Promise<number> {
+    this.calls.push({ point: point.id, prompt, payload, ...(cap === undefined ? {} : { cap }) });
     const reply = this.replies[point.id] ?? this.replies["*"] ?? 0.5;
     if (reply instanceof Error) {
       throw reply;
     }
-    return typeof reply === "function" ? reply(point, payload) : reply;
+    return typeof reply === "function" ? reply(point, payload, cap) : reply;
   }
 }
 

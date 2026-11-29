@@ -118,15 +118,15 @@ export function knownErrorCode(code: string): string {
 export function statusError(status: number, body: unknown, retryAfter: string | null, now: number): AccessPointError {
   const message = httpDiagnostic(status, knownErrorCode(errorCodeFromBody(body)));
   if (status === 401 || status === 403) {
-    return new AccessPointError("auth", message);
+    return new AccessPointError("auth", message, null, status);
   }
   if (status === 429 || status === 402) {
-    return new AccessPointError("quota", message, parseRetryAfter(retryAfter, now));
+    return new AccessPointError("quota", message, parseRetryAfter(retryAfter, now), status);
   }
   if (SETUP_STATUSES.includes(status)) {
-    return new AccessPointError("setup", message);
+    return new AccessPointError("setup", message, null, status);
   }
-  return new AccessPointError("transient", message);
+  return new AccessPointError("transient", message, null, status);
 }
 
 interface HttpResult {

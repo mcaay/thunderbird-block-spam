@@ -1,6 +1,7 @@
 // Settings: defaults, the default prompt and validation of stored data.
 
 import { normalizeAddress, normalizeDomain } from "./address";
+import { HOLD_KINDS, OUTPUT_CAPS } from "./chain";
 import { DEFAULT_FORWARD_LABELS } from "./forward";
 import { DEFAULT_CUTOFF } from "./score";
 import type { AccessPoint, AccessPointType, AccountSwitch, ChatGptAuth, Entry, FolderRef, ForwardUnresolved, LanguageChoice, NewEntryScope, NoVerdictAction, Settings } from "./types";
@@ -341,7 +342,9 @@ function validateAccessPoint(value: unknown, path: string): AccessPoint {
     auth: record.auth === null ? null : validateAuth(record.auth, `${path}.auth`),
     cooldownUntil: asNumber(record.cooldownUntil, `${path}.cooldownUntil`),
     needsAttention: asBoolean(record.needsAttention, `${path}.needsAttention`),
+    ...(record.hold === undefined ? {} : { hold: asOneOf(record.hold, HOLD_KINDS, `${path}.hold`) }),
     lastError: asString(record.lastError, `${path}.lastError`),
+    ...(record.outputCap === undefined ? {} : { outputCap: asOneOf(record.outputCap, OUTPUT_CAPS, `${path}.outputCap`) }),
   };
 }
 

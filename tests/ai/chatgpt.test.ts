@@ -98,6 +98,21 @@ describe("ChatGPT plan adapter", () => {
     }
   });
 
+  it("never reads a score from a text event whose text is not a string", async () => {
+    for (const delta of [9, null, ["0.9"]]) {
+      const { deps } = setup({
+        [CHATGPT_RESPONSES_URL]: () =>
+          sseResponse([
+            { type: "response.output_text.delta", delta: "0." },
+            { type: "response.output_text.delta", delta },
+            { type: "response.output_text.delta", delta: "9" },
+            { type: "response.completed", response: { id: "resp_1", status: "completed" } },
+          ]),
+      });
+      expect(await failure(scoreChatGpt(point(), PROMPT, PAYLOAD, deps)), JSON.stringify(delta)).toMatchObject({ kind: "setup", message: "the answer is malformed" });
+    }
+  });
+
   it("fails when the stream ends without response.completed", async () => {
     const { deps } = setup({
       [CHATGPT_RESPONSES_URL]: () => sseResponse([{ type: "response.output_text.delta", delta: "0.9" }]),

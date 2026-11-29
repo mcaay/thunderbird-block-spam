@@ -353,8 +353,11 @@ async function requestAnswer(
         failure ??= new AccessPointError("transient", DIAGNOSTICS.refused);
         return false;
       }
-      if (event.type === "response.output_text.delta" && typeof event.delta === "string") {
-        if (failure === null) {
+      if (event.type === "response.output_text.delta") {
+        if (typeof event.delta !== "string") {
+          // The text of the answer comes only as strings: anything else is a malformed answer, from which no score is read.
+          failure ??= new AccessPointError("setup", DIAGNOSTICS.malformed);
+        } else if (failure === null) {
           output += event.delta;
           if (output.length > ANSWER_LIMIT) {
             failure = new AccessPointError("setup", DIAGNOSTICS.tooLong);
