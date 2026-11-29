@@ -29,12 +29,12 @@ export interface AiDeps {
    * before Thunderbird asked for them. Asked before and right before each request that carries the mail. A lookup that
    * fails rejects: then nothing is sent now (SendCancelled), and the message is tried later.
    */
-  maySendMail?: () => Promise<boolean>;
+  maySendMail: () => Promise<boolean>;
   /**
    * True when the user agreed in the consent dialog to this exact destination (see destinationOf), for the types
    * whose address can be edited. A host permission covers every port and path of a host; this does not.
    */
-  destinationApproved?: (destination: string) => boolean;
+  destinationApproved: (destination: string) => boolean;
 }
 
 export interface Ai extends AiPort {
@@ -63,16 +63,13 @@ export function createAi(deps: AiDeps): Ai {
     // host, as an import can bring, needs the consent dialog first. The remedy is the same: edit the service and press
     // Save. Loading the models sends no mail and needs only the host.
     const destination = mail ? destinationOf(point) : null;
-    if (destination !== null && deps.destinationApproved !== undefined && !deps.destinationApproved(destination)) {
+    if (destination !== null && !deps.destinationApproved(destination)) {
       throw new AccessPointError("auth", permissionDiagnostic(origins[0] ?? destination));
     }
   }
 
   /** Asked before every request: nothing is sent once the user withdrew a permission in Thunderbird. */
   async function checkConsent(): Promise<void> {
-    if (deps.maySendMail === undefined) {
-      return;
-    }
     let allowed: boolean;
     try {
       allowed = await deps.maySendMail();

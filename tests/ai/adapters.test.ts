@@ -757,7 +757,7 @@ describe("adapter registry", () => {
       }
       return jsonResponse({ content: [{ type: "text", text: "0.8" }], stop_reason: "end_turn" });
     });
-    const ai = createAi({ fetch: http.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true });
+    const ai = createAi({ maySendMail: async () => true, destinationApproved: () => true, fetch: http.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true });
     expect(await ai.score(accessPoint({ type: "openai-chat" }), PROMPT, PAYLOAD)).toBe(0.2);
     expect(await ai.score(accessPoint({ type: "systemone", endpoint: "https://api.typesafe.ai/v1/systemone" }), PROMPT, PAYLOAD)).toBe(0.4);
     expect(await ai.score(accessPoint({ type: "openai-decisions", endpoint: OPENAI_DECISIONS_URL }), PROMPT, PAYLOAD)).toBe(0.6);
@@ -773,7 +773,7 @@ describe("adapter registry", () => {
   it("sends nothing once the user withdrew the permission to send mail, and the service needs attention", async () => {
     const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.2" } }] }));
     let allowed = true;
-    const ai = createAi({ fetch: http.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true, maySendMail: async () => allowed });
+    const ai = createAi({ destinationApproved: () => true, fetch: http.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true, maySendMail: async () => allowed });
     expect(await ai.score(accessPoint({ type: "openai-chat" }), PROMPT, PAYLOAD)).toBe(0.2);
     allowed = false;
     const withdrawn = await failure(ai.score(accessPoint({ type: "openai-chat" }), PROMPT, PAYLOAD));
@@ -791,7 +791,7 @@ describe("adapter registry", () => {
             ? jsonResponse({ content: [{ type: "text", text: "0.8" }], stop_reason: "end_turn" })
             : jsonResponse({ choices: [{ message: { content: "0.2" } }] }),
     );
-    const ai = createAi({ fetch: http.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true });
+    const ai = createAi({ maySendMail: async () => true, destinationApproved: () => true, fetch: http.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true });
     let asked = 0;
     const no = {
       beforeSend: async (): Promise<boolean> => {
@@ -822,6 +822,7 @@ describe("adapter registry", () => {
       return jsonResponse({ choices: [{ message: { content: "0.2" } }] });
     });
     const ai = createAi({
+      destinationApproved: () => true,
       fetch: http.fetch,
       now: () => NOW,
       persist: async () => undefined,
@@ -845,7 +846,7 @@ describe("adapter registry", () => {
     // Withdrawn while the caller stored its reservation: the request never goes, and the caller is not told that it went.
     order.length = 0;
     let allowed = true;
-    const withdrawing = createAi({ fetch: http.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true, maySendMail: async () => allowed });
+    const withdrawing = createAi({ destinationApproved: () => true, fetch: http.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true, maySendMail: async () => allowed });
     const reserving = {
       beforeSend: async (checks: () => Promise<void>): Promise<boolean> => {
         allowed = false;
@@ -873,7 +874,7 @@ describe("adapter registry", () => {
       },
       [CHATGPT_RESPONSES_URL]: () => jsonResponse({}),
     });
-    const ai = createAi({ fetch: http.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true });
+    const ai = createAi({ maySendMail: async () => true, destinationApproved: () => true, fetch: http.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true });
     let asked = 0;
     const guard = {
       beforeSend: async (checks: () => Promise<void>): Promise<boolean> => {
@@ -895,13 +896,15 @@ describe("adapter registry", () => {
       answered: () => told.push("answered"),
     };
     const failing = fakeFetch(() => jsonResponse({ error: { code: "server_error" } }, 500));
-    const answering = createAi({ fetch: failing.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true });
+    const answering = createAi({ maySendMail: async () => true, destinationApproved: () => true, fetch: failing.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true });
     expect((await failure(answering.score(accessPoint({ type: "openai-chat" }), PROMPT, PAYLOAD, guard))).kind).toBe("transient");
     expect(told).toEqual(["sending", "answered"]);
 
     // The connection fails: the request went, but no answer says that the service got it.
     told.length = 0;
     const offline = createAi({
+      maySendMail: async () => true,
+      destinationApproved: () => true,
       fetch: () => Promise.reject(new TypeError("NetworkError when attempting to fetch resource.")),
       now: () => NOW,
       persist: async () => undefined,
@@ -923,6 +926,7 @@ describe("adapter registry", () => {
       [TOKEN_URL]: () => jsonResponse({ access_token: "access-2", refresh_token: "refresh-2", expires_in: 3600 }),
     });
     const ai = createAi({
+      destinationApproved: () => true,
       fetch: http.fetch,
       now: () => NOW,
       persist: async () => undefined,
@@ -956,7 +960,7 @@ describe("adapter registry", () => {
     // A test of selected messages has no caller to ask: Thunderbird is asked right before the request all the same.
     answers = 0;
     const chat = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.2" } }] }));
-    const once = createAi({ fetch: chat.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true, maySendMail: async () => (answers += 1) === 1 });
+    const once = createAi({ destinationApproved: () => true, fetch: chat.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true, maySendMail: async () => (answers += 1) === 1 });
     expect((await failure(once.score(accessPoint({ type: "openai-chat" }), PROMPT, PAYLOAD))).kind).toBe("auth");
     expect(chat.requests).toHaveLength(0);
   });
@@ -964,6 +968,7 @@ describe("adapter registry", () => {
   it("sends nothing while the permission to send mail cannot be looked up, and does not blame the service", async () => {
     const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.2" } }] }));
     const ai = createAi({
+      destinationApproved: () => true,
       fetch: http.fetch,
       now: () => NOW,
       persist: async () => undefined,
@@ -977,6 +982,7 @@ describe("adapter registry", () => {
   it("sends mail to an address that can be edited only at the destination agreed to, and loads models with the host alone", async () => {
     const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.2" } }], data: [{ id: "m" }] }));
     const ai = createAi({
+      maySendMail: async () => true,
       fetch: http.fetch,
       now: () => NOW,
       persist: async () => undefined,
@@ -1013,7 +1019,7 @@ describe("adapter registry", () => {
 
     const http = fakeFetch(() => jsonResponse({ answers: { spam: { type: "noul", noul: 0.4 } } }));
     const approvedRoute = decision("http://localhost:8000/gateway?model=a");
-    const ai = createAi({ fetch: http.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true, destinationApproved: (destination) => destination === approvedRoute });
+    const ai = createAi({ maySendMail: async () => true, fetch: http.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true, destinationApproved: (destination) => destination === approvedRoute });
     expect(await ai.score(accessPoint({ type: "systemone", endpoint: "http://localhost:8000/gateway?model=a" }), PROMPT, PAYLOAD)).toBe(0.4);
     expect((await failure(ai.score(accessPoint({ type: "systemone", endpoint: "http://localhost:8000/gateway?model=b" }), PROMPT, PAYLOAD))).kind).toBe("auth");
     expect(http.requests.map((request) => request.url)).toEqual(["http://localhost:8000/gateway?model=a"]);
@@ -1031,7 +1037,7 @@ describe("adapter registry", () => {
       request.url.endsWith("/chat/completions") ? jsonResponse({ choices: [{ message: { content: "0.2" } }] }) : jsonResponse({ answers: { spam: { type: "noul", noul: 0.4 } } }),
     );
     const agreed = new Set<string>();
-    const ai = createAi({ fetch: http.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true, destinationApproved: (destination) => agreed.has(destination) });
+    const ai = createAi({ maySendMail: async () => true, fetch: http.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true, destinationApproved: (destination) => agreed.has(destination) });
     for (const point of [
       accessPoint({ type: "openai-chat", endpoint: "http://LOCALHOST:11434/v1//" }),
       accessPoint({ type: "openai-chat", endpoint: "http://localhost:8080/v1?upstream=a" }),
@@ -1080,6 +1086,8 @@ describe("adapter registry", () => {
     // The edit is saved while the permissions are looked up, as Save in the editor mutates the stored service.
     let edit: (() => void) | null = null;
     const ai = createAi({
+      maySendMail: async () => true,
+      destinationApproved: () => true,
       fetch: http.fetch,
       now: () => NOW,
       persist: async () => undefined,
@@ -1139,6 +1147,8 @@ describe("adapter registry", () => {
     const point = accessPoint({ type: "openai-chat", endpoint: "https://a.example/v1", apiKey: "key-a" });
     const asked: string[] = [];
     const ai = createAi({
+      maySendMail: async () => true,
+      destinationApproved: () => true,
       fetch: http.fetch,
       now: () => NOW,
       persist: async () => undefined,
@@ -1158,6 +1168,8 @@ describe("adapter registry", () => {
     const asked: string[] = [];
     const granted = new Set(["https://api.example.com/*"]);
     const ai = createAi({
+      maySendMail: async () => true,
+      destinationApproved: () => true,
       fetch: http.fetch,
       now: () => NOW,
       persist: async () => undefined,

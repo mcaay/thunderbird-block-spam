@@ -430,7 +430,7 @@ describe("an AI verdict lists a sender only with the word of the account's serve
       throw new Error("identities unavailable");
     };
     const other = h.mail.put(INBOX1, { author: "sales@vendor.example", date: arrived(h), headers: verifiedBy("vendor.example") });
-    await decideMessage({ state: h.state, mail: h.mail, ai: h.ai, now: () => h.clock.now, accountName: (id) => id, junkFolder: async () => JUNK1 }, other);
+    await decideMessage({ state: h.state, mail: h.mail, ai: h.ai, routeApproved: () => true, now: () => h.clock.now, accountName: (id) => id, junkFolder: async () => JUNK1 }, other);
     expect(h.state.entries.has(entryKey("domain", "vendor.example", "all"))).toBe(false);
     expect(h.state.entries.get(entryKey("address", "sales@vendor.example", "all"))).toMatchObject({ list: "black", source: "ai" });
   });

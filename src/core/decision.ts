@@ -638,7 +638,7 @@ export interface DecisionDeps {
   mail: MailPort;
   ai: AiPort;
   /** True while the user's agreement covers the route a request of this service takes, see reserveThenCheck. */
-  routeApproved?(point: AccessPoint): boolean;
+  routeApproved(point: AccessPoint): boolean;
   now: () => number;
   accountName(accountId: string): string;
   junkFolder(accountId: string): Promise<FolderRef | null>;

@@ -286,7 +286,7 @@ export async function reserveThenCheck(
   wanted: (point: AccessPoint) => boolean,
   reserve: (point: AccessPoint) => Promise<() => Promise<void>>,
   live: { readonly accessPoints: readonly AccessPoint[] },
-  routeApproved?: (point: AccessPoint) => boolean,
+  routeApproved: (point: AccessPoint) => boolean,
 ): Promise<boolean> {
   const request = requestOf(point);
   if (!wanted(point)) {
@@ -302,7 +302,7 @@ export async function reserveThenCheck(
   try {
     await checks();
     const current = live.accessPoints.find((item) => item.id === point.id);
-    sends = wanted(point) && current !== undefined && current.enabled && sameRequest(current, request) && (routeApproved?.(current) ?? true);
+    sends = wanted(point) && current !== undefined && current.enabled && sameRequest(current, request) && routeApproved(current);
     return sends;
   } finally {
     if (!sends) {

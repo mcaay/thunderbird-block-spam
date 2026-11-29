@@ -58,7 +58,7 @@ export interface EngineDeps {
   mail: MailPort;
   ai: AiPort;
   /** True while the user's agreement covers the route a request of this service takes. Asked last before a request goes. */
-  routeApproved?: (point: AccessPoint) => boolean;
+  routeApproved: (point: AccessPoint) => boolean;
   now: () => number;
   /** Non-fatal problems, for the console. */
   warn?: (message: string, error?: unknown) => void;
@@ -423,7 +423,7 @@ export class Engine {
       state: this.deps.state,
       mail: this.deps.mail,
       ai: this.notingAi(sent),
-      ...(this.deps.routeApproved === undefined ? {} : { routeApproved: this.deps.routeApproved }),
+      routeApproved: this.deps.routeApproved,
       now: this.deps.now,
       accountName: context.accountName,
       junkFolder: async (accountId) => context.junk(accountId),

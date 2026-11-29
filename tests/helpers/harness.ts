@@ -103,6 +103,7 @@ export async function harness(raw: Record<string, unknown> = {}): Promise<Harnes
     state,
     mail,
     ai,
+    routeApproved: () => true,
     now: () => clock.now,
     warn: (message) => warnings.push(message),
   });
