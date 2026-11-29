@@ -83,7 +83,7 @@ export function createAi(deps: AiDeps): Ai {
   }
 
   return {
-    async score(point, prompt, payload, guard) {
+    async score(point, prompt, payload, guard, cap) {
       // The request is read before anything is awaited: the checks below are about it, and it is what is sent. The
       // ChatGPT plan renews its sign-in in the service itself, so it gets the service, with the same check.
       const fields = requestOf(point);
@@ -147,7 +147,7 @@ export function createAi(deps: AiDeps): Ai {
         case "openai-decisions":
           return scoreOpenAiDecisions(fixed, prompt, payload, send);
         case "openai-chat":
-          return scoreOpenAiChat(fixed, prompt, payload, send);
+          return scoreOpenAiChat(fixed, prompt, payload, send, cap);
         case "anthropic":
           return scoreAnthropic(fixed, prompt, payload, send);
         case "chatgpt":

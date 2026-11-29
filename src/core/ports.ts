@@ -1,7 +1,7 @@
 // Interfaces the core logic needs from the outside world. The Thunderbird layer
 // implements them with real APIs, the tests with in-memory fakes.
 
-import type { AccessPoint, AccountInfo, FolderRef, Identity, MessageInfo } from "./types";
+import type { AccessPoint, AccountInfo, FolderRef, Identity, MessageInfo, OutputCap } from "./types";
 
 export type SpecialUse = "inbox" | "sent" | "junk";
 
@@ -114,9 +114,11 @@ export interface AiPort {
   /**
    * Scores a payload with one access point and returns a number from 0.00 to 1.00.
    * Rejects with an AccessPointError. `guard`, when given, is asked right before every request that carries the
-   * payload, see SendGuard; when it answers false, nothing is sent and the call rejects with SendCancelled.
+   * payload, see SendGuard; when it answers false, nothing is sent and the call rejects with SendCancelled. `cap`, for
+   * an OpenAI-compatible chat service, is the output cap to send instead of the one it learned: only the test of a
+   * service gives one, with the built-in sample.
    */
-  score(point: AccessPoint, prompt: string, payload: string, guard?: SendGuard): Promise<number>;
+  score(point: AccessPoint, prompt: string, payload: string, guard?: SendGuard, cap?: OutputCap): Promise<number>;
 }
 
 /** Persistent key-value storage, written through one serialized queue. */

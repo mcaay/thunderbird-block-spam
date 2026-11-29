@@ -2,7 +2,8 @@
 
 import { DIAGNOSTICS } from "./diagnostics";
 import { SendCancelled } from "./ports";
-import type { AccessPoint } from "./types";
+import { requestOf, sameRequest } from "./recent";
+import type { AccessPoint, HoldKind, OutputCap } from "./types";
 
 export const DEFAULT_COOLDOWN_MS = 10 * 60 * 1000;
 /** A cool-down never lasts longer, whatever a server asks for. */
@@ -14,12 +15,13 @@ export const REQUEST_TIMEOUT_MS = 30 * 1000;
  * - transient: network error, timeout, HTTP 5xx, refusal or an answer that was cut off. The next access point is tried.
  * - quota: HTTP 429 or 402, or a quota error. The access point is skipped until retryAfterMs has passed, or for 10 minutes.
  * - auth: HTTP 401 or 403, or a service that cannot be asked (no sign-in, no permission, consent withdrawn). The
- *   access point needs attention and is skipped until the user saves it again, when the built-in sample fails like
- *   this too (ChainOptions.probe); otherwise the failure counts for this message only.
+ *   access point needs attention and is held ("sample") until the user saves it again or a Test passes, when the
+ *   built-in sample fails like this too (ChainOptions.probe); otherwise the failure counts for this message only.
  * - setup: a failure that does not depend on the message: HTTP 400, 404 or 422 (SETUP_STATUSES), or an answer that
  *   holds no score (SETUP_DIAGNOSTICS). Probed like auth: the access point needs attention when the sample fails too.
- * - tool: the answer asked to use a tool. The model runs with tools or was steered by the mail: the access point needs
- *   attention at once, without a probe, because a harmless sample proves nothing about the next message.
+ * - tool: the answer asked to use a tool. The model runs with tools or was steered by the mail: the access point is
+ *   held ("tool") at once, without a probe, until the user saves it, because a harmless sample proves nothing about
+ *   the next message.
  */
 export type FailureKind = "transient" | "quota" | "auth" | "setup" | "tool";
 
@@ -27,12 +29,13 @@ export type FailureKind = "transient" | "quota" | "auth" | "setup" | "tool";
 export const SETUP_STATUSES: readonly number[] = [400, 404, 422];
 
 /**
- * The answers that hold no score, whatever the message: no answer at all (also an empty one), one that is not a number
- * or a probability, or one far too long to be one.
+ * The answers that hold no score, whatever the message: no answer at all (also an empty one), one whose text is not
+ * where an answer carries it, one that is not a number or a probability, or one far too long to be one.
  */
 export const SETUP_DIAGNOSTICS: readonly string[] = [
   DIAGNOSTICS.answerMissing,
   DIAGNOSTICS.answerEmpty,
+  DIAGNOSTICS.malformed,
   DIAGNOSTICS.notNumber,
   DIAGNOSTICS.notProbability,
   DIAGNOSTICS.tooLong,
@@ -47,13 +50,35 @@ const ATTENTION: ReadonlySet<FailureKind> = new Set(["auth", "setup", "tool"]);
 export class AccessPointError extends Error {
   readonly kind: FailureKind;
   readonly retryAfterMs: number | null;
+  /** The HTTP status of the answer that failed, null when the failure was not an HTTP error. */
+  readonly status: number | null;
 
-  constructor(kind: FailureKind, message: string, retryAfterMs: number | null = null) {
+  constructor(kind: FailureKind, message: string, retryAfterMs: number | null = null, status: number | null = null) {
     super(message);
     this.name = "AccessPointError";
     this.kind = kind;
     this.retryAfterMs = retryAfterMs;
+    this.status = status;
   }
+}
+
+/** The kinds of hold a stored service may have. */
+export const HOLD_KINDS: readonly HoldKind[] = ["tool", "sample"];
+
+/**
+ * The output caps an OpenAI-compatible chat service is tried with, in this order, by its Test and the test right
+ * after Save: the first one the service accepts with the built-in sample is stored with it (`outputCap`), and
+ * requests that carry mail send that one. Providers refuse a cap above the output limit of their model, which is why
+ * the cap is learned and never guessed; a cut-off answer fails anyway.
+ */
+export const OUTPUT_CAPS: readonly OutputCap[] = ["completion-16000", "tokens-16000", "tokens-8192", "none"];
+
+/** The HTTP statuses with which a service refuses the cap of a request: the test tries the next form. */
+const CAP_REFUSED: readonly number[] = [400, 422];
+
+/** True when a test of the sample failed in a way that may be the refusal of its output cap. */
+export function capRefused(error: unknown): boolean {
+  return error instanceof AccessPointError && error.status !== null && CAP_REFUSED.includes(error.status);
 }
 
 interface ChainAttempt {
@@ -61,9 +86,30 @@ interface ChainAttempt {
   error: string;
 }
 
+/**
+ * A score and the service that gave it: its name for the Log, its id, and the fields of the request that got the
+ * answer (type, address, key and model), read when the request was made. Kept in memory only.
+ */
+export interface Verdict {
+  score: number;
+  accessPoint: string;
+  service: string;
+  request: ReturnType<typeof requestOf>;
+}
+
+/**
+ * True while the answer of a verdict still counts: its service is there, switched on, not held or otherwise in need of
+ * attention, and holds the request that got the answer. A service switched off, edited, replaced or removed while it
+ * answered, or held meanwhile, gave an answer that decides nothing: the message is decided again by a later check.
+ */
+export function verdictHolds(verdict: Verdict, points: readonly AccessPoint[]): boolean {
+  const current = points.find((point) => point.id === verdict.service);
+  return current !== undefined && current.enabled && !current.needsAttention && sameRequest(current, verdict.request);
+}
+
 export interface ChainResult {
   /** Null when no access point is enabled or all of them failed. */
-  verdict: { score: number; accessPoint: string } | null;
+  verdict: Verdict | null;
   /** True when at least one access point is enabled. */
   available: boolean;
   attempts: ChainAttempt[];
@@ -82,8 +128,24 @@ export function isAvailable(point: AccessPoint, now: number): boolean {
  * gets no mail until the user edits it and presses Save, the only thing that clears the hold. A later Test that
  * passes, the switch of the service and a new sign-in keep it.
  */
-export function onToolHold(point: Pick<AccessPoint, "needsAttention" | "lastError">): boolean {
-  return point.needsAttention && point.lastError === DIAGNOSTICS.toolCall;
+export function onToolHold(point: Pick<AccessPoint, "needsAttention" | "hold" | "lastError">): boolean {
+  return point.needsAttention && holdOf(point) === "tool";
+}
+
+/**
+ * True while a service is held for either reason (see HoldKind): the switch of the service keeps it. A "sample" hold
+ * also ends with a Test that passes, which shows that the service works again.
+ */
+export function onHold(point: Pick<AccessPoint, "needsAttention" | "hold" | "lastError">): boolean {
+  return point.needsAttention && holdOf(point) !== undefined;
+}
+
+/**
+ * The kind of a hold as stored. A service held after a tool call by a build that did not store the kind yet still has
+ * the diagnostic of the tool call as its last error: that is a tool hold too.
+ */
+function holdOf(point: Pick<AccessPoint, "hold" | "lastError">): HoldKind | undefined {
+  return point.hold ?? (point.lastError === DIAGNOSTICS.toolCall ? "tool" : undefined);
 }
 
 export interface ChainOptions {
@@ -140,6 +202,8 @@ export async function runChain(
       break;
     }
     try {
+      // The fields the request is made of, read with it, before anything is awaited (see createAi.score).
+      const request = requestOf(point);
       const value = await score(point);
       if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
         throw new AccessPointError("transient", DIAGNOSTICS.invalidScore);
@@ -149,7 +213,7 @@ export async function runChain(
         point.cooldownUntil = 0;
         result.stateChanged = true;
       }
-      result.verdict = { score: value, accessPoint: point.name };
+      result.verdict = { score: value, accessPoint: point.name, service: point.id, request };
       return result;
     } catch (error) {
       if (error instanceof SendCancelled) {
@@ -175,7 +239,9 @@ export async function runChain(
       if (failure.kind === "quota") {
         point.cooldownUntil = now() + cooldownMs(failure.retryAfterMs);
       } else if (ATTENTION.has(failure.kind)) {
+        // Held: after a tool call until Save, after a failure that the sample got too until Save or a Test that passes.
         point.needsAttention = true;
+        point.hold = failure.kind === "tool" ? "tool" : "sample";
       }
       result.stateChanged = true;
     }

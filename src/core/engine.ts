@@ -2,7 +2,7 @@
 // Everything here works against ports, so it runs unchanged under test.
 
 import { addressLike, normalizeAddress, parseSender } from "./address";
-import { AccessPointError, onToolHold } from "./chain";
+import { AccessPointError, capRefused, onToolHold, OUTPUT_CAPS } from "./chain";
 import { COMMANDS } from "./commandNames";
 import type { CommandName } from "./commandNames";
 import { applyCommand, commandEffect, commandTarget, isOwnCopy, undoneEntries } from "./commands";
@@ -23,10 +23,10 @@ import { SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort } from "./ports";
 import { folderKey, FolderNotFound, sameFolder } from "./ports";
 import { legacyProcessedId, PROCESSED_KEEP_DAYS, processedId } from "./processed";
-import { forwardResolution, reserveThenCheck, TryCounter } from "./recent";
+import { forwardResolution, requestOf, reserveThenCheck, sameRequest, TryCounter } from "./recent";
 import { isSpam } from "./score";
 import type { AppState, ProcessedKind } from "./state";
-import type { AccessPoint, Entry, FolderRef, ListName, LogEntry, MessageInfo, Scope, Sender, Target } from "./types";
+import type { AccessPoint, Entry, FolderRef, ListName, LogEntry, MessageInfo, OutputCap, Scope, Sender, Target } from "./types";
 
 /** Queries reach back this far before the previous tick, to catch late arrivals. */
 export const WINDOW_MS = 48 * 60 * 60 * 1000;
@@ -1672,26 +1672,58 @@ export class Engine {
   }
 
   /**
-   * The Test button, and the test right after Save: scores the built-in sample email with one access point. An answer
-   * that asks to use a tool holds the service, as it does with real mail. A test that passes clears what the service
-   * showed before, except that hold: only Save of the service clears it.
+   * The Test button, and the test right after Save: scores the built-in sample email with one access point. An
+   * OpenAI-compatible chat service is tried with each output cap of OUTPUT_CAPS in turn, the next one after an HTTP 400
+   * or 422, and keeps the first one it accepted (`outputCap`) for the requests that carry mail, which never try one;
+   * a service edited meanwhile keeps none, and its own test learns it. An answer that asks to use a tool holds the
+   * service, as it does with real mail. A test that passes clears what the service showed before, a hold after a
+   * failure that the sample got too included, because the service works again; a hold after a tool call stays, only
+   * Save of the service clears it.
    */
   async testAccessPoint(point: AccessPoint): Promise<AccessPointTestResult> {
     const { state, ai } = this.deps;
+    // The fields of the request, read before anything is awaited: a cap is kept only for the service as it was tested.
+    const request = requestOf(point);
+    const caps: readonly (OutputCap | undefined)[] = point.type === "openai-chat" ? OUTPUT_CAPS : [undefined];
     try {
-      const score = await ai.score(point, state.settings.prompt, SAMPLE_PAYLOAD);
+      let tried = 0;
+      let answer: { score: number; cap: OutputCap | undefined } | null = null;
+      while (answer === null) {
+        const cap = caps[tried];
+        tried += 1;
+        try {
+          answer = { score: await ai.score(point, state.settings.prompt, SAMPLE_PAYLOAD, undefined, cap), cap };
+        } catch (error) {
+          // A refused cap is tried with the next form; any other failure, or a refusal of the last one, is the result.
+          if (tried >= caps.length || !capRefused(error)) {
+            throw error;
+          }
+        }
+      }
+      let changed = false;
+      if (answer.cap !== undefined && point.outputCap !== answer.cap && sameRequest(point, request)) {
+        point.outputCap = answer.cap;
+        changed = true;
+      }
       const held = onToolHold(point);
       if ((point.needsAttention && !held) || point.cooldownUntil !== 0 || (point.lastError !== "" && !held)) {
         point.needsAttention = held;
+        if (!held) {
+          delete point.hold;
+        }
         point.cooldownUntil = 0;
         point.lastError = held ? point.lastError : "";
+        changed = true;
+      }
+      if (changed) {
         await state.saveAccessPoints();
       }
-      return { ok: true, score };
+      return { ok: true, score: answer.score };
     } catch (error) {
       if (error instanceof AccessPointError && error.kind === "tool") {
         // A harmless sample proves nothing about the next message: the service gets no mail until it is edited and saved.
         point.needsAttention = true;
+        point.hold = "tool";
         point.lastError = error.message;
         await state.saveAccessPoints();
       }

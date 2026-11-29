@@ -4,7 +4,7 @@
 import { DIAGNOSTICS } from "../core/diagnostics";
 import { AccessPointError } from "../core/chain";
 import { llmInstructions, llmPayload, markerToken, parseLlmScore } from "../core/score";
-import type { AccessPoint } from "../core/types";
+import type { AccessPoint, OutputCap } from "../core/types";
 import { confirmSend, postJson, request, requestAddress, statusError } from "./http";
 import type { FetchLike } from "./http";
 
@@ -63,14 +63,33 @@ function authHeaders(point: AccessPoint): Record<string, string> {
   return point.apiKey === "" ? {} : { authorization: `Bearer ${point.apiKey}` };
 }
 
-/** The host of OpenAI's own API, whose models all accept the output cap below. */
+/** The host of OpenAI's own API, whose requests carry the output cap below before the service learned its own. */
 const OPENAI_API_HOST = "api.openai.com";
 /**
- * A hard limit on billed output for requests to OpenAI's own API: room for a reasoning model's thinking plus the short
- * answer, the value the Anthropic requests use. Other compatible servers get none: some refuse a cap above the output
- * limit of their model, and a lower one would cut reasoning models off mid-answer. A cut-off answer fails anyway.
+ * A hard limit on billed output: room for a reasoning model's thinking plus the short answer, the value the Anthropic
+ * requests use. A cut-off answer fails anyway.
  */
 export const OPENAI_MAX_COMPLETION_TOKENS = 16000;
+/** The lower cap for servers whose models cannot give 16,000 tokens. */
+const LOWER_MAX_TOKENS = 8192;
+
+/**
+ * The fields of the output cap of a request. A service learns its form with the built-in sample (see OUTPUT_CAPS in
+ * core/chain.ts); until it did, a request to OpenAI's own API carries `max_completion_tokens` and any other none,
+ * because some servers refuse a cap above the output limit of their model.
+ */
+function capFields(cap: OutputCap | undefined, route: string): Record<string, number> {
+  switch (cap ?? (toOpenAiApi(route) ? "completion-16000" : "none")) {
+    case "completion-16000":
+      return { max_completion_tokens: OPENAI_MAX_COMPLETION_TOKENS };
+    case "tokens-16000":
+      return { max_tokens: OPENAI_MAX_COMPLETION_TOKENS };
+    case "tokens-8192":
+      return { max_tokens: LOWER_MAX_TOKENS };
+    case "none":
+      return {};
+  }
+}
 
 /** True when a chat route goes to OpenAI's own API, the OpenAI preset or any other service at that host. */
 function toOpenAiApi(route: string): boolean {
@@ -110,25 +129,46 @@ function choiceUsesTool(choice: unknown): boolean {
   );
 }
 
-/** Text of the first choice. Content may be a string or a list of text parts. */
+/**
+ * Text of the first choice: content that is a string, or the text of its parts of the type "text", the only part of a
+ * chat answer that carries text. Parts of other types (thinking, for example) are left out, whatever they hold. A
+ * text part whose text is not a string, or content that is neither text nor a list, is a malformed answer: it fails,
+ * and no score is read from it.
+ */
 function replyText(message: Record<string, unknown>): string {
   const content = message.content;
   if (typeof content === "string") {
     return content;
   }
-  if (Array.isArray(content)) {
-    return content
-      .map((part) => (typeof part === "object" && part !== null && typeof (part as { text?: unknown }).text === "string" ? (part as { text: string }).text : ""))
-      .join("");
+  if (content === null || content === undefined) {
+    return "";
   }
-  return "";
+  if (!Array.isArray(content)) {
+    throw new AccessPointError("setup", DIAGNOSTICS.malformed);
+  }
+  let text = "";
+  for (const part of content) {
+    if (typeof part === "object" && part !== null && (part as { type?: unknown }).type === "text") {
+      const value = (part as { text?: unknown }).text;
+      if (typeof value !== "string") {
+        throw new AccessPointError("setup", DIAGNOSTICS.malformed);
+      }
+      text += value;
+    }
+  }
+  return text;
 }
 
+/**
+ * Scores the payload with a chat service. The output cap is the one the service learned (`outputCap`), or `cap` when
+ * given: only the test of a service gives one, to learn the form the service accepts with the built-in sample.
+ */
 export async function scoreOpenAiChat(
   point: AccessPoint,
   prompt: string,
   payload: string,
   deps: { fetch: FetchLike; now: () => number; beforeSend?: () => Promise<boolean> },
+  cap?: OutputCap,
 ): Promise<number> {
   if (point.model === "") {
     throw new AccessPointError("transient", DIAGNOSTICS.noModelSet);
@@ -146,7 +186,7 @@ export async function scoreOpenAiChat(
       { role: "system", content: llmInstructions(prompt, token) },
       { role: "user", content: llmPayload(payload, token) },
     ],
-    ...(toOpenAiApi(url) ? { max_completion_tokens: OPENAI_MAX_COMPLETION_TOKENS } : {}),
+    ...capFields(cap ?? point.outputCap, url),
   };
   await confirmSend(deps.beforeSend);
   const response = await postJson(deps.fetch, url, headers, body);

@@ -3,8 +3,8 @@
 import { RELAY_BRANDS, RELAY_SERVICES } from "../data/relayServices";
 import { addressLike, isPublic, normalizeAddress, parseSender, smartTarget } from "./address";
 import { authSample, checkSender, explicitFailure } from "./authResults";
-import { isAvailable, runChain } from "./chain";
-import type { ChainResult } from "./chain";
+import { isAvailable, runChain, verdictHolds } from "./chain";
+import type { ChainResult, Verdict } from "./chain";
 import { accountAsksAi, accountProtected, resolveSentFolders } from "./folders";
 import { forwardKeptAway, resolveEffectiveSender } from "./forward";
 import type { EffectiveSender } from "./forward";
@@ -798,6 +798,18 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
 
   /** The decision is about a sender on neither list: one that is listed by the time of the move is decided by the list. */
   let unlisted = false;
+  /**
+   * The list entry the decision rests on, as it decided: the one a list decision matched, or the one an AI verdict
+   * wrote. The move checks against it, never against an entry that a change while it was stored put in its place.
+   */
+  let listedBy: Entry | null = null;
+  /** The AI verdict the decision rests on, null for a decision by the lists or without a verdict. */
+  let verdict: Verdict | null = null;
+  /**
+   * True while the verdict still counts (see verdictHolds): its service is switched on, not held and unchanged. Asked
+   * right before the decision lists, marks or moves on it; otherwise the message is decided again by a later check.
+   */
+  const counts = (): boolean => verdict === null || verdictHolds(verdict, state.accessPoints);
   /** The folder a decision moves the message to, as the settings say now. */
   const targetOf = async (action: Action): Promise<FolderRef | null> =>
     action === "junk"
@@ -810,14 +822,14 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     entry.action = action;
     entry.observed = observing();
     await markForged();
-    if (!active()) {
+    if (!active() || !counts()) {
       return defer();
     }
     if (action === "none" || entry.observed) {
       return entry;
     }
     // The entry that decides the sender as the decision is made: none for a sender on neither list.
-    const decidedBy = unlisted ? null : listed();
+    const decidedBy = unlisted ? null : (listedBy ?? listed());
     const target = await targetOf(action);
     if (target === null) {
       entry.action = "none";
@@ -838,12 +850,13 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     }
     /**
      * Asked right before each change to the message (the read state, the move): observation mode still off,
-     * protection still on, the same entry (or none) deciding the sender, the same folder to move to.
+     * protection still on, the same entry (or none) deciding the sender, the verdict still counting, the same folder
+     * to move to.
      */
     const proceed = async (): Promise<boolean> => {
       const now = listed();
       const same = now === null || decidedBy === null ? now === decidedBy : keyOf(now) === keyOf(decidedBy) && now.list === decidedBy.list;
-      return !observing() && active() && same && sameFolder(await targetOf(action), target);
+      return !observing() && active() && same && counts() && sameFolder(await targetOf(action), target);
     };
     try {
       // Mail moved to Junk is marked read, when the user wants that.
@@ -854,7 +867,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     } catch (error) {
       if (error instanceof MoveCancelled) {
         // Something changed right before the move: the decision as it stands then.
-        if (active() && observing()) {
+        if (active() && observing() && counts()) {
           entry.observed = true;
           return entry;
         }
@@ -877,10 +890,14 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   // setting for mail without a verdict, and an AI verdict lists nobody for it. A From that Thunderbird failed to
   // parse decides nothing before the third try (below).
 
-  const byList = (match: Entry): Promise<LogEntry> =>
-    match.list === "white"
+  const byList = (match: Entry): Promise<LogEntry> => {
+    // Decided by the list now, also when an AI verdict came first.
+    verdict = null;
+    listedBy = match;
+    return match.list === "white"
       ? finish("trusted", "none", matchReason(match), matchDetail(match))
       : finish("blocked", "junk", matchReason(match), matchDetail(match));
+  };
 
   const noVerdict = (reason: string, detail: string): Promise<LogEntry> => {
     const setting = state.settings.noVerdictAction;
@@ -1083,6 +1100,12 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   if (result.verdict === null) {
     return noVerdict(REASONS.aiFailed, result.attempts.map((attempt) => `${attempt.accessPoint}: ${attempt.error}`).join("; "));
   }
+  // The answer of a service switched off, edited, removed or held while it answered decides nothing: the message is
+  // decided again by a later check. Asked again right before the verdict lists, marks or moves.
+  verdict = result.verdict;
+  if (!counts()) {
+    return defer();
+  }
 
   if (!isSpam(result.verdict.score, state.settings.cutoff)) {
     return finish("passed", "none", REASONS.aiBelow, "");
@@ -1153,11 +1176,15 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     if (listed() !== null) {
       return byList(listed() as Entry);
     }
+    if (!counts()) {
+      return defer();
+    }
     // The black list entry is always written before the move. One that cannot be stored is put back, and the message
-    // is not moved.
+    // is not moved. The move checks against the entry as written: a trust while it is stored calls the move off.
     unlisted = false;
     const held = state.entriesAt([entryKey(target.kind, target.value, scope)]);
     state.addEntry({ list: "black", kind: target.kind, value: target.value, scope, source: "ai" }, now());
+    listedBy = listed();
     await state.saveEntriesOrPutBack(held);
   }
   return finish("spam", "junk", REASONS.aiAbove, detail);

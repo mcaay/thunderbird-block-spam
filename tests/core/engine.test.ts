@@ -13,7 +13,7 @@ import { Engine } from "../../src/core/engine";
 import { reload } from "../helpers/fakes";
 import { accessPoint, DAY, harness, HOUR, INBOX1, INBOX2, JUNK1, JUNK2, SCREEN1, SENT1, SENT2, sendThrough, unauthorized } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
-import type { AccessPoint } from "../../src/core/types";
+import type { AccessPoint, OutputCap } from "../../src/core/types";
 
 const MINUTE = 60 * 1000;
 
@@ -1343,10 +1343,120 @@ describe("test tools", () => {
     h.state.accessPoints = [point];
     h.ai.replies["*"] = new AccessPointError("tool", DIAGNOSTICS.toolCall);
     expect(await h.engine.testAccessPoint(point)).toEqual({ ok: false, error: DIAGNOSTICS.toolCall });
-    expect(point).toMatchObject({ needsAttention: true, lastError: DIAGNOSTICS.toolCall });
+    expect(point).toMatchObject({ needsAttention: true, hold: "tool", lastError: DIAGNOSTICS.toolCall });
     point.cooldownUntil = 99;
     h.ai.replies["*"] = 0.97;
     expect(await h.engine.testAccessPoint(point)).toEqual({ ok: true, score: 0.97 });
-    expect(point).toMatchObject({ needsAttention: true, lastError: DIAGNOSTICS.toolCall, cooldownUntil: 0 });
+    expect(point).toMatchObject({ needsAttention: true, hold: "tool", lastError: DIAGNOSTICS.toolCall, cooldownUntil: 0 });
+  });
+
+  it("ends a hold for a failure that the sample got too when a Test passes, because the service works again", async () => {
+    const h = await harness();
+    const point = accessPoint({ needsAttention: true, hold: "sample", lastError: "HTTP 404: model_not_found" });
+    h.state.accessPoints = [point];
+    // A Test that fails keeps it.
+    h.ai.replies["*"] = new AccessPointError("setup", "HTTP 404: model_not_found", null, 404);
+    expect(await h.engine.testAccessPoint(point)).toEqual({ ok: false, error: "HTTP 404: model_not_found" });
+    expect(point).toMatchObject({ needsAttention: true, hold: "sample" });
+    h.ai.replies["*"] = 0.97;
+    expect(await h.engine.testAccessPoint(point)).toEqual({ ok: true, score: 0.97 });
+    expect(point).toMatchObject({ needsAttention: false, lastError: "" });
+    expect(point.hold).toBeUndefined();
+    expect(h.store.data.accessPoints).toEqual([point]);
+  });
+
+  describe("learns the output cap of an OpenAI-compatible chat service with the sample", () => {
+    /** A service that refuses the given caps with the given status, and scores the sample with any other. */
+    function refusing(refused: Partial<Record<OutputCap, number>>): (point: AccessPoint, payload: string, cap?: OutputCap) => number {
+      return (_point, _payload, cap) => {
+        const status = cap === undefined ? undefined : refused[cap];
+        if (status !== undefined) {
+          throw new AccessPointError("setup", `HTTP ${status}`, null, status);
+        }
+        return 0.97;
+      };
+    }
+
+    async function tested(refused: Partial<Record<OutputCap, number>>, partial: Partial<AccessPoint> = {}) {
+      const h = await harness();
+      const point = accessPoint(partial);
+      h.state.accessPoints = [point];
+      h.ai.replies["*"] = refusing(refused);
+      const result = await h.engine.testAccessPoint(point);
+      return { h, point, result, tried: h.ai.calls.map((call) => call.cap) };
+    }
+
+    it("keeps the first form the service accepts, trying the next one after HTTP 400 or 422 only", async () => {
+      const cases: [Partial<Record<OutputCap, number>>, OutputCap[], OutputCap][] = [
+        [{}, ["completion-16000"], "completion-16000"],
+        [{ "completion-16000": 400 }, ["completion-16000", "tokens-16000"], "tokens-16000"],
+        [{ "completion-16000": 400, "tokens-16000": 422 }, ["completion-16000", "tokens-16000", "tokens-8192"], "tokens-8192"],
+        [{ "completion-16000": 422, "tokens-16000": 400, "tokens-8192": 400 }, ["completion-16000", "tokens-16000", "tokens-8192", "none"], "none"],
+      ];
+      for (const [refused, order, kept] of cases) {
+        const { h, point, result, tried } = await tested(refused);
+        expect(result, kept).toEqual({ ok: true, score: 0.97 });
+        expect(tried, kept).toEqual(order);
+        // Every request of the ladder is the built-in sample, never mail.
+        expect(h.ai.calls.every((call) => call.payload.includes("Subject: Quick question about your website traffic")), kept).toBe(true);
+        expect(point.outputCap, kept).toBe(kept);
+        expect((h.store.data.accessPoints as AccessPoint[])[0]?.outputCap, kept).toBe(kept);
+      }
+    });
+
+    it("fails, keeping what it learned before, when every form is refused or the failure is not about the cap", async () => {
+      const all = await tested({ "completion-16000": 400, "tokens-16000": 400, "tokens-8192": 400, none: 400 }, { outputCap: "tokens-16000" });
+      expect(all.result).toEqual({ ok: false, error: "HTTP 400" });
+      expect(all.tried).toEqual(["completion-16000", "tokens-16000", "tokens-8192", "none"]);
+      expect(all.point.outputCap).toBe("tokens-16000");
+      // A model that does not exist, or a key that is refused: one request, and nothing learned.
+      for (const status of [404, 401]) {
+        const other = await tested({ "completion-16000": status });
+        expect(other.result, String(status)).toEqual({ ok: false, error: `HTTP ${status}` });
+        expect(other.tried, String(status)).toEqual(["completion-16000"]);
+        expect(other.point.outputCap, String(status)).toBeUndefined();
+      }
+    });
+
+    it("learns no cap for other types, nor for a service edited while it was tested", async () => {
+      for (const type of ["anthropic", "systemone", "openai-decisions", "chatgpt"] as const) {
+        const { point, result, tried } = await tested({}, { type });
+        expect(result, type).toEqual({ ok: true, score: 0.97 });
+        expect(tried, type).toEqual([undefined]);
+        expect(point.outputCap, type).toBeUndefined();
+      }
+      const h = await harness();
+      const point = accessPoint();
+      h.state.accessPoints = [point];
+      h.ai.replies["*"] = () => {
+        // Saved with another model while the sample was on its way: its own test learns its cap.
+        point.model = "model-2";
+        return 0.97;
+      };
+      expect(await h.engine.testAccessPoint(point)).toEqual({ ok: true, score: 0.97 });
+      expect(point.outputCap).toBeUndefined();
+    });
+
+    it("sends mail with no cap of its own: the request reads what the service learned, and nothing is tried", async () => {
+      const h = await harness();
+      h.state.accessPoints = [accessPoint({ outputCap: "tokens-8192" })];
+      h.protect();
+      await h.engine.tick();
+      h.mail.put(INBOX1, { author: "cold@outreach.example", date: h.clock.now + MINUTE });
+      h.clock.now += 5 * MINUTE;
+      // The first request fails in a way that does not depend on the message: the sample that follows tries no cap either.
+      let first = true;
+      h.ai.replies["*"] = () => {
+        if (first) {
+          first = false;
+          throw new AccessPointError("setup", "HTTP 400", null, 400);
+        }
+        return 0.1;
+      };
+      await h.engine.tick();
+      expect(h.ai.calls.length).toBeGreaterThan(0);
+      expect(h.ai.calls.map((call) => call.cap)).toEqual(h.ai.calls.map(() => undefined));
+      expect(h.state.accessPoints[0]?.outputCap).toBe("tokens-8192");
+    });
   });
 });

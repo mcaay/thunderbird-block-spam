@@ -1364,6 +1364,94 @@ describe("a move checks the decision again right before each change to the messa
   });
 });
 
+describe("an answer of a service that changed while it answered", () => {
+  /**
+   * An unknown sender whose mail the account's server verified: an AI verdict above the cutoff lists it. `change` runs
+   * while the first request is answered, once.
+   */
+  async function spamFrom(change: (h: Harness) => void): Promise<{ h: Harness; id: number }> {
+    const h = await ready();
+    let first = true;
+    askingAi(h, () => {
+      if (first) {
+        first = false;
+        change(h);
+      }
+      return 0.97;
+    });
+    const msg = h.mail.put(INBOX1, { author: "cold@bulk.example", date: arrived(h), headers: deliveredBy("bulk.example") });
+    return { h, id: msg.id };
+  }
+
+  it("decides nothing when the service was switched off, edited, held or removed meanwhile: the message is decided again", async () => {
+    const point = (h: Harness): AccessPoint => h.state.accessPoints[0] as AccessPoint;
+    // What the decision that follows comes to, with the service as it is then.
+    const changes: [string, (h: Harness) => void, string][] = [
+      ["switched off", (h) => Object.assign(point(h), { enabled: false }), "no-ai"],
+      ["held", (h) => Object.assign(point(h), { needsAttention: true, hold: "tool" }), "ai-failed"],
+      ["removed", (h) => (h.state.accessPoints = []), "no-ai"],
+      ["another model", (h) => Object.assign(point(h), { model: "model-2" }), "ai-above"],
+      ["another address", (h) => Object.assign(point(h), { endpoint: "https://other.example/v1" }), "ai-above"],
+      ["another key", (h) => Object.assign(point(h), { apiKey: "other-key" }), "ai-above"],
+    ];
+    for (const [name, change, next] of changes) {
+      const { h, id } = await spamFrom(change);
+      await h.engine.tick();
+      // The answer decided nothing: its entry says only where the mail went.
+      expect(h.log()[0], name).toMatchObject({ outcome: "no-verdict", reason: "undecided", action: "none", sentTo: ["Primary"] });
+      expect(h.log()[1]?.reason, name).toBe(next);
+      if (next === "ai-above") {
+        // Asked again as it is now, the service decides.
+        expect(blackEntries(h), name).toEqual(["cold@bulk.example"]);
+        expect(h.mail.ids(JUNK1), name).toEqual([id]);
+      } else {
+        expect(blackEntries(h), name).toEqual([]);
+        expect(h.mail.ids(INBOX1), name).toContain(id);
+        expect(h.mail.readChanges, name).toEqual([]);
+      }
+    }
+  });
+
+  it("still counts after a change that is not of the request: a new name or a cool-down", async () => {
+    const { h } = await spamFrom((h) => Object.assign(h.state.accessPoints[0] as AccessPoint, { name: "Renamed", cooldownUntil: h.clock.now + HOUR }));
+    await h.engine.tick();
+    expect(blackEntries(h)).toEqual(["cold@bulk.example"]);
+    expect(h.log()[0]).toMatchObject({ outcome: "spam", action: "junk" });
+  });
+
+  it("moves nothing when the service changes while the black list entry is stored, and the Log names the entry", async () => {
+    const { h, id } = await spamFrom(() => undefined);
+    const save = h.state.saveEntriesOrPutBack.bind(h.state);
+    h.state.saveEntriesOrPutBack = async (before, extra) => {
+      await save(before, extra);
+      Object.assign(h.state.accessPoints[0] as AccessPoint, { enabled: false });
+    };
+    await h.engine.tick();
+    expect(h.mail.ids(INBOX1)).toContain(id);
+    expect(h.mail.readChanges).toEqual([]);
+    expect(blackEntries(h)).toEqual(["cold@bulk.example"]);
+    expect(h.log()[0]).toMatchObject({ outcome: "spam", action: "none", detail: "cold@bulk.example [all]" });
+  });
+
+  it("moves nothing when the sender is trusted while the entry of the verdict is stored", async () => {
+    const { h, id } = await spamFrom(() => undefined);
+    const save = h.state.saveEntriesOrPutBack.bind(h.state);
+    h.state.saveEntriesOrPutBack = async (before, extra) => {
+      // Trust from the Log or a shortcut while the write of the verdict's entry is on its way.
+      h.state.addEntry({ list: "white", kind: "address", value: "cold@bulk.example", scope: "all", source: "manual" }, h.clock.now);
+      await save(before, extra);
+    };
+    await h.engine.tick();
+    expect(h.mail.ids(INBOX1)).toContain(id);
+    expect(h.mail.readChanges).toEqual([]);
+    // The next check decides by the list as it is then.
+    h.state.saveEntriesOrPutBack = save;
+    await h.engine.tick();
+    expect(h.mail.ids(INBOX1)).toContain(id);
+    expect(h.log().at(-1)).toMatchObject({ outcome: "trusted" });
+  });
+});
+
 describe("strict answers", () => {
   it("counts only a number from the AI layer: an answer it rejects, or one that is no number, is a failure and the next service answers", async () => {
     const h = await ready();

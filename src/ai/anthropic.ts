@@ -85,13 +85,18 @@ export async function scoreAnthropic(
   if (body?.stop_reason === "max_tokens" || body?.stop_reason === "pause_turn" || body?.stop_reason === "model_context_window_exceeded") {
     throw new AccessPointError("transient", DIAGNOSTICS.cutOff);
   }
-  const text = blocks
-    .map((block) =>
-      typeof block === "object" && block !== null && (block as { type?: unknown }).type === "text"
-        ? String((block as { text?: unknown }).text ?? "")
-        : "",
-    )
-    .join("");
+  // Only text blocks carry the answer, and their text must be a string: a block of another type (thinking, for
+  // example) is left out, and a text block with anything else is a malformed answer, from which no score is read.
+  let text = "";
+  for (const block of blocks) {
+    if (typeof block === "object" && block !== null && (block as { type?: unknown }).type === "text") {
+      const value = (block as { text?: unknown }).text;
+      if (typeof value !== "string") {
+        throw new AccessPointError("setup", DIAGNOSTICS.malformed);
+      }
+      text += value;
+    }
+  }
   const score = parseLlmScore(text);
   if (score === null) {
     throw new AccessPointError("setup", DIAGNOSTICS.notNumber);

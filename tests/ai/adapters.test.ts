@@ -400,7 +400,33 @@ describe("OpenAI-compatible chat adapter", () => {
     expect(tokenOf((http.requests[1]?.json as { messages: { content: string }[] }).messages[1]?.content ?? "")).not.toBe(token);
   });
 
-  it("caps the output only for OpenAI's own API, whose models all accept the cap, and a cut-off answer still fails", async () => {
+  it("sends the output cap the service learned, or the cap its test tries, and keeps the default until it learned one", async () => {
+    const forms = [
+      ["completion-16000", { max_completion_tokens: 16000 }],
+      ["tokens-16000", { max_tokens: 16000 }],
+      ["tokens-8192", { max_tokens: 8192 }],
+      ["none", {}],
+    ] as const;
+    for (const endpoint of ["https://api.openai.com/v1", "https://openrouter.ai/api/v1", "http://localhost:11434/v1"]) {
+      for (const [cap, fields] of forms) {
+        // Learned with the sample and stored with the service: mail requests send it, whatever the host.
+        const learned = deps(reply("0.5"));
+        await scoreOpenAiChat({ ...point, endpoint, outputCap: cap }, PROMPT, PAYLOAD, learned.deps);
+        const sent = learned.http.requests[0]?.json as Record<string, unknown>;
+        expect({ max_completion_tokens: sent.max_completion_tokens, max_tokens: sent.max_tokens }, `${endpoint} ${cap}`).toEqual({
+          max_completion_tokens: undefined,
+          max_tokens: undefined,
+          ...fields,
+        });
+        // The test of the service tries a form of its own, over the one it learned.
+        const tried = deps(reply("0.5"));
+        await scoreOpenAiChat({ ...point, endpoint, outputCap: "none" }, PROMPT, PAYLOAD, tried.deps, cap);
+        expect(tried.http.requests[0]?.json, `${endpoint} ${cap} tried`).toMatchObject(fields);
+      }
+    }
+  });
+
+  it("caps the output only for OpenAI's own API before a service learned its cap, and a cut-off answer still fails", async () => {
     expect(OPENAI_MAX_COMPLETION_TOKENS).toBe(16000);
     for (const endpoint of ["https://api.openai.com/v1", "https://API.OpenAI.com./v1/", "https://api.openai.com:443/proxy/v1"]) {
       const { http, deps: d } = deps(reply("0.5"));
@@ -429,6 +455,25 @@ describe("OpenAI-compatible chat adapter", () => {
   it("accepts content given as text parts", async () => {
     const { deps: d } = deps(reply([{ type: "text", text: "0." }, { type: "text", text: "42" }]));
     expect(await scoreOpenAiChat(point, PROMPT, PAYLOAD, d)).toBe(0.42);
+  });
+
+  it("reads text only from parts of the type text, and fails on a malformed answer", async () => {
+    // Parts of other types are no answer, whatever they hold: thinking of a reasoning model, or a part without a type.
+    const thinking = deps(reply([{ type: "thinking", text: "0.1" }, { type: "text", text: "0.9" }]));
+    expect(await scoreOpenAiChat(point, PROMPT, PAYLOAD, thinking.deps)).toBe(0.9);
+    for (const content of [[{ text: "0.9" }], [{ type: "output_text", text: "0.9" }], [{ type: "reasoning", text: "0.9" }]]) {
+      expect(await failure(scoreOpenAiChat(point, PROMPT, PAYLOAD, deps(reply(content)).deps)), JSON.stringify(content)).toMatchObject({
+        kind: "setup",
+        message: "the answer is not a number from 0.00 to 1.00",
+      });
+    }
+    // A text part whose text is not a string, and content that is neither text nor a list, never become a score.
+    for (const content of [[{ type: "text", text: 0.9 }], [{ type: "text", text: "0." }, { type: "text", text: 9 }], [{ type: "text" }], 0.9, { text: "0.9" }, true]) {
+      expect(await failure(scoreOpenAiChat(point, PROMPT, PAYLOAD, deps(reply(content)).deps)), JSON.stringify(content)).toMatchObject({
+        kind: "setup",
+        message: "the answer is malformed",
+      });
+    }
   });
 
   it("fails on anything that is not just a number", async () => {
@@ -628,9 +673,16 @@ describe("Anthropic adapter", () => {
   });
 
   it("fails on output that is not just a number", async () => {
-    for (const content of [[{ type: "text", text: "Probably spam: 0.9" }], [], [{ type: "thinking", thinking: "0.9" }]]) {
+    for (const content of [[{ type: "text", text: "Probably spam: 0.9" }], [], [{ type: "thinking", thinking: "0.9" }], [{ type: "thinking", text: "0.9" }]]) {
       const { deps: d } = deps(message(content));
       expect(await failure(scoreAnthropic(point, PROMPT, PAYLOAD, d))).toMatchObject({ kind: "setup", message: "the answer is not a number from 0.00 to 1.00" });
+    }
+  });
+
+  it("never turns a text block whose text is not a string into a score", async () => {
+    for (const content of [[{ type: "text", text: 0.9 }], [{ type: "text", text: ["0.9"] }], [{ type: "text" }], [{ type: "text", text: "0." }, { type: "text", text: 9 }]]) {
+      const { deps: d } = deps(message(content));
+      expect(await failure(scoreAnthropic(point, PROMPT, PAYLOAD, d)), JSON.stringify(content)).toMatchObject({ kind: "setup", message: "the answer is malformed" });
     }
   });
 

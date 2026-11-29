@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { AccessPointError, DEFAULT_COOLDOWN_MS, isAvailable, MAX_COOLDOWN_MS, REQUEST_TIMEOUT_MS, runChain } from "../../src/core/chain";
+import { AccessPointError, capRefused, DEFAULT_COOLDOWN_MS, isAvailable, MAX_COOLDOWN_MS, onHold, onToolHold, OUTPUT_CAPS, REQUEST_TIMEOUT_MS, runChain, verdictHolds } from "../../src/core/chain";
+import { requestOf } from "../../src/core/recent";
 import { validateAccessPoints } from "../../src/core/settings";
 import type { AccessPoint } from "../../src/core/types";
 import { accessPoint, harness, HOUR, INBOX1, quota, transient, unauthorized } from "../helpers/harness";
@@ -35,7 +36,14 @@ describe("chain", () => {
     const list = points();
     const { calls, score } = scorer({ a: 0.91, b: 0.1 });
     const result = await runChain(list, score, () => NOW);
-    expect(result).toEqual({ verdict: { score: 0.91, accessPoint: "A" }, available: true, attempts: [], stateChanged: false, cancelled: false });
+    // The verdict names the service by its id too, with the fields of the request that got the answer.
+    expect(result).toEqual({
+      verdict: { score: 0.91, accessPoint: "A", service: "a", request: requestOf(list[0] as AccessPoint) },
+      available: true,
+      attempts: [],
+      stateChanged: false,
+      cancelled: false,
+    });
     expect(calls).toEqual(["a"]);
   });
 
@@ -44,7 +52,7 @@ describe("chain", () => {
     const { calls, score } = scorer({ c: transient(), b: transient(), a: 0.3 });
     const result = await runChain(list, score, () => NOW);
     expect(calls).toEqual(["c", "b", "a"]);
-    expect(result.verdict).toEqual({ score: 0.3, accessPoint: "A" });
+    expect(result.verdict).toMatchObject({ score: 0.3, accessPoint: "A", service: "a" });
     expect(result.attempts).toEqual([
       { accessPoint: "C", error: "HTTP 500" },
       { accessPoint: "B", error: "HTTP 500" },
@@ -65,7 +73,7 @@ describe("chain", () => {
     const list = points();
     const { score } = scorer({ a: 1.7, b: Number.NaN, c: 0.2 });
     const result = await runChain(list, score, () => NOW);
-    expect(result.verdict).toEqual({ score: 0.2, accessPoint: "C" });
+    expect(result.verdict).toMatchObject({ score: 0.2, accessPoint: "C", service: "c" });
     expect(result.attempts.map((attempt) => attempt.error)).toEqual(["invalid score", "invalid score"]);
   });
 
@@ -94,6 +102,14 @@ describe("chain", () => {
     await runChain(list, scorer({ a: quota(3 * 24 * HOUR), b: quota(Number.POSITIVE_INFINITY), c: quota(Number.NaN) }).score, () => NOW);
     expect(list.map((point) => point.cooldownUntil)).toEqual([NOW + MAX_COOLDOWN_MS, NOW + DEFAULT_COOLDOWN_MS, NOW + DEFAULT_COOLDOWN_MS]);
     expect(validateAccessPoints(JSON.parse(JSON.stringify(list)))).toEqual(list);
+  });
+
+  it("stores the kind of a hold and the learned output cap, and refuses any other value", () => {
+    const held = accessPoint({ needsAttention: true, hold: "sample", lastError: "HTTP 404", outputCap: "tokens-8192" });
+    expect(validateAccessPoints(JSON.parse(JSON.stringify([held, accessPoint({ id: "b" })])))).toEqual([held, accessPoint({ id: "b" })]);
+    for (const wrong of [{ hold: "forever" }, { hold: true }, { outputCap: "tokens-99999" }, { outputCap: 16000 }]) {
+      expect(() => validateAccessPoints([{ ...accessPoint(), ...wrong }]), JSON.stringify(wrong)).toThrow();
+    }
   });
 
   it("cools down for 10 minutes when no Retry-After is given", async () => {
@@ -135,8 +151,12 @@ describe("chain", () => {
     expect(result.verdict).toBeNull();
     expect(probed).toEqual(["b", "c"]);
     expect(list[1]).toMatchObject({ needsAttention: false, cooldownUntil: 0, lastError: "HTTP 403: input flagged" });
+    expect(list[1]?.hold).toBeUndefined();
     expect(isAvailable(list[1] as AccessPoint, NOW)).toBe(true);
-    expect(list[2]).toMatchObject({ needsAttention: true, lastError: "HTTP 401" });
+    // Held for a failure of every message: the switch keeps that hold, a Test that passes ends it.
+    expect(list[2]).toMatchObject({ needsAttention: true, hold: "sample", lastError: "HTTP 401" });
+    expect(onHold(list[2] as AccessPoint)).toBe(true);
+    expect(onToolHold(list[2] as AccessPoint)).toBe(false);
   });
 
   it("needs attention at once after an answer that asked to use a tool, without sending the sample", async () => {
@@ -150,7 +170,8 @@ describe("chain", () => {
     const result = await runChain(list, scorer({ a: tool, b: 0.6 }).score, () => NOW, { probe });
     expect(result.verdict?.accessPoint).toBe("B");
     expect(probed).toEqual([]);
-    expect(list[0]).toMatchObject({ needsAttention: true, lastError: "the answer asked to use a tool" });
+    expect(list[0]).toMatchObject({ needsAttention: true, hold: "tool", lastError: "the answer asked to use a tool" });
+    expect(onToolHold(list[0] as AccessPoint)).toBe(true);
     // Skipped until it is saved again.
     const later = scorer({ a: 0.9, b: 0.6 });
     await runChain(list, later.score, () => NOW + HOUR, { probe });
@@ -176,8 +197,8 @@ describe("chain", () => {
     expect(result.verdict).toBeNull();
     expect(probed).toEqual(["a", "b", "c"]);
     expect(list[0]).toMatchObject({ needsAttention: false, cooldownUntil: 0, lastError: "the answer is not a number from 0.00 to 1.00" });
-    expect(list[1]).toMatchObject({ needsAttention: true, lastError: "HTTP 404: model_not_found" });
-    expect(list[2]).toMatchObject({ needsAttention: true, lastError: "the answer is not a number from 0.00 to 1.00" });
+    expect(list[1]).toMatchObject({ needsAttention: true, hold: "sample", lastError: "HTTP 404: model_not_found" });
+    expect(list[2]).toMatchObject({ needsAttention: true, hold: "sample", lastError: "the answer is not a number from 0.00 to 1.00" });
     // A sample that fails for a reason that passes (an overloaded server) leaves the service in use.
     const again = points();
     await runChain(again, scorer({ a: noNumber(), b: 0.6 }).score, () => NOW, { probe: async () => Promise.reject(transient()) });
@@ -186,6 +207,48 @@ describe("chain", () => {
     const other = points();
     await runChain(other, scorer({ a: unauthorized(), b: 0.6 }).score, () => NOW, { probe: async () => Promise.reject(new AccessPointError("setup", "HTTP 404")) });
     expect(other[0]).toMatchObject({ needsAttention: true, lastError: "HTTP 404" });
+  });
+
+  it("knows a tool hold stored before the kind of a hold was, by its diagnostic", () => {
+    const legacy = accessPoint({ needsAttention: true, lastError: "the answer asked to use a tool" });
+    expect(onToolHold(legacy)).toBe(true);
+    expect(onHold(legacy)).toBe(true);
+    expect(onHold(accessPoint({ needsAttention: true, lastError: "HTTP 401" }))).toBe(false);
+    expect(onHold(accessPoint({ needsAttention: false, hold: "sample" }))).toBe(false);
+  });
+
+  it("holds a service for a tool when the sample of a failure that needs the user asked to use a tool", async () => {
+    const list = points();
+    const tool = new AccessPointError("tool", "the answer asked to use a tool");
+    await runChain(list, scorer({ a: unauthorized(), b: 0.6 }).score, () => NOW, { probe: async () => Promise.reject(tool) });
+    expect(list[0]).toMatchObject({ needsAttention: true, hold: "tool", lastError: "the answer asked to use a tool" });
+  });
+
+  it("carries the service of a verdict, which counts only while that service is switched on, not held and unchanged", async () => {
+    const list = points();
+    const result = await runChain(list, scorer({ a: 0.95 }).score, () => NOW);
+    const verdict = result.verdict;
+    if (verdict === null) {
+      throw new Error("no verdict");
+    }
+    expect(verdictHolds(verdict, list)).toBe(true);
+    // A cool-down or a new name changes nothing of the request.
+    expect(verdictHolds(verdict, [{ ...(list[0] as AccessPoint), cooldownUntil: NOW + HOUR, name: "Renamed" }])).toBe(true);
+    for (const change of [{ enabled: false }, { needsAttention: true }, { endpoint: "https://other.example/v1" }, { apiKey: "other-key" }, { model: "model-2" }, { type: "anthropic" as const }]) {
+      expect(verdictHolds(verdict, [{ ...(list[0] as AccessPoint), ...change }]), JSON.stringify(change)).toBe(false);
+    }
+    // Removed, or replaced by a service with another id.
+    expect(verdictHolds(verdict, [])).toBe(false);
+    expect(verdictHolds(verdict, [{ ...(list[0] as AccessPoint), id: "new" }])).toBe(false);
+  });
+
+  it("tries the output caps in a fixed order and goes on after a refusal of a cap only", () => {
+    expect(OUTPUT_CAPS).toEqual(["completion-16000", "tokens-16000", "tokens-8192", "none"]);
+    expect(capRefused(new AccessPointError("setup", "HTTP 400", null, 400))).toBe(true);
+    expect(capRefused(new AccessPointError("setup", "HTTP 422", null, 422))).toBe(true);
+    for (const error of [new AccessPointError("setup", "HTTP 404", null, 404), new AccessPointError("auth", "HTTP 401", null, 401), new AccessPointError("setup", "HTTP 400"), new Error("HTTP 400")]) {
+      expect(capRefused(error), error.message).toBe(false);
+    }
   });
 
   it("applies the quota of a refused sample instead of needing attention", async () => {

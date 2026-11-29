@@ -125,6 +125,18 @@ export interface AccountSwitch {
 
 export type AccessPointType = "systemone" | "openai-decisions" | "openai-chat" | "anthropic" | "chatgpt";
 
+/**
+ * The output cap of an OpenAI-compatible chat request: `max_completion_tokens` 16,000, `max_tokens` 16,000 or 8,192,
+ * or none. See OUTPUT_CAPS in core/chain.ts.
+ */
+export type OutputCap = "completion-16000" | "tokens-16000" | "tokens-8192" | "none";
+
+/**
+ * Why a service that needs attention is held: "tool" after an answer that asked to use a tool, "sample" after a
+ * failure that the built-in sample got too, a failure of every message.
+ */
+export type HoldKind = "tool" | "sample";
+
 /** Credentials of one ChatGPT plan sign-in. */
 export interface ChatGptAuth {
   clientId: string;
@@ -165,8 +177,19 @@ export interface AccessPoint {
    * user saves it, signs in again or a Test succeeds.
    */
   needsAttention: boolean;
+  /**
+   * Set with needsAttention when the service is held (see HoldKind), missing otherwise. Save in the editor clears
+   * both kinds and the switch keeps both; a Test that passes clears a "sample" hold and keeps a "tool" hold.
+   */
+  hold?: HoldKind;
   /** Short description of the last failure, without secrets. */
   lastError: string;
+  /**
+   * The output cap an OpenAI-compatible chat service accepted with the built-in sample, learned by its Test and the
+   * test right after Save and never with mail; cleared when its address or model is saved anew, and never exported.
+   * Missing until then: a request to OpenAI's own API carries `max_completion_tokens` 16,000, any other none.
+   */
+  outputCap?: OutputCap;
 }
 
 export type Outcome =

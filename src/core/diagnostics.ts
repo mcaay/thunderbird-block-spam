@@ -7,6 +7,7 @@
 const FIXED = {
   answerMissing: ["the answer is missing", "answer-missing"],
   answerEmpty: ["the answer is empty", "answer-missing"],
+  malformed: ["the answer is malformed", "answer-missing"],
   refused: ["the model refused to answer", "refused"],
   toolCall: ["the answer asked to use a tool", "tool-call"],
   notProbability: ["the answer is not a probability", "not-number"],
