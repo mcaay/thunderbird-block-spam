@@ -2,8 +2,8 @@
 // and the access point definitions without secrets. Account-scoped entries and
 // folder choices are exported with the account's email address.
 
-import { ownDomains, parseSender, smartTarget } from "./address";
-import { accountAsksAi, refusedFolders, withAccountAi } from "./folders";
+import { normalizeAddress, ownDomains, parseSender, smartTarget } from "./address";
+import { accountAsksAi, refusedFolders, resolveSentFolders, withAccountAi } from "./folders";
 import type { FolderFacts, ScannedAccount } from "./folders";
 import { addEntry, entriesFromArray, entryKey, keyOf } from "./lists";
 import type { EntryMap } from "./lists";
@@ -244,19 +244,73 @@ export interface ReplacePreview {
   /** The accounts here, by id, whose mail the file keeps away from AI services. */
   withoutAi: string[];
   forwardNever: boolean;
+  /** The file keeps replies to the user's own messages on this computer, and here they are sent. */
   repliesNever: boolean;
   /** The file's choice for mail without an AI verdict, when it moves such mail and differs from the choice here. */
   movesMail: Exclude<NoVerdictAction, "leave"> | null;
   /** Observation mode is on here and off in the file: decisions move mail from then on. */
   observationOff: boolean;
+  /** The forwarding mailboxes the file adds, see ForwardingAdded. */
+  forwarding: ForwardingAdded[];
+  /** The Sent folders here that the white list learns from now and no longer with the file. */
+  sentRemoved: FolderRef[];
+}
+
+/**
+ * A forwarding mailbox that a replacing file adds. Its mail is judged by the original sender found in it, never by the
+ * mailbox, so it goes to AI services when that sender is unknown: `white` marks a mailbox the file's white list trusts,
+ * whose mail stayed on this computer before.
+ */
+export interface ForwardingAdded {
+  address: string;
+  white: boolean;
+}
+
+/** Whether the white list trusts an address: an address entry decides first, then one of its registrable domain, in any scope. */
+function trusts(entries: readonly Pick<Entry, "list" | "kind" | "value">[], address: string): boolean {
+  const own = entries.filter((entry) => entry.kind === "address" && entry.value === address);
+  if (own.length > 0) {
+    return own.some((entry) => entry.list === "white");
+  }
+  const domain = parseSender(address)?.domain;
+  return domain !== undefined && entries.some((entry) => entry.kind === "domain" && entry.value === domain && entry.list === "white");
+}
+
+/** The forwarding mailboxes of a file that are none here, in the file's order, each once. */
+function forwardingAdded(file: readonly string[], here: readonly string[], entries: readonly Pick<Entry, "list" | "kind" | "value">[]): ForwardingAdded[] {
+  const known = new Set(here);
+  const added: ForwardingAdded[] = [];
+  for (const address of file) {
+    if (!known.has(address)) {
+      known.add(address);
+      added.push({ address, white: trusts(entries, address) });
+    }
+  }
+  return added;
+}
+
+/** The Sent folders that `before` learns from and `after` does not. */
+function sentFoldersRemoved(defaults: readonly FolderRef[], before: Pick<Settings, "sentFoldersAdded" | "sentFoldersRemoved">, after: Pick<Settings, "sentFoldersAdded" | "sentFoldersRemoved">): FolderRef[] {
+  const kept = new Set(resolveSentFolders(defaults, after).map(folderKey));
+  return resolveSentFolders(defaults, before).filter((folder) => !kept.has(folderKey(folder)));
 }
 
 /**
  * What a replacing import of this file would change here, as `applyImport` and the background then do it, read
  * leniently before the file is checked, for the line before "Replace everything".
  */
-export function replacePreview(file: unknown, here: { settings: Pick<Settings, "noVerdictAction" | "observation" | "protection">; accounts: readonly AccountInfo[] }): ReplacePreview {
-  const record = (typeof file === "object" && file !== null ? file : {}) as { scanned?: unknown; settings?: unknown };
+export function replacePreview(
+  file: unknown,
+  here: {
+    settings: Pick<Settings, "noVerdictAction" | "observation" | "protection"> &
+      Partial<Pick<Settings, "neverSendReplies" | "forwardingMailboxes" | "sentFoldersAdded" | "sentFoldersRemoved">>;
+    accounts: readonly AccountInfo[];
+    /** The Sent folders Thunderbird gives the accounts here, and the keys (see folderKey) of the folders there are. */
+    sentDefaults?: readonly FolderRef[];
+    folders?: ReadonlySet<string>;
+  },
+): ReplacePreview {
+  const record = (typeof file === "object" && file !== null ? file : {}) as { scanned?: unknown; settings?: unknown; entries?: unknown };
   const settings = (typeof record.settings === "object" && record.settings !== null ? record.settings : {}) as Record<string, unknown>;
   const resolve = accountResolver(here.accounts);
   const references = (value: unknown, of: (item: unknown) => unknown): string[] =>
@@ -266,13 +320,39 @@ export function replacePreview(file: unknown, here: { settings: Pick<Settings, "
   const action = settings.noVerdictAction;
   // Without any scan in the file and with protection on, the background keeps mail without a verdict where it is.
   const kept = here.settings.protection && scanned.length === 0 && here.settings.noVerdictAction === "leave";
+  // The entries of the file as the white list will hold them, read leniently: only what can match an address counts.
+  const entries = (Array.isArray(record.entries) ? (record.entries as unknown[]) : []).flatMap((item): Pick<Entry, "list" | "kind" | "value">[] => {
+    const { list, kind, value } = (typeof item === "object" && item !== null ? item : {}) as { list?: unknown; kind?: unknown; value?: unknown };
+    return (list === "white" || list === "black") && (kind === "address" || kind === "domain") && typeof value === "string" ? [{ list, kind, value }] : [];
+  });
+  const mailboxes = references(settings.forwardingMailboxes, (item) => item).flatMap((item) => normalizeAddress(item) ?? []);
+  // The Sent folders of the file, as the import takes them: for the one account a reference names, and only folders found here.
+  const fileFolders = (value: unknown): FolderRef[] =>
+    (Array.isArray(value) ? value : []).flatMap((item) => {
+      const folder = (typeof item === "object" && item !== null ? item : {}) as { account?: unknown; path?: unknown };
+      const accountId = typeof folder.account === "string" ? resolve.one(folder.account) : undefined;
+      if (accountId === undefined || typeof folder.path !== "string" || (here.folders !== undefined && !here.folders.has(folderKey({ accountId, path: folder.path })))) {
+        return [];
+      }
+      return [{ accountId, path: folder.path }];
+    });
   return {
     scanned,
     withoutAi,
     forwardNever: settings.forwardUnresolved === "never",
-    repliesNever: settings.neverSendReplies === true,
+    // Said only when it changes something: replies stay on this computer by default.
+    repliesNever: settings.neverSendReplies === true && here.settings.neverSendReplies === false,
     movesMail: (action === "junk" || action === "screening") && action !== here.settings.noVerdictAction && !kept ? action : null,
     observationOff: here.settings.observation && settings.observation === false,
+    forwarding: forwardingAdded(mailboxes, here.settings.forwardingMailboxes ?? [], entries),
+    sentRemoved:
+      here.sentDefaults === undefined || here.settings.sentFoldersAdded === undefined || here.settings.sentFoldersRemoved === undefined
+        ? []
+        : sentFoldersRemoved(
+            here.sentDefaults,
+            { sentFoldersAdded: here.settings.sentFoldersAdded, sentFoldersRemoved: here.settings.sentFoldersRemoved },
+            { sentFoldersAdded: fileFolders(settings.sentFoldersAdded), sentFoldersRemoved: fileFolders(settings.sentFoldersRemoved) },
+          ),
   };
 }
 
@@ -306,6 +386,14 @@ export interface AddedEntry {
 /** How many names of added entries the report shows per list. The rest is counted. */
 export const ADDED_SHOWN = 10;
 
+/** How many skipped items the result of an import names. The rest is counted, so that a large file cannot make the result too long to show. */
+export const SKIPPED_SHOWN = 20;
+
+/** The first SKIPPED_SHOWN skipped items, and how many more there are. */
+export function firstSkipped(skipped: readonly SkippedItem[]): { skipped: SkippedItem[]; skippedMore: number } {
+  return { skipped: skipped.slice(0, SKIPPED_SHOWN), skippedMore: Math.max(0, skipped.length - SKIPPED_SHOWN) };
+}
+
 export interface ImportReport {
   mode: ImportMode;
   entriesAdded: number;
@@ -336,7 +424,7 @@ export interface ImportReport {
    */
   withoutAi: string[];
   forwardNever: boolean;
-  /** Replace only: replies to the user's own messages are never sent to an AI service, by the file's choice. */
+  /** Replace only: replies to the user's own messages were sent here, and by the file's choice they are not any more. */
   repliesNever: boolean;
   /** Replace only: the file's choice for mail without an AI verdict when it moves such mail and differs from the choice here. */
   movesMail: Exclude<NoVerdictAction, "leave"> | null;
@@ -344,6 +432,10 @@ export interface ImportReport {
   observationOff: boolean;
   /** Replace only: the services of the file without an address (a backup leaves out one that is no address): enter it again. */
   addressMissing: string[];
+  /** Replace only: the forwarding mailboxes the file added, marked when its white list trusts them, see ForwardingAdded. */
+  forwarding: ForwardingAdded[];
+  /** Replace only: the Sent folders here that the white list learned from and no longer does with the file. */
+  sentRemoved: FolderRef[];
   /**
    * For a merge that changed the lists: how to take it back exactly. The keys of the entries it added, and the
    * entries it replaced (they were on the other list) as they were before.
@@ -575,6 +667,8 @@ export function applyImport(
     movesMail: null,
     observationOff: false,
     addressMissing: [],
+    forwarding: [],
+    sentRemoved: [],
     undo: null,
   };
 
@@ -741,17 +835,20 @@ export function applyImport(
     report.withoutAi.push(reference);
   }
   report.forwardNever = file.settings.forwardUnresolved === "never";
-  report.repliesNever = file.settings.neverSendReplies === true;
+  report.repliesNever = file.settings.neverSendReplies === true && !target.settings.neverSendReplies;
   // What starts acting on mail with the file is said: moving mail without a verdict, and the end of observation.
   const action = file.settings.noVerdictAction;
   report.movesMail = action !== "leave" && action !== target.settings.noVerdictAction ? action : null;
   report.observationOff = target.settings.observation && !file.settings.observation;
   report.addressMissing = addressMissing;
+  // What the file changes for AI services that its other lines do not say: more mail judged by an original sender, and
+  // fewer contacts learned. Both are named.
+  report.sentRemoved = sentFoldersRemoved(context.sentDefaults, target.settings, patched);
   const settings: Settings = {
     ...patched,
     accountSwitches,
     forwardUnresolved: report.forwardNever ? "never" : patched.forwardUnresolved,
-    neverSendReplies: report.repliesNever || patched.neverSendReplies,
+    neverSendReplies: file.settings.neverSendReplies === true || patched.neverSendReplies,
   };
 
   // What complete scans read, only for the accounts and folders found here, and only for a reference that names one
@@ -773,6 +870,7 @@ export function applyImport(
       report.entriesAdded += 1;
     }
   }
+  report.forwarding = forwardingAdded(settings.forwardingMailboxes, target.settings.forwardingMailboxes, [...replaced.values()]);
 
   const accessPoints: AccessPoint[] = definitions.map((definition) => ({
     id: context.newId(),

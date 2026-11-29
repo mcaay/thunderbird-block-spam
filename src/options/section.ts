@@ -26,6 +26,8 @@ export type Intent =
   /** The control that switches protection on: setup step 3, or else the switch itself. */
   | { kind: "protect" }
   | { kind: "screening"; accountId: string }
+  /** The switch "Ask AI services about mail from unknown senders" of an account, on Incoming mail. */
+  | { kind: "account-ai"; accountId: string }
   /** The menu that says what happens to mail without an AI verdict. */
   | { kind: "no-verdict" }
   /** Advanced, Forwarding mailboxes: the choice for forwarded mail whose original sender cannot be found. */

@@ -2,14 +2,15 @@
 // without their secrets.
 
 import { ADDED_SHOWN, replacePreview } from "../../core/exportImport";
-import type { AddedEntry, ImportMode } from "../../core/exportImport";
+import type { AddedEntry, ForwardingAdded, ImportMode } from "../../core/exportImport";
+import { folderKey } from "../../core/ports";
 import { t, tn } from "../../tb/i18n";
 import { RequestError, send } from "../../tb/protocol";
 import type { ImportReply } from "../../tb/protocol";
 import { addressed, bar, button, byId, closeButton, description, dialog, download, errorText, guard, h, inlineStatus, learnMore, named, option, paneLink, replace, tNodes, whileBusy } from "../dom";
 import type { Child } from "../dom";
 import { firstFew } from "../format";
-import type { Settings } from "../../core/types";
+import type { FolderRef, Settings } from "../../core/types";
 import type { AccountView, Model } from "../model";
 import type { Section } from "../section";
 
@@ -25,13 +26,38 @@ function addedText(entry: AddedEntry, list: "white" | "black"): string {
 }
 
 /**
+ * The forwarding mailboxes a replacing file adds, those its white list trusts marked and named first, and what that
+ * means for AI services. The first ten are named, the rest counted.
+ */
+function forwardingText(added: readonly ForwardingAdded[]): string {
+  const ordered = [...added].sort((a, b) => Number(b.white) - Number(a.white));
+  const names = ordered.slice(0, ADDED_SHOWN).map((item) => (item.white ? t("importForwardingWhite", item.address) : item.address)).join(", ");
+  const more = ordered.length - Math.min(ordered.length, ADDED_SHOWN);
+  return more === 0 ? t("importForwarding", names) : t("importForwardingMore", names, more);
+}
+
+/** Sent folders by account, as the Outgoing mail pane names them: "Work (Sent, Clients)". */
+function sentFoldersText(folders: readonly FolderRef[], accounts: readonly AccountView[]): string {
+  const byAccount = new Map<string, string[]>();
+  for (const folder of folders) {
+    const account = accounts.find((candidate) => candidate.id === folder.accountId);
+    const name = account?.folders.find((candidate) => folderKey(candidate) === folderKey(folder))?.name ?? folder.path;
+    byAccount.set(folder.accountId, [...(byAccount.get(folder.accountId) ?? []), name]);
+  }
+  return [...byAccount].map(([accountId, names]) => `${accounts.find((account) => account.id === accountId)?.name ?? accountId} (${names.join(", ")})`).join(", ");
+}
+
+/**
  * One line about a parsed file for the question before "Replace everything": entries per list, the AI services with
  * their hosts, whether its prompt and cutoff differ from those here, and what it changes about the scan, the choices
  * that keep mail away from AI services and what starts acting on mail. Empty when the file cannot be read so.
  */
 export function replaceSummary(
   file: unknown,
-  settings: Pick<Settings, "prompt" | "cutoff" | "noVerdictAction" | "observation" | "protection"> | null,
+  settings:
+    | (Pick<Settings, "prompt" | "cutoff" | "noVerdictAction" | "observation" | "protection"> &
+        Partial<Pick<Settings, "neverSendReplies" | "forwardingMailboxes" | "sentFoldersAdded" | "sentFoldersRemoved">>)
+    | null,
   accounts: readonly AccountView[] = [],
 ): string {
   if (typeof file !== "object" || file === null) {
@@ -66,6 +92,8 @@ export function replaceSummary(
   const preview = replacePreview(file, {
     settings: settings ?? { noVerdictAction: "leave", observation: false, protection: false },
     accounts: accounts.map((account) => ({ id: account.id, name: account.name, email: account.emails[0] ?? null })),
+    sentDefaults: accounts.flatMap((account) => account.sentDefaults),
+    folders: new Set(accounts.flatMap((account) => account.folders.map(folderKey))),
   });
   const names = (ids: readonly string[]): string => ids.map((id) => accounts.find((account) => account.id === id)?.name ?? id).join(", ");
   // What the file says about the scan of the sent mail: with it no scan runs, so the people the user writes to who
@@ -80,6 +108,13 @@ export function replaceSummary(
   }
   if (preview.repliesNever) {
     lines.push(t("importRepliesNever"));
+  }
+  // What sends more mail to AI services with the file: mailboxes judged by the original sender, contacts no longer learned.
+  if (preview.forwarding.length > 0) {
+    lines.push(forwardingText(preview.forwarding));
+  }
+  if (preview.sentRemoved.length > 0) {
+    lines.push(t("importSentRemoved", sentFoldersText(preview.sentRemoved, accounts)));
   }
   // What starts acting on mail with the file.
   if (preview.movesMail !== null) {
@@ -98,7 +133,7 @@ function pane(name: string, label: string): HTMLAnchorElement {
   });
 }
 
-function reportLines(report: ImportReply): (string | Child[])[] {
+function reportLines(report: ImportReply, accounts: readonly AccountView[]): (string | Child[])[] {
   const lines: (string | Child[])[] = [t("importEntries", report.entriesAdded, report.entriesReplaced, report.entriesUnchanged)];
   // The entries that changed sides are named: whether to keep the import depends on which senders they are.
   // The first ten of each side, then how many more.
@@ -136,6 +171,12 @@ function reportLines(report: ImportReply): (string | Child[])[] {
     if (report.repliesNever) {
       lines.push(t("importRepliesNever"));
     }
+    if (report.forwarding.length > 0) {
+      lines.push(forwardingText(report.forwarding));
+    }
+    if (report.sentRemoved.length > 0) {
+      lines.push(t("importSentRemoved", sentFoldersText(report.sentRemoved, accounts)));
+    }
     if (report.movesMail !== null) {
       lines.push(t(report.movesMail === "junk" ? "importMovesMail_junk" : "importMovesMail_screening"));
     }
@@ -168,6 +209,10 @@ function reportLines(report: ImportReply): (string | Child[])[] {
               ? t("importSkippedAmbiguous", item.item, item.account)
               : t("importSkippedAccount", item.item, item.account),
     );
+  }
+  // The background names the first skipped items and counts the rest.
+  if (report.skippedMore > 0) {
+    lines.push(tn("importSkippedMore", report.skippedMore));
   }
   return lines;
 }
@@ -281,12 +326,15 @@ export function backupSection(): Section {
         // The name says what is taken back.
         named(undo, t("importTitle"));
       }
+      // The import is done: its result and its Undo are shown first, and its lines are added one at a time, so that
+      // nothing of a large report can keep them from showing.
+      const list = h("ul");
       report.removeAttribute("aria-label");
-      replace(
-        report,
-        bar("success", [h("strong", { text: t("importDone") }), h("ul", {}, ...reportLines(result).map((line) => h("li", {}, ...(typeof line === "string" ? addressed(line) : line))))], [undo, closeReport()]),
-      );
+      replace(report, bar("success", [h("strong", { text: t("importDone") }), list], [undo, closeReport()]));
       report.firstElementChild?.setAttribute("role", "status");
+      for (const line of reportLines(result, current?.accounts ?? [])) {
+        list.append(h("li", {}, ...(typeof line === "string" ? addressed(line) : line)));
+      }
       file.value = "";
       fileName.textContent = t("importNoFile");
       fileName.removeAttribute("title");

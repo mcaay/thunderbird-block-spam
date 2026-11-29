@@ -518,13 +518,15 @@ describe("settings and state", () => {
     expect(values((await reload(store)).entries.values())).toEqual(["client@customer.example", "imported.example"]);
   });
 
-  it("reads settings that were stored before replies to the user's messages could be kept from AI services: they are sent", () => {
+  it("keeps replies to the user's messages from AI services by default, also with settings stored before the switch existed", () => {
     const { neverSendReplies, ...older } = defaultSettings(NOW);
-    expect(neverSendReplies).toBe(false);
-    expect(validateSettings(older).neverSendReplies).toBe(false);
+    expect(neverSendReplies).toBe(true);
+    expect(validateSettings(older).neverSendReplies).toBe(true);
+    // A stored false is the user's choice and stays.
+    expect(validateSettings({ ...older, neverSendReplies: false }).neverSendReplies).toBe(false);
     expect(invalidSettings(older)).toEqual([]);
     expect(invalidSettings({ ...older, neverSendReplies: "yes" })).toEqual(["neverSendReplies"]);
-    expect(applySettingsPatch(defaultSettings(NOW), { neverSendReplies: true }).settings.neverSendReplies).toBe(true);
+    expect(applySettingsPatch(defaultSettings(NOW), { neverSendReplies: false }).settings.neverSendReplies).toBe(false);
     expect(() => applySettingsPatch(defaultSettings(NOW), { neverSendReplies: 1 })).toThrow();
   });
 

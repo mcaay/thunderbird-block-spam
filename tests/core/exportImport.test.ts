@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applySettingsPatch, inferKind, manualEntry } from "../../src/core/edit";
-import { accountReference, accountResolver, applyImport, buildExport, EXPORT_FORMAT, replacePreview } from "../../src/core/exportImport";
+import { accountReference, accountResolver, applyImport, buildExport, EXPORT_FORMAT, firstSkipped, replacePreview, SKIPPED_SHOWN } from "../../src/core/exportImport";
 import type { ExportFile, ImportContext } from "../../src/core/exportImport";
 import { entriesFromArray, entryKey } from "../../src/core/lists";
 import { folderKey } from "../../src/core/ports";
@@ -119,7 +119,7 @@ describe("export", () => {
       screeningFolders: [{ account: "me@mycompany.example", path: "/Screening" }],
       forwardUnresolved: "score",
       accountsWithoutAi: [],
-      neverSendReplies: false,
+      neverSendReplies: true,
     });
     expect(skipped).toBe(1);
   });
@@ -140,17 +140,24 @@ describe("export", () => {
     expect(file.settings.neverSendReplies).toBe(true);
     expect(JSON.stringify(file)).not.toContain('"on":');
 
+    // Replies stay on this computer by default: the report names the file's choice only where it sent them here.
     const replaced = target();
+    replaced.settings.neverSendReplies = false;
     const report = applyImport(replaced, structuredClone(file), "replace", context());
     expect(report).toMatchObject({ withoutAi: ["me@mycompany.example"], forwardNever: true, repliesNever: true });
     expect(replaced.settings.forwardUnresolved).toBe("never");
     expect(replaced.settings.neverSendReplies).toBe(true);
     expect(replaced.settings.accountSwitches).toEqual([{ accountId: "account1", on: true, at: 0, ai: false }]);
+    const already = target();
+    expect(applyImport(already, structuredClone(file), "replace", context()).repliesNever).toBe(false);
+    expect(already.settings.neverSendReplies).toBe(true);
 
     // A choice made here is never taken back by a file: Replace with a file that asks AI services keeps it.
     const strict = target();
     strict.settings = { ...strict.settings, forwardUnresolved: "never", neverSendReplies: true, accountSwitches: [{ accountId: "account2", on: true, at: 7, ai: false }] };
-    const open = buildExport(source(), ACCOUNTS, NOW).file;
+    const sending = source();
+    sending.settings.neverSendReplies = false;
+    const open = buildExport(sending, ACCOUNTS, NOW).file;
     const kept2 = applyImport(strict, structuredClone(open), "replace", context());
     expect(kept2).toMatchObject({ withoutAi: [], forwardNever: false, repliesNever: false });
     expect(strict.settings.forwardUnresolved).toBe("never");
@@ -159,6 +166,7 @@ describe("export", () => {
 
     // A merge leaves them as they are, and a file of an earlier version without them is read as before.
     const merged = target();
+    merged.settings.neverSendReplies = false;
     const mergeReport = applyImport(merged, structuredClone(file), "merge", context());
     expect(mergeReport).toMatchObject({ withoutAi: [], forwardNever: false, repliesNever: false });
     expect(merged.settings.forwardUnresolved).toBe("score");
@@ -167,7 +175,11 @@ describe("export", () => {
     const { forwardUnresolved: _forward, accountsWithoutAi: _accounts, neverSendReplies: _replies, ...older } = file.settings;
     const earlier = target();
     expect(() => applyImport(earlier, { ...structuredClone(file), settings: older }, "replace", context())).not.toThrow();
-    expect(earlier.settings.neverSendReplies).toBe(false);
+    expect(earlier.settings.neverSendReplies).toBe(true);
+    const earlierSending = target();
+    earlierSending.settings.neverSendReplies = false;
+    applyImport(earlierSending, { ...structuredClone(file), settings: older }, "replace", context());
+    expect(earlierSending.settings.neverSendReplies).toBe(false);
     expect(() => applyImport(target(), { ...structuredClone(file), settings: { ...older, forwardUnresolved: "always" } }, "replace", context())).toThrow(ValidationError);
     expect(() => applyImport(target(), { ...structuredClone(file), settings: { ...older, neverSendReplies: "yes" } }, "replace", context())).toThrow(ValidationError);
   });
@@ -234,6 +246,52 @@ describe("export", () => {
     // A file without the record, from an earlier version, counts nothing as scanned.
     expect(replacePreview({ entries: [] }, here).scanned).toEqual([]);
     expect(replacePreview(null, here).scanned).toEqual([]);
+  });
+
+  it("names before Replace and in its report the forwarding mailboxes it adds and the Sent folders it no longer learns from", () => {
+    // Here: the Sent folders of both accounts, a custom one of Work among them, and one forwarding mailbox.
+    const here = target([entry({ value: "mycompany.example", source: "identity" })]);
+    here.settings.forwardingMailboxes = ["old@partner.example"];
+    here.settings.sentFoldersAdded = [{ accountId: "account1", path: "/Sent/Clients" }];
+    const sentDefaults = [
+      { accountId: "account1", path: "/Sent" },
+      { accountId: "account2", path: "/Sent" },
+    ];
+    const folders = new Set([...sentDefaults, { accountId: "account1", path: "/Sent/Clients" }].map(folderKey));
+    // The file: a colleague's mailbox trusted by the domain of its white list, a stranger's, and one that is here already.
+    // It leaves out the custom folder of Work and takes the Sent folder of Private off.
+    const exported = source();
+    exported.settings.forwardingMailboxes = ["office@mycompany.example", "old@partner.example", "relay@else.example"];
+    exported.settings.sentFoldersAdded = [];
+    exported.settings.sentFoldersRemoved = [{ accountId: "account2", path: "/Sent" }];
+    exported.entries = entriesFromArray([entry({ value: "mycompany.example", source: "identity" }), entry({ list: "black", kind: "address", value: "relay@else.example", source: "manual" })]);
+    const { file } = buildExport(exported, ACCOUNTS, NOW);
+    const forwarding = [
+      { address: "office@mycompany.example", white: true },
+      { address: "relay@else.example", white: false },
+    ];
+    // In the order the Outgoing mail pane lists them: Thunderbird's Sent folders, then those added.
+    const removed = [
+      { accountId: "account2", path: "/Sent" },
+      { accountId: "account1", path: "/Sent/Clients" },
+    ];
+    expect(replacePreview(file, { settings: here.settings, accounts: ACCOUNTS, sentDefaults, folders })).toMatchObject({ forwarding, sentRemoved: removed });
+    // Without the folders of this computer nothing is said about them; a file of the same choices says nothing.
+    expect(replacePreview(file, { settings: here.settings, accounts: ACCOUNTS }).sentRemoved).toEqual([]);
+    const same = buildExport({ ...here, accessPoints: [] }, ACCOUNTS, NOW).file;
+    expect(replacePreview(same, { settings: here.settings, accounts: ACCOUNTS, sentDefaults, folders })).toMatchObject({ forwarding: [], sentRemoved: [] });
+    // The report of the import says the same.
+    const report = applyImport(here, structuredClone(file), "replace", context({ sentDefaults, folders }));
+    expect(report).toMatchObject({ forwarding, sentRemoved: removed });
+    expect(applyImport(target(), structuredClone(file), "merge", context({ sentDefaults, folders }))).toMatchObject({ forwarding: [], sentRemoved: [] });
+  });
+
+  it("gives the page the first skipped items of an import and counts the rest", () => {
+    const skipped = Array.from({ length: 25_000 }, (_, index) => ({ kind: "entry", item: `a${index}@gone.example`, account: "gone@elsewhere.example" }));
+    const bounded = firstSkipped(skipped);
+    expect(bounded.skipped).toEqual(skipped.slice(0, SKIPPED_SHOWN));
+    expect(bounded.skippedMore).toBe(25_000 - SKIPPED_SHOWN);
+    expect(firstSkipped(skipped.slice(0, 3))).toEqual({ skipped: skipped.slice(0, 3), skippedMore: 0 });
   });
 
   it("tells before Replace what starts acting on mail: moving mail without a verdict, and the end of observation", () => {

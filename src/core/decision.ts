@@ -406,11 +406,11 @@ function answersOwnMessage(state: AppState, key: string, found: boolean): boolea
 }
 
 /**
- * The setting "Never send replies to my own messages to AI services" (`neverSendReplies`, off by default). Read
- * leniently: only an explicit true counts, so settings stored before it existed keep scoring such replies.
+ * The setting "Never send replies to my own messages to AI services" (`neverSendReplies`, on by default). Read
+ * leniently: only an explicit false sends such replies, so settings stored before it existed keep them local.
  */
 function neverSendsReplies(state: AppState): boolean {
-  return (state.settings as { neverSendReplies?: unknown }).neverSendReplies === true;
+  return (state.settings as { neverSendReplies?: unknown }).neverSendReplies !== false;
 }
 
 /** The Message-IDs a reply names, without angle brackets: In-Reply-To first, then References from the newest. */

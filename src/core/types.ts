@@ -79,7 +79,7 @@ export interface Settings {
   forwardUnresolved: ForwardUnresolved;
   /**
    * True: a reply from a sender on neither list to a message the user wrote is never sent to an AI service; it is
-   * handled as mail without an AI verdict. False by default.
+   * handled as mail without an AI verdict. True by default, also for settings stored before it existed.
    */
   neverSendReplies: boolean;
   sentFoldersAdded: FolderRef[];

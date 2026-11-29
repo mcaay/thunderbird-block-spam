@@ -669,7 +669,7 @@
     "message": "Tylko obserwuj: podejmuj decyzje i zapisuj je, ale niczego nie przenoś"
   },
   "observationHint": {
-    "message": "Block Spam podejmuje decyzje i je zapisuje, ale sam nie przenosi żadnej wiadomości i niczego nie dodaje do czarnej listy. $1 pokazuje, co by się stało. Dzięki temu możesz najpierw bez obaw wypróbować ten dodatek albo model, prompt lub próg, zanim im zaufasz."
+    "message": "Block Spam podejmuje decyzje i je zapisuje, ale sam nie przenosi żadnej wiadomości i niczego nie dodaje do czarnej listy. Poczta od nieznanych nadawców nadal trafia do Twoich usług AI, żeby ich oceny trafiły do logu. $1 pokazuje, co by się stało. Dzięki temu możesz najpierw bez obaw wypróbować ten dodatek albo model, prompt lub próg, zanim im zaufasz."
   },
   "observationOff": {
     "message": "Ochrona jest wyłączona, więc na razie nic nie jest obserwowane."
@@ -803,11 +803,68 @@
   "scanDoneUntil": {
     "message": "Skanowanie do daty końcowej zakończone. Przeczytane wiadomości: $1. Dodane wpisy: $2. Poczta wysłana po tej dacie nie została przeczytana: przeskanuj bez daty końcowej, aby wszyscy, do których piszesz, trafili na białą listę."
   },
+  "popupScoreYourServices": {
+    "message": "Twoich usług AI"
+  },
+  "popupScoreTo": {
+    "message": "$1, w tej kolejności, aż któraś odpowie"
+  },
+  "popupScoreToMore": {
+    "message": "$1 i jeszcze $2, w tej kolejności, aż któraś odpowie"
+  },
+  "popupScoreLocal_one": {
+    "message": "Działa ona na tym komputerze: poczta zostaje tutaj tylko wtedy, gdy model, z którego korzysta, też tu działa."
+  },
+  "popupScoreLocal_few": {
+    "message": "Działają one na tym komputerze: poczta zostaje tutaj tylko wtedy, gdy modele, z których korzystają, też tu działają."
+  },
+  "popupScoreLocal_many": {
+    "message": "Działają one na tym komputerze: poczta zostaje tutaj tylko wtedy, gdy modele, z których korzystają, też tu działają."
+  },
+  "importForwarding": {
+    "message": "Plik dodaje skrzynki przekazujące: $1. Ich poczta jest oceniana według pierwotnego nadawcy, którego w niej znaleziono, nigdy według skrzynki, i trafia do usług AI, gdy ten nadawca jest nieznany."
+  },
+  "importForwardingMore": {
+    "message": "Plik dodaje skrzynki przekazujące: $1 i jeszcze $2. Ich poczta jest oceniana według pierwotnego nadawcy, którego w niej znaleziono, nigdy według skrzynki, i trafia do usług AI, gdy ten nadawca jest nieznany."
+  },
+  "importForwardingWhite": {
+    "message": "$1 (na białej liście)"
+  },
+  "importSentRemoved": {
+    "message": "Biała lista nie będzie już uczona z tych folderów wysłanej poczty: $1. Osoby, do których piszesz tylko z nich, liczą się jako nieznani nadawcy, a ich poczta trafia do usług AI."
+  },
+  "importSkippedMore_one": {
+    "message": "Pominięto jeszcze $1 element."
+  },
+  "importSkippedMore_few": {
+    "message": "Pominięto jeszcze $1 elementy."
+  },
+  "importSkippedMore_many": {
+    "message": "Pominięto jeszcze $1 elementów."
+  },
+  "consentAccounts_one": {
+    "message": "Do usługi może trafiać poczta jednego konta: $2. Aby nie trafiała do usług AI, odznacz „$3” pod jego nazwą w panelu $4."
+  },
+  "consentAccounts_few": {
+    "message": "Do usługi może trafiać poczta tych kont: $2. Aby poczta jednego z nich nie trafiała do usług AI, odznacz „$3” pod jego nazwą w panelu $4."
+  },
+  "consentAccounts_many": {
+    "message": "Do usługi może trafiać poczta tych kont: $2. Aby poczta jednego z nich nie trafiała do usług AI, odznacz „$3” pod jego nazwą w panelu $4."
+  },
+  "joinedAi_one": {
+    "message": "Block Spam chroni teraz konto $2: jego poczta od nieznanych nadawców trafia do usług AI. Aby tam nie trafiała, odznacz „$3” pod nazwą konta w panelu $4."
+  },
+  "joinedAi_few": {
+    "message": "Block Spam chroni teraz konta $2: ich poczta od nieznanych nadawców trafia do usług AI. Aby poczta jednego z nich tam nie trafiała, odznacz „$3” pod jego nazwą w panelu $4."
+  },
+  "joinedAi_many": {
+    "message": "Block Spam chroni teraz konta $2: ich poczta od nieznanych nadawców trafia do usług AI. Aby poczta jednego z nich tam nie trafiała, odznacz „$3” pod jego nazwą w panelu $4."
+  },
   "neverSendRepliesLabel": {
     "message": "Nigdy nie wysyłaj do usług AI odpowiedzi na moje wiadomości"
   },
   "neverSendRepliesHint": {
-    "message": "Odpowiedź nieznanego nadawcy na Twoją wiadomość jest wtedy traktowana jak poczta bez oceny AI."
+    "message": "Odpowiedź nieznanego nadawcy na Twoją wiadomość zostaje wtedy tam, gdzie jest, niezależnie od ustawienia dla poczty bez oceny AI."
   },
   "importRepliesNever": {
     "message": "Tak jak w pliku, odpowiedzi na Twoje wiadomości nigdy nie są wysyłane do usługi AI."
@@ -1851,16 +1908,16 @@
     "message": "Prywatność"
   },
   "overviewPrivacy": {
-    "message": "Listy, ustawienia i log zostają w Twoim profilu programu Thunderbird. Block Spam samoczynnie wysyła wyłącznie pocztę od nieznanych nadawców, czyli tych spoza obu list, i tylko do dodanych przez Ciebie usług AI."
+    "message": "Listy, ustawienia i log zostają w Twoim profilu programu Thunderbird; tylko prompt trafia do usług AI, z każdą wiadomością i z przykładową wiadomością ich testu, także zaraz po zapisaniu usługi. Block Spam samoczynnie wysyła wyłącznie pocztę od nieznanych nadawców, czyli tych spoza obu list, i tylko do dodanych przez Ciebie usług AI."
   },
   "privacyProvider": {
-    "message": "Co usługa AI robi z otrzymaną pocztą, określa regulamin jej dostawcy. Bez usługi AI albo z usługą, której model działa na tym komputerze, poczta w ogóle nie opuszcza komputera; lokalny pośrednik do usługi w chmurze przesyła ją dalej."
+    "message": "Co usługa AI robi z otrzymaną pocztą, określa regulamin jej dostawcy. Poczta zostaje na tym komputerze tylko wtedy, gdy każda usługa AI, która może ją otrzymać, działa na tym komputerze, razem z modelem, z którego korzysta: gdy usługa nie odpowiada, pocztę dostaje następna z listy, a lokalny pośrednik do usługi w chmurze przesyła ją dalej."
   },
   "privacyAccess": {
     "message": "Block Spam prosi program Thunderbird tylko o potrzebne uprawnienia, nigdy o pełny dostęp do programu Thunderbird i komputera."
   },
   "privacyText": {
-    "message": "Nic innego nie opuszcza tego komputera, poza wiadomościami, które samodzielnie oceniasz w ramach testu. Poza ocenianiem poczty Block Spam łączy się tylko z dodanymi przez Ciebie usługami AI: aby je przetestować na wbudowanej przykładowej wiadomości (także zaraz po zapisaniu usługi), aby pobrać ich modele, a w przypadku planu ChatGPT, aby się zalogować i utrzymać logowanie. Żadne z tych połączeń nie zawiera Twojej poczty, a dane o użyciu nie są zbierane. Każde zapytanie, także to z pocztą do oceny, podaje nazwę programu Thunderbird i adres dodatku, w którym jest losowy identyfikator tego profilu Thunderbirda: ten sam dla każdej usługi, zmienia się tylko wtedy, gdy Block Spam zostanie zainstalowany ponownie."
+    "message": "Nic innego nie opuszcza tego komputera, poza wiadomościami, które samodzielnie oceniasz w ramach testu, i Twoim promptem, który usługa AI otrzymuje z każdą wiadomością i z wbudowaną przykładową wiadomością, także zaraz po zapisaniu usługi. Poza ocenianiem poczty Block Spam łączy się tylko z dodanymi przez Ciebie usługami AI: aby je przetestować na tej przykładowej wiadomości, aby pobrać ich modele, a w przypadku planu ChatGPT, aby się zalogować i utrzymać logowanie. Żadne z tych połączeń nie zawiera Twojej poczty, a dane o użyciu nie są zbierane. Każde zapytanie, także to z pocztą do oceny, podaje nazwę programu Thunderbird i adres dodatku, w którym jest losowy identyfikator tego profilu Thunderbirda: ten sam dla każdej usługi, zmienia się tylko wtedy, gdy Block Spam zostanie zainstalowany ponownie."
   },
   "servicesTitle": {
     "message": "Usługi AI"
@@ -2226,7 +2283,7 @@
     "message": "Block Spam będzie w tle wysyłać pocztę od nieznanych nadawców, czyli tych spoza obu list, do $1, aby uzyskać prawdopodobieństwo spamu."
   },
   "consentWhat": {
-    "message": "Wysyłane są: adres nadawcy, adres Reply\u2011To, jeśli występuje, i adresy odbiorców, wszystkie bez imion i nazw, temat, data i pierwsze 20 000 znaków treści w postaci, w jakiej napisał ją nadawca, więc mogą się w niej znaleźć imiona i nazwiska, podpisy i cytowane wcześniejsze wiadomości. Załączniki, treści zdalne i pozostałe nagłówki nigdy nie są wysyłane. Nieznani nadawcy to wszyscy, do których nie piszesz, także sklepy, banki i usługi: każda ich wiadomość jest wysyłana, z wyjątkiem zaszyfrowanej. Aby poczta nadawcy zostawała na tym komputerze, zaufaj mu."
+    "message": "Wysyłane są: adres nadawcy, adres Reply\u2011To, jeśli występuje, i adresy odbiorców, wszystkie bez imion i nazw, temat, data i pierwsze 20 000 znaków treści w postaci, w jakiej napisał ją nadawca, więc mogą się w niej znaleźć imiona i nazwiska, podpisy i cytowane wcześniejsze wiadomości. Załączniki, treści zdalne i pozostałe nagłówki nigdy nie są wysyłane. Nieznani nadawcy to wszyscy, do których nie piszesz, także sklepy, banki i usługi: każda ich wiadomość jest wysyłana, z wyjątkiem zaszyfrowanej. Aby poczta nadawcy zostawała na tym komputerze, zaufaj mu. Odpowiedzi na Twoje wiadomości zostają na tym komputerze; możesz to zmienić w panelu AI, w części Prywatność. Twój prompt trafia do usługi z każdą wiadomością i z wbudowaną przykładową wiadomością, na której jest testowana, także zaraz po jej zapisaniu."
   },
   "consentNever": {
     "message": "Podczas filtrowania poczta od nadawców z którejkolwiek listy nigdy nie jest nigdzie wysyłana. Jedynym wyjątkiem jest wiadomość, którą samodzielnie oceniasz w ramach testu."
@@ -2841,7 +2898,7 @@
     "message": "Wysyła zaznaczone wiadomości do usług AI i zapisuje oceny w logu. Nic nie zostaje przeniesione."
   },
   "popupScoreConfirm": {
-    "message": "Zaznaczone wiadomości: $1. Ich treść zostanie wysłana do usług AI, także w przypadku nadawców z list. Nic nie zostanie przeniesione i żaden wpis nie powstanie. Oceny pojawią się w logu."
+    "message": "Zaznaczone wiadomości: $1. Ich treść zostanie wysłana do $2, także w przypadku nadawców z list. Nic nie zostanie przeniesione i żaden wpis nie powstanie. Oceny pojawią się w logu."
   },
   "popupScoreTooMany": {
     "message": "Aby ocenić wiadomości za jednym razem, zaznacz ich najwyżej $1."

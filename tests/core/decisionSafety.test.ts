@@ -472,6 +472,8 @@ describe("a reply from an unknown sender", () => {
   it("never takes a copy in the user's name that a server received for the user's own, in Archive or Trash, also one older than the record of handled mail", async () => {
     const h = await ready();
     h.ai.replies["*"] = 0.1;
+    // With replies sent to AI services, so that a copy taken for the user's own would show as a reply kept local.
+    h.state.settings.neverSendReplies = false;
     const TRASH = { accountId: "account1", path: "/Trash" };
     h.mail.addFolder(ARCHIVE);
     h.mail.addFolder(TRASH);
@@ -556,7 +558,8 @@ describe("a reply from an unknown sender", () => {
     const h = await ready();
     h.ai.replies["*"] = 0.97;
     h.state.settings.noVerdictAction = "junk";
-    (h.state.settings as unknown as Record<string, unknown>).neverSendReplies = true;
+    // On by default, and so for settings stored before the switch existed.
+    delete (h.state.settings as unknown as Record<string, unknown>).neverSendReplies;
     const mine = h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["anna@client.example"], date: h.clock.now - 30 * DAY });
     // Somebody the user did not write to answers the user's message: the lists still do not know her.
     const reply = h.mail.put(INBOX1, { author: "eve@other.example", date: arrived(h), headers: { "in-reply-to": [`<${mine.headerMessageId}>`] } });
@@ -571,8 +574,8 @@ describe("a reply from an unknown sender", () => {
     expect(known).toMatchObject({ sender: "anna@client.example", outcome: "trusted" });
     expect(fittingAction(row)).toBe("block");
     expect(secondAction(row)).toBe("trust");
-    // Off, the default and the state of settings stored before the switch existed, such a reply is scored as before.
-    delete (h.state.settings as unknown as Record<string, unknown>).neverSendReplies;
+    // Switched off by the user, such a reply is scored as before.
+    h.state.settings.neverSendReplies = false;
     h.mail.put(INBOX1, { author: "zed@third.example", date: arrived(h), headers: { "in-reply-to": [`<${mine.headerMessageId}>`] } });
     await h.engine.tick();
     expect(h.ai.calls).toHaveLength(1);
@@ -621,7 +624,7 @@ describe("a reply from an unknown sender", () => {
     expect(fittingAction(row)).toBe("block");
     expect(secondAction(row)).toBe("trust");
     // Off, a lookup that fails is a message not found, as before: it waits once and is scored.
-    delete (h.state.settings as unknown as Record<string, unknown>).neverSendReplies;
+    h.state.settings.neverSendReplies = false;
     h.mail.put(INBOX1, { author: "zed@third.example", date: arrived(h), headers: { "in-reply-to": ["<unknown@mycompany.example>"] } });
     await h.engine.tick();
     expect(h.ai.calls).toHaveLength(0);
@@ -631,6 +634,7 @@ describe("a reply from an unknown sender", () => {
 
   it("checks the switch for replies to the user's own messages right before every request", async () => {
     const h = await ready();
+    h.state.settings.neverSendReplies = false;
     h.state.accessPoints = [accessPoint({ id: "a", name: "A" }), accessPoint({ id: "b", name: "B" })];
     const sent = askingAi(h, (point) => {
       if (point.name === "A") {

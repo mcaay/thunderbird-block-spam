@@ -1151,6 +1151,8 @@ describe("a sent message whose recipients cannot be read", () => {
   it("waits when a recipient of the user's message that a reply answers cannot be read, three times at most", async () => {
     const h = await harness();
     h.protect();
+    // With replies sent to AI services: kept from them, the reply would stay local after the third try.
+    h.state.settings.neverSendReplies = false;
     h.state.accessPoints = [accessPoint()];
     await failing(h);
     const mine = h.mail.put(SENT1, { recipients: ["broken@client.example"], date: h.clock.now - 30 * DAY });
