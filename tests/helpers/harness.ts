@@ -3,7 +3,8 @@
 import { AccessPointError } from "../../src/core/chain";
 import { Engine } from "../../src/core/engine";
 import { logChunkKey } from "../../src/core/keys";
-import type { AiPort } from "../../src/core/ports";
+import { SendCancelled } from "../../src/core/ports";
+import type { AiPort, SendGuard } from "../../src/core/ports";
 import type { AppState } from "../../src/core/state";
 import type { AccessPoint, FolderRef, LogEntry } from "../../src/core/types";
 import { FakeMail, makeState, MemoryStore, NOW } from "./fakes";
@@ -33,6 +34,20 @@ export class FakeAi implements AiPort {
       throw reply;
     }
     return typeof reply === "function" ? reply(point, payload) : reply;
+  }
+}
+
+/**
+ * Asks the guard of a request as the AI layer does, with checks of consent and the grants that pass, and tells it that
+ * the request went and got an HTTP answer. Rejects with SendCancelled when the guard keeps the request back.
+ */
+export async function sendThrough(guard: SendGuard | undefined, answered = true): Promise<void> {
+  if (guard !== undefined && !(await guard.beforeSend(async () => undefined))) {
+    throw new SendCancelled();
+  }
+  guard?.sending?.();
+  if (answered) {
+    guard?.answered?.();
   }
 }
 

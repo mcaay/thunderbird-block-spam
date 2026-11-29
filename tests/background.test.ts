@@ -359,7 +359,7 @@ describe("scoring selected messages", () => {
 
   it("tells the popup how many messages are selected and scores exactly those, once per confirmation", async () => {
     const { http, background } = await setup(3);
-    expect(await background.send("selection", { tabId: 1 })).toEqual({ ok: true, result: { count: 3, limit: 50, sender: null, token: null, ids: [1, 2, 3], withoutAi: 0 } });
+    expect(await background.send("selection", { tabId: 1 })).toEqual({ ok: true, result: { count: 3, limit: 50, sender: null, token: null, ids: [1, 2, 3], withoutAi: 0, destinations: [] } });
     const token = await confirmed(background);
     expect(await background.send("scoreSelected", { tabId: 1, token })).toEqual({ ok: true, result: { selected: 3, scored: 3, failed: 0 } });
     expect(http.requests).toHaveLength(3);
@@ -383,11 +383,75 @@ describe("scoring selected messages", () => {
 
   it("refuses more than 50 messages before anything is sent", async () => {
     const { http, background } = await setup(5000);
-    expect(await background.send("selection", { tabId: 1, confirm: true })).toEqual({ ok: true, result: { count: 51, limit: 50, sender: null, token: null, ids: [], withoutAi: 0 } });
+    expect(await background.send("selection", { tabId: 1, confirm: true })).toEqual({
+      ok: true,
+      result: { count: 51, limit: 50, sender: null, token: null, ids: [], withoutAi: 0, destinations: [{ name: "Primary", local: false }] },
+    });
     expect(await background.send("scoreSelected", { tabId: 1, token: "none" })).toMatchObject({ ok: false, code: "selection-changed" });
     expect(http.requests).toHaveLength(0);
     // Block and Trust act on the whole selection: their preview counts all of it, not only as far as the test reads.
     expect(await background.send("selection", { tabId: 1 })).toMatchObject({ ok: true, result: { count: 5000 } });
+  });
+
+  it("names for the question the services that would get the mail, in the order they are tried, and which are on this computer", async () => {
+    const remote = accessPoint({ id: "ai", type: "openai-chat", name: "Cloud", endpoint: "https://api.example.com/v1" });
+    const local = accessPoint({ id: "local", type: "openai-chat", name: "Local", endpoint: "http://localhost:11434/v1" });
+    const off = accessPoint({ id: "off", type: "openai-chat", name: "Off", endpoint: "https://api.example.com/v1", enabled: false });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [local, off, remote] });
+    fake.selected = [FakeBrowser.header(1, "Sender <s@customer.example>")];
+    const background = await loadBackground(fake, fakeFetch(() => jsonResponse({})).fetch);
+    expect(await background.send("selection", { tabId: 1, confirm: true })).toMatchObject({
+      ok: true,
+      result: { destinations: [{ name: "Local", local: true }, { name: "Cloud", local: false }] },
+    });
+  });
+
+  it("sends only to the services the question named, as they were then: one moved or added since gets nothing", async () => {
+    const first = accessPoint({ id: "first", type: "openai-chat", name: "First", endpoint: "https://api.example.com/first/v1" });
+    const second = accessPoint({ id: "second", type: "openai-chat", name: "Second", endpoint: "https://api.example.com/second/v1" });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [first, second] });
+    fake.granted.add("https://api.example.com/*");
+    fake.selected = [FakeBrowser.header(1, "Sender <s@customer.example>")];
+    // The second service fails, so that the chain would go on to a service added after the question.
+    const http = fakeFetch((request) => (request.url.includes("/second/") ? jsonResponse({ error: { code: "server_error" } }, 500) : jsonResponse({ choices: [{ message: { content: "0.9" } }] })));
+    const background = await loadBackground(fake, http.fetch);
+    const reply = await background.send("selection", { tabId: 1, confirm: true });
+    if (!reply.ok || reply.result.token === null) {
+      throw new Error("no token");
+    }
+    expect(reply.result.destinations).toEqual([
+      { name: "First", local: false },
+      { name: "Second", local: false },
+    ]);
+    // After the question, the first service moves to another address of the same host, and a third one is added.
+    const moved = { type: "openai-chat" as const, name: "First", enabled: true, endpoint: "https://api.example.com/moved/v1", model: "model-1" };
+    expect(await background.send("saveAccessPoint", { id: "first", definition: moved, apiKey: null, approved: destinationOf(moved), base: baseOf(fake, "first") })).toMatchObject({ ok: true });
+    const added = { type: "openai-chat" as const, name: "Third", enabled: true, endpoint: "https://api.example.com/third/v1", model: "model-1" };
+    expect(await background.send("saveAccessPoint", { id: null, definition: added, apiKey: "k", approved: destinationOf(added) })).toMatchObject({ ok: true });
+    expect(await background.send("scoreSelected", { tabId: 1, token: reply.result.token })).toEqual({ ok: true, result: { selected: 1, scored: 0, failed: 1 } });
+    expect(http.requests.map((request) => request.url)).toEqual(["https://api.example.com/second/v1/chat/completions"]);
+  });
+
+  it("logs a service whose connection failed as one whose delivery is not confirmed, and one that answered as sent to", async () => {
+    const first = accessPoint({ id: "first", type: "openai-chat", name: "First", endpoint: "https://api.example.com/first/v1" });
+    const second = accessPoint({ id: "second", type: "openai-chat", name: "Second", endpoint: "https://api.example.com/second/v1" });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [first, second] });
+    fake.granted.add("https://api.example.com/*");
+    fake.selected = [FakeBrowser.header(1, "Sender <s@customer.example>")];
+    const http = fakeFetch((request) => {
+      if (request.url.includes("/first/")) {
+        throw new TypeError("NetworkError when attempting to fetch resource.");
+      }
+      return jsonResponse({ choices: [{ message: { content: "0.3" } }] });
+    });
+    const background = await loadBackground(fake, http.fetch);
+    const reply = await background.send("selection", { tabId: 1, confirm: true });
+    if (!reply.ok || reply.result.token === null) {
+      throw new Error("no token");
+    }
+    expect(await background.send("scoreSelected", { tabId: 1, token: reply.result.token })).toEqual({ ok: true, result: { selected: 1, scored: 1, failed: 0 } });
+    expect(fake.storage["log:0"]).toMatchObject([{ test: true, accessPoint: "Second", sentTo: ["First", "Second"], sentToIds: ["first", "second"], unanswered: ["first"] }]);
+    expect(fake.storage["pendingDispatches"]).toEqual([]);
   });
 
   it("counts for the question the selected messages of accounts kept away from AI services", async () => {
@@ -537,6 +601,7 @@ describe("block and trust without shortcuts", () => {
         token: null,
         ids: [1],
         withoutAi: 0,
+        destinations: [],
       },
     });
   });

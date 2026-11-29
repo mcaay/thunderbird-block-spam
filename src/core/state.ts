@@ -377,23 +377,38 @@ export class AppState {
 
   /**
    * Notes a request before it carries the mail of a message (see PendingDispatches) and, with `count`, the message in
-   * the hourly ledger, in one write. Rejects when that cannot be stored: the request is not to go then.
+   * the hourly ledger, in one write. Rejects when that cannot be stored: the request is not to go then. A request to a
+   * service whose earlier request with this mail is noted already (the resend after a renewed sign-in) keeps that note.
+   * Resolves to `release`, which takes the note back when the request does not go after all, so that nothing says it
+   * was sent; the earlier note of a request that went stays.
    */
-  async reserveDispatch(dispatch: PendingDispatch, count: boolean, now: number): Promise<void> {
-    const items = this.pending.with(dispatch);
+  async reserveDispatch(dispatch: PendingDispatch, count: boolean, now: number): Promise<() => Promise<void>> {
+    const earlier = this.pending.has(dispatch);
+    const items = earlier ? this.pending.all() : this.pending.with(dispatch);
+    const added = earlier ? undefined : items.at(-1);
     this.pending.set(items);
     const writes: Record<string, unknown> = { [KEY_PENDING_DISPATCHES]: items };
     if (count) {
       writes[KEY_SCORING_LEDGER] = this.ceiling.note(now);
     }
-    try {
-      await this.put(writes);
-    } catch (error) {
-      // Not stored, so not sent: the note goes again, unless another one changed the list meanwhile.
-      const back = this.pending.all().filter((item) => item !== items.at(-1));
-      this.pending.set(back);
-      throw error;
+    if (!earlier || count) {
+      try {
+        await this.put(writes);
+      } catch (error) {
+        // Not stored, so not sent: the note goes again, unless another one changed the list meanwhile.
+        this.pending.set(this.pending.all().filter((item) => item !== added));
+        throw error;
+      }
     }
+    return async () => {
+      const left = this.pending.all().filter((item) => item !== added);
+      if (added === undefined || left.length === this.pending.all().length) {
+        return;
+      }
+      this.pending.set(left);
+      // When that cannot be stored, the note is kept in memory too, so that the entry of the message settles it.
+      await this.put({ [KEY_PENDING_DISPATCHES]: left }).catch(() => this.pending.set([...this.pending.all(), added]));
+    };
   }
 
   /** Forgets the dispatches of a copy whose handling ended without an entry in the log: no request of it went. */

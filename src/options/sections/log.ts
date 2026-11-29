@@ -6,6 +6,7 @@ import type { LogActionOutcome, LogActionUndo } from "../../core/engine";
 import { entriesFromArray } from "../../core/lists";
 import type { EntryMap } from "../../core/lists";
 import { logEntryKey } from "../../core/keys";
+import { deliveries } from "../../core/log";
 import { expectsMove, fittingAction, logOffer, neverBlockedDomains, secondAction } from "../../core/logAction";
 import type { LogAction } from "../../core/logAction";
 import { SCOPE_ALL } from "../../core/types";
@@ -204,9 +205,11 @@ export function logSection(): Section {
     // message was handled as mail from an unknown sender. The row says why no sender is shown.
     // An entry about requests whose delivery is not confirmed keeps nothing of the message, the sender included.
     const unread = entry.sender === "" && entry.via === "" && entry.reason !== "sender-unparsed" && entry.reason !== "unconfirmed";
-    // The services the mail was sent to, also one that failed before the next answered.
-    const sent = entry.sentTo !== undefined && entry.sentTo.length > 0 ? [t("logSentTo", entry.sentTo.join(", "))] : [];
-    return [...(unread ? [...lines, tCode("reason", "sender-unparsed")] : lines), ...sent];
+    // The services the mail was sent to, also one that failed before the next answered, and apart from them those
+    // whose delivery is not confirmed: their request got no answer, or Block Spam stopped before the entry was logged.
+    const { sent, unconfirmed } = deliveries(entry);
+    const where = [...(sent.length > 0 ? [t("logSentTo", sent.join(", "))] : []), ...(unconfirmed.length > 0 ? [t("logUnconfirmedTo", unconfirmed.join(", "))] : [])];
+    return [...(unread ? [...lines, tCode("reason", "sender-unparsed")] : lines), ...where];
   }
 
   function decisionLines(entry: LogEntry): string[] {

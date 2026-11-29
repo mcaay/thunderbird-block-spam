@@ -159,11 +159,13 @@ export interface Requests {
    * preview of Block and Trust: `count` is the whole selection and `ids` are its messages. With `confirm`, the
    * selection is about to be confirmed for the AI test: `count` goes up to one more than the limit of a scoring run,
    * `token` is good for exactly these messages, once, and `withoutAi` counts the messages in accounts kept away from
-   * AI services, which the test does not send.
+   * AI services, which the test does not send. `destinations` names the services the test would send the mail to, in
+   * the order they are tried, `local` for one at a loopback address; the token binds them, so that a service added or
+   * changed since gets nothing. Empty without `confirm`.
    */
   selection: {
     request: { tabId: number; confirm?: boolean };
-    result: { count: number; limit: number; sender: SenderInfo | null; token: string | null; ids: number[]; withoutAi: number };
+    result: { count: number; limit: number; sender: SenderInfo | null; token: string | null; ids: number[]; withoutAi: number; destinations: { name: string; local: boolean }[] };
   };
   /**
    * Runs one of the four shortcut commands on the selection of a tab. The lines say what was done. With `ids`, the

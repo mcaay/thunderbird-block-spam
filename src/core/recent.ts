@@ -230,6 +230,11 @@ export class PendingDispatches {
     return [...others, { ...dispatch }].slice(-PENDING_LIMIT);
   }
 
+  /** True when a request to the same service for the same copy is noted already. */
+  has(dispatch: PendingDispatch): boolean {
+    return this.items.some((item) => sameDispatch(item, dispatch));
+  }
+
   /** The list without the dispatches of this copy, or null when it holds none. */
   without(copy: string, test: boolean): PendingDispatch[] | null {
     const left = this.items.filter((item) => item.copy !== copy || item.test !== test);
@@ -246,6 +251,25 @@ export type RequestFields = Pick<AccessPoint, "type" | "endpoint" | "apiKey" | "
 
 export function requestOf(point: AccessPoint): RequestFields {
   return { type: point.type, endpoint: point.endpoint, apiKey: point.apiKey, model: point.model };
+}
+
+/**
+ * What follows the reservation of a request: the checks of the AI layer (consent, the host and the agreed
+ * destination), then `go`, the caller's own check, which awaits nothing, so that nothing is awaited between the last
+ * check and the request. A request that is not to go, or whose check failed, takes back its note (`release`), so that
+ * nothing says it was sent; the failure is passed on.
+ */
+export async function afterReservation(checks: () => Promise<void>, go: () => boolean, release: () => Promise<void>): Promise<boolean> {
+  let sends = false;
+  try {
+    await checks();
+    sends = go();
+    return sends;
+  } finally {
+    if (!sends) {
+      await release();
+    }
+  }
 }
 
 /**

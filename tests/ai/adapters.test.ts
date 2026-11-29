@@ -795,9 +795,11 @@ describe("adapter registry", () => {
     );
     const ai = createAi({ fetch: http.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true });
     let asked = 0;
-    const no = async (): Promise<boolean> => {
-      asked += 1;
-      return false;
+    const no = {
+      beforeSend: async (): Promise<boolean> => {
+        asked += 1;
+        return false;
+      },
     };
     for (const point of [
       accessPoint({ type: "openai-chat" }),
@@ -809,7 +811,106 @@ describe("adapter registry", () => {
     }
     expect(asked).toBe(4);
     expect(http.requests).toHaveLength(0);
-    expect(await ai.score(accessPoint({ type: "openai-chat" }), PROMPT, PAYLOAD, async () => true)).toBe(0.2);
+    expect(await ai.score(accessPoint({ type: "openai-chat" }), PROMPT, PAYLOAD, { beforeSend: async (checks) => (await checks(), true) })).toBe(0.2);
+    // A caller that lets a request go without the checks of consent and the grants sends nothing either.
+    await expect(ai.score(accessPoint({ type: "openai-chat" }), PROMPT, PAYLOAD, { beforeSend: async () => true })).rejects.toBeInstanceOf(SendCancelled);
+    expect(http.requests).toHaveLength(1);
+  });
+
+  it("checks consent and the grants after the caller's reservation, and the caller's own state after them, with nothing awaited before the request", async () => {
+    const order: string[] = [];
+    const http = fakeFetch(() => {
+      order.push("request");
+      return jsonResponse({ choices: [{ message: { content: "0.2" } }] });
+    });
+    const ai = createAi({
+      fetch: http.fetch,
+      now: () => NOW,
+      persist: async () => undefined,
+      hasHostPermission: async () => (order.push("host"), true),
+      maySendMail: async () => (order.push("consent"), true),
+    });
+    const guard = {
+      beforeSend: async (checks: () => Promise<void>): Promise<boolean> => {
+        order.push("reserved");
+        await checks();
+        order.push("rechecked");
+        return true;
+      },
+      sending: () => order.push("sending"),
+      answered: () => order.push("answered"),
+    };
+    expect(await ai.score(accessPoint({ type: "openai-chat" }), PROMPT, PAYLOAD, guard)).toBe(0.2);
+    // The first lookups are made before the request is prepared.
+    expect(order).toEqual(["consent", "host", "reserved", "consent", "host", "rechecked", "sending", "request", "answered"]);
+
+    // Withdrawn while the caller stored its reservation: the request never goes, and the caller is not told that it went.
+    order.length = 0;
+    let allowed = true;
+    const withdrawing = createAi({ fetch: http.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true, maySendMail: async () => allowed });
+    const reserving = {
+      beforeSend: async (checks: () => Promise<void>): Promise<boolean> => {
+        allowed = false;
+        await checks();
+        return true;
+      },
+      sending: () => order.push("sending"),
+    };
+    expect(await failure(withdrawing.score(accessPoint({ type: "openai-chat" }), PROMPT, PAYLOAD, reserving))).toMatchObject({ kind: "auth" });
+    expect(order).toEqual([]);
+  });
+
+  it("asks the caller nothing for a request whose service was edited while the request was prepared", async () => {
+    const point = accessPoint({
+      type: "chatgpt",
+      endpoint: CHATGPT_RESPONSES_URL,
+      model: "m",
+      auth: { clientId: "c", subject: "s", email: "e@example.com", idToken: "i", accessToken: "access-1", refreshToken: "refresh-1", expiresAt: NOW - 1, earliestRefreshAt: 0, scopes: [] },
+    });
+    const http = fakeFetch({
+      [TOKEN_URL]: () => {
+        // The model is saved while the sign-in is renewed.
+        point.model = "other";
+        return jsonResponse({ access_token: "access-2", refresh_token: "refresh-2", expires_in: 3600 });
+      },
+      [CHATGPT_RESPONSES_URL]: () => jsonResponse({}),
+    });
+    const ai = createAi({ fetch: http.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true });
+    let asked = 0;
+    const guard = {
+      beforeSend: async (checks: () => Promise<void>): Promise<boolean> => {
+        asked += 1;
+        await checks();
+        return true;
+      },
+    };
+    await expect(ai.score(point, PROMPT, PAYLOAD, guard)).rejects.toBeInstanceOf(SendCancelled);
+    expect(asked).toBe(0);
+    expect(http.requests.map((request) => request.url)).toEqual([TOKEN_URL]);
+  });
+
+  it("tells the caller that the service got the mail only once it answered, also with an HTTP error", async () => {
+    const told: string[] = [];
+    const guard = {
+      beforeSend: async (checks: () => Promise<void>): Promise<boolean> => (await checks(), true),
+      sending: () => told.push("sending"),
+      answered: () => told.push("answered"),
+    };
+    const failing = fakeFetch(() => jsonResponse({ error: { code: "server_error" } }, 500));
+    const answering = createAi({ fetch: failing.fetch, now: () => NOW, persist: async () => undefined, hasHostPermission: async () => true });
+    expect((await failure(answering.score(accessPoint({ type: "openai-chat" }), PROMPT, PAYLOAD, guard))).kind).toBe("transient");
+    expect(told).toEqual(["sending", "answered"]);
+
+    // The connection fails: the request went, but no answer says that the service got it.
+    told.length = 0;
+    const offline = createAi({
+      fetch: () => Promise.reject(new TypeError("NetworkError when attempting to fetch resource.")),
+      now: () => NOW,
+      persist: async () => undefined,
+      hasHostPermission: async () => true,
+    });
+    expect((await failure(offline.score(accessPoint({ type: "openai-chat" }), PROMPT, PAYLOAD, guard))).kind).toBe("transient");
+    expect(told).toEqual(["sending"]);
   });
 
   it("asks Thunderbird again right before each request that carries the mail, also before the resend after a renewed sign-in", async () => {
@@ -839,15 +940,20 @@ describe("adapter registry", () => {
       model: "m",
       auth: { clientId: "c", subject: "s", email: "e@example.com", idToken: "i", accessToken: "access-1", refreshToken: "refresh-1", expiresAt: NOW + 3_600_000, earliestRefreshAt: 0, scopes: [] },
     });
-    let counted = 0;
-    const counts = async (): Promise<boolean> => {
-      counted += 1;
-      return true;
+    let went = 0;
+    const counts = {
+      beforeSend: async (checks: () => Promise<void>): Promise<boolean> => {
+        await checks();
+        return true;
+      },
+      sending: () => {
+        went += 1;
+      },
     };
     const withdrawn = await failure(ai.score(signedIn, PROMPT, PAYLOAD, counts));
     expect(withdrawn).toMatchObject({ kind: "auth", message: "the permission to send mail to AI services was withdrawn in Thunderbird" });
     expect(resent).toBe(1);
-    expect(counted).toBe(1);
+    expect(went).toBe(1);
 
     // A test of selected messages has no caller to ask: Thunderbird is asked right before the request all the same.
     answers = 0;
@@ -1018,26 +1124,29 @@ describe("adapter registry", () => {
       await expect(ai.score(point, PROMPT, PAYLOAD), point.type).rejects.toBeInstanceOf(SendCancelled);
     }
     expect(http.requests).toHaveLength(0);
-    // The caller is asked last, and a request it lets go counts as sent: it goes with what was read and checked, the
-    // old address with its own key, never the old key to the new address.
+    // An edit saved while the caller stored its reservation sends nothing either: the request is checked after the
+    // caller, and never pairs the old key with the new address.
     edit = null;
     const point = accessPoint({ type: "systemone", endpoint: "https://a.example/v1/systemone", apiKey: "key-a" });
-    const moved = async (): Promise<boolean> => {
-      Object.assign(point, { endpoint: "https://b.example/v1/systemone", apiKey: "key-b" });
-      return true;
+    const moved = {
+      beforeSend: async (checks: () => Promise<void>): Promise<boolean> => {
+        Object.assign(point, { endpoint: "https://b.example/v1/systemone", apiKey: "key-b" });
+        await checks();
+        return true;
+      },
     };
-    expect(await ai.score(point, PROMPT, PAYLOAD, moved)).toBe(0.4);
+    await expect(ai.score(point, PROMPT, PAYLOAD, moved)).rejects.toBeInstanceOf(SendCancelled);
     // A change of something the request is not made of (the name, the switch) changes nothing; the next request goes
     // with what the service holds then, the new address with its own key.
-    const renamed = async (): Promise<boolean> => {
-      point.name = "Renamed";
-      return true;
+    const renamed = {
+      beforeSend: async (checks: () => Promise<void>): Promise<boolean> => {
+        await checks();
+        point.name = "Renamed";
+        return true;
+      },
     };
     expect(await ai.score(point, PROMPT, PAYLOAD, renamed)).toBe(0.4);
-    expect(http.requests.map((request) => [request.url, request.headers.authorization])).toEqual([
-      ["https://a.example/v1/systemone", "Bearer key-a"],
-      ["https://b.example/v1/systemone", "Bearer key-b"],
-    ]);
+    expect(http.requests.map((request) => [request.url, request.headers.authorization])).toEqual([["https://b.example/v1/systemone", "Bearer key-b"]]);
   });
 
   it("reads the address and the key of a model list together, and sends the key only to the host that was checked", async () => {

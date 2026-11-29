@@ -1199,6 +1199,9 @@
   "logHint": {
     "message": "The last 5,000 decisions and test scores of Block Spam, without the text of any message."
   },
+  "logUnconfirmedTo": {
+    "message": "Delivery not confirmed: $1"
+  },
   "reason_unconfirmed": {
     "message": "Delivery not confirmed: Block Spam stopped before the service answered, so only the service and the time were recorded"
   },

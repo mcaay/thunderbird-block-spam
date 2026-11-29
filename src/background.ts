@@ -31,6 +31,7 @@ import {
   newAccessPoint,
   normalizeDefinition,
   requiredOrigins,
+  routeOf,
   saveProblems,
 } from "./ai/presets";
 import type { AccessPointDefinition } from "./ai/presets";
@@ -143,12 +144,36 @@ let resets = 0;
 
 /** How long the confirmation of "Test AI on selected messages" stays valid. */
 const SCORE_TOKEN_MS = 2 * 60 * 1000;
+/** A service the question before the test names: its id, and the type and route of its request then (routeOf). */
+interface TestDestination {
+  id: string;
+  name: string;
+  type: AccessPoint["type"];
+  route: string;
+}
+
 /**
  * The selections the popup asked the user to confirm for the test: one use each, for exactly these messages. Only the
- * eligible ones (of accounts that asked AI services when the question was asked) may be sent: a change since only
- * takes messages away.
+ * eligible ones (of accounts that asked AI services when the question was asked) may be sent, and only to the services
+ * the question named, as they were then: a change since only takes messages and services away.
  */
-const scoreTokens = new Map<string, { tabId: number; messages: MessageInfo[]; eligible: number[]; at: number }>();
+const scoreTokens = new Map<string, { tabId: number; messages: MessageInfo[]; eligible: number[]; destinations: TestDestination[]; at: number }>();
+
+/**
+ * The services a test of selected messages would send the mail to, in the order they are tried: those switched on
+ * whose address is valid. A service at a loopback address is on this computer.
+ */
+function testDestinations(points: readonly AccessPoint[]): TestDestination[] {
+  return points.flatMap((point) => {
+    const route = point.enabled ? routeOf(point) : null;
+    return route === null ? [] : [{ id: point.id, name: point.name, type: point.type, route }];
+  });
+}
+
+/** True for a service the question named, still of the same type and with the same route. */
+function confirmedDestination(destinations: readonly TestDestination[], point: AccessPoint): boolean {
+  return destinations.some((item) => item.id === point.id && item.type === point.type && item.route === routeOf(point));
+}
 
 /** A tab id as the pages send it: a whole number. */
 function asTabId(value: unknown): number {
@@ -2718,7 +2743,9 @@ const handlers: Handlers = {
     const test = confirm === true;
     const messages = await messagesOfTab(await browser.tabs.get(tab), test ? SCORE_SELECTED_LIMIT : Number.POSITIVE_INFINITY);
     const only = messages.length === 1 ? messages[0] : undefined;
-    // Asked before the question "send these?": the answer is good for exactly these messages, once, for a short while.
+    // Asked before the question "send these?": the answer is good for exactly these messages, once, for a short while,
+    // and for the services the question names.
+    const destinations = test ? testDestinations(state.accessPoints) : [];
     let token: string | null = null;
     if (confirm === true && messages.length > 0 && messages.length <= SCORE_SELECTED_LIMIT) {
       const now = Date.now();
@@ -2729,7 +2756,7 @@ const handlers: Handlers = {
       }
       token = crypto.randomUUID();
       const eligible = messages.filter((message) => accountAsksAi(state.settings, message.accountId)).map((message) => message.id);
-      scoreTokens.set(token, { tabId: tab, messages, eligible, at: now });
+      scoreTokens.set(token, { tabId: tab, messages, eligible, destinations, at: now });
     }
     return {
       count: test ? Math.min(messages.length, SCORE_SELECTED_LIMIT + 1) : messages.length,
@@ -2739,6 +2766,8 @@ const handlers: Handlers = {
       ids: test ? [] : messages.map((message) => message.id),
       // Mail of an account kept away from AI services is not sent by the test either: the question says how much.
       withoutAi: test ? messages.filter((message) => !accountAsksAi(state.settings, message.accountId)).length : 0,
+      // Where the mail would go, in the order the services are tried, and which of them are on this computer.
+      destinations: destinations.map((item) => ({ name: item.name, local: isLoopbackHost(new URL(item.route).hostname) })),
     };
   },
 
@@ -2845,9 +2874,14 @@ const handlers: Handlers = {
       }
       const messages = claim.messages;
       mail.resetCache();
-      // Only what the question counted as sent may go, and nothing once a reset began.
+      // Only what the question counted as sent may go, only to the services it named as they were then, and nothing
+      // once a reset began.
       const era = resets;
-      const options = { eligible: new Set(claim.eligible), stopped: () => resetting || resets !== era };
+      const options = {
+        eligible: new Set(claim.eligible),
+        stopped: () => resetting || resets !== era,
+        services: (point: AccessPoint) => confirmedDestination(claim.destinations, point),
+      };
       const job = withKeepAlive(() => engine.scoreSelected(messages, options));
       scoringJob = job;
       const summary = await job;

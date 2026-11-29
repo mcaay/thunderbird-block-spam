@@ -21,7 +21,7 @@ import { SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort } from "./ports";
 import { folderKey, FolderNotFound, sameFolder } from "./ports";
 import { legacyProcessedId, PROCESSED_KEEP_DAYS, processedId } from "./processed";
-import { forwardResolution, requestOf, sendsAsChecked } from "./recent";
+import { afterReservation, forwardResolution, requestOf, sendsAsChecked } from "./recent";
 import { isSpam } from "./score";
 import type { AppState, ProcessedKind } from "./state";
 import type { AccessPoint, Entry, FolderRef, ListName, LogEntry, MessageInfo, Scope, Sender, Target } from "./types";
@@ -301,15 +301,25 @@ interface LoggedMove {
   copy: string;
 }
 
-/** A service that got the mail of a message, as it was named then. */
+/** A service a request with the mail of a message went to, as it was named then, and whether it answered. */
 interface Dispatch {
   id: string;
   name: string;
+  /** It gave an HTTP answer: only then did it get the mail for certain. */
+  answered: boolean;
 }
 
-/** Where the mail of a message went, for its log entry: the names for the Log, the ids so that two services of one name stay apart. */
-function sentFields(sent: readonly Dispatch[]): Pick<LogEntry, "sentTo" | "sentToIds"> {
-  return sent.length === 0 ? {} : { sentTo: sent.map((item) => item.name), sentToIds: sent.map((item) => item.id) };
+/**
+ * Where the mail of a message went, for its log entry: the names for the Log, the ids so that two services of one name
+ * stay apart, and the ids of those whose request got no answer (a network error, a timeout), whose delivery is not
+ * confirmed.
+ */
+function sentFields(sent: readonly Dispatch[]): Pick<LogEntry, "sentTo" | "sentToIds" | "unanswered"> {
+  if (sent.length === 0) {
+    return {};
+  }
+  const unanswered = sent.filter((item) => !item.answered).map((item) => item.id);
+  return { sentTo: sent.map((item) => item.name), sentToIds: sent.map((item) => item.id), ...(unanswered.length === 0 ? {} : { unanswered }) };
 }
 
 /** Options of a test of selected messages. */
@@ -318,6 +328,11 @@ export interface ScoreSelectedOptions {
   eligible?: ReadonlySet<number>;
   /** True once the test is to stop (a reset began): nothing more is read or sent. */
   stopped?: () => boolean;
+  /**
+   * True for a service the user confirmed the test for, as it is now (the same type and route as when the question
+   * named it): the mail goes to no other one. All of them when missing.
+   */
+  services?: (point: AccessPoint) => boolean;
 }
 
 /** Why a test gave no verdict, when its account and the choice for forwards let it go. */
@@ -415,28 +430,36 @@ export class Engine {
 
   /**
    * The AI layer for the mail of one message, which notes in `sent` every service the mail goes to, by id and with
-   * its name then: one whose request `beforeSend` let go, also when it failed afterwards, and one that answered. The
-   * sample a probe sends carries no `beforeSend` and is not mail.
+   * its name then: one whose request left after every check, also when it failed afterwards, and whether it answered.
+   * The sample a probe sends carries no guard and is not mail.
    */
   private notingAi(sent: Dispatch[]): AiPort {
-    const note = (point: AccessPoint): void => {
-      if (!sent.some((item) => item.id === point.id)) {
-        sent.push({ id: point.id, name: point.name });
+    const note = (point: AccessPoint, answered: boolean): void => {
+      const known = sent.find((item) => item.id === point.id);
+      if (known === undefined) {
+        sent.push({ id: point.id, name: point.name, answered });
+      } else {
+        known.answered ||= answered;
       }
     };
     return {
-      score: async (point, prompt, payload, beforeSend) => {
-        if (beforeSend === undefined) {
+      score: async (point, prompt, payload, guard) => {
+        if (guard === undefined) {
           return this.deps.ai.score(point, prompt, payload);
         }
-        const score = await this.deps.ai.score(point, prompt, payload, async () => {
-          const go = await beforeSend();
-          if (go) {
-            note(point);
-          }
-          return go;
+        const score = await this.deps.ai.score(point, prompt, payload, {
+          beforeSend: (checks) => guard.beforeSend(checks),
+          sending: () => {
+            note(point, false);
+            guard.sending?.();
+          },
+          answered: () => {
+            note(point, true);
+            guard.answered?.();
+          },
         });
-        note(point);
+        // A score is an answer.
+        note(point, true);
         return score;
       },
     };
@@ -927,9 +950,11 @@ export class Engine {
 
   private async sweepOnce(context: Context): Promise<void> {
     const { state, mail, now } = this.deps;
-    for (const folder of state.settings.screeningFolders) {
+    /** Still the screening folder of its account: a change of that setting while the sweep runs drops what it collected there. */
+    const configured = (folder: FolderRef): boolean => state.settings.screeningFolders.some((item) => sameFolder(item, folder));
+    for (const folder of [...state.settings.screeningFolders]) {
       const inbox = context.inbox(folder.accountId);
-      if (inbox === null || sameFolder(inbox, folder)) {
+      if (inbox === null || sameFolder(inbox, folder) || !configured(folder)) {
         continue;
       }
       const release: { message: MessageInfo; sender: Sender; entry: LogEntry }[] = [];
@@ -967,11 +992,20 @@ export class Engine {
       } catch (error) {
         this.warn(`Screening folder ${folder.path} could not be read`, error);
       }
+      const white = (item: { message: MessageInfo; sender: Sender }): boolean => matchSender(state.entries, item.sender, item.message.accountId)?.list === "white";
       for (let start = 0; start < release.length; start += MOVE_BATCH) {
-        // Checked again right before the move: a block made in the meantime wins.
-        const batch = release
-          .slice(start, start + MOVE_BATCH)
-          .filter((item) => matchSender(state.entries, item.sender, item.message.accountId)?.list === "white");
+        let slice = release.slice(start, start + MOVE_BATCH);
+        if (!state.settings.observation && configured(folder) && slice.some(white)) {
+          // Only the copies still in the folder are moved: one moved elsewhere meanwhile stays where it is now.
+          const present = await this.messagesIn(folder);
+          slice = slice.filter((item) => present.has(item.message.id));
+        }
+        // Checked again right before the move, with nothing awaited in between: the folder is still the account's
+        // screening folder, and a block made in the meantime wins.
+        if (!configured(folder)) {
+          break;
+        }
+        const batch = slice.filter(white);
         if (state.settings.observation) {
           // Observation moves nothing: the sweep logs the releases it would make, each once.
           this.releasesWait ||= batch.length > 0;
@@ -1006,6 +1040,22 @@ export class Engine {
         }
       }
     }
+  }
+
+  /** The ids of the messages a folder holds now. None when it cannot be read to its end, so that nothing is moved from it. */
+  private async messagesIn(folder: FolderRef): Promise<Set<number>> {
+    const ids = new Set<number>();
+    try {
+      for await (const page of this.deps.mail.allMessages(folder)) {
+        for (const message of page) {
+          ids.add(message.id);
+        }
+      }
+    } catch (error) {
+      this.warn(`Screening folder ${folder.path} could not be read`, error);
+      return new Set();
+    }
+    return ids;
   }
 
   /**
@@ -1519,6 +1569,8 @@ export class Engine {
     const stopped = options.stopped ?? ((): boolean => false);
     /** Confirmed as one to send, and its account still asks AI services: a change after the question only takes messages away. */
     const allowed = (message: MessageInfo): boolean => (options.eligible?.has(message.id) ?? true) && accountAsksAi(state.settings, message.accountId);
+    /** A service the question named, as it was then: a change after the question only takes services away. */
+    const confirmed = (point: AccessPoint): boolean => options.services?.(point) ?? true;
     for (const message of messages) {
       if (stopped()) {
         // A reset began: nothing more of the test is read or sent.
@@ -1554,25 +1606,36 @@ export class Engine {
       }
       const payload = await reader.payload(effective);
       const copy = await processedId(message);
-      /** The lists do not count for a test; the account, the choice for forwards, the service and a reset do. */
+      /**
+       * The lists do not count for a test; the account, the choice for forwards, the service (still switched on, and
+       * one the user confirmed as it was then) and a reset do.
+       */
       const mayGo = (point: AccessPoint): boolean =>
-        !stopped() && allowed(message) && !forwardKept() && forwardResolution(state.settings) === resolvedWith && state.accessPoints.some((item) => item.id === point.id && item.enabled);
+        !stopped() &&
+        allowed(message) &&
+        !forwardKept() &&
+        forwardResolution(state.settings) === resolvedWith &&
+        state.accessPoints.some((item) => item.id === point.id && item.enabled && confirmed(item));
       let result: Awaited<ReturnType<typeof scorePayload>>;
       try {
-        result = await scorePayload({ state, ai: this.notingAi(sent), now }, payload, undefined, async (point) => {
-          // As for a decision: the request as checked, reserved, then checked again with nothing awaited before it goes.
+        const asked = async (point: AccessPoint, checks: () => Promise<void>): Promise<boolean> => {
+          // As for a decision: the request as read, reserved, then consent and the grants, then checked again with
+          // nothing awaited before it goes.
           const request = requestOf(point);
           if (!mayGo(point)) {
             return false;
           }
+          let release: () => Promise<void>;
           try {
             const dispatch = { accountId: message.accountId, account: context.accountName(message.accountId), copy, service: point.id, name: point.name, time: now(), test: true };
-            await state.reserveDispatch(dispatch, false, now());
+            release = await state.reserveDispatch(dispatch, false, now());
           } catch {
             return false;
           }
-          return mayGo(point) && sendsAsChecked(state.accessPoints, point, request, this.deps.routeApproved);
-        });
+          return afterReservation(checks, () => mayGo(point) && sendsAsChecked(state.accessPoints, point, request, this.deps.routeApproved), release);
+        };
+        // A service the user did not confirm is left out of the chain, so that the others are still asked.
+        result = await scorePayload({ state, ai: this.notingAi(sent), now }, payload, undefined, asked, confirmed);
       } catch (error) {
         // The mail may have gone out before the failure: an entry says where, and the failure goes on as before.
         if (sent.length > 0) {

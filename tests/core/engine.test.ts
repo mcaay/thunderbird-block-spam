@@ -7,11 +7,11 @@ import { withAccountAi } from "../../src/core/folders";
 import { KEY_ENTRIES } from "../../src/core/keys";
 import { REASON_SENT_UNREADABLE } from "../../src/core/log";
 import { entryKey } from "../../src/core/lists";
-import { SendCancelled } from "../../src/core/ports";
+import type { SendGuard } from "../../src/core/ports";
 import { legacyProcessedId, processedId } from "../../src/core/processed";
 import { Engine } from "../../src/core/engine";
 import { reload } from "../helpers/fakes";
-import { accessPoint, DAY, harness, HOUR, INBOX1, INBOX2, JUNK1, JUNK2, SCREEN1, SENT1, SENT2, unauthorized } from "../helpers/harness";
+import { accessPoint, DAY, harness, HOUR, INBOX1, INBOX2, JUNK1, JUNK2, SCREEN1, SENT1, SENT2, sendThrough, unauthorized } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
 import type { AccessPoint } from "../../src/core/types";
 
@@ -827,6 +827,36 @@ describe("screening sweep", () => {
     expect(h.mail.ids(SCREEN1)).toEqual([anna.id, carl.id]);
     expect(h.log().at(-1)).toMatchObject({ sender: "carl@partner.example", observed: true });
   });
+
+  it("moves only the copies still in the screening folder, and nothing a folder found once it is no longer the screening folder", async () => {
+    const h = await screening();
+    const anna = h.mail.put(SCREEN1, { author: "anna@customer.example" });
+    const bob = h.mail.put(SCREEN1, { author: "bob@customer.example" });
+    const read = h.mail.allMessages.bind(h.mail);
+    let reads = 0;
+    h.mail.allMessages = async function* (folder) {
+      yield* read(folder);
+      reads += 1;
+      if (reads === 1) {
+        // While the folder was read, the user moved Anna's message to another folder.
+        await h.mail.move([anna.id], JUNK1);
+      }
+    };
+    await h.engine.learnFromSend("account1", ["sales@customer.example"]);
+    expect(h.mail.ids(JUNK1)).toEqual([anna.id]);
+    expect(h.mail.ids(INBOX1)).toEqual([bob.id]);
+    expect(h.log()).toMatchObject([{ sender: "bob@customer.example", outcome: "released", action: "inbox" }]);
+
+    // The account's screening folder is changed while the sweep reads it: what was found there stays and is not logged.
+    const carl = h.mail.put(SCREEN1, { author: "carl@customer.example" });
+    h.mail.allMessages = async function* (folder) {
+      yield* read(folder);
+      h.state.settings.screeningFolders = [];
+    };
+    await h.engine.tick({ sweep: true });
+    expect(h.mail.ids(SCREEN1)).toEqual([carl.id]);
+    expect(h.log()).toHaveLength(1);
+  });
 });
 
 describe("manual scan", () => {
@@ -1175,11 +1205,9 @@ describe("test tools", () => {
     const h = await harness();
     h.state.accessPoints = [accessPoint()];
     const msg = h.mail.put(INBOX1, { author: "cold@outreach.example" });
-    h.ai.score = async (_point: unknown, _prompt: string, _payload: string, beforeSend?: () => Promise<boolean>) => {
+    h.ai.score = async (_point: unknown, _prompt: string, _payload: string, guard?: SendGuard) => {
       h.state.settings.accountSwitches = withAccountAi(h.state.settings.accountSwitches, "account1", false);
-      if (beforeSend !== undefined && !(await beforeSend())) {
-        throw new SendCancelled();
-      }
+      await sendThrough(guard);
       return 0.9;
     };
     expect(await h.engine.scoreSelected([msg])).toEqual({ scored: 0, failed: 1 });
@@ -1209,11 +1237,9 @@ describe("test tools", () => {
     expect(h.log()[0]).toMatchObject({ test: true, outcome: "no-verdict", reason: "forward-unresolved", via: "office@partner.example" });
 
     h.state.settings.forwardUnresolved = "score";
-    h.ai.score = async (_point: unknown, _prompt: string, _payload: string, beforeSend?: () => Promise<boolean>) => {
+    h.ai.score = async (_point: unknown, _prompt: string, _payload: string, guard?: SendGuard) => {
       h.state.settings.forwardUnresolved = "never";
-      if (beforeSend !== undefined && !(await beforeSend())) {
-        throw new SendCancelled();
-      }
+      await sendThrough(guard);
       return 0.9;
     };
     const second = h.mail.put(INBOX1, { author: "office@partner.example", body: "Nor here." });
@@ -1227,16 +1253,14 @@ describe("test tools", () => {
     h.state.accessPoints = [accessPoint()];
     let reset = false;
     const sent: string[] = [];
-    h.ai.score = async (point: AccessPoint, _prompt: string, payload: string, beforeSend?: () => Promise<boolean>) => {
+    h.ai.score = async (point: AccessPoint, _prompt: string, payload: string, guard?: SendGuard) => {
       if (payload.includes("first@outreach.example")) {
         reset = true;
       }
       if (payload.includes("third@outreach.example")) {
         point.enabled = false;
       }
-      if (beforeSend !== undefined && !(await beforeSend())) {
-        throw new SendCancelled();
-      }
+      await sendThrough(guard);
       sent.push(payload.split("\n")[0] ?? "");
       return 0.9;
     };

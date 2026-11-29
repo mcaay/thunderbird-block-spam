@@ -98,7 +98,7 @@ export function createAi(deps: AiDeps): Ai {
   }
 
   return {
-    async score(point, prompt, payload, beforeSend) {
+    async score(point, prompt, payload, guard) {
       // The request is read before anything is awaited: the checks below are about it, and it is what is sent. The
       // ChatGPT plan renews its sign-in in the service itself, so it gets the service, with the same check.
       const fields = requestFields(point);
@@ -107,20 +107,53 @@ export function createAi(deps: AiDeps): Ai {
       // Asked first, so that nothing is prepared for a request that may not go, a renewed sign-in for example.
       await checkConsent();
       await checkAccess(fixed, true);
+      const checks = async (): Promise<void> => {
+        await checkConsent();
+        await checkAccess(fixed, true);
+      };
+      /** True from the moment a request was let go until it is handed to the network. */
+      let letGo = false;
       // And again right before each request that carries the mail, a resend after a renewed sign-in and a test of
-      // selected messages included: a permission withdrawn in the meantime stops it. A service edited while its request
-      // was prepared or checked sends nothing (the message is tried again later), so that the key of one address is
-      // never sent with another one. The caller is asked last, because a request it lets go counts as sent; the request
-      // then goes with what was read and checked.
+      // selected messages included, in this order: the caller reserves the request, then consent and the grants are
+      // checked, then the caller checks its own state and this layer that the request is still the one read and
+      // checked, with nothing awaited after the last check. A permission withdrawn while the reservation was stored
+      // stops the request, and a service edited meanwhile sends nothing (the message is tried again later), so that
+      // the key of one address is never sent with another one. The request then goes with what was read and checked.
       const send = {
         ...deps,
         beforeSend: async (): Promise<boolean> => {
-          await checkConsent();
-          await checkAccess(fixed, true);
+          letGo = false;
           if (changed()) {
+            // Edited while the request was prepared (a renewed sign-in, for example): nothing is reserved for it.
             return false;
           }
-          return beforeSend === undefined ? true : beforeSend();
+          let go = true;
+          if (guard === undefined) {
+            await checks();
+          } else {
+            let checked = false;
+            go = await guard.beforeSend(async () => {
+              await checks();
+              checked = true;
+            });
+            go &&= checked;
+          }
+          letGo = go && !changed();
+          return letGo;
+        },
+        // The caller is told when the request it let go leaves, and when the service answered it: only then did the
+        // service get the mail. A request whose connection fails (a network error, a timeout) gets no answer.
+        fetch: async (input: string, init?: RequestInit): Promise<Response> => {
+          const carries = letGo;
+          letGo = false;
+          if (carries) {
+            guard?.sending?.();
+          }
+          const response = await deps.fetch(input, init);
+          if (carries) {
+            guard?.answered?.();
+          }
+          return response;
         },
       };
       switch (fixed.type) {
