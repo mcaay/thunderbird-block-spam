@@ -1712,6 +1712,24 @@ describe("test tools", () => {
     expect(h.store.data["pendingDispatches"] ?? []).toEqual([]);
   });
 
+  it("asks the services the question named in its order, and says that something changed when all of them changed since", async () => {
+    const h = await harness();
+    const local = accessPoint({ id: "local", name: "Local", endpoint: "http://localhost:11434/v1" });
+    const cloud = accessPoint({ id: "cloud", name: "Cloud" });
+    // The cloud service was moved up after the question named the local one first.
+    h.state.accessPoints = [cloud, local];
+    const named = (points: readonly AccessPoint[]): AccessPoint[] => ["local", "cloud"].flatMap((id) => points.filter((point) => point.id === id && point.model === "model-1"));
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example" });
+    expect(await h.engine.scoreSelected([msg], { services: named })).toEqual({ scored: 1, failed: 0 });
+    expect(h.ai.calls.map((call) => call.point)).toEqual(["local"]);
+    // Both got another model since: nothing is sent, and the Log does not say that no service is on.
+    local.model = "model-2";
+    cloud.model = "model-2";
+    expect(await h.engine.scoreSelected([msg], { services: named })).toEqual({ scored: 0, failed: 1 });
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.log()[1]).toMatchObject({ test: true, outcome: "no-verdict", reason: "undecided" });
+  });
+
   it("logs a test without a verdict", async () => {
     const h = await harness();
     const msg = h.mail.put(INBOX1, { author: "cold@outreach.example" });

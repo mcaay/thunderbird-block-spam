@@ -1778,9 +1778,12 @@ export class Engine {
         }
         throw error;
       }
+      // Every service the question named was changed or switched off since, while another one is on: something
+      // changed, which is not the same as no service being on.
+      const leftOut = result.verdict === null && !result.available && state.accessPoints.some((point) => point.enabled);
       const entry = tested({
         outcome: "no-verdict",
-        reason: !allowed(message) ? REASONS.aiOffAccount : forwardKept() ? REASONS.forwardUnresolved : testReason(result),
+        reason: !allowed(message) ? REASONS.aiOffAccount : forwardKept() ? REASONS.forwardUnresolved : leftOut ? REASON_UNDECIDED : testReason(result),
         detail: attemptsDetail(result),
       });
       if (result.verdict === null) {
