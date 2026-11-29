@@ -221,6 +221,18 @@ describe("export", () => {
     expect(() => applyImport(target(), { ...structuredClone(file), settings: { ...older, neverSendReplies: "yes" } }, "replace", context())).toThrow(ValidationError);
   });
 
+  it("never names an account with an Inbox and no Sent folder as scanned by a file: no record reads it", () => {
+    const { file } = buildExport(source(), ACCOUNTS, NOW);
+    file.scanned = [
+      { account: "me@mycompany.example", folders: ["/Sent"] },
+      { account: "me@gmail.com", folders: [] },
+    ];
+    const here = { sentDefaults: [{ accountId: "account1", path: "/Sent" }], inboxes: [{ accountId: "account1", path: "/INBOX" }, { accountId: "account2", path: "/INBOX" }] };
+    expect(replacePreview(structuredClone(file), { settings: defaultSettings(NOW), accounts: ACCOUNTS, ...here }).scanned).toEqual(["account1"]);
+    expect(replacePreview(structuredClone(file), { settings: defaultSettings(NOW), accounts: ACCOUNTS }).scanned).toEqual(["account1", "account2"]);
+    expect(applyImport(target(), structuredClone(file), "replace", context(here)).scannedAccounts).toEqual(["me@mycompany.example"]);
+  });
+
   it("carries the choice to ask AI services about accounts added later: a file can switch it off, never on", () => {
     const keeping = source();
     keeping.settings.newAccountsAi = false;

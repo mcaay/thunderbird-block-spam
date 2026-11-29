@@ -363,7 +363,7 @@ export function listsSection(): Section {
       h("td", { class: "nowrap ellipsis", text: formatDate(entry.addedAt), title: formatFullTime(entry.addedAt) }),
       h("td", { class: "action" }),
     );
-    element.lastElementChild?.appendChild(removeButton(t("removeNamed", entry.value), () => remove(entry, element)));
+    element.lastElementChild?.appendChild(removeButton(t("removeNamed", hidden ? shownHidden(entry.value) : entry.value), () => remove(entry, element)));
     return element;
   }
 

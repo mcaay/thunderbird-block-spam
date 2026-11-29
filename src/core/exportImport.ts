@@ -4,7 +4,7 @@
 
 import { normalizeAddress, ownDomains, parseSender, smartTarget } from "./address";
 import { downloadedEndpoint } from "./endpoint";
-import { accountAsksAi, newlyMonitored, newScreeningFolders, refusedFolders, resolveSentFolders, withAccountAi } from "./folders";
+import { accountAsksAi, newlyMonitored, newScreeningFolders, refusedFolders, resolveSentFolders, withAccountAi, withoutSentFolder } from "./folders";
 import type { FolderFacts, FolderSettings, ScannedAccount } from "./folders";
 import { addEntry, entriesFromArray, entryKey, keyOf } from "./lists";
 import type { EntryMap } from "./lists";
@@ -589,8 +589,11 @@ export function replacePreview(
       inboxes: here.inboxes ?? [],
     },
   ).lists;
+  // An account here with an Inbox and no Sent folder with the file's lists is not read by any record (see
+  // unscannedAccounts): the file does not count it as scanned.
+  const noSent = here.inboxes === undefined || here.sentDefaults === undefined ? [] : withoutSentFolder(scanned, resolveSentFolders(here.sentDefaults, taken), here.inboxes);
   return {
-    scanned,
+    scanned: scanned.filter((accountId) => !noSent.includes(accountId)),
     withoutAi,
     forwardNever: settings.forwardUnresolved === "never",
     // Said only when it changes something: replies stay on this computer by default.
@@ -1133,13 +1136,17 @@ export function applyImport(
   // What complete scans read, only for the accounts and folders found here, and only for a reference that names one
   // account: the scan of one account never stands in for another.
   report.scanned = [];
+  // An account here with an Inbox and no Sent folder is read by no record (see unscannedAccounts): not named as scanned.
+  const noSent = withoutSentFolder(context.accounts.map((account) => account.id), resolveSentFolders(context.sentDefaults, patched), context.inboxes);
   for (const item of file.scanned ?? []) {
     const accountId = resolve.one(item.account);
     if (accountId === undefined || report.scanned.some((known) => known.accountId === accountId)) {
       continue;
     }
     report.scanned.push({ accountId, folders: item.folders.filter((path) => context.folders.has(folderKey({ accountId, path }))) });
-    report.scannedAccounts.push(item.account);
+    if (!noSent.includes(accountId)) {
+      report.scannedAccounts.push(item.account);
+    }
   }
 
   const replaced = entriesFromArray([]);
