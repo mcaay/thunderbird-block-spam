@@ -50,6 +50,26 @@ describe("the action that fits a log entry", () => {
     expect(expectsMove({ action: "none", observed: false, test: false }, "trust")).toBe(false);
   });
 
+  it("only moves a message whose From the server failed instead of blocking, and offers Block anyway as the second action", () => {
+    const forged = { ...base, forged: true } as const;
+    for (const decided of [{ outcome: "passed", action: "none" }, { outcome: "no-verdict", action: "none" }, { outcome: "trusted", action: "none" }] as const) {
+      expect([fittingAction({ ...forged, ...decided }), secondAction({ ...forged, ...decided })], decided.outcome).toEqual(["spam", "block"]);
+    }
+    // Undoing a move against the sender is unchanged: Trust, or for a forged spam verdict "Move to Inbox".
+    expect([fittingAction({ ...forged, outcome: "no-verdict", action: "junk" }), secondAction({ ...forged, outcome: "no-verdict", action: "junk" })]).toEqual(["trust", null]);
+    expect([fittingAction(forged), secondAction(forged)]).toEqual(["inbox", "trust"]);
+    // A sender on the white list whose From failed is never blocked, not even anyway.
+    expect([fittingAction({ ...forged, outcome: "no-verdict", action: "none", reason: "sender-failed" }), secondAction({ ...forged, outcome: "no-verdict", action: "none", reason: "sender-failed" })]).toEqual(["spam", null]);
+    const lists = { entries: new Map(), publicDomains: new Set<string>(), newEntryScope: () => "all", own: new Set(["me@mycompany.example"]) };
+    const row = { accountId: "account1", sender: "a@b.example", outcome: "passed", forged: true } as const;
+    const offer = logOffer(lists, row, "spam");
+    expect(offer).toMatchObject({ change: "message", forged: true });
+    expect(offer && logLabel(offer, true)).toEqual({ label: "move-junk", title: "move-junk-forged", titleArgs: ["a@b.example"], acts: true });
+    expect(logOffer(lists, row, "block")).toMatchObject({ change: "add", target: { kind: "domain", value: "b.example" } });
+    // Mail in the user's own name is only moved, whatever is asked: the Log page then shows no "Block anyway".
+    expect(logOffer(lists, { ...row, sender: "me@mycompany.example" }, "block")).toMatchObject({ change: "message", own: true });
+  });
+
   it("trusts after a decision against the sender and blocks after any other", () => {
     expect(fittingAction(base)).toBe("trust");
     expect(fittingAction({ ...base, outcome: "blocked" })).toBe("trust");

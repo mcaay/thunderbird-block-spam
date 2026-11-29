@@ -42,7 +42,11 @@ export function commandLines(outcome: CommandOutcome): string[] {
   for (const address of plan.failedSenders) {
     lines.push(t("notifyFailedSender", address));
   }
-  // Listed although the server says the message was not sent by them: their real mail goes to Spam too.
+  // Not listed, because the server says the message was not sent by them: "Block anyway" lists them.
+  for (const spared of plan.forgedSpared ?? []) {
+    lines.push(t(spared.moved ? "notifyForgedMoved" : "notifyForgedKept", spared.value));
+  }
+  // Listed with "Block anyway" although the server says the message was not sent by them: their real mail goes to Spam too.
   for (const value of plan.forgedTargets ?? []) {
     lines.push(t("notifyForgedBlocked", value));
   }
@@ -103,10 +107,19 @@ export function commandTitle(command: CommandName, preview: CommandPreview | und
     parts.push(t(preview.kept.list === "black" ? "tipKeptBlack" : "tipKeptWhite", preview.kept.value));
   }
   if (block && preview.forged === true && preview.change !== "none") {
-    // The server says the message was not sent by its sender, whom Block lists all the same.
+    // The server says the message was not sent by its sender, whom "Block anyway" lists all the same.
     parts.push(t("tipForgedBlock", preview.target.value));
   }
   return parts.join(" ");
+}
+
+/**
+ * What a block command does with a message whose From the account's server failed while its sender is on no white
+ * list (CommandPreview.forged), as the tooltip of its button: it only moves the message, when it is not in Spam
+ * already, and lists nobody. The tooltip of "Block anyway", which lists the sender, is commandTitle.
+ */
+export function forgedBlockTitle(preview: CommandPreview): string {
+  return preview.moves ? t("logTitle_move_junk_forged", preview.target.value) : t("notifyForgedKept", preview.target.value);
 }
 
 /**

@@ -334,6 +334,26 @@ describe("export", () => {
     expect(() => applyImport(target(), { ...structuredClone(file), accessPoints: [{ ...file.accessPoints[0], endpoint: "not an address" }] }, "replace", context())).toThrow(ValidationError);
   });
 
+  it("leaves out a stored address that only the URL parser takes for one, switches its service off, and the file can still be imported", () => {
+    const stored = source();
+    const odd = ["Authorization: Bearer sk-secret-4", "http://remote.example/v1", "https://*.example.com/v1", "https://api.cloudflare.com/client/v4/accounts/<account id>/ai/run/@cf/cloudflare/clef"];
+    stored.accessPoints = [
+      ...odd.map((endpoint, index) => accessPoint({ id: `odd${index}`, name: `Odd ${index}`, type: index === 3 ? "systemone" : "openai-chat", endpoint })),
+      accessPoint({ id: "c", name: "Clean", type: "openai-chat", endpoint: "https://api.example.com/v1" }),
+    ];
+    const { file, invalid, shortened } = buildExport(stored, ACCOUNTS, NOW);
+    expect({ invalid, shortened }).toEqual({ invalid: ["Odd 0", "Odd 1", "Odd 2", "Odd 3"], shortened: 0 });
+    expect(file.accessPoints.map((point) => [point.endpoint, point.enabled])).toEqual([["", false], ["", false], ["", false], ["", false], ["https://api.example.com/v1", true]]);
+    expect(JSON.stringify(file)).not.toContain("sk-secret-4");
+    // Each of them would have made the whole file fail to import; now they come switched off, to be entered again.
+    const local = target();
+    expect(applyImport(local, structuredClone(file), "replace", context()).addressMissing).toEqual(["Odd 0", "Odd 1", "Odd 2", "Odd 3"]);
+    for (const endpoint of odd.slice(1)) {
+      const raw = { ...structuredClone(file), accessPoints: [{ ...file.accessPoints[0], endpoint }] };
+      expect(() => applyImport(target(), raw, "replace", context()), endpoint).toThrow(ValidationError);
+    }
+  });
+
   it("writes no credential that an address of a service holds, and switches such a service off in the file", () => {
     const stored = source();
     stored.accessPoints = [

@@ -1,12 +1,13 @@
 // The raw data the settings page offers to download when stored data is not valid. It
-// is there to rescue the lists, the settings and the log, which need no secret, and it
-// is the kind of file people attach to a bug report: API keys and sign-ins are left out,
-// and so is what rescues nothing and could link the file to this installation or to
-// past contacts: the index of senders whose mail passed, the installation id, the id a
-// ChatGPT sign-in registered with, and the samples the server of each account is
-// learned from.
+// is there to rescue the settings, the lists, the services and the log, which need no
+// secret, and it is the kind of file people attach to a bug report. So it is built from
+// an explicit list of what rescues them, read leniently: anything else in storage is left
+// out, and so are API keys and sign-ins, and what could link the file to this
+// installation or to past contacts: the installation id, the id a ChatGPT sign-in
+// registered with, and the samples the server of each account is learned from.
 
-import { KEY_ACCESS_POINTS, KEY_AUTHSERV, KEY_META, KEY_PASSED, KEY_PENDING_REVOCATIONS, KEY_PENDING_SIGN_IN } from "./keys";
+import { downloadedEndpoint } from "./endpoint";
+import { KEY_ACCESS_POINTS, KEY_AUTHSERV, KEY_ENTRIES, KEY_LOG_META, KEY_META, KEY_SETTINGS, PREFIX_LOG } from "./keys";
 import { isRecord } from "./settings";
 
 /** The fields of a service that are safe to show, with the type each must have. Anything else is left out. */
@@ -51,27 +52,15 @@ function pick(record: Record<string, unknown>, fields: Record<string, string>, s
 }
 
 /**
- * An endpoint without what can carry a credential: the user name and password of the address, its query and its
- * fragment. One that is no address is left out.
+ * One service from an allowlist of safe fields. Read leniently: the data may be malformed. Its address passes the
+ * sanitizer of the export (downloadedEndpoint): without the user name and password, the query and the fragment, and
+ * left out when it is then no address a request can go to.
  */
-function safeEndpoint(value: unknown): string | null {
-  if (typeof value !== "string") {
-    return null;
-  }
-  try {
-    const url = new URL(value);
-    return `${url.protocol}//${url.host}${url.pathname}`;
-  } catch {
-    return null;
-  }
-}
-
-/** One service from an allowlist of safe fields. Read leniently: the data may be malformed. */
 function safePoint(point: Record<string, unknown>): Record<string, unknown> {
   const copy = pick(point, POINT_FIELDS, POINT_SECRETS);
-  const endpoint = safeEndpoint(point.endpoint);
+  const endpoint = downloadedEndpoint(point.endpoint);
   if (endpoint !== null) {
-    copy.endpoint = endpoint;
+    copy.endpoint = endpoint.endpoint;
   }
   if (isRecord(point.auth)) {
     const auth = pick(point.auth, AUTH_FIELDS, AUTH_SECRETS);
@@ -111,14 +100,19 @@ function safeServices(value: unknown): unknown {
   );
 }
 
-/** The record of `meta` without the installation id (`hostId`), which names this installation at OpenAI and rescues nothing. */
+/**
+ * The fields of `meta` the file keeps, as stored: what the settings rest on (which Sent folders complete scans read and
+ * from when, since when each screening folder holds mail, which accounts joined the AI services, the time of the
+ * previous check, when forwarding was changed, whether consent was seen). The installation id (`hostId`), which names
+ * this installation at OpenAI and rescues nothing, is left out, and so is any field not named here.
+ */
+const META_FIELDS = ["lastTick", "scanned", "scanFrom", "mailConsentSeen", "forwardingChangedAt", "joinedAi", "joinedNotice", "screeningSince"] as const;
+
 function safeMeta(meta: unknown): unknown {
   if (!isRecord(meta)) {
-    return meta;
+    return undefined;
   }
-  const copy = { ...meta };
-  delete copy.hostId;
-  return copy;
+  return Object.fromEntries(META_FIELDS.filter((field) => field in meta).map((field) => [field, meta[field]]));
 }
 
 /**
@@ -136,36 +130,38 @@ function safeServers(value: unknown): unknown {
   );
 }
 
+const asStored = (value: unknown): unknown => value;
+
 /**
- * A copy of everything in storage with the API keys, the sign-in tokens, a pending sign-in and the sessions whose end
- * OpenAI did not confirm left out, and the index of senders whose mail passed (`passedSenders`): its digests of
- * addresses and domains can be checked against guessed contacts, and it outlasts Clear of the log. It stays in storage, where it keeps a later verdict from blocking them.
- * The installation id, the client id of every ChatGPT sign-in and the samples the server of each account is learned
- * from are left out as well; the settings, the lists and the log stay as stored.
+ * What the file holds, by storage key, each with how it is read: the settings, the lists and the log (its chunks under
+ * PREFIX_LOG and its `logMeta`) as stored, the services without their secrets, `meta` and the server learned for each
+ * account without what could link the file to this installation or to past contacts.
+ */
+const KEPT: ReadonlyMap<string, (value: unknown) => unknown> = new Map([
+  [KEY_SETTINGS, asStored],
+  [KEY_ENTRIES, asStored],
+  [KEY_ACCESS_POINTS, safeServices],
+  [KEY_META, safeMeta],
+  [KEY_AUTHSERV, safeServers],
+  [KEY_LOG_META, asStored],
+]);
+
+/**
+ * The raw data from the explicit list of what rescues the settings, the lists, the services and the log (KEPT).
+ * Everything else in storage is left out, whatever a version stored there: the records of handled messages, the times
+ * mail was sent for scoring and the requests not logged yet, which tell when an account was active and which service
+ * got a message; the index of senders whose mail passed, whose digests can be checked against guessed contacts (it
+ * stays in storage, where it keeps a later verdict from blocking them); a pending sign-in and the sessions whose end
+ * OpenAI did not confirm, which hold secrets; the last command and the last import with what undoes them; and the
+ * records of consent and of what the user was told. The stored data itself is not changed.
  */
 export function rawDataWithoutSecrets(raw: Record<string, unknown>): Record<string, unknown> {
-  const copy: Record<string, unknown> = { ...raw };
-  delete copy[KEY_PENDING_SIGN_IN];
-  // The refresh tokens of sessions whose end OpenAI did not confirm yet.
-  delete copy[KEY_PENDING_REVOCATIONS];
-  delete copy[KEY_PASSED];
-  if (KEY_META in raw) {
-    copy[KEY_META] = safeMeta(raw[KEY_META]);
-  }
-  if (KEY_AUTHSERV in raw) {
-    const servers = safeServers(raw[KEY_AUTHSERV]);
-    if (servers === undefined) {
-      delete copy[KEY_AUTHSERV];
-    } else {
-      copy[KEY_AUTHSERV] = servers;
-    }
-  }
-  if (KEY_ACCESS_POINTS in raw) {
-    const services = safeServices(raw[KEY_ACCESS_POINTS]);
-    if (services === undefined) {
-      delete copy[KEY_ACCESS_POINTS];
-    } else {
-      copy[KEY_ACCESS_POINTS] = services;
+  const copy: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    const read = key.startsWith(PREFIX_LOG) ? asStored : KEPT.get(key);
+    const kept = read === undefined ? undefined : read(value);
+    if (kept !== undefined) {
+      copy[key] = kept;
     }
   }
   return copy;

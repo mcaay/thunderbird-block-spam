@@ -8,7 +8,7 @@ import type { LogOffer } from "../core/logAction";
 /** The labels of the buttons, as the codes of their messages ("logLabel_trust_domain"). */
 export const LOG_LABELS = ["trust-address", "trust-domain", "unblock-address", "unblock-domain", "block-address", "block-domain", "move-inbox", "move-junk", "trusted-now"] as const;
 /** The tooltips, as the codes of their messages ("logTitle_trust_move"). */
-export const LOG_TITLES = ["trust", "trust-move", "unblock", "unblock-move", "block", "move-inbox", "move-inbox-forged", "move-junk", "move-junk-failed", "move-junk-unread", "move-junk-own", "trusted-now"] as const;
+export const LOG_TITLES = ["trust", "trust-move", "unblock", "unblock-move", "block", "move-inbox", "move-inbox-forged", "move-junk", "move-junk-failed", "move-junk-forged", "move-junk-unread", "move-junk-own", "trusted-now"] as const;
 /** The lines that report the change on the lists, as the codes of their messages ("logResult_unblocked"). */
 export const LOG_RESULTS = ["trusted", "blocked", "moved-white", "moved-black", "unblocked", "already-trusted", "already-blocked", "message-only", "message-only-white"] as const;
 
@@ -43,11 +43,12 @@ export function logLabel(offer: LogOffer, moves: boolean): LogLabel {
   }
   if (offer.change === "message") {
     // The receiving server failed the From: only the message moves, to the Inbox after a forged spam verdict, to the
-    // Spam folder for a sender on the white list. So it does when the headers of such a message could not be read,
-    // and for mail in the user's own name, whose address is never blocked.
+    // Spam folder for a sender on the white list or on neither list. So it does when the headers of such a message could
+    // not be read, and for mail in the user's own name, whose address is never blocked.
+    const junk = offer.own === true ? "move-junk-own" : offer.unread === true ? "move-junk-unread" : offer.forged === true ? "move-junk-forged" : "move-junk-failed";
     return offer.action === "inbox"
       ? { label: "move-inbox", title: "move-inbox-forged", titleArgs: [value], acts: true }
-      : { label: "move-junk", title: offer.own === true ? "move-junk-own" : offer.unread === true ? "move-junk-unread" : "move-junk-failed", titleArgs: [value], acts: true };
+      : { label: "move-junk", title: junk, titleArgs: [value], acts: true };
   }
   if (offer.change === "none") {
     return { label: "move-junk", title: "move-junk", titleArgs: [value], acts: true };

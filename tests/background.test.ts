@@ -745,6 +745,8 @@ describe("block and trust without shortcuts", () => {
       result: { lines: ["popupNothingSelected"], failed: true, undoable: false },
     });
     expect(await background.send("runCommand", { command: "delete-everything" as never, tabId: 1 })).toMatchObject({ ok: false });
+    // "Block anyway" is a switch of the request, nothing else.
+    expect(await background.send("runCommand", { command: "block-address", tabId: 1, anyway: "yes" as never })).toMatchObject({ ok: false });
     expect(fake.moves).toEqual([]);
   });
 

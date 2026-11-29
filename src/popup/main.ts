@@ -8,7 +8,7 @@ import type { CommandName } from "../core/commandNames";
 import { physicalFolder } from "../core/folders";
 import { processedId } from "../core/processed";
 import { REASONS } from "../core/reasons";
-import type { SenderInfo } from "../core/engine";
+import type { CommandPreview, SenderInfo } from "../core/engine";
 import { KEY_ACCESS_POINTS, KEY_SETTINGS, logEntryKey } from "../core/keys";
 import { storedSettings } from "../core/settings";
 import { protectionState } from "../core/problems";
@@ -25,7 +25,7 @@ import { loadShortcutKeys } from "../options/shortcutKeys";
 import type { ShortcutKeys } from "../options/shortcutKeys";
 import { drawState } from "../options/state";
 import { localizePage, stringsLocale, t, tCode, tn } from "../tb/i18n";
-import { commandTitle } from "../tb/commandText";
+import { commandTitle, forgedBlockTitle } from "../tb/commandText";
 import { confirmText } from "./destinations";
 import type { Destination } from "./destinations";
 import { messagePages } from "../tb/mail";
@@ -197,17 +197,23 @@ function drawCommand(tabId: number | null): void {
 /** The messages the buttons of the selection were drawn for: a click acts on them only while they are still selected. */
 let shownIds: number[] = [];
 
-/** `name` is the accessible name: the label and its object. `title` is the tooltip: the whole sentence of what the command does. */
-function commandButton(label: string, name: string, command: CommandName, tabId: number, title = "", unchanged = false): HTMLButtonElement {
-  const key = shortcuts.keys.get(command);
-  const element = h(
-    "button",
-    { type: "button", attrs: { "aria-label": name } },
-    // The label stands at the start of the button and its key at the end.
-    h("span", { class: "label", text: label }),
-    key === undefined ? null : h("span", { class: "key", text: key, attrs: { "aria-hidden": "true" } }),
-  );
-  element.dataset.focus = command;
+/**
+ * `name` is the accessible name: the label and its object. `title` is the tooltip: the whole sentence of what the command
+ * does. `anyway`: "Block anyway", a quiet link that lists a sender whose From the receiving server failed, which no
+ * shortcut does.
+ */
+function commandButton(label: string, name: string, command: CommandName, tabId: number, title = "", unchanged = false, anyway = false): HTMLButtonElement {
+  const key = anyway ? undefined : shortcuts.keys.get(command);
+  const element = anyway
+    ? h("button", { type: "button", class: "link", text: label, attrs: { "aria-label": name } })
+    : h(
+        "button",
+        { type: "button", attrs: { "aria-label": name } },
+        // The label stands at the start of the button and its key at the end.
+        h("span", { class: "label", text: label }),
+        key === undefined ? null : h("span", { class: "key", text: key, attrs: { "aria-hidden": "true" } }),
+      );
+  element.dataset.focus = anyway ? `${command}-anyway` : command;
   if (title !== "") {
     element.title = title;
   }
@@ -225,7 +231,7 @@ function commandButton(label: string, name: string, command: CommandName, tabId:
     const ids = shownIds;
     void (async () => {
       try {
-        const record = await send("runCommand", { command, tabId, ids });
+        const record = await send("runCommand", { command, tabId, ids, ...(anyway ? { anyway: true } : {}) });
         undone = null;
         lastCommand = { record, own: true };
       } catch (error) {
@@ -247,6 +253,19 @@ function commandButton(label: string, name: string, command: CommandName, tabId:
     })();
   });
   return element;
+}
+
+/**
+ * "Block <target> anyway", under the row of the Block it stands for, where the receiving server says the message was not
+ * sent by its sender: that Block only moves the message, and this lists the sender on purpose. Null where it would list
+ * nothing new.
+ */
+function anywayLine(command: CommandName, preview: CommandPreview | undefined, tabId: number): HTMLElement | null {
+  if (preview?.forged !== true || preview.change === "none") {
+    return null;
+  }
+  const label = t("blockAnyway", preview.target.value);
+  return h("div", { class: "anyway" }, commandButton(label, label, command, tabId, commandTitle(command, preview), false, true));
 }
 
 /** What the lists say about the sender now. */
@@ -373,11 +392,13 @@ async function drawSelection(tabId: number | null, quiet = false): Promise<void>
   const decided = !many && sender !== null ? decisionEntry(sender, legacy) : undefined;
   const forged = decided?.forged === true;
   const title = (command: CommandName): string => {
-    const target = sender?.effects[command]?.target;
+    const preview = sender?.effects[command];
+    const target = preview?.target;
     if (forged && command.startsWith("trust") && target !== undefined) {
       return t(target.kind === "domain" ? "logTitleForgedTrustDomain" : "logTitleForgedTrustAddress", target.value);
     }
-    return commandTitle(command, sender?.effects[command]);
+    // The receiving server says the message was not sent by its sender: Block only moves it, "Block anyway" lists.
+    return preview?.forged === true ? forgedBlockTitle(preview) : commandTitle(command, preview);
   };
   const parts: Child[] = [];
   /** What stands between the address row and the domain row: the line that names the domain. */
@@ -427,6 +448,7 @@ async function drawSelection(tabId: number | null, quiet = false): Promise<void>
       domainButtons = [
         commandButton(t("popupBlockShort"), t("popupBlockDomainNamed", domain), "block-domain", tabId, title("block-domain"), unchanged("block-domain")),
         commandButton(t("popupTrustShort"), t("popupTrustDomainNamed", domain), "trust-domain", tabId, title("trust-domain"), unchanged("trust-domain")),
+        anywayLine("block-domain", sender.effects["block-domain"], tabId),
       ];
     } else {
       publicNote = h("p", { class: "description public-note", text: t("popupPublicNote") });
@@ -445,6 +467,7 @@ async function drawSelection(tabId: number | null, quiet = false): Promise<void>
       { class: "commands" },
       commandButton(blockLabel, named(blockLabel), "block-address", tabId, title("block-address"), unchanged("block-address")),
       commandButton(trustLabel, named(trustLabel), "trust-address", tabId, title("trust-address"), unchanged("trust-address")),
+      many ? null : anywayLine("block-address", sender?.effects["block-address"], tabId),
       domainLine,
       ...domainButtons,
       publicNote,

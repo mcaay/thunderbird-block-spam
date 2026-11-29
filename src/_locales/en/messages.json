@@ -2660,6 +2660,18 @@
   "cmdTrustDomain": {
     "message": "Trust the sender’s domain"
   },
+  "blockAnyway": {
+    "message": "Block $1 anyway"
+  },
+  "notifyForgedMoved": {
+    "message": "The receiving server says this message was not sent by $1: it was moved to Spam and $1 was not blocked."
+  },
+  "notifyForgedKept": {
+    "message": "The receiving server says this message was not sent by $1, so $1 is not put on the black list."
+  },
+  "logTitle_move_junk_forged": {
+    "message": "The receiving server says this message was not sent by $1: only the message is moved to the Spam folder, and nobody is put on the black list."
+  },
   "reason_ai_too_large": {
     "message": "The AI score is above the cutoff, but the message is larger than 5 MB, so it was scored without its text and the sender is not put on the black list"
   },

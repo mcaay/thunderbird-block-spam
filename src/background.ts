@@ -1164,7 +1164,7 @@ async function storedCommand(): Promise<StoredCommand | null> {
  * the last command that changed something, until it is undone, dismissed or replaced.
  * A command that changed nothing leaves the one before it in place.
  */
-async function recordCommand(command: CommandName, messages: MessageInfo[]): Promise<CommandRecord | null> {
+async function recordCommand(command: CommandName, messages: MessageInfo[], anyway = false): Promise<CommandRecord | null> {
   const era = resets;
   await ready;
   // Nothing to act on, and nothing while a reset deletes everything.
@@ -1172,7 +1172,7 @@ async function recordCommand(command: CommandName, messages: MessageInfo[]): Pro
     return null;
   }
   const engine = app.engine;
-  const outcome = await engineJob(() => engine.runCommand(command, messages));
+  const outcome = await engineJob(() => engine.runCommand(command, messages, anyway));
   // A reset that began meanwhile deletes the command too: nothing of it is kept or announced.
   if (resetting || resets !== era) {
     return null;
@@ -3083,11 +3083,13 @@ const handlers: Handlers = {
     };
   },
 
-  async runCommand({ command, tabId, ids }) {
+  async runCommand({ command, tabId, ids, anyway }) {
     need();
     if (!isCommandName(command)) {
       throw new ValidationError("command: expected one of the four commands");
     }
+    // "Block anyway" of the popup: a block command that lists a sender whose From the server failed all the same.
+    const listAnyway = anyway === undefined ? false : asBoolean(anyway, "anyway");
     const messages = await messagesOfTab(await browser.tabs.get(asTabId(tabId)));
     // The popup's buttons act on the messages they were drawn for. When the selection changed since (another click in
     // the list, a message moved meanwhile), nothing is done and the popup shows what is selected now.
@@ -3097,7 +3099,7 @@ const handlers: Handlers = {
         throw new ValidationError("selection: the selection changed since it was shown", "selection-changed");
       }
     }
-    const record = await recordCommand(command, messages);
+    const record = await recordCommand(command, messages, listAnyway);
     return record ?? { id: "", time: Date.now(), lines: [t("popupNothingSelected")], failed: true, undoable: false };
   },
 
