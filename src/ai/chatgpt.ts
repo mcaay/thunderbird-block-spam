@@ -35,6 +35,12 @@ interface ChatGptDeps {
   persist: () => Promise<void>;
   /** Asked right before each request that carries the mail, see AiPort.score. */
   beforeSend?: () => Promise<boolean>;
+  /**
+   * Ends a session that a renewal got after its sign-in had ended (signed out, removed, reset), and says whether OpenAI
+   * confirmed that: the background keeps it until then, like the session signing out ended. Without it the session is
+   * revoked here, once.
+   */
+  endSession?: (point: AccessPoint, session: Pick<ChatGptAuth, "clientId" | "refreshToken">) => Promise<boolean>;
 }
 
 /** True when a sign-in names its scopes and plan use is not among them. A sign-in that names none keeps working. */
@@ -102,6 +108,8 @@ async function freshAccessToken(point: AccessPoint, deps: ChatGptDeps, renew = f
   if (renew || needsRefresh(point.auth, deps.now())) {
     let running = refreshes.get(point.id);
     if (running === undefined) {
+      const endSession = (session: Pick<ChatGptAuth, "clientId" | "refreshToken">): Promise<boolean> =>
+        deps.endSession === undefined ? revokeSession(deps.fetch, session) : deps.endSession(point, session);
       running = (async () => {
         const current = point.auth;
         if (current === null) {
@@ -114,12 +122,14 @@ async function freshAccessToken(point: AccessPoint, deps: ChatGptDeps, renew = f
           if (error instanceof RenewalKept) {
             if (point.auth !== current) {
               // The sign-in ended while the renewal ran: the session the token holds is ended too.
-              throw new RenewedAfterEnd(!(await revokeSession(deps.fetch, { clientId: current.clientId, refreshToken: error.refreshToken })));
+              throw new RenewedAfterEnd(!(await endSession({ clientId: current.clientId, refreshToken: error.refreshToken })));
             }
             // A session that is still there, without a usable access token: its token is kept, so that it can be renewed
-            // or ended later, by signing out, removing the service or Reset.
+            // or ended later, by signing out, removing the service or Reset. What is thrown on is a new error with the
+            // kind of the failure and its diagnostic alone: the one that carried the token goes no further.
             point.auth = { ...current, accessToken: "", refreshToken: error.refreshToken, expiresAt: 0, scopes: error.scopes ?? current.scopes };
             await deps.persist();
+            throw new AccessPointError(error.kind, error.message);
           } else if (error instanceof AccessPointError && error.kind === "auth" && point.auth === current) {
             // The refresh token is unusable. Clear it and ask for a new sign-in.
             point.auth = { ...current, accessToken: "", refreshToken: "", expiresAt: 0 };
@@ -130,7 +140,7 @@ async function freshAccessToken(point: AccessPoint, deps: ChatGptDeps, renew = f
         if (point.auth !== current) {
           // Signed out, signed in again, removed or reset while the refresh ran: the session it
           // renewed is over, so the new tokens are never used and their session is ended.
-          throw new RenewedAfterEnd(!(await revokeSession(deps.fetch, refreshed)));
+          throw new RenewedAfterEnd(!(await endSession(refreshed)));
         }
         point.auth = refreshed;
         // Refresh tokens rotate: the replacement is stored before it is used.
@@ -205,13 +215,14 @@ function usesTool(event: Record<string, unknown>): boolean {
 }
 
 /**
- * Parses a server-sent event stream and calls onEvent with each JSON payload. Stops
- * when onEvent returns true. Fails as a transient error when the stream is larger
- * than the limit.
+ * Parses a server-sent event stream and calls onEvent with each JSON payload, and with null for a data event that is
+ * not a JSON object: the stream is damaged, and the caller fails the answer. Comments, the other fields and the
+ * "[DONE]" marker are no events. Stops when onEvent returns true. Fails as a transient error when the stream is
+ * larger than the limit.
  */
 export async function readEventStream(
   stream: ReadableStream<Uint8Array>,
-  onEvent: (event: Record<string, unknown>) => boolean,
+  onEvent: (event: Record<string, unknown> | null) => boolean,
   limit: number = RESPONSE_LIMIT_BYTES,
 ): Promise<void> {
   const reader = stream.getReader();
@@ -231,12 +242,13 @@ export async function readEventStream(
     if (data === "" || data === "[DONE]") {
       return false;
     }
+    let parsed: unknown = null;
     try {
-      const parsed = JSON.parse(data) as unknown;
-      return typeof parsed === "object" && parsed !== null ? onEvent(parsed as Record<string, unknown>) : false;
+      parsed = JSON.parse(data) as unknown;
     } catch {
-      return false;
+      parsed = null;
     }
+    return onEvent(typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null);
   };
   try {
     for (;;) {
@@ -342,6 +354,12 @@ async function requestAnswer(
     /** The first failure of the answer. A refusal or an answer too long to be a score is read on to its end, because a tool in it wins. */
     let failure: AccessPointError | null = null;
     await readEventStream(response.body, (event) => {
+      if (event === null) {
+        // A data event that cannot be read: the stream is damaged, and what came of it is no answer, also when the
+        // answer completes after it. Read on, because a tool in it wins.
+        failure ??= new AccessPointError("setup", DIAGNOSTICS.malformed);
+        return false;
+      }
       if (usesTool(event)) {
         // No request offers tools. An answer that uses one never counts, whatever else it says, and the service needs
         // attention: its model is steered by the mail or runs with tools of its own.

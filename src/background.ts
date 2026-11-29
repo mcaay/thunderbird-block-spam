@@ -5,13 +5,14 @@
 import { createAi } from "./ai";
 import type { Ai } from "./ai";
 import { CHATGPT_RESPONSES_URL, settleRefreshes, settleRefreshOf } from "./ai/chatgpt";
-import { onHold, onToolHold } from "./core/chain";
+import { AccessPointError, onHold, onToolHold } from "./core/chain";
 import { DIAGNOSTICS } from "./core/diagnostics";
 import {
   beginSignIn,
   CHATGPT_ORIGINS,
   completeSignIn,
   isCallbackUrl,
+  ISSUER,
   newHostId,
   restoredSignIn,
   revokeSession,
@@ -44,7 +45,7 @@ import { Engine, stopsBeforeNow } from "./core/engine";
 import type { CommandOutcome, CommandUndo, LogActionUndo, ScanProgress } from "./core/engine";
 import { applyImport, buildExport, firstSkipped } from "./core/exportImport";
 import { KEY_ACCESS_POINTS, KEY_APPROVED_DESTINATIONS, KEY_ATTENTION_NOTIFIED, KEY_LAST_COMMAND, KEY_LAST_IMPORT, KEY_PROTECTION_WISH, KEY_SETTINGS } from "./core/keys";
-import { KEY_CONSENT_BEFORE_PROMPT, KEY_PENDING_SIGN_IN } from "./core/keys";
+import { KEY_CONSENT_BEFORE_PROMPT, KEY_CONSENT_RECORDED, KEY_ENTRIES, KEY_LOG_META, KEY_META, KEY_PENDING_REVOCATIONS, KEY_PENDING_SIGN_IN, PREFIX_LOG, PREFIX_PROCESSED_IN, PREFIX_PROCESSED_SENT } from "./core/keys";
 import { keyOf, sameEntry, writtenAt } from "./core/lists";
 import { validateLogEntry } from "./core/log";
 import { isLogAction, offersAction } from "./core/logAction";
@@ -227,6 +228,7 @@ async function start(): Promise<void> {
   let raw: Record<string, unknown> | null = null;
   try {
     raw = await store.all();
+    revocations = readRevocations(raw[KEY_PENDING_REVOCATIONS]);
     const state = await AppState.load(raw, store, BUNDLED_PUBLIC_DOMAINS, Date.now());
     // Everything the background writes from here on (the menu, the button, notifications) is in the chosen language.
     await useLanguage(state.settings.language);
@@ -237,6 +239,7 @@ async function start(): Promise<void> {
       hasHostPermission: (pattern) => browser.permissions.contains({ origins: [pattern] }),
       maySendMail: () => maySendMail(state),
       destinationApproved: (destination) => approved.has(destination),
+      endSession: endRenewedSession,
     });
     const engine = new Engine({
       state,
@@ -253,8 +256,11 @@ async function start(): Promise<void> {
     app = { state, engine, ai };
     fatal = null;
     repair = null;
-    await loadApprovals(raw[KEY_APPROVED_DESTINATIONS], state.accessPoints);
-    await loadConsentBeforePrompt(raw[KEY_CONSENT_BEFORE_PROMPT], state);
+    await loadConsent(raw, state);
+    if (revocations.length > 0) {
+      // Sessions that signing out or removing a service ended before Thunderbird stopped, without OpenAI confirming it.
+      void withKeepAlive(() => endKeptSessions(() => true)).catch((error: unknown) => console.warn("Block Spam: the sessions to end could not be ended", errorText(error)));
+    }
     unscannedProtected = [];
     autoScanned.clear();
     wish = readWish(raw[KEY_PROTECTION_WISH]);
@@ -1234,12 +1240,24 @@ browser.menus.onClicked.addListener((info) => {
 // of the navigation to the loopback callback. Pasting the address is the fallback.
 
 /**
- * Ends the sign-in attempt. Unless a new attempt replaces it at once, what it needed is given back: the redirect is
- * no longer read, and webRequest and the hosts it asked for go back when nothing else needs them.
+ * An attempt that is being opened (its verifier made, its tab opened) and is not the sign-in in progress yet: it is
+ * registered before anything is awaited, so that cancelling, a new attempt, removing its service and Reset end it too.
+ * `turn` is the value of signInTurn it was opened at.
+ */
+let opening: { turn: number; accessPointId: string | null } | null = null;
+/** Counts the starts and ends of sign-in attempts: an attempt that is being opened is over once it changed. */
+let signInTurn = 0;
+
+/**
+ * Ends the sign-in attempt, also one that is still being opened: that one closes the tab it opens and stores nothing.
+ * Unless a new attempt replaces it at once, what it needed is given back: the redirect is no longer read, and
+ * webRequest and the hosts it asked for go back when nothing else needs them.
  */
 async function clearSignIn(closeTab: boolean, release = true): Promise<void> {
   const tabId = signIn?.tabId ?? null;
   signIn = null;
+  opening = null;
+  signInTurn += 1;
   if (signInTimer !== null) {
     clearTimeout(signInTimer);
     signInTimer = null;
@@ -1272,9 +1290,10 @@ function restoredAttempt(value: unknown, state: AppState): StoredSignIn | null {
   return { ...checked, afterScan: afterScan === true ? true : afterScan === false ? false : null };
 }
 
-/** Removing, replacing or signing out a service ends the sign-in that was started for it. */
+/** Removing, replacing or signing out a service ends the sign-in that was started for it, also one still being opened. */
 async function cancelSignInOf(ids: readonly string[]): Promise<void> {
-  if (signIn?.accessPointId !== null && signIn?.accessPointId !== undefined && ids.includes(signIn.accessPointId)) {
+  const accessPointId = signIn === null ? (opening?.accessPointId ?? null) : signIn.accessPointId;
+  if (accessPointId !== null && ids.includes(accessPointId)) {
     signInError = "";
     await clearSignIn(true);
   }
@@ -1326,6 +1345,11 @@ function newChatGptName(points: readonly AccessPoint[]): string {
     number += 1;
   }
   return t("chatgptNumberedName", String(number));
+}
+
+/** What the console gets of a failure of a service: its kind and its diagnostic, which hold no secret, or the message. */
+function failureText(error: unknown): string {
+  return error instanceof AccessPointError ? `${error.kind}: ${error.message}` : errorText(error);
 }
 
 async function finishSignIn(callbackUrl: string): Promise<void> {
@@ -1395,6 +1419,11 @@ async function completeAttempt(pending: StoredSignIn, callbackUrl: string): Prom
     const ended = clearSignIn(true);
     ended.catch(() => undefined); // awaited below; this only keeps an early failure from going unhandled
     point.auth = auth;
+    // A session of this account that an earlier Sign out kept to end is not ended any more (stored with the service
+    // below): signing in again replaces it without revoking it, because revoking the earlier grant may end the new
+    // session too.
+    const replacedKept = revocations.some((item) => item.clientId === auth.clientId);
+    revocations = revocations.filter((item) => item.clientId !== auth.clientId);
     // A new sign-in clears what a missing or refused sign-in left, a hold after a failure that the sample got too
     // included, but not the hold after an answer that asked to use a tool: only Save in the editor clears that.
     if (!onToolHold(point)) {
@@ -1403,7 +1432,7 @@ async function completeAttempt(pending: StoredSignIn, callbackUrl: string): Prom
       point.lastError = "";
     }
     point.cooldownUntil = 0;
-    await state.saveAccessPoints();
+    await state.saveAccessPoints(replacedKept ? { [KEY_PENDING_REVOCATIONS]: revocations } : {});
     if (waits) {
       await serviceAfterScan(state, need().engine, point);
     }
@@ -1417,7 +1446,8 @@ async function completeAttempt(pending: StoredSignIn, callbackUrl: string): Prom
           await state.saveAccessPoints();
         }
       } catch (error) {
-        console.warn("Block Spam: the model list could not be loaded", error);
+        // The kind of the failure and its diagnostic, never the error itself: an error of a renewal could carry a token.
+        console.warn("Block Spam: the model list could not be loaded", failureText(error));
       }
     }
   } catch (error) {
@@ -1466,25 +1496,55 @@ browser.permissions.onAdded.addListener(() => ensureRedirectListener());
 // service. Where Thunderbird has none, nothing changes, and neither does consent given in the add-on before Thunderbird
 // asked for them, until Thunderbird is seen to grant them.
 
+/** The keys version 1.0.5 (and every version before it) wrote, and the prefixes of the keys it made by the day or chunk. */
+const KEYS_OF_105: readonly string[] = [
+  KEY_SETTINGS,
+  KEY_ENTRIES,
+  KEY_ACCESS_POINTS,
+  KEY_META,
+  KEY_LOG_META,
+  KEY_LAST_COMMAND,
+  KEY_ATTENTION_NOTIFIED,
+  KEY_PROTECTION_WISH,
+  KEY_LAST_IMPORT,
+  KEY_PENDING_SIGN_IN,
+];
+const PREFIXES_OF_105: readonly string[] = [PREFIX_PROCESSED_IN, PREFIX_PROCESSED_SENT, PREFIX_LOG];
+
 /**
- * Reads the marker of consent given before Thunderbird asked for the permissions to send mail. It is set once, at the
- * first start of a version that knows it: true when services were there, because they were agreed to in the add-on's
- * own consent dialog before Thunderbird could ask. A new installation has no services then, so it starts with false:
- * there a request needs both permissions.
+ * True for stored data that version 1.0.5 left, as read before this start wrote anything: it holds no key that 1.0.5
+ * did not write, so none that a later version writes. A new installation holds nothing at all, and has no service to
+ * approve.
  */
-async function loadConsentBeforePrompt(value: unknown, state: AppState): Promise<void> {
-  if (value !== undefined) {
-    consentBeforePrompt = value === true;
+function storedBy105(raw: Record<string, unknown>): boolean {
+  return Object.keys(raw).every((key) => KEYS_OF_105.includes(key) || PREFIXES_OF_105.some((prefix) => key.startsWith(prefix)));
+}
+
+/**
+ * Reads the records of consent: the destinations the user agreed to, and the marker of consent given before
+ * Thunderbird asked for the permissions to send mail (true when the services were agreed to in the add-on's own consent
+ * dialog before Thunderbird could ask). A profile that version 1.0.5 stored has neither: there every service was saved
+ * through its consent dialog, so its destinations count as approved and, when there are services, as agreed to before
+ * Thunderbird asked. That is done once, in one write with a marker of its own, and only on such a profile. On any other
+ * one a missing record approves nothing until the user saves the service through its consent dialog, and carries no
+ * consent over: a request needs both permissions there, as on a new installation.
+ */
+async function loadConsent(raw: Record<string, unknown>, state: AppState): Promise<void> {
+  if (storedBy105(raw)) {
+    approved = new Set(state.accessPoints.map((point) => destinationOf(point)).filter((destination): destination is string => destination !== null));
+    consentBeforePrompt = state.accessPoints.length > 0;
+    await store.set({ [KEY_APPROVED_DESTINATIONS]: [...approved], [KEY_CONSENT_BEFORE_PROMPT]: consentBeforePrompt, [KEY_CONSENT_RECORDED]: true });
     return;
   }
-  consentBeforePrompt = state.accessPoints.length > 0;
-  await store.set({ [KEY_CONSENT_BEFORE_PROMPT]: consentBeforePrompt });
+  const value = raw[KEY_APPROVED_DESTINATIONS];
+  approved = new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
+  consentBeforePrompt = raw[KEY_CONSENT_BEFORE_PROMPT] === true;
 }
 
 /**
  * Notes that Thunderbird grants the permissions to send mail, and says whether mail may be sent now: only while both
  * personal communications and personally identifying information are granted, except for consent given before
- * Thunderbird asked (see loadConsentBeforePrompt) while Thunderbird was never seen to grant them. A lookup that fails
+ * Thunderbird asked (see loadConsent) while Thunderbird was never seen to grant them. A lookup that fails
  * rejects, so that nothing is sent until Thunderbird can say again.
  */
 async function maySendMail(state: AppState): Promise<boolean> {
@@ -1532,7 +1592,7 @@ browser.permissions.onAdded.addListener((added) => {
 
 /** No service is left: the permission to send mail goes back too, and a new service asks for it again. */
 async function releaseMailConsent(state: AppState): Promise<void> {
-  if (state.accessPoints.length > 0 || signIn !== null) {
+  if (state.accessPoints.length > 0 || signIn !== null || opening !== null) {
     return;
   }
   const granted = await browser.permissions.getAll().catch(() => null);
@@ -1555,6 +1615,8 @@ async function releaseMailConsent(state: AppState): Promise<void> {
 
 /** Read with webRequest to capture the ChatGPT sign-in redirect; also the host of local services on 127.0.0.1. */
 const LOOPBACK_ORIGIN = "http://127.0.0.1/*";
+/** The host of the issuer, where a session is renewed and ended. */
+const ISSUER_ORIGIN = `${ISSUER}/*`;
 /** Everything a sign-in asks for besides webRequest. */
 const SIGN_IN_ORIGINS: readonly string[] = [...CHATGPT_ORIGINS, LOOPBACK_ORIGIN];
 
@@ -1579,10 +1641,14 @@ function neededOrigins(points: readonly AccessPoint[]): Set<string> {
       needed.add(origin);
     }
   }
-  if (signIn !== null) {
+  if (signIn !== null || opening !== null) {
     for (const origin of SIGN_IN_ORIGINS) {
       needed.add(origin);
     }
+  }
+  if (revocations.length > 0) {
+    // A session kept to end is ended at the issuer, also after its service is gone.
+    needed.add(ISSUER_ORIGIN);
   }
   return needed;
 }
@@ -1620,19 +1686,6 @@ function asKept(value: unknown): string[] {
 }
 
 /**
- * Reads the approved destinations. Before this was stored (the first start after an update from 1.0.5), the
- * destinations of the services there count as approved: every one of them was saved through its consent dialog.
- */
-async function loadApprovals(value: unknown, points: readonly AccessPoint[]): Promise<void> {
-  if (value === undefined) {
-    approved = new Set(points.map((point) => destinationOf(point)).filter((destination): destination is string => destination !== null));
-    await store.set({ [KEY_APPROVED_DESTINATIONS]: [...approved] });
-    return;
-  }
-  approved = new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
-}
-
-/**
  * The approved destinations with the one the user agreed to with Save, without those no service has any more. Null
  * when that is what is approved now.
  */
@@ -1655,21 +1708,68 @@ async function syncApprovals(points: readonly AccessPoint[], agreed: string | nu
 }
 
 /**
- * Stores the services and, in the same write, the destination the consent dialog named: the approval is never read
- * back from a service that another request may have changed in the meantime. It counts at once, like the edit it was
- * given for, so that a second Save while this one is stored keeps it.
+ * The checkbox of a service. Only the switch changes: what the service is and where it sends its mail stay as stored.
+ * Switching clears "needs attention" and the cool-down, as saving does, but not a hold: after an answer that asked to
+ * use a tool only Save in the editor clears it, and after a failure that the built-in sample got too, Save or a Test
+ * that passes, which shows that the service works again. True when the switch changed.
  */
-async function saveWithApproval(state: AppState, agreed: string | null): Promise<void> {
-  const next = approvalsWith(state.accessPoints, agreed);
-  if (next !== null) {
-    approved = next;
+async function switchService(state: AppState, point: AccessPoint, enabled: boolean): Promise<boolean> {
+  if (enabled) {
+    // Checked as Save checks the service as it is stored: one that lacks what it needs (a key, a model) stays off.
+    const problems = saveProblems({ type: point.type, name: point.name, enabled, endpoint: point.endpoint, model: point.model }, point, null);
+    if (problems.length > 0) {
+      throw new Error(problems.map((problem) => tCode("problem", problem)).join(" "));
+    }
   }
-  await state.saveAccessPoints(next === null ? {} : { [KEY_APPROVED_DESTINATIONS]: [...next] });
+  const switched = point.enabled !== enabled;
+  // Staged like a Save: the service in use is switched only once the write succeeded, with a hold it has by then.
+  const apply = (target: AccessPoint): void => {
+    const held = onHold(target);
+    Object.assign(target, { enabled, needsAttention: held, cooldownUntil: 0, lastError: held ? target.lastError : "" });
+    if (!held) {
+      delete target.hold;
+    }
+  };
+  const staged: AccessPoint = { ...point };
+  apply(staged);
+  await saveStaged(state, state.accessPoints.map((item) => (item === point ? staged : item)), null, () => apply(point));
+  return switched;
+}
+
+/** The edits of the services from the pages, one at a time: an edit never stages on what another one is storing. */
+let serviceEdits: Promise<unknown> = Promise.resolve();
+
+function editServices<T>(edit: () => Promise<T>): Promise<T> {
+  const run = serviceEdits.then(edit, edit);
+  serviceEdits = run.catch(() => undefined);
+  return run;
+}
+
+/**
+ * Saves the services as `next` holds them, staged: the services, the destination the consent dialog named and the
+ * cleared holds go to storage in one write, and only once it succeeded does `commit` make them the live ones, which
+ * mail goes by, together with the approval. A write that fails leaves the previous configuration in use, and its
+ * approvals. The approval is never read back from a service that another request may have changed in the meantime.
+ * What was stored meanwhile from the live services (a renewed sign-in, the state of another service) is stored again
+ * after the commit, so that storage holds what is live.
+ */
+async function saveStaged(state: AppState, next: readonly AccessPoint[], agreed: string | null, commit: () => void): Promise<void> {
+  const nextApproved = approvalsWith(next, agreed);
+  await state.saveStagedAccessPoints(next, nextApproved === null ? {} : { [KEY_APPROVED_DESTINATIONS]: [...nextApproved] });
+  if (resetting || app?.state !== state) {
+    // A reset began while it was stored: nothing of the old state, its approvals included, comes back after it.
+    throw new Error(t("errorNotReady"));
+  }
+  commit();
+  if (nextApproved !== null) {
+    approved = nextApproved;
+  }
+  await state.saveAccessPoints().catch((error: unknown) => console.warn("Block Spam: the services could not be stored again", errorText(error)));
 }
 
 /** No sign-in is being completed: the redirect is not read any more, and webRequest and the sign-in's hosts go back unless still needed. */
 async function releaseSignInAccess(): Promise<void> {
-  if (signIn !== null) {
+  if (signIn !== null || opening !== null) {
     return;
   }
   browser.webRequest?.onBeforeRequest.removeListener(onLoopbackRequest);
@@ -1714,8 +1814,76 @@ async function releaseEverything(): Promise<string[] | null> {
   }
 }
 
-async function revoke(auth: ChatGptAuth | null): Promise<boolean> {
+async function revoke(auth: Pick<ChatGptAuth, "clientId" | "refreshToken"> | null): Promise<boolean> {
   return auth === null ? true : withKeepAlive(() => revokeSession(httpFetch, auth));
+}
+
+/** A session that signing out or removing a service ended here, kept until OpenAI confirms its end. */
+interface Revocation {
+  /** The id and the name of its service, which may be gone. */
+  id: string;
+  name: string;
+  clientId: string;
+  refreshToken: string;
+}
+
+/** See KEY_PENDING_REVOCATIONS. Only ever replaced, never changed in place: a write holds the record as it was then. */
+let revocations: Revocation[] = [];
+
+/** The stored record, read leniently: an item that is not a session to end is left out. */
+function readRevocations(value: unknown): Revocation[] {
+  return (Array.isArray(value) ? value : []).flatMap((item: unknown) => {
+    const { id, name, clientId, refreshToken } = typeof item === "object" && item !== null ? (item as Record<string, unknown>) : {};
+    return typeof id === "string" && typeof name === "string" && typeof clientId === "string" && typeof refreshToken === "string" && refreshToken !== ""
+      ? [{ id, name, clientId, refreshToken }]
+      : [];
+  });
+}
+
+/** The record with the session of a sign-in added, each token once. */
+function keptWith(id: string, name: string, auth: Pick<ChatGptAuth, "clientId" | "refreshToken"> | null): Revocation[] {
+  if (auth === null || auth.refreshToken === "" || revocations.some((item) => item.refreshToken === auth.refreshToken)) {
+    return revocations;
+  }
+  return [...revocations, { id, name, clientId: auth.clientId, refreshToken: auth.refreshToken }];
+}
+
+/** Stores the record; an empty one is removed. Nothing is written while Reset runs, which deletes it. */
+async function storeRevocations(): Promise<void> {
+  if (!resetting) {
+    await (revocations.length === 0 ? store.remove([KEY_PENDING_REVOCATIONS]) : store.set({ [KEY_PENDING_REVOCATIONS]: revocations }));
+  }
+}
+
+/**
+ * Asks OpenAI to end the kept sessions that `which` names. Each one it confirms leaves the record, which is stored then;
+ * the others stay for the next try: signing out again, the next start, or Reset.
+ */
+async function endKeptSessions(which: (item: Revocation) => boolean): Promise<void> {
+  const due = revocations.filter(which);
+  if (due.length === 0) {
+    return;
+  }
+  const confirmed = await Promise.all(due.map((item) => revoke(item).catch(() => false)));
+  const ended = new Set(due.filter((_item, index) => confirmed[index] === true).map((item) => item.refreshToken));
+  if (ended.size > 0) {
+    revocations = revocations.filter((item) => !ended.has(item.refreshToken));
+    await storeRevocations();
+  }
+}
+
+/**
+ * Ends a session that a renewal got after its sign-in had ended (signed out, removed or replaced meanwhile): kept in the
+ * record like the one signing out ended, until OpenAI confirms it. While Reset runs it is only ended, and Reset names it.
+ */
+async function endRenewedSession(point: AccessPoint, session: Pick<ChatGptAuth, "clientId" | "refreshToken">): Promise<boolean> {
+  if (resetting) {
+    return revoke(session);
+  }
+  revocations = keptWith(point.id, point.name, session);
+  await storeRevocations().catch((error: unknown) => console.warn("Block Spam: the session to end could not be stored", errorText(error)));
+  await endKeptSessions((item) => item.refreshToken === session.refreshToken);
+  return !revocations.some((item) => item.refreshToken === session.refreshToken);
 }
 
 /** A sign-in to end, with the id and the name of its service. */
@@ -1770,7 +1938,7 @@ function sessionsToEnd(live: readonly Session[], stored: readonly Session[]): Se
 }
 
 /** Ends the sessions and names the services whose end OpenAI did not confirm. */
-async function revokeAll(sessions: readonly { name: string; auth: ChatGptAuth | null }[]): Promise<string[]> {
+async function revokeAll(sessions: readonly { name: string; auth: Pick<ChatGptAuth, "clientId" | "refreshToken"> | null }[]): Promise<string[]> {
   const confirmed = await Promise.all(sessions.map((session) => revoke(session.auth).catch(() => false)));
   return sessions.filter((_session, index) => confirmed[index] !== true).map((session) => session.name);
 }
@@ -2269,74 +2437,70 @@ const handlers: Handlers = {
     const base = args.base === undefined || args.base === null ? null : asBase(args.base);
     const keep = asKept(args.keep);
     const editor = args.editor === undefined ? null : asString(args.editor, "editor");
-    const existing = id === null ? null : findPoint(state, id);
-    if (existing !== null && existing.type !== definition.type) {
-      throw new Error(t("errorTypeChange"));
-    }
-    // An edit of a service that was changed since the page read it (in another window, by an import) is stale: none
-    // of it is applied. The agreement is the destination of what is saved, never of another one.
-    if ((existing !== null && (base === null || !sameBase(existing, base))) || (agreed !== null && agreed !== destinationOf(definition))) {
-      throw new Error(t("errorServiceChanged"));
-    }
-    if (existing === null && definition.type === "chatgpt") {
-      throw new Error(t("errorChatgptNeedsSignIn"));
-    }
-    // A stored key stays with the origin it was entered for, and a new address holds no secret.
-    const apiKey = keyFor(existing, definition.endpoint, newKey);
-    const problems = saveProblems(definition, existing, newKey);
-    if (problems.length > 0) {
-      throw new Error(problems.map((problem) => tCode("problem", problem)).join(" "));
-    }
-    // Saved: what the editor held for the addresses it tried before is not held any more, and goes back below.
-    if (editor !== null) {
-      editorHolds.delete(editor);
-    }
-    if (existing === null) {
-      const point = newAccessPoint(crypto.randomUUID(), definition, apiKey);
-      state.accessPoints.push(point);
-      await saveWithApproval(state, agreed);
+    // Checked and staged once the edits before it are stored, on what they left.
+    return editServices(async () => {
+      const existing = id === null ? null : findPoint(state, id);
+      if (existing !== null && existing.type !== definition.type) {
+        throw new Error(t("errorTypeChange"));
+      }
+      // An edit of a service that was changed since the page read it (in another window, by an import) is stale: none
+      // of it is applied. The agreement is the destination of what is saved, never of another one.
+      if ((existing !== null && (base === null || !sameBase(existing, base))) || (agreed !== null && agreed !== destinationOf(definition))) {
+        throw new Error(t("errorServiceChanged"));
+      }
+      if (existing === null && definition.type === "chatgpt") {
+        throw new Error(t("errorChatgptNeedsSignIn"));
+      }
+      // A stored key stays with the origin it was entered for, and a new address holds no secret.
+      const apiKey = keyFor(existing, definition.endpoint, newKey);
+      const problems = saveProblems(definition, existing, newKey);
+      if (problems.length > 0) {
+        throw new Error(problems.map((problem) => tCode("problem", problem)).join(" "));
+      }
+      let saved: AccessPoint;
+      if (existing === null) {
+        const point = newAccessPoint(crypto.randomUUID(), definition, apiKey);
+        await saveStaged(state, [...state.accessPoints, point], agreed, () => {
+          state.accessPoints.push(point);
+        });
+        saved = point;
+      } else {
+        // Editing an access point clears "needs attention", either hold and the cool-down. The editor has no switch: the
+        // service stays switched on or off as it is when the Save is stored, also when the scan switched it on while the
+        // editor was open. The output cap belongs to the address and the model: a new one of either is tested again,
+        // right after this Save. The service in use is changed only once the write succeeded, in place, so that a
+        // renewal of its sign-in that runs meanwhile keeps what it renewed.
+        const capKept = existing.endpoint === definition.endpoint && existing.model === definition.model;
+        const cleared = (point: AccessPoint): void => {
+          Object.assign(point, definition, { enabled: existing.enabled, apiKey, needsAttention: false, cooldownUntil: 0, lastError: "" });
+          delete point.hold;
+          if (!capKept) {
+            delete point.outputCap;
+          }
+        };
+        const staged: AccessPoint = { ...existing };
+        cleared(staged);
+        await saveStaged(state, state.accessPoints.map((point) => (point === existing ? staged : point)), agreed, () => cleared(existing));
+        saved = existing;
+      }
+      // Saved: what the editor held for the addresses it tried before is not held any more. A service that moved to
+      // another host gives the old one back, unless another service still needs it, and so does every other host
+      // nothing needs any more.
+      if (editor !== null) {
+        editorHolds.delete(editor);
+      }
       await releaseUnneededHosts(state.accessPoints, keep);
-      return { id: point.id };
-    }
-    // Editing an access point clears "needs attention", either hold and the cool-down. The editor has no switch: the
-    // service stays switched on or off as it is now, also when the scan switched it on while the editor was open. The
-    // output cap belongs to the address and the model: a new one of either is tested again, right after this Save.
-    const capKept = existing.endpoint === definition.endpoint && existing.model === definition.model;
-    Object.assign(existing, definition, { enabled: existing.enabled, apiKey, needsAttention: false, cooldownUntil: 0, lastError: "" });
-    delete existing.hold;
-    if (!capKept) {
-      delete existing.outputCap;
-    }
-    await saveWithApproval(state, agreed);
-    // A service that moved to another host gives the old one back, unless another service still needs it, and so
-    // does every other host nothing needs any more.
-    await releaseUnneededHosts(state.accessPoints, keep);
-    return { id: existing.id };
+      return { id: saved.id };
+    });
   },
 
   async setAccessPointEnabled(args) {
     const { state } = need();
-    const point = findPoint(state, asId(args.id, "id"));
+    const id = asId(args.id, "id");
     const enabled = asBoolean(args.enabled, "enabled");
     const keep = asKept(args.keep);
-    if (enabled) {
-      // Checked as Save checks the service as it is stored: one that lacks what it needs (a key, a model) stays off.
-      const problems = saveProblems({ type: point.type, name: point.name, enabled, endpoint: point.endpoint, model: point.model }, point, null);
-      if (problems.length > 0) {
-        throw new Error(problems.map((problem) => tCode("problem", problem)).join(" "));
-      }
-    }
-    const switched = point.enabled !== enabled;
-    // Only the switch changes: what the service is and where it sends its mail stay as stored. Switching clears
-    // "needs attention" and the cool-down, as saving does, but not a hold: after an answer that asked to use a tool
-    // only Save in the editor clears it, and after a failure that the built-in sample got too, Save or a Test that
-    // passes, which shows that the service works again.
-    const held = onHold(point);
-    Object.assign(point, { enabled, needsAttention: held, cooldownUntil: 0, lastError: held ? point.lastError : "" });
-    if (!held) {
-      delete point.hold;
-    }
-    await state.saveAccessPoints();
+    const point = findPoint(state, id);
+    const switched = await editServices(() => switchService(state, findPoint(state, id), enabled));
     await releaseUnneededHosts(state.accessPoints, keep);
     if (switched) {
       // Switched by hand: a service that waited for the scan is settled by this, and what its wish came to is history.
@@ -2349,17 +2513,25 @@ const handlers: Handlers = {
     const { state } = need();
     const id = asId(args.id, "id");
     const keep = asKept(args.keep);
-    const point = findPoint(state, id);
-    // Cleared before revoking, so that a token refresh still running is not installed.
-    const auth = point.auth;
-    point.auth = null;
-    state.accessPoints = state.accessPoints.filter((item) => item.id !== id);
-    await state.saveAccessPoints();
+    findPoint(state, id);
+    const point = await editServices(async () => {
+      const removed = findPoint(state, id);
+      // Cleared before revoking, so that a token refresh still running is not installed. The session goes into the
+      // private record in the same write as the services without this one, and stays there until OpenAI confirms its end.
+      const auth = removed.auth;
+      removed.auth = null;
+      state.accessPoints = state.accessPoints.filter((item) => item.id !== id);
+      revocations = keptWith(id, removed.name, auth);
+      await state.saveAccessPoints({ [KEY_PENDING_REVOCATIONS]: revocations });
+      return removed;
+    });
     await settleServiceWish(id);
     // A sign-in started again for this service ends with it.
     await cancelSignInOf([id]);
-    // A renewal that ran meanwhile got a session of its own: it is ended too, and said when OpenAI did not confirm it.
-    const revocationConfirmed = (await revoke(auth)) && !(await settleRefreshOf(id));
+    await endKeptSessions((item) => item.id === id);
+    // A renewal that ran meanwhile got a session of its own: it is ended and kept the same way (endRenewedSession).
+    await settleRefreshOf(id);
+    const revocationConfirmed = !revocations.some((item) => item.id === id);
     await syncApprovals(state.accessPoints, null);
     await releaseHosts((requiredOrigins(point) ?? []).filter((origin) => !keep.includes(origin)), state.accessPoints);
     await releaseUnneededHosts(state.accessPoints, keep);
@@ -2434,15 +2606,29 @@ const handlers: Handlers = {
     if (direction !== -1 && direction !== 1) {
       throw new ValidationError("direction: expected -1 or 1");
     }
-    const index = state.accessPoints.findIndex((item) => item.id === id);
-    const target = index + (direction < 0 ? -1 : 1);
-    const moving = state.accessPoints[index];
-    const other = state.accessPoints[target];
-    if (moving !== undefined && other !== undefined) {
-      state.accessPoints[index] = other;
-      state.accessPoints[target] = moving;
-      await state.saveAccessPoints();
-    }
+    await editServices(async () => {
+      /** The services with this one moved by one place, or null when it cannot move that way. */
+      const moved = (points: readonly AccessPoint[]): AccessPoint[] | null => {
+        const index = points.findIndex((item) => item.id === id);
+        const target = index + (direction < 0 ? -1 : 1);
+        const moving = points[index];
+        const other = points[target];
+        if (index < 0 || moving === undefined || other === undefined) {
+          return null;
+        }
+        const next = [...points];
+        next[index] = other;
+        next[target] = moving;
+        return next;
+      };
+      const next = moved(state.accessPoints);
+      if (next !== null) {
+        // Staged like a Save: the order mail goes by changes only once the write succeeded.
+        await saveStaged(state, next, null, () => {
+          state.accessPoints = moved(state.accessPoints) ?? state.accessPoints;
+        });
+      }
+    });
     return null;
   },
 
@@ -2482,41 +2668,68 @@ const handlers: Handlers = {
     if (point !== null && point.type !== "chatgpt") {
       throw new Error(t("errorAccessPointGone"));
     }
-    if (signIn !== null) {
-      // The new attempt needs what the old one had: nothing is given back.
-      await clearSignIn(true, false);
-    }
-    const auth = point?.auth ?? null;
-    const { url, shareUrl, pending } = await beginSignIn({
-      // Each service has its own host id, made at its first sign-in. One registered before kept the profile's.
-      hostId: auth === null ? newHostId() : auth.hostId !== undefined && auth.hostId !== "" ? auth.hostId : state.hostId,
-      returning: auth === null ? null : { clientId: auth.clientId, subject: auth.subject, email: auth.email, idToken: auth.idToken },
-      accessPointId,
-      now: Date.now(),
-    });
-    if (openTab) {
-      try {
+    // The new attempt needs what the old one had: nothing is given back. The old one ends here, one still being
+    // opened included, and this one is registered before anything is awaited: cancelling, another attempt, removing
+    // its service and Reset end it while it is opened.
+    const replaced = signIn !== null ? clearSignIn(true, false) : null;
+    const attempt = { turn: (signInTurn += 1), accessPointId };
+    opening = attempt;
+    /** True once the attempt was ended while it was opened: it opens nothing more, and stores nothing. */
+    const over = (): boolean => signInTurn !== attempt.turn;
+    const ended = (): Error => new Error(t("signInNoneInProgress"));
+    try {
+      await replaced;
+      if (over()) {
+        throw ended();
+      }
+      const auth = point?.auth ?? null;
+      const { url, shareUrl, pending } = await beginSignIn({
+        // Each service has its own host id, made at its first sign-in. One registered before kept the profile's.
+        hostId: auth === null ? newHostId() : auth.hostId !== undefined && auth.hostId !== "" ? auth.hostId : state.hostId,
+        returning: auth === null ? null : { clientId: auth.clientId, subject: auth.subject, email: auth.email, idToken: auth.idToken },
+        accessPointId,
+        now: Date.now(),
+      });
+      if (over()) {
+        throw ended();
+      }
+      if (openTab) {
         const windowId = sender.tab?.windowId;
         // "relaxed" keeps the whole sign-in, including the redirect, inside the tab.
-        const tab = await browser.tabs.create(
-          windowId === undefined ? { url, linkHandler: "relaxed" } : { url, windowId, linkHandler: "relaxed" },
-        );
-        pending.tabId = tab.id ?? null;
-      } catch (error) {
-        console.warn("Block Spam: the sign-in tab could not be opened", error);
+        const tab = await browser.tabs
+          .create(windowId === undefined ? { url, linkHandler: "relaxed" } : { url, windowId, linkHandler: "relaxed" })
+          .catch((error: unknown) => {
+            console.warn("Block Spam: the sign-in tab could not be opened", error);
+            return null;
+          });
+        if (over()) {
+          // Ended while the tab opened: the tab of an attempt that is over closes again.
+          if (tab?.id !== undefined) {
+            await browser.tabs.remove(tab.id).catch(() => undefined);
+          }
+          throw ended();
+        }
+        pending.tabId = tab?.id ?? null;
+      }
+      // Stored and shown for "Copy" and "Open in my browser": the address without the hints that name the account.
+      // From here on it is the sign-in in progress, with nothing awaited before: whatever ends it now finds it.
+      opening = null;
+      signIn = { ...pending, url: shareUrl, afterScan: afterScan === true ? true : afterScan === false ? false : null };
+      if (afterScan === true && accessPointId === null && scanStillNeeded(state) && scan?.progress.running !== true) {
+        // "Scan first" was the answer: the scan starts now, and the new service follows it when the sign-in is complete.
+        beginScan(need().engine, null, null);
+      }
+      signInError = "";
+      ensureRedirectListener();
+      watchSignIn(signIn);
+      // A clearSignIn from here on removes what this stores after it: the writes are made in order.
+      await store.set({ [KEY_PENDING_SIGN_IN]: signIn });
+      return { url: shareUrl };
+    } finally {
+      if (opening === attempt) {
+        opening = null;
       }
     }
-    // Stored and shown for "Copy" and "Open in my browser": the address without the hints that name the account.
-    signIn = { ...pending, url: shareUrl, afterScan: afterScan === true ? true : afterScan === false ? false : null };
-    if (afterScan === true && accessPointId === null && scanStillNeeded(state) && scan?.progress.running !== true) {
-      // "Scan first" was the answer: the scan starts now, and the new service follows it when the sign-in is complete.
-      beginScan(need().engine, null, null);
-    }
-    signInError = "";
-    await store.set({ [KEY_PENDING_SIGN_IN]: signIn });
-    ensureRedirectListener();
-    watchSignIn(signIn);
-    return { url: shareUrl };
   },
 
   async finishSignIn(args) {
@@ -2541,17 +2754,29 @@ const handlers: Handlers = {
     }
     // A hold after an answer that asked to use a tool stays until the service is saved, also across a new sign-in.
     // Any other hold is the sign-in's now: signing in again clears it.
-    if (!onToolHold(point)) {
-      point.lastError = "";
-      delete point.hold;
-    }
-    point.needsAttention = true;
+    const needsSignIn = (): void => {
+      if (!onToolHold(point)) {
+        point.lastError = "";
+        delete point.hold;
+      }
+      point.needsAttention = true;
+    };
+    needsSignIn();
+    // The session is kept in the private record, in the same write as the service without it, until OpenAI confirms
+    // that it ended: Sign out again and the next start try it again, also when this write fails.
+    revocations = keptWith(point.id, point.name, auth);
     await cancelSignInOf([point.id]);
-    await state.saveAccessPoints();
-    const ended = await revoke(auth);
-    // A renewal that ran meanwhile got a session of its own: it is ended too, and said when OpenAI did not confirm it.
-    const renewedOpen = await settleRefreshOf(point.id);
-    return { revocationConfirmed: ended && !renewedOpen };
+    // Stored after the edits of the services before it, with the record as it is then: a Save that was being stored
+    // meanwhile cleared what the service needs, which it needs again.
+    await editServices(async () => {
+      needsSignIn();
+      await state.saveAccessPoints({ [KEY_PENDING_REVOCATIONS]: revocations });
+    });
+    await endKeptSessions((item) => item.id === point.id);
+    // A renewal that ran meanwhile got a session of its own: it is ended and kept the same way (endRenewedSession).
+    await settleRefreshOf(point.id);
+    // Confirmed only when OpenAI confirmed the end of every session of this service, also of one an earlier Sign out kept.
+    return { revocationConfirmed: !revocations.some((item) => item.id === point.id) };
   },
 
   async clearLog() {
@@ -2650,16 +2875,25 @@ const handlers: Handlers = {
     // still running ends the session it gets. A file that is refused has changed nothing by then.
     const replaced = report.mode === "replace" ? state.accessPoints.map((point) => ({ point, auth: point.auth })) : [];
     const sessions = report.mode === "replace" ? takeSignIns(state) : [];
+    // Their sessions go into the private record in the same write, as when a service is removed, until OpenAI
+    // confirms their end.
+    for (const session of sessions) {
+      revocations = keptWith(session.id, session.name, session.auth);
+    }
+    const kept = sessions.length === 0 ? {} : { [KEY_PENDING_REVOCATIONS]: revocations };
     try {
       // One write: a failed one leaves the old configuration whole.
-      await state.commit(scanned === undefined ? staged : { ...staged, scanned }, Date.now(), undo === null ? {} : { [KEY_LAST_IMPORT]: { id: undoId, ...undo } });
+      await state.commit(scanned === undefined ? staged : { ...staged, scanned }, Date.now(), undo === null ? kept : { ...kept, [KEY_LAST_IMPORT]: { id: undoId, ...undo } });
     } catch (error) {
-      // Nothing was replaced: each sign-in goes back to its service, unless something changed it meanwhile.
+      // Nothing was replaced: each sign-in goes back to its service, unless something changed it meanwhile, and its
+      // session is not to be ended.
       for (const { point, auth } of replaced) {
         if (point.auth === null) {
           point.auth = auth;
         }
       }
+      const taken = new Set(sessions.map((session) => session.auth.refreshToken));
+      revocations = revocations.filter((item) => !taken.has(item.refreshToken));
       throw error;
     }
     // The import is stored: from here on a step that fails is in the console, and the page still gets the result and
@@ -2683,14 +2917,12 @@ const handlers: Handlers = {
       // own: it is ended too. Said after the import, as when one service is removed: the sign-in is gone here, the
       // session may not be.
       await afterImport("ending the replaced sign-ins", async () => {
-        const ended = await revokeAll(sessions);
-        const renewed: string[] = [];
+        const ids = new Set(sessions.map((session) => session.id));
+        await endKeptSessions((item) => ids.has(item.id));
         for (const session of sessions) {
-          if (await settleRefreshOf(session.id)) {
-            renewed.push(session.name);
-          }
+          await settleRefreshOf(session.id);
         }
-        unconfirmed = [...new Set([...ended, ...renewed])];
+        unconfirmed = [...new Set(revocations.filter((item) => ids.has(item.id)).map((item) => item.name))];
       });
       // A sign-in started again for a replaced service ends with it.
       await afterImport("ending a sign-in of a replaced service", () => cancelSignInOf(previous.map((point) => point.id)));
@@ -2784,8 +3016,19 @@ const handlers: Handlers = {
       // The tokens are about to be forgotten, and the raw data the page offers to download contains them: end those
       // sessions first, as signing out and removing do. Memory holds the newest of them, renewed or not yet stored;
       // storage holds the rest. The services whose end was not confirmed are named afterwards, as when one service is
-      // removed.
-      unconfirmed = [...new Set([...(await revokeAll(sessionsToEnd(live, storedSessions(await store.all())))), ...late])];
+      // removed. The sessions that signing out or removing a service kept because OpenAI did not confirm their end are
+      // tried once more too; their record goes with everything else.
+      const raw = await store.all();
+      const sessions = sessionsToEnd(live, storedSessions(raw));
+      const tokens = new Set(sessions.map((session) => session.auth.refreshToken));
+      const pending = [...revocations, ...readRevocations(raw[KEY_PENDING_REVOCATIONS])]
+        .filter((item) => {
+          const fresh = !tokens.has(item.refreshToken);
+          tokens.add(item.refreshToken);
+          return fresh;
+        })
+        .map((item) => ({ name: item.name, auth: { clientId: item.clientId, refreshToken: item.refreshToken } }));
+      unconfirmed = [...new Set([...(await revokeAll([...sessions, ...pending])), ...late])];
       await store.clear();
       kept = await releaseEverything();
       app = null;

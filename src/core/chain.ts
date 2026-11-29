@@ -201,14 +201,30 @@ export async function runChain(
       result.cancelled = true;
       break;
     }
+    // The fields the request is made of, read with it, before anything is awaited (see createAi.score).
+    const request = requestOf(point);
+    /**
+     * False once what this request got (a failure of `kind`, or an answer for null) may not change the service any
+     * more: it was edited while the request ran, so that the result is about a configuration that is gone, or another
+     * request held it meanwhile. A hold and its diagnostic give way only to a result as strong: a hold after a tool call
+     * to another tool call, a hold after a failure of the sample to a failure that needs the user.
+     */
+    const mayChange = (kind: FailureKind | null): boolean => {
+      if (!sameRequest(point, request)) {
+        return false;
+      }
+      if (onToolHold(point)) {
+        return kind === "tool";
+      }
+      return !onHold(point) || (kind !== null && ATTENTION.has(kind));
+    };
     try {
-      // The fields the request is made of, read with it, before anything is awaited (see createAi.score).
-      const request = requestOf(point);
       const value = await score(point);
       if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
         throw new AccessPointError("transient", DIAGNOSTICS.invalidScore);
       }
-      if (point.lastError !== "" || point.cooldownUntil !== 0) {
+      // A service that needs attention meanwhile keeps its diagnostic; its answer does not count anyway (see verdictHolds).
+      if (mayChange(null) && !point.needsAttention && (point.lastError !== "" || point.cooldownUntil !== 0)) {
         point.lastError = "";
         point.cooldownUntil = 0;
         result.stateChanged = true;
@@ -223,8 +239,8 @@ export async function runChain(
       }
       let failure = asFailure(error);
       result.attempts.push({ accessPoint: point.name, error: failure.message });
-      point.lastError = failure.message;
-      if (PROBED.has(failure.kind) && options.probe !== undefined) {
+      let diagnostic = failure.message;
+      if (PROBED.has(failure.kind) && options.probe !== undefined && mayChange(failure.kind)) {
         // The failure counts for this message only, unless the sample fails too.
         const sample = await options.probe(point).then(
           () => null,
@@ -233,9 +249,14 @@ export async function runChain(
         failure = sample ?? new AccessPointError("transient", failure.message);
         if (sample !== null && ATTENTION.has(sample.kind)) {
           // What the sample got is why the service needs the user: its remedy is read from it.
-          point.lastError = sample.message;
+          diagnostic = sample.message;
         }
       }
+      if (!mayChange(failure.kind)) {
+        // Edited, or held by another request, while this one or its sample ran: that stays as it is.
+        continue;
+      }
+      point.lastError = diagnostic;
       if (failure.kind === "quota") {
         point.cooldownUntil = now() + cooldownMs(failure.retryAfterMs);
       } else if (ATTENTION.has(failure.kind)) {

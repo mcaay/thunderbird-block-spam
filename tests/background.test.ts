@@ -6,6 +6,7 @@ import { CHATGPT_MODELS_URL, CHATGPT_RESPONSES_URL } from "../src/ai/chatgpt";
 import { CHATGPT_ORIGINS, DISCOVERY_URL, ISSUER, JWKS_URL, TOKEN_URL } from "../src/ai/chatgptAuth";
 import { destinationOf } from "../src/ai/presets";
 import { KEY_ACCESS_POINTS, KEY_ATTENTION_NOTIFIED, KEY_ENTRIES, KEY_LAST_COMMAND, KEY_META, KEY_PROTECTION_WISH, KEY_SETTINGS } from "../src/core/keys";
+import { rawDataWithoutSecrets } from "../src/core/rawData";
 import { defaultSettings } from "../src/core/settings";
 import type { AccessPoint, LogEntry } from "../src/core/types";
 import { FakeBrowser, FakeEvent, loadBackground } from "./helpers/browser";
@@ -279,6 +280,56 @@ describe("reset", () => {
     expect(await finishing).toMatchObject({ ok: false });
     expect(openai.revoked()).toEqual(["refresh-new"]);
     expect(fake.storage[KEY_ACCESS_POINTS]).toBeUndefined();
+  });
+
+  it("ends a sign-in that is still being opened: its tab closes and nothing of it is stored, also when it is cancelled, its service is removed or a new one starts", async () => {
+    for (const ending of ["reset", "remove", "replace", "cancel"] as const) {
+      const plan = accessPoint({ id: "plan", type: "chatgpt", endpoint: "https://api.openai.com/v1/responses", model: "gpt-6-luna", apiKey: "" });
+      const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [plan] });
+      for (const origin of CHATGPT_ORIGINS) {
+        fake.granted.add(origin);
+      }
+      const openai = await fakeOpenAi();
+      const background = await loadBackground(fake, openai.http.fetch);
+      await settle();
+      // The tab of the first attempt opens only when the test lets it.
+      const tabs = fake.api.tabs as unknown as { create: (properties: { url: string }) => Promise<{ id: number }> };
+      const create = tabs.create.bind(tabs);
+      const opened = deferred<void>();
+      let first = true;
+      tabs.create = async (properties) => {
+        const tab = await create(properties);
+        if (first) {
+          first = false;
+          await opened.promise;
+        }
+        return tab;
+      };
+      const starting = background.send("startSignIn", { accessPointId: "plan", openTab: true });
+      await settleUntil(() => fake.openedTabs.length === 1);
+      if (ending === "reset") {
+        expect(await background.send("resetData", {}), ending).toMatchObject({ ok: true });
+      } else if (ending === "remove") {
+        expect(await background.send("removeAccessPoint", { id: "plan" }), ending).toMatchObject({ ok: true });
+      } else if (ending === "cancel") {
+        expect(await background.send("cancelSignIn", {}), ending).toEqual({ ok: true, result: null });
+      } else {
+        expect(await background.send("startSignIn", { accessPointId: null, openTab: false }), ending).toMatchObject({ ok: true });
+      }
+      opened.resolve();
+      expect(await starting, ending).toEqual({ ok: false, error: "signInNoneInProgress" });
+      await settle();
+      // The tab the ended attempt opened is closed again, and what is stored and shown is the newer attempt or none.
+      expect(fake.closedTabs, ending).toContain(100);
+      const status = await background.send("getStatus", {});
+      if (ending === "replace") {
+        expect((fake.storage.pendingSignIn as { accessPointId: string | null }).accessPointId).toBeNull();
+        expect(status).toMatchObject({ ok: true, result: { signIn: { accessPointId: null } } });
+      } else {
+        expect(fake.storage.pendingSignIn, ending).toBeUndefined();
+        expect(status, ending).toMatchObject({ ok: true, result: { signIn: { url: null } } });
+      }
+    }
   });
 
   it("is final: a scan that was running when it started writes nothing of the old state after it", async () => {
@@ -2110,6 +2161,8 @@ describe("import", () => {
     const reply = await background.send("importData", { file: { ...exported.result.file, accessPoints: [] }, mode: "replace" });
     expect(reply).toMatchObject({ ok: true, result: { mode: "replace", unconfirmed: ["Work plan"] } });
     expect(fake.storage[KEY_ACCESS_POINTS]).toEqual([]);
+    // Its session is kept to be ended at the next start, as when the service is removed.
+    expect(fake.storage.pendingRevocations).toEqual([{ id: "plan", name: "Work plan", clientId: "oaiapp_1", refreshToken: "refresh-1" }]);
   });
 
   /** A signed-in ChatGPT service whose access token has expired, so that a test of it renews the sign-in first. */
@@ -2417,7 +2470,41 @@ describe("ChatGPT sign-in", () => {
       await settle();
       expect(chatgptPoints(fake)[0]?.auth).toMatchObject({ refreshToken: "", accessToken: "" });
       expect(openai.revoked().sort()).toEqual(["refresh-1", "refresh-2"]);
+      // The session of the renewal whose end OpenAI did not confirm is kept to be ended later.
+      expect((fake.storage.pendingRevocations as { refreshToken: string }[] | undefined)?.map((item) => item.refreshToken), String(renewedEnds)).toEqual(renewedEnds === 200 ? undefined : ["refresh-2"]);
       expect(openai.http.requests.some((request) => request.url.endsWith("/v1/responses"))).toBe(false);
+    }
+  });
+
+  it("hands the console no token when the first model list renews the sign-in and only a new refresh token comes back", async () => {
+    const { fake, openai, background } = await setup();
+    const exchange = openai.handlers[TOKEN_URL] as Handler;
+    openai.handlers[TOKEN_URL] = async (request) => {
+      if (request.form.grant_type === "refresh_token") {
+        return jsonResponse({ refresh_token: "refresh-kept-secret" });
+      }
+      // An access token that is due for renewal at once.
+      const body = (await (await exchange(request)).json()) as Record<string, unknown>;
+      return jsonResponse({ ...body, expires_in: 60 });
+    };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const callback = await startSignIn(background, openai.session);
+      openai.release();
+      expect(await background.send("finishSignIn", { url: callback })).toEqual({ ok: true, result: null });
+      // The token is kept, so that the session can be ended later.
+      expect(chatgptPoints(fake)[0]?.auth).toMatchObject({ accessToken: "", refreshToken: "refresh-kept-secret" });
+      expect(warn.mock.calls.some((args) => String(args[0]).includes("model list"))).toBe(true);
+      const text = (value: unknown): string =>
+        value instanceof Error ? JSON.stringify({ ...value, message: value.message, stack: value.stack }) : typeof value === "string" ? value : JSON.stringify(value);
+      for (const args of warn.mock.calls) {
+        for (const arg of args) {
+          expect(text(arg)).not.toContain("refresh-kept-secret");
+          expect(text(arg)).not.toContain("refresh-new");
+        }
+      }
+    } finally {
+      warn.mockRestore();
     }
   });
 });
@@ -3002,9 +3089,10 @@ describe("the permission to send mail, withdrawn in Thunderbird", () => {
   });
 
   it("needs both on a new installation before anything is sent", async () => {
-    // A new installation starts without services, so it is marked false; a service added since has the host alone.
+    // A new installation starts without services, so it is marked false; a service added since was saved through its
+    // consent dialog, and has its destination and the host alone.
     for (const dataCollection of [new Set<string>(), new Set(["personalCommunications"])]) {
-      const { fake, background, http } = await setup(dataCollection, { consentBeforePrompt: false });
+      const { fake, background, http } = await setup(dataCollection, { consentBeforePrompt: false, approvedDestinations: [destinationOf(collector)] });
       expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({
         ok: true,
         result: { ok: false, error: "the permission to send mail to AI services was withdrawn in Thunderbird" },
@@ -3023,7 +3111,7 @@ describe("the permission to send mail, withdrawn in Thunderbird", () => {
 
   it("keeps the services of a new installation working when its Thunderbird starts to ask only later", async () => {
     // Agreed to in the add-on while Thunderbird had no data collection permissions: that consent came before it asked.
-    const { fake, background, http } = await setup(null, { consentBeforePrompt: false });
+    const { fake, background, http } = await setup(null, { consentBeforePrompt: false, approvedDestinations: [destinationOf(collector)] });
     expect(await background.send("testAccessPoint", { id: "collector" })).toMatchObject({ ok: true, result: { ok: true } });
     expect(fake.storage.consentBeforePrompt).toBe(true);
     fake.dataCollection = new Set();
@@ -3316,6 +3404,46 @@ describe("the destinations agreed to", () => {
     expect(http.requests.map((request) => [request.credentials, request.headers["accept-language"], request.headers["user-agent"]])).toEqual([
       ["omit", "en", expect.stringMatching(/^Mozilla\/5\.0 Thunderbird(\/\d+)?$/)],
     ]);
+    // Done once, in one write with its marker: a record that goes missing since approves nothing.
+    expect(fake.storage).toMatchObject({ consentBeforePrompt: true, consentRecorded: true });
+    const restored = new FakeBrowser(fake.storage);
+    restored.granted.add("http://localhost/*");
+    delete restored.storage.approvedDestinations;
+    const again = await loadBackground(restored, http.fetch);
+    await settle();
+    expect(await again.send("testAccessPoint", { id: "ollama" })).toMatchObject({ ok: true, result: { ok: false } });
+    expect(http.requests).toHaveLength(1);
+    expect(restored.storage.approvedDestinations).toBeUndefined();
+  });
+
+  it("count on no other profile when their record is missing: the service is approved again by its Save, and no consent is carried over", async () => {
+    // Stored by a later version (it holds keys 1.0.5 never wrote), with the records of consent gone, as a partial restore leaves it.
+    for (const later of [{ passedSenders: { addresses: [], domains: [] } }, { consentRecorded: true }, { scoringLedger: [] }, { keyOfALaterVersion: 1 }]) {
+      const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [ollama], ...later });
+      fake.granted.add("http://localhost/*");
+      const http = fakeFetch(answer);
+      const background = await loadBackground(fake, http.fetch);
+      await settle();
+      const name = Object.keys(later)[0] ?? "";
+      expect(await background.send("testAccessPoint", { id: "ollama" }), name).toMatchObject({ ok: true, result: { ok: false } });
+      expect(http.requests, name).toHaveLength(0);
+      expect(fake.storage.approvedDestinations, name).toBeUndefined();
+      // Saved through its consent dialog: approved, and it works again.
+      const definition = { type: "openai-chat", name: "Ollama", enabled: true, endpoint: ollama.endpoint, model: ollama.model } as const;
+      expect(await background.send("saveAccessPoint", { id: "ollama", definition, apiKey: null, base: baseOf(fake, "ollama"), approved: destinationOf(ollama) }), name).toMatchObject({ ok: true });
+      expect(await background.send("testAccessPoint", { id: "ollama" }), name).toMatchObject({ ok: true, result: { ok: true } });
+      expect(http.requests, name).toHaveLength(1);
+    }
+    // Consent given before Thunderbird asked is not carried over either: where Thunderbird asks, both permissions are needed.
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [ollama], approvedDestinations: [destinationOf(ollama)] });
+    fake.granted.add("http://localhost/*");
+    fake.dataCollection = new Set();
+    const http = fakeFetch(answer);
+    const background = await loadBackground(fake, http.fetch);
+    await settle();
+    expect(await background.send("testAccessPoint", { id: "ollama" })).toMatchObject({ ok: true, result: { ok: false, error: "the permission to send mail to AI services was withdrawn in Thunderbird" } });
+    expect(http.requests).toHaveLength(0);
+    expect(fake.storage.consentBeforePrompt).toBeUndefined();
   });
 
   it("send nothing to another port or path of an allowed host until the service is saved in the editor", async () => {
@@ -3390,6 +3518,98 @@ describe("the destinations agreed to", () => {
     expect(stored(fake)[0]).toMatchObject({ endpoint: moved.endpoint, enabled: false });
     expect(fake.storage.approvedDestinations).toEqual([destinationOf(moved)]);
     expect((await background.send("setAccessPointEnabled", { id: "ollama", enabled: "no" } as never)).ok).toBe(false);
+  });
+
+  it("change where mail goes only once the Save is stored: a write that fails leaves the previous service in use", async () => {
+    const now = Date.now();
+    const settings = { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000 };
+    const collector = accessPoint({ id: "ai", name: "Collector", type: "openai-chat", endpoint: COLLECTOR, model: "model-1", apiKey: "" });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: settings, [KEY_ACCESS_POINTS]: [collector], [KEY_META]: SCANNED_META, approvedDestinations: [destinationOf(collector)] });
+    fake.granted.add("https://collector.example/*");
+    // The consent dialog of the edit obtained the new host.
+    fake.granted.add("https://elsewhere.example/*");
+    const strangers = [7, 8].map((id) => ({ ...FakeBrowser.header(id, `Mike <mike${id}@outreach.example>`), date: new Date(now) }));
+    const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.1" } }] }));
+    const background = await loadBackground(fake, http.fetch);
+    await settle();
+    // The Save of a new address is being stored, and is refused, while a message from an unknown sender waits.
+    const local = fake.api.storage.local as unknown as { set: (items: Record<string, unknown>) => Promise<void> };
+    const write = local.set;
+    const refused = deferred<void>();
+    local.set = async (items) => {
+      if (JSON.stringify(items[KEY_ACCESS_POINTS] ?? "").includes("elsewhere.example")) {
+        await refused.promise;
+        throw new Error("disk full");
+      }
+      await write(items);
+    };
+    const moved = { type: "openai-chat", name: "Collector", enabled: true, endpoint: "https://elsewhere.example/v1", model: "model-1" } as const;
+    const saving = background.send("saveAccessPoint", { id: "ai", definition: moved, apiKey: null, approved: destinationOf(moved), base: baseOf(fake, "ai") });
+    await settle();
+    const arrive = (stranger: (typeof strangers)[number]): void => {
+      fake.folderMessages.set("f-inbox", [stranger]);
+      background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, stranger.folder, { id: null, messages: [stranger] });
+    };
+    // The first one waits behind the write, which is refused.
+    arrive(strangers[0] as (typeof strangers)[number]);
+    await settle();
+    refused.resolve();
+    expect(await saving).toMatchObject({ ok: false, error: "disk full" });
+    await settleUntil(() => http.requests.length > 0);
+    arrive(strangers[1] as (typeof strangers)[number]);
+    await settleUntil(() => http.requests.length > 1);
+    // Both messages went to the service as it was: the one that waited for the write, and the one after it.
+    expect(http.requests.map((request) => new URL(request.url).host)).toEqual(["collector.example", "collector.example"]);
+    expect(stored(fake)[0]).toMatchObject({ endpoint: COLLECTOR });
+    expect(fake.storage.approvedDestinations).toEqual([destinationOf(collector)]);
+    // Stored at the next Save, it is the new address that gets the mail.
+    local.set = write;
+    expect(await background.send("saveAccessPoint", { id: "ai", definition: moved, apiKey: null, approved: destinationOf(moved), base: baseOf(fake, "ai") })).toMatchObject({ ok: true });
+    expect(stored(fake)[0]).toMatchObject({ endpoint: moved.endpoint });
+    expect(fake.storage.approvedDestinations).toEqual([destinationOf(moved)]);
+  });
+
+  it("switch a service on, or change their order, only once that is stored", async () => {
+    const now = Date.now();
+    const settings = { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000 };
+    const first = accessPoint({ id: "first", name: "First", type: "openai-chat", endpoint: COLLECTOR, model: "model-1", apiKey: "", enabled: false });
+    const second = accessPoint({ id: "second", name: "Second", type: "openai-chat", endpoint: "https://elsewhere.example/v1", model: "model-1", apiKey: "" });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: settings, [KEY_ACCESS_POINTS]: [first, second], [KEY_META]: SCANNED_META, approvedDestinations: [destinationOf(first), destinationOf(second)] });
+    fake.granted.add("https://collector.example/*");
+    fake.granted.add("https://elsewhere.example/*");
+    const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.1" } }] }));
+    const background = await loadBackground(fake, http.fetch);
+    await settle();
+    const local = fake.api.storage.local as unknown as { set: (items: Record<string, unknown>) => Promise<void> };
+    const write = local.set;
+    const refusing = (refuse: boolean): void => {
+      local.set = async (items) => {
+        if (refuse && KEY_ACCESS_POINTS in items) {
+          throw new Error("disk full");
+        }
+        await write(items);
+      };
+    };
+    const hostOfNext = async (id: number): Promise<string> => {
+      const stranger = { ...FakeBrowser.header(id, `Mike <mike${id}@outreach.example>`), date: new Date(now) };
+      fake.folderMessages.set("f-inbox", [stranger]);
+      const before = http.requests.length;
+      background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, stranger.folder, { id: null, messages: [stranger] });
+      await settleUntil(() => http.requests.length > before);
+      return new URL(http.requests.at(-1)?.url ?? "").host;
+    };
+    // A refused switch leaves the first service off: the message goes to the only one that is on.
+    refusing(true);
+    expect(await background.send("setAccessPointEnabled", { id: "first", enabled: true })).toMatchObject({ ok: false, error: "disk full" });
+    refusing(false);
+    expect(await hostOfNext(7)).toBe("elsewhere.example");
+    expect(await background.send("setAccessPointEnabled", { id: "first", enabled: true })).toMatchObject({ ok: true });
+    // A refused move leaves the order: the message goes to the first service, as stored.
+    refusing(true);
+    expect(await background.send("moveAccessPoint", { id: "second", direction: -1 })).toMatchObject({ ok: false, error: "disk full" });
+    refusing(false);
+    expect(await hostOfNext(8)).toBe("collector.example");
+    expect(stored(fake).map((point) => [point.id, point.enabled])).toEqual([["first", true], ["second", true]]);
   });
 
   it("switch a service on with the checkbox only when it holds what it needs, as Save checks it", async () => {
@@ -3605,6 +3825,96 @@ describe("a sign-in and its service", () => {
     const second = await background.send("startSignIn", { accessPointId: null, openTab: true });
     expect(second.ok && hostOf(second.result.url)).not.toBe(first);
     await settle();
+  });
+
+  it("keeps the session that Sign out or removal ended until OpenAI confirms it, and says it ended only then", async () => {
+    const signedIn = (id: string, token: string): AccessPoint =>
+      accessPoint({ ...plan, id, name: `Plan ${id}`, auth: { ...(plan.auth as NonNullable<AccessPoint["auth"]>), refreshToken: token, accessToken: "a", expiresAt: Date.now() + 3_600_000 } });
+    for (const how of ["signOut", "removeAccessPoint"] as const) {
+      const { fake, openai, background } = await setup([signedIn("plan", "refresh-kept")]);
+      await settle();
+      let confirms = false;
+      openai.handlers[REVOKE_URL] = () => new Response("", { status: confirms ? 200 : 503 });
+      expect(await background.send(how, { id: "plan" }), how).toEqual({ ok: true, result: { revocationConfirmed: false } });
+      // The host of the issuer stays while a session waits to be ended there, also when its service is gone.
+      expect(fake.granted.has("https://auth.openai.com/*"), how).toBe(true);
+      // The service holds no token any more; the private record does, and the raw data and the export leave it out.
+      expect(JSON.stringify(fake.storage[KEY_ACCESS_POINTS]), how).not.toContain("refresh-kept");
+      expect(fake.storage.pendingRevocations, how).toEqual([{ id: "plan", name: "Plan plan", clientId: "oaiapp_old", refreshToken: "refresh-kept" }]);
+      expect(JSON.stringify(rawDataWithoutSecrets(fake.storage)), how).not.toContain("refresh-kept");
+      const exported = await background.send("exportData", {});
+      expect(JSON.stringify(exported), how).not.toContain("refresh-kept");
+      // Sign out again and a restart try it again: it is said to have ended only once OpenAI confirms it.
+      if (how === "signOut") {
+        expect(await background.send("signOut", { id: "plan" })).toEqual({ ok: true, result: { revocationConfirmed: false } });
+      }
+      const restarted = new FakeBrowser(fake.storage);
+      const again = fakeFetch(openai.handlers);
+      await loadBackground(restarted, again.fetch);
+      await settle();
+      expect(again.requests.filter((request) => request.url === REVOKE_URL).map((request) => request.form.token), how).toEqual(["refresh-kept"]);
+      expect(restarted.storage.pendingRevocations, how).toHaveLength(1);
+      confirms = true;
+      const resumed = new FakeBrowser(restarted.storage);
+      const resumedBackground = await loadBackground(resumed, fakeFetch(openai.handlers).fetch);
+      await settleUntil(() => resumed.storage.pendingRevocations === undefined);
+      expect(resumed.storage.pendingRevocations, how).toBeUndefined();
+      if (how === "signOut") {
+        expect(await resumedBackground.send("signOut", { id: "plan" })).toEqual({ ok: true, result: { revocationConfirmed: true } });
+      }
+    }
+  });
+
+  it("drops a kept session of the account that signs in again, without ending it", async () => {
+    const kept = { id: "plan", name: "ChatGPT plan", clientId: "oaiapp_old", refreshToken: "refresh-kept" };
+    const { fake, openai, background } = await setup([plan], { pendingRevocations: [kept] });
+    openai.handlers[REVOKE_URL] = () => new Response("", { status: 503 });
+    await settle();
+    // The start tried it once.
+    expect(openai.revoked()).toEqual(["refresh-kept"]);
+    const started = await background.send("startSignIn", { accessPointId: "plan", openTab: false });
+    if (!started.ok) {
+      throw new Error(started.error);
+    }
+    const params = new URL(started.result.url).searchParams;
+    openai.session.nonce = params.get("nonce") ?? "";
+    openai.release();
+    expect(await background.send("finishSignIn", { url: `http://127.0.0.1:1455/auth/callback?code=code-1&state=${params.get("state") ?? ""}` })).toEqual({ ok: true, result: null });
+    // Signing in again replaces that session without revoking it: revoking the earlier grant may end the new one too.
+    expect(fake.storage.pendingRevocations ?? []).toEqual([]);
+    expect(openai.revoked()).toEqual(["refresh-kept"]);
+    expect(chatgptPoints(fake)[0]?.auth).toMatchObject({ clientId: "oaiapp_old", refreshToken: "refresh-new" });
+  });
+
+  it("tries a kept session once more on Reset, names it when OpenAI does not confirm it, and deletes the record", async () => {
+    const { fake, openai, background } = await setup([], { pendingRevocations: [{ id: "gone", name: "Old plan", clientId: "oaiapp_old", refreshToken: "refresh-kept" }] });
+    openai.handlers[REVOKE_URL] = () => new Response("", { status: 503 });
+    await settle();
+    expect(await background.send("resetData", {})).toEqual({ ok: true, result: { unconfirmed: ["Old plan"], kept: [] } });
+    expect(openai.revoked().filter((token) => token === "refresh-kept").length).toBeGreaterThanOrEqual(2);
+    expect(fake.storage.pendingRevocations).toBeUndefined();
+  });
+
+  it("keeps the session a Sign out ended when its write fails, so that Sign out again ends it", async () => {
+    const signedIn = accessPoint({ ...plan, auth: { ...(plan.auth as NonNullable<AccessPoint["auth"]>), refreshToken: "refresh-kept", accessToken: "a", expiresAt: Date.now() + 3_600_000 } });
+    const { fake, openai, background } = await setup([signedIn]);
+    await settle();
+    const local = fake.api.storage.local as { set: (items: Record<string, unknown>) => Promise<void> };
+    const set = local.set;
+    local.set = async (items) => {
+      if (KEY_ACCESS_POINTS in items) {
+        throw new Error("disk full");
+      }
+      await set(items);
+    };
+    expect(await background.send("signOut", { id: "plan" })).toMatchObject({ ok: false });
+    expect(openai.revoked()).toEqual([]);
+    local.set = set;
+    // The retry posts the token kept in memory, not the empty one of the signed-out service.
+    expect(await background.send("signOut", { id: "plan" })).toEqual({ ok: true, result: { revocationConfirmed: true } });
+    expect(openai.revoked()).toEqual(["refresh-kept"]);
+    expect(fake.storage.pendingRevocations).toBeUndefined();
+    expect(chatgptPoints(fake)[0]?.auth).toMatchObject({ refreshToken: "" });
   });
 
   it("is restored after a restart only when it holds up in full", async () => {

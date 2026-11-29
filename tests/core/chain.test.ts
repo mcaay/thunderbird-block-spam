@@ -224,6 +224,78 @@ describe("chain", () => {
     expect(list[0]).toMatchObject({ needsAttention: true, hold: "tool", lastError: "the answer asked to use a tool" });
   });
 
+  it("keeps a hold after a tool call and its diagnostic against a weaker result of another request, in either order", async () => {
+    const tool = new AccessPointError("tool", "the answer asked to use a tool");
+    const setup = new AccessPointError("setup", "HTTP 404: model_not_found");
+    const gate = (): { promise: Promise<void>; open: () => void } => {
+      let open: () => void = () => undefined;
+      const promise = new Promise<void>((done) => {
+        open = done;
+      });
+      return { promise, open };
+    };
+    for (const order of ["tool first", "sample first"]) {
+      const shared = accessPoint({ id: "a", name: "A" });
+      const sampled = gate();
+      const answered = gate();
+      const probe = async (): Promise<number> => {
+        await sampled.promise;
+        throw setup;
+      };
+      // Both requests start while the service is available: the first fails in a way that is probed and its sample
+      // fails too, the second gets an answer that asked to use a tool.
+      const first = runChain([shared], async () => Promise.reject(setup), () => NOW, { probe });
+      const second = runChain(
+        [shared],
+        async () => {
+          await answered.promise;
+          throw tool;
+        },
+        () => NOW,
+        { probe },
+      );
+      await new Promise((done) => setImmediate(done));
+      if (order === "tool first") {
+        answered.open();
+        await second;
+        sampled.open();
+        await first;
+      } else {
+        sampled.open();
+        await first;
+        expect(shared).toMatchObject({ needsAttention: true, hold: "sample", lastError: "HTTP 404: model_not_found" });
+        answered.open();
+        await second;
+      }
+      expect(shared, order).toMatchObject({ needsAttention: true, hold: "tool", lastError: "the answer asked to use a tool" });
+      expect(onToolHold(shared)).toBe(true);
+    }
+  });
+
+  it("changes nothing of a service that was edited while its request ran: the result is about a configuration that is gone", async () => {
+    for (const reply of [new AccessPointError("tool", "the answer asked to use a tool"), unauthorized(), quota(60_000), 0.4]) {
+      const shared = accessPoint({ id: "a", name: "A", lastError: "earlier" });
+      const result = await runChain(
+        [shared],
+        async (point) => {
+          // Saved with another model while the request ran.
+          point.model = "another-model";
+          point.lastError = "";
+          if (reply instanceof Error) {
+            throw reply;
+          }
+          return reply;
+        },
+        () => NOW,
+        { probe: async () => Promise.reject(unauthorized()) },
+      );
+      expect(shared, String(reply)).toMatchObject({ needsAttention: false, cooldownUntil: 0, lastError: "" });
+      expect(shared.hold).toBeUndefined();
+      // Such an answer decides nothing either.
+      expect(result.verdict === null || !verdictHolds(result.verdict, [shared])).toBe(true);
+    }
+  });
+
   it("carries the service of a verdict, which counts only while that service is switched on, not held and unchanged", async () => {
     const list = points();
     const result = await runChain(list, scorer({ a: 0.95 }).score, () => NOW);

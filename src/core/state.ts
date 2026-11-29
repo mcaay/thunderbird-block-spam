@@ -624,6 +624,11 @@ export class AppState {
     await this.put({ ...extra, [KEY_ACCESS_POINTS]: this.accessPoints });
   }
 
+  /** Stores `points` as the services, staged: the caller takes them as the live ones only once this succeeded. */
+  async saveStagedAccessPoints(points: readonly AccessPoint[], extra: Record<string, unknown> = {}): Promise<void> {
+    await this.put({ ...extra, [KEY_ACCESS_POINTS]: points });
+  }
+
   async setLastTick(time: number): Promise<void> {
     this.lastTick = time;
     await this.saveMeta();

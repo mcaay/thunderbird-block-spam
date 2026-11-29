@@ -5,7 +5,7 @@ import { AccessPointError } from "../core/chain";
 import { SendCancelled } from "../core/ports";
 import type { AiPort } from "../core/ports";
 import { requestOf, sameRequest } from "../core/recent";
-import type { AccessPoint } from "../core/types";
+import type { AccessPoint, ChatGptAuth } from "../core/types";
 import { scoreAnthropic } from "./anthropic";
 import { listChatGptModels, scoreChatGpt } from "./chatgpt";
 import type { FetchLike } from "./http";
@@ -35,6 +35,8 @@ interface AiDeps {
    * whose address can be edited. A host permission covers every port and path of a host; this does not.
    */
   destinationApproved: (destination: string) => boolean;
+  /** Ends a session a renewal got after its sign-in had ended, see ChatGptDeps.endSession. */
+  endSession?: (point: AccessPoint, session: Pick<ChatGptAuth, "clientId" | "refreshToken">) => Promise<boolean>;
 }
 
 export interface Ai extends AiPort {

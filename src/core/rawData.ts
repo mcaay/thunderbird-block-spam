@@ -6,7 +6,7 @@
 // ChatGPT sign-in registered with, and the samples the server of each account is
 // learned from.
 
-import { KEY_ACCESS_POINTS, KEY_AUTHSERV, KEY_META, KEY_PASSED, KEY_PENDING_SIGN_IN } from "./keys";
+import { KEY_ACCESS_POINTS, KEY_AUTHSERV, KEY_META, KEY_PASSED, KEY_PENDING_REVOCATIONS, KEY_PENDING_SIGN_IN } from "./keys";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -140,15 +140,17 @@ function safeServers(value: unknown): unknown {
 }
 
 /**
- * A copy of everything in storage with the API keys, the sign-in tokens and a pending sign-in left out, and the index
- * of senders whose mail passed (`passedSenders`): its digests of addresses and domains can be checked against guessed
- * contacts, and it outlasts Clear of the log. It stays in storage, where it keeps a later verdict from blocking them.
+ * A copy of everything in storage with the API keys, the sign-in tokens, a pending sign-in and the sessions whose end
+ * OpenAI did not confirm left out, and the index of senders whose mail passed (`passedSenders`): its digests of
+ * addresses and domains can be checked against guessed contacts, and it outlasts Clear of the log. It stays in storage, where it keeps a later verdict from blocking them.
  * The installation id, the client id of every ChatGPT sign-in and the samples the server of each account is learned
  * from are left out as well; the settings, the lists and the log stay as stored.
  */
 export function rawDataWithoutSecrets(raw: Record<string, unknown>): Record<string, unknown> {
   const copy: Record<string, unknown> = { ...raw };
   delete copy[KEY_PENDING_SIGN_IN];
+  // The refresh tokens of sessions whose end OpenAI did not confirm yet.
+  delete copy[KEY_PENDING_REVOCATIONS];
   delete copy[KEY_PASSED];
   if (KEY_META in raw) {
     copy[KEY_META] = safeMeta(raw[KEY_META]);

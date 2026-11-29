@@ -30,6 +30,16 @@ export const KEY_PASSED = "passedSenders";
 export const KEY_PENDING_DISPATCHES = "pendingDispatches";
 /** Which server writes the Authentication-Results headers of each account, see AuthServMemory. */
 export const KEY_AUTHSERV = "authservIds";
+/**
+ * True once the records of consent (KEY_APPROVED_DESTINATIONS, KEY_CONSENT_BEFORE_PROMPT) were made for the services of
+ * a profile stored by version 1.0.5: from then on a missing record approves nothing.
+ */
+export const KEY_CONSENT_RECORDED = "consentRecorded";
+/**
+ * The ChatGPT sessions that signing out or removing a service ended here and OpenAI did not confirm as ended yet, with
+ * their refresh tokens. Private: never exported, never in the raw data, and removed by Reset after it tried them.
+ */
+export const KEY_PENDING_REVOCATIONS = "pendingRevocations";
 export const PREFIX_PROCESSED_IN = "processed:in:";
 export const PREFIX_PROCESSED_SENT = "processed:sent:";
 export const PREFIX_LOG = "log:";
