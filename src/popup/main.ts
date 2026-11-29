@@ -311,9 +311,8 @@ async function legacyEntryIsThis(sender: SenderInfo | null): Promise<boolean> {
   }
 }
 
-/** What Block Spam decided about the selected message, as a row that opens its entry in the log. */
-function decisionOf(sender: SenderInfo, legacy: boolean): HTMLElement | null {
-  const entry = decisionEntry(sender, legacy);
+/** What Block Spam decided about the selected message (see decisionEntry), as a row that opens its entry in the log. */
+function decisionOf(entry: LogEntry | undefined): HTMLElement | null {
   if (entry === undefined) {
     return null;
   }
@@ -371,7 +370,8 @@ async function drawSelection(tabId: number | null, quiet = false): Promise<void>
   const unchanged = (command: CommandName): boolean => sender?.unchanged.includes(command) === true;
   // A message the receiving server says was forged: trusting its sender also lets forged mail from it in, and the
   // trust buttons say so.
-  const forged = !many && sender !== null && decisionEntry(sender, legacy)?.forged === true;
+  const decided = !many && sender !== null ? decisionEntry(sender, legacy) : undefined;
+  const forged = decided?.forged === true;
   const title = (command: CommandName): string => {
     const target = sender?.effects[command]?.target;
     if (forged && command.startsWith("trust") && target !== undefined) {
@@ -414,7 +414,7 @@ async function drawSelection(tabId: number | null, quiet = false): Promise<void>
       // What the lists say about this sender, and what was decided about this very message.
       parts.push(listLine(sender.deciding));
     }
-    parts.push(decisionOf(sender, legacy));
+    parts.push(decisionOf(decided));
     if (sender.address === "") {
       parts.push(h("p", { class: "description", text: t("popupUnknownSender") }));
     } else if (sender.domainTarget?.kind === "domain") {
@@ -672,10 +672,12 @@ function watchWish(waiting: boolean): void {
 }
 
 async function draw(): Promise<void> {
-  const [status, stored, keys] = await Promise.all([
+  // When the accounts cannot be read, the problems of the AI services are still found, and the popup does not claim that there is no account.
+  const [status, stored, keys, accounts] = await Promise.all([
     send("getStatus", {}),
     browser.storage.local.get([KEY_SETTINGS, KEY_ACCESS_POINTS]),
     loadShortcutKeys().catch(() => shortcuts),
+    accountFacts().catch(() => null),
   ]);
   shortcuts = keys;
   // Settings stored by an older version lack the settings added since: they are read with their defaults.
@@ -692,8 +694,6 @@ async function draw(): Promise<void> {
   const scanned = status.scanComplete;
   // The popup points at setup until then, or until protection was switched on without it.
   const setupDone = scanned || settings.protection;
-  // When the accounts cannot be read, the problems of the AI services are still found, and the popup does not claim that there is no account.
-  const accounts = await accountFacts().catch(() => null);
   const problems = await currentProblems(settings, accessPoints, accounts ?? [], status);
   const shown = protectionState({
     invalid: false,
