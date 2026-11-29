@@ -3,8 +3,10 @@
 
 import { isPublic, normalizeAddress, ownDomains, parseSender } from "./address";
 import { AccessPointError } from "./chain";
-import { applyCommand, commandEffect, COMMANDS, commandTarget, undoneEntries } from "./commands";
-import type { CommandMessage, CommandName, CommandPlan, UndoneEntry } from "./commands";
+import { COMMANDS } from "./commandNames";
+import type { CommandName } from "./commandNames";
+import { applyCommand, commandEffect, commandTarget, undoneEntries } from "./commands";
+import type { CommandMessage, CommandPlan, UndoneEntry } from "./commands";
 import { decideMessage, errorText, isDeferred, MessageReader, REASONS, scorePayload } from "./decision";
 import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";

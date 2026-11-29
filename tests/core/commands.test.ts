@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { COMMANDS, isCommandName } from "../../src/core/commands";
+import { COMMANDS, isCommandName } from "../../src/core/commandNames";
 import { entryKey } from "../../src/core/lists";
-import { KEY_ENTRIES } from "../../src/core/state";
+import { KEY_ENTRIES } from "../../src/core/keys";
 import type { Entry } from "../../src/core/types";
 import { reload } from "../helpers/fakes";
 import { harness, INBOX1, INBOX2, JUNK1, JUNK2, SCREEN1 } from "../helpers/harness";

@@ -19,9 +19,6 @@ export const LOG_MESSAGE_ID_LIMIT = 300;
  */
 export const REASON_UNDECIDED = "undecided";
 
-export { EMPTY_LOG_META, logChunkKey } from "./keys";
-export type { LogMeta } from "./keys";
-
 /** The entry about a message in an account of this name, with nothing decided: `fields` on top of the empty values. */
 export function logEntry(message: MessageInfo, time: number, account: string, fields: Partial<LogEntry> = {}): LogEntry {
   return {
@@ -140,5 +137,3 @@ function sentToIds(record: Record<string, unknown>, path: string): Pick<LogEntry
   }
   return { sentToIds: ids };
 }
-
-export { logEntryKey } from "./keys";

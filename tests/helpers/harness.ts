@@ -2,7 +2,7 @@
 
 import { AccessPointError } from "../../src/core/chain";
 import { Engine } from "../../src/core/engine";
-import { logChunkKey } from "../../src/core/log";
+import { logChunkKey } from "../../src/core/keys";
 import type { AiPort } from "../../src/core/ports";
 import type { AppState } from "../../src/core/state";
 import type { AccessPoint, FolderRef, LogEntry } from "../../src/core/types";

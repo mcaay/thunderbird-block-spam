@@ -3,7 +3,7 @@
 
 import type { AccessPointDefinition } from "../ai/presets";
 import type { ModelOption } from "../ai/openaiChat";
-import type { CommandName } from "../core/commands";
+import type { CommandName } from "../core/commandNames";
 import type { SettingsPatch } from "../core/edit";
 import type {
   AccessPointTestResult,
@@ -301,4 +301,3 @@ export async function send<Name extends RequestName>(
   return reply.result;
 }
 
-export { KEY_PENDING_SIGN_IN } from "../core/keys";

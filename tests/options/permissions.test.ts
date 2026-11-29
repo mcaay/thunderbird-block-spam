@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
-  DATA_COLLECTION,
   detectPermissionSupport,
   LOOPBACK_ORIGIN,
   mailConsentMissing,
@@ -9,6 +8,7 @@ import {
   requestAccess,
   resetPermissionSupport,
 } from "../../src/options/permissions";
+import { DATA_COLLECTION } from "../../src/tb/dataCollection";
 
 interface Request {
   origins?: string[];

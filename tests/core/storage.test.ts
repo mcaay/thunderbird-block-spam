@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { applySettingsPatch } from "../../src/core/edit";
-import { appendLog, EMPTY_LOG_META, LOG_CHUNK_SIZE, LOG_MAX_CHUNKS, LOG_MAX_ENTRIES, logChunkKey, validateLogEntry } from "../../src/core/log";
-import type { LogMeta } from "../../src/core/log";
+import { EMPTY_LOG_META, KEY_ENTRIES, KEY_SETTINGS, logChunkKey } from "../../src/core/keys";
+import type { LogMeta } from "../../src/core/keys";
+import { appendLog, LOG_CHUNK_SIZE, LOG_MAX_CHUNKS, LOG_MAX_ENTRIES, validateLogEntry } from "../../src/core/log";
 import { buildPayload, BODY_LIMIT, truncateBody } from "../../src/core/payload";
 import { dayKey, legacyProcessedId, PROCESSED_PART_SIZE, processedId, ProcessedSet } from "../../src/core/processed";
 import { DEFAULT_CUTOFF, FIXED_INSTRUCTIONS, fixedInstructions, isSpam, llmInstructions, llmPayload, markerToken, parseLlmScore, parseProbability } from "../../src/core/score";
@@ -17,7 +18,7 @@ import {
   ValidationError,
   withDefaults,
 } from "../../src/core/settings";
-import { AppState, KEY_ENTRIES, KEY_SETTINGS } from "../../src/core/state";
+import { AppState } from "../../src/core/state";
 import type { LogEntry } from "../../src/core/types";
 import { BUNDLED_PUBLIC_DOMAINS } from "../../src/data/publicDomains";
 import { makeState, MemoryStore, message, NOW, reload } from "../helpers/fakes";
@@ -484,8 +485,8 @@ describe("settings and state", () => {
     state.settings.cutoff = 0.5;
     await state.saveSettings();
     await state.setLastTick(1234);
-    await state.markProcessed("in", "account1 a@b", NOW);
-    await state.markProcessed("sent", "account1 c@d", NOW);
+    await state.markProcessedMany("in", ["account1 a@b"], NOW);
+    await state.markProcessedMany("sent", ["account1 c@d"], NOW);
     await state.log(logEntry(1));
 
     const again = await reload(store);

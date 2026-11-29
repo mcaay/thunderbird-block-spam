@@ -7,13 +7,14 @@ import { checkDefinition, destinationLabel, destinationOf, endpointOrigin, FIXED
 import type { AccessPointDefinition, DefinitionProblem, Preset } from "../../ai/presets";
 import { DIAGNOSTICS } from "../../core/diagnostics";
 import { KEY_APPROVED_DESTINATIONS } from "../../core/keys";
+import { signedIn } from "../../core/problems";
 import { FIXED_INSTRUCTIONS, isSpam } from "../../core/score";
 import { DEFAULT_PROMPT } from "../../core/settings";
 import type { AccessPoint } from "../../core/types";
 import { stringsLocale, t, tCode } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
 import { beforeScanText } from "../../tb/stateText";
-import { hostGranted, refreshGrants, remedyOf, signedIn } from "../aiState";
+import { hostGranted, refreshGrants, remedyOf } from "../aiState";
 import { diagnosticSentence } from "../diagnostic";
 import {
   address,

@@ -15,8 +15,6 @@ import { scoreOpenAiDecisions } from "./openaiDecisions";
 import { destinationOf, requiredOrigins } from "./presets";
 import { scoreSystemOne } from "./systemOne";
 
-export { destinationOf, requiredOrigins } from "./presets";
-
 export interface AiDeps {
   fetch: FetchLike;
   now: () => number;
@@ -154,4 +152,3 @@ export function createAi(deps: AiDeps): Ai {
   };
 }
 
-export type { ModelOption } from "./openaiChat";

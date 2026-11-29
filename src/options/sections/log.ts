@@ -5,7 +5,7 @@ import { buildPublicDomains, parseSender } from "../../core/address";
 import type { LogActionOutcome, LogActionUndo } from "../../core/engine";
 import { entriesFromArray } from "../../core/lists";
 import type { EntryMap } from "../../core/lists";
-import { logEntryKey } from "../../core/log";
+import { logEntryKey } from "../../core/keys";
 import { expectsMove, fittingAction, logOffer, secondAction } from "../../core/logAction";
 import type { LogAction } from "../../core/logAction";
 import { SCOPE_ALL } from "../../core/types";
@@ -598,7 +598,7 @@ export function logSection(): Section {
   }
 
   async function load(): Promise<void> {
-    entries = (await logReader.load()).entries;
+    entries = await logReader.load();
     draw();
   }
 

@@ -9,9 +9,6 @@ import type { AppState } from "./state";
 import { SCOPE_ALL } from "./types";
 import type { Entry, ListName, MessageInfo, Scope, Sender, Target } from "./types";
 
-export { COMMANDS, isCommandName } from "./commandNames";
-export type { CommandName } from "./commandNames";
-
 export interface CommandMessage {
   message: MessageInfo;
   effective: EffectiveSender;

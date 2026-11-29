@@ -33,8 +33,8 @@ import {
 } from "./ai/presets";
 import type { AccessPointDefinition } from "./ai/presets";
 import { buildPublicDomains, ownDomains } from "./core/address";
-import { COMMANDS, isCommandName } from "./core/commands";
-import type { CommandName } from "./core/commands";
+import { COMMANDS, isCommandName } from "./core/commandNames";
+import type { CommandName } from "./core/commandNames";
 import { errorText } from "./core/decision";
 import { applySettingsPatch, manualEntry } from "./core/edit";
 import { accountAsksAi, accountProtected, accountProtectedSince, accountWaitsForScan, chosenFolders, coverageOf, mayJoin, refusedFolders, resolveSentFolders, screeningFolderPaths, unscannedAccounts, withAccountAi, withAccountSwitch } from "./core/folders";
@@ -43,7 +43,7 @@ import { Engine, stopsBeforeNow } from "./core/engine";
 import type { CommandOutcome, CommandUndo, LogActionUndo, ScanProgress } from "./core/engine";
 import { applyImport, buildExport } from "./core/exportImport";
 import { KEY_ACCESS_POINTS, KEY_APPROVED_DESTINATIONS, KEY_ATTENTION_NOTIFIED, KEY_LAST_COMMAND, KEY_LAST_IMPORT, KEY_PROTECTION_WISH, KEY_SETTINGS } from "./core/keys";
-import { KEY_CONSENT_BEFORE_PROMPT } from "./core/keys";
+import { KEY_CONSENT_BEFORE_PROMPT, KEY_PENDING_SIGN_IN } from "./core/keys";
 import { keyOf } from "./core/lists";
 import { validateLogEntry } from "./core/log";
 import { isLogAction } from "./core/logAction";
@@ -76,7 +76,6 @@ import { hold, withKeepAlive } from "./tb/keepAlive";
 import { collect, messagePages, messagesOfTab, ThunderbirdMail } from "./tb/mail";
 import { commandLines, undoneLines } from "./tb/commandText";
 import { noVerdictOutcomeText, problemNames, servicesOutcomeText, wishOutcomeText } from "./tb/stateText";
-import { KEY_PENDING_SIGN_IN } from "./tb/protocol";
 import type {
   CommandRecord,
   CommandSource,

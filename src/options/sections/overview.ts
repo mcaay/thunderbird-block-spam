@@ -788,7 +788,7 @@ export function overviewSection(shell: Shell): Section {
       // Today's figures come from the log, and the remedies from the host permissions.
       void (async () => {
         const [log, grantsChanged] = await Promise.all([logReader.load(), refreshGrants(next.accessPoints)]);
-        const summary = summarizeDay(log.entries, startOfToday());
+        const summary = summarizeDay(log, startOfToday());
         const changed = today === null || JSON.stringify(summary) !== JSON.stringify(today);
         today = summary;
         if ((changed || grantsChanged) && model === next) {

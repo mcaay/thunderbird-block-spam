@@ -217,7 +217,7 @@ describe("tick", () => {
 
   it("prunes processed buckets after a completed tick", async () => {
     const h = await harness();
-    await h.state.markProcessed("in", "account1 old@x", h.clock.now - 40 * DAY);
+    await h.state.markProcessedMany("in", ["account1 old@x"], h.clock.now - 40 * DAY);
     await h.engine.tick();
     expect(h.state.isProcessed("in", "account1 old@x")).toBe(false);
   });
@@ -360,7 +360,7 @@ describe("tick", () => {
     h.state.accessPoints = [accessPoint()];
     const msg = h.mail.put(INBOX1, { author: "x@prospect.example", date: h.clock.now + MINUTE });
     // An earlier version recorded the message without its size.
-    await h.state.markProcessed("in", await legacyProcessedId(msg), h.clock.now);
+    await h.state.markProcessedMany("in", [await legacyProcessedId(msg)], h.clock.now);
     h.clock.now += 5 * MINUTE;
     await h.engine.tick();
     expect(h.ai.calls).toHaveLength(0);

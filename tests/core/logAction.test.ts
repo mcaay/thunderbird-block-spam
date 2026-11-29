@@ -4,7 +4,7 @@ import { expectsMove, fittingAction, isLogAction, logOffer, secondAction } from 
 import type { LogAction } from "../../src/core/logAction";
 import { backPlace, logLabel, logResult, logUndone } from "../../src/options/logLabels";
 import { ValidationError } from "../../src/core/settings";
-import { KEY_ENTRIES } from "../../src/core/state";
+import { KEY_ENTRIES } from "../../src/core/keys";
 import type { Entry, FolderRef, LogEntry } from "../../src/core/types";
 import { reload } from "../helpers/fakes";
 import type { FakeMessage } from "../helpers/fakes";

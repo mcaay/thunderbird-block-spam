@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { defaultSettings } from "../../src/core/settings";
-import { AppState, KEY_SETTINGS } from "../../src/core/state";
+import { KEY_SETTINGS } from "../../src/core/keys";
+import { AppState } from "../../src/core/state";
 import { MemoryStore } from "../helpers/fakes";
 import { bareSubject, DEFAULT_FORWARD_LABELS, extractForwardedFrom, FORWARD_LINE_LIMIT, isForwardWrapper, resolveEffectiveSender } from "../../src/core/forward";
 import type { ForwardSources } from "../../src/core/forward";

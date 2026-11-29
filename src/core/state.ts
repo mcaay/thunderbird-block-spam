@@ -41,17 +41,6 @@ import {
 } from "./settings";
 import type { AccessPoint, Entry, LogEntry, Settings } from "./types";
 
-export {
-  KEY_ACCESS_POINTS,
-  KEY_ENTRIES,
-  KEY_LOG_META,
-  KEY_META,
-  KEY_SETTINGS,
-  PREFIX_LOG,
-  PREFIX_PROCESSED_IN,
-  PREFIX_PROCESSED_SENT,
-} from "./keys";
-
 export type ProcessedKind = "in" | "sent";
 
 interface Meta {
@@ -574,10 +563,6 @@ export class AppState {
     if (part !== null) {
       writes[(kind === "in" ? PREFIX_PROCESSED_IN : PREFIX_PROCESSED_SENT) + part.key] = part.ids;
     }
-  }
-
-  async markProcessed(kind: ProcessedKind, id: string, now: number): Promise<void> {
-    await this.markProcessedMany(kind, [id], now);
   }
 
   /** Records several ids with one write. */

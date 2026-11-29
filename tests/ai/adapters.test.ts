@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createAi, destinationOf, requiredOrigins } from "../../src/ai";
+import { createAi } from "../../src/ai";
 import { ANTHROPIC_MESSAGES_URL, scoreAnthropic } from "../../src/ai/anthropic";
 import { CHATGPT_RESPONSES_URL } from "../../src/ai/chatgpt";
 import { TOKEN_URL } from "../../src/ai/chatgptAuth";
@@ -26,6 +26,7 @@ import {
   checkDefinition,
   checkImportedDefinition,
   destinationLabel,
+  destinationOf,
   earlierDestinationsOf,
   FIXED_ENDPOINTS,
   isTypedDestination,
@@ -33,6 +34,7 @@ import {
   normalizeDefinition,
   PRESET_GROUPS,
   PRESETS,
+  requiredOrigins,
   routeOf,
 } from "../../src/ai/presets";
 import { sha256Hex } from "../../src/ai/digest";

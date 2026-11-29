@@ -150,7 +150,7 @@ function drawCommand(tabId: number | null): void {
   }
   const { record } = shown;
   const refresh = async (): Promise<void> => {
-    log = (await logReader.load()).entries;
+    log = await logReader.load();
     drawRecent();
     await drawSelection(tabId);
   };
@@ -241,7 +241,7 @@ function commandButton(label: string, name: string, command: CommandName, tabId:
         lastCommand = { record: { id: "", time: Date.now(), source: "popup", lines: [errorText(error)], failed: true, undoable: false }, own: true };
       }
       drawCommand(tabId);
-      log = (await logReader.load()).entries;
+      log = await logReader.load();
       drawRecent();
       await drawSelection(tabId);
       // The buttons were drawn anew: the keyboard stays on the one that was pressed, also when it is unavailable now.
@@ -486,7 +486,7 @@ function confirmScoring(tabId: number, count: number, token: string, withoutAi: 
           summary.failed === 0 ? t("popupScoreDone", summary.scored) : summary.scored === 0 ? tn("popupScoreNone", summary.failed) : t("popupScoreDoneFailed", summary.scored, summary.failed);
         // A run in which a message got no score is not a success: its result has the warning form, and leads to the log.
         showScoreMessage(summary.selected === 0 ? t("popupNothingSelected") : done, summary.selected === 0 || summary.failed > 0, summary.selected > 0 && summary.failed > 0);
-        log = (await logReader.load()).entries;
+        log = await logReader.load();
         drawRecent();
         await drawSelection(tabId);
       } catch (error) {
@@ -676,7 +676,7 @@ async function draw(): Promise<void> {
     const { command } = await send("lastCommand", {}).catch(() => ({ command: null }));
     lastCommand = command === null ? null : { record: command, own: false };
   }
-  log = (await logReader.load()).entries;
+  log = await logReader.load();
   drawCommand(tabId);
 
   if (!setupDone) {

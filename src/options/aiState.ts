@@ -3,12 +3,9 @@
 
 import { destinationOf, requiredOrigins } from "../ai/presets";
 import { KEY_APPROVED_DESTINATIONS } from "../core/keys";
-import { remedyFor, signedIn } from "../core/problems";
+import { remedyFor } from "../core/problems";
 import type { Remedy } from "../core/problems";
 import type { AccessPoint } from "../core/types";
-
-export { signedIn };
-export type { Remedy };
 
 /** Host permission patterns and whether they are granted, as far as the page has asked. */
 const grants = new Map<string, boolean>();

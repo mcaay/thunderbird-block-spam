@@ -11,7 +11,6 @@ import { isServicePattern } from "../ai/http";
 import { DATA_COLLECTION } from "../tb/dataCollection";
 import { t } from "../tb/i18n";
 
-export { DATA_COLLECTION } from "../tb/dataCollection";
 /** Needed with webRequest to read the ChatGPT sign-in redirect. */
 export const LOOPBACK_ORIGIN = "http://127.0.0.1/*";
 const WEB_REQUEST = "webRequest";

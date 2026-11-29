@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { withAccountAi } from "../../src/core/folders";
 import { entryKey } from "../../src/core/lists";
 import { BODY_LIMIT, MAX_BODY_MESSAGE_SIZE } from "../../src/core/payload";
-import { KEY_ENTRIES } from "../../src/core/state";
+import { KEY_ENTRIES } from "../../src/core/keys";
 import type { Entry } from "../../src/core/types";
 import { accessPoint, harness, HOUR, INBOX1, INBOX2, JUNK1, quota, SCREEN1, transient } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";

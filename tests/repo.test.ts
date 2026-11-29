@@ -6,7 +6,7 @@ import path from "node:path";
 import { inflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { PRESET_GROUPS, PRESETS } from "../src/ai/presets";
-import { COMMANDS } from "../src/core/commands";
+import { COMMANDS } from "../src/core/commandNames";
 import { REASONS } from "../src/core/decision";
 import { DIAGNOSTIC_CODES } from "../src/core/diagnostics";
 import { REASON_UNDECIDED } from "../src/core/log";

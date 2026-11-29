@@ -7,7 +7,6 @@ import {
   authSample,
   checkSender,
   explicitFailure,
-  firstAuthservId,
   NO_HEADER,
   NO_ID,
   parseAuthenticationResults,
@@ -117,7 +116,7 @@ describe("the Authentication-Results headers of the account's server", () => {
   it("reads headers that name no server, as some servers write them", () => {
     const header = "spf=pass (sender IP is 192.0.2.1) smtp.mailfrom=supplier.example; dkim=pass (signature was verified) header.d=supplier.example;dmarc=pass action=none header.from=supplier.example;compauth=pass reason=100";
     expect(parseAuthenticationResults(header).authservId).toBeNull();
-    expect(firstAuthservId([header])).toBe(NO_ID);
+    expect(authSample([header]).id).toBe(NO_ID);
     expect(checkSender([header], supplier, true, NO_ID)).toEqual({ kind: "verified", domain: true });
   });
 
@@ -248,7 +247,7 @@ describe("the memory of the server that writes an account's headers", () => {
     expect(memory.usual("a3")).toBeNull();
     expect(memory.usual("a4")).toBe(OWN);
     expect(memory.usualCount("a4")).toBe(1);
-    expect(firstAuthservId(undefined)).toBe(NO_HEADER);
+    expect(authSample(undefined).id).toBe(NO_HEADER);
     expect(new AuthServMemory(null, "authservIds", "nonsense").usual("a1")).toBeNull();
   });
 });

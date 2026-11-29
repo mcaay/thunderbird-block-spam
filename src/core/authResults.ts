@@ -173,11 +173,6 @@ export const NO_HEADER = "";
 /** The first header names no server. Never an authserv-id: a "(" starts a comment, so no parsed id holds one. */
 export const NO_ID = "(none)";
 
-/** The id of the server that wrote a message's first Authentication-Results header. */
-export function firstAuthservId(values: readonly string[] | undefined): string {
-  return authSample(values).id;
-}
-
 /** What a message says about the server that writes its account's headers: the first id, and how many headers carry it from the top. */
 export interface AuthSample {
   id: string;
@@ -502,10 +497,5 @@ export class AuthServMemory {
         [...this.accounts].map(([key, value]) => [key, { usual: value.usual, samples: value.samples.map((item): StoredSample => [item.id, item.count, item.domain, item.day]) }]),
       ),
     });
-  }
-
-  /** Forgets everything, as a reset does. */
-  clear(): void {
-    this.accounts.clear();
   }
 }
