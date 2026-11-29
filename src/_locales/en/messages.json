@@ -803,6 +803,12 @@
   "scanDoneUntil": {
     "message": "Scan up to the end date finished. Messages read: $1. Entries added: $2. Mail sent after that date was not read: scan without an end date to put everyone you write to on the white list."
   },
+  "consentForwards": {
+    "message": "Mail forwarded by $1 whose original sender Block Spam cannot find is sent like mail from unknown senders, also when that sender is on your white list. To keep it on this computer, choose “$2” under $3, $4."
+  },
+  "consentForwardsNever": {
+    "message": "Mail forwarded by $1 whose original sender cannot be found stays on this computer."
+  },
   "importPublicRemoved": {
     "message": "The file treats $1 as company domains: every sender there is then trusted or blocked as one domain, and your own address there makes the whole provider trusted."
   },
@@ -2025,7 +2031,7 @@
     "message": "Privacy"
   },
   "overviewPrivacy": {
-    "message": "Your lists, settings and log stay in your Thunderbird profile; only the prompt goes to your AI services, with every message and with the sample email of their test, also right after you save one. By itself, Block Spam sends only mail from unknown senders, those on neither list, and only to the AI services you added."
+    "message": "Your lists, settings and log stay in your Thunderbird profile; only the prompt goes to your AI services, with every message and with the sample email of their test, also right after you save one. By itself, Block Spam sends only mail from unknown senders, those on neither list, and only to the AI services you added. The exceptions are a message you score yourself as a test and, with a forwarding mailbox, a forward whose original sender is not found."
   },
   "privacyProvider": {
     "message": "What an AI service does with the mail it receives is governed by its provider’s terms. Mail stays on this computer only when every AI service that may get it runs here, the model behind it included: the next service in the list gets the mail when one does not answer, and a local bridge to a cloud service sends it on."
@@ -2403,7 +2409,7 @@
     "message": "What is sent: the address of the sender, the Reply\u2011To address if there is one and the addresses of the recipients, all without names, the subject, the date and the first 20,000 characters of the text as the sender wrote it, which can hold names, signatures and quoted earlier messages. Attachments, remote content and other headers are never sent. Unknown senders are everyone you have not written to, also shops, banks and services: each of their messages is sent. Wholly encrypted mail stays on this computer, while a partly encrypted message can send its addresses, subject and date and the text outside the encrypted part. To keep a sender’s mail on this computer, trust it. Your prompt goes with every message, and with the built\u2011in sample email that tests the service, also right after you save it."
   },
   "consentNever": {
-    "message": "While mail is filtered, mail from senders on either list is never sent anywhere. The only exception is a message you score yourself as a test."
+    "message": "While mail is filtered, mail from senders on either list is never sent anywhere. The exceptions are a message you score yourself as a test and, with a forwarding mailbox, a forward whose original sender is not found."
   },
   "plainModelHint": {
     "message": "Use a plain model, without tools or connectors to mail, files or the web, because the text of mail from unknown senders goes to it."

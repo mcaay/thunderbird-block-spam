@@ -55,7 +55,7 @@ import { formatLogTime, formatScore } from "../format";
 import { icon } from "../icons";
 import { LOOPBACK_ORIGIN, mailConsentMissing, refreshMailConsent, requestAccess } from "../permissions";
 import type { Model } from "../model";
-import { consentAccounts, consentReplies } from "../consent";
+import { consentAccounts, consentForwards, consentReplies } from "../consent";
 import { effectsOf, scanNeeded } from "../problems";
 
 /** The three types whose model reads the text of the mail and answers in words: OpenAI-compatible chat, Claude and the ChatGPT plan. */
@@ -569,6 +569,7 @@ export function aiSection(shell: Shell): Section {
         ...consentReplies(model),
         t("consentRedacted"),
         t("consentNever"),
+        ...consentForwards(model),
         ...consentAccounts(model),
         t("plainModelHint"),
         // Removing the add-on alone leaves the session at OpenAI open: said where the sign-in is agreed to, and in the
@@ -1045,6 +1046,8 @@ export function aiSection(shell: Shell): Section {
           ...consentReplies(model),
           t("consentRedacted"),
           t("consentNever"),
+          // With forwarding mailboxes: what happens to a forward whose original sender cannot be found.
+          ...consentForwards(model),
           // With more than one protected account: whose mail can go to the service, and how to keep one away.
           ...consentAccounts(model),
           // A chat model reads the text of the mail: one sentence on what to connect. Decision models answer only a probability.
