@@ -1810,10 +1810,7 @@ const handlers: Handlers = {
 
   async setAccountProtection({ accountId, on }) {
     const { state } = need();
-    const id = asString(accountId, "accountId");
-    if (id === "") {
-      throw new ValidationError("accountId: expected an account id");
-    }
+    const id = asId(accountId, "accountId");
     const wanted = asBoolean(on, "on");
     // Switched on while it waits for the scan of its sent mail: the user protects it without that scan.
     const skipped = wanted && accountWaitsForScan(state.settings, id);
@@ -1828,10 +1825,7 @@ const handlers: Handlers = {
 
   async setAccountAi({ accountId, on }) {
     const { state } = need();
-    const id = asString(accountId, "accountId");
-    if (id === "") {
-      throw new ValidationError("accountId: expected an account id");
-    }
+    const id = asId(accountId, "accountId");
     state.settings.accountSwitches = withAccountAi(state.settings.accountSwitches, id, asBoolean(on, "on"));
     await state.saveSettings();
     return null;
