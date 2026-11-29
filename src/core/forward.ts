@@ -105,8 +105,8 @@ export interface ForwardSources {
   /** All headers, keyed by lowercase name. */
   headers(): Promise<Record<string, string[]>>;
   /**
-   * Raw From value of the attached message of an attached-forward wrapper (see isForwardWrapper), or null when the
-   * message is none.
+   * Raw From of the attached message of an attached-forward wrapper (see isForwardWrapper): every value of its From
+   * header, joined, so that every author it names is seen; null when the message is none. Rejects when it cannot be read.
    */
   attachedMessageFrom(): Promise<string | null>;
   /** The text a wrapped forward names its original sender in, see MessageReader.forwardText. */
