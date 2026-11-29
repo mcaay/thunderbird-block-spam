@@ -131,21 +131,28 @@ export function logSection(): Section {
   // Nothing to clear in an empty log: the button is unavailable until there is.
   const clear = button(
     t("logClear"),
-    () =>
+    () => {
+      // Off by default: the senders whose mail passed stay known, so that a later AI verdict never blocks them.
+      const forgetPassed = h("input", { type: "checkbox", id: "log-clear-passed", attrs: { "aria-describedby": "log-clear-passed-hint" } });
       void dialog({
         title: t("logClearTitle"),
-        body: [t("logClearText")],
+        body: [
+          t("logClearText"),
+          h("div", { class: "check" }, forgetPassed, h("label", { for: "log-clear-passed", text: t("logClearPassedLabel") })),
+          h("div", { class: "description indent", id: "log-clear-passed-hint", text: t("logClearPassedHint") }),
+        ],
         confirmLabel: t("logClearConfirm"),
         danger: true,
         onConfirm: async () => {
-          await send("clearLog", {});
+          await send("clearLog", forgetPassed.checked ? { passed: true } : {});
           results.clear();
           gone.clear();
           // The button goes with the last entry, before the dialog closes: the focus then goes to the title of the pane.
           entries = [];
           draw();
         },
-      }),
+      });
+    },
     "small",
   );
   const countRow = h("div", { class: "count-row", hidden: true }, summary, clear);

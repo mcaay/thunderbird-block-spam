@@ -4,7 +4,7 @@
 import { buildPublicDomains } from "./address";
 import { AuthServMemory } from "./authResults";
 import { isDeferred, trustOnPass } from "./decision";
-import { screeningSinceAfter, withCoverage } from "./folders";
+import { monitoredSinceAfter, screeningSinceAfter, withCoverage } from "./folders";
 import { DEFAULT_FORWARD_LABELS, EARLIER_FORWARD_LABELS } from "./forward";
 import type { ScannedAccount } from "./folders";
 import { addEntry, entriesFromArray, keyOf, removeEntry } from "./lists";
@@ -76,6 +76,27 @@ export interface Meta {
   joinedNotice: string[];
   /** See AppState.screeningSince. Missing in meta stored before it. */
   screeningSince: Record<string, number>;
+  /** See AppState.monitoredSince. Missing in meta stored before it. */
+  monitoredSince: Record<string, number>;
+  /** See AppState.couldSend. Missing in meta stored before it: then taken from what the meta and the settings say, see couldSendBefore. */
+  couldSend: string[];
+}
+
+/**
+ * The accounts whose mail could go to AI services, for meta stored before they were kept: those a scan read that are
+ * protected now (one that waits for its scan may never have been protected with its scan done), those the user protects
+ * without the scan, and those announced already. Accounts protected again after an update wait with their earlier
+ * moment, which keeps them unannounced anyway.
+ */
+function couldSendBefore(scanned: readonly ScannedAccount[] | null, settings: Pick<Settings, "accountSwitches">, joinedAi: readonly string[]): string[] {
+  const protectedNow = (accountId: string): boolean => settings.accountSwitches.find((item) => item.accountId === accountId)?.on !== false;
+  return [
+    ...new Set([
+      ...(scanned ?? []).map((item) => item.accountId).filter(protectedNow),
+      ...settings.accountSwitches.filter((item) => item.on && item.scan === "skipped").map((item) => item.accountId),
+      ...joinedAi,
+    ]),
+  ];
 }
 
 /** A list of account ids of the meta, read leniently: what is not one is left out, and a missing list is empty. */
@@ -188,6 +209,20 @@ export class AppState {
    * `state.meta.screeningSince[accountId] ?? 0`.
    */
   screeningSince: Record<string, number>;
+  /**
+   * Per folder the user added to the monitored folders, by its key (see folderKey), when it was added: in the Incoming
+   * pane, again after it was removed, or by an import that adds it. Mail that was in the folder before is not its new
+   * mail. A folder added before this was kept has no time: it counts as 0. Read it as
+   * `state.meta.monitoredSince[folderKey(folder)] ?? 0`.
+   */
+  monitoredSince: Record<string, number>;
+  /**
+   * The accounts whose mail could go to AI services from some moment on: protected while the installation counted as
+   * scanned, or protected by the user without the scan. An account that waited for its scan and becomes protected
+   * without being in it joins the mail AI services get for the first time and is announced (see joinedAi); one in it
+   * sent before, for example one that waits again because a new Sent folder came.
+   */
+  couldSend: string[];
   /** Set when a white list entry was added. Cleared by the screening sweep. */
   whiteAdded = false;
 
@@ -259,7 +294,9 @@ export class AppState {
     this.joinedAi = parts.meta.joinedAi;
     this.joinedNotice = parts.meta.joinedNotice;
     this.screeningSince = parts.meta.screeningSince;
-    this.processed = { in: parts.processedIn, sent: parts.processedSent };
+    this.monitoredSince = parts.meta.monitoredSince;
+    this.couldSend = parts.meta.couldSend;
+    this.processed ={ in: parts.processedIn, sent: parts.processedSent };
     this.logMeta = parts.logMeta;
     this.lastLogChunk = parts.lastLogChunk;
     this.logKeys = new Set(parts.logKeys);
@@ -322,6 +359,8 @@ export class AppState {
         joinedAi: [],
         joinedNotice: [],
         screeningSince: {},
+        monitoredSince: {},
+        couldSend: [],
       };
       fresh[KEY_META] = meta;
     } else {
@@ -344,8 +383,11 @@ export class AppState {
         joinedAi: accountIdList(record.joinedAi),
         joinedNotice: accountIdList(record.joinedNotice),
         screeningSince: accountTimes(record.screeningSince),
+        monitoredSince: accountTimes(record.monitoredSince),
+        couldSend: record.couldSend === undefined ? couldSendBefore(scanned, settings, accountIdList(record.joinedAi)) : accountIdList(record.couldSend),
       };
-      if (record.scanned === undefined) {
+      // Taken once from what is stored now and kept: the switches change, and with them what it would be taken as.
+      if (record.scanned === undefined || record.couldSend === undefined) {
         fresh[KEY_META] = meta;
       }
     }
@@ -676,8 +718,10 @@ export class AppState {
     const scanned = next.scanned === undefined ? this.scanned : withCoverage([], next.scanned);
     const scanFrom = next.scanned === undefined || (scanned !== null && scanned.length > 0) ? this.scanFrom : null;
     const forwardingChangedAt = forwardingOf(next.settings) === forwardingOf(this.settings) ? this.forwardingChangedAt : now;
-    // A screening folder the commit sets (an import) counts from now; one an account keeps keeps its time.
+    // A screening folder the commit sets (an import) counts from now; one an account keeps keeps its time. So does a
+    // folder it adds to the monitored folders.
     const screeningSince = screeningSinceAfter(this.screeningSince, this.settings, next.settings, now);
+    const monitoredSince = monitoredSinceAfter(this.monitoredSince, this.settings, next.settings, now);
     const base = structuredClone(this.settings);
     // Entries are replaced, never changed in place: a key that holds another entry after the write was changed meanwhile.
     const baseEntries = new Map(this.entries);
@@ -689,14 +733,15 @@ export class AppState {
       [KEY_SETTINGS]: next.settings,
       [KEY_ENTRIES]: [...next.entries.values()],
       [KEY_ACCESS_POINTS]: next.accessPoints,
-      [KEY_META]: this.metaWith({ scanned, scanFrom, forwardingChangedAt, screeningSince }),
+      [KEY_META]: this.metaWith({ scanned, scanFrom, forwardingChangedAt, screeningSince, monitoredSince }),
     });
     this.forwardingChangedAt = forwardingChangedAt;
     const changedMeanwhile = JSON.stringify(this.settings) !== JSON.stringify(base);
     const settings = changedMeanwhile ? rebaseSettings(this.settings, base, next.settings) : next.settings;
-    // A screening folder chosen meanwhile, which the rebase keeps, counts from now too.
+    // A screening folder chosen meanwhile, which the rebase keeps, counts from now too, and so does a monitored folder.
     this.screeningSince = changedMeanwhile ? screeningSinceAfter(screeningSince, next.settings, settings, now) : screeningSince;
-    const sinceMeanwhile = JSON.stringify(this.screeningSince) !== JSON.stringify(screeningSince);
+    this.monitoredSince = changedMeanwhile ? monitoredSinceAfter(monitoredSince, next.settings, settings, now) : monitoredSince;
+    const sinceMeanwhile = JSON.stringify([this.screeningSince, this.monitoredSince]) !== JSON.stringify([screeningSince, monitoredSince]);
     let entriesMeanwhile = false;
     for (const key of new Set([...baseEntries.keys(), ...this.entries.keys()])) {
       const entry = this.entries.get(key);
@@ -752,16 +797,19 @@ export class AppState {
 
   /**
    * Stores the settings, and with them in the same write what their change from `before` started: the time the
-   * settings of forwarded mail changed (see forwardingChangedAt) and the time a screening folder was chosen (see
-   * screeningSince). Both are taken at once, like the settings the caller put in force already, so that the sweep never
-   * sees a new screening folder without its time.
+   * settings of forwarded mail changed (see forwardingChangedAt), the time a screening folder was chosen (see
+   * screeningSince) and the time a folder was added to the monitored folders (see monitoredSince). They are taken at
+   * once, like the settings the caller put in force already, so that the sweep never sees a new screening folder, nor a
+   * check a new monitored folder, without its time.
    */
   async saveSettingsChanged(before: Settings, now: number): Promise<void> {
     this.refreshDerived();
     const forwardingChanged = forwardingOf(before) !== forwardingOf(this.settings);
     const screeningSince = screeningSinceAfter(this.screeningSince, before, this.settings, now);
-    const sinceChanged = JSON.stringify(screeningSince) !== JSON.stringify(this.screeningSince);
+    const monitoredSince = monitoredSinceAfter(this.monitoredSince, before, this.settings, now);
+    const sinceChanged = JSON.stringify([screeningSince, monitoredSince]) !== JSON.stringify([this.screeningSince, this.monitoredSince]);
     this.screeningSince = screeningSince;
+    this.monitoredSince = monitoredSince;
     if (forwardingChanged) {
       this.forwardingChangedAt = now;
     }
@@ -788,6 +836,8 @@ export class AppState {
       joinedAi: this.joinedAi,
       joinedNotice: this.joinedNotice,
       screeningSince: this.screeningSince,
+      monitoredSince: this.monitoredSince,
+      couldSend: this.couldSend,
       ...changes,
     };
   }
@@ -813,6 +863,15 @@ export class AppState {
       await this.saveMeta();
     }
     return fresh;
+  }
+
+  /** Remembers that these accounts could send from now on, see couldSend. Stored only when one of them is new. */
+  async recordCouldSend(accountIds: readonly string[]): Promise<void> {
+    const fresh = [...new Set(accountIds)].filter((accountId) => !this.couldSend.includes(accountId));
+    if (fresh.length > 0) {
+      this.couldSend = [...this.couldSend, ...fresh];
+      await this.saveMeta();
+    }
   }
 
   /** The notice of accounts that joined is dismissed. They are still never announced again. */

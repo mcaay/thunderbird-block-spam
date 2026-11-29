@@ -803,6 +803,42 @@
   "scanDoneUntil": {
     "message": "Scan up to the end date finished. Messages read: $1. Entries added: $2. Mail sent after that date was not read: scan without an end date to put everyone you write to on the white list."
   },
+  "importPublicRemoved": {
+    "message": "The file treats $1 as company domains: every sender there is then trusted or blocked as one domain, and your own address there makes the whole provider trusted."
+  },
+  "importPublicRemovedMore": {
+    "message": "The file treats $1 and $2 more as company domains: every sender there is then trusted or blocked as one domain, and your own address there makes the whole provider trusted."
+  },
+  "importPublicAdded": {
+    "message": "The file treats $1 as public mail providers: your sent mail then puts single addresses there on the white list, not the whole domain, and with Smart on, Block domain blocks only the sender."
+  },
+  "importPublicAddedMore": {
+    "message": "The file treats $1 and $2 more as public mail providers: your sent mail then puts single addresses there on the white list, not the whole domain, and with Smart on, Block domain blocks only the sender."
+  },
+  "importSmartOff": {
+    "message": "The file switches Smart off: Block domain then blocks a whole public provider."
+  },
+  "importPublicEntries": {
+    "message": "On the lists of the file: $1."
+  },
+  "importPublicEntriesMore": {
+    "message": "On the lists of the file: $1 and $2 more."
+  },
+  "consentRepliesOn": {
+    "message": "Replies in conversations with you or with people you trust stay on this computer when Block Spam finds the message they answer in Thunderbird: a message you sent from another device is found once Thunderbird has loaded its Sent folder (“{tbCheckFolder}” in the folder’s “{tbFolderProperties}”). You can change this under AI, Privacy."
+  },
+  "consentRepliesUnfound": {
+    "message": "Replies in conversations with you or with people you trust stay on this computer, and so do replies whose original message is not found here. You can change this under AI, Privacy."
+  },
+  "consentRepliesOff": {
+    "message": "Replies in conversations with you or with people you trust are sent like other mail from unknown senders. To keep them on this computer, tick “$1” under AI, Privacy."
+  },
+  "logClearPassedLabel": {
+    "message": "Also forget the senders whose mail passed"
+  },
+  "logClearPassedHint": {
+    "message": "A later AI verdict can then block them."
+  },
   "keepUnfoundRepliesLabel": {
     "message": "Also keep replies whose original message is not found"
   },
@@ -843,10 +879,10 @@
     "message": "Trust senders whose mail an AI service let pass"
   },
   "trustPassedHint": {
-    "message": "When your mail server verified such a sender, its address joins the white list, so that its next messages stay on this computer. Blocking the sender takes it back."
+    "message": "When your mail server verified such a sender and its second message passed too, its address joins the white list, so its next messages stay on this computer and are no longer checked: a sender that got through stays in your Inbox until you block it."
   },
   "importTrustPassedOn": {
-    "message": "As in the file, senders whose mail an AI service let pass join the white list when your mail server verified them."
+    "message": "As in the file, senders whose mail an AI service let pass twice join the white list when your mail server verified them."
   },
   "importTrustPassedOff": {
     "message": "As in the file, senders whose mail an AI service let pass no longer join the white list, so their next mail goes to your AI services too."
@@ -921,13 +957,13 @@
     "message": "Block Spam now protects $2: their mail from unknown senders goes to your AI services. To keep the mail of one away from them, untick “$3” under its name on $4."
   },
   "neverSendRepliesLabel": {
-    "message": "Never send replies to my own messages to AI services"
+    "message": "Never send replies in conversations with me or with people I trust to AI services"
   },
   "neverSendRepliesHint": {
-    "message": "A reply from an unknown sender to a message you wrote then stays where it is, whatever you chose for mail without an AI verdict, when Block Spam finds your message in Thunderbird. A message you sent from another device is found once Thunderbird has loaded its Sent folder: “{tbCheckFolder}” in the folder’s “{tbFolderProperties}”."
+    "message": "A reply from an unknown sender to a message you wrote, or to a message of a sender on your white list, then stays where it is, whatever you chose for mail without an AI verdict, when Block Spam finds that message in Thunderbird. A message you sent from another device is found once Thunderbird has loaded its Sent folder: “{tbCheckFolder}” in the folder’s “{tbFolderProperties}”."
   },
   "importRepliesNever": {
-    "message": "As in the file, replies to your own messages are never sent to an AI service."
+    "message": "As in the file, replies in conversations with you or with people you trust are never sent to an AI service."
   },
   "importMovesMail_junk": {
     "message": "As in the file, mail without an AI verdict is moved to the Spam folder."
@@ -1404,7 +1440,7 @@
     "message": "Clear the log?"
   },
   "logClearText": {
-    "message": "All logged decisions are deleted and cannot be brought back. The lists are not affected. Block Spam still keeps digests of the senders whose mail passed an AI service, so that a later verdict never blocks them; Reset removes them."
+    "message": "All logged decisions are deleted and cannot be brought back. The lists are not affected."
   },
   "logClearConfirm": {
     "message": "Clear log"
@@ -1878,7 +1914,7 @@
     "message": "Monitored folders"
   },
   "monitoredHint": {
-    "message": "Every account is protected until you untick it. The Inbox of a protected account is always monitored. Add folders that receive new mail directly, for example through a server\u2011side rule."
+    "message": "Every account is protected until you untick it. The Inbox of a protected account is always monitored. Add folders that receive new mail directly, for example through a server\u2011side rule. Mail already in a folder you add is left alone."
   },
   "incomingAccountsTitle": {
     "message": "Accounts and monitored folders"
@@ -1971,7 +2007,7 @@
     "message": "what is sent"
   },
   "aiHint": {
-    "message": "An AI service receives the address of the sender, the Reply\u2011To address if there is one and the addresses of the recipients, all without names, the subject, the date and the first 20,000 characters of the text as the sender wrote it, which can hold names, signatures and quoted earlier messages, and can answer with nothing but a probability from 0.00 to 1.00. Unknown senders are everyone you have not written to, also shops, banks and services: each of their messages is sent, except encrypted mail. To keep a sender’s mail on this computer, trust it, or tick “Trust senders whose mail an AI service let pass” under AI, Privacy, which trusts a verified sender by itself once its mail passed. The people you wrote to are read from the Sent folders as Thunderbird has loaded them: “{tbCheckFolder}” in a folder’s “{tbFolderProperties}” loads it with every check."
+    "message": "An AI service receives the address of the sender, the Reply\u2011To address if there is one and the addresses of the recipients, all without names, the subject, the date and the first 20,000 characters of the text as the sender wrote it, which can hold names, signatures and quoted earlier messages, and can answer with nothing but a probability from 0.00 to 1.00. Unknown senders are everyone you have not written to, also shops, banks and services: each of their messages is sent, except wholly encrypted mail. To keep a sender’s mail on this computer, trust it, or tick “Trust senders whose mail an AI service let pass” under AI, Privacy, which trusts a verified sender by itself once two of its messages passed. Replies in conversations with you or with people you trust stay on this computer while their switch under Privacy is on. The people you wrote to are read from the Sent folders as Thunderbird has loaded them: “{tbCheckFolder}” in a folder’s “{tbFolderProperties}” loads it with every check."
   },
   "aiSecretsHint": {
     "message": "API keys and sign\u2011ins are stored unencrypted in your Thunderbird profile. They are never written to the log and never exported."
@@ -2355,7 +2391,7 @@
     "message": "Block Spam will send mail from unknown senders, those on neither list, to $1, in the background, to get a spam probability."
   },
   "consentWhat": {
-    "message": "What is sent: the address of the sender, the Reply\u2011To address if there is one and the addresses of the recipients, all without names, the subject, the date and the first 20,000 characters of the text as the sender wrote it, which can hold names, signatures and quoted earlier messages. Attachments, remote content and other headers are never sent. Unknown senders are everyone you have not written to, also shops, banks and services: each of their messages is sent, except encrypted mail. To keep a sender’s mail on this computer, trust it. Replies to messages you wrote stay on this computer when Block Spam finds your message in Thunderbird: a message you sent from another device is found once Thunderbird has loaded its Sent folder (“{tbCheckFolder}” in the folder’s “{tbFolderProperties}”). You can change this under AI, Privacy. Your prompt goes with every message, and with the built\u2011in sample email that tests the service, also right after you save it."
+    "message": "What is sent: the address of the sender, the Reply\u2011To address if there is one and the addresses of the recipients, all without names, the subject, the date and the first 20,000 characters of the text as the sender wrote it, which can hold names, signatures and quoted earlier messages. Attachments, remote content and other headers are never sent. Unknown senders are everyone you have not written to, also shops, banks and services: each of their messages is sent. Wholly encrypted mail stays on this computer, while a partly encrypted message can send its addresses, subject and date and the text outside the encrypted part. To keep a sender’s mail on this computer, trust it. Your prompt goes with every message, and with the built\u2011in sample email that tests the service, also right after you save it."
   },
   "consentNever": {
     "message": "While mail is filtered, mail from senders on either list is never sent anywhere. The only exception is a message you score yourself as a test."

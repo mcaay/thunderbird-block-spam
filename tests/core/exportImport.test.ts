@@ -8,7 +8,7 @@ import { defaultSettings, validateSettings, ValidationError } from "../../src/co
 import type { AccessPoint, AccountInfo, Entry, Settings } from "../../src/core/types";
 import { CHATGPT_RESPONSES_URL } from "../../src/ai/chatgpt";
 import { ANTHROPIC_MESSAGES_URL } from "../../src/ai/anthropic";
-import { checkImportedDefinition } from "../../src/ai/presets";
+import { checkImportedDefinition, routeOf } from "../../src/ai/presets";
 import { accessPoint } from "../helpers/harness";
 
 const NOW = Date.UTC(2026, 10, 21, 12);
@@ -633,6 +633,46 @@ describe("import: replace", () => {
       screeningFolders: [{ accountId: "account1", path: "/Screening" }],
     });
     expect(validateSettings(structuredClone(local.settings))).toEqual(local.settings);
+  });
+
+  it("names before Replace and in its report what the file does to the public mail providers", () => {
+    const { file } = buildExport(source(), ACCOUNTS, NOW);
+    // The file treats gmail.com as a company domain, myisp.example as a provider, switches Smart off and trusts gmail.com.
+    file.entries.push({ list: "white", kind: "domain", value: "gmail.com", scope: "all", source: "manual", addedAt: 5 });
+    file.entries.push({ list: "black", kind: "domain", value: "myisp.example", scope: "all", source: "manual", addedAt: 5 });
+    const bundled = ["gmail.com", "outlook.com"];
+    const publicDomainsOf = (lists: Pick<Settings, "publicDomainsAdded" | "publicDomainsRemoved">): Set<string> => new Set([...bundled, ...lists.publicDomainsAdded].filter((domain) => !lists.publicDomainsRemoved.includes(domain)));
+    const here = { ...defaultSettings(NOW), smart: true };
+    const expected = {
+      removed: { names: ["gmail.com"], more: 0 },
+      added: { names: ["myisp.example"], more: 0 },
+      smartOff: true,
+      entries: { shown: [{ value: "gmail.com", list: "white" }, { value: "myisp.example", list: "black" }], more: 0 },
+    };
+    expect(replacePreview(structuredClone(file), { settings: here, accounts: ACCOUNTS, publicDomainsOf }).publicProviders).toEqual(expected);
+    const local = target();
+    local.settings.smart = true;
+    const report = applyImport(local, structuredClone(file), "replace", context({ publicDomains: publicDomainsOf(local.settings), publicDomainsOf }));
+    expect(report.publicProviders).toEqual(expected);
+    // A file with the same providers and Smart says nothing; a merge never changes them.
+    const same = { ...structuredClone(file), entries: [], settings: { ...file.settings, smart: true, publicDomainsAdded: [], publicDomainsRemoved: [] } };
+    expect(replacePreview(same, { settings: here, accounts: ACCOUNTS, publicDomainsOf }).publicProviders).toEqual({ removed: { names: [], more: 0 }, added: { names: [], more: 0 }, smartOff: false, entries: { shown: [], more: 0 } });
+    expect(applyImport(target(), structuredClone(file), "merge", context({ publicDomainsOf })).publicProviders.smartOff).toBe(false);
+  });
+
+  it("gives a service of the file the tool hold of the same service here: same type, route and model, whatever its id", () => {
+    const { file } = buildExport(source(), ACCOUNTS, NOW);
+    file.accessPoints.push({ type: "openai-chat", name: "Local", enabled: true, endpoint: "http://127.0.0.1:11434/v1", model: "llama" });
+    file.accessPoints.push({ type: "openai-chat", name: "Other model", enabled: true, endpoint: "http://127.0.0.1:11434/v1", model: "qwen" });
+    const local = target();
+    local.accessPoints = [accessPoint({ id: "held", name: "Local", endpoint: "http://127.0.0.1:11434/v1/", model: "llama", apiKey: "", needsAttention: true, hold: "tool", lastError: "The service asked to use a tool" })];
+    applyImport(local, file, "replace", context({ needsSecret: () => false, routeOf }));
+    const held = local.accessPoints.find((point) => point.name === "Local");
+    expect(held).toMatchObject({ needsAttention: true, hold: "tool", lastError: "The service asked to use a tool" });
+    expect(held?.id).not.toBe("held");
+    // Another model at the same route is another service: no hold.
+    expect(local.accessPoints.find((point) => point.name === "Other model")).toMatchObject({ needsAttention: false, lastError: "" });
+    expect(local.accessPoints.find((point) => point.name === "Other model")?.hold).toBeUndefined();
   });
 
   it("keeps protection and the installation time: importing never switches protection on", () => {

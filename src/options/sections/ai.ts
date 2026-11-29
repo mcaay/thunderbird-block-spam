@@ -53,7 +53,7 @@ import { formatLogTime, formatScore } from "../format";
 import { icon } from "../icons";
 import { LOOPBACK_ORIGIN, mailConsentMissing, refreshMailConsent, requestAccess } from "../permissions";
 import type { Model } from "../model";
-import { consentAccounts } from "../consent";
+import { consentAccounts, consentReplies } from "../consent";
 import { effectsOf, scanNeeded } from "../problems";
 
 /** The three types whose model reads the text of the mail and answers in words: OpenAI-compatible chat, Claude and the ChatGPT plan. */
@@ -564,6 +564,7 @@ export function aiSection(shell: Shell): Section {
       body: [
         h("p", {}, ...withDestination(t("chatgptConsentText", scoring), scoring)),
         t("consentWhat"),
+        ...consentReplies(model),
         t("consentNever"),
         ...consentAccounts(model),
         t("plainModelHint"),
@@ -1030,6 +1031,7 @@ export function aiSection(shell: Shell): Section {
         body: [
           h("p", {}, ...withDestination(t("consentText", destinationLabel(definition)), destinationLabel(definition))),
           t("consentWhat"),
+          ...consentReplies(model),
           t("consentNever"),
           // With more than one protected account: whose mail can go to the service, and how to keep one away.
           ...consentAccounts(model),
