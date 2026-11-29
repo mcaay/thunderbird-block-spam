@@ -91,14 +91,28 @@ export interface Requests {
   cancelScan: { request: Record<string, never>; result: null };
   createScreeningFolder: { request: { accountId: string }; result: { path: string } };
   /**
-   * `approved`: sent by the editor's Save, which shows the consent dialog for a destination not agreed to yet.
+   * The editor's Save. `approved`: the destination (see destinationOf) its consent dialog named, or that was agreed to
+   * before, which has to be the destination of `definition`; it is stored in the same write as the service.
+   * `base`: the stored service the edit started from, required for an existing one: when the service was changed
+   * since (another window, an import), nothing is saved. The switch of an existing service stays as it is, see
+   * setAccessPointEnabled.
    * `keep`: hosts an open editor obtained and has not saved yet, which are not given back with the hosts nothing needs.
    * `editor`: the editor that saves: what it held for other addresses is not held any more, see holdHosts.
    */
   saveAccessPoint: {
-    request: { id: string | null; definition: AccessPointDefinition; apiKey: string | null; approved?: boolean; keep?: string[]; editor?: string };
+    request: {
+      id: string | null;
+      definition: AccessPointDefinition;
+      apiKey: string | null;
+      approved?: string | null;
+      base?: Pick<AccessPointDefinition, "type" | "name" | "endpoint" | "model"> | null;
+      keep?: string[];
+      editor?: string;
+    };
     result: { id: string };
   };
+  /** The enable checkbox of a service: only the switch changes. `keep` as for saveAccessPoint. */
+  setAccessPointEnabled: { request: { id: string; enabled: boolean; keep?: string[] }; result: null };
   removeAccessPoint: { request: { id: string; keep?: string[] }; result: { revocationConfirmed: boolean } };
   /**
    * Hosts an editor agreed to and that were not saved with a service: they go back unless a service, another open

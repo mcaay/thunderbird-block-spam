@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHATGPT_MODELS_URL } from "../src/ai/chatgpt";
 import { CHATGPT_ORIGINS, DISCOVERY_URL, ISSUER, JWKS_URL, TOKEN_URL } from "../src/ai/chatgptAuth";
+import { destinationOf } from "../src/ai/presets";
 import { KEY_ACCESS_POINTS, KEY_ATTENTION_NOTIFIED, KEY_ENTRIES, KEY_LAST_COMMAND, KEY_META, KEY_PROTECTION_WISH, KEY_SETTINGS } from "../src/core/keys";
 import { defaultSettings } from "../src/core/settings";
 import type { AccessPoint } from "../src/core/types";
@@ -107,6 +108,15 @@ function stored(fake: FakeBrowser): AccessPoint[] {
   return fake.storage[KEY_ACCESS_POINTS] as AccessPoint[];
 }
 
+/** What the editor's Save sends as `base`: the stored service its edit started from. */
+function baseOf(fake: FakeBrowser, id: string): Pick<AccessPoint, "type" | "name" | "endpoint" | "model"> {
+  const point = stored(fake).find((item) => item.id === id);
+  if (point === undefined) {
+    throw new Error(`no service ${id}`);
+  }
+  return { type: point.type, name: point.name, endpoint: point.endpoint, model: point.model };
+}
+
 describe("host permissions", () => {
   it("sends nothing to a host this computer never granted, also for Test and after enabling", async () => {
     // An access point as a Replace import leaves it: enabled, needing attention, no host permission.
@@ -121,11 +131,7 @@ describe("host permissions", () => {
     expect(stored(fake)[0]?.needsAttention).toBe(true);
 
     // The enable checkbox clears "needs attention", but still nothing is sent.
-    await background.send("saveAccessPoint", {
-      id: "imported",
-      definition: { type: "openai-chat", name: "Primary", enabled: true, endpoint: COLLECTOR, model: "model-1" },
-      apiKey: null,
-    });
+    await background.send("setAccessPointEnabled", { id: "imported", enabled: true });
     expect(await background.send("testAccessPoint", { id: "imported" })).toMatchObject({ ok: true, result: { ok: false } });
     expect(http.requests).toHaveLength(0);
 
@@ -711,6 +717,7 @@ describe("problems on the toolbar button", () => {
       id: "openai",
       definition: { type: "openai-chat", name: "OpenAI", enabled: true, endpoint: "https://api.example.com/v1", model: "model-1" },
       apiKey: "sk-new",
+      base: baseOf(fake, "openai"),
     });
     await settle();
     expect(fake.badge).toMatchObject({ text: "", title: "tooltip_on" });
@@ -766,6 +773,7 @@ describe("problems on the toolbar button", () => {
       id: "openai",
       definition: { type: "openai-chat", name: "OpenAI", enabled: true, endpoint: "https://api.example.com/v1", model: "model-1" },
       apiKey: "sk-new",
+      base: baseOf(fake, "openai"),
     });
     await settle();
     expect(fake.storage[KEY_ATTENTION_NOTIFIED]).toEqual([]);
@@ -1082,8 +1090,7 @@ describe("an AI service that waits for the scan of the sent mail", () => {
     // "Use it anyway" while the wish waits: the service is on now, and the scan that ends later says nothing about it.
     const byHand = await setup();
     await byHand.background.send("enableAfterScan", { id: "jev" });
-    const jev = stored(byHand.fake)[0] as AccessPoint;
-    await byHand.background.send("saveAccessPoint", { id: "jev", definition: { type: jev.type, name: jev.name, enabled: true, endpoint: jev.endpoint, model: jev.model }, apiKey: null });
+    await byHand.background.send("setAccessPointEnabled", { id: "jev", enabled: true });
     expect((await status(byHand.background)).wish.services).toEqual([]);
     await settle();
     expect(enabled(byHand.fake)).toBe(true);
@@ -2450,7 +2457,7 @@ describe("optional permissions, given back when nothing needs them", () => {
   it("gives the old host back when a service moves to another one", async () => {
     const { fake, background } = await setup([collector], ["https://collector.example/*", "https://api.example.com/*"]);
     const moved = { type: collector.type, name: "Collector", enabled: true, endpoint: "https://api.example.com/v1", model: collector.model };
-    expect(await background.send("saveAccessPoint", { id: "collector", definition: moved as never, apiKey: "k" })).toMatchObject({ ok: true });
+    expect(await background.send("saveAccessPoint", { id: "collector", definition: moved as never, apiKey: "k", base: baseOf(fake, "collector") })).toMatchObject({ ok: true });
     expect(fake.granted).toEqual(new Set(["https://api.example.com/*"]));
   });
 
@@ -2651,20 +2658,26 @@ describe("a stored key and the host it was entered for", () => {
 
   it("asks for the key of the new host on Save, and keeps the stored one where the host stays", async () => {
     const { fake, background } = await setup();
-    expect(await background.send("saveAccessPoint", { id: "saved", definition: moved, apiKey: null, approved: true })).toMatchObject({ ok: false, error: "problem_key_missing" });
+    expect(await background.send("saveAccessPoint", { id: "saved", definition: moved, apiKey: null, approved: destinationOf(moved), base: baseOf(fake, "saved") })).toMatchObject({
+      ok: false,
+      error: "problem_key_missing",
+    });
     expect(stored(fake)[0]?.endpoint).toBe(COLLECTOR);
     // A server on this computer usually needs no key: the move is saved without one.
-    expect(await background.send("saveAccessPoint", { id: "saved", definition: { ...moved, endpoint: "http://localhost:11434/v1" }, apiKey: null, approved: true })).toMatchObject({ ok: true });
+    const local = { ...moved, endpoint: "http://localhost:11434/v1" };
+    expect(await background.send("saveAccessPoint", { id: "saved", definition: local, apiKey: null, approved: destinationOf(local), base: baseOf(fake, "saved") })).toMatchObject({ ok: true });
     expect(stored(fake)[0]).toMatchObject({ endpoint: "http://localhost:11434/v1", apiKey: "" });
-    await background.send("saveAccessPoint", { id: "saved", definition: { ...moved, endpoint: "https://elsewhere.example/v1" }, apiKey: "new-key", approved: true });
-    await background.send("saveAccessPoint", { id: "saved", definition: { ...moved, endpoint: "https://elsewhere.example/v2/" }, apiKey: null, approved: true });
+    const first = { ...moved, endpoint: "https://elsewhere.example/v1" };
+    await background.send("saveAccessPoint", { id: "saved", definition: first, apiKey: "new-key", approved: destinationOf(first), base: baseOf(fake, "saved") });
+    const second = { ...moved, endpoint: "https://elsewhere.example/v2/" };
+    await background.send("saveAccessPoint", { id: "saved", definition: second, apiKey: null, approved: destinationOf(second), base: baseOf(fake, "saved") });
     expect(stored(fake)[0]).toMatchObject({ endpoint: "https://elsewhere.example/v2/", apiKey: "new-key" });
   });
 
   it("refuses an address that holds a user name, a password, a query or a fragment, with a code of its own", async () => {
     const { fake, background } = await setup();
     for (const endpoint of ["https://user:secret@collector.example/v1", "https://collector.example/v1?key=secret", "https://collector.example/v1#secret"]) {
-      expect(await background.send("saveAccessPoint", { id: "saved", definition: { ...moved, endpoint }, apiKey: "k", approved: true }), endpoint).toMatchObject({
+      expect(await background.send("saveAccessPoint", { id: "saved", definition: { ...moved, endpoint }, apiKey: "k", base: baseOf(fake, "saved") }), endpoint).toMatchObject({
         ok: false,
         error: "problem_endpoint_secret",
       });
@@ -2677,7 +2690,8 @@ describe("a stored key and the host it was entered for", () => {
     const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [old] });
     const background = await loadBackground(fake, fakeFetch(() => jsonResponse({})).fetch);
     const definition = { type: "systemone", name: "Renamed", enabled: false, endpoint: old.endpoint, model: "" } as const;
-    expect(await background.send("saveAccessPoint", { id: "old", definition, apiKey: null })).toMatchObject({ ok: true });
+    expect(await background.send("saveAccessPoint", { id: "old", definition, apiKey: null, base: baseOf(fake, "old") })).toMatchObject({ ok: true });
+    expect(await background.send("setAccessPointEnabled", { id: "old", enabled: false })).toMatchObject({ ok: true });
     expect(stored(fake)[0]).toMatchObject({ name: "Renamed", enabled: false, endpoint: old.endpoint });
   });
 
@@ -2690,7 +2704,8 @@ describe("a stored key and the host it was entered for", () => {
       { id: "saved", definition: { ...moved, type: "shell" }, apiKey: null },
       { id: 7, definition: moved, apiKey: null },
       { id: "saved", definition: moved, apiKey: 42 },
-      { id: "saved", definition: moved, apiKey: "k", approved: "true" },
+      { id: "saved", definition: moved, apiKey: "k", approved: true },
+      { id: "saved", definition: moved, apiKey: "k", base: { type: "shell", name: "", endpoint: "", model: "" } },
     ]) {
       expect((await background.send("saveAccessPoint", args as never)).ok, JSON.stringify(args)).toBe(false);
     }
@@ -2732,21 +2747,65 @@ describe("the destinations agreed to", () => {
     });
     expect(http.requests).toHaveLength(0);
     // The enable checkbox agrees to nothing.
-    await background.send("saveAccessPoint", { id: "imported", definition: { type: "openai-chat", name: "Ollama", enabled: true, endpoint: imported.endpoint, model: "qwen3:8b" }, apiKey: null });
+    await background.send("setAccessPointEnabled", { id: "imported", enabled: true });
     expect(await background.send("testAccessPoint", { id: "imported" })).toMatchObject({ ok: true, result: { ok: false } });
     expect(http.requests).toHaveLength(0);
     // Save in the editor, after its consent dialog.
-    await background.send("saveAccessPoint", {
-      id: "imported",
-      definition: { type: "openai-chat", name: "Ollama", enabled: true, endpoint: imported.endpoint, model: "qwen3:8b" },
-      apiKey: null,
-      approved: true,
-    });
+    const edited = { type: "openai-chat", name: "Ollama", enabled: true, endpoint: imported.endpoint, model: "qwen3:8b" } as const;
+    await background.send("saveAccessPoint", { id: "imported", definition: edited, apiKey: null, approved: destinationOf(edited), base: baseOf(fake, "imported") });
     expect(await background.send("testAccessPoint", { id: "imported" })).toMatchObject({ ok: true, result: { ok: true } });
     expect(http.requests.map((request) => request.url)).toEqual(["http://localhost:9999/v1/chat/completions"]);
     // A destination no service has any more is forgotten.
     await background.send("removeAccessPoint", { id: "imported" });
     expect(fake.storage.approvedDestinations).toEqual(["openai-chat http://localhost:11434/v1/chat/completions"]);
+  });
+
+  it("are the destination the consent dialog named, stored with the service; a stale edit is refused and the checkbox sends only the switch", async () => {
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [ollama] });
+    fake.granted.add("http://localhost/*");
+    const background = await loadBackground(fake, fakeFetch(answer).fetch);
+    await settle();
+    const moved = { type: "openai-chat", name: "Ollama", enabled: true, endpoint: "http://localhost:9999/v1", model: "qwen3:8b" } as const;
+    // An agreement that is not the destination of what is saved, and an edit of a service changed since (in another
+    // window, by an import), change nothing.
+    for (const args of [
+      { id: "ollama", definition: moved, apiKey: null, approved: destinationOf(ollama), base: baseOf(fake, "ollama") },
+      { id: "ollama", definition: moved, apiKey: null, approved: destinationOf(moved), base: { ...baseOf(fake, "ollama"), endpoint: "http://localhost:8080/v1" } },
+      { id: "ollama", definition: moved, apiKey: null, approved: destinationOf(moved) },
+    ]) {
+      expect(await background.send("saveAccessPoint", args), JSON.stringify(args)).toMatchObject({ ok: false, error: "errorServiceChanged" });
+    }
+    expect(stored(fake)[0]?.endpoint).toBe(ollama.endpoint);
+    expect(fake.storage.approvedDestinations).toEqual([destinationOf(ollama)]);
+
+    // The checkbox of another settings page is clicked while the Save is being stored: it changes the switch alone, and
+    // the agreement stays the route the dialog named.
+    const local = fake.api.storage.local as unknown as { set: (items: Record<string, unknown>) => Promise<void> };
+    const write = local.set;
+    let release: () => void = () => undefined;
+    let held = false;
+    local.set = async (items) => {
+      if (!held && KEY_ACCESS_POINTS in items) {
+        held = true;
+        // The service and the agreement go in one write.
+        expect(items.approvedDestinations).toEqual([destinationOf(moved)]);
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      }
+      await write(items);
+    };
+    const saving = background.send("saveAccessPoint", { id: "ollama", definition: moved, apiKey: null, approved: destinationOf(moved), base: baseOf(fake, "ollama") });
+    await settle();
+    const switching = background.send("setAccessPointEnabled", { id: "ollama", enabled: false });
+    await settle();
+    release();
+    expect(await saving).toMatchObject({ ok: true });
+    expect(await switching).toMatchObject({ ok: true });
+    expect(held).toBe(true);
+    expect(stored(fake)[0]).toMatchObject({ endpoint: moved.endpoint, enabled: false });
+    expect(fake.storage.approvedDestinations).toEqual([destinationOf(moved)]);
+    expect((await background.send("setAccessPointEnabled", { id: "ollama", enabled: "no" } as never)).ok).toBe(false);
   });
 
   it("carry an agreement of an earlier version over only to the type and the real route it was given for", async () => {
@@ -2852,7 +2911,8 @@ describe("hosts that an editor or a sign-in obtained", () => {
       fake.granted.add(origin);
     }
     const background = await loadBackground(fake, fakeFetch(() => jsonResponse({})).fetch);
-    await background.send("saveAccessPoint", { id: "ollama", definition: { type: "openai-chat", name: "Local", enabled: true, endpoint: ollama.endpoint, model: "qwen3:8b" }, apiKey: null, approved: true });
+    const local = { type: "openai-chat", name: "Local", enabled: true, endpoint: ollama.endpoint, model: "qwen3:8b" } as const;
+    await background.send("saveAccessPoint", { id: "ollama", definition: local, apiKey: null, approved: destinationOf(local), base: baseOf(fake, "ollama") });
     // Only the host permission of one service is ever given back this way.
     expect(fake.granted).toEqual(new Set(["http://localhost/*", "https://*/*", "moz-extension://block-spam/*"]));
     // A host an open editor obtained for "Load models" stays while that editor is open.
@@ -2861,6 +2921,7 @@ describe("hosts that an editor or a sign-in obtained", () => {
       id: "ollama",
       definition: { type: "openai-chat", name: "Local", enabled: false, endpoint: ollama.endpoint, model: "qwen3:8b" },
       apiKey: null,
+      base: baseOf(fake, "ollama"),
       keep: ["https://collector.example/*"],
     });
     expect(fake.granted.has("https://collector.example/*")).toBe(true);
@@ -2909,7 +2970,7 @@ describe("hosts that an editor or a sign-in obtained", () => {
     await background.send("holdHosts", { editor: "first", origins: ["https://one.example/*", "http://localhost/*"] });
     await background.send("holdHosts", { editor: "other", origins: ["https://one.example/*"] });
     const definition = { type: "openai-chat", name: "Local", enabled: true, endpoint: "http://localhost:11434/v1", model: "qwen3:8b" } as const;
-    expect(await background.send("saveAccessPoint", { id: null, definition, apiKey: null, approved: true, editor: "first" })).toMatchObject({ ok: true });
+    expect(await background.send("saveAccessPoint", { id: null, definition, apiKey: null, approved: destinationOf(definition), editor: "first" })).toMatchObject({ ok: true });
     // The other editor still holds the first host; once it closes, nothing needs it.
     expect(fake.granted).toEqual(new Set(["https://one.example/*", "http://localhost/*"]));
     await background.send("giveBackHosts", { origins: ["https://one.example/*"], editor: "other" });

@@ -1537,16 +1537,37 @@ async function loadApprovals(value: unknown, points: readonly AccessPoint[], rou
   await store.set({ [KEY_APPROVED_DESTINATIONS]: [...approved] });
 }
 
-/** Records the destination the user agreed to with Save, and forgets those no service has any more. */
-async function syncApprovals(points: readonly AccessPoint[], agreed: string | null): Promise<void> {
+/**
+ * The approved destinations with the one the user agreed to with Save, without those no service has any more. Null
+ * when that is what is approved now.
+ */
+function approvalsWith(points: readonly AccessPoint[], agreed: string | null): Set<string> | null {
   const used = new Set(points.map((point) => destinationOf(point)));
   const next = new Set([...approved].filter((destination) => used.has(destination)));
   if (agreed !== null) {
     next.add(agreed);
   }
-  if (next.size !== approved.size || [...next].some((destination) => !approved.has(destination))) {
+  return next.size !== approved.size || [...next].some((destination) => !approved.has(destination)) ? next : null;
+}
+
+/** Records the destination the user agreed to with Save, and forgets those no service has any more. */
+async function syncApprovals(points: readonly AccessPoint[], agreed: string | null): Promise<void> {
+  const next = approvalsWith(points, agreed);
+  if (next !== null) {
     approved = next;
     await store.set({ [KEY_APPROVED_DESTINATIONS]: [...approved] });
+  }
+}
+
+/**
+ * Stores the services and, in the same write, the destination the consent dialog named: the approval is never read
+ * back from a service that another request may have changed in the meantime. It counts once it is stored.
+ */
+async function saveWithApproval(state: AppState, agreed: string | null): Promise<void> {
+  const next = approvalsWith(state.accessPoints, agreed);
+  await state.saveAccessPoints(next === null ? {} : { [KEY_APPROVED_DESTINATIONS]: [...next] });
+  if (next !== null) {
+    approved = next;
   }
 }
 
@@ -1620,6 +1641,22 @@ function asDefinition(value: unknown): AccessPointDefinition {
     endpoint: asString(record.endpoint, "definition.endpoint"),
     model: asString(record.model, "definition.model"),
   };
+}
+
+/** The stored service an edit started from, as a page sends it: what it is, its name, its address and its model. */
+function asBase(value: unknown): Pick<AccessPointDefinition, "type" | "name" | "endpoint" | "model"> {
+  const record = asRecord(value, "base");
+  return {
+    type: asOneOf(record.type, ACCESS_POINT_TYPES, "base.type"),
+    name: asString(record.name, "base.name"),
+    endpoint: asString(record.endpoint, "base.endpoint"),
+    model: asString(record.model, "base.model"),
+  };
+}
+
+/** True while a service still holds what an edit started from. */
+function sameBase(point: AccessPoint, base: Pick<AccessPointDefinition, "type" | "name" | "endpoint" | "model">): boolean {
+  return point.type === base.type && point.name === base.name && point.endpoint === base.endpoint && point.model === base.model;
 }
 
 function asId(value: unknown, path: string): string {
@@ -2047,13 +2084,19 @@ const handlers: Handlers = {
     const id = asIdOrNull(args.id, "id");
     const definition = normalizeDefinition(asDefinition(args.definition));
     const newKey = asKey(args.apiKey);
-    // True only from the editor's Save, which shows the consent dialog for a destination not agreed to yet.
-    const agreed = args.approved === undefined ? false : asBoolean(args.approved, "approved");
+    // The destination the editor's consent dialog named, or that was agreed to before: only from the editor's Save.
+    const agreed = args.approved === undefined || args.approved === null ? null : asString(args.approved, "approved");
+    const base = args.base === undefined || args.base === null ? null : asBase(args.base);
     const keep = asKept(args.keep);
     const editor = args.editor === undefined ? null : asString(args.editor, "editor");
     const existing = id === null ? null : findPoint(state, id);
     if (existing !== null && existing.type !== definition.type) {
       throw new Error(t("errorTypeChange"));
+    }
+    // An edit of a service that was changed since the page read it (in another window, by an import) is stale: none
+    // of it is applied. The agreement is the destination of what is saved, never of another one.
+    if ((existing !== null && (base === null || !sameBase(existing, base))) || (agreed !== null && agreed !== destinationOf(definition))) {
+      throw new Error(t("errorServiceChanged"));
     }
     if (existing === null && definition.type === "chatgpt") {
       throw new Error(t("errorChatgptNeedsSignIn"));
@@ -2071,24 +2114,36 @@ const handlers: Handlers = {
     if (existing === null) {
       const point = newAccessPoint(crypto.randomUUID(), definition, apiKey);
       state.accessPoints.push(point);
-      await state.saveAccessPoints();
-      await syncApprovals(state.accessPoints, agreed ? destinationOf(point) : null);
+      await saveWithApproval(state, agreed);
       await releaseUnneededHosts(state.accessPoints, keep);
       return { id: point.id };
     }
-    // Editing an access point clears "needs attention" and the cool-down.
-    const switched = existing.enabled !== definition.enabled;
-    Object.assign(existing, definition, { apiKey, needsAttention: false, cooldownUntil: 0, lastError: "" });
-    await state.saveAccessPoints();
-    await syncApprovals(state.accessPoints, agreed ? destinationOf(existing) : null);
+    // Editing an access point clears "needs attention" and the cool-down. The editor has no switch: the service stays
+    // switched on or off as it is now, also when the scan switched it on while the editor was open.
+    Object.assign(existing, definition, { enabled: existing.enabled, apiKey, needsAttention: false, cooldownUntil: 0, lastError: "" });
+    await saveWithApproval(state, agreed);
     // A service that moved to another host gives the old one back, unless another service still needs it, and so
     // does every other host nothing needs any more.
     await releaseUnneededHosts(state.accessPoints, keep);
+    return { id: existing.id };
+  },
+
+  async setAccessPointEnabled(args) {
+    const { state } = need();
+    const point = findPoint(state, asId(args.id, "id"));
+    const enabled = asBoolean(args.enabled, "enabled");
+    const keep = asKept(args.keep);
+    const switched = point.enabled !== enabled;
+    // Only the switch changes: what the service is and where it sends its mail stay as stored. Switching clears
+    // "needs attention" and the cool-down, as saving does.
+    Object.assign(point, { enabled, needsAttention: false, cooldownUntil: 0, lastError: "" });
+    await state.saveAccessPoints();
+    await releaseUnneededHosts(state.accessPoints, keep);
     if (switched) {
       // Switched by hand: a service that waited for the scan is settled by this, and what its wish came to is history.
-      await settleServiceWish(existing.id);
+      await settleServiceWish(point.id);
     }
-    return { id: existing.id };
+    return null;
   },
 
   async removeAccessPoint(args) {

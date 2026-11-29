@@ -2198,6 +2198,9 @@
   "remedyMany_edit": {
     "message": "They fail with the built\u2011in sample email too. Edit each of them, check its settings and press “Save”."
   },
+  "errorServiceChanged": {
+    "message": "This service was changed meanwhile, in another window or by an import, so nothing was saved. Close the editor and open it again."
+  },
   "signInSessionOpen": {
     "message": "OpenAI did not confirm that the session of this sign\u2011in ended. You can disconnect the app in ChatGPT settings."
   },

@@ -2198,6 +2198,9 @@
   "remedyMany_edit": {
     "message": "Nie działają także z wbudowaną przykładową wiadomością. Edytuj każdą z nich, sprawdź jej ustawienia i naciśnij „Zapisz”."
   },
+  "errorServiceChanged": {
+    "message": "Ta usługa została w międzyczasie zmieniona, w innym oknie albo przez import, więc niczego nie zapisano. Zamknij edytor i otwórz go ponownie."
+  },
   "signInSessionOpen": {
     "message": "OpenAI nie potwierdziło zakończenia sesji tego logowania. Aplikację możesz odłączyć w ustawieniach ChatGPT."
   },
