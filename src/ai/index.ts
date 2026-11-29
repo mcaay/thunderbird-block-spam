@@ -110,17 +110,20 @@ export function createAi(deps: AiDeps): Ai {
       await checkConsent();
       await checkAccess(fixed, true);
       // And again right before each request that carries the mail, a resend after a renewed sign-in and a test of
-      // selected messages included: a permission withdrawn in the meantime stops it. The caller is asked last, because
-      // a request it lets go counts as sent. Last of all, with nothing awaited before the request, the service must
-      // still be as it was read (changed).
+      // selected messages included: a permission withdrawn in the meantime stops it. A service edited while its request
+      // was prepared or checked sends nothing (the message is tried again later), so that the key of one address is
+      // never sent with another one. The caller is asked last, because a request it lets go counts as sent; the request
+      // then goes with what was read and checked.
       const send = {
         ...deps,
         beforeSend: async (): Promise<boolean> => {
           await checkConsent();
           await checkAccess(fixed, true);
+          if (changed()) {
+            return false;
+          }
           return beforeSend === undefined ? true : beforeSend();
         },
-        changed,
       };
       switch (fixed.type) {
         case "systemone":

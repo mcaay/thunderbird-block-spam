@@ -7,7 +7,7 @@ import { DIAGNOSTICS } from "../core/diagnostics";
 import { AccessPointError } from "../core/chain";
 import { llmInstructions, llmPayload, markerToken, parseLlmScore } from "../core/score";
 import type { AccessPoint } from "../core/types";
-import { assertUnchanged, confirmSend, postJson, statusError } from "./http";
+import { confirmSend, postJson, statusError } from "./http";
 import type { FetchLike } from "./http";
 
 export const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
@@ -38,7 +38,7 @@ export async function scoreAnthropic(
   point: AccessPoint,
   prompt: string,
   payload: string,
-  deps: { fetch: FetchLike; now: () => number; beforeSend?: () => Promise<boolean>; changed?: () => boolean },
+  deps: { fetch: FetchLike; now: () => number; beforeSend?: () => Promise<boolean> },
 ): Promise<number> {
   // The key and the model are read together, before anything is awaited.
   const withFallback = FALLBACK_MODELS.has(point.model);
@@ -61,7 +61,6 @@ export async function scoreAnthropic(
     ...(withFallback ? { fallbacks: "default" } : {}),
   };
   await confirmSend(deps.beforeSend);
-  assertUnchanged(deps.changed);
   const response = await postJson(deps.fetch, ANTHROPIC_MESSAGES_URL, headers, request);
   if (!response.ok) {
     throw statusError(response.status, response.body, response.retryAfter, deps.now());

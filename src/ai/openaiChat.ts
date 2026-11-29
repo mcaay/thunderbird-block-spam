@@ -5,7 +5,7 @@ import { DIAGNOSTICS } from "../core/diagnostics";
 import { AccessPointError } from "../core/chain";
 import { llmInstructions, llmPayload, markerToken, parseLlmScore } from "../core/score";
 import type { AccessPoint } from "../core/types";
-import { assertUnchanged, confirmSend, postJson, request, requestAddress, statusError } from "./http";
+import { confirmSend, postJson, request, requestAddress, statusError } from "./http";
 import type { FetchLike } from "./http";
 
 export interface ModelOption {
@@ -81,7 +81,7 @@ export async function scoreOpenAiChat(
   point: AccessPoint,
   prompt: string,
   payload: string,
-  deps: { fetch: FetchLike; now: () => number; beforeSend?: () => Promise<boolean>; changed?: () => boolean },
+  deps: { fetch: FetchLike; now: () => number; beforeSend?: () => Promise<boolean> },
 ): Promise<number> {
   if (point.model === "") {
     throw new AccessPointError("transient", DIAGNOSTICS.noModelSet);
@@ -101,7 +101,6 @@ export async function scoreOpenAiChat(
     ],
   };
   await confirmSend(deps.beforeSend);
-  assertUnchanged(deps.changed);
   const response = await postJson(deps.fetch, url, headers, body);
   if (!response.ok) {
     throw statusError(response.status, response.body, response.retryAfter, deps.now());

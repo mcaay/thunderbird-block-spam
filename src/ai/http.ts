@@ -208,16 +208,6 @@ export async function confirmSend(beforeSend: (() => Promise<boolean>) | undefin
   }
 }
 
-/**
- * Called with nothing awaited between it and the request that carries the mail: when the service changed since its
- * request was read (another address, key or model saved meanwhile), nothing is sent. A key read for one address
- * never goes to another one.
- */
-export function assertUnchanged(changed: (() => boolean) | undefined): void {
-  if (changed?.() === true) {
-    throw new SendCancelled();
-  }
-}
 
 /**
  * Sends a request and reads the whole response within the timeout. Network errors

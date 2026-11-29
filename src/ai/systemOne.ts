@@ -5,7 +5,7 @@ import { DIAGNOSTICS } from "../core/diagnostics";
 import { AccessPointError } from "../core/chain";
 import { parseProbability } from "../core/score";
 import type { AccessPoint } from "../core/types";
-import { assertUnchanged, confirmSend, postJson, requestAddress, statusError } from "./http";
+import { confirmSend, postJson, requestAddress, statusError } from "./http";
 import type { FetchLike } from "./http";
 
 export const QUESTION_NAME = "spam";
@@ -38,7 +38,7 @@ export async function scoreSystemOne(
   point: AccessPoint,
   prompt: string,
   payload: string,
-  deps: { fetch: FetchLike; now: () => number; beforeSend?: () => Promise<boolean>; changed?: () => boolean },
+  deps: { fetch: FetchLike; now: () => number; beforeSend?: () => Promise<boolean> },
 ): Promise<number> {
   // The address, the key and the model are read together, before anything is awaited.
   const url = systemOneRoute(point.endpoint);
@@ -57,7 +57,6 @@ export async function scoreSystemOne(
     headers.authorization = `Bearer ${point.apiKey}`;
   }
   await confirmSend(deps.beforeSend);
-  assertUnchanged(deps.changed);
   const response = await postJson(deps.fetch, url, headers, body);
   if (!response.ok) {
     throw statusError(response.status, response.body, response.retryAfter, deps.now());

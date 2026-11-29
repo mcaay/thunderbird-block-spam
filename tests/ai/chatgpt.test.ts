@@ -400,21 +400,6 @@ describe("ChatGPT plan adapter", () => {
     expect(await scoreChatGpt(point({ auth: auth({ scopes: [] }) }), PROMPT, PAYLOAD, deps)).toBe(0.5);
   });
 
-  it("sends nothing when the model of the service is changed while its request is prepared", async () => {
-    const { http, deps } = setup({ [CHATGPT_RESPONSES_URL]: completed("0.5") });
-    const service = point();
-    const changing = {
-      ...deps,
-      beforeSend: async (): Promise<boolean> => {
-        service.model = "gpt-6-luna";
-        return true;
-      },
-      changed: () => service.model !== "gpt-6.2-sol",
-    };
-    await expect(scoreChatGpt(service, PROMPT, PAYLOAD, changing)).rejects.toBeInstanceOf(SendCancelled);
-    expect(http.requests).toHaveLength(0);
-  });
-
   it("keeps the tokens when the refresh fails for a temporary reason", async () => {
     const { deps, target } = setup({ [TOKEN_URL]: () => jsonResponse({ error: "server_error" }, 503) });
     const expired = point({ auth: auth({ expiresAt: NOW - 1 }) });

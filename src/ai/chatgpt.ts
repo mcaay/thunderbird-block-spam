@@ -8,7 +8,6 @@ import { llmInstructions, llmPayload, markerToken, parseLlmScore } from "../core
 import type { AccessPoint, ChatGptAuth } from "../core/types";
 import { needsRefresh, PLAN_SCOPE, refreshTokens, revokeSession } from "./chatgptAuth";
 import {
-  assertUnchanged,
   confirmSend,
   errorCodeFromBody,
   knownErrorCode,
@@ -35,8 +34,6 @@ export interface ChatGptDeps {
   persist: () => Promise<void>;
   /** Asked right before each request that carries the mail, see AiPort.score. */
   beforeSend?: () => Promise<boolean>;
-  /** True when the service changed since its request was read: then nothing is sent, see assertUnchanged. */
-  changed?: () => boolean;
 }
 
 /** True when a sign-in names its scopes and plan use is not among them. A sign-in that names none keeps working. */
@@ -248,7 +245,6 @@ async function requestAnswer(
 ): Promise<string | null> {
   const marker = markerToken();
   await confirmSend(deps.beforeSend);
-  assertUnchanged(deps.changed);
   return withTimeout(REQUEST_TIMEOUT_MS, async (signal) => {
     const response = await deps.fetch(
       CHATGPT_RESPONSES_URL,

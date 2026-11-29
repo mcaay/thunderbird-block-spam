@@ -924,33 +924,36 @@ describe("adapter registry", () => {
         return true;
       },
     });
+    const signedIn = { clientId: "c", subject: "s", email: "e@example.com", idToken: "i", accessToken: "access-1", refreshToken: "refresh-1", expiresAt: NOW + 3_600_000, earliestRefreshAt: 0, scopes: [] };
     const cases: [AccessPoint, Partial<AccessPoint>][] = [
       [accessPoint({ type: "systemone", endpoint: "https://a.example/v1/systemone", apiKey: "key-a" }), { endpoint: "https://b.example/v1/systemone", apiKey: "key-b" }],
       [accessPoint({ type: "openai-chat", endpoint: "https://a.example/v1", apiKey: "key-a" }), { endpoint: "https://b.example/v1", apiKey: "key-b" }],
       [accessPoint({ type: "openai-decisions", endpoint: OPENAI_DECISIONS_URL, apiKey: "key-a" }), { apiKey: "key-b" }],
       [accessPoint({ type: "anthropic", endpoint: ANTHROPIC_MESSAGES_URL, model: "claude-sonnet-5-5", apiKey: "key-a" }), { model: "claude-haiku-5-5" }],
+      [accessPoint({ type: "chatgpt", endpoint: CHATGPT_RESPONSES_URL, model: "gpt-6.2-sol", apiKey: "", auth: signedIn }), { model: "gpt-6-luna" }],
     ];
     for (const [point, change] of cases) {
+      // The first lookups are those before the request is prepared; the next one is right before it is sent.
+      const first = requiredOrigins(point)?.length ?? 0;
       let calls = 0;
-      // The second lookup is the one right before the request: the service changes after the first check passed.
       edit = () => {
         calls += 1;
-        if (calls === 2) {
+        if (calls === first + 1) {
           Object.assign(point, change);
         }
       };
       await expect(ai.score(point, PROMPT, PAYLOAD), point.type).rejects.toBeInstanceOf(SendCancelled);
     }
     expect(http.requests).toHaveLength(0);
-    // The caller's own check is the last await before the request: a change made there stops it too.
+    // The caller is asked last, and a request it lets go counts as sent: it goes with what was read and checked, the
+    // old address with its own key, never the old key to the new address.
     edit = null;
     const point = accessPoint({ type: "systemone", endpoint: "https://a.example/v1/systemone", apiKey: "key-a" });
     const moved = async (): Promise<boolean> => {
       Object.assign(point, { endpoint: "https://b.example/v1/systemone", apiKey: "key-b" });
       return true;
     };
-    await expect(ai.score(point, PROMPT, PAYLOAD, moved)).rejects.toBeInstanceOf(SendCancelled);
-    expect(http.requests).toHaveLength(0);
+    expect(await ai.score(point, PROMPT, PAYLOAD, moved)).toBe(0.4);
     // A change of something the request is not made of (the name, the switch) changes nothing; the next request goes
     // with what the service holds then, the new address with its own key.
     const renamed = async (): Promise<boolean> => {
@@ -958,7 +961,10 @@ describe("adapter registry", () => {
       return true;
     };
     expect(await ai.score(point, PROMPT, PAYLOAD, renamed)).toBe(0.4);
-    expect(http.requests.map((request) => [request.url, request.headers.authorization])).toEqual([["https://b.example/v1/systemone", "Bearer key-b"]]);
+    expect(http.requests.map((request) => [request.url, request.headers.authorization])).toEqual([
+      ["https://a.example/v1/systemone", "Bearer key-a"],
+      ["https://b.example/v1/systemone", "Bearer key-b"],
+    ]);
   });
 
   it("reads the address and the key of a model list together, and sends the key only to the host that was checked", async () => {
