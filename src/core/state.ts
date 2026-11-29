@@ -164,7 +164,7 @@ export class AppState {
   /** The senders whose mail passed in a real decision of the log. */
   readonly passed = new PassedIndex();
   /** How many messages were sent for scoring in the last hour, kept under its own key, apart from the log. */
-  readonly ceiling: ScoringCeiling;
+  readonly ceiling = new ScoringCeiling();
   /** The requests whose message is not logged yet, kept under their own key, see PendingDispatches. */
   private readonly pending = new PendingDispatches();
   /** Forwarded mail without its original sender that went to AI services, by the log. */
@@ -221,7 +221,6 @@ export class AppState {
     this.logKeys = new Set(parts.logKeys);
     this.authServ = new AuthServMemory(store, KEY_AUTHSERV, parts.authServ);
     this.sentWatched = sentWatchedFrom(parts.sentWatched);
-    this.ceiling = new ScoringCeiling((times) => this.put({ [KEY_SCORING_LEDGER]: times }));
     // The senders whose mail passed are kept under their own key; an installation from before is built from the log.
     if (!this.passed.restore(parts.passed)) {
       for (const entry of parts.logEntries) {
@@ -361,12 +360,8 @@ export class AppState {
       await store.set({ [KEY_PASSED]: state.passed.stored() });
     }
     // The messages sent for scoring in the last hour: the ceiling holds across an unload of the background, whatever
-    // happens to the log. Before its ledger was kept, the log tells them, once.
-    if (raw[KEY_SCORING_LEDGER] === undefined) {
-      state.ceiling.seed(logEntries, now);
-    } else {
-      state.ceiling.load(raw[KEY_SCORING_LEDGER], now);
-    }
+    // happens to the log.
+    state.ceiling.load(raw[KEY_SCORING_LEDGER], now);
     // Chunks outside the range of the log are no part of it: what a Clear or a trim could not remove goes now. One
     // that cannot be removed now stays known, and the next Clear removes it.
     await state.dropLogKeys(state.unusedLogKeys()).catch(() => undefined);

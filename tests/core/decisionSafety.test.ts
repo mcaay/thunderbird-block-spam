@@ -1379,14 +1379,14 @@ describe("the ceiling of messages sent for scoring", () => {
     const ceiling = new ScoringCeiling();
     const start = 1_000_000;
     for (let index = 0; index < SCORING_PER_HOUR; index += 1) {
-      ceiling.record(start + index);
+      ceiling.note(start + index);
     }
     expect(ceiling.pausedUntil(start + SCORING_PER_HOUR)).toBe(start + HOUR);
     expect(ceiling.pausedUntil(start + HOUR + SCORING_PER_HOUR)).toBeNull();
 
     const h = await ready();
     for (let index = 0; index < SCORING_PER_HOUR; index += 1) {
-      h.state.ceiling.record(h.clock.now);
+      h.state.ceiling.note(h.clock.now);
     }
     h.state.settings.noVerdictAction = "junk";
     const msg = h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
