@@ -24,6 +24,7 @@ import { AppState } from "../../src/core/state";
 import type { LogEntry } from "../../src/core/types";
 import { BUNDLED_PUBLIC_DOMAINS } from "../../src/data/publicDomains";
 import { makeState, MemoryStore, message, NOW, reload } from "../helpers/fakes";
+import { accessPoint } from "../helpers/harness";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -463,6 +464,30 @@ describe("settings and state", () => {
     const again = await reload(store);
     expect(again.settings.cutoff).toBe(0.5);
     expect(accountAsksAi(again.settings, "account1")).toBe(false);
+  });
+
+  it("never brings back a service removed while a merge is written", async () => {
+    const { state, store } = await makeState({ accessPoints: [accessPoint({ id: "a" }), accessPoint({ id: "b", name: "Other" })] });
+    const write = store.set.bind(store);
+    let release = (): void => undefined;
+    let held = true;
+    store.set = async (items) => {
+      if (held) {
+        held = false;
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      }
+      await write(items);
+    };
+    const committing = state.commit({ settings: state.settings, entries: new Map(state.entries), accessPoints: [...state.accessPoints] }, NOW);
+    // Meanwhile, as removing a service on the AI pane does it.
+    state.accessPoints = state.accessPoints.filter((point) => point.id !== "a");
+    const saving = state.saveAccessPoints();
+    release();
+    await Promise.all([committing, saving]);
+    expect(state.accessPoints.map((point) => point.id)).toEqual(["b"]);
+    expect((await reload(store)).accessPoints.map((point) => point.id)).toEqual(["b"]);
   });
 
   it("never undoes a trust by hand made while an import is written", async () => {
