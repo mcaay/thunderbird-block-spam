@@ -2571,6 +2571,10 @@ describe("the destinations agreed to", () => {
     await settle();
     expect(fake.storage.approvedDestinations).toEqual(["openai-chat http://localhost:11434/v1/chat/completions"]);
     expect(await background.send("testAccessPoint", { id: "ollama" })).toMatchObject({ ok: true, result: { ok: true } });
+    // Without cookies, the list of languages or the operating system of this computer.
+    expect(http.requests.map((request) => [request.credentials, request.headers["accept-language"], request.headers["user-agent"]])).toEqual([
+      ["omit", "en", expect.stringMatching(/^Mozilla\/5\.0 Thunderbird(\/\d+)?$/)],
+    ]);
   });
 
   it("send nothing to another port or path of an allowed host until the service is saved in the editor", async () => {
