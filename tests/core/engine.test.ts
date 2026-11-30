@@ -14,7 +14,8 @@ import { legacyProcessedId, processedId } from "../../src/core/processed";
 import { Engine } from "../../src/core/engine";
 import { NOT_SPAM_SAMPLE_PAYLOAD, SAMPLE_PAYLOAD } from "../../src/core/payload";
 import { message, reload } from "../helpers/fakes";
-import { accessPoint, DAY, harness, HOUR, INBOX1, INBOX2, JUNK1, JUNK2, quota, SCREEN1, SENT1, SENT2, sendThrough, unauthorized } from "../helpers/harness";
+import { accessPoint, DAY, harness, HOUR, INBOX1, INBOX2, JUNK1, JUNK2, lastTry, quota, SCREEN1, SENT1, SENT2, sendThrough, unauthorized } from "../helpers/harness";
+import { UNREADABLE_WAITS_MS } from "../../src/core/recent";
 import type { Harness } from "../helpers/harness";
 import type { AccessPoint, FolderRef, LogEntry, OutputCap } from "../../src/core/types";
 import { fittingAction, secondAction } from "../../src/core/logAction";
@@ -641,9 +642,14 @@ describe("one check", () => {
     await h.engine.tick();
     expect(h.mail.bodyReads).toBe(2);
     expect(h.ai.calls).toHaveLength(0);
-    // The third check scores it without its text.
-    h.clock.now += 5 * MINUTE;
-    await h.engine.tick();
+    // Then a try once each wait is over, and the last one scores it without its text.
+    for (const wait of UNREADABLE_WAITS_MS.slice(1, -1)) {
+      h.clock.now += wait;
+      await h.engine.tick();
+    }
+    expect(h.mail.bodyReads).toBe(UNREADABLE_WAITS_MS.length);
+    expect(h.ai.calls).toHaveLength(0);
+    await lastTry(h);
     expect(h.ai.calls).toHaveLength(1);
   });
 

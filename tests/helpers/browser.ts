@@ -134,7 +134,6 @@ export class FakeBrowser {
         abortList: async (id: string) => {
           this.lists.delete(id);
         },
-        getHeaders: async () => ({}),
         listAttachments: async () => [],
         listInlineTextParts: async () => [{ contentType: "text/plain", content: "Hello" }],
         getFull: async () => ({ contentType: "text/plain", headers: {}, body: "Hello", parts: [] }),

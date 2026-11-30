@@ -6,7 +6,7 @@ import { Engine } from "../../src/core/engine";
 import { KEY_TRIES } from "../../src/core/keys";
 import { processedId } from "../../src/core/processed";
 import { REASON_SENT_UNREADABLE } from "../../src/core/reasons";
-import { MessageTries, TRIES_IDLE_MS, TRIES_KEEP_DAYS, TRIES_LIMIT } from "../../src/core/recent";
+import { MessageTries, TRIES_IDLE_MS, TRIES_KEEP_DAYS, TRIES_LIMIT, UNREADABLE_WAITS_MS } from "../../src/core/recent";
 import type { LogEntry } from "../../src/core/types";
 import { reload } from "../helpers/fakes";
 import { accessPoint, DAY, harness, HOUR, INBOX1, INBOX2, SENT1 } from "../helpers/harness";
@@ -41,6 +41,22 @@ async function check(h: Harness, unload: boolean): Promise<Harness> {
   const next = unload ? await unloaded(h) : h;
   await next.engine.tick();
   return next;
+}
+
+/** The checks of a message that cannot be read, each when its next try is due, up to its last try but one. */
+async function untilLastTry(h: Harness, unload: boolean): Promise<Harness> {
+  let next = await check(h, unload);
+  for (const wait of UNREADABLE_WAITS_MS.slice(0, -1)) {
+    next.clock.now += wait - 5 * MINUTE;
+    next = await check(next, unload);
+  }
+  return next;
+}
+
+/** The check of its last try, once the last wait is over. */
+async function atLastTry(h: Harness, unload: boolean): Promise<Harness> {
+  h.clock.now += (UNREADABLE_WAITS_MS.at(-1) ?? 0) - 5 * MINUTE;
+  return check(h, unload);
 }
 
 const arrived = (h: Harness): number => h.clock.now - MINUTE;
@@ -86,29 +102,29 @@ describe.each([
     expect(stored(h)).toEqual([]);
   });
 
-  it("scores a message whose text cannot be read at its third check, without its text", async () => {
+  it("scores a message whose text cannot be read at its last try, about a day later, without its text", async () => {
     let h = await ready();
     h.ai.replies["*"] = 0.97;
     h.mail.failBody = true;
-    h.mail.put(INBOX1, { author: "cold@outreach.example", date: arrived(h), body: "The text that cannot be read" });
-    h = await check(h, unload);
-    h = await check(h, unload);
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example", date: arrived(h), body: "The text that cannot be read" });
+    h = await untilLastTry(h, unload);
     expect(h.ai.calls).toHaveLength(0);
     expect(h.log()).toEqual([]);
-    h = await check(h, unload);
+    // Counted across the unloads, by the identity of the message, with the time of its last try.
+    expect(stored(h)).toEqual([[await processedId(msg), h.clock.now, { unreadable: UNREADABLE_WAITS_MS.length }]]);
+    h = await atLastTry(h, unload);
     expect(h.ai.calls).toHaveLength(1);
     expect(h.ai.calls[0]?.payload).not.toContain("The text that cannot be read");
     expect(h.log()).toMatchObject([{ sender: "cold@outreach.example", outcome: "spam", action: "junk", reason: "ai-text-unread" }]);
     expect(stored(h)).toEqual([]);
   });
 
-  it("leaves a message whose encryption cannot be told where it is at its third check, not sent", async () => {
+  it("leaves a message whose encryption cannot be told where it is at its last try, not sent", async () => {
     let h = await ready();
     const msg = h.mail.put(INBOX1, { author: "cold@outreach.example", date: arrived(h), structure: "unreadable" });
-    h = await check(h, unload);
-    h = await check(h, unload);
+    h = await untilLastTry(h, unload);
     expect(h.log()).toEqual([]);
-    h = await check(h, unload);
+    h = await atLastTry(h, unload);
     expect(h.ai.calls).toHaveLength(0);
     expect(h.mail.ids(INBOX1)).toEqual([msg.id]);
     expect(h.log()).toMatchObject([{ sender: "cold@outreach.example", outcome: "no-verdict", action: "none", reason: "unreadable" }]);

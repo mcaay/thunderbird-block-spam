@@ -1643,6 +1643,12 @@
   "logUnverified": {
     "message": "The receiving server could not verify the sender ($1), so nothing was put on the black list"
   },
+  "logUnreadableTimeout": {
+    "message": "At the last try, after about a day, Thunderbird did not give the message within 30 seconds"
+  },
+  "logUnreadableError": {
+    "message": "Thunderbird said: $1"
+  },
   "logUnverifiedObserved": {
     "message": "The receiving server could not verify the sender ($1), so nothing would be put on the black list"
   },

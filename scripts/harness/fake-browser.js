@@ -197,7 +197,15 @@
       list: async (folderId) => list(folderById(folderId)),
       continueList: async () => ({ id: null, messages: [] }),
       abortList: async () => {},
-      getHeaders: async (id) => locate(id).message.headers,
+      // As Thunderbird gives a message: a message/rfc822 part with the message's headers, whose Content- headers stand
+      // on the body inside.
+      getFull: async (id) => {
+        const { headers, body } = locate(id).message;
+        const content = (name) => name.toLowerCase().startsWith("content-");
+        const own = Object.fromEntries(Object.entries(headers).filter(([name]) => !content(name)));
+        const inner = { "content-type": ["text/plain; charset=UTF-8"], ...Object.fromEntries(Object.entries(headers).filter(([name]) => content(name))) };
+        return { contentType: "message/rfc822", headers: { ...own, "content-type": ["message/rfc822"] }, parts: [{ contentType: "text/plain", headers: inner, body, parts: [] }] };
+      },
       listAttachments: async () => [],
       listInlineTextParts: async (id) => [{ contentType: "text/plain", content: locate(id).message.body }],
       move: async (ids, folderId) => {

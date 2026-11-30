@@ -9,13 +9,14 @@ import { applyLogAction, expectsMove, fittingAction, logOffer, offersAction, sec
 import { manualEntry } from "../../src/core/edit";
 import { entryKey } from "../../src/core/lists";
 import type { AiPort, MailPort, MimePart } from "../../src/core/ports";
+import { ReadTimedOut } from "../../src/core/ports";
 import { findProblems } from "../../src/core/problems";
-import { PASSED_LIMIT, PassedIndex, SCORING_PER_DAY, SCORING_PER_HOUR, ScoringCeiling } from "../../src/core/recent";
+import { PASSED_LIMIT, PassedIndex, SCORING_PER_DAY, SCORING_PER_HOUR, ScoringCeiling, UNREADABLE_WAITS_MS } from "../../src/core/recent";
 import { validateSettings, ValidationError } from "../../src/core/settings";
 import type { AccessPoint, LogEntry } from "../../src/core/types";
 import { logLabel, logResult } from "../../src/options/logLabels";
 import { reload } from "../helpers/fakes";
-import { accessPoint, DAY, harness, HOUR, INBOX1, INBOX2, JUNK1, JUNK2, SCREEN1, SENT1, SENT2, sendThrough } from "../helpers/harness";
+import { accessPoint, DAY, harness, HOUR, INBOX1, INBOX2, JUNK1, JUNK2, lastTry, SCREEN1, SENT1, SENT2, sendThrough, triesBeforeLast } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
 
 const SERVER = "mx.mycompany.example";
@@ -193,23 +194,49 @@ describe("an AI verdict never lists a service that carries other people's messag
 });
 
 describe("an AI verdict lists a sender only with the word of the account's server", () => {
-  it("sends nothing while the headers cannot be read, and the third time leaves the message where it is", async () => {
+  it("sends nothing while the headers cannot be read, and at its last try leaves the message where it is and says why", async () => {
     const h = await ready();
     h.ai.replies["*"] = 0.97;
     h.state.settings.noVerdictAction = "junk";
     h.mail.headers = async () => {
-      throw new Error("Timed out reading message headers");
+      throw new Error("Message not found");
     };
     const msg = h.mail.put(INBOX1, { author: "cold@outreach.example", date: arrived(h) });
-    await h.engine.tick();
-    await h.engine.tick();
+    await triesBeforeLast(h);
     expect(h.log()).toEqual([]);
-    await h.engine.tick();
+    await lastTry(h);
     expect(h.ai.calls).toHaveLength(0);
     expect(h.mail.ids(INBOX1)).toContain(msg.id);
     expect(blackEntries(h)).toEqual([]);
     expect(h.log()).toHaveLength(1);
-    expect(h.log()[0]).toMatchObject({ outcome: "no-verdict", action: "none", reason: "unreadable" });
+    // What Thunderbird said when the read failed.
+    expect(h.log()[0]).toMatchObject({ outcome: "no-verdict", action: "none", reason: "unreadable", detail: "Message not found" });
+  });
+
+  it("tries a message that cannot be read less and less often, and reads nothing of it before its next try is due", async () => {
+    const h = await ready();
+    let reads = 0;
+    h.mail.headers = async () => {
+      reads += 1;
+      throw new ReadTimedOut("Timed out reading message headers");
+    };
+    h.mail.put(INBOX1, { author: "cold@outreach.example", date: arrived(h) });
+    await h.engine.tick();
+    const first = reads;
+    expect(first).toBeGreaterThan(0);
+    for (const [index, wait] of UNREADABLE_WAITS_MS.entries()) {
+      // A check a little before the wait is over reads nothing of it: a read that does not come costs its time-out.
+      h.clock.now += wait - 2 * 60 * 1000;
+      await h.engine.tick();
+      expect(reads).toBe(first * (index + 1));
+      h.clock.now += 2 * 60 * 1000;
+      await h.engine.tick();
+      expect(reads).toBe(first * (index + 2));
+    }
+    // Six tries over about a day: the last one, which Thunderbird did not answer in time either, decides.
+    expect(h.log()).toMatchObject([{ outcome: "no-verdict", action: "none", reason: "unreadable", detail: "timeout" }]);
+    await h.engine.tick();
+    expect(reads).toBe(first * (UNREADABLE_WAITS_MS.length + 1));
   });
 
   it("lists nothing when the newest header was written by another server", async () => {
@@ -1420,6 +1447,7 @@ describe("a wrapped forward", () => {
     expect(h.log()).toEqual([]);
     expect(h.ai.calls).toHaveLength(0);
     h.mail.failBody = false;
+    h.clock.now += UNREADABLE_WAITS_MS[0] ?? 0;
     await h.engine.tick();
     expect(h.log()[0]).toMatchObject({ outcome: "trusted", sender: "anna@customer.example" });
   });
@@ -1463,22 +1491,22 @@ describe("the text sent to an AI service carries only addresses", () => {
     expect(h.ai.calls).toHaveLength(0);
     expect(h.log()).toEqual([]);
     h.mail.parseAddresses = parse;
+    h.clock.now += UNREADABLE_WAITS_MS[0] ?? 0;
     await h.engine.tick();
     expect(h.ai.calls).toHaveLength(1);
     expect(h.log()).toHaveLength(1);
   });
 
-  it("leaves the message where it is, not sent, when Thunderbird's parser fails the third time", async () => {
+  it("leaves the message where it is, not sent, when Thunderbird's parser fails at its last try", async () => {
     const h = await ready();
     h.state.settings.noVerdictAction = "junk";
     h.mail.parseAddresses = async () => {
       throw new Error("parser failed");
     };
     const msg = h.mail.put(INBOX1, { author: "anna@customer.example", date: arrived(h) });
-    await h.engine.tick();
-    await h.engine.tick();
+    await triesBeforeLast(h);
     expect(h.log()).toEqual([]);
-    await h.engine.tick();
+    await lastTry(h);
     expect(h.ai.calls).toHaveLength(0);
     expect(h.mail.ids(INBOX1)).toContain(msg.id);
     expect(h.log()[0]).toMatchObject({ outcome: "no-verdict", action: "none", reason: "unreadable" });
@@ -1610,18 +1638,16 @@ describe("encrypted mail", () => {
     expect(h.log().map((entry) => entry.reason)).toEqual(["no-ai", "encrypted"]);
   });
 
-  it("waits while the text outside its encrypted parts cannot be converted, and the third time leaves it where it is, not sent", async () => {
+  it("waits while the text outside its encrypted parts cannot be converted, and at its last try leaves it where it is, not sent", async () => {
     const h = await ready();
     h.mail.failConversion = true;
     const part = (contentType: string, extra: Partial<MimePart> = {}): MimePart => ({ contentType, parts: [], ...extra });
     h.mail.put(INBOX1, { author: "a@unknown.example", date: arrived(h), structure: part("multipart/mixed; boundary=a", { parts: [part("text/html", { body: "<p>Hi</p>" }), part("application/pgp-encrypted")] }) });
-    for (let tick = 0; tick < 2; tick += 1) {
-      await h.engine.tick();
-      expect(h.log()).toEqual([]);
-    }
-    await h.engine.tick();
+    await triesBeforeLast(h);
+    expect(h.log()).toEqual([]);
+    await lastTry(h);
     expect(h.ai.calls).toHaveLength(0);
-    expect(h.log()).toMatchObject([{ outcome: "no-verdict", action: "none", reason: "unreadable" }]);
+    expect(h.log()).toMatchObject([{ outcome: "no-verdict", action: "none", reason: "unreadable", detail: "conversion failed" }]);
   });
 
   it("stays where it is also when no AI service gives a verdict, and waits while its structure cannot be read", async () => {
@@ -1635,8 +1661,9 @@ describe("encrypted mail", () => {
     expect(h.mail.ids(INBOX1).sort()).toEqual([pgp.id, unknown.id].sort());
     expect(h.mail.ids(JUNK1)).toEqual([plain.id]);
     expect(h.log().map((entry) => entry.reason)).toEqual(["encrypted", "no-ai"]);
-    // Left as it is: the setting moves nothing.
+    // Left as it is at its next try: the setting moves nothing.
     h.state.settings.noVerdictAction = "leave";
+    h.clock.now += UNREADABLE_WAITS_MS[0] ?? 0;
     await h.engine.tick();
     expect(h.log().map((entry) => entry.reason)).toEqual(["encrypted", "no-ai", "no-ai"]);
     expect(h.mail.ids(INBOX1)).toContain(unknown.id);
@@ -1805,17 +1832,15 @@ describe("text inside an attachment", () => {
     expect(h.mail.bodyReads).toBe(2);
   });
 
-  it("is waited for like any text when its conversion fails, and the third time the message is scored without it", async () => {
+  it("is waited for like any text when its conversion fails, and at its last try the message is scored without it", async () => {
     const h = await ready();
     h.ai.replies["*"] = 0.97;
     h.mail.failConversion = true;
     const attachment = part("multipart/related; boundary=c", { dispositions: ['attachment; filename="page.html"'], parts: inside() });
     const msg = h.mail.put(INBOX1, { author: "seo@spam.example", date: arrived(h), headers: verifiedBy("spam.example"), structure: part("multipart/mixed; boundary=a", { parts: [part("text/html", { body: "<p>We sell SEO.</p>" }), attachment] }) });
-    for (let tick = 0; tick < 2; tick += 1) {
-      await h.engine.tick();
-      expect(h.log()).toEqual([]);
-    }
-    await h.engine.tick();
+    await triesBeforeLast(h);
+    expect(h.log()).toEqual([]);
+    await lastTry(h);
     expect(h.ai.calls.map((call) => call.payload.split("\n\n").slice(1).join("\n\n"))).toEqual([""]);
     expect(h.log()).toMatchObject([{ outcome: "spam", action: "junk", reason: "ai-text-unread" }]);
     expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
@@ -2593,9 +2618,8 @@ describe("trusting senders whose mail passed", () => {
     h.state.trustPasses.add({ outcome: "passed", test: false, sender: "anna@newclient.example" });
     h.mail.failBody = true;
     h.mail.put(INBOX1, { author: "anna@newclient.example", date: arrived(h), headers: verifiedBy("newclient.example") });
-    for (let tick = 0; tick < 3; tick += 1) {
-      await h.engine.tick();
-    }
+    await triesBeforeLast(h);
+    await lastTry(h);
     expect(h.ai.calls.map((call) => call.payload.endsWith("\n\n"))).toEqual([true]);
     expect(h.log()).toMatchObject([{ outcome: "passed", reason: "ai-below" }]);
     expect(whiteBy(h, "ai")).toEqual([]);

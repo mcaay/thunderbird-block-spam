@@ -94,3 +94,8 @@ export const REASON_UNCONFIRMED = "unconfirmed";
  * nobody was learned from it, and the mail of its account no longer waits for it.
  */
 export const REASON_SENT_UNREADABLE = "sent-unreadable";
+/**
+ * The detail of an entry with the reason REASONS.unreadable when Thunderbird did not give the message in time at its
+ * last try. Any other detail of such an entry is what Thunderbird said when the read failed.
+ */
+export const UNREADABLE_TIMEOUT = "timeout";

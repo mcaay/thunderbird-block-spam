@@ -82,11 +82,33 @@ export class ThunderbirdMail implements MailPort {
   private folderIds = new Map<string, Promise<Map<string, string>>>();
   /** The inline text parts of the message read last, so that its text and the text of a wrapped forward are one read. */
   private inline: { messageId: number; parts: Promise<tb.InlineTextPart[]> } | null = null;
+  /** The message read last in full, so that its headers and its structure are one read. */
+  private full: { messageId: number; message: Promise<tb.MessagePart> } | null = null;
 
-  /** Forgets cached folder ids and text parts. Called when a job starts. */
+  /** Forgets cached folder ids, text parts and the message read in full. Called when a job starts. */
   resetCache(): void {
     this.folderIds.clear();
     this.inline = null;
+    this.full = null;
+  }
+
+  /**
+   * The message in full as Thunderbird gives it without decrypting, kept while it is the message read last; a read
+   * that fails is not kept. Its headers and its structure come from this one read (see headersOf and toMimePart).
+   */
+  private fullMessage(messageId: number): Promise<tb.MessagePart> {
+    if (this.full !== null && this.full.messageId === messageId) {
+      return this.full.message;
+    }
+    const message = browser.messages.getFull(messageId, { decrypt: false });
+    const kept = { messageId, message };
+    this.full = kept;
+    message.catch(() => {
+      if (this.full === kept) {
+        this.full = null;
+      }
+    });
+    return message;
   }
 
   /** The inline text parts of a message that hold text, kept while it is the message read last; a read that fails is not kept. */
@@ -173,19 +195,15 @@ export class ThunderbirdMail implements MailPort {
   }
 
   async headers(messageId: number, within?: number): Promise<Record<string, string[]>> {
-    // A chunked IMAP fetch can leave getHeaders pending indefinitely. The decision then waits for the next check
-    // instead of blocking the whole queue.
-    const raw = await withTimeout(browser.messages.getHeaders(messageId), "Timed out reading message headers", within);
-    const headers: Record<string, string[]> = {};
-    for (const [name, values] of Object.entries(raw)) {
-      headers[name.toLowerCase()] = Array.isArray(values) ? values.map(String) : [String(values)];
-    }
-    return headers;
+    // Not from messages.getHeaders: Thunderbird never answers it for a message it has to fetch from an IMAP server in
+    // chunks (one larger than about 160 KB, or smaller once it shrinks its chunks on a slow connection), while it gives
+    // the same message in full at once. The full read gives the same headers.
+    return headersOf(await withTimeout(this.fullMessage(messageId), "Timed out reading message headers", within));
   }
 
   async structure(messageId: number): Promise<MimePart> {
     // Without decrypting: an encrypted part keeps its type, and inline OpenPGP its armor.
-    return toMimePart(await withTimeout(browser.messages.getFull(messageId, { decrypt: false }), "Timed out reading the message"), 0);
+    return toMimePart(await withTimeout(this.fullMessage(messageId), "Timed out reading the message"), 0);
   }
 
   async attachedMessageFrom(messageId: number, subject: string): Promise<string | null> {
@@ -294,6 +312,31 @@ async function withTimeout<T>(read: Promise<T>, message: string, within = READ_T
 
 /** Parts nested deeper than this are not looked at: no real message has them, and one that does counts as unreadable. */
 const MAX_PART_DEPTH = 32;
+
+/**
+ * The headers of a message by lowercase name, every value of each, from the message in full, as messages.getHeaders
+ * gives them. Thunderbird gives a message as a message/rfc822 part whose headers are those of the message, with that
+ * type in place of the message's own Content-Type, and puts every Content- header of the message (its Content-Type,
+ * Content-Disposition, Content-Transfer-Encoding) on the part inside, the body of the message.
+ */
+function headersOf(message: tb.MessagePart): Record<string, string[]> {
+  const headers: Record<string, string[]> = {};
+  const add = (part: tb.MessagePart, wanted: (name: string) => boolean): void => {
+    for (const [name, values] of Object.entries(part.headers ?? {})) {
+      const key = name.toLowerCase();
+      if (wanted(key)) {
+        (headers[key] ??= []).push(...(Array.isArray(values) ? values.map(String) : [String(values)]));
+      }
+    }
+  };
+  const wrapped = message.contentType?.toLowerCase() === "message/rfc822";
+  add(message, (name) => !wrapped || name !== "content-type");
+  const body = wrapped ? message.parts?.[0] : undefined;
+  if (body !== undefined) {
+    add(body, (name) => name.startsWith("content-"));
+  }
+  return headers;
+}
 
 /** Every value of a header of a part, whatever case its name is written in. */
 function headerValues(part: tb.MessagePart, wanted: string): string[] {

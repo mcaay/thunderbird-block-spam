@@ -97,6 +97,58 @@ describe("the structure of a message as Thunderbird reports it", () => {
   });
 });
 
+describe("the headers of a message", () => {
+  it("come from the message in full: the message's own headers, and the Content- headers of its body, every value", async () => {
+    // As Thunderbird 153 gives a message: a message/rfc822 part, whose Content- headers stand on the body inside.
+    const getFull = vi.fn(async () => ({
+      contentType: "message/rfc822",
+      headers: { From: ["Anna <anna@customer.example>"], received: ["from b by c", "from a by b"], "content-type": ["message/rfc822"] },
+      parts: [
+        {
+          contentType: "multipart/mixed",
+          headers: { "content-type": ['multipart/mixed; boundary="a"', "text/plain"], "Content-Disposition": ["inline"], "x-other": ["not a header of the message"] },
+          parts: [{ contentType: "text/plain", headers: { "content-type": ["text/html"] }, body: "Hi" }],
+        },
+      ],
+    }));
+    const mail = await mailWith({ getFull });
+    expect(await mail.headers(7)).toEqual({
+      from: ["Anna <anna@customer.example>"],
+      received: ["from b by c", "from a by b"],
+      "content-type": ['multipart/mixed; boundary="a"', "text/plain"],
+      "content-disposition": ["inline"],
+    });
+    expect(getFull).toHaveBeenCalledWith(7, { decrypt: false });
+  });
+
+  it("are every header of a part that is not a message/rfc822 part, whatever case its name is written in", async () => {
+    const mail = await mailWith({ getFull: async () => ({ contentType: "text/plain", headers: { From: ["a@example"], from: ["b@example"], "Content-Type": ["text/plain"] }, body: "Hi" }) });
+    expect(await mail.headers(1)).toEqual({ from: ["a@example", "b@example"], "content-type": ["text/plain"] });
+  });
+
+  it("and the structure are one read of the message, read again after a failed read and in another job", async () => {
+    let fail = false;
+    const getFull = vi.fn(async () => {
+      if (fail) {
+        throw new Error("not downloaded yet");
+      }
+      return { contentType: "message/rfc822", headers: { from: ["a@example"] }, parts: [{ contentType: "text/plain", headers: { "content-type": ["text/plain"] }, body: "Hi" }] };
+    });
+    const mail = await mailWith({ getFull });
+    expect(await mail.headers(7)).toEqual({ from: ["a@example"], "content-type": ["text/plain"] });
+    expect((await mail.structure(7)).parts).toEqual([{ contentType: "text/plain", body: "Hi", parts: [] }]);
+    expect(getFull).toHaveBeenCalledTimes(1);
+    fail = true;
+    await expect(mail.headers(8)).rejects.toThrow("not downloaded yet");
+    fail = false;
+    expect(await mail.headers(8)).toEqual({ from: ["a@example"], "content-type": ["text/plain"] });
+    expect(getFull).toHaveBeenCalledTimes(3);
+    mail.resetCache();
+    await mail.structure(8);
+    expect(getFull).toHaveBeenCalledTimes(4);
+  });
+});
+
 describe("a message as the core reads it", () => {
   it("says when it is in a folder of the user's own outgoing mail, by the folder it is in, also in a unified view", async () => {
     const { toMessageInfo } = await import("../../src/tb/mail");
@@ -188,7 +240,7 @@ describe("a read that Thunderbird does not answer", () => {
   it("gives up after 30 seconds, for the text, its conversion and the attachments as for the headers and the structure", async () => {
     vi.useFakeTimers();
     const pending = () => new Promise<never>(() => undefined);
-    const mail = await mailWith({ getHeaders: pending, getFull: pending, listInlineTextParts: pending, listAttachments: pending }, { messengerUtilities: { convertToPlainText: pending } });
+    const mail = await mailWith({ getFull: pending, listInlineTextParts: pending, listAttachments: pending }, { messengerUtilities: { convertToPlainText: pending } });
     const failed: string[] = [];
     const reads = [mail.headers(1), mail.structure(1), mail.bodyText(1), mail.forwardText(1), mail.attachedMessageFrom(1, "Offer"), mail.plainText("<p>Hi</p>")];
     for (const read of reads) {
@@ -206,32 +258,35 @@ describe("the attached message of a forward", () => {
   it("names the original sender only for a forward sent as an attachment", async () => {
     const attached = (subject: string) => ({ contentType: "message/rfc822", name: "a.eml", partName: "2", size: 10, message: { id: 7, author: "Cold <cold@outreach.example>", subject } });
     let attachments: unknown[] = [attached("Offer")];
-    const getHeaders = vi.fn(async () => ({ From: ["Cold <cold@outreach.example>"] }));
-    const mail = await mailWith({ listAttachments: async () => attachments, getHeaders });
+    const getFull = vi.fn(async () => ({ contentType: "message/rfc822", headers: { From: ["Cold <cold@outreach.example>"] }, parts: [] }));
+    const mail = await mailWith({ listAttachments: async () => attachments, getFull });
     expect(await mail.attachedMessageFrom(1, "FW: Offer")).toBe("Cold <cold@outreach.example>");
-    expect(getHeaders).toHaveBeenCalledWith(7);
+    expect(getFull).toHaveBeenCalledWith(7, { decrypt: false });
     expect(await mail.attachedMessageFrom(1, "Fwd: Look at this")).toBeNull();
     attachments = [attached("Offer"), { contentType: "application/pdf", name: "x.pdf", partName: "3", size: 10 }];
     expect(await mail.attachedMessageFrom(1, "FW: Offer")).toBeNull();
-    expect(getHeaders).toHaveBeenCalledTimes(1);
+    expect(getFull).toHaveBeenCalledTimes(1);
   });
 
   it("gives every author of the attached message's From header, which Thunderbird's author of it cuts to the first one", async () => {
     const attachment = { contentType: "message/rfc822", name: "a.eml", partName: "2", size: 10, message: { id: 7, author: "Cold <cold@outreach.example>", subject: "Offer" } };
     let headers: Record<string, string[]> = { from: ["Cold <cold@outreach.example>, Anna <anna@customer.example>"] };
-    const mail = await mailWith({ listAttachments: async () => [attachment], getHeaders: async () => headers });
+    const mail = await mailWith({ listAttachments: async () => [attachment], getFull: async () => ({ contentType: "message/rfc822", headers, parts: [] }) });
     expect(await mail.attachedMessageFrom(1, "FW: Offer")).toBe("Cold <cold@outreach.example>, Anna <anna@customer.example>");
+    // Each of these is another message, read in another job.
     headers = { from: ["cold@outreach.example", "anna@customer.example"] };
+    mail.resetCache();
     expect(await mail.attachedMessageFrom(1, "FW: Offer")).toBe("cold@outreach.example, anna@customer.example");
     // An attached message without a From: Thunderbird's author of it.
     headers = {};
+    mail.resetCache();
     expect(await mail.attachedMessageFrom(1, "FW: Offer")).toBe("Cold <cold@outreach.example>");
   });
 
   it("rejects when the headers of the attached message cannot be read, so that its sender is not known now", async () => {
     const attachment = (id: number | undefined) => ({ contentType: "message/rfc822", name: "a.eml", partName: "2", size: 10, message: { id, author: "Cold <cold@outreach.example>", subject: "Offer" } });
     let attachments = [attachment(7)];
-    const mail = await mailWith({ listAttachments: async () => attachments, getHeaders: async () => Promise.reject(new Error("headers unavailable")) });
+    const mail = await mailWith({ listAttachments: async () => attachments, getFull: async () => Promise.reject(new Error("headers unavailable")) });
     await expect(mail.attachedMessageFrom(1, "FW: Offer")).rejects.toThrow("headers unavailable");
     attachments = [attachment(undefined)];
     await expect(mail.attachedMessageFrom(1, "FW: Offer")).rejects.toThrow();

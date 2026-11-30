@@ -7,7 +7,7 @@ import { entriesFromArray } from "../../core/lists";
 import type { EntryMap } from "../../core/lists";
 import { logEntryKey } from "../../core/keys";
 import { deliveries } from "../../core/log";
-import { REASON_UNCONFIRMED, REASONS } from "../../core/reasons";
+import { REASON_UNCONFIRMED, REASONS, UNREADABLE_TIMEOUT } from "../../core/reasons";
 import { neverBlockedDomains } from "../../core/commands";
 import { expectsMove, fittingAction, logOffer, secondAction } from "../../core/logAction";
 import type { LogAction } from "../../core/logAction";
@@ -225,6 +225,10 @@ export function logSection(): Section {
     if (entry.reason === REASONS.aiUnverified) {
       // The receiving server could not verify the sender: the detail is what it found, and nobody was listed.
       return [scored ? reason : tCode("reason", REASONS.aiAbove), t(entry.observed ? "logUnverifiedObserved" : "logUnverified", isolated(entry.detail))];
+    }
+    if (entry.reason === REASONS.unreadable && !entry.test && entry.detail !== "") {
+      // Why Thunderbird did not give the message, at its last try. A test of it tries once, and its detail is the requests.
+      return [reason, entry.detail === UNREADABLE_TIMEOUT ? t("logUnreadableTimeout") : t("logUnreadableError", isolated(entry.detail))];
     }
     const listed = parseEntryDetail(entry.detail);
     if (listed === null) {

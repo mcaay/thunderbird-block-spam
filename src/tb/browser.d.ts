@@ -163,7 +163,6 @@ declare namespace tb {
       list(folderId: string): Promise<MessageList>;
       continueList(messageListId: string): Promise<MessageList>;
       abortList(messageListId: string): Promise<void>;
-      getHeaders(messageId: number): Promise<Record<string, string[]>>;
       listAttachments(messageId: number): Promise<MessageAttachment[]>;
       listInlineTextParts(messageId: number): Promise<InlineTextPart[]>;
       /** `decrypt: false` returns encrypted parts as they are. */

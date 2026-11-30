@@ -132,6 +132,17 @@ export type TryKind = "unreadable" | "reply-incomplete" | "reply-check" | "reply
  * a later try whose lookup fails still knows it).
  */
 export type TryMark = "awaited" | "own";
+/**
+ * How long an incoming message that could not be read waits before a check tries it again, by the number of its tries
+ * that failed: 5 minutes, 15 minutes, an hour, 4 hours and 18 hours. Thunderbird or the server usually give the message
+ * later, and a read that does not come costs its time-out at every try, so the tries thin out over about a day.
+ */
+export const UNREADABLE_WAITS_MS: readonly number[] = [5, 15, 60, 240, 1080].map((minutes) => minutes * 60 * 1000);
+/** The tries of a message that cannot be read: the first and one after each wait. The last one that fails decides. */
+export const UNREADABLE_TRIES = UNREADABLE_WAITS_MS.length + 1;
+/** A check this much before the end of a wait tries already: the periodic check comes every 5 minutes, give or take. */
+const WAIT_SLACK_MS = 60 * 1000;
+
 /** What the decision of an incoming message counts and remembers until the message is decided, */
 export const INCOMING_TRIES: readonly (TryKind | TryMark)[] = ["unreadable", "reply-incomplete", "reply-check", "reply-wait", "awaited"];
 /** and what the Sent watch counts for a sent message until it is recorded. */
@@ -229,6 +240,20 @@ export class MessageTries {
     }
     counts.set(kind, count);
     return false;
+  }
+
+  /**
+   * Whether a check may try a message that could not be read: yes when no try of it failed, or when the wait after
+   * its last failed try (see UNREADABLE_WAITS_MS) is over. A check last touched the message at that try.
+   */
+  unreadableDue(id: string, now: number): boolean {
+    const record = this.records.get(id);
+    const failed = record?.counts.get("unreadable") ?? 0;
+    if (record === undefined || failed === 0) {
+      return true;
+    }
+    const wait = UNREADABLE_WAITS_MS[Math.min(failed, UNREADABLE_WAITS_MS.length) - 1] ?? 0;
+    return now - record.time >= wait - WAIT_SLACK_MS;
   }
 
   /** Remembers something of a message, unless the full record cannot take the message in. */

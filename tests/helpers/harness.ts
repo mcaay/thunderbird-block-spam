@@ -6,6 +6,7 @@ import { logChunkKey } from "../../src/core/keys";
 import { NOT_SPAM_SAMPLE_PAYLOAD } from "../../src/core/payload";
 import { SendCancelled } from "../../src/core/ports";
 import type { AiPort, SendGuard } from "../../src/core/ports";
+import { UNREADABLE_WAITS_MS } from "../../src/core/recent";
 import type { AppState } from "../../src/core/state";
 import type { AccessPoint, FolderRef, LogEntry, OutputCap } from "../../src/core/types";
 import { FakeMail, makeState, MemoryStore, NOW } from "./fakes";
@@ -135,4 +136,24 @@ export async function harness(raw: Record<string, unknown> = {}): Promise<Harnes
       state.settings.protectionOnAt = clock.now;
     },
   };
+}
+
+/**
+ * The tries of an incoming message that cannot be read, each at the check that finds it due (see UNREADABLE_WAITS_MS):
+ * `tries` checks, the first at the current time and each later one after the wait that follows the tries before it.
+ * By default every try but the last one, which decides (see lastTry).
+ */
+export async function triesBeforeLast(h: Harness, tries = UNREADABLE_WAITS_MS.length, check: () => Promise<unknown> = () => h.engine.tick()): Promise<void> {
+  for (let index = 0; index < tries; index += 1) {
+    if (index > 0) {
+      h.clock.now += UNREADABLE_WAITS_MS[index - 1] ?? 0;
+    }
+    await check();
+  }
+}
+
+/** The last try of a message that cannot be read, after the tries of triesBeforeLast: the check after the last wait. */
+export async function lastTry(h: Harness, check: () => Promise<unknown> = () => h.engine.tick()): Promise<void> {
+  h.clock.now += UNREADABLE_WAITS_MS.at(-1) ?? 0;
+  await check();
 }

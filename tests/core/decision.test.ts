@@ -8,7 +8,8 @@ import { KEY_ENTRIES } from "../../src/core/keys";
 import { ReadTimedOut } from "../../src/core/ports";
 import type { MimePart } from "../../src/core/ports";
 import type { Entry } from "../../src/core/types";
-import { accessPoint, harness, HOUR, INBOX1, INBOX2, JUNK1, quota, SCREEN1, transient } from "../helpers/harness";
+import { accessPoint, harness, HOUR, INBOX1, INBOX2, JUNK1, lastTry, quota, SCREEN1, transient, triesBeforeLast } from "../helpers/harness";
+import { UNREADABLE_WAITS_MS } from "../../src/core/recent";
 import type { Harness } from "../helpers/harness";
 
 /** A harness with protection on and one message in the Work inbox, dated after protection was switched on. */
@@ -262,7 +263,7 @@ describe("decision for one message", () => {
     ["a read error", () => new Error("body unavailable")],
     ["a read that does not come in time", () => new ReadTimedOut("Timed out reading the text of the message")],
   ] as const) {
-    it(`waits on ${what} of the text, and the third time scores the message without it and lists nobody`, async () => {
+    it(`waits on ${what} of the text, and at its last try scores the message without it and lists nobody`, async () => {
       const h = await protectedHarness();
       h.state.accessPoints = [accessPoint()];
       await learnServer(h);
@@ -281,18 +282,18 @@ describe("decision for one message", () => {
       expect(h.ai.calls).toHaveLength(0);
       expect(h.log()).toEqual([]);
       failing = false;
+      // Tried again once its wait is over.
+      h.clock.now += UNREADABLE_WAITS_MS[0] ?? 0;
       await h.engine.tick();
       expect(h.ai.calls[0]?.payload.endsWith("Hello")).toBe(true);
       expect(h.state.entries.get(entryKey("address", "a@stalled.example", "all"))?.list).toBe("black");
 
       failing = true;
       const stuck = h.mail.put(INBOX1, { author: "b@stalled.example", date: arrived(h), headers: verifiedBy("stalled.example") });
-      for (let check = 0; check < 2; check += 1) {
-        await h.engine.tick();
-      }
+      await triesBeforeLast(h);
       expect(h.ai.calls).toHaveLength(1);
-      await h.engine.tick();
-      // The third time it is scored from its headers: the verdict moves it, and nobody is put on the black list.
+      await lastTry(h);
+      // At its last try it is scored from its headers: the verdict moves it, and nobody is put on the black list.
       expect(h.ai.calls).toHaveLength(2);
       expect(h.ai.calls[1]?.payload.endsWith("\n\n")).toBe(true);
       expect(h.log().filter((entry) => entry.sender === "b@stalled.example")).toMatchObject([{ outcome: "spam", reason: "ai-text-unread", action: "junk", detail: "" }]);

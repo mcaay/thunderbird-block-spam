@@ -185,7 +185,8 @@ describe("incoming mail with unavailable headers", () => {
     const entries = [{ list: "black", kind: "domain", value: "blocked.example", scope: "all", source: "manual", addedAt: now }];
     const fake = new FakeBrowser({ [KEY_SETTINGS]: settings, [KEY_ACCESS_POINTS]: [point], [KEY_ENTRIES]: entries });
     fake.granted.add("https://collector.example/*");
-    fake.api.messages.getHeaders = vi.fn(() => new Promise<Record<string, string[]>>(() => undefined));
+    // The headers come from the message in full: that read stalls, as messages.getHeaders did on a chunked fetch.
+    fake.api.messages.getFull = vi.fn(() => new Promise<never>(() => undefined));
     const large = { ...FakeBrowser.header(1, "sender@large.example"), date: new Date(now), size: 6 * 1024 * 1024 };
     const next = { ...FakeBrowser.header(2, "sender@blocked.example"), date: new Date(now) };
     const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.1" } }] }));
@@ -197,11 +198,11 @@ describe("incoming mail with unavailable headers", () => {
 
     // The read of the headers has to have started before the clock moves on: under load the digests before it take
     // longer, and a time-out started after the jump would never fire.
-    await settleUntil(() => vi.mocked(fake.api.messages.getHeaders).mock.calls.length > 0);
+    await settleUntil(() => vi.mocked(fake.api.messages.getFull).mock.calls.length > 0);
     await vi.advanceTimersByTimeAsync(30_000);
     // The From header of the next message, which names every author, stalls as well: after its time-out Thunderbird's
     // author decides, as before.
-    await settleUntil(() => vi.mocked(fake.api.messages.getHeaders).mock.calls.length > 1);
+    await settleUntil(() => vi.mocked(fake.api.messages.getFull).mock.calls.length > 1);
     await vi.advanceTimersByTimeAsync(30_000);
     // The queue goes on after the first message is marked as processed, which takes a digest: wait for the move itself.
     await settleUntil(() => fake.moves.length > 0);

@@ -1643,6 +1643,12 @@
   "logUnverified": {
     "message": "Serwer odbiorczy nie potwierdził nadawcy ($1), więc nic nie trafiło na czarną listę"
   },
+  "logUnreadableTimeout": {
+    "message": "Przy ostatniej próbie, po mniej więcej dobie, Thunderbird nie oddał wiadomości w ciągu 30 sekund"
+  },
+  "logUnreadableError": {
+    "message": "Thunderbird zgłosił: $1"
+  },
   "logUnverifiedObserved": {
     "message": "Serwer odbiorczy nie potwierdził nadawcy ($1), więc nic nie trafiłoby na czarną listę"
   },

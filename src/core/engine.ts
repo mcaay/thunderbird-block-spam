@@ -955,8 +955,9 @@ export class Engine {
         }
         const seen = await this.seen("in", message);
         // One whose decision was not made waits for the next check, also when the newest messages or another
-        // monitored folder hold it again: each try of it counts for one check.
-        if (seen.done || tried.has(seen.id)) {
+        // monitored folder hold it again: each try of it counts for one check. One that could not be read waits until
+        // its next try is due (see UNREADABLE_WAITS_MS), and is not read before.
+        if (seen.done || tried.has(seen.id) || !state.tries.unreadableDue(seen.id, now())) {
           continue;
         }
         const { time: arrival, headers } = await this.arrival(message);
@@ -1021,7 +1022,7 @@ export class Engine {
             return;
           }
           const seen = await this.seen("in", message);
-          if (seen.done || tried.has(seen.id)) {
+          if (seen.done || tried.has(seen.id) || !state.tries.unreadableDue(seen.id, now())) {
             continue;
           }
           const { time: arrival, headers } = await this.arrival(message);

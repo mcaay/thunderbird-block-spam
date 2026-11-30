@@ -14,12 +14,12 @@ import type { EntryMap, NewEntry } from "./lists";
 import { neverBlockedDomains } from "./commands";
 import { logEntry } from "./log";
 import { processedId } from "./processed";
-import { REASONS } from "./reasons";
+import { REASONS, UNREADABLE_TIMEOUT } from "./reasons";
 import { MoveCancelled, moveMessages } from "./move";
 import { buildPayload, MAX_BODY_MESSAGE_SIZE, NOT_SPAM_SAMPLE_PAYLOAD, SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort, MimePart, SendGuard } from "./ports";
-import { sameFolder } from "./ports";
-import { forwardResolution, reserveThenCheck } from "./recent";
+import { ReadTimedOut, sameFolder } from "./ports";
+import { forwardResolution, reserveThenCheck, UNREADABLE_TRIES } from "./recent";
 import type { TryKind } from "./recent";
 import { isSpam } from "./score";
 import type { AppState } from "./state";
@@ -463,12 +463,14 @@ interface Layout {
 type ShownText = { kind: "text"; text: string } | { kind: "large" } | { kind: "encrypted" } | { kind: "unreadable" } | { kind: "unread" } | { kind: "untold" };
 
 /**
- * How often the decision waits for a message whose encryption, sender or text cannot be read, or for the message a
- * reply answers: the third time it decides. The tries are counted per message in the stored record of tries (see
- * MessageTries in core/recent.ts), by the identity of the message, so that a background page that is unloaded between
- * the checks goes on counting where it stopped.
+ * How often the decision waits for the message a reply answers, or for a reply whose lookup cannot be done or whose
+ * original message's recipients cannot be read: the third time it decides. A message whose encryption, sender or text
+ * cannot be read waits longer, over about a day (UNREADABLE_TRIES in core/recent.ts, the checks wait between its tries).
+ * The tries are counted per message in the stored record of tries (see MessageTries in core/recent.ts), by the
+ * identity of the message, so that a background page that is unloaded between the checks goes on counting where it
+ * stopped.
  */
-const UNREADABLE_TRIES = 3;
+const CHECK_TRIES = 3;
 
 /**
  * How many of the newest References of a reply are looked up, next to In-Reply-To. Older ones are not: counting them
@@ -509,7 +511,7 @@ function answersOwnMessage(state: AppState, copy: string, found: boolean, now: n
 
 /**
  * Counts one more check of a reply whose original message is not found, and says whether it waited enough: true at
- * the third check, as for a message that cannot be read, and at every later try of the same message, which a change
+ * the third check, and at every later try of the same message, which a change
  * that defers its decision after the wait brings. Both are kept in the stored record of tries until the message is
  * decided.
  */
@@ -517,7 +519,7 @@ function awaitedReply(state: AppState, copy: string, now: number): boolean {
   if (state.tries.marked(copy, "awaited")) {
     return true;
   }
-  if (!state.tries.last(copy, "reply-wait", UNREADABLE_TRIES, now)) {
+  if (!state.tries.last(copy, "reply-wait", CHECK_TRIES, now)) {
     return false;
   }
   state.tries.mark(copy, "awaited", now);
@@ -636,6 +638,8 @@ function once<T>(read: () => Promise<T>): () => Promise<T> {
 
 export class MessageReader {
   private headersPromise: Promise<Record<string, string[]>> | null = null;
+  /** The first read of the message that failed (its headers, its structure or its text), for the Log. */
+  failure: { error: unknown } | null = null;
 
   constructor(
     private readonly mail: MailPort,
@@ -645,12 +649,24 @@ export class MessageReader {
     /** Thunderbird's parser of mailbox values, or the engine's cache of it (the screening sweep). */
     private readonly parse: (raw: string) => Promise<string[]> = (raw) => mail.parseAddresses(raw),
   ) {
-    this.headersPromise = headers ?? null;
+    if (headers !== undefined) {
+      this.headersPromise = headers;
+      headers.catch((error: unknown) => this.failed(error));
+    }
   }
 
   headers(): Promise<Record<string, string[]>> {
-    this.headersPromise ??= this.mail.headers(this.message.id);
+    if (this.headersPromise === null) {
+      const read = this.mail.headers(this.message.id);
+      read.catch((error: unknown) => this.failed(error));
+      this.headersPromise = read;
+    }
     return this.headersPromise;
+  }
+
+  /** Keeps the first read that failed. */
+  private failed(error: unknown): void {
+    this.failure ??= { error };
   }
 
   /** The headers when they were read already (or are being read), or null: nothing is read for this. */
@@ -726,7 +742,8 @@ export class MessageReader {
     let structure: MimePart;
     try {
       structure = await this.mail.structure(this.message.id);
-    } catch {
+    } catch (error) {
+      this.failed(error);
       return null;
     }
     const layout: Layout = { sealed: holdsSealed(structure, 0), structure };
@@ -785,8 +802,9 @@ export class MessageReader {
       let text: string;
       try {
         text = await this.textOutside(layout.structure);
-      } catch {
+      } catch (error) {
         // Whether any text stands outside the encrypted parts cannot be told.
+        this.failed(error);
         return { kind: "unreadable" };
       }
       if (text.trim() === "") {
@@ -803,7 +821,8 @@ export class MessageReader {
       // Thunderbird's list of inline text parts may give the text inside a multipart attachment with that of the
       // message: such a message is read from its structure, outside the attachment.
       text = layout.filed === true && layout.structure !== null ? await this.textOutside(layout.structure) : await this.inlineText();
-    } catch {
+    } catch (error) {
+      this.failed(error);
       return { kind: "unread" };
     }
     // An armor the structure did not show stands in the text: it is cut as well, and without other text nothing goes.
@@ -1126,8 +1145,8 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   }
   // The identity of the message, by which its tries are counted and its requests noted.
   const copy = await processedId(message);
-  /** Counts one more try of a kind for this message, and says whether it was the last one: the third. */
-  const lastTry = (kind: TryKind): boolean => state.tries.last(copy, kind, UNREADABLE_TRIES, now());
+  /** Counts one more try of a kind for this message, and says whether it was the last one (see CHECK_TRIES). */
+  const lastTry = (kind: TryKind): boolean => state.tries.last(copy, kind, kind === "unreadable" ? UNREADABLE_TRIES : CHECK_TRIES, now());
   const observing = (): boolean => state.settings.observation;
   // With the settings as they are when asked, the Inbox folders tell which folders are monitored.
   const inboxes = deps.specialFolders.inbox;
@@ -1303,7 +1322,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   // From shows, not who sent the message, so it never makes a message trusted: when the white list holds it, the
   // message is not sent anywhere (it may be a real message of that sender) and stays where it is (see byList), and a
   // black list entry decides it as any other sender. A From that Thunderbird failed to parse decides nothing before
-  // the third try (below).
+  // its last try (below).
 
   /** Several authors, and whom the message is from is not clear (see authorsDisagree): it stays, not sent, and nobody is listed. */
   const severalAuthors = (): Promise<LogEntry> => finish("no-verdict", "none", REASONS.severalAuthors, "");
@@ -1337,8 +1356,8 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
 
   if (effective.source === "unreadable") {
     // Thunderbird failed to parse the sender, or to read a part that names it: without a list lookup nothing is
-    // decided, and nothing is sent. The third time the message is left where it is.
-    return lastTry("unreadable") ? finish("no-verdict", "none", REASONS.unreadable, "") : defer();
+    // decided, and nothing is sent. At its last try (see UNREADABLE_TRIES) the message is left where it is.
+    return lastTry("unreadable") ? finish("no-verdict", "none", REASONS.unreadable, unreadableDetail(reader.failure)) : defer();
   }
 
   // Several authors in From, one of them on a list although the sender is not, or one blocked and one trusted: whom
@@ -1477,7 +1496,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   /**
    * Mail whose text is all encrypted stays where it is and is never sent; text outside its encrypted parts goes as
    * other text does. Mail whose encryption cannot be told (its headers, its structure, or the text outside its encrypted
-   * parts cannot be read) waits for the next check; the third time it is left where it is, not sent.
+   * parts cannot be read) waits for its next try; at the last one it is left where it is, not sent.
    */
   const unsafe = async (): Promise<LogEntry | null> => {
     const encryption = await reader.encryption();
@@ -1485,7 +1504,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
       return finish("no-verdict", "none", REASONS.encrypted, "");
     }
     if (encryption === "unreadable") {
-      return lastTry("unreadable") ? finish("no-verdict", "none", REASONS.unreadable, "") : defer();
+      return lastTry("unreadable") ? finish("no-verdict", "none", REASONS.unreadable, unreadableDetail(reader.failure)) : defer();
     }
     return null;
   };
@@ -1524,15 +1543,15 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
 
   let payload = await reader.payload(effective);
   if (payload.withheld === "unreadable") {
-    // Its encryption cannot be told, or Thunderbird did not give its text: the message waits for the next check.
+    // Its encryption cannot be told, or Thunderbird did not give its text: the message waits for its next try.
     if (!lastTry("unreadable")) {
       return defer();
     }
     if (payload.textUnread !== true) {
-      // The third time its encryption still cannot be told: it is left where it is, not sent.
-      return finish("no-verdict", "none", REASONS.unreadable, "");
+      // At the last try its encryption still cannot be told: it is left where it is, not sent.
+      return finish("no-verdict", "none", REASONS.unreadable, unreadableDetail(reader.failure));
     }
-    // The third time its text still cannot be read: it is scored without it, so that broken text never lets a message
+    // At the last try its text still cannot be read: it is scored without it, so that broken text never lets a message
     // skip the filter, and a verdict lists nobody.
     payload = await reader.payload(effective, true);
   }
@@ -1946,6 +1965,18 @@ async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readon
 
 export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * What the Log keeps of why a message could not be read: UNREADABLE_TIMEOUT when Thunderbird did not give it in time,
+ * otherwise what Thunderbird said, at most 200 characters; empty when no read of it failed (its sender could not be
+ * parsed).
+ */
+export function unreadableDetail(failure: { error: unknown } | null): string {
+  if (failure === null) {
+    return "";
+  }
+  return failure.error instanceof ReadTimedOut ? UNREADABLE_TIMEOUT : errorText(failure.error).slice(0, 200);
 }
 
 function joinDetail(first: string, second: string): string {
