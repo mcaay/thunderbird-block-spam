@@ -27,14 +27,6 @@ function arrived(h: Harness): number {
 /** The server that writes the Authentication-Results headers of the accounts. */
 const SERVER = "mx.mycompany.example";
 
-/** The account's server is known, as after a few messages: its headers are read from now on. */
-async function learnServer(h: Harness, accountId = "account1"): Promise<void> {
-  for (let index = 0; index < 5; index += 1) {
-    // Agreeing samples of clients at five domains on five days, as the memory needs them.
-    await h.state.authServ.record(accountId, { id: SERVER, count: 1, domain: `client${index}.example`, time: index * 24 * 60 * 60 * 1000 });
-  }
-}
-
 /** Headers in which the account's server verified the domain of the sender. */
 function verifiedBy(domain: string): Record<string, string[]> {
   return { "authentication-results": [`${SERVER}; dkim=pass header.d=${domain}; dmarc=pass header.from=${domain}`] };
@@ -68,7 +60,6 @@ describe("decision for one message", () => {
     const h = await protectedHarness();
     h.state.accessPoints = [accessPoint()];
     h.ai.replies["*"] = 0.93;
-    await learnServer(h);
     // DMARC names the very host of the From, and the signature the registrable domain, as servers write them.
     const company = h.mail.put(INBOX1, { author: "Mike <mike@mail.outreach.example>", date: arrived(h), headers: { "authentication-results": [`${SERVER}; dkim=pass header.d=outreach.example; dmarc=pass header.from=mail.outreach.example`] } });
     const personal = h.mail.put(INBOX1, { author: "spammer@gmail.com", date: arrived(h), headers: verifiedBy("gmail.com") });
@@ -92,7 +83,6 @@ describe("decision for one message", () => {
     const h = await protectedHarness();
     h.state.accessPoints = [accessPoint()];
     h.ai.replies["*"] = 0.95;
-    await learnServer(h);
     const subdomainSigned = { "authentication-results": [`${SERVER}; spf=pass smtp.mailfrom=bounce@supplier.example; dkim=pass header.d=news.supplier.example`] };
     h.mail.put(INBOX1, { author: "offers@news.supplier.example", date: arrived(h), headers: subdomainSigned });
     h.mail.put(INBOX1, { author: "deals@news.supplier.example", date: arrived(h), headers: subdomainSigned });
@@ -110,7 +100,6 @@ describe("decision for one message", () => {
     const h = await protectedHarness();
     h.state.accessPoints = [accessPoint()];
     h.ai.replies["*"] = 0.97;
-    await learnServer(h);
     const forged = "mx.mycompany.example; spf=fail smtp.mailfrom=attacker.example; dkim=none; dmarc=fail header.from=supplier.example";
     const msg = h.mail.put(INBOX1, { author: "invoices@supplier.example", date: arrived(h), headers: { "authentication-results": [forged] } });
     await h.engine.tick();
@@ -123,7 +112,6 @@ describe("decision for one message", () => {
     const h = await protectedHarness();
     h.state.accessPoints = [accessPoint()];
     h.ai.replies["*"] = 0.97;
-    await learnServer(h);
     const verified = "mx.mycompany.example; dkim=pass header.d=outreach.example; dmarc=pass header.from=outreach.example";
     h.mail.put(INBOX1, { author: "mike@outreach.example", date: arrived(h), headers: { "authentication-results": [verified] } });
     h.mail.put(INBOX1, { author: "anna@leadgen.example", date: arrived(h) });
@@ -138,7 +126,6 @@ describe("decision for one message", () => {
     const h = await protectedHarness();
     h.state.accessPoints = [accessPoint()];
     h.ai.replies["*"] = 0.99;
-    await learnServer(h);
     h.mail.put(INBOX1, { author: "mike@outreach.example", date: arrived(h), headers: verifiedBy("outreach.example") });
     let storedAtMove: Entry[] = [];
     const move = h.mail.move.bind(h.mail);
@@ -180,7 +167,6 @@ describe("decision for one message", () => {
     h.state.accessPoints = [accessPoint()];
     h.state.settings.newEntryScope = "account";
     h.ai.replies["*"] = 1;
-    await learnServer(h, "account2");
     h.mail.put(INBOX2, { author: "x@outreach.example", date: arrived(h), headers: verifiedBy("outreach.example") });
     await h.engine.tick();
     expect(h.state.entries.get(entryKey("address", "x@outreach.example", "account2"))?.list).toBe("black");
@@ -218,7 +204,6 @@ describe("decision for one message", () => {
   it("scores a message over 5 MB from its headers at once: a spam verdict moves it and lists nobody, a passed one trusts nobody", async () => {
     const h = await protectedHarness();
     h.state.accessPoints = [accessPoint()];
-    await learnServer(h);
     h.ai.replies["*"] = 0.97;
     const large = MAX_BODY_MESSAGE_SIZE + 1;
     const part = (contentType: string, extra: Partial<MimePart> = {}): MimePart => ({ contentType, parts: [], ...extra });
@@ -266,7 +251,6 @@ describe("decision for one message", () => {
     it(`waits on ${what} of the text, and at its last try scores the message without it and lists nobody`, async () => {
       const h = await protectedHarness();
       h.state.accessPoints = [accessPoint()];
-      await learnServer(h);
       h.ai.replies["*"] = 0.97;
       const read = h.mail.bodyText.bind(h.mail);
       let failing = true;
@@ -435,7 +419,6 @@ describe("decision for one message", () => {
       h.state.accessPoints = [accessPoint()];
       h.ai.replies["*"] = 0.99;
       h.state.addEntry({ list: "black", kind: "domain", value: "blocked.example", scope: "all", source: "manual" }, 1);
-      await learnServer(h);
       const blocked = h.mail.put(INBOX1, { author: "a@blocked.example", date: arrived(h) });
       const spam = h.mail.put(INBOX1, { author: "b@outreach.example", date: arrived(h), headers: verifiedBy("outreach.example") });
       await h.engine.tick();
@@ -482,7 +465,6 @@ describe("decision for one message", () => {
       h.state.accessPoints = [accessPoint()];
       h.ai.replies["*"] = 0.95;
       h.mail.failMoves = true;
-      await learnServer(h);
       h.mail.put(INBOX1, { author: "a@outreach.example", date: arrived(h), headers: verifiedBy("outreach.example") });
       await h.engine.tick();
       expect(h.state.entries.get(entryKey("address", "a@outreach.example", "all"))?.list).toBe("black");
@@ -614,7 +596,6 @@ describe("decision for one message", () => {
     it("moves nothing, lists nothing and leaves the message for the next check when protection is paused during scoring", async () => {
       const h = await protectedHarness();
       h.state.accessPoints = [accessPoint()];
-      await learnServer(h);
       h.ai.replies["*"] = () => {
         h.state.settings.protection = false;
         return 0.99;
@@ -664,7 +645,6 @@ describe("forwarded mail", () => {
     const h = await protectedHarness();
     h.state.accessPoints = [accessPoint()];
     h.ai.replies["*"] = 0.97;
-    await learnServer(h);
     const msg = h.mail.put(INBOX1, { author: "cold@outreach.example", recipients: ["alias@partner.example"], date: arrived(h), headers: verifiedBy("outreach.example") });
     await h.engine.tick();
     expect(h.mail.ids(JUNK1)).toEqual([msg.id]);

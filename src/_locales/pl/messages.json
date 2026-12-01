@@ -510,7 +510,7 @@
     "message": "Przeskanuj wysłaną pocztę"
   },
   "step1Text": {
-    "message": "Wszyscy, do których piszesz, trafiają na białą listę, więc ich poczta nigdy nie jest przenoszona ani wysyłana do usługi AI."
+    "message": "Wszyscy, do których piszesz, trafiają na białą listę, więc ich poczta nie jest przenoszona ani wysyłana do usługi AI, chyba że serwer pocztowy uzna wiadomość za podrobioną."
   },
   "step2Title": {
     "message": "Dodaj usługę AI (opcjonalnie)"
@@ -1221,7 +1221,7 @@
     "message": "Problemy: $1"
   },
   "listsHint": {
-    "message": "Poczta od nadawców z białej listy nigdy nie jest traktowana jak spam ani wysyłana do usługi AI. Poczta od nadawców z czarnej listy trafia do Spamu. Wpis z adresem ma pierwszeństwo przed wpisem z domeną."
+    "message": "Poczta od nadawców z białej listy nie jest traktowana jak spam ani wysyłana do usługi AI. Wyjątkiem jest wiadomość, którą serwer pocztowy uzna za podrobioną w imieniu takiego nadawcy: ocenia ją usługa AI i nikt nie trafia za nią na czarną listę. Poczta od nadawców z czarnej listy trafia do Spamu. Wpis z adresem ma pierwszeństwo przed wpisem z domeną."
   },
   "listsMore": {
     "message": "Nadawca jest dopasowywany najpierw po adresie, a potem po domenie. Zablokowany adres pozostaje zablokowany w zaufanej domenie, a zaufana osoba przechodzi mimo zablokowanej domeny. Biała lista powstaje na podstawie wysłanej poczty i zawiera także nadawców, którym ręcznie zaufano. Czarna lista zawiera nadawców zablokowanych ręcznie oraz tych, których usługa AI oceniła jako spam."
@@ -1653,13 +1653,13 @@
     "message": "Serwer odbiorczy nie potwierdził nadawcy ($1), więc nic nie trafiłoby na czarną listę"
   },
   "reason_sent_copy_pending": {
-    "message": "Ten nadawca może być adresatem Twojej wysłanej poczty, która czeka, aż Block Spam rozpozna serwer tego konta, więc wiadomość została na miejscu i nie trafiła do usługi AI"
+    "message": "Ten nadawca może być adresatem Twojej wysłanej poczty, która czeka na ponowne sprawdzenie, więc wiadomość została na miejscu i nie trafiła do usługi AI"
   },
   "reason_reply_in_trusted_thread": {
     "message": "To odpowiedź na wiadomość nadawcy z Twojej białej listy, więc została na miejscu i nie trafiła do usługi AI"
   },
   "reason_ai_server_learning": {
-    "message": "Ocena AI przekracza próg, ale Block Spam wciąż rozpoznaje, który serwer sprawdza nadawców tego konta (na podstawie poczty osób z Twojej białej listy, z trzech domen w trzech różnych dniach), więc nadawca nie trafia jeszcze na czarną listę"
+    "message": "Ocena AI przekracza próg, ale starsza wersja Block Spam wciąż rozpoznawała wtedy, który serwer sprawdza nadawców tego konta, więc nadawca nie trafił na czarną listę"
   },
   "reason_reply_not_found": {
     "message": "To odpowiedź na wiadomość, której Block Spam nie znalazł w Thunderbirdzie, więc została na miejscu i nie trafiła do usługi AI"
@@ -1684,18 +1684,6 @@
   },
   "logTitle_move_junk_unread": {
     "message": "Nie udało się odczytać nagłówków tej wiadomości: tylko ona trafi do Spamu, a $1 zostaje na białej liście."
-  },
-  "relearnServerTitle": {
-    "message": "Serwer, który sprawdza nadawców"
-  },
-  "relearnServerHint": {
-    "message": "Block Spam sam rozpoznaje, który serwer sprawdza nadawców Twojej poczty; rozpoznaj go od nowa, gdy przeniesiesz pocztę do innego dostawcy."
-  },
-  "relearnServer": {
-    "message": "Rozpoznaj serwer od nowa"
-  },
-  "relearnServerDone": {
-    "message": "Zostanie rozpoznany od nowa z kolejnych wiadomości"
   },
   "notifyUnreadSender": {
     "message": "Nie udało się odczytać nagłówków tej wiadomości: trafiła do Spamu, a $1 zostaje na białej liście."
@@ -1743,10 +1731,10 @@
     "message": "Ocena AI przekracza próg, ale nie udało się odczytać nagłówków wiadomości, więc nadawca nie trafia na czarną listę"
   },
   "reason_ai_no_header": {
-    "message": "Ocena AI przekracza próg, ale wiadomość nie zawiera sprawdzenia nadawcy przez serwer tego konta, więc nadawca nie trafia na czarną listę"
+    "message": "Ocena AI przekracza próg, ale serwer, który odebrał wiadomość, nie zapisał w niej sprawdzenia nadawcy, więc nadawca nie trafia na czarną listę"
   },
   "reason_ai_foreign": {
-    "message": "Ocena AI przekracza próg, ale sprawdzenie nadawcy w wiadomości nie pochodzi od serwera tego konta, więc nadawca nie trafia na czarną listę"
+    "message": "Ocena AI przekracza próg, ale sprawdzenie nadawcy w wiadomości nie pochodzi od serwera, który ją odebrał, więc nadawca nie trafia na czarną listę"
   },
   "reason_ai_passed_before": {
     "message": "Wcześniejsza poczta od tego nadawcy została przepuszczona, więc przeniesiono tylko tę wiadomość"
@@ -1761,7 +1749,13 @@
     "message": "Automatyczne ocenianie było wstrzymane, bo do oceny trafia najwyżej 300 wiadomości na godzinę; „Przetestuj AI na zaznaczonych” nadal wysyła wiadomości, które potwierdzisz"
   },
   "reason_sender_failed": {
-    "message": "Nadawca nie przeszedł weryfikacji na serwerze odbiorczym: wiadomość została na miejscu i nie trafiła do usługi AI"
+    "message": "Nadawca jest na białej liście, ale serwer odbiorczy uznał jego adres za podrobiony, a oceny AI nie było: wiadomość została na miejscu"
+  },
+  "reason_sender_failed_passed": {
+    "message": "Nadawca jest na białej liście, ale serwer odbiorczy uznał jego adres za podrobiony, więc wiadomość oceniła usługa AI: ocena nie przekracza progu i wiadomość została na miejscu"
+  },
+  "reason_sender_failed_spam": {
+    "message": "Nadawca jest na białej liście, ale serwer odbiorczy uznał jego adres za podrobiony, więc wiadomość oceniła usługa AI: ocena przekracza próg. Nikt nie trafił na czarną listę"
   },
   "reason_sender_recovered": {
     "message": "Pole „Od” nie zawiera zwykłego adresu, a adres, który w nim widać, jest na białej liście: wiadomość została na miejscu i nie trafiła do usługi AI"
@@ -2460,7 +2454,7 @@
     "message": "Wysyłane są: adres nadawcy, adres Reply\u2011To, jeśli występuje, i adresy odbiorców, wszystkie bez imion i nazw, temat, data i pierwsze 20 000 znaków treści w postaci, w jakiej napisał ją nadawca, więc mogą się w niej znaleźć imiona i nazwiska, podpisy i cytowane wcześniejsze wiadomości. Załączniki, treści zdalne i pozostałe nagłówki nigdy nie są wysyłane. Nieznani nadawcy to wszyscy, do których nie piszesz, także sklepy, banki i usługi: każda ich wiadomość jest wysyłana. Wiadomość zaszyfrowana w całości zostaje na tym komputerze, a wiadomość zaszyfrowana tylko w części może wysłać adresy, temat, datę i treść spoza zaszyfrowanej części. Aby poczta nadawcy zostawała na tym komputerze, zaufaj mu. Twój prompt trafia do usługi z każdą wiadomością i z wbudowanymi przykładowymi wiadomościami, na których jest testowana, także zaraz po jej zapisaniu."
   },
   "consentNever": {
-    "message": "Podczas filtrowania poczta od nadawców z którejkolwiek listy nigdy nie jest nigdzie wysyłana. Wyjątki to wiadomość, którą samodzielnie oceniasz w ramach testu, oraz, gdy masz skrzynkę przekazującą, przekazana wiadomość, której pierwotnego nadawcy nie udało się znaleźć."
+    "message": "Podczas filtrowania poczta od nadawców z którejkolwiek listy nie jest nigdzie wysyłana. Wyjątki to wiadomość, którą samodzielnie oceniasz w ramach testu, wiadomość w imieniu nadawcy z białej listy, którą serwer pocztowy uzna za podrobioną, oraz, gdy masz skrzynkę przekazującą, przekazana wiadomość, której pierwotnego nadawcy nie udało się znaleźć."
   },
   "plainModelHint": {
     "message": "Użyj zwykłego modelu, bez narzędzi i konektorów do poczty, plików czy internetu, bo trafia do niego treść poczty od nieznanych nadawców."

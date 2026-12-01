@@ -18,9 +18,6 @@ async function ready(): Promise<Harness> {
   h.protect();
   h.clock.now += HOUR;
   h.state.accessPoints = [accessPoint()];
-  for (let index = 0; index < 5; index += 1) {
-    await h.state.authServ.record("account1", { id: SERVER, count: 1, domain: `client${index}.example`, time: index * 24 * 60 * 60 * 1000 });
-  }
   h.state.addEntry({ list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent" }, 1);
   return h;
 }
@@ -28,6 +25,8 @@ async function ready(): Promise<Harness> {
 const arrived = (h: Harness): number => h.clock.now - 10 * 60 * 1000;
 const black = (h: Harness): string[] => [...h.state.entries.values()].filter((entry) => entry.list === "black").map((entry) => entry.value);
 const results = (...values: string[]): Record<string, string[]> => ({ "authentication-results": values });
+/** The lists that hold a value. */
+const trustOf = (h: Harness, value: string): string[] => [...h.state.entries.values()].filter((entry) => entry.value === value).map((entry) => entry.list);
 
 describe("the user's own address as another author in From", () => {
   it("does not keep a stranger's message from being scored, and nobody is listed", async () => {
@@ -126,21 +125,63 @@ describe("the user's own address as another author in From", () => {
 describe("a From of a sender on the white list whose SPF failed while DMARC did not judge", () => {
   const FAILED = `${SERVER}; spf=fail smtp.mailfrom=bounce@customer.example`;
 
-  it("is not trusted: left where it is, not sent, and the Log says what the server found", async () => {
+  it("is not trusted: an AI service decides it as mail of a sender on neither list, nobody is listed, and the Log says what the server found", async () => {
     const h = await ready();
     h.ai.replies["*"] = 0.97;
-    h.state.settings.noVerdictAction = "junk";
     const forged = h.mail.put(INBOX1, { author: "ceo@customer.example", date: arrived(h), headers: results(FAILED) });
     // A server that writes "none" for a domain without a DMARC policy says the same.
     const none = h.mail.put(INBOX1, { author: "cfo@customer.example", date: arrived(h), headers: results(`${SERVER}; dmarc=none header.from=customer.example; spf=fail smtp.mailfrom=customer.example; dkim=pass header.d=mailer.example`) });
     await h.engine.tick();
-    expect(h.ai.calls).toHaveLength(0);
-    expect(h.mail.ids(INBOX1)).toEqual([forged.id, none.id]);
+    expect(h.ai.calls).toHaveLength(2);
+    expect(h.mail.ids(JUNK1)).toEqual([forged.id, none.id]);
     const rows = h.log() as LogEntry[];
     expect(rows).toMatchObject([
-      { sender: "ceo@customer.example", outcome: "no-verdict", action: "none", reason: "sender-failed", detail: "spf=fail smtp.mailfrom=customer.example" },
-      { sender: "cfo@customer.example", outcome: "no-verdict", action: "none", reason: "sender-failed", detail: "dmarc=none header.from=customer.example, spf=fail smtp.mailfrom=customer.example, dkim=pass header.d=mailer.example" },
+      { sender: "ceo@customer.example", outcome: "spam", action: "junk", reason: "sender-failed-spam", detail: "spf=fail smtp.mailfrom=customer.example" },
+      { sender: "cfo@customer.example", outcome: "spam", action: "junk", reason: "sender-failed-spam", detail: "dmarc=none header.from=customer.example, spf=fail smtp.mailfrom=customer.example, dkim=pass header.d=mailer.example" },
     ]);
+    // Nobody is listed, and the real sender stays on the white list.
+    expect(black(h)).toEqual([]);
+    expect(trustOf(h, "customer.example")).toEqual(["white"]);
+    // Its Log row moves the message back, and offers nothing that lists anybody.
+    expect(fittingAction(rows[0] as LogEntry)).toBe("inbox");
+    expect(secondAction(rows[0] as LogEntry)).toBeNull();
+    // In observation mode nothing moved: the row only moves the message to Spam.
+    expect(fittingAction({ ...(rows[0] as LogEntry), observed: true })).toBe("spam");
+    expect(secondAction({ ...(rows[0] as LogEntry), observed: true })).toBeNull();
+  });
+
+  it("stays where it is when the AI service does not call it spam, and such a pass trusts nobody", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.1;
+    h.state.settings.trustPassedSenders = true;
+    const first = h.mail.put(INBOX1, { author: "ceo@customer.example", date: arrived(h), headers: results(FAILED) });
+    const second = h.mail.put(INBOX1, { author: "ceo@customer.example", date: arrived(h), headers: results(FAILED) });
+    await h.engine.tick();
+    expect(h.mail.ids(INBOX1)).toEqual([first.id, second.id]);
+    const rows = h.log() as LogEntry[];
+    expect(rows).toMatchObject([
+      { outcome: "passed", action: "none", reason: "sender-failed-passed", detail: "spf=fail smtp.mailfrom=customer.example" },
+      { outcome: "passed", action: "none", reason: "sender-failed-passed", detail: "spf=fail smtp.mailfrom=customer.example" },
+    ]);
+    expect(rows.map((row) => row.verifiedPass)).toEqual([undefined, undefined]);
+    // Neither the address nor anybody else went on a list for it.
+    expect(black(h)).toEqual([]);
+    expect([...h.state.entries.values()].filter((entry) => entry.value.includes("ceo@"))).toEqual([]);
+    expect(trustOf(h, "customer.example")).toEqual(["white"]);
+    // Its Log row only moves the message to Spam, and Block lists nobody: the real sender stays on the white list.
+    expect(fittingAction(rows[0] as LogEntry)).toBe("spam");
+    expect(secondAction(rows[0] as LogEntry)).toBeNull();
+  });
+
+  it("stays where it is without an AI verdict, whatever the setting for mail without a verdict", async () => {
+    const h = await ready();
+    h.state.accessPoints = [];
+    h.state.settings.noVerdictAction = "junk";
+    const forged = h.mail.put(INBOX1, { author: "ceo@customer.example", date: arrived(h), headers: results(FAILED) });
+    await h.engine.tick();
+    expect(h.mail.ids(INBOX1)).toEqual([forged.id]);
+    const rows = h.log() as LogEntry[];
+    expect(rows).toMatchObject([{ sender: "ceo@customer.example", outcome: "no-verdict", action: "none", reason: "sender-failed", detail: "spf=fail smtp.mailfrom=customer.example" }]);
     // Its Log row only moves the message, and Block lists nobody: the real sender stays on the white list.
     expect(fittingAction(rows[0] as LogEntry)).toBe("spam");
     expect(secondAction(rows[0] as LogEntry)).toBeNull();
@@ -148,6 +189,17 @@ describe("a From of a sender on the white list whose SPF failed while DMARC did 
     expect((await h.engine.runCommand("block-domain", [forged])).plan).toMatchObject({ targets: [], lifted: [], failedSenders: ["ceo@customer.example"], entriesChanged: false });
     expect(h.mail.ids(JUNK1)).toEqual([forged.id]);
     expect([...h.state.entries]).toEqual(before);
+  });
+
+  it("is kept away from AI services by the same switches as mail of a sender on neither list", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    h.state.settings.accountSwitches = [{ accountId: "account1", on: true, at: 0, ai: false }];
+    const forged = h.mail.put(INBOX1, { author: "ceo@customer.example", date: arrived(h), headers: results(FAILED) });
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.mail.ids(INBOX1)).toEqual([forged.id]);
+    expect(h.log()).toMatchObject([{ outcome: "no-verdict", action: "none", reason: "sender-failed" }]);
   });
 
   it("keeps trusting real mail: a signature of the domain, a forwarder the server accepted, a list's own envelope, a soft result, or no result at all", async () => {
@@ -186,21 +238,20 @@ describe("a From of a sender on the white list whose SPF failed while DMARC did 
     const lower = h.mail.put(INBOX1, { author: "ceo@customer.example", date: arrived(h), headers: results(FAILED, `${SERVER}; dkim=pass header.d=customer.example`) });
     const screened = h.mail.put(SCREEN1, { author: "ceo@customer.example", date: arrived(h), headers: results(FAILED) });
     const real = h.mail.put(SCREEN1, { author: "anna@customer.example", date: arrived(h) });
+    h.ai.replies["*"] = 0.1;
     await h.engine.tick({ sweep: true });
-    expect(h.log().find((entry) => entry.reason === "sender-failed")).toMatchObject({ sender: "ceo@customer.example", outcome: "no-verdict" });
+    expect(h.log().find((entry) => entry.reason === "sender-failed-passed")).toMatchObject({ sender: "ceo@customer.example", outcome: "passed" });
     expect(h.mail.ids(INBOX1)).toEqual([lower.id, real.id]);
     expect(h.mail.ids(SCREEN1)).toEqual([screened.id]);
   });
 
-  it("is read from the newest header alone while the account's server is not known yet", async () => {
-    const h = await harness();
-    h.protect();
-    h.clock.now += HOUR;
-    h.state.addEntry({ list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent" }, 1);
+  it("says nothing in a newest header of another server than the one that received the message: the sender stays trusted", async () => {
+    const h = await ready();
     const msg = h.mail.put(INBOX1, { author: "ceo@customer.example", date: arrived(h), headers: results("mx.other.example; spf=fail smtp.mailfrom=customer.example") });
     await h.engine.tick();
     expect(h.mail.ids(INBOX1)).toEqual([msg.id]);
-    expect(h.log()).toMatchObject([{ outcome: "no-verdict", action: "none", reason: "sender-failed" }]);
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.log()).toMatchObject([{ outcome: "trusted", action: "none", reason: "white-domain" }]);
   });
 
   it("is told by spfFailure, apart from the explicit failure that also holds for senders on no white list", () => {
@@ -212,15 +263,14 @@ describe("a From of a sender on the white list whose SPF failed while DMARC did 
     expect(spfFailure(failed, sender, SERVER)).toBe("spf=fail smtp.mailfrom=news.customer.example");
     expect(trustFailure(failed, sender, SERVER)).toBe("spf=fail smtp.mailfrom=news.customer.example");
     expect(explicitFailure(failed, sender, SERVER)).toBeNull();
-    // Another server's header, a server that writes none, or no header: nothing is said.
+    // Another server's header, a message that carries none, or a newest header that came with the message: nothing is said.
     expect(spfFailure(failed, sender, "mx.other.example")).toBeNull();
     expect(spfFailure(failed, sender, "")).toBeNull();
     expect(spfFailure(undefined, sender, SERVER)).toBeNull();
     expect(spfFailure([], sender, null)).toBeNull();
-    // A server that usually writes two headers: the signature in the second one counts, one in a third does not.
+    // Only the newest header is read: a signature in a second header in the server's name vouches for nobody.
     const two = [...failed, `${SERVER}; dkim=pass header.d=customer.example`];
-    expect(spfFailure(two, sender, SERVER, 2)).toBeNull();
-    expect(spfFailure([failed[0] as string, `${SERVER}; dkim=none`, `${SERVER}; dkim=pass header.d=customer.example`], sender, SERVER, 2)).not.toBeNull();
+    expect(spfFailure(two, sender, SERVER)).not.toBeNull();
     // An explicit failure is the first word.
     const dmarc = [`${SERVER}; dmarc=fail header.from=mail.customer.example; spf=fail smtp.mailfrom=customer.example`];
     expect(spfFailure(dmarc, sender, SERVER)).toBeNull();

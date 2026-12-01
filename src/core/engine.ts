@@ -12,7 +12,7 @@ import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders, uniqueFolders } from "./folders";
 import { coAuthorsOf, forwardKeptAway } from "./forward";
-import { authoredByUser, learnRecipientsOf, pendingTargets, recipientsOf, sentCopyByUser, syncIdentities } from "./learning";
+import { authoredByUser, learnRecipientsOf, recipientsOf, sentCopyByUser, syncIdentities } from "./learning";
 import { entryKey, keyOf, matchRead, matchSender, sameEntry, writtenAt } from "./lists";
 import { LOG_MESSAGE_ID_LIMIT, logEntry } from "./log";
 import { REASON_SENT_UNREADABLE, REASON_UNDECIDED, REASONS } from "./reasons";
@@ -730,22 +730,21 @@ export class Engine {
   /**
    * Whether the user wrote a message of a Sent folder (see sentByUser in core/learning.ts): every author in its From is
    * one of the user's addresses or at a domain of the user's own, and a copy that a receiving server delivered counts
-   * only when the account's server verified it as one of the user's addresses. A server rule or an address with a tag
-   * can file mail of someone else there, and its recipients are not the user's contacts. Every author of its From
-   * header decides, not Thunderbird's author of the message, which keeps only the first one; an automatic reply or a
-   * return receipt was not written by the user. Its headers are read once. The error when Thunderbird's parser fails
-   * or the headers cannot be read: who wrote it is not known then. "pending": a delivered copy of the user's own
-   * addresses while the account's server is not learned yet, which waits for it (see PendingSentCopies).
+   * only when the server that received it verified it as one of the user's addresses. A server rule or an address with
+   * a tag can file mail of someone else there, and its recipients are not the user's contacts. Every author of its
+   * From header decides, not Thunderbird's author of the message, which keeps only the first one; an automatic reply
+   * or a return receipt was not written by the user. Its headers are read once. The error when Thunderbird's parser
+   * fails or the headers cannot be read: who wrote it is not known then.
    * How the headers are read depends on who asks (`how`):
    * - "scan": not at all. Thunderbird's author of the copy decides alone (see authoredByUser), as it holds it for every
    *   copy: on an IMAP account whose Sent folder it does not keep offline the headers of each copy come from the server,
    *   one at a time, and a scan of tens of thousands of messages would take days.
    * - "watch": within SENT_HEADERS_MS. When Thunderbird does not give them in that time, or cannot read them, the author
    *   decides alone, as for the scan, so that a message the user sent always teaches its recipients.
-   * - "strict": in the usual time, and a copy whose headers cannot be read is not known (a copy that waits for the server
-   *   of its account, see recheckPendingSent).
+   * - "strict": in the usual time, and a copy whose headers cannot be read is not known (a copy that an earlier version
+   *   kept waiting, see recheckPendingSent).
    */
-  private async writtenByUser(message: MessageInfo, own: ReadonlySet<string>, how: "scan" | "watch" | "strict"): Promise<boolean | "pending" | { error: unknown }> {
+  private async writtenByUser(message: MessageInfo, own: ReadonlySet<string>, how: "scan" | "watch" | "strict"): Promise<boolean | { error: unknown }> {
     const { state, mail } = this.deps;
     const parse = (raw: string): Promise<string[]> => this.parsedAddresses(raw);
     try {
@@ -762,7 +761,7 @@ export class Engine {
         }
       };
       try {
-        return await sentCopyByUser(state, own, message.accountId, message.author, headers, parse);
+        return await sentCopyByUser(state, own, message.author, headers, parse);
       } catch (error) {
         if (how !== "watch" || !unreadHeaders) {
           throw error;
@@ -779,9 +778,7 @@ export class Engine {
   /**
    * Learns the To, Cc and Bcc recipients of one message of a Sent folder, only when the user wrote it, see
    * writtenByUser; `skipped` says that it did not. Returns the number of changed entries, and the first failure of the
-   * address parser (an exception, not a value that holds no address), or null. A copy that waits for the server of its
-   * account teaches nobody yet: it is kept with its recipients (see PendingSentCopies), counts as read, and is decided
-   * again once that server is learned (see recheckPendingSent).
+   * address parser (an exception, not a value that holds no address), or null.
    */
   private async learnMessage(
     message: MessageInfo,
@@ -789,9 +786,6 @@ export class Engine {
     source: "sent" | "scan",
   ): Promise<{ changed: number; unreadable: { error: unknown } | null; skipped: boolean }> {
     const written = await this.writtenByUser(message, own, source === "scan" ? "scan" : "watch");
-    if (written === "pending") {
-      return { changed: 0, unreadable: await this.keepPending(message, own), skipped: false };
-    }
     if (written !== true) {
       return { changed: 0, unreadable: written === false ? null : written, skipped: written === false };
     }
@@ -799,29 +793,14 @@ export class Engine {
   }
 
   /**
-   * Keeps a Sent copy that waits for the server of its account, with the smart targets of its recipients, so that their
-   * mail is sent nowhere meanwhile. Returns the first failure of the address parser, or null, as learning does.
-   */
-  private async keepPending(message: MessageInfo, own: ReadonlySet<string>): Promise<{ error: unknown } | null> {
-    const { state } = this.deps;
-    const { addresses, unreadable } = await recipientsOf(message, (raw) => this.parsedAddresses(raw));
-    const targets = pendingTargets(addresses, own, state.publicDomains);
-    // A message only to the user's own addresses (one sent to oneself) holds nobody and would teach nobody.
-    if (targets.length > 0) {
-      const folder = message.folder === null ? null : { ...message.folder };
-      await state.pendingSent.add({ accountId: message.accountId, messageId: message.headerMessageId, copy: await processedId(message), folder }, targets);
-    }
-    return unreadable;
-  }
-
-  /**
-   * Decides again the Sent copies that waited for the server of their account, once it is learned: a copy the server's
-   * header verifies teaches its recipients, any other one teaches nothing, and one that is no longer in a Sent folder
-   * of its account is forgotten. A copy whose authors or headers cannot be read now waits for the next watch.
+   * Decides the Sent copies that a version before 2026-12-01 kept waiting for the server of their account (see
+   * PendingSentCopies): a copy that the header of the server that received it verifies teaches its recipients, any
+   * other one teaches nothing, and one that is no longer in a Sent folder of its account is forgotten. A copy whose
+   * authors or headers cannot be read now waits for the next watch.
    */
   private async recheckPendingSent(context: Context): Promise<void> {
     const { state } = this.deps;
-    const due = state.pendingSent.all().filter((item) => state.authServ.usual(item.accountId) !== null);
+    const due = state.pendingSent.all();
     if (due.length === 0) {
       return;
     }
@@ -1201,7 +1180,7 @@ export class Engine {
             if (!arrivedSince({ arrived })) {
               continue;
             }
-            if ((await reader.failedVerification(state, effective, undefined, true)) !== null) {
+            if ((await reader.failedVerification(effective, true)) !== null) {
               continue; // the receiving server says the sender failed verification: the white list does not release it
             }
             release.push({

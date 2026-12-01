@@ -39,7 +39,10 @@ export const KEY_TRUST_PASSES = "trustPasses";
 export const KEY_PENDING_DISPATCHES = "pendingDispatches";
 /** The tries and waits of messages that are not decided yet, by the identity of the message, see MessageTries. */
 export const KEY_TRIES = "messageTries";
-/** Which server writes the Authentication-Results headers of each account, see AuthServMemory. */
+/**
+ * Where a version before 2026-12-01 kept the server it learned for each account. Nothing is stored there any more:
+ * the key is only removed from storage at the start (see AppState.load).
+ */
 export const KEY_AUTHSERV = "authservIds";
 /**
  * True once the records of consent (KEY_APPROVED_DESTINATIONS, KEY_CONSENT_BEFORE_PROMPT) were made for the services of

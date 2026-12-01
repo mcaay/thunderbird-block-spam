@@ -2,7 +2,6 @@
 // writer; nothing depends on this object surviving, it is rebuilt from storage.
 
 import { buildPublicDomains } from "./address";
-import { AuthServMemory } from "./authResults";
 import { isDeferred, trustOnPass } from "./decision";
 import { accountProtected, monitoredSinceAfter, screeningSinceAfter, withCoverage } from "./folders";
 import { DEFAULT_FORWARD_LABELS, EARLIER_FORWARD_LABELS } from "./forward";
@@ -235,7 +234,6 @@ export class AppState {
   publicDomains: Set<string> = new Set();
   forwardingMailboxes: Set<string> = new Set();
   /** Which server writes the Authentication-Results headers of each account. */
-  readonly authServ: AuthServMemory;
   /** The Sent copies that wait for the server of their account, and whose recipients' mail waits with them. */
   readonly pendingSent: PendingSentCopies;
   /** The senders whose mail passed in a real decision of the log. */
@@ -292,7 +290,6 @@ export class AppState {
       lastLogChunk: LogEntry[];
       logEntries: LogEntry[];
       logKeys: string[];
-      authServ: unknown;
       sentWatched: unknown;
       passed: unknown;
       trustPasses: unknown;
@@ -317,8 +314,6 @@ export class AppState {
     this.logMeta = parts.logMeta;
     this.lastLogChunk = parts.lastLogChunk;
     this.logKeys = new Set(parts.logKeys);
-    // Its writes go through put, so that a state a reset retired writes nothing of what it learned either.
-    this.authServ = new AuthServMemory({ set: (items) => this.put(items), remove: (keys) => this.drop(keys) }, KEY_AUTHSERV, parts.authServ);
     this.sentWatched = sentWatchedFrom(parts.sentWatched);
     this.pendingSent = new PendingSentCopies({ set: (items) => this.put(items), remove: (keys) => this.drop(keys) }, KEY_PENDING_SENT, parts.pendingSent);
     // The senders whose mail passed are kept under their own key; an installation from before is built from the log.
@@ -460,7 +455,6 @@ export class AppState {
       lastLogChunk,
       logEntries,
       logKeys,
-      authServ: raw[KEY_AUTHSERV],
       sentWatched: raw[KEY_SENT_WATCHED],
       passed: raw[KEY_PASSED],
       trustPasses: raw[KEY_TRUST_PASSES],
@@ -479,6 +473,12 @@ export class AppState {
     // The tries and waits of messages that are not decided yet: each check goes on where the one before it stopped,
     // also when the background page was unloaded in between.
     state.tries.load(raw[KEY_TRIES], now);
+    // What a version before 2026-12-01 learned about the server of each account: the server is read in each message
+    // itself now (see receivingServer in core/authResults.ts), so the record goes. One that cannot be removed now
+    // is tried again at the next start.
+    if (raw[KEY_AUTHSERV] !== undefined) {
+      await store.remove([KEY_AUTHSERV]).catch(() => undefined);
+    }
     // Chunks outside the range of the log are no part of it: what a Clear or a trim could not remove goes now. One
     // that cannot be removed now stays known, and the next Clear removes it.
     await state.dropLogKeys(state.unusedLogKeys()).catch(() => undefined);

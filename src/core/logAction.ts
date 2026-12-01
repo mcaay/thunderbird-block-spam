@@ -18,12 +18,21 @@ export function isLogAction(value: unknown): value is LogAction {
 }
 
 /**
- * A decision whose Log row only moves the message to Junk and never lists anybody: the server failed the From of a
- * sender on the white list (REASONS.senderFailed), or the headers of
- * such a message could not be read, so that it is not known to be the sender's either. Block does the same.
+ * A decision about a message whose From the receiving server failed although the white list holds its sender: left
+ * without a verdict (REASONS.senderFailed), passed by an AI service (senderFailedPassed) or called spam by one
+ * (senderFailedSpam). Its Log row never lists anybody: the sender is one the user writes to.
+ */
+export function failedTrustedSender(entry: { reason?: string }): boolean {
+  return entry.reason === REASONS.senderFailed || entry.reason === REASONS.senderFailedPassed || entry.reason === REASONS.senderFailedSpam;
+}
+
+/**
+ * A decision whose Log row only moves the message and never lists anybody: the server failed the From of a sender on
+ * the white list (see failedTrustedSender), or the headers of such a message could not be read, so that it is not
+ * known to be the sender's either. Block does the same.
  */
 function onlyMovesMessage(entry: { outcome: LogEntry["outcome"]; reason?: string; unread?: boolean }): boolean {
-  return entry.reason === REASONS.senderFailed || (entry.unread === true && entry.outcome === "trusted");
+  return failedTrustedSender(entry) || (entry.unread === true && entry.outcome === "trusted");
 }
 
 /**
@@ -33,14 +42,21 @@ function onlyMovesMessage(entry: { outcome: LogEntry["outcome"]; reason?: string
  * or one too long for the Log to keep) is found by the identity of its copy where the decision left it.
  *
  * A decision against the sender (the message was moved, or would have been in
- * observation mode) is undone by trusting, every other decision by blocking. A message whose From the account's
- * server failed although its sender is on the white list is only moved to Junk: blocking would put the real sender,
- * whom the user writes to, on the black list. So is a message whose From the server failed while its sender is on no
- * white list (LogEntry.forged): its row offers "Block anyway" as the second action (see secondAction).
+ * observation mode) is undone by trusting, every other decision by blocking. A message whose From the receiving
+ * server failed although its sender is on the white list is only moved: to Junk when the decision left it in place,
+ * since blocking would put the real sender, whom the user writes to, on the black list, and back to the Inbox when an
+ * AI verdict moved it, since its sender is trusted already. A message whose From the server failed while its sender
+ * is on no white list (LogEntry.forged) is only moved to Junk too: its row offers "Block anyway" as the second action
+ * (see secondAction).
  */
 export function fittingAction(entry: Pick<LogEntry, "outcome" | "action" | "test" | "sender" | "messageId"> & { copy?: string; reason?: string; forged?: boolean; observed?: boolean; unread?: boolean; recovered?: boolean }): LogAction | null {
   if (entry.test || entry.sender === "" || (entry.messageId === "" && entry.copy === undefined) || entry.outcome === "error") {
     return null;
+  }
+  if (entry.reason === REASONS.senderFailedSpam && (entry.action === "junk" || entry.action === "screening") && entry.observed !== true) {
+    // An AI verdict moved a message whose From the server failed although the white list holds its sender: it goes
+    // back to the Inbox, and the lists stay as they are.
+    return "inbox";
   }
   if (onlyMovesMessage(entry)) {
     return "spam";
@@ -66,8 +82,12 @@ export function fittingAction(entry: Pick<LogEntry, "outcome" | "action" | "test
  * A second action a row offers, next to the fitting one: a sender whose mail passed the AI service is not
  * remembered, so each of its messages is sent again. Trusting it keeps its mail on this computer. Null otherwise.
  */
-export function secondAction(entry: Pick<LogEntry, "outcome" | "action" | "test" | "sender" | "messageId"> & { copy?: string; reason?: string; forged?: boolean; unread?: boolean; recovered?: boolean }): LogAction | null {
+export function secondAction(entry: Parameters<typeof fittingAction>[0]): LogAction | null {
   const fitting = fittingAction(entry);
+  if (failedTrustedSender(entry)) {
+    // The sender is on the white list already, and is never blocked from such a row.
+    return null;
+  }
   if (fitting === "inbox") {
     // Trusting the sender of a forged message stays possible, quietly: it also keeps forged mail from it out of Spam.
     return "trust";

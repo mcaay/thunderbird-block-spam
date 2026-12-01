@@ -263,7 +263,7 @@ Export and import:
 - [ ] "Import" is unavailable until a file is chosen.
 - [ ] Export, then import with Merge and with Replace on a second profile. The file is chosen with the button "Choose file", and the report counts the entries and names what was skipped. Account-scoped entries follow the account with the same email address.
 - [ ] Stored data that is not valid (edit the add-on's storage by hand in a test profile, for example replace an older `log:` chunk with text): protection is off, the page shows only the Overview with the error, "Download the raw data…" and "Reset everything…", the popup shows the data problem, the toolbar button has a badge, and the reset gives a working add-on again.
-- [ ] The file "Download the raw data…" saves holds only `settings`, `entries`, `accessPoints` (no key, no token, no address that is not `https` or `http` to this computer), `meta` (no `hostId`), `authservIds`, `logMeta` and the `log:` chunks, nothing of `processed:`, `scoringLedger`, `pendingDispatches` or `lastCommand`.
+- [ ] The file "Download the raw data…" saves holds only `settings`, `entries`, `accessPoints` (no key, no token, no address that is not `https` or `http` to this computer), `meta` (no `hostId`), `logMeta` and the `log:` chunks, nothing of `processed:`, `scoringLedger`, `pendingDispatches` or `lastCommand`.
 - [ ] One stored setting that is not valid (for example `settings.cutoff` set to 7): the page names the setting with its default and offers "Reset only this setting" first. It sets back that setting only, and the page says so.
 
 Block and trust:

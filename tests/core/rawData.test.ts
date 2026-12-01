@@ -57,18 +57,16 @@ describe("the raw data offered for download", () => {
     expect(raw[KEY_PASSED]).toBe(passed);
   });
 
-  it("leaves out the installation id and the samples the server of each account is learned from, and keeps the rest", () => {
+  it("leaves out the installation id and what an earlier version learned about the server of each account, and keeps the rest", () => {
     const meta = { lastTick: 7, hostId: "urn:uuid:1234", scanned: [{ accountId: "account1", folders: ["/Sent"] }], scanFrom: null, mailConsentSeen: true, forwardingChangedAt: null, joinedAi: [], joinedNotice: [] };
     const servers = { account1: { usual: "mx.mycompany.example", samples: [["mx.mycompany.example", 1, "0a1b2c3d", 20400]] }, account2: { usual: null, samples: [] } };
     const raw = { meta, [KEY_AUTHSERV]: servers, entries: [] };
     const cleaned = rawDataWithoutSecrets(raw);
     const { hostId: _hostId, ...rest } = meta;
-    expect(cleaned).toEqual({ meta: rest, [KEY_AUTHSERV]: { account1: { usual: "mx.mycompany.example" }, account2: { usual: null } }, entries: [] });
+    expect(cleaned).toEqual({ meta: rest, entries: [] });
     expect(JSON.stringify(cleaned)).not.toContain("0a1b2c3d");
+    expect(JSON.stringify(cleaned)).not.toContain("mx.mycompany.example");
     expect(JSON.stringify(cleaned)).not.toContain("urn:uuid:1234");
-    // Malformed, it is left out, never copied.
-    expect(rawDataWithoutSecrets({ [KEY_AUTHSERV]: "0a1b2c3d" })).toEqual({});
-    expect(rawDataWithoutSecrets({ [KEY_AUTHSERV]: { account1: "0a1b2c3d", account2: { usual: 5, samples: [] } } })).toEqual({ [KEY_AUTHSERV]: { account2: {} } });
     // The stored data itself is not changed.
     expect(meta.hostId).toBe("urn:uuid:1234");
     expect(servers.account1.samples).toHaveLength(1);
@@ -80,7 +78,6 @@ describe("the raw data offered for download", () => {
       entries: [{ list: "white", value: "customer.example" }],
       accessPoints: [{ id: "openai", type: "openai-chat", endpoint: "https://api.example.com/v1" }],
       meta: { lastTick: 7, scanned: [], screeningSince: { account1: 5 } },
-      [KEY_AUTHSERV]: { account1: { usual: "mx.mycompany.example" } },
       logMeta: { first: 0, last: 1 },
       "log:0": [{ sender: "anna@customer.example" }],
       "log:1": [{ sender: "cold@outreach.example" }],

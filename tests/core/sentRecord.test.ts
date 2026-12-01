@@ -25,10 +25,6 @@ async function ready(): Promise<Harness> {
   h.protect();
   h.clock.now += HOUR;
   h.state.accessPoints = [accessPoint({ id: "a", name: "A" }), accessPoint({ id: "b", name: "B" })];
-  for (let index = 0; index < 5; index += 1) {
-    // Agreeing samples of clients at five domains on five days, as the memory needs them.
-    await h.state.authServ.record("account1", { id: SERVER, count: 1, domain: `client${index}.example`, time: index * 24 * 60 * 60 * 1000 });
-  }
   return h;
 }
 

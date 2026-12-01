@@ -8,7 +8,7 @@
 // subjects of the log go without codes and the tokens of links, as an AI service gets them.
 
 import { downloadedEndpoint } from "./endpoint";
-import { KEY_ACCESS_POINTS, KEY_AUTHSERV, KEY_ENTRIES, KEY_LOG_META, KEY_META, KEY_SETTINGS, PREFIX_LOG } from "./keys";
+import { KEY_ACCESS_POINTS, KEY_ENTRIES, KEY_LOG_META, KEY_META, KEY_SETTINGS, PREFIX_LOG } from "./keys";
 import { withoutSecrets } from "./payload";
 import { isRecord } from "./settings";
 
@@ -117,21 +117,6 @@ function safeMeta(meta: unknown): unknown {
   return Object.fromEntries(META_FIELDS.filter((field) => field in meta).map((field) => [field, meta[field]]));
 }
 
-/**
- * The server learned for each account, without the samples it is learned from: their digests of sender domains can be
- * checked against guessed contacts, and they rescue nothing. Anything else in its place is left out.
- */
-function safeServers(value: unknown): unknown {
-  if (!isRecord(value)) {
-    return undefined;
-  }
-  return Object.fromEntries(
-    Object.entries(value)
-      .filter((entry): entry is [string, Record<string, unknown>] => isRecord(entry[1]))
-      .map(([accountId, server]) => [accountId, typeof server.usual === "string" || server.usual === null ? { usual: server.usual } : {}]),
-  );
-}
-
 const asStored = (value: unknown): unknown => value;
 
 /**
@@ -154,7 +139,7 @@ function safeLogChunk(value: unknown): unknown {
 /**
  * What the file holds, by storage key, each with how it is read: the settings, the lists and `logMeta` as stored, the
  * chunks of the log under PREFIX_LOG with their subjects without secrets (safeLogChunk), the services without their
- * secrets, `meta` and the server learned for each account without what could link the file to this installation or to
+ * secrets, and `meta` without what could link the file to this installation or to
  * past contacts.
  */
 const KEPT: ReadonlyMap<string, (value: unknown) => unknown> = new Map([
@@ -162,7 +147,6 @@ const KEPT: ReadonlyMap<string, (value: unknown) => unknown> = new Map([
   [KEY_ENTRIES, asStored],
   [KEY_ACCESS_POINTS, safeServices],
   [KEY_META, safeMeta],
-  [KEY_AUTHSERV, safeServers],
   [KEY_LOG_META, asStored],
 ]);
 

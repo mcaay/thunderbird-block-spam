@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applySettingsPatch } from "../../src/core/edit";
 import { accountAsksAi, withAccountAi, withAccountSwitch } from "../../src/core/folders";
-import { EMPTY_LOG_META, KEY_AUTHSERV, KEY_ENTRIES, KEY_SETTINGS, logChunkKey } from "../../src/core/keys";
+import { EMPTY_LOG_META, KEY_ENTRIES, KEY_SETTINGS, logChunkKey } from "../../src/core/keys";
 import type { LogMeta } from "../../src/core/keys";
 import { appendLog, LOG_CHUNK_SIZE, LOG_MAX_CHUNKS, LOG_MAX_ENTRIES, validateLogEntry } from "../../src/core/log";
 import { buildPayload, BODY_LIMIT, truncateBody, withoutSecrets } from "../../src/core/payload";
@@ -603,17 +603,6 @@ describe("settings and state", () => {
     expect(accountAsksAi(result, "a2")).toBe(false);
     // Nothing changed meanwhile: the import's settings as they are.
     expect(rebaseSettings(structuredClone(base), base, ours)).toEqual(ours);
-  });
-
-  it("writes nothing of the account's server once a reset retired its state", async () => {
-    const { state, store } = await makeState();
-    await state.authServ.record("a1", { id: "mx.mycompany.example", count: 1, domain: "client.example", time: NOW });
-    expect(store.data[KEY_AUTHSERV]).toBeDefined();
-    delete store.data[KEY_AUTHSERV];
-    state.retire();
-    await state.authServ.record("a1", { id: "mx.mycompany.example", count: 1, domain: "other.example", time: NOW + 86_400_000 });
-    await state.authServ.forget();
-    expect(store.data[KEY_AUTHSERV]).toBeUndefined();
   });
 
   it("never undoes a choice of the settings made while an import is written", async () => {

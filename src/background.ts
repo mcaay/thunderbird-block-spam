@@ -2855,14 +2855,6 @@ const handlers: Handlers = {
     return null;
   },
 
-  async relearnServer() {
-    const { state } = need();
-    await state.authServ.forget();
-    // The Sent copies that waited for the server are forgotten with it.
-    await state.pendingSent.clear();
-    return null;
-  },
-
   async exportData() {
     const { state } = need();
     return buildExport(state, await mail.accounts(), Date.now());

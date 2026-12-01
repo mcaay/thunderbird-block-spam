@@ -510,7 +510,7 @@
     "message": "Scan your sent mail"
   },
   "step1Text": {
-    "message": "Everyone you have written to goes on the white list, so their mail is never moved and never sent to an AI service."
+    "message": "Everyone you have written to goes on the white list, so their mail is not moved and not sent to an AI service, unless your mail server says a message was forged in their name."
   },
   "step2Title": {
     "message": "Add an AI service (optional)"
@@ -1221,7 +1221,7 @@
     "message": "Problems: $1"
   },
   "listsHint": {
-    "message": "Mail from senders on the white list is never treated as spam and never sent to an AI service. Mail from senders on the black list goes to the Spam folder. An address entry beats a domain entry."
+    "message": "Mail from senders on the white list is not treated as spam and not sent to an AI service. The exception is a message your mail server says was forged in such a sender’s name: an AI service scores it, and nobody is put on the black list for it. Mail from senders on the black list goes to the Spam folder. An address entry beats a domain entry."
   },
   "listsMore": {
     "message": "A sender is matched by address first, then by domain. A blocked address stays blocked inside a trusted domain, and a trusted person passes inside a blocked domain. The white list is filled from your sent mail and also holds senders you trusted by hand. The black list holds senders you blocked and senders an AI service scored as spam."
@@ -1653,13 +1653,13 @@
     "message": "The receiving server could not verify the sender ($1), so nothing would be put on the black list"
   },
   "reason_sent_copy_pending": {
-    "message": "This sender may be a recipient of your sent mail that waits until Block Spam has learned the server of this account, so the message was left where it is and not sent to an AI service"
+    "message": "This sender may be a recipient of your sent mail that waits to be checked again, so the message was left where it is and not sent to an AI service"
   },
   "reason_reply_in_trusted_thread": {
     "message": "The message answers one from a sender on your white list, so it was left where it is and not sent to an AI service"
   },
   "reason_ai_server_learning": {
-    "message": "The AI score is above the cutoff, but Block Spam is still learning which server checks the senders of this account (from mail of people on your white list, at three domains on three days), so the sender is not put on the black list yet"
+    "message": "The AI score is above the cutoff, but an earlier version of Block Spam was still learning then which server checks the senders of this account, so the sender was not put on the black list"
   },
   "reason_reply_not_found": {
     "message": "The message answers one that Block Spam did not find in Thunderbird, so it was left where it is and not sent to an AI service"
@@ -1684,18 +1684,6 @@
   },
   "logTitle_move_junk_unread": {
     "message": "The headers of this message could not be read: only the message is moved to the Spam folder, and $1 stays on the white list."
-  },
-  "relearnServerTitle": {
-    "message": "The server that checks senders"
-  },
-  "relearnServerHint": {
-    "message": "Block Spam learns by itself which server checks the senders of your mail; learn it again after you move your mail to another provider."
-  },
-  "relearnServer": {
-    "message": "Learn the server again"
-  },
-  "relearnServerDone": {
-    "message": "It is learned again from the next messages"
   },
   "notifyUnreadSender": {
     "message": "The headers of this message could not be read: it was moved to Spam, and $1 stays on the white list."
@@ -1743,10 +1731,10 @@
     "message": "The AI score is above the cutoff, but the headers of the message could not be read, so the sender is not put on the black list"
   },
   "reason_ai_no_header": {
-    "message": "The AI score is above the cutoff, but the message carries no check of the sender by the server of this account, so the sender is not put on the black list"
+    "message": "The AI score is above the cutoff, but the server that received the message wrote no check of the sender into it, so the sender is not put on the black list"
   },
   "reason_ai_foreign": {
-    "message": "The AI score is above the cutoff, but the check of the sender in the message does not come from the server of this account, so the sender is not put on the black list"
+    "message": "The AI score is above the cutoff, but the check of the sender in the message does not come from the server that received it, so the sender is not put on the black list"
   },
   "reason_ai_passed_before": {
     "message": "Earlier mail of this sender passed, so only this message was moved"
@@ -1761,7 +1749,13 @@
     "message": "Automatic scoring was paused, since at most 300 messages an hour are sent for it; “Test AI on selected messages” still sends the messages you confirm"
   },
   "reason_sender_failed": {
-    "message": "The sender failed verification by the receiving server: the message was left where it is and not sent to an AI service"
+    "message": "The sender is on your white list, but the receiving server says the address was forged, and there was no AI verdict: the message was left where it is"
+  },
+  "reason_sender_failed_passed": {
+    "message": "The sender is on your white list, but the receiving server says the address was forged, so an AI service judged the message: its score is not above the cutoff, and the message was left where it is"
+  },
+  "reason_sender_failed_spam": {
+    "message": "The sender is on your white list, but the receiving server says the address was forged, so an AI service judged the message: its score is above the cutoff. Nobody was put on the black list"
   },
   "reason_sender_recovered": {
     "message": "The “From” field holds no plain address, and the address it shows is on the white list: the message was left where it is and not sent to an AI service"
@@ -2460,7 +2454,7 @@
     "message": "What is sent: the address of the sender, the Reply\u2011To address if there is one and the addresses of the recipients, all without names, the subject, the date and the first 20,000 characters of the text as the sender wrote it, which can hold names, signatures and quoted earlier messages. Attachments, remote content and other headers are never sent. Unknown senders are everyone you have not written to, also shops, banks and services: each of their messages is sent. Wholly encrypted mail stays on this computer, while a partly encrypted message can send its addresses, subject and date and the text outside the encrypted part. To keep a sender’s mail on this computer, trust it. Your prompt goes with every message, and with the built\u2011in sample emails that test the service, also right after you save it."
   },
   "consentNever": {
-    "message": "While mail is filtered, mail from senders on either list is never sent anywhere. The exceptions are a message you score yourself as a test and, with a forwarding mailbox, a forward whose original sender is not found."
+    "message": "While mail is filtered, mail from senders on either list is not sent anywhere. The exceptions are a message you score yourself as a test, a message in the name of a sender on your white list that your mail server says was forged, and, with a forwarding mailbox, a forward whose original sender is not found."
   },
   "plainModelHint": {
     "message": "Use a plain model, without tools or connectors to mail, files or the web, because the text of mail from unknown senders goes to it."

@@ -21,7 +21,10 @@ export const REASONS = {
   aiNoHeader: "ai-no-header",
   /** Scored as spam, but the verification does not come from the account's server: nothing is put on the black list. */
   aiForeign: "ai-foreign",
-  /** Scored as spam while the account's server is still learned from mail of the white list: nothing is put on the black list yet. */
+  /**
+   * Written by versions that learned the server of each account from mail of the white list (until 2026-12-01): scored
+   * as spam while that server was not known yet. No decision gives it any more; the Log still reads its old rows.
+   */
   aiServerLearning: "ai-server-learning",
   /** Scored as spam, but the account's server writes headers that name no server, which prove nothing: nothing is listed. */
   aiUnnamed: "ai-unnamed",
@@ -44,8 +47,15 @@ export const REASONS = {
   aiLimit: "ai-limit",
   /** Automatic scoring is paused: the most messages in 24 hours were sent already. */
   aiLimitDay: "ai-limit-day",
-  /** The receiving server says the sender on the white list was forged: the message is not trusted and not sent. */
+  /**
+   * The receiving server failed the From of a sender on the white list, and no AI service gave a verdict (none set
+   * up, the account kept away from them, a limit, a failure): the message is not trusted and stays where it is.
+   */
   senderFailed: "sender-failed",
+  /** The receiving server failed the From of a sender on the white list, and the AI service did not call it spam: it stays. */
+  senderFailedPassed: "sender-failed-passed",
+  /** The receiving server failed the From of a sender on the white list, and the AI service called it spam: only the message is moved. */
+  senderFailedSpam: "sender-failed-spam",
   /**
    * The From holds no plain address, and the address found in it is on the white list: what a From shows is not who
    * sent the message, so it is not trusted, and it is not sent or moved either, because it may be that sender's.

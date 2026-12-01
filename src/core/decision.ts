@@ -2,7 +2,7 @@
 
 import { RELAY_BRANDS, RELAY_SERVICES } from "../data/relayServices";
 import { addressLike, isPublic, normalizeAddress, parseSender, smartTarget } from "./address";
-import { authSample, checkSender, explicitFailure, trustFailure } from "./authResults";
+import { checkSender, explicitFailure, serverOf, trustFailure } from "./authResults";
 import { isAvailable, runChain, verdictHolds } from "./chain";
 import type { ChainResult, Verdict } from "./chain";
 import { accountAsksAi, accountProtected, resolveProtectedFolders, resolveSentFolders } from "./folders";
@@ -860,9 +860,9 @@ export class MessageReader {
       if (!forgedToo) {
         return effective;
       }
-      return (await this.failedVerification(state, effective))?.kind === "failed" ? { ...effective, forged: true } : effective;
+      return (await this.failedVerification(effective))?.kind === "failed" ? { ...effective, forged: true } : effective;
     }
-    const verification = await this.failedVerification(state, effective, undefined, true);
+    const verification = await this.failedVerification(effective, true);
     if (verification === null) {
       return effective;
     }
@@ -895,18 +895,14 @@ export class MessageReader {
    * the message: the white list then does not trust the sender. For a wrapped forward the headers describe the
    * forwarding mailbox, so its original sender is trusted only while the server does not fail the forwarding mailbox.
    * "unreadable" when the headers cannot be read, so that nothing can be said: the screening sweep does not release
-   * such a message, and a block command only moves it. Null otherwise, also while the account's server is not known.
+   * such a message, and a block command only moves it. Null otherwise, also when the newest header is not the
+   * receiving server's (see receivingServer in core/authResults.ts).
    * `whiteListed`: asked for a sender the white list would trust. Then an SPF failure that DMARC did not judge and
    * nothing vouched against counts as failed too (see spfFailure in core/authResults.ts): a From the white list
-   * holds is worth forging, and such a message is only left where it is. For any other sender only the explicit
-   * failure counts, so that Block lists as before.
+   * holds is worth forging, and such a message is decided as mail of a sender on neither list. For any other sender
+   * only the explicit failure counts, so that Block lists as before.
    */
-  async failedVerification(
-    state: AppState,
-    effective: EffectiveSender,
-    usualId = state.authServ.usual(this.message.accountId),
-    whiteListed = false,
-  ): Promise<{ kind: "failed"; summary: string } | { kind: "unreadable" } | null> {
+  async failedVerification(effective: EffectiveSender, whiteListed = false): Promise<{ kind: "failed"; summary: string } | { kind: "unreadable" } | null> {
     const checked = effective.forwarder !== null ? parseSender(effective.forwarder) : effective.source === "from" ? effective.sender : null;
     if (checked === null) {
       return null;
@@ -918,7 +914,8 @@ export class MessageReader {
       return { kind: "unreadable" };
     }
     const results = headers["authentication-results"];
-    const summary = whiteListed ? trustFailure(results, checked, usualId, state.authServ.usualCount(this.message.accountId)) : explicitFailure(results, checked, usualId);
+    const serverId = serverOf(headers);
+    const summary = whiteListed ? trustFailure(results, checked, serverId) : explicitFailure(results, checked, serverId);
     return summary === null ? null : { kind: "failed", summary };
   }
 
@@ -1127,8 +1124,6 @@ function isRelay(sender: Sender): boolean {
 export async function decideMessage(deps: DecisionDeps, message: MessageInfo, readAlready?: Promise<Record<string, string[]>>): Promise<LogEntry> {
   const { state, mail, now } = deps;
   const reader = new MessageReader(mail, message, readAlready);
-  // The server the account's mail usually comes from, as known before this message.
-  const usualId = state.authServ.usual(message.accountId);
   // What tells who sent a forwarded message, as the sender is resolved: a request goes only while it holds.
   const resolvedWith = forwardResolution(state.settings);
   /** The user's own addresses, or null while they are not known. Without those of the check they are read for a From of several authors. */
@@ -1155,8 +1150,17 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     state.settings.protection &&
     accountProtected(state.settings, message.accountId) &&
     resolveProtectedFolders(inboxes, state.settings).some((folder) => sameFolder(folder, message.folder));
-  const listed = (): Entry | null =>
-    effective.sender === null ? null : matchSender(state.entries, effective.sender, message.accountId);
+  /**
+   * What the receiving server found when it failed the From of a sender the white list holds (see checkTrusted), null
+   * while it did not. By the owner's decision of 2026-12-01 the white list does not decide such a message: it is
+   * decided as mail of a sender on neither list, by an AI service, and a verdict lists nobody for it.
+   */
+  let failedTrusted: string | null = null;
+  /** The entry that decides the sender. A white list entry decides nothing for a From the receiving server failed. */
+  const listed = (): Entry | null => {
+    const match = effective.sender === null ? null : matchSender(state.entries, effective.sender, message.accountId);
+    return match !== null && match.list === "white" && failedTrusted !== null ? null : match;
+  };
 
   const entry = logEntry(message, now(), deps.accountName(message.accountId), {
     sender: effective.sender?.address ?? "",
@@ -1194,7 +1198,8 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
       return;
     }
     try {
-      if (explicitFailure((await read)["authentication-results"], checked, usualId) !== null) {
+      const headers = await read;
+      if (explicitFailure(headers["authentication-results"], checked, serverOf(headers)) !== null) {
         entry.forged = true;
       }
     } catch {
@@ -1349,6 +1354,12 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   };
 
   const noVerdict = (reason: string, detail: string): Promise<LogEntry> => {
+    if (failedTrusted !== null) {
+      // No AI verdict about a From the server failed although the white list holds it: the message is left where it
+      // is, whatever the setting for mail without a verdict, because a sender the user writes to is never moved
+      // without a verdict. A real message of a client can fail too, on a mailing list that changes it.
+      return finish("no-verdict", "none", REASONS.senderFailed, failedTrusted);
+    }
     const setting = state.settings.noVerdictAction;
     const action: Action = setting === "junk" ? "junk" : setting === "screening" ? "screening" : "none";
     return finish("no-verdict", action, reason, detail);
@@ -1359,6 +1370,25 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     // decided, and nothing is sent. At its last try (see UNREADABLE_TRIES) the message is left where it is.
     return lastTry("unreadable") ? finish("no-verdict", "none", REASONS.unreadable, unreadableDetail(reader.failure)) : defer();
   }
+
+  /**
+   * Asks the receiving server's header about a sender the white list would trust. The white list trusts a From that
+   * the server explicitly failed no more, nor one whose SPF failed while DMARC did not judge and nothing vouched for it
+   * (see spfFailure): from then on the message is one of a sender on neither list (see failedTrusted). A From that was
+   * recovered from an unreadable value is never trusted anyway (see byList). Headers that cannot be read say nothing.
+   */
+  const checkTrusted = async (match: Entry | null): Promise<void> => {
+    if (match === null || match.list !== "white" || effective.recovered === true || failedTrusted !== null) {
+      return;
+    }
+    const failure = await reader.failedVerification(effective, true);
+    if (failure?.kind === "failed") {
+      failedTrusted = failure.summary;
+    }
+  };
+  // Asked first, so that everything that keeps mail of a sender on neither list away from AI services (the switch for
+  // replies, encryption, the account's switch) holds for such a message too.
+  await checkTrusted(listed());
 
   // Several authors in From, one of them on a list although the sender is not, or one blocked and one trusted: whom
   // the message is from is not clear, so it is not sent anywhere, stays where it is, and nobody is listed.
@@ -1441,42 +1471,16 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
 
   // For a wrapped forward whose original sender is unknown, the forwarding
   // mailbox's own list status is never used: the sender is simply unknown.
-  const match = listed();
+  let match = listed();
+  if (match !== null) {
+    // Listed meanwhile, as by the recipients the lookup above learns: the server's word is asked for it as well.
+    await checkTrusted(match);
+    match = listed();
+  }
   if (match !== null) {
     if (authorsDisagree(match)) {
       // Listed meanwhile, as by the recipients the lookup above learns: another author is on the other list.
       return severalAuthors();
-    }
-    if (match.list === "white" && effective.recovered !== true) {
-      // The white list trusts a From that the account's server explicitly failed no more, nor one whose SPF failed
-      // while DMARC did not judge and nothing vouched for it (see spfFailure): it is not sent anywhere.
-      // It is left where it is, whatever the setting for mail without a verdict, because a sender the user writes
-      // to is never moved to Spam: a real message of a client can fail too, on a mailing list that changes it.
-      const failure = await reader.failedVerification(state, effective, usualId, true);
-      if (failure?.kind === "failed") {
-        return finish("no-verdict", "none", REASONS.senderFailed, failure.summary);
-      }
-      // Only direct mail of a sender the user writes to teaches which server writes the account's headers: mail from
-      // unknown senders, which anybody can send in bulk, never does, nor does mail of a sender that went on the white
-      // list because its mail passed. Nor does mail from the user's own addresses and domains, whatever entry decides
-      // it, which often stays inside the user's own server and carries no such header (one such sample would keep the
-      // server from being learned), nor a From that was recovered from an unreadable value or names several authors.
-      // It is recorded after the failure check.
-      const headers = await readHeaders();
-      const sender = effective.sender;
-      const teaches = (from: Sender): boolean =>
-        match.source !== "identity" &&
-        match.source !== "ai" &&
-        deps.own?.has(from.address) !== true &&
-        (isPublic(from, state.publicDomains) || !neverBlockedDomains(deps.own ?? [], state.publicDomains, state.entries).has(from.domain));
-      // A recovered From never comes here: the white list does not trust it (see byList).
-      if (headers !== null && effective.source === "from" && sender !== null && effective.authors === undefined && teaches(sender)) {
-        // A header that names a server teaches only when one of the receiving server's own hops names it.
-        const sample = authSample(headers["authentication-results"], headers["received"]);
-        if (sample !== null) {
-          await state.authServ.record(message.accountId, { ...sample, domain: sender.domain, time: now() });
-        }
-      }
     }
     return byList(match);
   }
@@ -1617,6 +1621,11 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   }
 
   if (!isSpam(result.verdict.score, state.settings.cutoff)) {
+    if (failedTrusted !== null) {
+      // The server failed a From the white list holds, and the AI service does not call the message spam: it stays
+      // where it is. Such a pass never makes anybody trusted, and the detail keeps what the server found.
+      return finish("passed", "none", REASONS.senderFailedPassed, failedTrusted);
+    }
     // With "Trust senders whose mail passed" on, a direct sender that the account's server verified on its newest
     // header goes on the white list by its address, never by its domain, with the log entry (see trustOnPass), on its
     // second passed message: an earlier real message of the address passed already under the same checks (the record
@@ -1635,12 +1644,17 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
       headers !== null &&
       !isRelay(sender) &&
       !(await reader.carriedForOthers(sender)) &&
-      checkSender(headers["authentication-results"], sender, true, usualId, state.authServ.usualCount(message.accountId)).kind === "verified";
+      checkSender(headers["authentication-results"], sender, true, serverOf(headers)).kind === "verified";
     const direct = verifiedPass && trusting && state.trustPasses.has({ kind: "address", value: sender.address });
     if (verifiedPass) {
       entry.verifiedPass = true;
     }
     return finish("passed", "none", direct ? REASONS.aiBelowTrusted : REASONS.aiBelow, "");
+  }
+  if (failedTrusted !== null) {
+    // The server failed a From the white list holds, and the AI service calls the message spam: it goes to Spam.
+    // Nobody is listed: the address is one the user writes to, and the server says the message is not that sender's.
+    return finish("spam", "junk", REASONS.senderFailedSpam, failedTrusted);
   }
   if (payload.textUnread === true) {
     // Scored without its text, which Thunderbird did not give, which is never read for a message whose type cannot be
@@ -1674,16 +1688,17 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   if (headers === null) {
     return finish("spam", "junk", REASONS.aiUnread, "");
   }
-  const check = checkSender(headers["authentication-results"], sender, true, usualId, state.authServ.usualCount(message.accountId));
+  const serverId = serverOf(headers);
+  const check = checkSender(headers["authentication-results"], sender, true, serverId);
   if (check.kind === "unverified") {
-    if (explicitFailure(headers["authentication-results"], sender, usualId) !== null) {
+    if (explicitFailure(headers["authentication-results"], sender, serverId) !== null) {
       // The server says the From was forged: the Log row moves the message back without trusting anybody.
       entry.forged = true;
     }
     return finish("spam", "junk", REASONS.aiUnverified, check.summary);
   }
   if (check.kind === "unknown") {
-    const reasons = { "no-header": REASONS.aiNoHeader, unnamed: REASONS.aiUnnamed, learning: REASONS.aiServerLearning, foreign: REASONS.aiForeign } as const;
+    const reasons = { "no-header": REASONS.aiNoHeader, unnamed: REASONS.aiUnnamed, foreign: REASONS.aiForeign } as const;
     return finish("spam", "junk", reasons[check.why], "");
   }
   if (target.kind === "domain" && !check.domain) {
@@ -1823,9 +1838,8 @@ async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readon
       }
       const read = await headers();
       const authors = await fromAuthors(read, copy.author, parse);
-      const usualId = state.authServ.usual(message.accountId);
-      const usualCount = state.authServ.usualCount(message.accountId);
-      return trustedAll(authors) && authors.every((author) => trustFailure(read["authentication-results"], author, usualId, usualCount) === null);
+      const serverId = serverOf(read);
+      return trustedAll(authors) && authors.every((author) => trustFailure(read["authentication-results"], author, serverId) === null);
     } catch {
       return "unknown";
     }
@@ -1851,8 +1865,7 @@ async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readon
       return false;
     }
     if (kept) {
-      // A copy that waits for the server of its account (see PendingSentCopies) is not the user's own yet.
-      return sentCopyByUser(state, own, copy.accountId, copy.author, headers, parse).then(
+      return sentCopyByUser(state, own, copy.author, headers, parse).then(
         (mine) => mine === true,
         () => "unknown" as const,
       );

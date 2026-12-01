@@ -1,10 +1,9 @@
 // Whether the receiving server verified the sender of a message, from the Authentication-Results headers (RFC 8601)
-// that the server of the account wrote. From is written by whoever sends the message, and so can any header, so an
-// AI verdict puts a sender on the black list only when the server's own header shows that the address was verified.
+// that the server wrote. From is written by whoever sends the message, and so can any header, so an AI verdict puts a
+// sender on the black list only when the receiving server's own header shows that the address was verified. Which
+// server received the message is read in the message itself (see receivingServer): nothing is learned or stored.
 
 import { isIpLiteral, normalizeDomain, registrableDomain } from "./address";
-import type { KeyValueStore } from "./ports";
-import { isRecord } from "./settings";
 import type { Sender } from "./types";
 
 /** The longest summary of the results that the log keeps. */
@@ -22,15 +21,14 @@ const SUMMARY_LIMIT = 200;
  *   nothing.
  * - unverified: the account's server checked the message and shows none of that: a spam verdict moves the message
  *   and lists nobody.
- * - unknown: nothing can be said. no-header: the message carries no header of the account's server, or that server
- *   writes none. foreign: the newest header was written by another server than the account's. learning: the
- *   account's server is not known yet. unnamed: the account's server writes headers that name no server, which
- *   anybody on the way can write as well.
+ * - unknown: nothing can be said. no-header: the message carries no such header, as on a server that checks no
+ *   senders. foreign: the newest header was written by another server than the one that received the message. unnamed:
+ *   the newest header names no server, which anybody on the way can write as well.
  */
 type SenderCheck =
   | { kind: "verified"; domain: boolean }
   | { kind: "unverified"; summary: string }
-  | { kind: "unknown"; why: "no-header" | "foreign" | "learning" | "unnamed" };
+  | { kind: "unknown"; why: "no-header" | "foreign" | "unnamed" };
 
 interface AuthResult {
   method: string;
@@ -204,17 +202,10 @@ function coversHost(host: string | null, sender: Sender): boolean {
   return host !== null && (host === sender.host || (sender.host.endsWith(`.${host}`) && registrableDomain(host) === sender.domain));
 }
 
-/** What a message's first Authentication-Results header says about who wrote it, as the account remembers it. */
+/** The message carries no Authentication-Results header (see receivingServer). */
 export const NO_HEADER = "";
-/** The first header names no server. Never an authserv-id: a "(" starts a comment, so no parsed id holds one. */
+/** The newest header names no server. Never an authserv-id: a "(" starts a comment, so no parsed id holds one. */
 export const NO_ID = "(none)";
-
-/** What a message says about the server that writes its account's headers: the first id, and how many headers carry it from the top. */
-interface AuthSample {
-  id: string;
-  /** How many headers from the top carry the id; 0 without a header. */
-  count: number;
-}
 
 /** How many Received headers from the top are read for the hops of the receiving server. */
 const RECEIVED_HOPS = 5;
@@ -388,35 +379,42 @@ export function receivingDomains(received: readonly string[] | undefined): Set<s
 }
 
 /**
- * The sample a message gives for learning which server writes the headers of its account. A header that names a
- * server counts only when that server is one of the receiving server's own hops (see receivingDomains): a header that
- * came with the message gives no sample (null). Headers that name no server are taken as they are.
+ * The server whose word a message carries about its sender, read in the message itself (owner decision of
+ * 2026-12-01): the id of its newest Authentication-Results header, when that id names one of the receiving server's
+ * own hops (see receivingDomains). The receiving server writes its header above everything that came with the
+ * message, and nobody can write a Received hop above its own, so the two agree only for a header it wrote. NO_ID when
+ * the newest header names no server; NO_HEADER when the message carries no such header; null when the newest header
+ * names another server, which then came with the message. A server that writes no header of its own, and does not
+ * remove one in its name that came with a message, is not covered: the add-on is made for servers that check senders.
+ * `values` are the Authentication-Results headers of the message and `received` its Received headers, the newest first.
  */
-export function authSample(values: readonly string[] | undefined, received: readonly string[] | undefined): AuthSample | null {
-  const list = values ?? [];
-  const newest = list[0];
+export function receivingServer(values: readonly string[] | undefined, received: readonly string[] | undefined): string | null {
+  const newest = values?.[0];
   if (newest === undefined) {
-    return { id: NO_HEADER, count: 0 };
+    return NO_HEADER;
   }
   const id = parseAuthenticationResults(newest).authservId ?? NO_ID;
-  if (id !== NO_ID) {
-    const host = normalizeDomain(id.replace(/\.$/, ""));
-    if (host === null || !receivingDomains(received).has(registrableDomain(host))) {
-      return null;
-    }
+  if (id === NO_ID) {
+    return NO_ID;
   }
-  return { id, count: serverHeaders(list, id)?.length ?? 0 };
+  const host = normalizeDomain(id.replace(/\.$/, ""));
+  return host !== null && receivingDomains(received).has(registrableDomain(host)) ? id : null;
+}
+
+/** receivingServer for the headers of a message as Thunderbird gives them. */
+export function serverOf(headers: Readonly<Record<string, string[]>>): string | null {
+  return receivingServer(headers["authentication-results"], headers["received"]);
 }
 
 /**
- * The headers the account's server wrote: from the top, as long as they carry the usual id, since some servers write
- * one header per check. Null when the newest header is somebody else's.
+ * The headers in the name of the receiving server: from the top, as long as they carry its id. Null when the newest
+ * header is somebody else's.
  */
-function serverHeaders(values: readonly string[] | undefined, usualId: string): AuthHeader[] | null {
+function serverHeaders(values: readonly string[] | undefined, serverId: string): AuthHeader[] | null {
   const headers: AuthHeader[] = [];
   for (const value of values ?? []) {
     const header = parseAuthenticationResults(value);
-    if ((header.authservId ?? NO_ID) !== usualId) {
+    if ((header.authservId ?? NO_ID) !== serverId) {
       break;
     }
     headers.push(header);
@@ -459,30 +457,25 @@ function summaryOf(results: readonly AuthResult[]): string {
 }
 
 /**
- * Checks the sender against the headers that the account's server wrote. `usualId` is the id the account's mail
- * usually carries (see AuthServMemory): NO_HEADER when its server writes none, NO_ID when its headers name no server
- * (they verify nobody), null while that is not known.
- * `usualCount` is how many headers with that id its mail usually carries from the top.
+ * Checks the sender against the header that the receiving server wrote. `serverId` is the server whose word the
+ * message carries (see receivingServer): NO_HEADER when it carries none, NO_ID when its newest header names no server
+ * (such a header verifies nobody), null when the newest header is another server's.
  * Thunderbird lists the values of a header from the top of the message, the newest first. Only the newest header can
- * verify: anybody on the way can write a header with the server's id below it, so more such headers than the account
- * usually has, or a pass in a later one, leave the sender unverified. DMARC decides first: a DMARC result for the From
- * domain that is not "pass", or two DMARC results that differ, leave the sender unverified whatever DKIM says.
+ * verify: anybody on the way can write a header with the server's id below it, so a second header in its name, or a
+ * pass in a later one, leaves the sender unverified. DMARC decides first: a DMARC result for the From domain that is
+ * not "pass", or two DMARC results that differ, leave the sender unverified whatever DKIM says.
  * `fromHeader` is true when the sender is the From of the message itself.
  */
-export function checkSender(values: readonly string[] | undefined, sender: Sender, fromHeader: boolean, usualId: string | null, usualCount = 1): SenderCheck {
-  if (usualId === null) {
-    // Still learned from mail of senders on the white list (see AuthServMemory): no header is anybody's word yet.
-    return { kind: "unknown", why: "learning" };
-  }
-  if (usualId === NO_HEADER || values === undefined || values.length === 0) {
+export function checkSender(values: readonly string[] | undefined, sender: Sender, fromHeader: boolean, serverId: string | null): SenderCheck {
+  if (serverId === NO_HEADER || values === undefined || values.length === 0) {
     return { kind: "unknown", why: "no-header" };
   }
-  const headers = serverHeaders(values, usualId);
+  const headers = serverId === null ? null : serverHeaders(values, serverId);
   if (headers === null) {
     return { kind: "unknown", why: "foreign" };
   }
-  if (usualId === NO_ID) {
-    // A header that names no server is the account's by its shape alone: it never verifies anybody.
+  if (serverId === NO_ID) {
+    // A header that names no server is the receiving server's by its shape alone: it never verifies anybody.
     return { kind: "unknown", why: "unnamed" };
   }
   const results = headers.flatMap((header) => header.results);
@@ -501,7 +494,7 @@ export function checkSender(values: readonly string[] | undefined, sender: Sende
   // SPF passed for an envelope sender (smtp.mailfrom) at the host of the From or at a parent of it, in the same way.
   const envelope = newest.some((item) => item.method === "spf" && item.result === "pass" && coversHost(hostOf(item.properties.get("smtp.mailfrom")), sender));
   // DMARC results only about another From: the server read another From than Thunderbird did.
-  if (headers.length > Math.max(1, usualCount) || passesBelow || differ || dmarc.some((item) => item.result !== "pass") || (dmarcResults.length > 0 && dmarc.length === 0)) {
+  if (headers.length > 1 || passesBelow || differ || dmarc.some((item) => item.result !== "pass") || (dmarcResults.length > 0 && dmarc.length === 0)) {
     verified = false;
   } else if (dmarc.length > 0) {
     // Relaxed alignment lets DMARC pass for mail that a host below or beside the From signed or sent (a delegated
@@ -525,18 +518,13 @@ export function checkSender(values: readonly string[] | undefined, sender: Sende
 }
 
 /**
- * The summary of an explicit failure: the account's server says DMARC failed for the From domain of the message.
- * Null when it says nothing of the kind, also when the header is not the server's or the server is not known yet.
+ * The summary of an explicit failure: the receiving server says DMARC failed for the From domain of the message.
+ * Null when it says nothing of the kind, also when the newest header is not the receiving server's (see
+ * receivingServer). Every header in the server's name from the top is read: a header below its own can only add a
+ * failure, never take one away.
  */
-export function explicitFailure(values: readonly string[] | undefined, sender: Sender, usualId: string | null): string | null {
-  if (usualId === NO_HEADER) {
-    return null;
-  }
-  // Before the account's server is known, the newest header is taken at its word for a failure. A failure only ever
-  // withholds trust (the message stays where it is and is never sent), so a forged one costs nothing, while waiting
-  // until the server is known would trust a forged client in the first days.
-  const newest = values?.[0];
-  const headers = usualId === null ? (newest === undefined ? null : [parseAuthenticationResults(newest)]) : serverHeaders(values, usualId);
+export function explicitFailure(values: readonly string[] | undefined, sender: Sender, serverId: string | null): string | null {
+  const headers = serverId === null || serverId === NO_HEADER ? null : serverHeaders(values, serverId);
   if (headers === null) {
     return null;
   }
@@ -555,21 +543,16 @@ export function explicitFailure(values: readonly string[] | undefined, sender: S
  * Kept this narrow so that real mail of a sender the user writes to stays trusted: "softfail", "neutral" and "none"
  * say nothing certain and count as before; a mailing list or a forwarder that sends with an envelope sender of its
  * own leaves SPF about another domain; a forward that keeps the envelope sender still carries the sender's DKIM
- * signature; and a message with no authentication at all for the domain is trusted as before. Only the headers the
- * server usually writes are read, from the top (`usualCount` of them), so that a header in its name further down,
- * which anybody on the way can write, never clears a message. Before the server is known, the newest header is taken
- * at its word, as for an explicit failure: a failure only withholds trust. Null otherwise.
+ * signature; and a message with no authentication at all for the domain is trusted as before. Only the newest header
+ * is read, so that a header in the server's name further down, which anybody on the way can write, never clears a
+ * message. Null otherwise, also when the newest header is not the receiving server's (see receivingServer).
  */
-export function spfFailure(values: readonly string[] | undefined, sender: Sender, usualId: string | null, usualCount = 1): string | null {
-  if (usualId === NO_HEADER) {
-    return null;
-  }
-  const newest = values?.[0];
-  const headers = usualId === null ? (newest === undefined ? null : [parseAuthenticationResults(newest)]) : serverHeaders(values, usualId);
+export function spfFailure(values: readonly string[] | undefined, sender: Sender, serverId: string | null): string | null {
+  const headers = serverId === null || serverId === NO_HEADER ? null : serverHeaders(values, serverId);
   if (headers === null) {
     return null;
   }
-  const results = headers.slice(0, Math.max(1, usualCount)).flatMap((header) => header.results);
+  const results = headers.slice(0, 1).flatMap((header) => header.results);
   if (results.some((item) => item.method === "dmarc" && item.result !== "none")) {
     // DMARC judged the message: its verdict stands (see explicitFailure).
     return null;
@@ -586,198 +569,9 @@ export function spfFailure(values: readonly string[] | undefined, sender: Sender
 }
 
 /**
- * What keeps the white list from trusting a From: the account's server explicitly failed it (see explicitFailure), or
+ * What keeps the white list from trusting a From: the receiving server explicitly failed it (see explicitFailure), or
  * its SPF failed while nothing vouched for it and DMARC did not judge (see spfFailure). The summary, or null.
  */
-export function trustFailure(values: readonly string[] | undefined, sender: Sender, usualId: string | null, usualCount = 1): string | null {
-  return explicitFailure(values, sender, usualId) ?? spfFailure(values, sender, usualId, usualCount);
-}
-
-
-/** How many messages per account the memory keeps. */
-export const AUTHSERV_SAMPLES = 20;
-/** Fewer samples than this say nothing yet. */
-export const AUTHSERV_MIN_SAMPLES = 5;
-/** The samples that establish an id, or change it, come from at least this many sender domains... */
-const AUTHSERV_MIN_DOMAINS = 3;
-/** ...on at least this many different days. */
-const AUTHSERV_MIN_DAYS = 3;
-/** At most this many samples of one day are kept, so that the samples always span several days. */
-const AUTHSERV_PER_DAY = 6;
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** What one sample of the memory says, with where and when it came from. */
-interface Sample extends AuthSample {
-  /** A digest of the sender's registrable domain: the memory holds no domain itself. */
-  domain: string;
-  /** The day the message was handled, in days since 1970 (UTC). */
-  day: number;
-}
-
-/** What the memory keeps of one account: the established id, null while there is none, and the last samples. */
-interface AccountServer {
-  usual: string | null;
-  samples: Sample[];
-}
-
-/** A stored sample: [id, count, digest of the sender's domain, day]. */
-type StoredSample = [string, number, string, number];
-
-function isStoredSample(value: unknown): value is StoredSample {
-  return (
-    Array.isArray(value) &&
-    value.length === 4 &&
-    typeof value[0] === "string" &&
-    value[0].length <= 255 &&
-    Number.isInteger(value[1]) &&
-    (value[1] as number) >= 0 &&
-    (value[1] as number) <= 1000 &&
-    typeof value[2] === "string" &&
-    /^[0-9a-f]{8}$/.test(value[2]) &&
-    Number.isInteger(value[3]) &&
-    (value[3] as number) >= 0
-  );
-}
-
-/** A short digest of a domain (FNV-1a, 32 bits): only whether two samples come from the same domain is needed. */
-function domainDigest(domain: string): string {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < domain.length; index += 1) {
-    hash ^= domain.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash.toString(16).padStart(8, "0");
-}
-
-/** Samples that come from enough sender domains on enough days to establish what they agree on. */
-function spread(samples: readonly Sample[]): boolean {
-  return new Set(samples.map((item) => item.domain)).size >= AUTHSERV_MIN_DOMAINS && new Set(samples.map((item) => item.day)).size >= AUTHSERV_MIN_DAYS;
-}
-
-/**
- * Which server writes the Authentication-Results headers of each account, learned only from direct messages of
- * senders on the white list, recorded after the check of a failed From and never from a From that failed, was
- * recovered or names several authors: anybody can send mail from unknown senders in bulk, with any header in it.
- * The first learning takes the id that more than half of at least five such messages carry, once the messages with
- * it come from at least three sender domains on at least three days. An established id changes only when all of the
- * last 20 samples carry the new one, from at least three sender domains on at least three days. The state that the
- * server writes none never changes through samples, so that forged headers in mail that names a client cannot teach
- * a server: it is learned again only after a reset or with "Learn the server again". No id but that one is
- * established or taken while one of the kept samples carries no header: mixed samples leave the server unknown, and
- * nothing is listed. At most six samples of a day are kept. A header that names a server gives a sample only when
- * that server is one of the receiving server's own hops (see authSample). It is stored under its own key; data that
- * does not validate is dropped and learned anew.
- */
-export class AuthServMemory {
-  private readonly accounts: Map<string, AccountServer>;
-
-  constructor(
-    private readonly store: KeyValueStore | null,
-    private readonly key: string,
-    raw: unknown,
-  ) {
-    this.accounts = new Map();
-    if (isRecord(raw)) {
-      for (const [accountId, value] of Object.entries(raw)) {
-        if (!isRecord(value)) {
-          continue;
-        }
-        const { usual, samples } = value as { usual?: unknown; samples?: unknown };
-        if ((usual === null || (typeof usual === "string" && usual.length <= 255)) && Array.isArray(samples) && samples.every(isStoredSample)) {
-          this.accounts.set(accountId, { usual, samples: samples.slice(-AUTHSERV_SAMPLES).map(([id, count, domain, day]) => ({ id, count, domain, day })) });
-        }
-      }
-    }
-  }
-
-  /** The id the account's mail usually carries, NO_HEADER when its server writes none, null while not known. */
-  usual(accountId: string): string | null {
-    return this.accounts.get(accountId)?.usual ?? null;
-  }
-
-  /**
-   * How many headers with the usual id the account's mail usually carries from the top: the count most samples with
-   * that id show (the smaller one when two are as frequent), 1 when none does.
-   */
-  usualCount(accountId: string): number {
-    const memory = this.accounts.get(accountId);
-    const counts = new Map<number, number>();
-    for (const sample of memory?.samples ?? []) {
-      if (sample.id === memory?.usual && sample.count > 0) {
-        counts.set(sample.count, (counts.get(sample.count) ?? 0) + 1);
-      }
-    }
-    let best = 1;
-    let frequency = 0;
-    for (const [count, times] of counts) {
-      if (times > frequency || (times === frequency && count < best)) {
-        best = count;
-        frequency = times;
-      }
-    }
-    return best;
-  }
-
-  /**
-   * Remembers the sample of a direct message from a sender on the white list (see authSample), with the registrable
-   * domain of its sender and the time it was handled. Stored only when the memory changed.
-   */
-  async record(accountId: string, sample: AuthSample & { domain: string; time: number }): Promise<void> {
-    const memory = this.accounts.get(accountId) ?? { usual: null, samples: [] };
-    const id = sample.id.slice(0, 255);
-    const next: Sample = {
-      id,
-      count: Math.max(0, Math.min(1000, Math.trunc(sample.count))),
-      domain: domainDigest(sample.domain),
-      day: Math.max(0, Math.floor(sample.time / DAY_MS)),
-    };
-    let samples = [...memory.samples];
-    const sameDay = samples.reduce((last, item, index) => (item.day === next.day ? index : last), -1);
-    if (sameDay >= 0 && samples.filter((item) => item.day === next.day).length >= AUTHSERV_PER_DAY) {
-      // A day already gave its share: its newest sample stands for it, so that the samples keep spanning several days.
-      samples[sameDay] = next;
-    } else {
-      samples = [...samples, next].slice(-AUTHSERV_SAMPLES);
-    }
-    // A server is never learned while a kept sample carries no header: a client's real mail without one says that the
-    // server may write none, and then every header in the others came with the message.
-    const mayTake = (candidate: string): boolean => candidate === NO_HEADER || samples.every((item) => item.id !== NO_HEADER);
-    let usual = memory.usual;
-    if (usual === null) {
-      if (samples.length >= AUTHSERV_MIN_SAMPLES) {
-        const candidate = samples.find((item) => samples.filter((other) => other.id === item.id).length * 2 > samples.length)?.id;
-        if (candidate !== undefined && mayTake(candidate) && spread(samples.filter((item) => item.id === candidate))) {
-          usual = candidate;
-        }
-      }
-    } else if (usual !== NO_HEADER && id !== usual && mayTake(id) && samples.length === AUTHSERV_SAMPLES && samples.every((item) => item.id === id) && spread(samples)) {
-      usual = id;
-    }
-    const same =
-      usual === memory.usual &&
-      samples.length === memory.samples.length &&
-      samples.every((item, index) => {
-        const before = memory.samples[index];
-        return before !== undefined && item.id === before.id && item.count === before.count && item.domain === before.domain && item.day === before.day;
-      });
-    if (same) {
-      return;
-    }
-    this.accounts.set(accountId, { usual, samples });
-    await this.save();
-  }
-
-  /** Forgets what was learned of every account, so that it is learned again from the next messages ("Learn the server again"). */
-  async forget(): Promise<void> {
-    this.accounts.clear();
-    await this.save();
-  }
-
-  private async save(): Promise<void> {
-    await this.store?.set({
-      [this.key]: Object.fromEntries(
-        [...this.accounts].map(([key, value]) => [key, { usual: value.usual, samples: value.samples.map((item): StoredSample => [item.id, item.count, item.domain, item.day]) }]),
-      ),
-    });
-  }
+export function trustFailure(values: readonly string[] | undefined, sender: Sender, serverId: string | null): string | null {
+  return explicitFailure(values, sender, serverId) ?? spfFailure(values, sender, serverId);
 }

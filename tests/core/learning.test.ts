@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { buildPublicDomains, parseSender } from "../../src/core/address";
-import { NO_ID } from "../../src/core/authResults";
-import { deliveredBy, learnRecipient, learnRecipients, PENDING_SENT_LIMIT, PendingSentCopies, pendingTargets, sentByUser, syncIdentities } from "../../src/core/learning";
+import { deliveredBy, learnRecipient, learnRecipients, PENDING_SENT_LIMIT, PendingSentCopies, sentByUser, syncIdentities, targetDigest } from "../../src/core/learning";
 import type { LearnContext } from "../../src/core/learning";
+import { RECEIVED_HOP } from "../helpers/fakes";
 import { addEntry, entryKey } from "../../src/core/lists";
 import type { EntryMap, NewEntry } from "../../src/core/lists";
 
@@ -240,8 +240,8 @@ describe("identities", () => {
 describe("a copy in a Sent folder", () => {
   const own = new Set(["me@mycompany.example"]);
   const me = parseSender("me@mycompany.example");
-  const copy = (headers: Record<string, string[]>, usualId: string | null = "mx.mycompany.example") =>
-    sentByUser([me], async () => headers, { own, publicDomains, usualId, usualCount: 1 });
+  const copy = (headers: Record<string, string[]>) => sentByUser([me], async () => headers, { own, publicDomains });
+  const verified = "mx.mycompany.example; dkim=pass header.d=mycompany.example; dmarc=pass header.from=mycompany.example";
 
   it("counts as delivered by the headers of delivery, also SPF, ARC, the marks of a spam filter and Exchange's anonymous mark", () => {
     for (const name of ["delivered-to", "x-original-to", "authentication-results", "received-spf", "arc-seal", "arc-authentication-results", "x-spam-status", "x-spam-flag"]) {
@@ -252,50 +252,53 @@ describe("a copy in a Sent folder", () => {
     expect(deliveredBy({ "x-spam-flag": ["  "] })).toBe(false);
   });
 
-  it("is the user's own when delivered only while the account's server verified the user's From, never by a header that names no server", async () => {
+  it("is the user's own when delivered only while the server that received it verified the user's From, never by a header that names no server", async () => {
     await expect(copy({ received: ["by smtp.mycompany.example; x"] })).resolves.toBe(true);
-    await expect(copy({ "received-spf": ["Pass"], "authentication-results": ["mx.mycompany.example; dkim=pass header.d=mycompany.example; dmarc=pass header.from=mycompany.example"] })).resolves.toBe(true);
+    await expect(copy({ "received-spf": ["Pass"], "authentication-results": [verified], received: [RECEIVED_HOP] })).resolves.toBe(true);
     await expect(copy({ "received-spf": ["Pass"] })).resolves.toBe(false);
-    await expect(copy({ "authentication-results": ["dkim=pass header.d=mycompany.example; dmarc=pass header.from=mycompany.example"] }, NO_ID)).resolves.toBe(false);
+    await expect(copy({ "authentication-results": ["dkim=pass header.d=mycompany.example; dmarc=pass header.from=mycompany.example"], received: [RECEIVED_HOP] })).resolves.toBe(false);
+    // A header in the name of a server that no receiving hop names came with the message.
+    await expect(copy({ "authentication-results": [verified] })).resolves.toBe(false);
+    await expect(copy({ "authentication-results": [verified], received: [RECEIVED_HOP.replace("by mx.mycompany.example", "by mx.elsewhere.example")] })).resolves.toBe(false);
   });
 
-  it("waits for the account's server when delivered while that server is not known, and only for the user's own addresses", async () => {
-    await expect(copy({ "delivered-to": ["me@mycompany.example"] }, null)).resolves.toBe("pending");
-    await expect(copy({ received: ["by smtp.mycompany.example; x"] }, null)).resolves.toBe(true);
-    // A colleague at the user's own domain, or an automatic reply, never waits: it is not the user's.
+  it("never waits: a delivered copy that the server did not verify is not the user's, from the first message on", async () => {
+    await expect(copy({ "delivered-to": ["me@mycompany.example"] })).resolves.toBe(false);
+    // A colleague at the user's own domain, or an automatic reply, is not the user's either.
     const colleague = parseSender("anna@mycompany.example");
-    await expect(sentByUser([colleague], async () => ({ "delivered-to": ["x"] }), { own, publicDomains, usualId: null, usualCount: 1 })).resolves.toBe(false);
-    await expect(copy({ "delivered-to": ["x"], "auto-submitted": ["auto-replied"] }, null)).resolves.toBe(false);
+    await expect(sentByUser([colleague], async () => ({ "delivered-to": ["x"] }), { own, publicDomains })).resolves.toBe(false);
+    await expect(copy({ "authentication-results": [verified], received: [RECEIVED_HOP], "auto-submitted": ["auto-replied"] })).resolves.toBe(false);
   });
 });
 
-describe("the Sent copies that wait for the server of their account", () => {
-  const own = new Set(["me@mycompany.example"]);
-  const copy = (index: number) => ({ accountId: "account1", messageId: `m${index}@mycompany.example`, copy: `account1 =${index}`, folder: null });
+describe("the Sent copies that an earlier version kept waiting for the server of their account", () => {
+  const copy = (index: number, targets: string[]) => ({ accountId: "account1", messageId: `m${index}@mycompany.example`, copy: `account1 =${index}`, folder: null, targets });
 
-  it("holds the smart targets of the recipients as digests, keeps every change of a scan and a watch at once, and stays bounded", async () => {
+  it("reads them as stored, holds the smart targets of their recipients by their digests, and forgets the ones that were decided", async () => {
     const data: Record<string, unknown> = {};
     const store = { set: async (items: Record<string, unknown>) => void Object.assign(data, structuredClone(items)), remove: async () => undefined };
-    const record = new PendingSentCopies(store, "pendingSentCopies", undefined);
-    const targets = pendingTargets(["anna@client.example", "b@gmail.com", "me@mycompany.example", "not an address"], own, publicDomains);
-    expect(targets).toEqual([{ kind: "domain", value: "client.example" }, { kind: "address", value: "b@gmail.com" }]);
-    await Promise.all([record.add(copy(1), targets), record.add(copy(2), [{ kind: "address", value: "c@gmail.com" }])]);
-    expect((data.pendingSentCopies as unknown[]).length).toBe(2);
-    expect(JSON.stringify(data)).not.toContain("client");
+    const stored = [
+      copy(1, [targetDigest("domain", "client.example"), targetDigest("address", "b@gmail.com")]),
+      copy(2, [targetDigest("address", "c@gmail.com")]),
+      // What does not validate is left out.
+      { accountId: 1 },
+      "x",
+      copy(3, ["client.example"]),
+    ];
+    const record = new PendingSentCopies(store, "pendingSentCopies", stored);
+    expect(record.all().map((item) => item.copy)).toEqual(["account1 =1", "account1 =2"]);
     for (const [address, held] of [["bob@client.example", true], ["b@gmail.com", true], ["c@gmail.com", true], ["d@gmail.com", false], ["e@other.example", false]] as const) {
       expect(record.holds(parseSender(address) as NonNullable<ReturnType<typeof parseSender>>), address).toBe(held);
     }
-    // Read back, with what does not validate left out.
-    const restored = new PendingSentCopies(null, "pendingSentCopies", [...(data.pendingSentCopies as unknown[]), { accountId: 1 }, "x"]);
-    expect(restored.all().map((item) => item.copy)).toEqual(["account1 =1", "account1 =2"]);
     await record.remove(["account1 =1"]);
     expect(record.holds(parseSender("bob@client.example") as NonNullable<ReturnType<typeof parseSender>>)).toBe(false);
-    for (let index = 0; index < PENDING_SENT_LIMIT + 5; index += 1) {
-      await record.add(copy(100 + index), [{ kind: "address", value: `p${index}@gmail.com` }]);
-    }
-    expect(record.all()).toHaveLength(PENDING_SENT_LIMIT);
-    expect(record.all()[0]?.copy).toBe("account1 =105");
-    await record.clear();
+    expect(data.pendingSentCopies).toEqual([copy(2, [targetDigest("address", "c@gmail.com")])]);
+    await record.remove(["account1 =2"]);
     expect(data.pendingSentCopies).toEqual([]);
+    // At most PENDING_SENT_LIMIT of them are read, the newest ones.
+    const many = Array.from({ length: PENDING_SENT_LIMIT + 5 }, (_, index) => copy(100 + index, []));
+    const bounded = new PendingSentCopies(null, "pendingSentCopies", many);
+    expect(bounded.all()).toHaveLength(PENDING_SENT_LIMIT);
+    expect(bounded.all()[0]?.copy).toBe("account1 =105");
   });
 });

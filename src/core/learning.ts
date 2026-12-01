@@ -1,7 +1,7 @@
 // White list learning from recipients and identities. Headers only, no AI.
 
 import { isPublic, ownDomains, parseSender, smartTarget } from "./address";
-import { checkSender } from "./authResults";
+import { checkSender, serverOf } from "./authResults";
 import { addEntry, entryKey, liftDeciding, senderEntries } from "./lists";
 import type { EntryMap } from "./lists";
 import type { KeyValueStore } from "./ports";
@@ -176,9 +176,6 @@ export interface SentCopyContext {
   /** The user's own addresses, normalized. */
   own: ReadonlySet<string>;
   publicDomains: ReadonlySet<string>;
-  /** The server that writes the Authentication-Results of the copy's account (AuthServMemory.usual), and how many it usually writes. */
-  usualId: string | null;
-  usualCount: number;
 }
 
 /**
@@ -186,20 +183,19 @@ export interface SentCopyContext {
  * is one of the user's addresses or at a domain of the user's own (not at a public provider), since a server rule or
  * an address with a tag can file someone else's mail there. A copy that a receiving server delivered (it carries one of
  * DELIVERY_HEADERS) came in from outside, where anybody can write a From: it counts only when every author is one of
- * the user's addresses and the account's own server verified it, so that a message forged in the user's name or a
- * colleague's mail filed in Sent teaches nothing. An automatic reply or a return receipt (see automatic) teaches
- * nothing either. `authors` are those Thunderbird's author of the copy gives; `every`, when given, reads every author
- * of its From from the headers (see fromAuthors), and those decide. `headers` is read only when the authors allow the
- * copy to count, and rejects when the headers cannot be read; `every` rejects when the parser fails.
- * "pending": a delivered copy of the user's own addresses while the account's server is not learned yet, whose header
- * can neither verify it nor refuse it now: it waits for the server (see PendingSentCopies).
+ * the user's addresses and the server that received it verified it (see receivingServer in core/authResults.ts), so
+ * that a message forged in the user's name or a colleague's mail filed in Sent teaches nothing. An automatic reply or
+ * a return receipt (see automatic) teaches nothing either. `authors` are those Thunderbird's author of the copy gives;
+ * `every`, when given, reads every author of its From from the headers (see fromAuthors), and those decide. `headers`
+ * is read only when the authors allow the copy to count, and rejects when the headers cannot be read; `every` rejects
+ * when the parser fails.
  */
 export async function sentByUser(
   authors: readonly (Sender | null)[],
   headers: () => Promise<Record<string, string[]>>,
   context: SentCopyContext,
   every?: (headers: Record<string, string[]>) => Promise<readonly (Sender | null)[]>,
-): Promise<boolean | "pending"> {
+): Promise<boolean> {
   const { own } = context;
   const mine = usersSender(own, context.publicDomains);
   if (authors.length === 0 || !authors.every(mine)) {
@@ -216,29 +212,24 @@ export async function sentByUser(
   if (!all.every((author) => author !== null && own.has(author.address))) {
     return false;
   }
-  if (context.usualId === null) {
-    return "pending";
-  }
-  return all.every((author) => author !== null && checkSender(read["authentication-results"], author, true, context.usualId, context.usualCount).kind === "verified");
+  const serverId = serverOf(read);
+  return all.every((author) => author !== null && checkSender(read["authentication-results"], author, true, serverId).kind === "verified");
 }
 
 /**
- * sentByUser for a copy in a Sent folder of an account, with what is known now of the server of that account, by every
- * author of its From header (see fromAuthors): Thunderbird's author of the copy (`author`) only tells, without a read,
- * that it is not the user's. Rejects when the parser fails or the headers cannot be read. "pending" as for sentByUser.
+ * sentByUser for a copy in a Sent folder, by every author of its From header (see fromAuthors): Thunderbird's author
+ * of the copy (`author`) only tells, without a read, that it is not the user's. Rejects when the parser fails or the
+ * headers cannot be read.
  */
 export async function sentCopyByUser(
-  state: Pick<AppState, "publicDomains" | "authServ">,
+  state: Pick<AppState, "publicDomains">,
   own: ReadonlySet<string>,
-  accountId: string,
   author: string,
   headers: () => Promise<Record<string, string[]>>,
   parse: (raw: string) => Promise<string[]>,
-): Promise<boolean | "pending"> {
+): Promise<boolean> {
   const first = author.trim() === "" ? [] : (await parse(author)).map(parseSender);
-  return sentByUser(first, headers, { own, publicDomains: state.publicDomains, usualId: state.authServ.usual(accountId), usualCount: state.authServ.usualCount(accountId) }, (read) =>
-    fromAuthors(read, author, parse),
-  );
+  return sentByUser(first, headers, { own, publicDomains: state.publicDomains }, (read) => fromAuthors(read, author, parse));
 }
 
 /**
@@ -336,8 +327,8 @@ export interface PendingSentCopy {
   targets: string[];
 }
 
-/** A digest of a smart target (two FNV-1a hashes, 64 bits). */
-function targetDigest(kind: Target["kind"], value: string): string {
+/** A digest of a smart target (two FNV-1a hashes, 64 bits), as the copies that wait hold their recipients. */
+export function targetDigest(kind: Target["kind"], value: string): string {
   const text = `${kind} ${value}`;
   let first = 0x811c9dc5;
   let second = 0x050c5d1f;
@@ -369,11 +360,12 @@ function isPendingCopy(value: unknown): value is PendingSentCopy {
 }
 
 /**
- * The Sent copies of the user's own addresses that a receiving server delivered while the server of their account was
- * not learned yet, so that its header could neither verify nor refuse them. Their recipients are not on the white
- * list, and their mail is not sent to AI services automatically (holds) until the copy is decided again once the
- * server is learned. At most PENDING_SENT_LIMIT copies, stored under their own key; "Learn the server again" clears
- * them. Stored data that does not validate is left out.
+ * The Sent copies of the user's own addresses that a version before 2026-12-01 kept waiting: a receiving server
+ * delivered them while the server of their account was still being learned, so that its header could neither verify
+ * nor refuse them then. The server is read in each message itself now (see receivingServer in core/authResults.ts),
+ * so nothing is added any more: the copies stored before are decided at the next watch of the Sent folders, and until
+ * then the mail of their recipients is not sent to AI services automatically (holds). Stored data that does not
+ * validate is left out.
  */
 export class PendingSentCopies {
   private copies: PendingSentCopy[];
@@ -398,25 +390,10 @@ export class PendingSentCopies {
     return this.held.size > 0 && (this.held.has(targetDigest("address", sender.address)) || this.held.has(targetDigest("domain", sender.domain)));
   }
 
-  /** Keeps a copy that waits, with the smart targets of its recipients, in place of an earlier record of it. */
-  async add(copy: Omit<PendingSentCopy, "targets">, targets: readonly Target[]): Promise<void> {
-    const digests = [...new Set(targets.map((target) => targetDigest(target.kind, target.value)))].slice(0, PENDING_TARGETS);
-    const kept = this.copies.filter((item) => item.copy !== copy.copy);
-    const next = { accountId: copy.accountId, messageId: copy.messageId, copy: copy.copy, folder: copy.folder === null ? null : { ...copy.folder }, targets: digests };
-    await this.save([...kept, next].slice(-PENDING_SENT_LIMIT));
-  }
-
   /** Forgets the copies that were decided, by their identity. */
   async remove(copies: readonly string[]): Promise<void> {
     if (copies.length > 0) {
       await this.save(this.copies.filter((item) => !copies.includes(item.copy)));
-    }
-  }
-
-  /** Forgets every copy ("Learn the server again"). */
-  async clear(): Promise<void> {
-    if (this.copies.length > 0) {
-      await this.save([]);
     }
   }
 
@@ -434,12 +411,4 @@ export class PendingSentCopies {
   private refresh(): void {
     this.held = new Set(this.copies.flatMap((item) => item.targets));
   }
-}
-
-/** The smart targets of the recipients of a copy that waits, without the user's own addresses. */
-export function pendingTargets(addresses: readonly string[], own: ReadonlySet<string>, publicDomains: ReadonlySet<string>): Target[] {
-  return addresses.flatMap((raw) => {
-    const recipient = parseSender(raw);
-    return recipient === null || own.has(recipient.address) ? [] : [smartTarget(recipient, publicDomains)];
-  });
 }

@@ -22,6 +22,13 @@ export class MemoryStore implements KeyValueStore {
   }
 }
 
+/**
+ * The hop at which the server of the tests, mx.mycompany.example, took a message in from the Internet: the add-on
+ * reads in each message which server received it (see receivingServer in core/authResults.ts). It carries no date, so
+ * that a message still arrives when its Date says.
+ */
+export const RECEIVED_HOP = "from mail.sender.example (mail.sender.example [198.51.100.7]) by mx.mycompany.example (Postfix) with ESMTPS id 4F2";
+
 export interface FakeMessage extends MessageInfo {
   headers?: Record<string, string[]>;
   body?: string;
@@ -181,7 +188,10 @@ export class FakeMail implements MailPort {
 
   async headers(messageId: number, _within?: number): Promise<Record<string, string[]>> {
     this.headerReads += 1;
-    return this.find(messageId).headers ?? {};
+    const headers = this.find(messageId).headers ?? {};
+    // A message that carries a server's check was delivered by a server: unless a test gives its own hops, the server
+    // of the tests received it (see RECEIVED_HOP).
+    return headers["authentication-results"] !== undefined && headers["received"] === undefined ? { ...headers, received: [RECEIVED_HOP] } : headers;
   }
 
   async attachedMessageFrom(messageId: number, _subject: string): Promise<string | null> {
