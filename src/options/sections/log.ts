@@ -9,8 +9,9 @@ import { logEntryKey } from "../../core/keys";
 import { deliveries } from "../../core/log";
 import { REASON_UNCONFIRMED, REASONS, UNREADABLE_TIMEOUT } from "../../core/reasons";
 import { neverBlockedDomains } from "../../core/commands";
-import { expectsMove, fittingAction, logOffer, secondAction } from "../../core/logAction";
+import { expectsMove, failedTrustedSender, fittingAction, logOffer, secondAction } from "../../core/logAction";
 import type { LogAction } from "../../core/logAction";
+import { offersReport } from "../../core/senderReport";
 import { SCOPE_ALL } from "../../core/types";
 import type { LogEntry, Outcome, Settings } from "../../core/types";
 import { BUNDLED_PUBLIC_DOMAINS } from "../../data/publicDomains";
@@ -225,6 +226,10 @@ export function logSection(): Section {
     if (entry.reason === REASONS.aiUnverified) {
       // The receiving server could not verify the sender: the detail is what it found, and nobody was listed.
       return [scored ? reason : tCode("reason", REASONS.aiAbove), t(entry.observed ? "logUnverifiedObserved" : "logUnverified", isolated(entry.detail))];
+    }
+    if (failedTrustedSender(entry) && entry.detail !== "") {
+      // The receiving server failed the From of a sender on the white list: the detail is what it found.
+      return [reason, t("logServerFound", isolated(entry.detail))];
     }
     if (entry.reason === REASONS.unreadable && !entry.test && entry.detail !== "") {
       // Why Thunderbird did not give the message, at its last try. A test of it tries once, and its detail is the requests.
@@ -462,6 +467,20 @@ export function logSection(): Section {
     return link;
   }
 
+  /**
+   * Opens a draft that tells the people who run the sender's mail what the receiving server found, for a decision
+   * about a sender on the white list whose message the server failed (see core/senderReport.ts). Nothing is sent.
+   */
+  function reportLink(entry: LogEntry): Child {
+    if (!offersReport(entry)) {
+      return null;
+    }
+    const link = button(t("logReport"), () => void guard(async () => void (await send("senderReport", { entry }))), "link sender-report");
+    link.title = t("logReportTitle", entry.sender);
+    link.setAttribute("aria-label", t("logReportNamed", entry.sender));
+    return link;
+  }
+
   function row(entry: LogEntry, key: string, current: Offer | null, now: number): HTMLElement {
     const score = entry.score === null ? "" : formatScore(entry.score, stringsLocale());
     const subject = entry.subject === "" ? t("logNoSubject") : entry.subject;
@@ -531,7 +550,7 @@ export function logSection(): Section {
         ...detailLines(entry).map((line) => h("div", { class: "detail description" }, ...addressed(line))),
       ),
       // What can be done with the row: the action that undoes the decision, and under it the way to the message itself.
-      cell("col-action", controls.control, h("div", { class: "show-message-line" }, messageLink(entry, key))),
+      cell("col-action", controls.control, h("div", { class: "show-message-line" }, messageLink(entry, key)), h("div", { class: "show-message-line" }, reportLink(entry))),
       // What the last action of the row did: a line of its own under the cells, as wide as the row has room, so it reads as one sentence.
       controls.feedback === null ? null : cell("col-feedback", controls.feedback),
     );

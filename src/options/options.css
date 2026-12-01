@@ -1081,6 +1081,11 @@ table.log .show-message {
   white-space: nowrap;
 }
 
+/* The way to a message for the sender's IT: as small as the link to the message, on lines of its own when it is long. */
+table.log .sender-report {
+  font-size: 0.9em;
+}
+
 /* The second, quiet action stands under the fitting one, as small as the link to the message. */
 table.log .row-actions {
   display: flex;

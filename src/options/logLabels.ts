@@ -8,7 +8,7 @@ import type { LogOffer } from "../core/logAction";
 /** The labels of the buttons, as the codes of their messages ("logLabel_trust_domain"). */
 export const LOG_LABELS = ["trust-address", "trust-domain", "unblock-address", "unblock-domain", "block-address", "block-domain", "move-inbox", "move-junk", "trusted-now"] as const;
 /** The tooltips, as the codes of their messages ("logTitle_trust_move"). */
-export const LOG_TITLES = ["trust", "trust-move", "unblock", "unblock-move", "block", "move-inbox", "move-inbox-forged", "move-junk", "move-junk-failed", "move-junk-forged", "move-junk-unread", "move-junk-own", "move-junk-recovered", "trusted-now"] as const;
+export const LOG_TITLES = ["trust", "trust-move", "unblock", "unblock-move", "block", "move-inbox", "move-inbox-forged", "move-inbox-failed", "move-junk", "move-junk-failed", "move-junk-forged", "move-junk-unread", "move-junk-own", "move-junk-recovered", "trusted-now"] as const;
 /** The lines that report the change on the lists, as the codes of their messages ("logResult_unblocked"). */
 export const LOG_RESULTS = ["trusted", "blocked", "moved-white", "moved-black", "unblocked", "already-trusted", "already-blocked", "message-only", "message-only-white"] as const;
 
@@ -49,7 +49,7 @@ export function logLabel(offer: LogOffer, moves: boolean): LogLabel {
     const junk =
       offer.own === true ? "move-junk-own" : offer.unread === true ? "move-junk-unread" : offer.recovered === true ? "move-junk-recovered" : offer.forged === true ? "move-junk-forged" : "move-junk-failed";
     return offer.action === "inbox"
-      ? { label: "move-inbox", title: "move-inbox-forged", titleArgs: [value], acts: true }
+      ? { label: "move-inbox", title: offer.trusted === true ? "move-inbox-failed" : "move-inbox-forged", titleArgs: [value], acts: true }
       : { label: "move-junk", title: junk, titleArgs: [value], acts: true };
   }
   if (offer.change === "none") {

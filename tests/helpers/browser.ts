@@ -69,6 +69,8 @@ export class FakeBrowser {
   readonly extraFolders: tb.MailFolder[] = [];
   /** Messages opened in a tab, by their number. */
   readonly openedMessages: number[] = [];
+  /** The drafts opened in a compose window: nothing of them is sent. */
+  readonly drafts: Record<string, unknown>[] = [];
   /** Tabs brought to the front. */
   readonly activatedTabs: number[] = [];
   /** The settings page as an open tab, when a test wants one. */
@@ -184,7 +186,13 @@ export class FakeBrowser {
           this.badge.title = details.title;
         },
       },
-      compose: { onAfterSend: new FakeEvent() },
+      compose: {
+        onAfterSend: new FakeEvent(),
+        beginNew: async (details: Record<string, unknown>) => {
+          this.drafts.push(details);
+          return { id: this.nextTab++, active: true, type: "messageCompose" };
+        },
+      },
       commands: {
         getAll: async () => [],
         openShortcutSettings: async () => undefined,

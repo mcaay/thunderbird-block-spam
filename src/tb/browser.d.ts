@@ -193,6 +193,8 @@ declare namespace tb {
     };
     compose: {
       onAfterSend: WebExtEvent<(tab: Tab, sendInfo: SendInfo) => void>;
+      /** Opens a compose window with a new message. Nothing is sent: the user sends it. */
+      beginNew(details: { to?: string[]; subject?: string; plainTextBody?: string; isPlainText?: boolean; identityId?: string }): Promise<Tab>;
     };
     commands: {
       getAll(): Promise<Command[]>;

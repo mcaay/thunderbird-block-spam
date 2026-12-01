@@ -980,6 +980,28 @@ describe("a sender on the white list whose From the account's server failed", ()
     expect(h.log().at(-1)).toMatchObject({ outcome: "blocked", reason: "black-address" });
   });
 
+  it("goes back to the Inbox from the Log row of a spam verdict, and the lists stay as they are", async () => {
+    const h = await ready();
+    h.state.addEntry({ list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent" }, 1);
+    h.ai.replies["*"] = 0.97;
+    const msg = h.mail.put(INBOX1, { author: "ceo@customer.example", date: arrived(h), headers: failed });
+    await h.engine.tick();
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+    const row = h.log()[0] as LogEntry;
+    expect(fittingAction(row)).toBe("inbox");
+    expect(secondAction(row)).toBeNull();
+    // Nothing that lists anybody is taken for such a row, whatever a page sends.
+    expect(offersAction(row, "trust")).toBe(false);
+    expect(offersAction(row, "block")).toBe(false);
+    const offer = logOffer({ entries: h.state.entries, publicDomains: h.state.publicDomains, newEntryScope: () => "all", own: new Set<string>() }, row, "inbox");
+    expect(offer && logLabel(offer, expectsMove(row, "inbox"))).toMatchObject({ label: "move-inbox", title: "move-inbox-failed", acts: true });
+    const before = structuredClone([...h.state.entries]);
+    const outcome = await h.engine.runLogAction(row, "inbox");
+    expect(outcome).toMatchObject({ change: "message", move: "moved" });
+    expect(h.mail.ids(INBOX1)).toContain(msg.id);
+    expect([...h.state.entries]).toEqual(before);
+  });
+
   it("is only moved to Spam from its Log row, and nobody is listed", async () => {
     const h = await ready();
     h.state.addEntry({ list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent" }, 1);

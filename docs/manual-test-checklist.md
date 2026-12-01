@@ -213,6 +213,7 @@ Log:
 - [ ] "Trust domain" (or "Trust address" for a sender at a public provider) on a Spam or Blocked row puts the sender on the white list, moves the message from the Spam folder back to the Inbox and says so in the row. Undo appears where the button was and takes both back.
 - [ ] "Block domain" on a Passed row blocks the domain ("Block address" at a public provider) and moves the message to the Spam folder. On a Trusted row the button reads "Block address".
 - [ ] "Show message" opens the message of the row in a tab. For a message that was deleted, the row says under its decision that it was not found, and the link is gone.
+- [ ] The Log row of a message of a sender on your white list that your mail server failed (`dmarc=fail` for the sender's domain in its newest Authentication-Results header) offers "Message for the sender's IT": it opens a compose window with a draft to the sender, from the account the message came to, that lists what the server found. Nothing is sent until you press Send, and closing the window sends nothing. The row of any other decision, and of a forwarded message, shows no such link.
 - [ ] A row of a test has no button. A row of an observed decision changes the lists and moves nothing.
 - [ ] After the message was deleted, the button still changes the list and the row says that the message was not found.
 - [ ] An observed decision reads "would go to the Spam folder", a detail line reads like "Added to the black list: example.com", and the name of the AI service stands under the score.

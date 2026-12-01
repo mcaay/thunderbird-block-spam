@@ -148,6 +148,8 @@ export interface LogOffer {
   own?: boolean;
   /** For "message": the sender is only an address found in a From that holds no plain address (LogEntry.recovered). */
   recovered?: boolean;
+  /** For "message" back to the Inbox: the sender is on the white list already (see failedTrustedSender), and stays there. */
+  trusted?: boolean;
 }
 
 /**
@@ -207,6 +209,9 @@ export function logOffer(
     if (action === "spam" && entry.unread === true) {
       return { ...offer, unread: true };
     }
+    if (action === "inbox" && failedTrustedSender(entry)) {
+      return { ...offer, trusted: true };
+    }
     if (action === "spam" && entry.recovered === true && !onlyMovesMessage(entry)) {
       return { ...offer, recovered: true };
     }
@@ -258,9 +263,10 @@ export function applyLogAction(
   ownAddresses: ReadonlySet<string>,
   now: number,
 ): LogActionPlan {
-  if ((onlyMovesMessage(entry) && action !== "spam") || (entry.recovered === true && action === "block")) {
-    // Such a row only moves the message: nothing is listed for it, whatever is asked. Nor does Block ever list the
-    // address found in a From that holds no plain address.
+  if ((onlyMovesMessage(entry) && action !== "spam" && !(action === "inbox" && failedTrustedSender(entry))) || (entry.recovered === true && action === "block")) {
+    // Such a row only moves the message, to Junk or, after an AI verdict about a sender on the white list, back to
+    // the Inbox: nothing is listed for it, whatever is asked. Nor does Block ever list the address found in a From
+    // that holds no plain address.
     throw new ValidationError("action: this decision only moves its message");
   }
   const sender = parseSender(entry.sender);

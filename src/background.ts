@@ -49,6 +49,7 @@ import { applyImport, buildExport, firstSkipped } from "./core/exportImport";
 import { approvedDestinations, KEY_ACCESS_POINTS, KEY_APPROVED_DESTINATIONS, KEY_ATTENTION_NOTIFIED, KEY_CONSENT_BEFORE_PROMPT, KEY_CONSENT_RECORDED, KEY_ENTRIES, KEY_LAST_COMMAND, KEY_LAST_IMPORT, KEY_LOG_META, KEY_META, KEY_PENDING_REVOCATIONS, KEY_PENDING_SIGN_IN, KEY_PROTECTION_WISH, KEY_SETTINGS, PREFIX_LOG, PREFIX_PROCESSED_IN, PREFIX_PROCESSED_SENT } from "./core/keys";
 import { keyOf, sameEntry, writtenAt } from "./core/lists";
 import { validateLogEntry } from "./core/log";
+import { senderReport } from "./core/senderReport";
 import { isLogAction, offersAction } from "./core/logAction";
 import { folderKey } from "./core/ports";
 import { findProblems, protectionState, remedyFor, scanIsComplete } from "./core/problems";
@@ -75,7 +76,7 @@ import { AppState } from "./core/state";
 import type { AccessPoint, AccountSwitch, ChatGptAuth, Entry, FolderRef, MessageInfo } from "./core/types";
 import { BUNDLED_PUBLIC_DOMAINS } from "./data/publicDomains";
 import { DATA_COLLECTION } from "./tb/dataCollection";
-import { t, tCode, tn, useLanguage } from "./tb/i18n";
+import { stringsLocale, t, tCode, tn, useLanguage } from "./tb/i18n";
 import { hold, withKeepAlive } from "./tb/keepAlive";
 import { collect, messagePages, messagesOfTab, ThunderbirdMail } from "./tb/mail";
 import { commandLines, undoneLines } from "./tb/commandText";
@@ -3224,6 +3225,22 @@ const handlers: Handlers = {
     return { found: true };
   },
 
+  async senderReport({ entry: raw }) {
+    need();
+    const entry = validateLogEntry(raw, "entry");
+    const when = new Intl.DateTimeFormat(stringsLocale(), { dateStyle: "long", timeStyle: "short" }).format(entry.time);
+    const draft = senderReport(entry, when, t, tCode);
+    if (draft === null) {
+      throw new ValidationError("entry: this decision offers no message for the sender");
+    }
+    // Written from the account the message came to, when Thunderbird names an identity of it. The draft only opens:
+    // the user reads it, and sends it when they know that the message was real.
+    const account = await browser.accounts.get(entry.accountId).catch(() => null);
+    const identityId = account?.identities[0]?.id;
+    await browser.compose.beginNew({ to: [draft.to], subject: draft.subject, plainTextBody: draft.body, isPlainText: true, ...(identityId === undefined ? {} : { identityId }) });
+    return null;
+  },
+
   async repairSetting({ name }) {
     if (fatal === null || repair === null || !isSettingName(name) || !repair.includes(name)) {
       throw new ValidationError("name: not a setting that can be set back on its own");
@@ -3298,7 +3315,7 @@ const handlers: Handlers = {
 const ALWAYS_ALLOWED: readonly RequestName[] = ["getStatus", "resetData", "repairSetting"];
 
 /** Requests that only read: nothing they do can change what the toolbar button has to show. */
-const READ_ONLY: readonly RequestName[] = ["getStatus", "selection", "lastCommand", "takeSettingsTarget", "showInSettings", "showMessage", "listModelsFor"];
+const READ_ONLY: readonly RequestName[] = ["getStatus", "selection", "lastCommand", "takeSettingsTarget", "showInSettings", "showMessage", "senderReport", "listModelsFor"];
 
 function isEnvelope(message: unknown): message is Envelope {
   return (

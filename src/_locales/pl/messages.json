@@ -1913,6 +1913,78 @@
   "logShowMessageNamed": {
     "message": "Pokaż wiadomość: $1"
   },
+  "logReport": {
+    "message": "Wiadomość do IT nadawcy"
+  },
+  "logReportNamed": {
+    "message": "Wiadomość do IT nadawcy $1"
+  },
+  "logReportTitle": {
+    "message": "Otwiera szkic wiadomości, która mówi osobom obsługującym pocztę $1, co ustalił Twój serwer pocztowy. Wyślij ją tylko wtedy, gdy wiesz, że wiadomość naprawdę pochodzi od $1: serwer nie odróżnia źle skonfigurowanej poczty od podszycia się pod adres."
+  },
+  "logServerFound": {
+    "message": "Co ustalił serwer odbiorczy: $1"
+  },
+  "logTitle_move_inbox_failed": {
+    "message": "Serwer odbiorczy twierdzi, że ta wiadomość nie pochodzi od $1: tylko ona wraca do Odebranych, a $1 zostaje na białej liście."
+  },
+  "itReportSubject": {
+    "message": "Poczta z $1 nie przechodzi weryfikacji nadawcy"
+  },
+  "itReportIntro": {
+    "message": "Ta wiadomość pochodzi od naszego działu IT i jest skierowana do działu IT obsługującego adres $1."
+  },
+  "itReportFound": {
+    "message": "Nasz serwer pocztowy odebrał $1 wiadomość z tego adresu i oznaczył jej nadawcę jako niezweryfikowanego. Co ustalił:"
+  },
+  "itReport_spf_fail": {
+    "message": "SPF: niepowodzenie. Serwer, który wysłał wiadomość, nie jest wśród serwerów uprawnionych do wysyłania poczty z $1 (rekord SPF tej domeny)."
+  },
+  "itReport_spf_softfail": {
+    "message": "SPF: miękkie niepowodzenie (softfail). Serwer, który wysłał wiadomość, nie jest wymieniony w rekordzie SPF domeny $1."
+  },
+  "itReport_spf_none": {
+    "message": "SPF: domena $1 nie ma rekordu SPF."
+  },
+  "itReport_spf_neutral": {
+    "message": "SPF: rekord SPF domeny $1 nie rozstrzyga, czy serwer, który wysłał wiadomość, jest do tego uprawniony (neutral)."
+  },
+  "itReport_spf_error": {
+    "message": "SPF: rekordu SPF domeny $1 nie udało się sprawdzić (wynik: $2)."
+  },
+  "itReport_spf_foreign": {
+    "message": "SPF: wynik pozytywny dotyczy domeny $1, a nie domeny adresu nadawcy ($2), więc niczego o tym adresie nie potwierdza."
+  },
+  "itReport_dkim_none": {
+    "message": "DKIM: wiadomość nie ma podpisu DKIM."
+  },
+  "itReport_dkim_fail": {
+    "message": "DKIM: podpis domeny $1 jest nieprawidłowy (wiadomość zmieniono po drodze albo klucz publiczny w DNS nie pasuje)."
+  },
+  "itReport_dkim_error": {
+    "message": "DKIM: podpisu domeny $1 nie udało się sprawdzić (wynik: $2)."
+  },
+  "itReport_dkim_foreign": {
+    "message": "DKIM: wiadomość podpisała domena $1, a nie domena adresu nadawcy ($2)."
+  },
+  "itReport_dmarc_fail": {
+    "message": "DMARC: niepowodzenie dla $1. Ani SPF, ani DKIM nie dały wyniku pozytywnego dla domeny zgodnej z adresem w polu „Od”."
+  },
+  "itReport_dmarc_none": {
+    "message": "DMARC: domena $1 nie ma polityki DMARC."
+  },
+  "itReport_dmarc_error": {
+    "message": "DMARC: polityki DMARC domeny $1 nie udało się sprawdzić (wynik: $2)."
+  },
+  "itReportRaw": {
+    "message": "Wynik zapisany przez nasz serwer: $1"
+  },
+  "itReportEffect": {
+    "message": "Skutek: poczta z $1 może trafiać do spamu albo być odrzucana przez odbiorców. Prosimy o sprawdzenie ustawień SPF, DKIM i DMARC tej domeny."
+  },
+  "itReportForged": {
+    "message": "Jeśli nikt nie wysyłał tej wiadomości z adresu $1, ktoś inny posłużył się tym adresem, a ten raport pokazuje, że nasz serwer to wychwycił."
+  },
   "logMessageGone": {
     "message": "Nie znaleziono wiadomości."
   },

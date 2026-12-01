@@ -9,6 +9,7 @@ import { PRESET_GROUPS, PRESETS } from "../src/ai/presets";
 import { COMMANDS } from "../src/core/commandNames";
 import { DIAGNOSTIC_CODES } from "../src/core/diagnostics";
 import { REASON_SENT_UNREADABLE, REASON_UNCONFIRMED, REASON_UNDECIDED, REASONS } from "../src/core/reasons";
+import { REPORT_CODES } from "../src/core/senderReport";
 import { PROBLEM_KINDS, PROTECTION_STATES } from "../src/core/problems";
 import { ACCESS_POINT_TYPES, DEFAULT_PROMPT } from "../src/core/settings";
 import { LOG_BACK, LOG_LABELS, LOG_RESULTS, LOG_TITLES, LOG_UNDONE } from "../src/options/logLabels";
@@ -107,6 +108,8 @@ describe("strings", () => {
     action: ["junk", "screening", "inbox"],
     actionObserved: ["junk", "screening", "inbox"],
     reason: [...Object.values(REASONS), "failed", REASON_UNDECIDED, REASON_UNCONFIRMED, REASON_SENT_UNREADABLE],
+    // The lines of the message for the people who run a sender's mail, see core/senderReport.
+    itReport: REPORT_CODES,
     preset: PRESETS.map((preset) => preset.id),
     presetHint: PRESETS.map((preset) => preset.id),
     presetGroup: PRESET_GROUPS,

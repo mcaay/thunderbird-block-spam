@@ -2039,6 +2039,57 @@ describe("list entries from the settings page", () => {
   });
 });
 
+describe("the message for the people who run a sender's mail", () => {
+  const failed = {
+    time: 1,
+    accountId: "account1",
+    account: "Work",
+    sender: "jan@klient.example",
+    via: "",
+    subject: "Offer",
+    outcome: "spam",
+    action: "junk",
+    score: 0.97,
+    accessPoint: "Jev",
+    reason: "sender-failed-spam",
+    detail: "dmarc=fail header.from=klient.example, dkim=none, spf=fail smtp.mailfrom=klient.example",
+    observed: false,
+    test: false,
+    messageId: "msg-9@test",
+  } as const;
+
+  it("opens a draft to the sender, from the account the message came to, and sends, moves and lists nothing", async () => {
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()) });
+    const background = await loadBackground(fake, fakeFetch({}).fetch);
+    expect(await background.send("senderReport", { entry: failed })).toEqual({ ok: true, result: null });
+    expect(fake.drafts).toHaveLength(1);
+    expect(fake.drafts[0]).toMatchObject({ to: ["jan@klient.example"], subject: "itReportSubject(klient.example)", isPlainText: true, identityId: "identity1" });
+    const body = fake.drafts[0]?.plainTextBody as string;
+    expect(body.split("\n")).toEqual(
+      expect.arrayContaining([
+        "itReportIntro(jan@klient.example)",
+        "1. itReport_spf_fail(klient.example)",
+        "2. itReport_dkim_none",
+        "3. itReport_dmarc_fail(klient.example)",
+        `itReportRaw(${failed.detail})`,
+        "itReportEffect(klient.example)",
+      ]),
+    );
+    expect(fake.moves).toEqual([]);
+    expect(fake.storage[KEY_ENTRIES] ?? []).toEqual([]);
+  });
+
+  it("is refused for a decision that offers none, whatever a page sends", async () => {
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()) });
+    const background = await loadBackground(fake, fakeFetch({}).fetch);
+    expect(await background.send("senderReport", { entry: { ...failed, reason: "ai-unverified" } })).toMatchObject({ ok: false });
+    expect(await background.send("senderReport", { entry: { ...failed, via: "forwarder@partner.example" } })).toMatchObject({ ok: false });
+    expect(await background.send("senderReport", { entry: { ...failed, detail: "none" } })).toMatchObject({ ok: false });
+    expect(await background.send("senderReport", { entry: "x" as never })).toMatchObject({ ok: false });
+    expect(fake.drafts).toEqual([]);
+  });
+});
+
 describe("undoing a decision from the log", () => {
   const spam = {
     time: 1,

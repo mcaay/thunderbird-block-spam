@@ -1913,6 +1913,78 @@
   "logShowMessageNamed": {
     "message": "Show message: $1"
   },
+  "logReport": {
+    "message": "Message for the sender’s IT"
+  },
+  "logReportNamed": {
+    "message": "Message for the IT of $1"
+  },
+  "logReportTitle": {
+    "message": "Opens a draft that tells the people who run the mail of $1 what your mail server found. Send it only when you know that the message really came from $1: your server cannot tell a badly set up mail server from somebody who forged the address."
+  },
+  "logServerFound": {
+    "message": "What the receiving server found: $1"
+  },
+  "logTitle_move_inbox_failed": {
+    "message": "The receiving server says this message was not sent by $1: only the message goes back to the Inbox, and $1 stays on the white list."
+  },
+  "itReportSubject": {
+    "message": "Mail from $1 fails sender verification"
+  },
+  "itReportIntro": {
+    "message": "This message comes from our IT department and is addressed to the IT department that looks after the address $1."
+  },
+  "itReportFound": {
+    "message": "Our mail server received a message from this address on $1 and marked its sender as not verified. What it found:"
+  },
+  "itReport_spf_fail": {
+    "message": "SPF failed: the server that sent the message is not among the servers that $1 allows to send its mail (the SPF record of the domain)."
+  },
+  "itReport_spf_softfail": {
+    "message": "SPF soft fail: the server that sent the message is not named in the SPF record of $1."
+  },
+  "itReport_spf_none": {
+    "message": "SPF: $1 publishes no SPF record."
+  },
+  "itReport_spf_neutral": {
+    "message": "SPF: the SPF record of $1 does not say whether the server that sent the message may send its mail (neutral)."
+  },
+  "itReport_spf_error": {
+    "message": "SPF: the SPF record of $1 could not be checked (result: $2)."
+  },
+  "itReport_spf_foreign": {
+    "message": "SPF passed for $1, which is not the domain of the sender’s address ($2), so it says nothing about that address."
+  },
+  "itReport_dkim_none": {
+    "message": "DKIM: the message carries no DKIM signature."
+  },
+  "itReport_dkim_fail": {
+    "message": "DKIM: the signature of $1 did not verify (the message was changed on the way, or the public key in DNS does not match)."
+  },
+  "itReport_dkim_error": {
+    "message": "DKIM: the signature of $1 could not be checked (result: $2)."
+  },
+  "itReport_dkim_foreign": {
+    "message": "DKIM: the message is signed by $1, not by the domain of the sender’s address ($2)."
+  },
+  "itReport_dmarc_fail": {
+    "message": "DMARC failed for $1: neither SPF nor DKIM passed for a domain that matches the address in the From field."
+  },
+  "itReport_dmarc_none": {
+    "message": "DMARC: $1 publishes no DMARC policy."
+  },
+  "itReport_dmarc_error": {
+    "message": "DMARC: the policy of $1 could not be checked (result: $2)."
+  },
+  "itReportRaw": {
+    "message": "The result our server recorded: $1"
+  },
+  "itReportEffect": {
+    "message": "The effect: mail from $1 can end up in spam or be rejected by its recipients. Please check the SPF, DKIM and DMARC settings of the domain."
+  },
+  "itReportForged": {
+    "message": "If nobody sent this message from $1, somebody else used the address, and this report shows that our server caught it."
+  },
   "logMessageGone": {
     "message": "The message was not found."
   },

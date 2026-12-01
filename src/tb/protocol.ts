@@ -187,6 +187,12 @@ export interface Requests {
     request: { accountId: string; messageId: string; copy?: string; folder?: FolderRef };
     result: { found: boolean; ambiguous?: boolean };
   };
+  /**
+   * Opens a draft, in a compose window, of the message for the people who run the mail of the sender of a log entry:
+   * what the receiving server found about a message of a sender on the white list (see core/senderReport.ts). Nothing
+   * is sent: the user sends the draft. Only for an entry that offers it.
+   */
+  senderReport: { request: { entry: LogEntry }; result: null };
   /** While stored data is not valid: sets one stored setting back to its default. Only settings named in the status. */
   repairSetting: { request: { name: string }; result: null };
   /** Scores the messages the token of `selection` was given for, only while the tab still has them selected. */

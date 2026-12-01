@@ -7,7 +7,7 @@ import { isIpLiteral, normalizeDomain, registrableDomain } from "./address";
 import type { Sender } from "./types";
 
 /** The longest summary of the results that the log keeps. */
-const SUMMARY_LIMIT = 200;
+export const SUMMARY_LIMIT = 200;
 
 /**
  * - verified: the newest header of the account's server shows that the From's own host, or a parent of it within the
