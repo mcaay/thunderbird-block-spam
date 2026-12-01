@@ -2148,7 +2148,7 @@
     "message": "Privacy"
   },
   "overviewPrivacy": {
-    "message": "Your lists, settings and log stay in your Thunderbird profile; only the prompt goes to your AI services, with every message and with the sample emails of their test, also right after you save one. By itself, Block Spam sends only mail from unknown senders, those on neither list, and only to the AI services you added. The exceptions are a message you score yourself as a test and, with a forwarding mailbox, a forward whose original sender is not found."
+    "message": "Your lists, settings and log stay in your Thunderbird profile; only the prompt goes to your AI services, with every message and with the sample emails of their test, also right after you save one. By itself, Block Spam sends only mail from unknown senders, those on neither list, and only to the AI services you added. The exceptions are a message you score yourself as a test, a message in the name of a sender on your white list that your mail server says was forged, and, with a forwarding mailbox, a forward whose original sender is not found."
   },
   "privacyProvider": {
     "message": "What an AI service does with the mail it receives is governed by its provider’s terms. Mail stays on this computer only when every AI service that may get it runs here, the model behind it included: the next service in the list gets the mail when one does not answer, and a local bridge to a cloud service sends it on."

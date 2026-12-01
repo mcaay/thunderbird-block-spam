@@ -2148,7 +2148,7 @@
     "message": "Prywatność"
   },
   "overviewPrivacy": {
-    "message": "Listy, ustawienia i log zostają w Twoim profilu programu Thunderbird; tylko prompt trafia do usług AI, z każdą wiadomością i z przykładowymi wiadomościami ich testu, także zaraz po zapisaniu usługi. Block Spam samoczynnie wysyła wyłącznie pocztę od nieznanych nadawców, czyli tych spoza obu list, i tylko do dodanych przez Ciebie usług AI. Wyjątki to wiadomość, którą samodzielnie oceniasz w ramach testu, oraz, gdy masz skrzynkę przekazującą, przekazana wiadomość, której pierwotnego nadawcy nie udało się znaleźć."
+    "message": "Listy, ustawienia i log zostają w Twoim profilu programu Thunderbird; tylko prompt trafia do usług AI, z każdą wiadomością i z przykładowymi wiadomościami ich testu, także zaraz po zapisaniu usługi. Block Spam samoczynnie wysyła wyłącznie pocztę od nieznanych nadawców, czyli tych spoza obu list, i tylko do dodanych przez Ciebie usług AI. Wyjątki to wiadomość, którą samodzielnie oceniasz w ramach testu, wiadomość w imieniu nadawcy z białej listy, którą serwer pocztowy uzna za podrobioną, oraz, gdy masz skrzynkę przekazującą, przekazana wiadomość, której pierwotnego nadawcy nie udało się znaleźć."
   },
   "privacyProvider": {
     "message": "Co usługa AI robi z otrzymaną pocztą, określa regulamin jej dostawcy. Poczta zostaje na tym komputerze tylko wtedy, gdy każda usługa AI, która może ją otrzymać, działa na tym komputerze, razem z modelem, z którego korzysta: gdy usługa nie odpowiada, pocztę dostaje następna z listy, a lokalny pośrednik do usługi w chmurze przesyła ją dalej."

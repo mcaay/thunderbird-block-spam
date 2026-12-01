@@ -239,7 +239,14 @@
       }),
     },
     messageDisplay: { getDisplayedMessages: async () => ({ id: null, messages: [] }) },
-    compose: { onAfterSend: makeEvent() },
+    compose: {
+      onAfterSend: makeEvent(),
+      // A draft only opens: the harness keeps it under window.__fake.drafts.
+      beginNew: async (details) => {
+        window.__fake.drafts.push(clone(details));
+        return { id: 99, active: true, type: "messageCompose" };
+      },
+    },
     commands: {
       getAll: async () =>
         [
@@ -284,6 +291,15 @@
         window.__fake.notifications.push(options.message);
         return "notification";
       },
+      clear: async () => true,
+      onClicked: makeEvent(),
+    },
+    // The toolbar button: its badge and tooltip are only logged.
+    action: {
+      setBadgeText: async () => undefined,
+      setBadgeBackgroundColor: async () => undefined,
+      setBadgeTextColor: async () => undefined,
+      setTitle: async () => undefined,
     },
     permissions: {
       request: async (request) => {
@@ -364,6 +380,8 @@
   window.__fake = {
     notifications: [],
     permissionRequests: [],
+    /** The drafts opened in a compose window. */
+    drafts: [],
     /** Everything in the fake storage. */
     store: () => store,
     /** Adds a message to a folder without telling the add-on. */
