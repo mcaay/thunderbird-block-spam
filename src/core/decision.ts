@@ -3,6 +3,7 @@
 import { RELAY_BRANDS, RELAY_SERVICES } from "../data/relayServices";
 import { addressLike, isPublic, normalizeAddress, parseSender, smartTarget } from "./address";
 import { checkSender, explicitFailure, serverWord, trustFailure } from "./authResults";
+import type { ServerWord } from "./authResults";
 import { isAvailable, runChain, verdictHolds } from "./chain";
 import type { ChainResult, Verdict } from "./chain";
 import { accountAsksAi, accountProtected, resolveProtectedFolders, resolveSentFolders } from "./folders";
@@ -669,6 +670,12 @@ export class MessageReader {
     this.failure ??= { error };
   }
 
+  /**
+   * The receiving server's word about the sender of the message (see serverWord in core/authResults.ts), worked out
+   * once from its headers, whoever asks. Rejects when the headers cannot be read.
+   */
+  readonly word: () => Promise<ServerWord> = once(async () => serverWord(await this.headers()));
+
   /** The headers when they were read already (or are being read), or null: nothing is read for this. */
   headersIfRead(): Promise<Record<string, string[]>> | null {
     return this.headersPromise;
@@ -897,25 +904,29 @@ export class MessageReader {
    * "unreadable" when the headers cannot be read, so that nothing can be said: the screening sweep does not release
    * such a message, and a block command only moves it. Null otherwise, also when the newest header is not the
    * receiving server's (see receivingServer in core/authResults.ts).
-   * `whiteListed`: asked for a sender the white list would trust. Then an SPF failure that DMARC did not judge and
-   * nothing vouched against counts as failed too (see spfFailure in core/authResults.ts): a From the white list
-   * holds is worth forging, and such a message is decided as mail of a sender on neither list. For any other sender
-   * only the explicit failure counts, so that Block lists as before.
+   * `whiteListed`: asked for a sender the white list would trust (see trustFailure in core/authResults.ts). Then an
+   * SPF failure that DMARC did not judge and nothing vouched against counts as failed too: a From the white list holds
+   * is worth forging. `byServer` says that the receiving server's own newest word failed the From: only such a
+   * message is decided as mail of a sender on neither list and scored; any other failure only withholds trust. For any
+   * other sender only the explicit failure counts, so that Block lists as before, and `byServer` is not asked.
    */
-  async failedVerification(effective: EffectiveSender, whiteListed = false): Promise<{ kind: "failed"; summary: string } | { kind: "unreadable" } | null> {
+  async failedVerification(effective: EffectiveSender, whiteListed = false): Promise<{ kind: "failed"; summary: string; byServer: boolean } | { kind: "unreadable" } | null> {
     const checked = effective.forwarder !== null ? parseSender(effective.forwarder) : effective.source === "from" ? effective.sender : null;
     if (checked === null) {
       return null;
     }
-    let headers: Record<string, string[]>;
+    let word: ServerWord;
     try {
-      headers = await this.headers();
+      word = await this.word();
     } catch {
       return { kind: "unreadable" };
     }
-    const word = serverWord(headers);
-    const summary = whiteListed ? trustFailure(word.values, checked, word.serverId) : explicitFailure(word.values, checked, word.serverId);
-    return summary === null ? null : { kind: "failed", summary };
+    if (whiteListed) {
+      const failure = trustFailure(word.values, checked, word.serverId);
+      return failure === null ? null : { kind: "failed", ...failure };
+    }
+    const summary = explicitFailure(word.values, checked, word.serverId);
+    return summary === null ? null : { kind: "failed", summary, byServer: false };
   }
 
   /**
@@ -1155,6 +1166,14 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
    * decided as mail of a sender on neither list, by an AI service, and a verdict lists nobody for it.
    */
   let failedTrusted: string | null = null;
+  /**
+   * Whether the failure is the receiving server's own word (see TrustFailure.byServer). Only then is the message
+   * scored. Any other sign of a failure (a header below the server's own, a newest header of another server, a header
+   * that cannot be read to its end) withholds trust and nothing more: the message is sent nowhere and stays.
+   */
+  let failedByServer = false;
+  /** The server's word was asked for the sender and failed nothing: it is not asked again for another white list entry. */
+  let trustAsked = false;
   /** The entry that decides the sender. A white list entry decides nothing for a From the receiving server failed. */
   const listed = (): Entry | null => {
     const match = effective.sender === null ? null : matchSender(state.entries, effective.sender, message.accountId);
@@ -1197,7 +1216,8 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
       return;
     }
     try {
-      const word = serverWord(await read);
+      await read;
+      const word = await reader.word();
       if (explicitFailure(word.values, checked, word.serverId) !== null) {
         entry.forged = true;
       }
@@ -1251,6 +1271,15 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   const targetOf = (action: Action): FolderRef | null =>
     action === "junk" ? deps.junkFolder(message.accountId) : (state.settings.screeningFolders.find((folder) => folder.accountId === message.accountId) ?? null);
   const finish = async (outcome: Outcome, action: Action, reason: string, detail: string): Promise<LogEntry> => {
+    if (failedTrusted !== null && outcome === "no-verdict") {
+      // Whatever ended the decision of a From the white list holds and a check failed (the reply switches, encryption,
+      // another author, no service, a read that failed): the Log says that the sender failed, with what the check
+      // found, and the message stays where it is. Its row then only moves the message (see failedTrustedSender in
+      // core/logAction.ts): under any other reason it would offer Block, which lists a sender the user writes to.
+      reason = failedByServer ? REASONS.senderFailed : REASONS.senderFailedUnsure;
+      detail = failedTrusted;
+      action = "none";
+    }
     entry.outcome = outcome;
     entry.reason = reason;
     entry.detail = detail;
@@ -1331,12 +1360,21 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   /** Several authors, and whom the message is from is not clear (see authorsDisagree): it stays, not sent, and nobody is listed. */
   const severalAuthors = (): Promise<LogEntry> => finish("no-verdict", "none", REASONS.severalAuthors, "");
 
-  const byList = (match: Entry): Promise<LogEntry> => {
+  const byList = async (match: Entry): Promise<LogEntry> => {
     // Decided by the list now, also when an AI verdict came first.
     verdict = null;
     if (authorsDisagree(match)) {
       // Another author is on the other list, also when one of them was listed while the message was handled.
       return severalAuthors();
+    }
+    if (match.list === "white" && effective.recovered !== true && !trustAsked) {
+      // Put on the white list while the message was scored or right before its move (a shortcut, sent mail): the
+      // server's word was not asked for it yet. A From it failed is not trusted on the strength of the new entry: the
+      // message is decided again by the next check, which takes the path of a failed sender from its start.
+      await checkTrusted(match);
+      if (failedTrusted !== null) {
+        return defer();
+      }
     }
     if (match.list === "white" && effective.recovered === true) {
       // The sender is only an address found in a From that holds no plain address (a quoted local part, a hidden
@@ -1353,12 +1391,9 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   };
 
   const noVerdict = (reason: string, detail: string): Promise<LogEntry> => {
-    if (failedTrusted !== null) {
-      // No AI verdict about a From the server failed although the white list holds it: the message is left where it
-      // is, whatever the setting for mail without a verdict, because a sender the user writes to is never moved
-      // without a verdict. A real message of a client can fail too, on a mailing list that changes it.
-      return finish("no-verdict", "none", REASONS.senderFailed, failedTrusted);
-    }
+    // For a From the server failed although the white list holds it, finish leaves the message where it is whatever
+    // this setting says: a sender the user writes to is never moved without a verdict. A real message of a client can
+    // fail too, on a mailing list that changes it.
     const setting = state.settings.noVerdictAction;
     const action: Action = setting === "junk" ? "junk" : setting === "screening" ? "screening" : "none";
     return finish("no-verdict", action, reason, detail);
@@ -1371,23 +1406,34 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   }
 
   /**
-   * Asks the receiving server's header about a sender the white list would trust. The white list trusts a From that
-   * the server explicitly failed no more, nor one whose SPF failed while DMARC did not judge and nothing vouched for it
-   * (see spfFailure): from then on the message is one of a sender on neither list (see failedTrusted). A From that was
-   * recovered from an unreadable value is never trusted anyway (see byList). Headers that cannot be read say nothing.
+   * Asks the receiving server's word about a sender the white list would trust (see trustFailure in
+   * core/authResults.ts). The white list trusts a From that the server explicitly failed no more, nor one whose SPF
+   * failed while DMARC did not judge and nothing vouched for it: from then on the message is one of a sender on neither
+   * list (see failedTrusted), scored when the failure is the server's own word and left where it is otherwise (see
+   * failedByServer). A From that was recovered from an unreadable value is never trusted anyway (see byList). Headers
+   * that cannot be read say nothing. A word that failed nothing is asked once.
    */
   const checkTrusted = async (match: Entry | null): Promise<void> => {
-    if (match === null || match.list !== "white" || effective.recovered === true || failedTrusted !== null) {
+    if (match === null || match.list !== "white" || effective.recovered === true || failedTrusted !== null || trustAsked) {
       return;
     }
     const failure = await reader.failedVerification(effective, true);
     if (failure?.kind === "failed") {
       failedTrusted = failure.summary;
+      failedByServer = failure.byServer;
+    } else if (failure === null) {
+      trustAsked = true;
     }
   };
+  /** A sign of a failure that is not the server's own word: the message is not trusted, not sent anywhere, and stays. */
+  const doubted = (): boolean => failedTrusted !== null && !failedByServer;
+  const leaveDoubted = (): Promise<LogEntry> => finish("no-verdict", "none", REASONS.senderFailedUnsure, failedTrusted ?? "");
   // Asked first, so that everything that keeps mail of a sender on neither list away from AI services (the switch for
   // replies, encryption, the account's switch) holds for such a message too.
   await checkTrusted(listed());
+  if (doubted()) {
+    return leaveDoubted();
+  }
 
   // Several authors in From, one of them on a list although the sender is not, or one blocked and one trusted: whom
   // the message is from is not clear, so it is not sent anywhere, stays where it is, and nobody is listed.
@@ -1474,6 +1520,9 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   if (match !== null) {
     // Listed meanwhile, as by the recipients the lookup above learns: the server's word is asked for it as well.
     await checkTrusted(match);
+    if (doubted()) {
+      return leaveDoubted();
+    }
     match = listed();
   }
   if (match !== null) {
@@ -1511,9 +1560,12 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     }
     return null;
   };
-  /** The setting for mail without a verdict: mail it would move is checked first, so that encrypted mail stays. */
+  /**
+   * The setting for mail without a verdict: mail it would move is checked first, so that encrypted mail stays. Mail of
+   * a failed sender of the white list stays anyway (see finish), so its structure is not read for nothing.
+   */
   const withoutVerdict = async (reason: string): Promise<LogEntry> =>
-    state.settings.noVerdictAction === "leave" ? noVerdict(reason, "") : ((await unsafe()) ?? noVerdict(reason, ""));
+    state.settings.noVerdictAction === "leave" || failedTrusted !== null ? noVerdict(reason, "") : ((await unsafe()) ?? noVerdict(reason, ""));
 
   if (!accountAsksAi(state.settings, message.accountId)) {
     // The user keeps this account away from AI services: nothing of the message is sent, and mail the setting for
@@ -1632,7 +1684,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     // harmless never makes its sender unchecked. Such a pass is marked on its entry while the switch is off too.
     const trusting = state.settings.trustPassedSenders;
     const sender = effective.sender;
-    const word = headers === null ? null : serverWord(headers);
+    const word = headers === null ? null : await reader.word().catch(() => null);
     const verifiedPass =
       !observing() &&
       sender !== null &&
@@ -1688,7 +1740,10 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   if (headers === null) {
     return finish("spam", "junk", REASONS.aiUnread, "");
   }
-  const word = serverWord(headers);
+  const word = await reader.word().catch(() => null);
+  if (word === null) {
+    return finish("spam", "junk", REASONS.aiUnread, "");
+  }
   const check = checkSender(word.values, sender, true, word.serverId);
   if (check.kind === "unverified") {
     if (explicitFailure(word.values, sender, word.serverId) !== null) {

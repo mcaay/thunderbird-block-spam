@@ -1757,6 +1757,15 @@
   "reason_sender_failed_spam": {
     "message": "Nadawca jest na białej liście, ale serwer odbiorczy uznał jego adres za podrobiony, więc wiadomość oceniła usługa AI: ocena przekracza próg. Nikt nie trafił na czarną listę"
   },
+  "reason_sender_failed_unsure": {
+    "message": "Nadawca jest na białej liście, ale sprawdzenie nadawcy zapisane w wiadomości mówi, że adres podrobiono. To nie jest własny wynik Twojego serwera, więc wiadomość nigdzie nie trafiła i została na miejscu"
+  },
+  "logCheckFound": {
+    "message": "Co mówi sprawdzenie zapisane w wiadomości: $1"
+  },
+  "logResult_message_only_trusted": {
+    "message": "Adres $1 zostaje na białej liście."
+  },
   "reason_sender_recovered": {
     "message": "Pole „Od” nie zawiera zwykłego adresu, a adres, który w nim widać, jest na białej liście: wiadomość została na miejscu i nie trafiła do usługi AI"
   },
@@ -1935,7 +1944,7 @@
     "message": "Ta wiadomość pochodzi od naszego działu IT i jest skierowana do działu IT obsługującego adres $1."
   },
   "itReportFound": {
-    "message": "Nasz serwer pocztowy odebrał $1 wiadomość z tego adresu i oznaczył jej nadawcę jako niezweryfikowanego. Co ustalił:"
+    "message": "Nasz serwer pocztowy oznaczył nadawcę wiadomości z tego adresu jako niezweryfikowanego. Nasz program pocztowy obsłużył tę wiadomość $1. Co ustalił serwer:"
   },
   "itReport_spf_fail": {
     "message": "SPF: niepowodzenie. Serwer, który wysłał wiadomość, nie jest wśród serwerów uprawnionych do wysyłania poczty z $1 (rekord SPF tej domeny)."
@@ -1975,6 +1984,12 @@
   },
   "itReport_dmarc_error": {
     "message": "DMARC: polityki DMARC domeny $1 nie udało się sprawdzić (wynik: $2)."
+  },
+  "itReport_spf_unnamed": {
+    "message": "SPF: wynik „$1”. Zapis naszego serwera nie podaje, której domeny dotyczy."
+  },
+  "itReport_dkim_unnamed": {
+    "message": "DKIM: wynik „$1”. Zapis naszego serwera nie podaje, której domeny dotyczy."
   },
   "itReportRaw": {
     "message": "Wynik zapisany przez nasz serwer: $1"

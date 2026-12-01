@@ -52,6 +52,13 @@ export const REASONS = {
    * up, the account kept away from them, a limit, a failure): the message is not trusted and stays where it is.
    */
   senderFailed: "sender-failed",
+  /**
+   * A check of the sender in the message says that the From of a sender on the white list failed, but the check is not
+   * the receiving server's own word: a header below the server's own, a newest header of another server (a filtering
+   * service in front of the mailbox server), or a header that cannot be read to its end. The message is not trusted,
+   * not sent anywhere and stays where it is.
+   */
+  senderFailedUnsure: "sender-failed-unsure",
   /** The receiving server failed the From of a sender on the white list, and the AI service did not call it spam: it stays. */
   senderFailedPassed: "sender-failed-passed",
   /** The receiving server failed the From of a sender on the white list, and the AI service called it spam: only the message is moved. */

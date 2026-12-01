@@ -40,6 +40,13 @@ interface AuthHeader {
   /** The server that wrote the header, lowercased. Null when the header names none, as some servers write it. */
   authservId: string | null;
   results: AuthResult[];
+  /**
+   * A comment or a quoted string of the value never closes: everything after its start was read as part of it, so the
+   * results that stand there are not known. A comment of the server can hold text of the sender (the envelope sender
+   * in the comment of an SPF result), so such a header is one that cannot be read: it verifies nobody, and for a From
+   * the white list holds it counts as a failure.
+   */
+  open: boolean;
 }
 
 interface Token {
@@ -53,9 +60,11 @@ interface Token {
 /**
  * The parts of a header value between the semicolons, as tokens, read left to right: a quoted string (with its
  * backslash escapes) is one token and never split, comments (which nest) are dropped, "=" is a token of its own.
+ * `open` says that a comment or a quoted string never closes (see AuthHeader.open).
  */
-function tokenize(value: string): Token[][] {
+function tokenize(value: string): { parts: Token[][]; open: boolean } {
   const parts: Token[][] = [[]];
+  let open = false;
   let word = "";
   /** The last thing read was a token: what follows at once is joined to it. */
   let adjacent = false;
@@ -87,6 +96,7 @@ function tokenize(value: string): Token[][] {
         text += value.charAt(index);
         index += 1;
       }
+      open ||= index >= value.length;
       index += 1;
       push(text, true, joined);
     } else if (char === "(") {
@@ -105,6 +115,7 @@ function tokenize(value: string): Token[][] {
         }
         index += 1;
       }
+      open ||= depth > 0;
     } else if (char === ";") {
       endWord();
       parts.push([]);
@@ -127,7 +138,7 @@ function tokenize(value: string): Token[][] {
     }
   }
   endWord();
-  return parts;
+  return { parts, open };
 }
 
 const isEquals = (token: Token | undefined): boolean => token !== undefined && !token.quoted && token.text === "=";
@@ -166,7 +177,8 @@ function parseResult(tokens: readonly Token[]): AuthResult | null {
  * some servers name none and start with a result at once.
  */
 export function parseAuthenticationResults(value: string): AuthHeader {
-  const [first = [], ...rest] = tokenize(value);
+  const { parts, open } = tokenize(value);
+  const [first = [], ...rest] = parts;
   const results: AuthResult[] = [];
   let authservId: string | null = null;
   if (isEquals(first[1])) {
@@ -183,7 +195,7 @@ export function parseAuthenticationResults(value: string): AuthHeader {
       results.push(result);
     }
   }
-  return { authservId, results };
+  return { authservId, results, open };
 }
 
 /** The host a property names, or null. An identity such as "@mail.example.com" names its host. */
@@ -209,13 +221,20 @@ export const NO_ID = "(none)";
 
 /** How many Received headers from the top are read for the hops of the receiving server. */
 const RECEIVED_HOPS = 5;
-/** The longest part of one Received header that is read. */
-const RECEIVED_LIMIT = 2000;
+/**
+ * The longest part of one Received header that is read: longer than any command a mail server takes, so that the name
+ * a sending host announces (the sender chooses it) never pushes the server's own clause out of what is read.
+ */
+const RECEIVED_LIMIT = 65536;
 /** Names that only a network of its own resolves: a hop named so is the receiving server's, but names nobody. */
 const INTERNAL_SUFFIXES: ReadonlySet<string> = new Set(["internal", "local", "localdomain", "localhost", "lan", "home", "corp", "intranet", "private", "arpa"]);
 
-/** The words of a header value outside comments, each with where it starts, up to the first ";" (the date of a Received). */
-function wordsOf(value: string): { text: string; at: number }[] {
+/**
+ * The words of a header value outside comments, each with where it starts. A ";" only ends a word: the name a sending
+ * host announced can hold one, in front of the server's own clause. `open` says that a comment never closes, so that
+ * what stands after its start was read as part of it.
+ */
+function wordsOf(value: string): { words: { text: string; at: number }[]; open: boolean } {
   const words: { text: string; at: number }[] = [];
   let word = "";
   let start = 0;
@@ -241,9 +260,7 @@ function wordsOf(value: string): { text: string; at: number }[] {
     if (char === "(") {
       end();
       depth = 1;
-    } else if (char === ";") {
-      break;
-    } else if (/\s/.test(char)) {
+    } else if (char === ";" || /\s/.test(char)) {
       end();
     } else {
       if (word === "") {
@@ -253,7 +270,7 @@ function wordsOf(value: string): { text: string; at: number }[] {
     }
   }
   end();
-  return words;
+  return { words, open: depth > 0 };
 }
 
 /** A host name a hop gives, lowercased, or null for an address, a single label or a name of an internal network. */
@@ -355,21 +372,42 @@ function recordedPeer(from: string, announced: string | undefined): { external: 
  */
 export function receivingDomains(received: readonly string[] | undefined): Set<string> {
   const domains = new Set<string>();
-  for (const value of (received ?? []).slice(0, RECEIVED_HOPS)) {
-    const text = value.slice(0, RECEIVED_LIMIT);
-    const words = wordsOf(text);
-    const from = words[0]?.text.toLowerCase() === "from";
-    let index = from ? 2 : 0;
-    while (index < words.length && words[index]?.text.toLowerCase() !== "by") {
-      index += 1;
-    }
-    const by = words[index];
-    const host = by === undefined ? null : namedHost(words[index + 1]?.text);
+  const add = (name: string | undefined): void => {
+    const host = namedHost(name);
     if (host !== null) {
       domains.add(registrableDomain(host));
     }
+  };
+  for (const value of (received ?? []).slice(0, RECEIVED_HOPS)) {
+    const text = value.slice(0, RECEIVED_LIMIT);
+    const { words, open } = wordsOf(text);
+    const from = words[0]?.text.toLowerCase() === "from";
+    // The server writes its own clause after the name the sending host announced, and the sender chooses that name: a
+    // server that records it as given lets it hold a word "by", a ";" or a "(". So the server's clause is the last
+    // "by" outside comments, never the first one, and nothing ends the search before the end of the hop.
+    let last = -1;
+    for (let index = from ? 2 : 0; index < words.length - 1; index += 1) {
+      if (words[index]?.text.toLowerCase() === "by") {
+        last = index;
+      }
+    }
+    /** Where the server's own clause starts: what stands before it is what the hop says of the sending host. */
+    let clause = text.length;
+    if (!open && last >= 0) {
+      add(words[last + 1]?.text);
+      clause = words[last]?.at ?? text.length;
+    } else {
+      // A comment that never closes (a "(" in the announced name) hides the server's clause from the words, or the
+      // hop names no host at all: every "by <host>" of its text is taken then, wherever it stands. A name the sender
+      // added this way counts only where the newest Authentication-Results header is not the server's own, which
+      // happens on a server that writes none (see receivingServer).
+      for (const match of text.matchAll(/(?<![^\s()])by\s+([^\s;()]+)/gi)) {
+        add(match[1]);
+        clause = match.index;
+      }
+    }
     if (from) {
-      const came = recordedPeer(text.slice(0, by?.at ?? text.length), words[1]?.text);
+      const came = recordedPeer(text.slice(0, clause), words[1]?.text);
       if (came.external || !came.internal) {
         break;
       }
@@ -440,8 +478,8 @@ function arcSeal(value: string): { instance: number | null; domain: string | nul
  * ARC-Authentication-Results header that it sealed then. That value, without its instance, is returned when all of
  * this holds, and null otherwise:
  * - the newest Authentication-Results header is the receiving server's own (`serverId`, see receivingServer), the only
- *   one in its name, says `arc=pass`, and holds no DKIM, SPF or DMARC result: the server validated every seal of the
- *   chain, and said nothing else;
+ *   one in its name, can be read to its end, says `arc=pass`, and holds no DKIM, SPF or DMARC result: the server
+ *   validated every seal of the chain, and said nothing else;
  * - the ARC set with the highest instance has exactly one ARC-Authentication-Results and exactly one ARC-Seal;
  * - that ARC-Authentication-Results names the receiving server, and that seal is signed with a domain of the server's
  *   own registrable domain: only the server holds that key, so the set is its own, and nobody else could have put a
@@ -454,7 +492,7 @@ function firstPassResults(headers: Readonly<Record<string, string[]>>, serverId:
     return null;
   }
   const own = serverHeaders(headers["authentication-results"], serverId);
-  const results = own?.length === 1 ? (own[0]?.results ?? []) : [];
+  const results = own?.length === 1 && own[0]?.open === false ? own[0].results : [];
   if (!results.some((item) => item.method === "arc" && item.result === "pass") || results.some((item) => item.method === "dkim" || item.method === "spf" || item.method === "dmarc")) {
     return null;
   }
@@ -476,11 +514,12 @@ function firstPassResults(headers: Readonly<Record<string, string[]>>, serverId:
   if (host === null || registrableDomain(seal.domain) !== registrableDomain(host)) {
     return null;
   }
-  return (parseAuthenticationResults(set.rest).authservId ?? NO_ID) === serverId ? set.rest : null;
+  const first = parseAuthenticationResults(set.rest);
+  return (first.authservId ?? NO_ID) === serverId && !first.open ? set.rest : null;
 }
 
 /** What a message carries of the receiving server's word about its sender: the server, and the header values that hold its results. */
-interface ServerWord {
+export interface ServerWord {
   /** See receivingServer. */
   serverId: string | null;
   /** The Authentication-Results headers of the message, or the one result of the server's first pass (see firstPassResults). */
@@ -536,7 +575,9 @@ function dmarcFor(results: readonly AuthResult[], sender: Sender, fromHeader: bo
  */
 function summaryOf(results: readonly AuthResult[]): string {
   const summary = results
-    .filter((item) => item.method === "dmarc" || item.method === "dkim" || item.method === "spf")
+    // A result is one word of letters. Anything else (a quoted text, a sentence) is not a result a server gives, and
+    // the Log and the draft for the sender's IT must never show it as one.
+    .filter((item) => (item.method === "dmarc" || item.method === "dkim" || item.method === "spf") && /^[a-z]{1,20}$/.test(item.result))
     .map((item) => {
       const name = item.method === "dmarc" ? "header.from" : item.method === "spf" ? "smtp.mailfrom" : item.properties.has("header.d") ? "header.d" : "header.i";
       // A value without a dot is no domain: a local part that stands alone.
@@ -553,8 +594,8 @@ function summaryOf(results: readonly AuthResult[]): string {
  * message carries (see receivingServer): NO_HEADER when it carries none, NO_ID when its newest header names no server
  * (such a header verifies nobody), null when the newest header is another server's.
  * Thunderbird lists the values of a header from the top of the message, the newest first. Only the newest header can
- * verify: anybody on the way can write a header with the server's id below it, so a second header in its name, or a
- * pass in a later one, leaves the sender unverified. DMARC decides first: a DMARC result for the From domain that is
+ * verify: anybody on the way can write a header with the server's id below it, so a second header in its name leaves
+ * the sender unverified. DMARC decides first: a DMARC result for the From domain that is
  * not "pass", or two DMARC results that differ, leave the sender unverified whatever DKIM says.
  * `fromHeader` is true when the sender is the From of the message itself.
  */
@@ -572,9 +613,6 @@ export function checkSender(values: readonly string[] | undefined, sender: Sende
   }
   const results = headers.flatMap((header) => header.results);
   const newest = headers[0]?.results ?? [];
-  const passesBelow = headers
-    .slice(1)
-    .some((header) => header.results.some((item) => (item.method === "dmarc" || item.method === "dkim") && item.result === "pass"));
   const dmarcResults = results.filter((item) => item.method === "dmarc");
   const dmarc = dmarcFor(results, sender, fromHeader);
   const differ = new Set(dmarcResults.map((item) => item.result)).size > 1;
@@ -586,7 +624,9 @@ export function checkSender(values: readonly string[] | undefined, sender: Sende
   // SPF passed for an envelope sender (smtp.mailfrom) at the host of the From or at a parent of it, in the same way.
   const envelope = newest.some((item) => item.method === "spf" && item.result === "pass" && coversHost(hostOf(item.properties.get("smtp.mailfrom")), sender));
   // DMARC results only about another From: the server read another From than Thunderbird did.
-  if (headers.length > 1 || passesBelow || differ || dmarc.some((item) => item.result !== "pass") || (dmarcResults.length > 0 && dmarc.length === 0)) {
+  // A second header in the server's name, whoever wrote it, or a header that cannot be read to its end (see
+  // AuthHeader.open), leaves the sender unverified whatever the newest one says.
+  if (headers.length > 1 || headers.some((header) => header.open) || differ || dmarc.some((item) => item.result !== "pass") || (dmarcResults.length > 0 && dmarc.length === 0)) {
     verified = false;
   } else if (dmarc.length > 0) {
     // Relaxed alignment lets DMARC pass for mail that a host below or beside the From signed or sent (a delegated
@@ -609,45 +649,57 @@ export function checkSender(values: readonly string[] | undefined, sender: Sende
   return { kind: "verified", domain };
 }
 
+/** The results of an explicit failure: DMARC failed for the From domain of the message. */
+function failedDmarc(results: readonly AuthResult[], sender: Sender): boolean {
+  return dmarcFor(results, sender, true).some((item) => item.result === "fail");
+}
+
 /**
- * The summary of an explicit failure: the receiving server says DMARC failed for the From domain of the message.
- * Null when it says nothing of the kind, also when the newest header is not the receiving server's (see
- * receivingServer). Every header in the server's name from the top is read: a header below its own can only add a
- * failure, never take one away.
+ * The headers a failure is read in. Those in the name of the receiving server, from the top; for a newest header of
+ * another server (`serverId` null: no receiving hop names its server, see receivingServer) that header alone, taken at
+ * its word. Null when there is none to read.
+ */
+function failureHeaders(values: readonly string[] | undefined, serverId: string | null): AuthHeader[] | null {
+  const newest = values?.[0];
+  if (serverId === NO_HEADER || newest === undefined) {
+    return null;
+  }
+  return serverId === null ? [parseAuthenticationResults(newest)] : serverHeaders(values, serverId);
+}
+
+/**
+ * The summary of an explicit failure: a header says DMARC failed for the From domain of the message. Null when none
+ * says so. Read where a failure only makes the add-on more careful (the mark of a forged message in the Log, a Block
+ * that only moves the message): every header in the receiving server's name from the top is read, since a header below
+ * its own can only add a failure, and a newest header of another server is taken at its word. Whether the receiving
+ * server itself failed a From the white list holds is asked with trustFailure.
  */
 export function explicitFailure(values: readonly string[] | undefined, sender: Sender, serverId: string | null): string | null {
-  const headers = serverId === null || serverId === NO_HEADER ? null : serverHeaders(values, serverId);
+  const headers = failureHeaders(values, serverId);
   if (headers === null) {
     return null;
   }
   const results = headers.flatMap((header) => header.results);
-  return dmarcFor(results, sender, true).some((item) => item.result === "fail") ? summaryOf(results) : null;
+  return failedDmarc(results, sender) ? summaryOf(results) : null;
 }
 
 /**
- * The summary of a failure that DMARC did not judge, for a From the white list would trust: the account's server
- * gives no DMARC verdict (no DMARC result, or only "none", as for a domain that publishes no policy), says that SPF
- * failed for an envelope sender at the From's own registrable domain (`spf=fail smtp.mailfrom=...`: the domain's own
- * word that the sending host may not send for it), and shows neither a passing DKIM signature of that domain nor an
- * ARC chain it accepted (`arc=pass`, a forwarder the server trusts). Nothing then says that the From's domain sent the
- * message, and its own policy says that it did not.
+ * Whether SPF failed where DMARC did not judge and nothing vouched, in the results of one header: no DMARC verdict
+ * (no DMARC result, or only "none", as for a domain that publishes no policy), SPF failed for an envelope sender at the
+ * From's own registrable domain (`spf=fail smtp.mailfrom=...`: the domain's own word that the sending host may not send
+ * for it), and neither a passing DKIM signature of that domain nor an ARC chain the server accepted (`arc=pass`, a
+ * forwarder it trusts). Nothing then says that the From's domain sent the message, and its own policy says that it did
+ * not.
  *
  * Kept this narrow so that real mail of a sender the user writes to stays trusted: "softfail", "neutral" and "none"
- * say nothing certain and count as before; a mailing list or a forwarder that sends with an envelope sender of its
- * own leaves SPF about another domain; a forward that keeps the envelope sender still carries the sender's DKIM
- * signature; and a message with no authentication at all for the domain is trusted as before. Only the newest header
- * is read, so that a header in the server's name further down, which anybody on the way can write, never clears a
- * message. Null otherwise, also when the newest header is not the receiving server's (see receivingServer).
+ * say nothing certain; a mailing list or a forwarder that sends with an envelope sender of its own leaves SPF about
+ * another domain; a forward that keeps the envelope sender still carries the sender's DKIM signature; and a message
+ * with no authentication at all for the domain is trusted.
  */
-export function spfFailure(values: readonly string[] | undefined, sender: Sender, serverId: string | null): string | null {
-  const headers = serverId === null || serverId === NO_HEADER ? null : serverHeaders(values, serverId);
-  if (headers === null) {
-    return null;
-  }
-  const results = headers.slice(0, 1).flatMap((header) => header.results);
+function failedSpf(results: readonly AuthResult[], sender: Sender): boolean {
   if (results.some((item) => item.method === "dmarc" && item.result !== "none")) {
-    // DMARC judged the message: its verdict stands (see explicitFailure).
-    return null;
+    // DMARC judged the message: its verdict stands (see failedDmarc).
+    return false;
   }
   /** A host at the From's own registrable domain. */
   const ofDomain = (host: string | null): boolean => host !== null && registrableDomain(host) === sender.domain;
@@ -657,13 +709,52 @@ export function spfFailure(values: readonly string[] | undefined, sender: Sender
       (item.method === "arc" && item.result === "pass") ||
       (item.method === "dkim" && item.result === "pass" && ofDomain(hostOf(item.properties.get("header.d") ?? item.properties.get("header.i")))),
   );
-  return failed && !vouched ? summaryOf(results) : null;
+  return failed && !vouched;
 }
 
 /**
- * What keeps the white list from trusting a From: the receiving server explicitly failed it (see explicitFailure), or
- * its SPF failed while nothing vouched for it and DMARC did not judge (see spfFailure). The summary, or null.
+ * The summary of an SPF failure that DMARC did not judge (see failedSpf), in the newest header alone, so that a header
+ * in the server's name further down, which anybody on the way can write, never clears a message. A newest header of
+ * another server is taken at its word. Null otherwise.
  */
-export function trustFailure(values: readonly string[] | undefined, sender: Sender, serverId: string | null): string | null {
-  return explicitFailure(values, sender, serverId) ?? spfFailure(values, sender, serverId);
+export function spfFailure(values: readonly string[] | undefined, sender: Sender, serverId: string | null): string | null {
+  const newest = failureHeaders(values, serverId)?.[0];
+  return newest !== undefined && failedSpf(newest.results, sender) ? summaryOf(newest.results) : null;
+}
+
+/** What keeps the white list from trusting a From. */
+export interface TrustFailure {
+  /** What the header found, for the Log. */
+  summary: string;
+  /**
+   * The receiving server itself failed the From, in its own newest header (or in what it found at the first pass, see
+   * serverWord). Only then is the message decided as mail of a sender on neither list and scored by an AI service
+   * (owner decision of 2026-12-01). Any other sign of a failure withholds trust as before that decision: the message
+   * is not sent anywhere and stays where it is.
+   */
+  byServer: boolean;
+}
+
+/**
+ * What keeps the white list from trusting a From, or null.
+ * - `byServer`: the receiving server's own newest header says DMARC failed for the From, or SPF failed where DMARC did
+ *   not judge and nothing vouched (see failedSpf).
+ * - Not `byServer`, which costs the sender's real mail nothing but its trust: a header in the server's name below its
+ *   own says DMARC failed (anybody on the way can write one); the server's newest header cannot be read to its end
+ *   (see AuthHeader.open), so that a failure may stand in the part that was not read; or the newest header is another
+ *   server's and says either (no receiving hop names its server: a filtering service in front of the mailbox server,
+ *   or a hop that cannot be read), taken at its word.
+ */
+export function trustFailure(values: readonly string[] | undefined, sender: Sender, serverId: string | null): TrustFailure | null {
+  const headers = failureHeaders(values, serverId);
+  const newest = headers?.[0];
+  if (headers === null || newest === undefined) {
+    return null;
+  }
+  const results = headers.flatMap((header) => header.results);
+  if (failedDmarc(newest.results, sender) || failedSpf(newest.results, sender)) {
+    // The summary holds the newest header alone: what stands below it is not the server's own finding.
+    return { summary: summaryOf(newest.results), byServer: serverId !== null && !newest.open };
+  }
+  return failedDmarc(results, sender) || newest.open ? { summary: summaryOf(results), byServer: false } : null;
 }

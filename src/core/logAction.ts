@@ -18,12 +18,21 @@ export function isLogAction(value: unknown): value is LogAction {
 }
 
 /**
- * A decision about a message whose From the receiving server failed although the white list holds its sender: left
- * without a verdict (REASONS.senderFailed), passed by an AI service (senderFailedPassed) or called spam by one
- * (senderFailedSpam). Its Log row never lists anybody: the sender is one the user writes to.
+ * A decision about a message whose From the receiving server itself failed although the white list holds its sender:
+ * left without a verdict (REASONS.senderFailed), passed by an AI service (senderFailedPassed) or called spam by one
+ * (senderFailedSpam). The detail of such an entry is what the server found.
+ */
+export function serverFailedSender(entry: { reason?: string }): boolean {
+  return entry.reason === REASONS.senderFailed || entry.reason === REASONS.senderFailedPassed || entry.reason === REASONS.senderFailedSpam;
+}
+
+/**
+ * A decision about a message of a sender on the white list that a check failed: by the receiving server's own word
+ * (see serverFailedSender), or by a check that is not its own word (REASONS.senderFailedUnsure). Its Log row never
+ * lists anybody: the sender is one the user writes to.
  */
 export function failedTrustedSender(entry: { reason?: string }): boolean {
-  return entry.reason === REASONS.senderFailed || entry.reason === REASONS.senderFailedPassed || entry.reason === REASONS.senderFailedSpam;
+  return serverFailedSender(entry) || entry.reason === REASONS.senderFailedUnsure;
 }
 
 /**
@@ -198,6 +207,11 @@ export function logOffer(
   if (state.own.has(sender.address)) {
     // Mail in the user's own name, forged or not: Block only moves the message to Junk, because the user's own
     // address is never put on the black list, and nothing else is offered.
+    if (action === "inbox" && failedTrustedSender(entry)) {
+      // A message in the user's own name that the server failed and an AI verdict moved: it goes back to the Inbox,
+      // and nothing changes on the lists.
+      return { action, change: "message", list: "white", target: { kind: "address", value: sender.address }, scope: state.newEntryScope(entry.accountId), behind: null, own: true, trusted: true };
+    }
     return action === "block" || action === "spam"
       ? { action, change: "message", list: "black", target: { kind: "address", value: sender.address }, scope: state.newEntryScope(entry.accountId), behind: null, own: true }
       : null;
@@ -270,8 +284,9 @@ export function applyLogAction(
     throw new ValidationError("action: this decision only moves its message");
   }
   const sender = parseSender(entry.sender);
-  if (sender !== null && ownAddresses.has(sender.address) && action !== "block" && action !== "spam") {
-    // Mail in the user's own name is only ever moved to Junk: nothing is trusted or moved back for it.
+  if (sender !== null && ownAddresses.has(sender.address) && action !== "block" && action !== "spam" && !(action === "inbox" && failedTrustedSender(entry))) {
+    // Mail in the user's own name is only ever moved to Junk: nothing is trusted or moved back for it. The one
+    // exception is a message the server failed and an AI verdict moved, which its row moves back.
     throw new ValidationError("entry.sender: one of the user's own addresses", "own-address");
   }
   const offer = logOffer(

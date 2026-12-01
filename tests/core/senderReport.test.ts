@@ -45,10 +45,12 @@ describe("the lines of the message for the people who run a sender's mail", () =
       ["dkim-fail", "klient.example"],
       ["dmarc-none", "klient.example"],
     ]);
-    expect(lines("spf=none, spf=neutral smtp.mailfrom=mail.klient.example")).toEqual([
+    expect(lines("spf=none smtp.mailfrom=klient.example, spf=neutral smtp.mailfrom=mail.klient.example")).toEqual([
       ["spf-none", "klient.example"],
       ["spf-neutral", "mail.klient.example"],
     ]);
+    // A DMARC result is about the From by its nature, also when the summary names no domain for it.
+    expect(lines("dmarc=none")).toEqual([["dmarc-none", "klient.example"]]);
   });
 
   it("names a result it has no sentence for, and a check that passed only for another domain", () => {
@@ -64,6 +66,21 @@ describe("the lines of the message for the people who run a sender's mail", () =
     ]);
   });
 
+  it("never puts the sender's domain in place of one the summary does not name", () => {
+    // SPF about the name a host announced (a message without an envelope sender), a signature whose domain was not kept.
+    expect(lines("spf=none, dkim=fail, dmarc=fail header.from=klient.example")).toEqual([
+      ["spf-unnamed", "none"],
+      ["dkim-unnamed", "fail"],
+      ["dmarc-fail", "klient.example"],
+    ]);
+    expect(lines("spf=fail, spf=softfail")).toEqual([
+      ["spf-unnamed", "fail"],
+      ["spf-unnamed", "softfail"],
+    ]);
+    // A domain with an underscore, as some hosts are named, is read.
+    expect(lines("spf=fail smtp.mailfrom=bounce_1.klient.example")).toEqual([["spf-fail", "bounce_1.klient.example"]]);
+  });
+
   it("says nothing of a check that passed for the sender's own domain", () => {
     expect(lines("spf=pass smtp.mailfrom=mail.klient.example, dkim=pass header.d=klient.example, dmarc=pass header.from=klient.example")).toEqual([]);
     expect(lines("spf=pass, dkim=pass")).toEqual([]);
@@ -72,7 +89,9 @@ describe("the lines of the message for the people who run a sender's mail", () =
   it("has a text for every line it can give", () => {
     const given = new Set(
       ["fail", "softfail", "none", "neutral", "permerror", "pass"].flatMap((result) =>
-        (["spf", "dkim", "dmarc"] as const).flatMap((method) => reportLines([{ method, result, domain: "other.example" }], jan).map((line) => line.code)),
+        (["spf", "dkim", "dmarc"] as const).flatMap((method) =>
+          ["other.example", null].flatMap((domain) => reportLines([{ method, result, domain }], jan).map((line) => line.code)),
+        ),
       ),
     );
     expect([...given].sort()).toEqual([...REPORT_CODES].sort());
@@ -113,12 +132,24 @@ describe("the message a Log row offers", () => {
         "2. itReport_dkim-none()",
         "3. itReport_dmarc-fail(klient.example)",
         "",
-        `itReportRaw(${failed})`,
+        "itReportRaw(dmarc=fail (klient.example), dkim=none, spf=fail (klient.example))",
         "",
         "itReportEffect(klient.example)",
         "itReportForged(jan@klient.example)",
       ].join("\n"),
     });
+  });
+
+  it("writes the line of the server's own summary from the findings it read, never from the stored text as it is", () => {
+    const stored = "dmarc=fail header.from=klient.example, dkim=please call +1 555 0100 before you change anything, spf=fail smtp.mailfrom=klient.example";
+    const draft = senderReport(row(stored), "today", t, tCode);
+    expect(draft?.body).toContain("itReportRaw(dmarc=fail (klient.example), spf=fail (klient.example))");
+    expect(draft?.body).not.toContain("please call");
+  });
+
+  it("is offered only for what the receiving server itself found", () => {
+    expect(offersReport(row(failed, { reason: "sender-failed-unsure" }))).toBe(false);
+    expect(senderReport(row(failed, { reason: "sender-failed-unsure" }), "today", t, tCode)).toBeNull();
   });
 
   it("is plain text: a no-break space that ties words in the interface is a plain space in the message", () => {

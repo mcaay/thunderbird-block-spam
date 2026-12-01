@@ -6,6 +6,7 @@ import { parseSender } from "../../src/core/address";
 import { explicitFailure, spfFailure, trustFailure } from "../../src/core/authResults";
 import { decideMessage } from "../../src/core/decision";
 import { fittingAction, secondAction } from "../../src/core/logAction";
+import { offersReport } from "../../src/core/senderReport";
 import type { LogEntry } from "../../src/core/types";
 import { accessPoint, harness, HOUR, INBOX1, JUNK1, SCREEN1, SENT1 } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
@@ -245,13 +246,50 @@ describe("a From of a sender on the white list whose SPF failed while DMARC did 
     expect(h.mail.ids(SCREEN1)).toEqual([screened.id]);
   });
 
-  it("says nothing in a newest header of another server than the one that received the message: the sender stays trusted", async () => {
+  it("only withholds trust for a failure in a newest header of another server: nothing is sent, and the message stays", async () => {
     const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    h.state.settings.noVerdictAction = "junk";
+    // A filtering service in front of the mailbox server writes the header: no receiving hop names its server.
     const msg = h.mail.put(INBOX1, { author: "ceo@customer.example", date: arrived(h), headers: results("mx.other.example; spf=fail smtp.mailfrom=customer.example") });
     await h.engine.tick();
     expect(h.mail.ids(INBOX1)).toEqual([msg.id]);
     expect(h.ai.calls).toHaveLength(0);
-    expect(h.log()).toMatchObject([{ outcome: "trusted", action: "none", reason: "white-domain" }]);
+    const rows = h.log() as LogEntry[];
+    expect(rows).toMatchObject([{ outcome: "no-verdict", action: "none", reason: "sender-failed-unsure", detail: "spf=fail smtp.mailfrom=customer.example" }]);
+    // Its row only moves the message, and it offers no report: the finding is not the receiving server's own.
+    expect(fittingAction(rows[0] as LogEntry)).toBe("spam");
+    expect(secondAction(rows[0] as LogEntry)).toBeNull();
+    expect(offersReport(rows[0] as LogEntry)).toBe(false);
+  });
+
+  it("only withholds trust for a failure in a header below the server's own, which anybody on the way can write", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    const passed = `${SERVER}; spf=pass smtp.mailfrom=customer.example; dkim=pass header.d=customer.example; dmarc=pass header.from=customer.example`;
+    const lower = `${SERVER}; dmarc=fail header.from=customer.example; dkim="please call +1 555 0100 before you change anything"`;
+    const msg = h.mail.put(INBOX1, { author: "ceo@customer.example", date: arrived(h), headers: results(passed, lower) });
+    await h.engine.tick();
+    // The text of a real message that the server itself passed never goes to an AI service for such a header.
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.mail.ids(INBOX1)).toEqual([msg.id]);
+    const rows = h.log() as LogEntry[];
+    expect(rows).toMatchObject([{ outcome: "no-verdict", action: "none", reason: "sender-failed-unsure" }]);
+    // What is no result word is never kept as one.
+    expect(rows[0]?.detail).not.toContain("please call");
+    expect(offersReport(rows[0] as LogEntry)).toBe(false);
+  });
+
+  it("does not trust a From under a server header that cannot be read to its end", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    // A "(" of the sender inside a comment of the server never closes: the DMARC result behind it is not read.
+    const open = `${SERVER}; dkim=none; spf=pass (${SERVER}: domain of a(b@attacker.example designates 203.0.113.5 as permitted sender) smtp.mailfrom=a(b@attacker.example; dmarc=fail header.from=customer.example`;
+    const msg = h.mail.put(INBOX1, { author: "ceo@customer.example", date: arrived(h), headers: results(open) });
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.mail.ids(INBOX1)).toEqual([msg.id]);
+    expect(h.log()).toMatchObject([{ outcome: "no-verdict", action: "none", reason: "sender-failed-unsure" }]);
   });
 
   it("is told by spfFailure, apart from the explicit failure that also holds for senders on no white list", () => {
@@ -261,19 +299,22 @@ describe("a From of a sender on the white list whose SPF failed while DMARC did 
     }
     const failed = [`${SERVER}; spf=fail smtp.mailfrom=bounce@news.customer.example`];
     expect(spfFailure(failed, sender, SERVER)).toBe("spf=fail smtp.mailfrom=news.customer.example");
-    expect(trustFailure(failed, sender, SERVER)).toBe("spf=fail smtp.mailfrom=news.customer.example");
+    expect(trustFailure(failed, sender, SERVER)).toEqual({ summary: "spf=fail smtp.mailfrom=news.customer.example", byServer: true });
     expect(explicitFailure(failed, sender, SERVER)).toBeNull();
-    // Another server's header, a message that carries none, or a newest header that came with the message: nothing is said.
+    // A message that carries no header says nothing.
     expect(spfFailure(failed, sender, "mx.other.example")).toBeNull();
     expect(spfFailure(failed, sender, "")).toBeNull();
     expect(spfFailure(undefined, sender, SERVER)).toBeNull();
     expect(spfFailure([], sender, null)).toBeNull();
+    // A newest header of another server (no receiving hop names it) is taken at its word, and only withholds trust.
+    expect(spfFailure(failed, sender, null)).toBe("spf=fail smtp.mailfrom=news.customer.example");
+    expect(trustFailure(failed, sender, null)).toEqual({ summary: "spf=fail smtp.mailfrom=news.customer.example", byServer: false });
     // Only the newest header is read: a signature in a second header in the server's name vouches for nobody.
     const two = [...failed, `${SERVER}; dkim=pass header.d=customer.example`];
     expect(spfFailure(two, sender, SERVER)).not.toBeNull();
     // An explicit failure is the first word.
     const dmarc = [`${SERVER}; dmarc=fail header.from=mail.customer.example; spf=fail smtp.mailfrom=customer.example`];
     expect(spfFailure(dmarc, sender, SERVER)).toBeNull();
-    expect(trustFailure(dmarc, sender, SERVER)).toBe(explicitFailure(dmarc, sender, SERVER));
+    expect(trustFailure(dmarc, sender, SERVER)).toEqual({ summary: explicitFailure(dmarc, sender, SERVER), byServer: true });
   });
 });

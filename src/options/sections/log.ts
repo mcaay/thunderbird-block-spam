@@ -9,7 +9,7 @@ import { logEntryKey } from "../../core/keys";
 import { deliveries } from "../../core/log";
 import { REASON_UNCONFIRMED, REASONS, UNREADABLE_TIMEOUT } from "../../core/reasons";
 import { neverBlockedDomains } from "../../core/commands";
-import { expectsMove, failedTrustedSender, fittingAction, logOffer, secondAction } from "../../core/logAction";
+import { expectsMove, failedTrustedSender, fittingAction, logOffer, secondAction, serverFailedSender } from "../../core/logAction";
 import type { LogAction } from "../../core/logAction";
 import { offersReport } from "../../core/senderReport";
 import { SCOPE_ALL } from "../../core/types";
@@ -228,8 +228,9 @@ export function logSection(): Section {
       return [scored ? reason : tCode("reason", REASONS.aiAbove), t(entry.observed ? "logUnverifiedObserved" : "logUnverified", isolated(entry.detail))];
     }
     if (failedTrustedSender(entry) && entry.detail !== "") {
-      // The receiving server failed the From of a sender on the white list: the detail is what it found.
-      return [reason, t("logServerFound", isolated(entry.detail))];
+      // A check failed the From of a sender on the white list: the detail is what the receiving server found, or what
+      // a check that is not the server's own word says.
+      return [reason, t(serverFailedSender(entry) ? "logServerFound" : "logCheckFound", isolated(entry.detail))];
     }
     if (entry.reason === REASONS.unreadable && !entry.test && entry.detail !== "") {
       // Why Thunderbird did not give the message, at its last try. A test of it tries once, and its detail is the requests.
@@ -251,12 +252,13 @@ export function logSection(): Section {
     return [only === null ? t(white ? "logWhiteEntry" : "logBlackEntry", listed.value) : t(white ? "logWhiteEntryScoped" : "logBlackEntryScoped", listed.value, only)];
   }
 
-  function outcomeText(outcome: LogActionOutcome, forged = false): string {
+  function outcomeText(outcome: LogActionOutcome, forged = false, trusted = false): string {
     const white = outcome.list === "white";
     // The line names exactly what changed on the lists: the entry that was added, moved or removed. A sender listed
     // although the receiving server says the message was not sent by it: the line says that its real mail goes to
     // Spam too.
-    const said = logResult(outcome);
+    // A message of a sender on the white list that went back to the Inbox: the sender stays on that list.
+    const said = trusted && white && outcome.change === "message" ? { code: "message-only-trusted" as const, args: [outcome.target.value] } : logResult(outcome);
     const listedForged = forged && !white && (outcome.change === "add" || outcome.change === "move");
     const parts = [listedForged ? t("notifyForgedBlocked", outcome.target.value) : tCode("logResult", said.code, ...said.args)];
     if (outcome.move === "moved") {
@@ -287,7 +289,7 @@ export function logSection(): Section {
       try {
         const outcome = await send("logAction", { entry, action });
         const undoable = outcome.undo.remove.length > 0 || outcome.undo.restore.length > 0 || outcome.undo.move !== null;
-        results.set(key, { text: outcomeText(outcome, entry.forged === true), kind: outcome.move === "failed" ? "error" : "ok", undo: undoable ? outcome.undo : null, back: logUndone(outcome) });
+        results.set(key, { text: outcomeText(outcome, entry.forged === true, failedTrustedSender(entry)), kind: outcome.move === "failed" ? "error" : "ok", undo: undoable ? outcome.undo : null, back: logUndone(outcome) });
       } catch (error) {
         results.set(key, { text: errorText(error), kind: "error", undo: null, back: null });
       }

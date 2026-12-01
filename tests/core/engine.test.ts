@@ -19,7 +19,7 @@ import { message, reload } from "../helpers/fakes";
 import { accessPoint, DAY, harness, HOUR, INBOX1, INBOX2, JUNK1, JUNK2, lastTry, quota, SCREEN1, SENT1, SENT2, sendThrough, unauthorized } from "../helpers/harness";
 import { UNREADABLE_WAITS_MS } from "../../src/core/recent";
 import type { Harness } from "../helpers/harness";
-import type { AccessPoint, FolderRef, OutputCap } from "../../src/core/types";
+import type { AccessPoint, FolderRef, LogEntry, OutputCap } from "../../src/core/types";
 import { fittingAction, secondAction } from "../../src/core/logAction";
 
 const MINUTE = 60 * 1000;
@@ -997,7 +997,7 @@ describe("learning from sent mail", () => {
   });
 
   it("learns nothing from a copy in Sent that a receiving server delivered, unless the account's server verified the user as its author", async () => {
-    const h = await harness({ authservIds: { account1: { usual: "mx.mycompany.example", samples: [] } } });
+    const h = await harness();
     const date = h.clock.now + MINUTE;
     // Mail of somebody else in the user's name, filed into Sent by a server rule: the account's server failed it.
     const forged = h.mail.put(SENT1, {
@@ -1034,7 +1034,7 @@ describe("learning from sent mail", () => {
   });
 
   it("tells a delivered copy in Sent also by SPF, ARC, the marks of a spam filter and Exchange's mark of mail from outside", async () => {
-    const h = await harness({ authservIds: { account1: { usual: "mx.mycompany.example", samples: [] } } });
+    const h = await harness();
     const date = h.clock.now + MINUTE;
     const delivered: Record<string, string[]>[] = [
       { "received-spf": ["Pass (mx.mycompany.example: domain of mycompany.example designates 192.0.2.4 as permitted sender)"] },
@@ -1055,7 +1055,7 @@ describe("learning from sent mail", () => {
     expect([...h.state.entries.values()].filter((entry) => entry.source === "sent").map((entry) => entry.value).sort()).toEqual(["internal.example", "submitted.example"]);
   });
 
-  it("learns nothing from a delivered copy in Sent while the account's server is not known, and judges a sent message whose headers do not come by its author", async () => {
+  it("learns nothing from a delivered copy in Sent that only a DMARC pass vouches for, and judges a sent message whose headers do not come by its author", async () => {
     const h = await harness();
     h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["b@verified.example"], date: h.clock.now + MINUTE, headers: { "authentication-results": ["mx.mycompany.example; dmarc=pass header.from=mycompany.example"] } });
     const unread = h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["c@later.example"], date: h.clock.now + MINUTE });
@@ -1129,21 +1129,85 @@ describe("learning from sent mail", () => {
     expect(h.store.data.pendingSentCopies).toEqual([]);
   });
 
-  it("keeps the mail of a recipient of such a copy away from AI services until the copy is decided", async () => {
+  /** A harness with one Sent copy that an earlier version kept waiting, and the copy itself. */
+  async function waitingCopy(fields: Record<string, unknown> = {}): Promise<{ h: Harness; copy: ReturnType<Harness["mail"]["put"]> }> {
+    const verified = { "authentication-results": ["mx.mycompany.example; dkim=pass header.d=mycompany.example; dmarc=pass header.from=mycompany.example"] };
+    const put = (h: Harness) =>
+      h.mail.put(SENT1, { headerMessageId: "copy1@mycompany.example", subject: "Offer", author: "me@mycompany.example", recipients: ["Anna <anna@client.example>"], date: h.clock.now - 30 * DAY, headers: verified, ...fields });
+    const before = put(await harness());
+    const record = { accountId: "account1", messageId: before.headerMessageId, copy: await processedId(before), folder: SENT1, targets: [targetDigest("domain", "client.example")] };
+    const h = await harness({ pendingSentCopies: [record] });
+    const copy = put(h);
+    h.protect();
+    h.state.accessPoints = [accessPoint()];
+    h.ai.replies["*"] = 0.1;
+    return { h, copy };
+  }
+  const anna = parseSender("anna@client.example") as NonNullable<ReturnType<typeof parseSender>>;
+
+  it("keeps the mail of a recipient of such a copy away from AI services while the copy cannot be decided, and gives the copy up after three watches", async () => {
+    const { h, copy } = await waitingCopy();
+    const headers = h.mail.headers.bind(h.mail);
+    // Thunderbird does not give the headers of the copy.
+    h.mail.headers = async (id, within) => (id === copy.id ? Promise.reject(new Error("no headers")) : headers(id, within));
+    h.clock.now += 5 * MINUTE;
+    const first = h.mail.put(INBOX1, { author: "anna@client.example", date: h.clock.now - MINUTE });
+    h.mail.put(INBOX1, { author: "carl@stranger.example", date: h.clock.now - MINUTE });
+    await h.engine.tick();
+    // The copy still waits: the mail of its recipient stays where it is and goes nowhere, and the Log offers both ways.
+    expect(h.state.pendingSent.all()).toHaveLength(1);
+    expect(h.ai.calls.map((call) => call.payload.includes("carl@stranger.example"))).toEqual([true]);
+    const row = h.log().find((entry) => entry.sender === "anna@client.example") as LogEntry;
+    expect(row).toMatchObject({ outcome: "no-verdict", action: "none", reason: "sent-copy-pending" });
+    expect(h.mail.ids(INBOX1)).toContain(first.id);
+    expect([fittingAction(row), secondAction(row)]).toEqual(["block", "trust"]);
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.state.pendingSent.holds(anna)).toBe(true);
+    // The third watch that cannot read it forgets it: it costs no read any more, and holds nobody's mail.
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.state.pendingSent.all()).toEqual([]);
+    expect(h.state.pendingSent.holds(anna)).toBe(false);
+    expect(h.state.entries.has(entryKey("domain", "client.example", "all"))).toBe(false);
+  });
+
+  it("keeps such a copy while a recipient of it cannot be read, and learns it at the watch that can", async () => {
+    const { h } = await waitingCopy({ recipients: ["broken recipient", "Anna <anna@client.example>"] });
+    const parse = h.mail.parseAddresses.bind(h.mail);
+    let broken = true;
+    h.mail.parseAddresses = async (raw) => (broken && raw.includes("broken") ? Promise.reject(new Error("parser failed")) : parse(raw));
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    // The copy is the user's, but who it went to is not known in full: it waits, and still holds its recipients' mail.
+    expect(h.state.pendingSent.all()).toHaveLength(1);
+    expect(h.state.pendingSent.holds(anna)).toBe(true);
+    broken = false;
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.state.pendingSent.all()).toEqual([]);
+    expect(h.state.entries.get(entryKey("domain", "client.example", "all"))).toMatchObject({ list: "white", source: "sent" });
+  });
+
+  it("finds such a copy without a Message-ID by its identity, in the folder it was kept in", async () => {
+    const { h } = await waitingCopy({ headerMessageId: "" });
+    expect(h.state.pendingSent.all()[0]?.messageId).toBe("");
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.state.entries.get(entryKey("domain", "client.example", "all"))).toMatchObject({ list: "white", source: "sent" });
+    expect(h.state.pendingSent.all()).toEqual([]);
+  });
+
+  it("forgets such a copy that is no longer in a Sent folder of its account", async () => {
     const h = await harness({
       pendingSentCopies: [{ accountId: "account1", messageId: "gone@mycompany.example", copy: "account1 <gone@mycompany.example>", folder: SENT1, targets: [targetDigest("domain", "client.example")] }],
     });
     h.protect();
-    h.state.accessPoints = [accessPoint()];
-    h.ai.replies["*"] = 0.1;
-    expect(h.state.pendingSent.holds(parseSender("bob@client.example") as NonNullable<ReturnType<typeof parseSender>>)).toBe(true);
-    const row = logEntry(message({ accountId: "account1", author: "anna@client.example" }), h.clock.now, "Work", { sender: "anna@client.example" });
-    expect([fittingAction({ ...row, outcome: "no-verdict", action: "none", reason: "sent-copy-pending" }), secondAction({ ...row, outcome: "no-verdict", action: "none", reason: "sent-copy-pending" })]).toEqual(["block", "trust"]);
-    // The copy is no longer in a Sent folder of its account: the next watch forgets it, and the hold ends.
+    expect(h.state.pendingSent.holds(anna)).toBe(true);
     h.clock.now += 5 * MINUTE;
     await h.engine.tick();
     expect(h.state.pendingSent.all()).toEqual([]);
-    expect(h.state.pendingSent.holds(parseSender("bob@client.example") as NonNullable<ReturnType<typeof parseSender>>)).toBe(false);
+    expect(h.state.pendingSent.holds(anna)).toBe(false);
   });
 
   it("keeps no copy waiting for the account's server in a scan, which reads no headers", async () => {

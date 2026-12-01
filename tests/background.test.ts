@@ -2071,7 +2071,7 @@ describe("the message for the people who run a sender's mail", () => {
         "1. itReport_spf_fail(klient.example)",
         "2. itReport_dkim_none",
         "3. itReport_dmarc_fail(klient.example)",
-        `itReportRaw(${failed.detail})`,
+        "itReportRaw(dmarc=fail (klient.example), dkim=none, spf=fail (klient.example))",
         "itReportEffect(klient.example)",
       ]),
     );

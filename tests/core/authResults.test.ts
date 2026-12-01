@@ -296,36 +296,102 @@ describe("the Authentication-Results headers of the account's server", () => {
         { method: "dkim", result: "pass", properties: new Map([["header.d", "Supplier.Example"]]) },
         { method: "dmarc", result: "fail", properties: new Map() },
       ],
+      open: false,
     });
     // DMARC decides first: its failure outweighs the signature.
     expect(checkSender([header], supplier, true, OWN)).toMatchObject({ kind: "unverified" });
   });
 
-  it("finds an explicit DMARC failure for the From domain only in the header of the server that received the message", () => {
+  it("finds an explicit DMARC failure for the From domain in the headers in the server's name, and in a newest header of another server at its word", () => {
     expect(explicitFailure(["mx.mycompany.example; dmarc=fail header.from=supplier.example"], supplier, OWN)).toBe("dmarc=fail header.from=supplier.example");
     expect(explicitFailure(["mx.mycompany.example; dmarc=none header.from=supplier.example"], supplier, OWN)).toBeNull();
     expect(explicitFailure(["mx.forged.example; dmarc=fail header.from=supplier.example"], supplier, OWN)).toBeNull();
-    // A newest header of another server (null) says nothing, about a failure either.
-    expect(explicitFailure(["mx.mycompany.example; dmarc=fail header.from=supplier.example"], supplier, null)).toBeNull();
+    // A newest header of another server (no receiving hop names it) is taken at its word: a failure only makes the
+    // add-on more careful. What stands below it is not read.
+    expect(explicitFailure(["mx.filter.example; dmarc=fail header.from=supplier.example"], supplier, null)).toBe("dmarc=fail header.from=supplier.example");
+    expect(explicitFailure(["mx.filter.example; dmarc=pass header.from=supplier.example", "x; dmarc=fail header.from=supplier.example"], supplier, null)).toBeNull();
     // A message without such a header.
     expect(explicitFailure(["mx.mycompany.example; dmarc=fail header.from=supplier.example"], supplier, NO_HEADER)).toBeNull();
     expect(explicitFailure(undefined, supplier, OWN)).toBeNull();
+    expect(explicitFailure([], supplier, null)).toBeNull();
     // A header in the server's name below its own can only add a failure, never take one away.
     expect(explicitFailure(["mx.mycompany.example; dmarc=none header.from=supplier.example", "mx.mycompany.example; dmarc=fail header.from=supplier.example"], supplier, OWN)).not.toBeNull();
     expect(explicitFailure(["mx.mycompany.example; dmarc=fail header.from=supplier.example", "mx.mycompany.example; dmarc=pass header.from=supplier.example"], supplier, OWN)).not.toBeNull();
   });
 
-  it("reads an SPF failure that DMARC did not judge only in the newest header, so that a header below it never clears a message", () => {
+  it("says that the receiving server itself failed a From only for its own newest header", () => {
     const failed = "mx.mycompany.example; spf=fail smtp.mailfrom=supplier.example; dkim=none";
-    expect(trustFailure([failed], supplier, OWN)).not.toBeNull();
-    // A header in the server's name further down, which anybody on the way can write, vouches for nobody.
-    expect(trustFailure([failed, "mx.mycompany.example; dkim=pass header.d=supplier.example"], supplier, OWN)).not.toBeNull();
-    expect(trustFailure([failed, "mx.mycompany.example; arc=pass"], supplier, OWN)).not.toBeNull();
+    const passed = "mx.mycompany.example; dkim=pass header.d=supplier.example; dmarc=pass header.from=supplier.example";
+    expect(trustFailure([failed], supplier, OWN)).toEqual({ summary: "spf=fail smtp.mailfrom=supplier.example, dkim=none", byServer: true });
+    expect(trustFailure(["mx.mycompany.example; dmarc=fail header.from=supplier.example"], supplier, OWN)).toEqual({ summary: "dmarc=fail header.from=supplier.example", byServer: true });
+    // A header in the server's name further down, which anybody on the way can write, vouches for nobody, and its
+    // text is no part of what the server found.
+    expect(trustFailure([failed, "mx.mycompany.example; dkim=pass header.d=supplier.example"], supplier, OWN)).toEqual({ summary: "spf=fail smtp.mailfrom=supplier.example, dkim=none", byServer: true });
+    expect(trustFailure([failed, "mx.mycompany.example; arc=pass"], supplier, OWN)).toMatchObject({ byServer: true });
     // The server's own header vouches: a signature of the domain, or an ARC chain it accepted.
     expect(trustFailure(["mx.mycompany.example; spf=fail smtp.mailfrom=supplier.example; dkim=pass header.d=supplier.example"], supplier, OWN)).toBeNull();
-    // Another server's newest header, or none, says nothing.
-    expect(trustFailure([failed], supplier, null)).toBeNull();
+    // A failure only in a header below the server's own, which passed the message: trust is withheld, and the failure
+    // is not the server's own word.
+    expect(trustFailure([passed, "mx.mycompany.example; dmarc=fail header.from=supplier.example"], supplier, OWN)).toMatchObject({ byServer: false });
+    expect(trustFailure([passed, "mx.other.example; dmarc=fail header.from=supplier.example"], supplier, OWN)).toBeNull();
+    // A newest header of another server, taken at its word: not the receiving server's own word either.
+    expect(trustFailure([failed], supplier, null)).toEqual({ summary: "spf=fail smtp.mailfrom=supplier.example, dkim=none", byServer: false });
+    expect(trustFailure([passed], supplier, null)).toBeNull();
     expect(trustFailure([failed], supplier, NO_HEADER)).toBeNull();
+    expect(trustFailure(undefined, supplier, OWN)).toBeNull();
+  });
+
+  it("treats a header whose comment or quoted string never closes as one that cannot be read", () => {
+    // The sender's "(" inside the comment of the SPF result swallows the DMARC failure behind it.
+    const open = "mx.mycompany.example; dkim=pass header.d=supplier.example; spf=pass (domain of a(b@supplier.example designates 203.0.113.5) smtp.mailfrom=supplier.example; dmarc=fail header.from=supplier.example";
+    expect(parseAuthenticationResults(open).open).toBe(true);
+    expect(parseAuthenticationResults('mx.mycompany.example; dkim=pass header.d="supplier.example').open).toBe(true);
+    expect(parseAuthenticationResults("mx.mycompany.example; dkim=pass (a (nested) comment) header.d=supplier.example").open).toBe(false);
+    // It verifies nobody, and for a From the white list holds it withholds trust, though not as the server's word.
+    expect(checkSender([open], supplier, true, OWN)).toMatchObject({ kind: "unverified" });
+    expect(trustFailure([open], supplier, OWN)).toMatchObject({ byServer: false });
+    expect(explicitFailure([open], supplier, OWN)).toBeNull();
+  });
+
+  it("keeps only result words in the summary for the Log, never a text written in place of one", () => {
+    const quoted = 'mx.mycompany.example; dmarc=fail header.from=supplier.example; dkim="fail. confirm your mailbox at http://evil.example/fix"; spf=SoftFail smtp.mailfrom=supplier.example';
+    expect(explicitFailure([quoted], supplier, OWN)).toBe("dmarc=fail header.from=supplier.example, spf=softfail smtp.mailfrom=supplier.example");
+  });
+});
+
+describe("the receiving server's own clause in a hop, whatever name the sending host announced", () => {
+  const server = "mx.mycompany.example; dkim=none; spf=fail smtp.mailfrom=attacker.example; dmarc=fail header.from=supplier.example";
+  const below = "from x (x [10.0.0.9]) by mx.forged.example; Tue, 24 Nov 2026 09:00:00 +0000";
+  /** A hop of the receiving server whose sending host announced the given name. */
+  const hop = (announced: string): string => `from ${announced} (unknown [203.0.113.5]) by mx.mycompany.example (Postfix) with ESMTP id 4F2; Tue, 1 Dec 2026 10:00:00 +0100`;
+
+  it("is found behind a name that holds a word by, a semicolon, a parenthesis that never closes, or two thousand characters", () => {
+    for (const announced of ["x by evil.example", "x;y", "x( ", "x\\(", "x) by evil.example (", `${"a.".repeat(1000)}example`, `${"a".repeat(70000)}`]) {
+      const domains = receivingDomains([hop(announced), below]);
+      // The last one is longer than anything a mail server takes as a command: the hop is not read to its end then.
+      expect(domains.has("mycompany.example"), announced.slice(0, 30)).toBe(announced.length < 60000);
+      // The hop below, which came with the message, is never read: the message came in at the server's own hop.
+      expect(domains.has("forged.example"), announced.slice(0, 30)).toBe(false);
+    }
+    expect(receivingDomains([hop("x by evil.example")])).toEqual(new Set(["mycompany.example"]));
+    expect(receivingDomains([hop("x;y")])).toEqual(new Set(["mycompany.example"]));
+    // Where a comment never closes, the server's clause is hidden from the words, and every "by" of the hop is taken.
+    expect(receivingDomains([hop("x( by evil.example")])).toEqual(new Set(["evil.example", "mycompany.example"]));
+  });
+
+  it("keeps the server's header the server's own under such a name, so that its failure stands", () => {
+    for (const announced of ["mail.attacker.example", "x by evil.example", "x;y", "x(", `${"a.".repeat(950)}example`]) {
+      const received = [hop(announced)];
+      expect(receivingServer([server], received), announced.slice(0, 30)).toBe(OWN);
+      expect(trustFailure([server], supplier, receivingServer([server], received)), announced.slice(0, 30)).toMatchObject({ byServer: true });
+    }
+  });
+
+  it("still reads a hop below only while the hop above it came from one of the server's own hosts", () => {
+    const inner = "from filter.mycompany.example (filter.mycompany.example [10.0.0.5]) by store.corp (Dovecot) with LMTP id 7; x";
+    expect(receivingDomains([inner, hop("x by evil.example"), below])).toEqual(new Set(["mycompany.example"]));
+    // A name the sender announced never makes the hop at which the message came in an internal one.
+    expect(receivingDomains([hop("x (filter [10.0.0.5]) by evil.example"), below])).toEqual(new Set(["mycompany.example"]));
   });
 });
 

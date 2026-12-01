@@ -8,7 +8,7 @@
 
 import { parseSender, registrableDomain } from "./address";
 import { SUMMARY_LIMIT } from "./authResults";
-import { failedTrustedSender } from "./logAction";
+import { serverFailedSender } from "./logAction";
 import type { LogEntry, Sender } from "./types";
 
 type Method = "spf" | "dkim" | "dmarc";
@@ -21,7 +21,7 @@ export interface Finding {
 }
 
 /** One item of a summary, as summaryOf in core/authResults.ts writes it. */
-const ITEM = /^(dmarc|dkim|spf)=([a-z]+)(?: (?:header\.from|header\.d|header\.i|smtp\.mailfrom)=([a-z0-9.-]+))?$/;
+const ITEM = /^(dmarc|dkim|spf)=([a-z]{1,20})(?: (?:header\.from|header\.d|header\.i|smtp\.mailfrom)=([a-z0-9._-]+))?$/;
 
 /**
  * The results a summary of the Log names, in its order. What is no result of SPF, DKIM or DMARC is left out, and so is
@@ -46,10 +46,12 @@ export const REPORT_CODES = [
   "spf-neutral",
   "spf-error",
   "spf-foreign",
+  "spf-unnamed",
   "dkim-none",
   "dkim-fail",
   "dkim-error",
   "dkim-foreign",
+  "dkim-unnamed",
   "dmarc-fail",
   "dmarc-none",
   "dmarc-error",
@@ -65,7 +67,9 @@ export interface ReportLine {
 /**
  * What is wrong, one line per finding, in the order SPF, DKIM, DMARC, each said once. A check that passed for the
  * sender's own domain is no line. One that passed for another domain is: it says nothing of the sender's address, which
- * is why DMARC did not pass.
+ * is why DMARC did not pass. An SPF or DKIM result for which the summary names no domain is told without one (SPF
+ * about the name a host announced, for a message without an envelope sender; a signature whose domain was not kept):
+ * the sender's domain is never put in its place. A DMARC result is about the From by its nature.
  */
 export function reportLines(found: readonly Finding[], sender: Sender): ReportLine[] {
   const lines: ReportLine[] = [];
@@ -84,6 +88,8 @@ export function reportLines(found: readonly Finding[], sender: Sender): ReportLi
         }
       } else if (method === "dkim" && item.result === "none") {
         add("dkim-none");
+      } else if (method !== "dmarc" && item.domain === null) {
+        add(`${method}-unnamed`, item.result);
       } else if (item.result === "fail" || (method !== "dkim" && item.result === "none") || (method === "spf" && (item.result === "softfail" || item.result === "neutral"))) {
         add(`${method}-${item.result}` as ReportCode, domain);
       } else {
@@ -97,7 +103,8 @@ export function reportLines(found: readonly Finding[], sender: Sender): ReportLi
 /** The sender and the lines of the message a Log row offers, or null when it offers none. */
 function reportOf(entry: Pick<LogEntry, "sender" | "via" | "test" | "detail" | "reason">): { sender: Sender; lines: ReportLine[] } | null {
   // For a wrapped forward the server's findings are about the forwarding mailbox, not about the sender the row names.
-  if (!failedTrustedSender(entry) || entry.test || entry.via !== "") {
+  // Only what the receiving server itself found is told as its finding (see serverFailedSender).
+  if (!serverFailedSender(entry) || entry.test || entry.via !== "") {
     return null;
   }
   const sender = parseSender(entry.sender);
@@ -124,9 +131,11 @@ type Translate = (key: string, ...substitutions: string[]) => string;
 type TranslateCode = (prefix: string, code: string, ...substitutions: string[]) => string;
 
 /**
- * The draft of the message for a Log row, or null when the row offers none. `when` is the time the message was handled,
- * written for the reader. `t` and `tCode` give the texts in the language of the interface. The texts are plain text
- * for a message: a no-break space that ties words in the interface is a plain space here.
+ * The draft of the message for a Log row, or null when the row offers none. `when` is the time Block Spam handled the
+ * message, written for the reader with its time zone: the Log keeps no time of arrival, and the two can lie hours
+ * apart, so the draft says which one it gives. `t` and `tCode` give the texts in the language of the interface. The
+ * texts are plain text for a message: a no-break space that ties words in the interface is a plain space here. The
+ * line of the server's own summary is written from the findings that were read, never from the stored text as it is.
  */
 export function senderReport(entry: Pick<LogEntry, "sender" | "via" | "test" | "detail" | "reason">, when: string, t: Translate, tCode: TranslateCode): ReportDraft | null {
   const report = reportOf(entry);
@@ -134,14 +143,17 @@ export function senderReport(entry: Pick<LogEntry, "sender" | "via" | "test" | "
     return null;
   }
   const { sender, lines } = report;
-  const plain = (text: string): string => text.replace(/ /g, " ");
+  const plain = (text: string): string => text.replace(/\u00a0/g, " ");
+  const raw = findings(entry.detail)
+    .map((item) => (item.domain === null ? `${item.method}=${item.result}` : `${item.method}=${item.result} (${item.domain})`))
+    .join(", ");
   const body = [
     t("itReportIntro", sender.address),
     "",
     t("itReportFound", when),
     ...lines.map((line, index) => `${index + 1}. ${tCode("itReport", line.code, ...line.args)}`),
     "",
-    t("itReportRaw", entry.detail),
+    t("itReportRaw", raw),
     "",
     t("itReportEffect", sender.domain),
     t("itReportForged", sender.address),

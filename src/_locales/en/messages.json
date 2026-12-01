@@ -1757,6 +1757,15 @@
   "reason_sender_failed_spam": {
     "message": "The sender is on your white list, but the receiving server says the address was forged, so an AI service judged the message: its score is above the cutoff. Nobody was put on the black list"
   },
+  "reason_sender_failed_unsure": {
+    "message": "The sender is on your white list, but a check of the sender in the message says the address was forged. The check is not your mail server’s own word, so the message was sent nowhere and left where it is"
+  },
+  "logCheckFound": {
+    "message": "What the check in the message says: $1"
+  },
+  "logResult_message_only_trusted": {
+    "message": "$1 stays on the white list."
+  },
   "reason_sender_recovered": {
     "message": "The “From” field holds no plain address, and the address it shows is on the white list: the message was left where it is and not sent to an AI service"
   },
@@ -1935,7 +1944,7 @@
     "message": "This message comes from our IT department and is addressed to the IT department that looks after the address $1."
   },
   "itReportFound": {
-    "message": "Our mail server received a message from this address on $1 and marked its sender as not verified. What it found:"
+    "message": "Our mail server marked the sender of a message from this address as not verified. Our mail program handled that message on $1. What the server found:"
   },
   "itReport_spf_fail": {
     "message": "SPF failed: the server that sent the message is not among the servers that $1 allows to send its mail (the SPF record of the domain)."
@@ -1975,6 +1984,12 @@
   },
   "itReport_dmarc_error": {
     "message": "DMARC: the policy of $1 could not be checked (result: $2)."
+  },
+  "itReport_spf_unnamed": {
+    "message": "SPF: the result was “$1”. Our server’s record does not say for which domain."
+  },
+  "itReport_dkim_unnamed": {
+    "message": "DKIM: the result was “$1”. Our server’s record does not say for which domain."
   },
   "itReportRaw": {
     "message": "The result our server recorded: $1"

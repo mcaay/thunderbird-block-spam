@@ -3228,7 +3228,8 @@ const handlers: Handlers = {
   async senderReport({ entry: raw }) {
     need();
     const entry = validateLogEntry(raw, "entry");
-    const when = new Intl.DateTimeFormat(stringsLocale(), { dateStyle: "long", timeStyle: "short" }).format(entry.time);
+    // With the time zone: the reader looks the message up in the logs of another server.
+    const when = new Intl.DateTimeFormat(stringsLocale(), { dateStyle: "long", timeStyle: "long" }).format(entry.time);
     const draft = senderReport(entry, when, t, tCode);
     if (draft === null) {
       throw new ValidationError("entry: this decision offers no message for the sender");

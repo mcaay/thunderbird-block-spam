@@ -233,8 +233,7 @@ export class AppState {
 
   publicDomains: Set<string> = new Set();
   forwardingMailboxes: Set<string> = new Set();
-  /** Which server writes the Authentication-Results headers of each account. */
-  /** The Sent copies that wait for the server of their account, and whose recipients' mail waits with them. */
+  /** The Sent copies that an earlier version kept waiting, and whose recipients' mail waits with them until they are decided. */
   readonly pendingSent: PendingSentCopies;
   /** The senders whose mail passed in a real decision of the log. */
   readonly passed = new PassedIndex();

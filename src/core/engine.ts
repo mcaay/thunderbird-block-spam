@@ -23,7 +23,7 @@ import { NOT_SPAM_SAMPLE_PAYLOAD, SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort } from "./ports";
 import { folderKey, FolderNotFound, sameFolder } from "./ports";
 import { legacyProcessedId, PROCESSED_KEEP_DAYS, processedId } from "./processed";
-import { forwardResolution, reserveThenCheck } from "./recent";
+import { forwardResolution, reserveThenCheck, SENT_TRIES } from "./recent";
 import { isSpam } from "./score";
 import type { AppState, ProcessedKind } from "./state";
 import type { AccessPoint, Entry, FolderRef, ListName, LogEntry, MessageInfo, OutputCap, Scope, Sender, Settings, Target } from "./types";
@@ -741,8 +741,8 @@ export class Engine {
    *   one at a time, and a scan of tens of thousands of messages would take days.
    * - "watch": within SENT_HEADERS_MS. When Thunderbird does not give them in that time, or cannot read them, the author
    *   decides alone, as for the scan, so that a message the user sent always teaches its recipients.
-   * - "strict": in the usual time, and a copy whose headers cannot be read is not known (a copy that an earlier version
-   *   kept waiting, see recheckPendingSent).
+   * - "strict": within SENT_HEADERS_MS too, and a copy whose headers cannot be read is not known (a copy that an earlier
+   *   version kept waiting, see recheckPendingSent).
    */
   private async writtenByUser(message: MessageInfo, own: ReadonlySet<string>, how: "scan" | "watch" | "strict"): Promise<boolean | { error: unknown }> {
     const { state, mail } = this.deps;
@@ -754,7 +754,7 @@ export class Engine {
       let unreadHeaders = false;
       const headers = async (): Promise<Record<string, string[]>> => {
         try {
-          return await mail.headers(message.id, how === "watch" ? SENT_HEADERS_MS : undefined);
+          return await mail.headers(message.id, SENT_HEADERS_MS);
         } catch (error) {
           unreadHeaders = true;
           throw error;
@@ -799,7 +799,7 @@ export class Engine {
    * authors or headers cannot be read now waits for the next watch.
    */
   private async recheckPendingSent(context: Context): Promise<void> {
-    const { state } = this.deps;
+    const { state, now } = this.deps;
     const due = state.pendingSent.all();
     if (due.length === 0) {
       return;
@@ -808,18 +808,31 @@ export class Engine {
     const decided: string[] = [];
     let changed = 0;
     for (const item of due) {
+      /** The copy was decided: it taught its recipients, or teaches nobody. */
+      let settled = false;
       try {
-        const found = await this.matchingCopies(item.accountId, item.messageId, item.copy, (folder) => sent.some((candidate) => sameFolder(candidate, folder)), 1);
+        // A copy without a usable Message-ID is found by its identity, in the folder it was kept in and the Sent folders
+        // of its account.
+        const places = [item.folder, ...sent.filter((folder) => folder.accountId === item.accountId)];
+        const found = await this.matchingCopies(item.accountId, item.messageId, item.copy, (folder) => sent.some((candidate) => sameFolder(candidate, folder)), 1, places);
         const message = found === "ambiguous" ? undefined : (found.find((copy) => sameFolder(copy.folder, item.folder)) ?? found[0]);
         const written = message === undefined ? false : await this.writtenByUser(message, context.own, "strict");
         if (written === true && message !== undefined) {
-          changed += (await this.learnRecipientsOf(message, context.own, "sent")).changed;
-        }
-        if (typeof written === "boolean") {
-          decided.push(item.copy);
+          const learned = await this.learnRecipientsOf(message, context.own, "sent");
+          changed += learned.changed;
+          // A recipient that could not be read may be the one the copy holds mail for: the copy is tried again.
+          settled = learned.unreadable === null;
+        } else {
+          settled = typeof written === "boolean";
         }
       } catch (error) {
         this.warn("A sent message that waited for the server of its account could not be checked again", error);
+      }
+      // A copy that cannot be decided (its authors, its headers or its recipients cannot be read) is tried at as many
+      // watches as a new sent message is, counted in the stored record of tries: then it is forgotten, so that it
+      // neither costs a read at every watch nor holds the mail of its recipients for good.
+      if (settled || state.tries.last(item.copy, "sent", SENT_UNREADABLE_WATCHES, now())) {
+        decided.push(item.copy);
       }
     }
     if (changed > 0) {
@@ -827,6 +840,10 @@ export class Engine {
       await state.saveEntries();
     }
     await state.pendingSent.remove(decided);
+    for (const id of decided) {
+      state.tries.forget(id, SENT_TRIES);
+    }
+    await state.saveTries(now()).catch((error: unknown) => this.warn("The tries of a sent message could not be stored", error));
   }
 
   /** Learns the To, Cc and Bcc recipients of a message the user sent, see learnMessage. */

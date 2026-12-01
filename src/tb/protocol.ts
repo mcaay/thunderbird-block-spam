@@ -138,7 +138,6 @@ export interface Requests {
   signOut: { request: { id: string }; result: { revocationConfirmed: boolean } };
   /** Empties the log and removes the last command; `passed` forgets the senders whose mail passed too, so that a later AI verdict can block them. */
   clearLog: { request: { passed?: boolean }; result: null };
-  /** Forgets which server checks the senders of each account, so that it is learned again from the next messages. */
   exportData: { request: Record<string, never>; result: ExportResult };
   importData: { request: { file: unknown; mode: ImportMode }; result: ImportReply };
   /** Takes the last merge back: removes what it added and puts back what it moved, exactly. */
