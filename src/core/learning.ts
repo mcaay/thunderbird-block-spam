@@ -1,7 +1,7 @@
 // White list learning from recipients and identities. Headers only, no AI.
 
 import { isPublic, ownDomains, parseSender, smartTarget } from "./address";
-import { checkSender, serverOf } from "./authResults";
+import { checkSender, serverWord } from "./authResults";
 import { addEntry, entryKey, liftDeciding, senderEntries } from "./lists";
 import type { EntryMap } from "./lists";
 import type { KeyValueStore } from "./ports";
@@ -212,8 +212,8 @@ export async function sentByUser(
   if (!all.every((author) => author !== null && own.has(author.address))) {
     return false;
   }
-  const serverId = serverOf(read);
-  return all.every((author) => author !== null && checkSender(read["authentication-results"], author, true, serverId).kind === "verified");
+  const word = serverWord(read);
+  return all.every((author) => author !== null && checkSender(word.values, author, true, word.serverId).kind === "verified");
 }
 
 /**

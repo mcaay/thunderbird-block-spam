@@ -2,7 +2,7 @@
 
 import { RELAY_BRANDS, RELAY_SERVICES } from "../data/relayServices";
 import { addressLike, isPublic, normalizeAddress, parseSender, smartTarget } from "./address";
-import { checkSender, explicitFailure, serverOf, trustFailure } from "./authResults";
+import { checkSender, explicitFailure, serverWord, trustFailure } from "./authResults";
 import { isAvailable, runChain, verdictHolds } from "./chain";
 import type { ChainResult, Verdict } from "./chain";
 import { accountAsksAi, accountProtected, resolveProtectedFolders, resolveSentFolders } from "./folders";
@@ -913,9 +913,8 @@ export class MessageReader {
     } catch {
       return { kind: "unreadable" };
     }
-    const results = headers["authentication-results"];
-    const serverId = serverOf(headers);
-    const summary = whiteListed ? trustFailure(results, checked, serverId) : explicitFailure(results, checked, serverId);
+    const word = serverWord(headers);
+    const summary = whiteListed ? trustFailure(word.values, checked, word.serverId) : explicitFailure(word.values, checked, word.serverId);
     return summary === null ? null : { kind: "failed", summary };
   }
 
@@ -1198,8 +1197,8 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
       return;
     }
     try {
-      const headers = await read;
-      if (explicitFailure(headers["authentication-results"], checked, serverOf(headers)) !== null) {
+      const word = serverWord(await read);
+      if (explicitFailure(word.values, checked, word.serverId) !== null) {
         entry.forged = true;
       }
     } catch {
@@ -1633,6 +1632,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     // harmless never makes its sender unchecked. Such a pass is marked on its entry while the switch is off too.
     const trusting = state.settings.trustPassedSenders;
     const sender = effective.sender;
+    const word = headers === null ? null : serverWord(headers);
     const verifiedPass =
       !observing() &&
       sender !== null &&
@@ -1641,10 +1641,10 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
       effective.authors === undefined &&
       effective.forwarder === null &&
       payload.textUnread !== true &&
-      headers !== null &&
+      word !== null &&
       !isRelay(sender) &&
       !(await reader.carriedForOthers(sender)) &&
-      checkSender(headers["authentication-results"], sender, true, serverOf(headers)).kind === "verified";
+      checkSender(word.values, sender, true, word.serverId).kind === "verified";
     const direct = verifiedPass && trusting && state.trustPasses.has({ kind: "address", value: sender.address });
     if (verifiedPass) {
       entry.verifiedPass = true;
@@ -1688,10 +1688,10 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   if (headers === null) {
     return finish("spam", "junk", REASONS.aiUnread, "");
   }
-  const serverId = serverOf(headers);
-  const check = checkSender(headers["authentication-results"], sender, true, serverId);
+  const word = serverWord(headers);
+  const check = checkSender(word.values, sender, true, word.serverId);
   if (check.kind === "unverified") {
-    if (explicitFailure(headers["authentication-results"], sender, serverId) !== null) {
+    if (explicitFailure(word.values, sender, word.serverId) !== null) {
       // The server says the From was forged: the Log row moves the message back without trusting anybody.
       entry.forged = true;
     }
@@ -1838,8 +1838,8 @@ async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readon
       }
       const read = await headers();
       const authors = await fromAuthors(read, copy.author, parse);
-      const serverId = serverOf(read);
-      return trustedAll(authors) && authors.every((author) => trustFailure(read["authentication-results"], author, serverId) === null);
+      const word = serverWord(read);
+      return trustedAll(authors) && authors.every((author) => trustFailure(word.values, author, word.serverId) === null);
     } catch {
       return "unknown";
     }

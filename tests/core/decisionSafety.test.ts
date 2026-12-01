@@ -345,6 +345,47 @@ describe("an AI verdict lists a sender only with the word of the account's serve
     expect(h.log()[0]).toMatchObject({ outcome: "spam", reason: "ai-unverified" });
   });
 
+  it("lists the sender of spam that the server redirected from another mailbox, by what it found at the first pass", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    // The second pass writes only its verdict on the chain; the first pass's findings stand in the set it sealed.
+    const redirected = (domain: string, over: Record<string, string[]> = {}): Record<string, string[]> => ({
+      "authentication-results": [`${SERVER}; arc=pass ("mycompany.example:s=dkim:i=1")`],
+      "arc-authentication-results": [`i=1; ${SERVER}; dkim=pass header.d=${domain} header.s=s1 header.b=AbCd; dmarc=pass (policy=none) header.from=${domain}; spf=pass smtp.mailfrom=bounce@${domain}`],
+      "arc-seal": ["i=1; s=dkim; d=mycompany.example; t=1764576240; a=rsa-sha256; cv=none; b=AbCd=="],
+      ...over,
+    });
+    const listed = h.mail.put(INBOX1, { author: "cold@outreach.example", date: arrived(h), headers: redirected("outreach.example") });
+    // The server could not confirm its seal, or the seal is of another domain: the message moves, and nobody is listed.
+    const rejected = h.mail.put(INBOX1, { author: "sales@rival.example", date: arrived(h), headers: redirected("rival.example", { "authentication-results": [`${SERVER}; arc=reject`] }) });
+    const foreign = h.mail.put(INBOX1, { author: "billing@victim.example", date: arrived(h), headers: redirected("victim.example", { "arc-seal": ["i=1; s=k; d=attacker.example; cv=none; b=AbCd=="] }) });
+    await h.engine.tick();
+    expect(h.mail.ids(JUNK1)).toEqual([listed.id, rejected.id, foreign.id]);
+    expect(blackEntries(h)).toEqual(["cold@outreach.example"]);
+    expect(h.log().map((entry) => entry.reason)).toEqual(["ai-above", "ai-unverified", "ai-unverified"]);
+  });
+
+  it("sends a redirected message to the AI when the first pass failed the From of a sender on the white list", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.97;
+    h.state.addEntry({ list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent" }, 1);
+    const headers = (results: string): Record<string, string[]> => ({
+      "authentication-results": [`${SERVER}; arc=pass`],
+      "arc-authentication-results": [`i=1; ${SERVER}; ${results}`],
+      "arc-seal": ["i=1; s=dkim; d=mycompany.example; cv=none; b=AbCd=="],
+    });
+    const forged = h.mail.put(INBOX1, { author: "ceo@customer.example", date: arrived(h), headers: headers("dkim=none; spf=fail smtp.mailfrom=attacker.example; dmarc=fail header.from=customer.example") });
+    const real = h.mail.put(INBOX1, { author: "anna@customer.example", date: arrived(h), headers: headers("dkim=pass header.d=customer.example; dmarc=pass header.from=customer.example") });
+    await h.engine.tick();
+    expect(h.mail.ids(JUNK1)).toEqual([forged.id]);
+    expect(h.mail.ids(INBOX1)).toEqual([real.id]);
+    expect(h.log()).toMatchObject([
+      { sender: "ceo@customer.example", outcome: "spam", reason: "sender-failed-spam", detail: "dkim=none, spf=fail smtp.mailfrom=attacker.example, dmarc=fail header.from=customer.example", forged: true },
+      { sender: "anna@customer.example", outcome: "trusted", reason: "white-domain" },
+    ]);
+    expect(blackEntries(h)).toEqual([]);
+  });
+
   it("lists only the address when the server established a host below the registrable domain", async () => {
     const h = await ready();
     h.ai.replies["*"] = 0.97;

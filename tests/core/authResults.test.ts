@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseSender } from "../../src/core/address";
-import { checkSender, explicitFailure, NO_HEADER, NO_ID, parseAuthenticationResults, receivingDomains, receivingServer, serverOf, trustFailure } from "../../src/core/authResults";
+import { checkSender, explicitFailure, NO_HEADER, NO_ID, parseAuthenticationResults, receivingDomains, receivingServer, serverOf, serverWord, trustFailure } from "../../src/core/authResults";
 import type { Sender } from "../../src/core/types";
 
 function sender(address: string): Sender {
@@ -326,5 +326,96 @@ describe("the Authentication-Results headers of the account's server", () => {
     // Another server's newest header, or none, says nothing.
     expect(trustFailure([failed], supplier, null)).toBeNull();
     expect(trustFailure([failed], supplier, NO_HEADER)).toBeNull();
+  });
+});
+
+describe("a message the receiving server took in twice: delivered to one mailbox and redirected to another", () => {
+  // The shapes of a server that seals what it takes in (ARC) and, at the second pass, writes only its verdict on the chain.
+  const second = 'mx.mycompany.example; arc=pass ("mycompany.example:s=dkim:i=1")';
+  const first =
+    "i=1; mx.mycompany.example; dkim=pass header.d=supplier.example header.s=s1 header.b=AbCd; dmarc=pass (policy=none) header.from=supplier.example; spf=pass (mx.mycompany.example: domain of invoices@supplier.example designates 198.51.100.7 as permitted sender) smtp.mailfrom=invoices@supplier.example";
+  const seal = (instance: number, domain: string): string => `i=${instance}; s=dkim; d=${domain}; t=1764576240; a=rsa-sha256; cv=${instance === 1 ? "none" : "pass"}; b=AbCdEf==`;
+  const message = (over: Record<string, string[]> = {}): Record<string, string[]> => ({
+    "authentication-results": [second],
+    "arc-authentication-results": [first],
+    "arc-seal": [seal(1, "mycompany.example")],
+    received: [HOP],
+    ...over,
+  });
+  const verifies = (headers: Record<string, string[]>, who: Sender = supplier) => {
+    const word = serverWord(headers);
+    return checkSender(word.values, who, true, word.serverId);
+  };
+
+  it("reads what the server found at the first pass, in the result it sealed with its own domain", () => {
+    expect(serverWord(message()).serverId).toBe(OWN);
+    expect(verifies(message())).toEqual({ kind: "verified", domain: true });
+    // The header of the second pass alone verifies nobody.
+    expect(checkSender([second], supplier, true, OWN)).toMatchObject({ kind: "unverified" });
+    // A seal of a host of the server's own domain counts as well.
+    expect(verifies(message({ "arc-seal": [seal(1, "mx.mycompany.example")] }))).toEqual({ kind: "verified", domain: true });
+  });
+
+  it("keeps to the server's own header for a message it took in once", () => {
+    const direct = ["mx.mycompany.example; dkim=none; spf=fail smtp.mailfrom=victim.example; dmarc=fail header.from=victim.example; arc=pass"];
+    const forged = "i=1; mx.mycompany.example; dkim=pass header.d=victim.example; dmarc=pass header.from=victim.example";
+    const headers = message({ "authentication-results": direct, "arc-authentication-results": [forged] });
+    expect(serverWord(headers).values).toBe(direct);
+    expect(verifies(headers, victim)).toMatchObject({ kind: "unverified" });
+    // Without an ARC chain at all nothing changes.
+    expect(serverWord({ "authentication-results": [second], received: [HOP] }).values).toEqual([second]);
+  });
+
+  it("takes nothing when the server did not confirm the chain", () => {
+    for (const verdict of ["arc=reject", "arc=fail", "arc=none", "arc=temperror", "none"]) {
+      expect(verifies(message({ "authentication-results": [`mx.mycompany.example; ${verdict}`] })), verdict).toMatchObject({ kind: "unverified" });
+    }
+    // Nor when another header in the server's name stands below its own, or the newest header is not the server's.
+    expect(verifies(message({ "authentication-results": [second, second] }))).toMatchObject({ kind: "unverified" });
+    expect(verifies(message({ received: [HOP.replace("by mx.mycompany.example", "by mx.elsewhere.example")] }))).toEqual({ kind: "unknown", why: "foreign" });
+    expect(verifies(message({ "authentication-results": ["arc=pass"] }))).toEqual({ kind: "unknown", why: "unnamed" });
+  });
+
+  it("never takes a seal of another domain, also when its results name the server", () => {
+    // Anybody can seal results they wrote themselves, with a valid chain of their own.
+    expect(verifies(message({ "arc-seal": [seal(1, "attacker.example")] }))).toMatchObject({ kind: "unverified" });
+    expect(verifies(message({ "arc-seal": [seal(1, "mycompany.example.attacker.example")] }))).toMatchObject({ kind: "unverified" });
+    // Results that name another server, under the server's own seal, are not the server's own findings.
+    expect(verifies(message({ "arc-authentication-results": [first.replace("mx.mycompany.example;", "mx.attacker.example;")] }))).toMatchObject({ kind: "unverified" });
+  });
+
+  it("reads only the set with the highest instance, which the server sealed last", () => {
+    const upstream = "i=1; mx.sender.example; arc=none";
+    const own = first.replace("i=1;", "i=2;");
+    // An earlier set of the sender's own provider below the server's.
+    expect(verifies(message({ "arc-authentication-results": [own, upstream], "arc-seal": [seal(2, "mycompany.example"), seal(1, "sender.example")] }))).toEqual({ kind: "verified", domain: true });
+    expect(verifies(message({ "arc-authentication-results": [upstream, own], "arc-seal": [seal(1, "sender.example"), seal(2, "mycompany.example")] }))).toEqual({ kind: "verified", domain: true });
+    // A set above the server's own is somebody else's: the server's earlier set is not read past it.
+    const above = "i=2; mx.mycompany.example; dkim=pass header.d=victim.example; dmarc=pass header.from=victim.example";
+    const failed = "i=1; mx.mycompany.example; dkim=none; dmarc=fail header.from=victim.example";
+    expect(verifies(message({ "arc-authentication-results": [above, failed], "arc-seal": [seal(2, "attacker.example"), seal(1, "mycompany.example")] }), victim)).toMatchObject({ kind: "unverified" });
+  });
+
+  it("takes nothing from a chain it cannot read", () => {
+    const twice = { "arc-authentication-results": [first, first.replace("supplier.example", "victim.example")] };
+    expect(verifies(message(twice))).toMatchObject({ kind: "unverified" });
+    expect(verifies(message({ "arc-seal": [seal(1, "mycompany.example"), seal(1, "mycompany.example")] }))).toMatchObject({ kind: "unverified" });
+    expect(verifies(message({ "arc-seal": [] }))).toMatchObject({ kind: "unverified" });
+    expect(verifies(message({ "arc-seal": [seal(2, "mycompany.example")] }))).toMatchObject({ kind: "unverified" });
+    expect(verifies(message({ "arc-seal": ["s=dkim; d=mycompany.example; cv=none; b=x"] }))).toMatchObject({ kind: "unverified" });
+    expect(verifies(message({ "arc-seal": ["i=1; d=mycompany.example; d=attacker.example; cv=none; b=x"] }))).toMatchObject({ kind: "unverified" });
+    expect(verifies(message({ "arc-authentication-results": [first.replace("i=1;", "")] }))).toMatchObject({ kind: "unverified" });
+    expect(verifies(message({ "arc-authentication-results": [first, "no instance; mx.mycompany.example; dkim=pass header.d=supplier.example"] }))).toMatchObject({ kind: "unverified" });
+    expect(verifies(message({ "arc-authentication-results": [first.replace("i=1;", "i=99;")], "arc-seal": [seal(99, "mycompany.example")] }))).toMatchObject({ kind: "unverified" });
+  });
+
+  it("lets a failure of the first pass keep the white list from trusting a From", () => {
+    const failed = "i=1; mx.mycompany.example; dkim=none; spf=fail smtp.mailfrom=attacker.example; dmarc=fail header.from=supplier.example";
+    const word = serverWord(message({ "arc-authentication-results": [failed] }));
+    expect(explicitFailure(word.values, supplier, word.serverId)).toBe("dkim=none, spf=fail smtp.mailfrom=attacker.example, dmarc=fail header.from=supplier.example");
+    expect(trustFailure(word.values, supplier, word.serverId)).not.toBeNull();
+    // What the first pass passed is no failure.
+    const passed = serverWord(message());
+    expect(trustFailure(passed.values, supplier, passed.serverId)).toBeNull();
   });
 });

@@ -406,6 +406,98 @@ export function serverOf(headers: Readonly<Record<string, string[]>>): string | 
   return receivingServer(headers["authentication-results"], headers["received"]);
 }
 
+/** The highest instance an ARC set may carry (RFC 8617). */
+const ARC_INSTANCES = 50;
+
+/** The instance (i=N) that starts the value of an ARC-Authentication-Results header, and the rest of the value. */
+function arcResults(value: string): { instance: number; rest: string } | null {
+  const match = /^\s*i\s*=\s*(\d{1,2})\s*;/.exec(value);
+  const instance = match === null ? 0 : Number(match[1]);
+  return match === null || instance < 1 || instance > ARC_INSTANCES ? null : { instance, rest: value.slice(match[0].length) };
+}
+
+/** The instance (i=) and the signing domain (d=) of an ARC-Seal header, each null when the value does not give exactly one. */
+function arcSeal(value: string): { instance: number | null; domain: string | null } {
+  const tags = new Map<string, string[]>();
+  for (const part of value.split(";")) {
+    const at = part.indexOf("=");
+    if (at > 0) {
+      const name = part.slice(0, at).trim().toLowerCase();
+      tags.set(name, [...(tags.get(name) ?? []), part.slice(at + 1).trim()]);
+    }
+  }
+  const one = (name: string): string | null => (tags.get(name)?.length === 1 ? (tags.get(name)?.[0] ?? null) : null);
+  const instance = /^\d{1,2}$/.test(one("i") ?? "") ? Number(one("i")) : null;
+  const domain = one("d");
+  return { instance: instance !== null && instance >= 1 && instance <= ARC_INSTANCES ? instance : null, domain: domain === null ? null : normalizeDomain(domain.replace(/\.$/, "")) };
+}
+
+/**
+ * What the receiving server found at the first of two passes, for a message it took in twice: delivered to one
+ * mailbox and redirected from there to another on the same server (a Sieve redirect, a forward). At the second pass
+ * such a server removes the header of the first one and writes a header that holds only its verdict on the ARC chain
+ * (`arc=pass`), because it checks no sender of mail it hands to itself. What it found at the first pass stands in the
+ * ARC-Authentication-Results header that it sealed then. That value, without its instance, is returned when all of
+ * this holds, and null otherwise:
+ * - the newest Authentication-Results header is the receiving server's own (`serverId`, see receivingServer), the only
+ *   one in its name, says `arc=pass`, and holds no DKIM, SPF or DMARC result: the server validated every seal of the
+ *   chain, and said nothing else;
+ * - the ARC set with the highest instance has exactly one ARC-Authentication-Results and exactly one ARC-Seal;
+ * - that ARC-Authentication-Results names the receiving server, and that seal is signed with a domain of the server's
+ *   own registrable domain: only the server holds that key, so the set is its own, and nobody else could have put a
+ *   set above it without breaking the chain the server just validated.
+ * A seal of any other domain is never taken, also when its results name the server: anybody can seal results they
+ * wrote themselves.
+ */
+function firstPassResults(headers: Readonly<Record<string, string[]>>, serverId: string | null): string | null {
+  if (serverId === null || serverId === NO_HEADER || serverId === NO_ID) {
+    return null;
+  }
+  const own = serverHeaders(headers["authentication-results"], serverId);
+  const results = own?.length === 1 ? (own[0]?.results ?? []) : [];
+  if (!results.some((item) => item.method === "arc" && item.result === "pass") || results.some((item) => item.method === "dkim" || item.method === "spf" || item.method === "dmarc")) {
+    return null;
+  }
+  const sets = (headers["arc-authentication-results"] ?? []).map(arcResults);
+  const seals = (headers["arc-seal"] ?? []).map(arcSeal);
+  if (sets.includes(null) || seals.some((seal) => seal.instance === null)) {
+    // A header of the chain that cannot be read: which set is the newest is not known.
+    return null;
+  }
+  const highest = Math.max(0, ...sets.map((set) => set?.instance ?? 0), ...seals.map((seal) => seal.instance ?? 0));
+  const newest = sets.filter((set) => set?.instance === highest);
+  const sealed = seals.filter((seal) => seal.instance === highest);
+  const set = newest[0];
+  const seal = sealed[0];
+  if (newest.length !== 1 || sealed.length !== 1 || set === null || set === undefined || seal === undefined || seal.domain === null) {
+    return null;
+  }
+  const host = normalizeDomain(serverId.replace(/\.$/, ""));
+  if (host === null || registrableDomain(seal.domain) !== registrableDomain(host)) {
+    return null;
+  }
+  return (parseAuthenticationResults(set.rest).authservId ?? NO_ID) === serverId ? set.rest : null;
+}
+
+/** What a message carries of the receiving server's word about its sender: the server, and the header values that hold its results. */
+interface ServerWord {
+  /** See receivingServer. */
+  serverId: string | null;
+  /** The Authentication-Results headers of the message, or the one result of the server's first pass (see firstPassResults). */
+  values: readonly string[] | undefined;
+}
+
+/**
+ * The receiving server's word about the sender of a message, from the headers Thunderbird gives: its
+ * Authentication-Results headers, or, for a message the server took in twice, what it found at the first pass (see
+ * firstPassResults). Everything that asks whether the server verified or failed a sender reads this.
+ */
+export function serverWord(headers: Readonly<Record<string, string[]>>): ServerWord {
+  const serverId = serverOf(headers);
+  const first = firstPassResults(headers, serverId);
+  return { serverId, values: first === null ? headers["authentication-results"] : [first] };
+}
+
 /**
  * The headers in the name of the receiving server: from the top, as long as they carry its id. Null when the newest
  * header is somebody else's.
