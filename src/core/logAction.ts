@@ -27,12 +27,32 @@ export function serverFailedSender(entry: { reason?: string }): boolean {
 }
 
 /**
- * A decision about a message of a sender on the white list that a check failed: by the receiving server's own word
- * (see serverFailedSender), or by a check that is not its own word (REASONS.senderFailedUnsure). Its Log row never
- * lists anybody: the sender is one the user writes to.
+ * A decision about a message of a sender on the white list that the receiving server took in twice, and whose word
+ * about the sender cannot be read (owner decision of 2026-12-02): left without a verdict (REASONS.senderUnchecked),
+ * passed by an AI service (senderUncheckedPassed) or called spam by one (senderUncheckedSpam). The detail of such an
+ * entry is the server's verdict on the chain that carries its first pass.
+ */
+export function uncheckedSender(entry: { reason?: string }): boolean {
+  return entry.reason === REASONS.senderUnchecked || entry.reason === REASONS.senderUncheckedPassed || entry.reason === REASONS.senderUncheckedSpam;
+}
+
+/**
+ * A decision about a message of a sender on the white list that a check kept from being trusted: the receiving
+ * server's own word failed it (see serverFailedSender) or says nothing of it (see uncheckedSender), or a check that is
+ * not the server's own word failed it (REASONS.senderFailedUnsure). Its Log row never lists anybody: the sender is one
+ * the user writes to.
  */
 export function failedTrustedSender(entry: { reason?: string }): boolean {
-  return serverFailedSender(entry) || entry.reason === REASONS.senderFailedUnsure;
+  return serverFailedSender(entry) || uncheckedSender(entry) || entry.reason === REASONS.senderFailedUnsure;
+}
+
+/**
+ * A decision that sent a message to Spam because its From names several authors (REASONS.severalAuthorsSpam, owner
+ * decision of 2026-12-02). Its Log row only moves the message, back to the Inbox or, when the decision moved nothing,
+ * to Spam: whom the message is from is not known, so nobody is trusted or blocked from it.
+ */
+export function severalAuthorsSpam(entry: { reason?: string }): boolean {
+  return entry.reason === REASONS.severalAuthorsSpam;
 }
 
 /**
@@ -62,10 +82,15 @@ export function fittingAction(entry: Pick<LogEntry, "outcome" | "action" | "test
   if (entry.test || entry.sender === "" || (entry.messageId === "" && entry.copy === undefined) || entry.outcome === "error") {
     return null;
   }
-  if (entry.reason === REASONS.senderFailedSpam && (entry.action === "junk" || entry.action === "screening") && entry.observed !== true) {
+  if ((entry.reason === REASONS.senderFailedSpam || entry.reason === REASONS.senderUncheckedSpam) && (entry.action === "junk" || entry.action === "screening") && entry.observed !== true) {
     // An AI verdict moved a message whose From the server failed although the white list holds its sender: it goes
     // back to the Inbox, and the lists stay as they are.
     return "inbox";
+  }
+  if (severalAuthorsSpam(entry)) {
+    // A From of several authors: the message goes back to the Inbox when the decision moved it, and to Spam when it
+    // moved nothing (observation mode, no folder to move to). The lists stay as they are.
+    return (entry.action === "junk" || entry.action === "screening") && entry.observed !== true ? "inbox" : "spam";
   }
   if (onlyMovesMessage(entry)) {
     return "spam";
@@ -93,8 +118,9 @@ export function fittingAction(entry: Pick<LogEntry, "outcome" | "action" | "test
  */
 export function secondAction(entry: Parameters<typeof fittingAction>[0]): LogAction | null {
   const fitting = fittingAction(entry);
-  if (failedTrustedSender(entry)) {
-    // The sender is on the white list already, and is never blocked from such a row.
+  if (failedTrustedSender(entry) || severalAuthorsSpam(entry)) {
+    // The sender is on the white list already, and is never blocked from such a row. Nor is anybody listed from the
+    // row of a From of several authors.
     return null;
   }
   if (fitting === "inbox") {
@@ -159,6 +185,8 @@ export interface LogOffer {
   recovered?: boolean;
   /** For "message" back to the Inbox: the sender is on the white list already (see failedTrustedSender), and stays there. */
   trusted?: boolean;
+  /** For "message": the From of the message names several authors (see severalAuthorsSpam). */
+  several?: boolean;
 }
 
 /**
@@ -220,6 +248,9 @@ export function logOffer(
   if (action === "spam" || action === "inbox") {
     // Only the message moves: the sender keeps whatever the lists say about it.
     const offer: LogOffer = { action, change: "message", list, target: { kind: "address", value: sender.address }, scope: state.newEntryScope(entry.accountId), behind: null };
+    if (severalAuthorsSpam(entry)) {
+      return { ...offer, several: true };
+    }
     if (action === "spam" && entry.unread === true) {
       return { ...offer, unread: true };
     }
@@ -277,10 +308,14 @@ export function applyLogAction(
   ownAddresses: ReadonlySet<string>,
   now: number,
 ): LogActionPlan {
-  if ((onlyMovesMessage(entry) && action !== "spam" && !(action === "inbox" && failedTrustedSender(entry))) || (entry.recovered === true && action === "block")) {
+  if (
+    (onlyMovesMessage(entry) && action !== "spam" && !(action === "inbox" && failedTrustedSender(entry))) ||
+    (severalAuthorsSpam(entry) && action !== "spam" && action !== "inbox") ||
+    (entry.recovered === true && action === "block")
+  ) {
     // Such a row only moves the message, to Junk or, after an AI verdict about a sender on the white list, back to
-    // the Inbox: nothing is listed for it, whatever is asked. Nor does Block ever list the address found in a From
-    // that holds no plain address.
+    // the Inbox: nothing is listed for it, whatever is asked. So it is for a From of several authors. Nor does Block
+    // ever list the address found in a From that holds no plain address.
     throw new ValidationError("action: this decision only moves its message");
   }
   const sender = parseSender(entry.sender);

@@ -484,4 +484,36 @@ describe("a message the receiving server took in twice: delivered to one mailbox
     const passed = serverWord(message());
     expect(trustFailure(passed.values, supplier, passed.serverId)).toBeNull();
   });
+
+  it("keeps the white list from trusting a From when the first pass cannot be read: the second pass checked nobody", () => {
+    // Owner decision of 2026-12-02: whoever sends the message can break the chain that carries the first pass.
+    const failure = (over: Record<string, string[]>) => {
+      const word = serverWord(message(over));
+      return trustFailure(word.values, supplier, word.serverId);
+    };
+    // The server rejected the chain, or could not judge it.
+    expect(failure({ "authentication-results": ["mx.mycompany.example; arc=reject (signature check failed: fail, {[1] = sig:supplier.example:reject})"] })).toEqual({ summary: "arc=reject", byServer: true, unchecked: true });
+    expect(failure({ "authentication-results": ["mx.mycompany.example; arc=fail"] })).toEqual({ summary: "arc=fail", byServer: true, unchecked: true });
+    expect(failure({ "authentication-results": ["mx.mycompany.example; arc=temperror"] })).toMatchObject({ byServer: true, unchecked: true });
+    // It accepted the chain, but the newest set is not its own, or cannot be read.
+    expect(failure({ "arc-seal": [seal(1, "attacker.example")] })).toEqual({ summary: "arc=pass", byServer: true, unchecked: true });
+    expect(failure({ "arc-seal": [] })).toMatchObject({ summary: "arc=pass", unchecked: true });
+    expect(failure({ "arc-authentication-results": [first, first] })).toMatchObject({ summary: "arc=pass", unchecked: true });
+    // A header in the server's name that the sender put below its own keeps the first pass from being read, and clears nothing.
+    const below = "mx.mycompany.example; dkim=pass header.d=supplier.example; dmarc=pass header.from=supplier.example";
+    expect(failure({ "authentication-results": [second, below] })).toEqual({ summary: "arc=pass", byServer: true, unchecked: true });
+    // A message that passed three times: the newest set is the one of the second pass, which checked nobody either.
+    expect(failure({ "arc-authentication-results": ["i=2; mx.mycompany.example; arc=pass", first], "arc-seal": [seal(2, "mycompany.example"), seal(1, "mycompany.example")] })).toMatchObject({ summary: "arc=pass", unchecked: true });
+    // Not a second pass: the server checked the sender, the message carries no chain, or the header says nothing at all.
+    expect(trustFailure(["mx.mycompany.example; dkim=pass header.d=supplier.example; dmarc=pass header.from=supplier.example; arc=reject"], supplier, OWN)).toBeNull();
+    expect(trustFailure(["mx.mycompany.example; spf=softfail smtp.mailfrom=supplier.example; arc=reject"], supplier, OWN)).toBeNull();
+    expect(trustFailure(["mx.mycompany.example; arc=none"], supplier, OWN)).toBeNull();
+    expect(trustFailure(["mx.mycompany.example; none"], supplier, OWN)).toBeNull();
+    expect(trustFailure(["mx.mycompany.example; auth=pass smtp.auth=anna"], supplier, OWN)).toBeNull();
+    // Not the receiving server's own word: a header of another server, or one that cannot be read to its end.
+    expect(trustFailure(["mx.filter.example; arc=reject"], supplier, null)).toBeNull();
+    expect(trustFailure(["mx.mycompany.example; arc=reject (never closed"], supplier, OWN)).toEqual({ summary: "none", byServer: false });
+    // A verdict that is no single word is not shown as one.
+    expect(trustFailure(['mx.mycompany.example; arc="reject; dmarc=pass"'], supplier, OWN)).toBeNull();
+  });
 });

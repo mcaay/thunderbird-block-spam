@@ -510,7 +510,7 @@
     "message": "Scan your sent mail"
   },
   "step1Text": {
-    "message": "Everyone you have written to goes on the white list, so their mail is not moved and not sent to an AI service, unless your mail server says a message was forged in their name."
+    "message": "Everyone you have written to goes on the white list, so their mail is not moved and not sent to an AI service, unless your mail server says a message was forged in their name, or checked no sender of a message redirected from another mailbox."
   },
   "step2Title": {
     "message": "Add an AI service (optional)"
@@ -1221,7 +1221,7 @@
     "message": "Problems: $1"
   },
   "listsHint": {
-    "message": "Mail from senders on the white list is not treated as spam and not sent to an AI service. The exception is a message your mail server says was forged in such a sender’s name: an AI service scores it, and nobody is put on the black list for it. Mail from senders on the black list goes to the Spam folder. An address entry beats a domain entry."
+    "message": "Mail from senders on the white list is not treated as spam and not sent to an AI service. The exceptions are a message your mail server says was forged in such a sender’s name, and a message redirected from another mailbox for which what the server found about its sender cannot be read: an AI service scores them, and nobody is put on the black list for them. Mail from senders on the black list goes to the Spam folder. An address entry beats a domain entry."
   },
   "listsMore": {
     "message": "A sender is matched by address first, then by domain. A blocked address stays blocked inside a trusted domain, and a trusted person passes inside a blocked domain. The white list is filled from your sent mail and also holds senders you trusted by hand. The black list holds senders you blocked and senders an AI service scored as spam."
@@ -1706,6 +1706,15 @@
   "reason_several_authors": {
     "message": "The “From” field names several senders, one of them on a list, so the message was left where it is and not sent to an AI service"
   },
+  "reason_several_authors_spam": {
+    "message": "The “From” field names several senders, which ordinary mail does not do, so the message is treated as spam without asking an AI service. Nobody was put on the black list"
+  },
+  "logTitle_move_inbox_several": {
+    "message": "The “From” field of this message names several senders: only the message goes back to the Inbox, and nobody is put on the white list."
+  },
+  "logTitle_move_junk_several": {
+    "message": "The “From” field of this message names several senders: only the message is moved to the Spam folder, and nobody is put on the black list."
+  },
   "reason_forward_unresolved": {
     "message": "The original sender of a forwarded message could not be found, so it was left where it is and not sent to an AI service"
   },
@@ -1719,10 +1728,10 @@
     "message": "Never send it to an AI service"
   },
   "notifyFailedSender": {
-    "message": "The receiving server says this message was not sent by $1: it was moved to Spam, and $1 stays on the white list."
+    "message": "The receiving server did not confirm that $1 sent this message: it was moved to Spam, and $1 stays on the white list."
   },
   "logTitle_move_junk_failed": {
-    "message": "The receiving server says this message was not sent by $1: only the message is moved to the Spam folder, and $1 stays on the white list."
+    "message": "The receiving server did not confirm that $1 sent this message: only the message is moved to the Spam folder, and $1 stays on the white list."
   },
   "logResult_message_only": {
     "message": "$1 was not put on the black list."
@@ -1759,6 +1768,15 @@
   },
   "reason_sender_failed_unsure": {
     "message": "The sender is on your white list, but a check of the sender in the message says the address was forged. The check is not your mail server’s own word, so the message was sent nowhere and left where it is"
+  },
+  "reason_sender_unchecked": {
+    "message": "The sender is on your white list, but the message was redirected from another mailbox and what the receiving server found about its sender cannot be read, and there was no AI verdict: the message was left where it is"
+  },
+  "reason_sender_unchecked_passed": {
+    "message": "The sender is on your white list, but the message was redirected from another mailbox and what the receiving server found about its sender cannot be read, so an AI service judged the message: its score is not above the cutoff, and the message was left where it is"
+  },
+  "reason_sender_unchecked_spam": {
+    "message": "The sender is on your white list, but the message was redirected from another mailbox and what the receiving server found about its sender cannot be read, so an AI service judged the message: its score is above the cutoff. Nobody was put on the black list"
   },
   "logCheckFound": {
     "message": "What the check in the message says: $1"
@@ -1935,7 +1953,7 @@
     "message": "What the receiving server found: $1"
   },
   "logTitle_move_inbox_failed": {
-    "message": "The receiving server says this message was not sent by $1: only the message goes back to the Inbox, and $1 stays on the white list."
+    "message": "The receiving server did not confirm that $1 sent this message: only the message goes back to the Inbox, and $1 stays on the white list."
   },
   "itReportSubject": {
     "message": "Mail from $1 fails sender verification"
@@ -2163,7 +2181,7 @@
     "message": "Privacy"
   },
   "overviewPrivacy": {
-    "message": "Your lists, settings and log stay in your Thunderbird profile; only the prompt goes to your AI services, with every message and with the sample emails of their test, also right after you save one. By itself, Block Spam sends only mail from unknown senders, those on neither list, and only to the AI services you added. The exceptions are a message you score yourself as a test, a message in the name of a sender on your white list that your mail server says was forged, and, with a forwarding mailbox, a forward whose original sender is not found."
+    "message": "Your lists, settings and log stay in your Thunderbird profile; only the prompt goes to your AI services, with every message and with the sample emails of their test, also right after you save one. By itself, Block Spam sends only mail from unknown senders, those on neither list, and only to the AI services you added. The exceptions are a message you score yourself as a test, a message in the name of a sender on your white list that your mail server says was forged or, after a redirect from another mailbox, whose sender it did not check, and, with a forwarding mailbox, a forward whose original sender is not found."
   },
   "privacyProvider": {
     "message": "What an AI service does with the mail it receives is governed by its provider’s terms. Mail stays on this computer only when every AI service that may get it runs here, the model behind it included: the next service in the list gets the mail when one does not answer, and a local bridge to a cloud service sends it on."
@@ -2541,7 +2559,7 @@
     "message": "What is sent: the address of the sender, the Reply\u2011To address if there is one and the addresses of the recipients, all without names, the subject, the date and the first 20,000 characters of the text as the sender wrote it, which can hold names, signatures and quoted earlier messages. Attachments, remote content and other headers are never sent. Unknown senders are everyone you have not written to, also shops, banks and services: each of their messages is sent. Wholly encrypted mail stays on this computer, while a partly encrypted message can send its addresses, subject and date and the text outside the encrypted part. To keep a sender’s mail on this computer, trust it. Your prompt goes with every message, and with the built\u2011in sample emails that test the service, also right after you save it."
   },
   "consentNever": {
-    "message": "While mail is filtered, mail from senders on either list is not sent anywhere. The exceptions are a message you score yourself as a test, a message in the name of a sender on your white list that your mail server says was forged, and, with a forwarding mailbox, a forward whose original sender is not found."
+    "message": "While mail is filtered, mail from senders on either list is not sent anywhere. The exceptions are a message you score yourself as a test, a message in the name of a sender on your white list that your mail server says was forged or, after a redirect from another mailbox, whose sender it did not check, and, with a forwarding mailbox, a forward whose original sender is not found."
   },
   "plainModelHint": {
     "message": "Use a plain model, without tools or connectors to mail, files or the web, because the text of mail from unknown senders goes to it."

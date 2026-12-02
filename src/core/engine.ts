@@ -11,7 +11,7 @@ import { attemptsDetail, decideMessage, entryDetail, errorText, isDeferred, list
 import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders, uniqueFolders } from "./folders";
-import { coAuthorsOf, forwardKeptAway } from "./forward";
+import { coAuthorsOf, forwardKeptAway, fromOfSeveral } from "./forward";
 import { authoredByUser, learnRecipientsOf, recipientsOf, sentCopyByUser, syncIdentities } from "./learning";
 import { entryKey, keyOf, matchRead, matchSender, sameEntry, writtenAt } from "./lists";
 import { LOG_MESSAGE_ID_LIMIT, logEntry } from "./log";
@@ -1190,7 +1190,8 @@ export class Engine {
             // A sender recovered from a From without a plain address is never decided by the white list (see matchRead).
             const match = matchRead(state.entries, effective.sender, message.accountId, effective.recovered === true);
             const candidate = { message, sender: effective.sender, coAuthors: coAuthorsOf(effective) };
-            if (match === null || match.list !== "white" || otherAuthorListed(candidate)) {
+            // A From of several authors is spam by its shape (see fromOfSeveral): the white list releases none.
+            if (match === null || match.list !== "white" || otherAuthorListed(candidate) || fromOfSeveral(effective, context.own ?? null)) {
               continue;
             }
             const arrived = arrivedAt(message, await reader.headers().catch(() => null));

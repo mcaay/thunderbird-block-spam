@@ -1305,24 +1305,24 @@ describe("screening sweep", () => {
     expect(h.mail.ids(SCREEN1)).toEqual([news.id]);
   });
 
-  it("leaves a message in screening when another of its authors is on a list, as new mail then stays where it is", async () => {
+  it("leaves a message in screening whose From names several authors, or whose forward names another author on a list", async () => {
     const h = await screening();
     h.state.addEntry({ list: "black", kind: "address", value: "cold@outreach.example", scope: "all", source: "manual" }, 1);
     h.state.addEntry({ list: "white", kind: "domain", value: "partner.example", scope: "all", source: "sent" }, 1);
-    // The first author is a client; another one is blocked, or trusted: whom the message is from is not clear.
+    // The first author is a client, and the From names another one: such mail is spam by its shape, whoever the other is.
     const blocked = h.mail.put(SCREEN1, { author: "anna@customer.example, cold@outreach.example" });
     const trusted = h.mail.put(SCREEN1, { author: "anna@customer.example, bob@partner.example" });
     // A wrapped forward whose original sender is a client, with a blocked mailbox in the same header.
     h.state.settings.forwardingMailboxes = ["office@forwarder.example"];
     h.state.refreshDerived();
     const forward = h.mail.put(SCREEN1, { author: "office@forwarder.example", headers: { "x-original-from": ["anna@customer.example, cold@outreach.example"] } });
-    // Another author on neither list changes nothing, and neither does the client alone.
+    // The client alone is released.
     const alone = h.mail.put(SCREEN1, { author: "anna@customer.example" });
     const unknown = h.mail.put(SCREEN1, { author: "anna@customer.example, x@unknown.example" });
     await h.engine.learnFromSend("account1", ["sales@customer.example"]);
-    expect(h.mail.ids(SCREEN1)).toEqual([blocked.id, trusted.id, forward.id]);
-    expect([...h.mail.ids(INBOX1)].sort((a, b) => a - b)).toEqual([alone.id, unknown.id]);
-    expect(h.log().map((entry) => entry.copy)).toEqual([await processedId(alone), await processedId(unknown)]);
+    expect(h.mail.ids(SCREEN1)).toEqual([blocked.id, trusted.id, forward.id, unknown.id]);
+    expect(h.mail.ids(INBOX1)).toEqual([alone.id]);
+    expect(h.log().map((entry) => entry.copy)).toEqual([await processedId(alone)]);
   });
 
   it("leaves a message in screening whose other author was blocked while the folder was read", async () => {

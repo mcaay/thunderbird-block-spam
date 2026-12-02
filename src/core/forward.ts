@@ -99,6 +99,16 @@ export function coAuthorsOf(effective: EffectiveSender): Sender[] {
   );
 }
 
+/**
+ * Whether the From of the message itself names several authors: more than one address (see EffectiveSender.authors),
+ * and not only addresses of the user's own. By the owner's decision of 2026-12-02 such a message is spam by its shape:
+ * mail programs write one author, and a second one is a way to borrow somebody's name. `own`: the user's own
+ * addresses, null while they are not known; every author counts then.
+ */
+export function fromOfSeveral(effective: Pick<EffectiveSender, "authors">, own: ReadonlySet<string> | null): boolean {
+  return effective.authors !== undefined && effective.authors.some((author) => own?.has(author.address) !== true);
+}
+
 /** Lazy access to the parts of a message that only wrapped forwards need. */
 export interface ForwardSources {
   /** The addresses of the mailboxes in a header value, in order. Rejects when Thunderbird's parser fails. */

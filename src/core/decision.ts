@@ -7,7 +7,7 @@ import type { ServerWord } from "./authResults";
 import { isAvailable, runChain, verdictHolds } from "./chain";
 import type { ChainResult, Verdict } from "./chain";
 import { accountAsksAi, accountProtected, resolveProtectedFolders, resolveSentFolders } from "./folders";
-import { coAuthorsOf, forwardKeptAway, resolveEffectiveSender } from "./forward";
+import { coAuthorsOf, forwardKeptAway, fromOfSeveral, resolveEffectiveSender } from "./forward";
 import type { EffectiveSender } from "./forward";
 import { automatic, deliveredBy, fromAuthors, learnRecipientsOf, recipientsOf, sentCopyByUser } from "./learning";
 import { aiListedAnotherAddress, entryKey, keyOf, matchSender } from "./lists";
@@ -683,7 +683,7 @@ export class MessageReader {
 
   /**
    * The From the lists decide by. Thunderbird's author of a message keeps only the first mailbox of a From that names
-   * several, so the From header itself is read: every author it names is looked up (see authorsDisagree). Thunderbird's
+   * several, so the From header itself is read: a From of several authors is seen as one (see fromOfSeveral). Thunderbird's
    * author stands for it when the headers cannot be read or hold no From.
    */
   private async fromValue(): Promise<string> {
@@ -910,7 +910,7 @@ export class MessageReader {
    * message is decided as mail of a sender on neither list and scored; any other failure only withholds trust. For any
    * other sender only the explicit failure counts, so that Block lists as before, and `byServer` is not asked.
    */
-  async failedVerification(effective: EffectiveSender, whiteListed = false): Promise<{ kind: "failed"; summary: string; byServer: boolean } | { kind: "unreadable" } | null> {
+  async failedVerification(effective: EffectiveSender, whiteListed = false): Promise<{ kind: "failed"; summary: string; byServer: boolean; unchecked?: true } | { kind: "unreadable" } | null> {
     const checked = effective.forwarder !== null ? parseSender(effective.forwarder) : effective.source === "from" ? effective.sender : null;
     if (checked === null) {
       return null;
@@ -1172,6 +1172,11 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
    * that cannot be read to its end) withholds trust and nothing more: the message is sent nowhere and stays.
    */
   let failedByServer = false;
+  /**
+   * The server failed nothing, but took the message in twice, and its word about the sender cannot be read (see
+   * TrustFailure.unchecked, owner decision of 2026-12-02): decided as a From it failed, and logged under reasons of its own.
+   */
+  let failedUnchecked = false;
   /** The server's word was asked for the sender and failed nothing: it is not asked again for another white list entry. */
   let trustAsked = false;
   /** The entry that decides the sender. A white list entry decides nothing for a From the receiving server failed. */
@@ -1232,12 +1237,11 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   }
 
   /**
-   * The other authors that count. One of the user's own addresses among them never does: anybody can write the address
-   * they send to next to their own, before it or after it, and it must neither keep a stranger's message from being
-   * scored nor a blocked sender's out of Spam. The sender is then the first author that is not the user's own (see
-   * resolveEffectiveSender), the message is decided by it as any other, and, as for every From of several authors, a
-   * verdict lists nobody, so the user's own address is never listed. When the user's addresses cannot be read, every
-   * author counts, as before.
+   * The other authors that count: those of the source that names the original sender of a wrapped forward. A From of
+   * the message itself that names several authors goes to Spam before the lists are asked (see fromOfSeveral below),
+   * unless all of them are the user's own. One of the user's own addresses never counts here: anybody can write the
+   * address they send to next to their own. The sender is then the first author that is not the user's own (see
+   * resolveEffectiveSender), and a verdict lists nobody. When the user's addresses cannot be read, every author counts.
    */
   const coAuthors = coAuthorsOf(effective).filter((author) => ownAddresses?.has(author.address) !== true);
   const coAuthorListed = (): boolean => coAuthors.some((author) => matchSender(state.entries, author, message.accountId) !== null);
@@ -1263,6 +1267,11 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   /** The AI verdict the decision rests on, null for a decision by the lists or without a verdict. */
   let verdict: Verdict | null = null;
   /**
+   * The decision rests on the shape of the message alone (a From of several authors, see fromOfSeveral): nothing the
+   * lists say, or come to say while the message is moved, changes it.
+   */
+  let byShape = false;
+  /**
    * True while the verdict still counts (see verdictHolds): its service is switched on, not held and unchanged. Asked
    * right before the decision lists, marks or moves on it; otherwise the message is decided again by a later check.
    */
@@ -1276,7 +1285,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
       // another author, no service, a read that failed): the Log says that the sender failed, with what the check
       // found, and the message stays where it is. Its row then only moves the message (see failedTrustedSender in
       // core/logAction.ts): under any other reason it would offer Block, which lists a sender the user writes to.
-      reason = failedByServer ? REASONS.senderFailed : REASONS.senderFailedUnsure;
+      reason = !failedByServer ? REASONS.senderFailedUnsure : failedUnchecked ? REASONS.senderUnchecked : REASONS.senderFailed;
       detail = failedTrusted;
       action = "none";
     }
@@ -1318,6 +1327,9 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
      * verdict still counting, the same folder to move to.
      */
     const proceed = (): boolean => {
+      if (byShape) {
+        return !observing() && active() && sameFolder(targetOf(action), target);
+      }
       const now = listed();
       const same = now === null || decidedBy === null ? now === decidedBy : keyOf(now) === keyOf(decidedBy) && now.list === decidedBy.list;
       return !observing() && active() && same && !authorsDisagree(decidedBy) && counts() && sameFolder(targetOf(action), target);
@@ -1357,7 +1369,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   // black list entry decides it as any other sender. A From that Thunderbird failed to parse decides nothing before
   // its last try (below).
 
-  /** Several authors, and whom the message is from is not clear (see authorsDisagree): it stays, not sent, and nobody is listed. */
+  /** Several original authors of a wrapped forward, and whom it is from is not clear (see authorsDisagree): it stays, not sent, and nobody is listed. */
   const severalAuthors = (): Promise<LogEntry> => finish("no-verdict", "none", REASONS.severalAuthors, "");
 
   const byList = async (match: Entry): Promise<LogEntry> => {
@@ -1405,6 +1417,15 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     return lastTry("unreadable") ? finish("no-verdict", "none", REASONS.unreadable, unreadableDetail(reader.failure)) : defer();
   }
 
+  if (fromOfSeveral(effective, ownAddresses)) {
+    // The From of the message itself names several authors (owner decision of 2026-12-02): mail programs write one,
+    // so the message goes to Spam as it is, before the lists are asked and without an AI service. Nobody is listed:
+    // whom it is from is not known, and any of the names may be borrowed. Its Log row moves it back (see
+    // severalAuthorsSpam in core/logAction.ts).
+    byShape = true;
+    return finish("spam", "junk", REASONS.severalAuthorsSpam, "");
+  }
+
   /**
    * Asks the receiving server's word about a sender the white list would trust (see trustFailure in
    * core/authResults.ts). The white list trusts a From that the server explicitly failed no more, nor one whose SPF
@@ -1421,6 +1442,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     if (failure?.kind === "failed") {
       failedTrusted = failure.summary;
       failedByServer = failure.byServer;
+      failedUnchecked = failure.unchecked === true;
     } else if (failure === null) {
       trustAsked = true;
     }
@@ -1435,8 +1457,9 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     return leaveDoubted();
   }
 
-  // Several authors in From, one of them on a list although the sender is not, or one blocked and one trusted: whom
-  // the message is from is not clear, so it is not sent anywhere, stays where it is, and nobody is listed.
+  // The source that names the original sender of a wrapped forward gives several authors, one of them on a list
+  // although the sender is not, or one blocked and one trusted: whom the message is from is not clear, so it is not
+  // sent anywhere, stays where it is, and nobody is listed.
   if (authorsDisagree(listed())) {
     return severalAuthors();
   }
@@ -1675,7 +1698,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     if (failedTrusted !== null) {
       // The server failed a From the white list holds, and the AI service does not call the message spam: it stays
       // where it is. Such a pass never makes anybody trusted, and the detail keeps what the server found.
-      return finish("passed", "none", REASONS.senderFailedPassed, failedTrusted);
+      return finish("passed", "none", failedUnchecked ? REASONS.senderUncheckedPassed : REASONS.senderFailedPassed, failedTrusted);
     }
     // With "Trust senders whose mail passed" on, a direct sender that the account's server verified on its newest
     // header goes on the white list by its address, never by its domain, with the log entry (see trustOnPass), on its
@@ -1706,7 +1729,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   if (failedTrusted !== null) {
     // The server failed a From the white list holds, and the AI service calls the message spam: it goes to Spam.
     // Nobody is listed: the address is one the user writes to, and the server says the message is not that sender's.
-    return finish("spam", "junk", REASONS.senderFailedSpam, failedTrusted);
+    return finish("spam", "junk", failedUnchecked ? REASONS.senderUncheckedSpam : REASONS.senderFailedSpam, failedTrusted);
   }
   if (payload.textUnread === true) {
     // Scored without its text, which Thunderbird did not give, which is never read for a message whose type cannot be
@@ -1725,7 +1748,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     return finish("spam", "junk", REASONS.aiForward, "");
   }
   if (effective.authors !== undefined) {
-    // A From of several authors: whom the message is from is not clear, so nobody is listed.
+    // A From of several of the user's own addresses (any other From of several authors went to Spam above): nobody is listed.
     return finish("spam", "junk", REASONS.aiAbove, "");
   }
   if (isRelay(sender) || (await reader.carriedForOthers(sender))) {

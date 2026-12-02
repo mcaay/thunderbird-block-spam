@@ -9,7 +9,7 @@ import { logEntryKey } from "../../core/keys";
 import { deliveries } from "../../core/log";
 import { REASON_UNCONFIRMED, REASONS, UNREADABLE_TIMEOUT } from "../../core/reasons";
 import { neverBlockedDomains } from "../../core/commands";
-import { expectsMove, failedTrustedSender, fittingAction, logOffer, secondAction, serverFailedSender } from "../../core/logAction";
+import { expectsMove, failedTrustedSender, fittingAction, logOffer, secondAction } from "../../core/logAction";
 import type { LogAction } from "../../core/logAction";
 import { offersReport } from "../../core/senderReport";
 import { SCOPE_ALL } from "../../core/types";
@@ -230,7 +230,7 @@ export function logSection(): Section {
     if (failedTrustedSender(entry) && entry.detail !== "") {
       // A check failed the From of a sender on the white list: the detail is what the receiving server found, or what
       // a check that is not the server's own word says.
-      return [reason, t(serverFailedSender(entry) ? "logServerFound" : "logCheckFound", isolated(entry.detail))];
+      return [reason, t(entry.reason === REASONS.senderFailedUnsure ? "logCheckFound" : "logServerFound", isolated(entry.detail))];
     }
     if (entry.reason === REASONS.unreadable && !entry.test && entry.detail !== "") {
       // Why Thunderbird did not give the message, at its last try. A test of it tries once, and its detail is the requests.

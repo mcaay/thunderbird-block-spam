@@ -64,6 +64,16 @@ export const REASONS = {
   /** The receiving server failed the From of a sender on the white list, and the AI service called it spam: only the message is moved. */
   senderFailedSpam: "sender-failed-spam",
   /**
+   * The sender is on the white list, but the receiving server took the message in twice (a redirect from another
+   * mailbox) and what it found about the sender cannot be read (owner decision of 2026-12-02): decided as a From the
+   * server failed. Without a verdict the message stays where it is; the detail is the server's verdict on the chain.
+   */
+  senderUnchecked: "sender-unchecked",
+  /** Such a message, and an AI service let it pass: it stays where it is, and the pass trusts nobody. */
+  senderUncheckedPassed: "sender-unchecked-passed",
+  /** Such a message, and an AI service calls it spam: it goes to Spam, and nobody is listed. */
+  senderUncheckedSpam: "sender-unchecked-spam",
+  /**
    * The From holds no plain address, and the address found in it is on the white list: what a From shows is not who
    * sent the message, so it is not trusted, and it is not sent or moved either, because it may be that sender's.
    */
@@ -72,8 +82,17 @@ export const REASONS = {
   encrypted: "encrypted",
   /** Whether the message is encrypted, or who sent it, could not be told three times: it is left where it is and never sent. */
   unreadable: "unreadable",
-  /** From names several authors, one of them on a list: the message is not sent, stays where it is, and nobody is listed. */
+  /**
+   * The source that names the original sender of a wrapped forward gives several authors, one of them on a list: the
+   * message is not sent, stays where it is, and nobody is listed. Also the rows of a From of several authors that
+   * versions before the owner's decision of 2026-12-02 logged.
+   */
   severalAuthors: "several-authors",
+  /**
+   * The From of the message itself names several authors (owner decision of 2026-12-02): it goes to Spam without an AI
+   * service, and nobody is listed.
+   */
+  severalAuthorsSpam: "several-authors-spam",
   /** The original sender of a wrapped forward cannot be found, and the user keeps such mail from AI services. */
   forwardUnresolved: "forward-unresolved",
   /** A reply to a message of the user's own from a sender on neither list, and the user keeps such replies from AI services. */

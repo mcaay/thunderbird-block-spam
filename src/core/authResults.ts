@@ -722,23 +722,45 @@ export function spfFailure(values: readonly string[] | undefined, sender: Sender
   return newest !== undefined && failedSpf(newest.results, sender) ? summaryOf(newest.results) : null;
 }
 
+/**
+ * The ARC verdicts of a header that says nothing of the sender, or null for any other header: it holds a verdict on an
+ * ARC chain (anything but "none", which says that the message carries no chain) and no DKIM, SPF or DMARC result. The
+ * receiving server writes such a header at the second pass of a message it took in twice (see firstPassResults), where
+ * it checks no sender. serverWord puts what the server found at the first pass in its place when that can be read, so
+ * a header of this kind that is still asked about is one whose first pass cannot be read: the server rejected the
+ * chain (`arc=reject`), another domain sealed it, or the sender added headers that keep it from being read.
+ */
+function uncheckedPass(header: AuthHeader): string | null {
+  const verdicts = header.results.filter((item) => item.method === "arc" && item.result !== "none" && /^[a-z]{1,20}$/.test(item.result));
+  if (verdicts.length === 0 || header.results.some((item) => item.method === "dkim" || item.method === "spf" || item.method === "dmarc")) {
+    return null;
+  }
+  return verdicts.map((item) => `arc=${item.result}`).join(", ").slice(0, SUMMARY_LIMIT);
+}
+
 /** What keeps the white list from trusting a From. */
 export interface TrustFailure {
   /** What the header found, for the Log. */
   summary: string;
   /**
    * The receiving server itself failed the From, in its own newest header (or in what it found at the first pass, see
-   * serverWord). Only then is the message decided as mail of a sender on neither list and scored by an AI service
-   * (owner decision of 2026-12-01). Any other sign of a failure withholds trust as before that decision: the message
+   * serverWord), or it took the message in twice and its word about the sender cannot be read (see uncheckedPass).
+   * Only then is the message decided as mail of a sender on neither list and scored by an AI service (owner decisions
+   * of 2026-12-01 and 2026-12-02). Any other sign of a failure withholds trust as before those decisions: the message
    * is not sent anywhere and stays where it is.
    */
   byServer: boolean;
+  /** The server failed nothing: it took the message in twice, and its word about the sender cannot be read (see uncheckedPass). */
+  unchecked?: true;
 }
 
 /**
  * What keeps the white list from trusting a From, or null.
  * - `byServer`: the receiving server's own newest header says DMARC failed for the From, or SPF failed where DMARC did
- *   not judge and nothing vouched (see failedSpf).
+ *   not judge and nothing vouched (see failedSpf); or that header says nothing of the sender because the server took
+ *   the message in twice, and what it found at the first pass cannot be read (see uncheckedPass, owner decision of
+ *   2026-12-02: whoever sends a message can break the chain that carries the first pass, so a From the white list
+ *   holds is not trusted on a pass that checked nobody). The summary is then the server's verdict on the chain.
  * - Not `byServer`, which costs the sender's real mail nothing but its trust: a header in the server's name below its
  *   own says DMARC failed (anybody on the way can write one); the server's newest header cannot be read to its end
  *   (see AuthHeader.open), so that a failure may stand in the part that was not read; or the newest header is another
@@ -755,6 +777,11 @@ export function trustFailure(values: readonly string[] | undefined, sender: Send
   if (failedDmarc(newest.results, sender) || failedSpf(newest.results, sender)) {
     // The summary holds the newest header alone: what stands below it is not the server's own finding.
     return { summary: summaryOf(newest.results), byServer: serverId !== null && !newest.open };
+  }
+  const unchecked = serverId !== null && !newest.open ? uncheckedPass(newest) : null;
+  if (unchecked !== null) {
+    // Whatever stands below the server's own header: it checked no sender at this pass, and that is its own word.
+    return { summary: unchecked, byServer: true, unchecked: true };
   }
   return failedDmarc(results, sender) || newest.open ? { summary: summaryOf(results), byServer: false } : null;
 }
