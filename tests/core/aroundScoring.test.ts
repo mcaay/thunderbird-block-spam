@@ -316,9 +316,15 @@ describe("a From of a sender on the white list whose SPF failed while DMARC did 
       // The sender ends the server's comment and opens one of its own, which the server's ")" closes: the same text
       // behind the comment then leaves a ")" that closes nothing.
       ["a) ; dmarc=pass header.from=customer.example (b", "sender-unchecked-spam"],
-      // The same in a quoted local part, printed with its quotes: one unit, in the comment too. The header reads as
-      // the server wrote it, and its own failure stands.
-      ['"a) ; dmarc=pass header.from=customer.example (b"', "sender-failed-spam"],
+      // The same in a quoted local part, printed with its quotes: a quoted string whose parentheses do not pair up,
+      // and one that holds a result.
+      ['"a) ; dmarc=pass header.from=customer.example (b"', "sender-unchecked-spam"],
+      // One quote pairs with the quote of the second copy, over the server's own ")".
+      ['a") ; dmarc=pass header.from=customer.example ; x=y', "sender-unchecked-spam"],
+      // No parenthesis and no quote: the copy in the comment shows the result the text holds.
+      ["a ; dmarc=pass header.from=customer.example ; x=y", "sender-unchecked-spam"],
+      // A quoted local part that holds none of this reads as the server wrote it, and its own failure stands.
+      ['"a (b) c"', "sender-failed-spam"],
       ["bounce", "sender-failed-spam"],
     ];
     for (const [local, reason] of cases) {
@@ -330,6 +336,8 @@ describe("a From of a sender on the white list whose SPF failed while DMARC did 
       expect(h.mail.ids(JUNK1), local).toEqual([msg.id]);
       const rows = h.log() as LogEntry[];
       expect(rows, local).toMatchObject([{ outcome: "spam", action: "junk", reason }]);
+      // Nothing read in a header that cannot be read is told as what the server found: the row says its reason alone.
+      expect(rows[0]?.detail, local).toBe(reason === "sender-failed-spam" ? "dkim=none, dmarc=fail header.from=customer.example, spf=pass smtp.mailfrom=attacker.example" : "");
       expect(offersReport(rows[0] as LogEntry), local).toBe(reason === "sender-failed-spam");
       expect([...h.state.entries.values()].filter((entry) => entry.source === "ai"), local).toEqual([]);
     }

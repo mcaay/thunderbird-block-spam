@@ -69,6 +69,25 @@ function stringList(value: unknown, path: string): string[] {
 }
 
 /**
+ * What a text typed into "Domains of your mail server" names: the registrable domain of the domain typed, or of the
+ * address typed (a server seals with the mailbox's domain or with the domain above it). Refused: a text that names no
+ * registrable domain ("invalid": a public suffix, a single label, an address literal), and a public mail provider
+ * ("public", with the name the list of public providers holds), told by the host as typed and by its registrable
+ * domain, as isPublic tells a sender: such a domain is nobody's own server, and naming it would say so of all of it.
+ */
+export function typedServerDomain(text: string, publicDomains: ReadonlySet<string>): { domain: string; refused?: undefined } | { refused: "invalid"; domain?: undefined } | { refused: "public"; domain: string } {
+  const typed = normalizeDomain(text.slice(text.lastIndexOf("@") + 1));
+  const domain = typed === null ? null : registrableDomainOf(typed);
+  if (typed === null || domain === null) {
+    return { refused: "invalid" };
+  }
+  if (publicDomains.has(typed) || publicDomains.has(domain)) {
+    return { refused: "public", domain: publicDomains.has(typed) ? typed : domain };
+  }
+  return { domain };
+}
+
+/**
  * Applies a patch to a copy of the settings. Lists are normalized; items that are
  * not valid are left out and returned in `invalid`. A wrong type, an unknown key,
  * an empty prompt or a cutoff outside 0.00 to 1.00 throws.

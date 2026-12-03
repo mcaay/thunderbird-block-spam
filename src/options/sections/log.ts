@@ -227,10 +227,12 @@ export function logSection(): Section {
       // The receiving server could not verify the sender: the detail is what it found, and nobody was listed.
       return [scored ? reason : tCode("reason", REASONS.aiAbove), t(entry.observed ? "logUnverifiedObserved" : "logUnverified", isolated(entry.detail))];
     }
-    if (failedTrustedSender(entry) && entry.detail !== "") {
+    if (failedTrustedSender(entry) && (entry.detail !== "" || entry.moveError !== undefined)) {
       // A check failed the From of a sender on the white list: the detail is what the receiving server found, or what
-      // a check that is not the server's own word says.
-      return [reason, t(decisionOf(entry) === REASONS.senderFailedUnsure ? "logCheckFound" : "logServerFound", isolated(entry.detail))];
+      // a check that is not the server's own word says. It is empty for a header that cannot be read as its server
+      // wrote it: nothing read in such a header is told. Why a move failed stands apart (see LogEntry.moveError).
+      const found = entry.detail === "" ? [] : [t(decisionOf(entry) === REASONS.senderFailedUnsure ? "logCheckFound" : "logServerFound", isolated(entry.detail))];
+      return [reason, ...found, ...(entry.moveError === undefined ? [] : [isolated(entry.moveError)])];
     }
     if (entry.reason === REASONS.unreadable && !entry.test && entry.detail !== "") {
       // Why Thunderbird did not give the message, at its last try. A test of it tries once, and its detail is the requests.

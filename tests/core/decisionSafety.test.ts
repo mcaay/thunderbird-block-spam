@@ -508,6 +508,56 @@ describe("an AI verdict lists a sender only with the word of the account's serve
     }
   });
 
+  it("lists nobody and trusts nobody by a result that text of the sender wrote into the server's header", async () => {
+    // Review of 2026-12-03 (third). A server prints the envelope sender into the comment of its SPF result and again
+    // behind it. Each of these texts made a result of its own read as the server's: a spammer put any organization on
+    // the black list, and a forged From of a contact that the server failed was trusted.
+    const spf = (result: string, sender: string, designates = "designates"): string =>
+      `${SERVER}; dkim=none; spf=${result} (${SERVER}: domain of ${sender} ${designates} 203.0.113.5 as permitted sender) smtp.mailfrom=${sender}`;
+    const texts = [
+      // One quote pairs with the quote of the second copy, over the server's own ")".
+      '"); dkim=pass header.d=victim.example @attacker.example',
+      'a") ; dkim=pass header.d=victim.example ; x=y@attacker.example',
+      '); dkim=pass header.d=victim.example "',
+      // No parenthesis and no quote.
+      "a ; dkim=pass header.d=victim.example ; x=y@attacker.example",
+      // Quoted by a server that escapes a quote and no backslash: the string ends early.
+      String.raw`"\\";(c)dkim=(c)pass header.d=victim.example \\""`,
+    ];
+    for (const text of texts) {
+      const h = await ready();
+      h.ai.replies["*"] = 0.97;
+      h.mail.put(INBOX1, { author: "ceo1@victim.example", date: arrived(h), headers: { "authentication-results": [spf("pass", text)] } });
+      h.mail.put(INBOX1, { author: "ceo2@victim.example", date: arrived(h), headers: { "authentication-results": [spf("pass", text)] } });
+      await h.engine.tick();
+      expect(h.log().map((entry) => [entry.reason, entry.detail]), text).toEqual([
+        ["ai-unverified", "none"],
+        ["ai-unverified", "none"],
+      ]);
+      expect(blackEntries(h), text).toEqual([]);
+    }
+    // An encoded word is a valid local part, which every server prints as it is. It is read as it is written (see
+    // rawHeaders in tb/mail.ts): one word, whatever it would decode to.
+    const word = "=?utf-8?q?a_=3B_dkim=3Dpass_header.d=3Dvictim.example_=3B_x=3Dy?=@attacker.example";
+    const plain = await ready();
+    plain.ai.replies["*"] = 0.97;
+    plain.mail.put(INBOX1, { author: "ceo@victim.example", date: arrived(plain), headers: { "authentication-results": [spf("pass", word)] } });
+    await plain.engine.tick();
+    expect(plain.log()).toMatchObject([{ reason: "ai-unverified", detail: "dkim=none, spf=pass smtp.mailfrom=attacker.example" }]);
+    expect(blackEntries(plain)).toEqual([]);
+    // A quote and a parenthesis took the envelope sender out of the server's SPF failure: the forged From of a contact
+    // was trusted without a request. The header cannot be read as the server wrote it, so the message is scored.
+    const forged = await ready();
+    forged.state.addEntry({ list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent" }, 1);
+    forged.ai.replies["*"] = 0.97;
+    const hidden = `${SERVER}; dkim=none; dmarc=none; spf=fail (${SERVER}: domain of x")@customer.example does not designate 203.0.113.5 as permitted sender) smtp.mailfrom=x")@customer.example`;
+    const msg = forged.mail.put(INBOX1, { author: "ceo@customer.example", date: arrived(forged), headers: { "authentication-results": [hidden] } });
+    await forged.engine.tick();
+    expect(forged.ai.calls).toHaveLength(1);
+    expect(forged.mail.ids(JUNK1)).toEqual([msg.id]);
+    expect(forged.log()).toMatchObject([{ outcome: "spam", reason: "sender-unchecked-spam", detail: "" }]);
+  });
+
   it("still trusts a redirected message of a sender on the white list whose first pass can be read", async () => {
     const h = await ready();
     h.state.addEntry({ list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent" }, 1);
@@ -1573,10 +1623,19 @@ describe("a From with more than one mailbox or none", () => {
         ["spam", null, false, false, true],
         ["spam", null, false, false, false],
       ]);
+      // Why the move failed stands apart from what the check found, which the Log shows as that and the message for
+      // the sender's IT is written from. Every other row keeps the error in its detail.
+      const refused = how === "move-failed" ? "move refused" : undefined;
+      expect(rows.map((row) => [row.detail, row.moveError]), how).toEqual([
+        [refused ?? "", undefined],
+        ["dkim=none, dmarc=fail header.from=customer.example", refused],
+        ["arc=reject", refused],
+      ]);
       for (const row of rows) {
         await expect(h.engine.runLogAction(row, "trust"), how).rejects.toThrow();
         // A row that came back from a page keeps what it says of its decision.
         expect(validateLogEntryForTest(row).decided, how).toBe(row.decided);
+        expect(validateLogEntryForTest(row).moveError, how).toBe(row.moveError);
       }
       expect([...h.state.entries.values()].filter((entry) => entry.source === "manual" || entry.source === "ai"), how).toEqual([]);
     }

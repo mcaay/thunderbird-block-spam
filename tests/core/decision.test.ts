@@ -407,7 +407,8 @@ describe("decision for one message", () => {
       expect(h.mail.ids(INBOX2)).toEqual([priv.id]);
       expect(h.log()).toMatchObject([
         { outcome: "no-verdict", action: "screening", reason: "no-ai" },
-        { outcome: "no-verdict", action: "none", reason: "no-screening-folder" },
+        // The reason of the decision stays next to the folder that is missing (see LogEntry.decided).
+        { outcome: "no-verdict", action: "none", reason: "no-screening-folder", decided: "no-ai" },
       ]);
     });
   });

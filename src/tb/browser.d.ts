@@ -66,7 +66,10 @@ declare namespace tb {
     contentType?: string;
     /** The name of the part, when it is a file. */
     name?: string;
+    /** The headers with their RFC 2047 encoded words decoded: what messages.getFull gives by default. */
     headers?: Record<string, string[]>;
+    /** The headers as the message carries them, folded lines with their line breaks: with `decodeHeaders: false`. */
+    rawHeaders?: Record<string, string[]>;
     body?: string;
     /** Only for encrypted parts: "none", "skipped", "success" or "fail". */
     decryptionStatus?: string;
@@ -166,7 +169,7 @@ declare namespace tb {
       listAttachments(messageId: number): Promise<MessageAttachment[]>;
       listInlineTextParts(messageId: number): Promise<InlineTextPart[]>;
       /** `decrypt: false` returns encrypted parts as they are. */
-      getFull(messageId: number, options?: { decrypt?: boolean }): Promise<MessagePart>;
+      getFull(messageId: number, options?: { decrypt?: boolean; decodeHeaders?: boolean }): Promise<MessagePart>;
       move(messageIds: number[], folderId: string): Promise<void>;
       /** Needs the messagesUpdate permission. */
       update(messageId: number, newProperties: { read?: boolean }): Promise<void>;

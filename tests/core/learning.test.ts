@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildPublicDomains, parseSender } from "../../src/core/address";
-import { deliveredBy, learnRecipient, learnRecipients, PENDING_SENT_LIMIT, PendingSentCopies, sentByUser, syncIdentities, targetDigest } from "../../src/core/learning";
+import { deliveredBy, learnRecipient, learnRecipients, PENDING_SENT_LIMIT, PendingSentCopies, sentByUser, sentCopyByUser, syncIdentities, targetDigest } from "../../src/core/learning";
 import type { LearnContext } from "../../src/core/learning";
 import { RECEIVED_HOP } from "../helpers/fakes";
 import { addEntry, entryKey } from "../../src/core/lists";
@@ -260,6 +260,26 @@ describe("a copy in a Sent folder", () => {
     // A header in the name of a server that no receiving hop names came with the message.
     await expect(copy({ "authentication-results": [verified] })).resolves.toBe(false);
     await expect(copy({ "authentication-results": [verified], received: [RECEIVED_HOP.replace("by mx.mycompany.example", "by mx.elsewhere.example")] })).resolves.toBe(false);
+  });
+
+  it("goes by the domains the user named as they are once its headers are read", async () => {
+    // Review of 2026-12-03 (third): the set was taken before the read, so a domain the user removed while the headers
+    // of a copy were read still counted for it, and its recipients were learned.
+    const redirected = {
+      "delivered-to": ["me@mycompany.example"],
+      received: [RECEIVED_HOP],
+      "authentication-results": ["mx.mycompany.example; arc=pass"],
+      "arc-authentication-results": [`i=1; ${verified}`],
+      "arc-seal": ["i=1; s=dkim; d=retired.example; cv=none; b=AbCd=="],
+    };
+    const parse = async (raw: string): Promise<string[]> => [raw];
+    const state = { publicDomains, serverDomains: new Set(["retired.example"]) };
+    await expect(sentCopyByUser(state, own, "me@mycompany.example", async () => redirected, parse)).resolves.toBe(true);
+    const removedMeanwhile = sentCopyByUser(state, own, "me@mycompany.example", async () => {
+      state.serverDomains = new Set();
+      return redirected;
+    }, parse);
+    await expect(removedMeanwhile).resolves.toBe(false);
   });
 
   it("never waits: a delivered copy that the server did not verify is not the user's, from the first message on", async () => {

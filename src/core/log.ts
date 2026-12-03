@@ -140,6 +140,7 @@ export function validateLogEntry(value: unknown, path: string): LogEntry {
     accessPoint: asString(record.accessPoint, `${path}.accessPoint`),
     reason: asString(record.reason, `${path}.reason`),
     ...(record.decided === undefined ? {} : { decided: asString(record.decided, `${path}.decided`) }),
+    ...(record.moveError === undefined ? {} : { moveError: asString(record.moveError, `${path}.moveError`) }),
     detail: asString(record.detail, `${path}.detail`),
     observed: asBoolean(record.observed, `${path}.observed`),
     test: asBoolean(record.test, `${path}.test`),

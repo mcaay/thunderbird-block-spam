@@ -15,10 +15,10 @@ describe("the structure of a message as Thunderbird reports it", () => {
   it("is read without decrypting, with every Content-Type and its parameters, and the text of text parts only", async () => {
     const getFull = vi.fn(async () => ({
       contentType: "message/rfc822",
-      headers: { "Content-Type": ['multipart/mixed; boundary="a"'] },
+      rawHeaders: { "Content-Type": ['multipart/mixed; boundary="a"'] },
       parts: [
-        { contentType: "text/plain", headers: { "content-type": ["text/plain; charset=utf-8"] }, body: "Hello" },
-        { contentType: "application/pkcs7-mime", headers: { "content-type": ["application/pkcs7-mime; smime-type=enveloped-data"] }, body: "binary", decryptionStatus: "skipped" },
+        { contentType: "text/plain", rawHeaders: { "content-type": ["text/plain; charset=utf-8"] }, body: "Hello" },
+        { contentType: "application/pkcs7-mime", rawHeaders: { "content-type": ["application/pkcs7-mime; smime-type=enveloped-data"] }, body: "binary", decryptionStatus: "skipped" },
       ],
     }));
     const mail = await mailWith({ getFull });
@@ -31,15 +31,15 @@ describe("the structure of a message as Thunderbird reports it", () => {
         { contentType: "application/pkcs7-mime; smime-type=enveloped-data", decryption: "skipped", parts: [] },
       ],
     });
-    expect(getFull).toHaveBeenCalledWith(7, { decrypt: false });
+    expect(getFull).toHaveBeenCalledWith(7, { decrypt: false, decodeHeaders: false });
   });
 
   it("keeps every Content-Type and Content-Disposition a part carries, the type Thunderbird parsed when it differs, and the file name", async () => {
     const getFull = vi.fn(async () => ({
       contentType: "multipart/mixed",
       parts: [
-        { contentType: "application/pkcs7-mime", headers: { "Content-Type": ["text/plain; charset=utf-8"], "content-type": ["text/html"] }, body: "Hi" },
-        { contentType: "application/octet-stream", name: "smime.p7m", headers: { "Content-Disposition": ['attachment; filename="SMIME.P7M"'], "content-disposition": ['attachment; filename="a.pdf"'] } },
+        { contentType: "application/pkcs7-mime", rawHeaders: { "Content-Type": ["text/plain; charset=utf-8"], "content-type": ["text/html"] }, body: "Hi" },
+        { contentType: "application/octet-stream", name: "smime.p7m", rawHeaders: { "Content-Disposition": ['attachment; filename="SMIME.P7M"'], "content-disposition": ['attachment; filename="a.pdf"'] } },
       ],
     }));
     const mail = await mailWith({ getFull });
@@ -55,14 +55,14 @@ describe("the structure of a message as Thunderbird reports it", () => {
   it("keeps message/rfc822 next to the type of an attached message whose own headers it carries, and its name", async () => {
     const getFull = vi.fn(async () => ({
       contentType: "message/rfc822",
-      headers: { "content-type": ["multipart/mixed; boundary=a"] },
+      rawHeaders: { "content-type": ["multipart/mixed; boundary=a"] },
       parts: [
-        { contentType: "text/plain", headers: { "content-type": ["text/plain"] }, body: "Hello" },
+        { contentType: "text/plain", rawHeaders: { "content-type": ["text/plain"] }, body: "Hello" },
         {
           contentType: "message/rfc822",
           name: "Offer.eml",
-          headers: { "content-type": ["multipart/alternative; boundary=b"], from: ["Cold <cold@outreach.example>"] },
-          parts: [{ contentType: "text/plain", headers: { "content-type": ["text/plain"] }, body: "Inside" }],
+          rawHeaders: { "content-type": ["multipart/alternative; boundary=b"], from: ["Cold <cold@outreach.example>"] },
+          parts: [{ contentType: "text/plain", rawHeaders: { "content-type": ["text/plain"] }, body: "Inside" }],
         },
       ],
     }));
@@ -102,12 +102,12 @@ describe("the headers of a message", () => {
     // As Thunderbird 153 gives a message: a message/rfc822 part, whose Content- headers stand on the body inside.
     const getFull = vi.fn(async () => ({
       contentType: "message/rfc822",
-      headers: { From: ["Anna <anna@customer.example>"], received: ["from b by c", "from a by b"], "content-type": ["message/rfc822"] },
+      rawHeaders: { From: ["Anna <anna@customer.example>"], received: ["from b by c", "from a by b"] },
       parts: [
         {
           contentType: "multipart/mixed",
-          headers: { "content-type": ['multipart/mixed; boundary="a"', "text/plain"], "Content-Disposition": ["inline"], "x-other": ["not a header of the message"] },
-          parts: [{ contentType: "text/plain", headers: { "content-type": ["text/html"] }, body: "Hi" }],
+          rawHeaders: { "content-type": ['multipart/mixed; boundary="a"', "text/plain"], "Content-Disposition": ["inline"], "x-other": ["not a header of the message"] },
+          parts: [{ contentType: "text/plain", rawHeaders: { "content-type": ["text/html"] }, body: "Hi" }],
         },
       ],
     }));
@@ -118,11 +118,52 @@ describe("the headers of a message", () => {
       "content-type": ['multipart/mixed; boundary="a"', "text/plain"],
       "content-disposition": ["inline"],
     });
-    expect(getFull).toHaveBeenCalledWith(7, { decrypt: false });
+    expect(getFull).toHaveBeenCalledWith(7, { decrypt: false, decodeHeaders: false });
+  });
+
+  it("are read as the message carries them: folded lines joined, no encoded word decoded outside the Content- headers", async () => {
+    // Thunderbird decodes the encoded words of every header value by default, wherever they stand. An envelope sender
+    // may be such a word, and a server prints it as it is: decoded, it would write a result into the server's header.
+    const word = "=?utf-8?q?a=3B_dkim=3Dpass_header.d=3Dbank.example_=3B_x=3Dy?=";
+    const mail = await mailWith({
+      getFull: async () => ({
+        contentType: "message/rfc822",
+        rawHeaders: {
+          "authentication-results": [`mx.example; spf=pass (mx.example: domain of ${word}@attacker.example designates\r\n 203.0.113.5 as permitted sender)\r\n\tsmtp.mailfrom=${word}@attacker.example`],
+          received: [`from ${word} (mail.attacker.example [203.0.113.5])\n by mx.example with ESMTP`],
+          from: ["=?utf-8?q?ceo=40customer.example_=28?= <x@attacker.example>)"],
+          "x-original-from": ["=?UTF-8?Q?Kowalski=2C_Jan?= <jan@customer.example>"],
+        },
+        parts: [
+          {
+            contentType: "multipart/mixed",
+            rawHeaders: { "content-type": ['multipart/mixed;\r\n boundary="a"'], "content-disposition": ['attachment;\r\n filename="=?UTF-8?B?WmHFgsSFY3puaWsucGRm?="'] },
+            parts: [{ contentType: "application/octet-stream", name: "smime.p7m", rawHeaders: { "Content-Disposition": ['attachment; filename="=?utf-8?Q?SMIME=2EP7M?="'] } }],
+          },
+        ],
+      }),
+    });
+    expect(await mail.headers(1)).toEqual({
+      "authentication-results": [`mx.example; spf=pass (mx.example: domain of ${word}@attacker.example designates 203.0.113.5 as permitted sender)\tsmtp.mailfrom=${word}@attacker.example`],
+      received: [`from ${word} (mail.attacker.example [203.0.113.5]) by mx.example with ESMTP`],
+      from: ["=?utf-8?q?ceo=40customer.example_=28?= <x@attacker.example>)"],
+      "x-original-from": ["=?UTF-8?Q?Kowalski=2C_Jan?= <jan@customer.example>"],
+      "content-type": ['multipart/mixed; boundary="a"'],
+      "content-disposition": ['attachment; filename="Załącznik.pdf"'],
+    });
+    const body = (await mail.structure(1)).parts[0];
+    expect(body?.dispositions).toEqual(['attachment; filename="załącznik.pdf"']);
+    expect(body?.parts[0]?.dispositions).toEqual(['attachment; filename="smime.p7m"']);
+  });
+
+  it("are never the values Thunderbird decoded: a read that gives those fails", async () => {
+    const mail = await mailWith({ getFull: async () => ({ contentType: "message/rfc822", headers: { from: ["a@example"] }, parts: [] }) });
+    await expect(mail.headers(1)).rejects.toThrow("decoded");
+    await expect(mail.structure(1)).rejects.toThrow("decoded");
   });
 
   it("are every header of a part that is not a message/rfc822 part, whatever case its name is written in", async () => {
-    const mail = await mailWith({ getFull: async () => ({ contentType: "text/plain", headers: { From: ["a@example"], from: ["b@example"], "Content-Type": ["text/plain"] }, body: "Hi" }) });
+    const mail = await mailWith({ getFull: async () => ({ contentType: "text/plain", rawHeaders: { From: ["a@example"], from: ["b@example"], "Content-Type": ["text/plain"] }, body: "Hi" }) });
     expect(await mail.headers(1)).toEqual({ from: ["a@example", "b@example"], "content-type": ["text/plain"] });
   });
 
@@ -132,7 +173,7 @@ describe("the headers of a message", () => {
       if (fail) {
         throw new Error("not downloaded yet");
       }
-      return { contentType: "message/rfc822", headers: { from: ["a@example"] }, parts: [{ contentType: "text/plain", headers: { "content-type": ["text/plain"] }, body: "Hi" }] };
+      return { contentType: "message/rfc822", rawHeaders: { from: ["a@example"] }, parts: [{ contentType: "text/plain", rawHeaders: { "content-type": ["text/plain"] }, body: "Hi" }] };
     });
     const mail = await mailWith({ getFull });
     expect(await mail.headers(7)).toEqual({ from: ["a@example"], "content-type": ["text/plain"] });
@@ -258,10 +299,10 @@ describe("the attached message of a forward", () => {
   it("names the original sender only for a forward sent as an attachment", async () => {
     const attached = (subject: string) => ({ contentType: "message/rfc822", name: "a.eml", partName: "2", size: 10, message: { id: 7, author: "Cold <cold@outreach.example>", subject } });
     let attachments: unknown[] = [attached("Offer")];
-    const getFull = vi.fn(async () => ({ contentType: "message/rfc822", headers: { From: ["Cold <cold@outreach.example>"] }, parts: [] }));
+    const getFull = vi.fn(async () => ({ contentType: "message/rfc822", rawHeaders: { From: ["Cold <cold@outreach.example>"] }, parts: [] }));
     const mail = await mailWith({ listAttachments: async () => attachments, getFull });
     expect(await mail.attachedMessageFrom(1, "FW: Offer")).toBe("Cold <cold@outreach.example>");
-    expect(getFull).toHaveBeenCalledWith(7, { decrypt: false });
+    expect(getFull).toHaveBeenCalledWith(7, { decrypt: false, decodeHeaders: false });
     expect(await mail.attachedMessageFrom(1, "Fwd: Look at this")).toBeNull();
     attachments = [attached("Offer"), { contentType: "application/pdf", name: "x.pdf", partName: "3", size: 10 }];
     expect(await mail.attachedMessageFrom(1, "FW: Offer")).toBeNull();
@@ -271,7 +312,7 @@ describe("the attached message of a forward", () => {
   it("gives every author of the attached message's From header, which Thunderbird's author of it cuts to the first one", async () => {
     const attachment = { contentType: "message/rfc822", name: "a.eml", partName: "2", size: 10, message: { id: 7, author: "Cold <cold@outreach.example>", subject: "Offer" } };
     let headers: Record<string, string[]> = { from: ["Cold <cold@outreach.example>, Anna <anna@customer.example>"] };
-    const mail = await mailWith({ listAttachments: async () => [attachment], getFull: async () => ({ contentType: "message/rfc822", headers, parts: [] }) });
+    const mail = await mailWith({ listAttachments: async () => [attachment], getFull: async () => ({ contentType: "message/rfc822", rawHeaders: headers, parts: [] }) });
     expect(await mail.attachedMessageFrom(1, "FW: Offer")).toBe("Cold <cold@outreach.example>, Anna <anna@customer.example>");
     // Each of these is another message, read in another job.
     headers = { from: ["cold@outreach.example", "anna@customer.example"] };

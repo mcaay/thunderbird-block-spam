@@ -95,12 +95,20 @@ export class ThunderbirdMail implements MailPort {
   /**
    * The message in full as Thunderbird gives it without decrypting, kept while it is the message read last; a read
    * that fails is not kept. Its headers and its structure come from this one read (see headersOf and toMimePart).
+   * The headers are asked for as the message carries them (`decodeHeaders: false`, see rawHeaders below): by default
+   * Thunderbird decodes the RFC 2047 encoded words of every header value, wherever they stand.
    */
   private fullMessage(messageId: number): Promise<tb.MessagePart> {
     if (this.full !== null && this.full.messageId === messageId) {
       return this.full.message;
     }
-    const message = browser.messages.getFull(messageId, { decrypt: false });
+    const message = browser.messages.getFull(messageId, { decrypt: false, decodeHeaders: false }).then((part) => {
+      if (part.rawHeaders === undefined && part.headers !== undefined) {
+        // A Thunderbird that decoded the headers although it was asked not to: such values are never read.
+        throw new Error("Thunderbird gave the headers of the message decoded");
+      }
+      return part;
+    });
     const kept = { messageId, message };
     this.full = kept;
     message.catch(() => {
@@ -313,19 +321,63 @@ async function withTimeout<T>(read: Promise<T>, message: string, within = READ_T
 /** Parts nested deeper than this are not looked at: no real message has them, and one that does counts as unreadable. */
 const MAX_PART_DEPTH = 32;
 
+/** An RFC 2047 encoded word: "=?charset?B?text?=" or "=?charset?Q?text?=". */
+const ENCODED_WORD = /=\?([^?\s]*)\?([bq])\?([^?\s]*)\?=/gi;
+
+/** The space between two encoded words, which is no part of the text they give. */
+const BETWEEN_ENCODED_WORDS = /(\?=)[ \t]+(?==\?[^?\s]*\?[bq]\?[^?\s]*\?=)/gi;
+
 /**
- * The headers of a message by lowercase name, every value of each, from the message in full, as messages.getHeaders
- * gives them. Thunderbird gives a message as a message/rfc822 part whose headers are those of the message, with that
- * type in place of the message's own Content-Type, and puts every Content- header of the message (its Content-Type,
- * Content-Disposition, Content-Transfer-Encoding) on the part inside, the body of the message.
+ * A header value with its RFC 2047 encoded words decoded, each in its charset; one that cannot be decoded (an unknown
+ * charset, text that is no base64) stays as it is written. Only for the Content- headers (see rawHeaders).
+ */
+function decodedWords(value: string): string {
+  return value.replace(BETWEEN_ENCODED_WORDS, "$1").replace(ENCODED_WORD, (word: string, charset: string, form: string, text: string) => {
+    try {
+      const bytes =
+        form.toLowerCase() === "b"
+          ? atob(text)
+          : text.replace(/_/g, " ").replace(/=([0-9a-f]{2})/gi, (_all, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
+      // The charset can carry a language behind "*" (RFC 2231).
+      return new TextDecoder(charset.split("*")[0]).decode(Uint8Array.from(bytes, (char) => char.charCodeAt(0) & 0xff));
+    } catch {
+      return word;
+    }
+  });
+}
+
+/**
+ * The headers of a part by lowercase name, as the message carries them: Thunderbird's raw values, with the line breaks
+ * of folded lines taken out and nothing decoded. Thunderbird's own decoding (the default of messages.getFull) turns
+ * every RFC 2047 encoded word of a header value into its text, wherever it stands. Such a word is made of letters,
+ * digits and "=?_" alone, so it passes as the local part of an envelope sender, as the name a sending host announces
+ * and as the selector of a signature, and a mail server prints it as it is into its own headers. Decoded there, it
+ * would put quotes, parentheses, semicolons and whole results of the sender's into the Authentication-Results header
+ * of the server (see core/authResults.ts), a host into a Received hop, and an address into a header that names the
+ * original sender of a forward. Read as written, it is one word that says nothing.
+ * Only the Content- headers are decoded, as Thunderbird decoded them: a file name is often written in such words, and
+ * the core reads the ending of every file name (see fileNames in core/decision.ts).
+ */
+function rawHeaders(part: tb.MessagePart): [string, string[]][] {
+  return Object.entries(part.rawHeaders ?? {}).map(([name, values]) => {
+    const key = name.toLowerCase();
+    const list = (Array.isArray(values) ? values.map(String) : [String(values)]).map((value) => value.replace(/[\r\n]/g, ""));
+    return [key, key.startsWith("content-") ? list.map(decodedWords) : list];
+  });
+}
+
+/**
+ * The headers of a message by lowercase name, every value of each, from the message in full (see rawHeaders).
+ * Thunderbird gives a message as a message/rfc822 part whose headers are those of the message, and puts every
+ * Content- header of the message (its Content-Type, Content-Disposition, Content-Transfer-Encoding) on the part
+ * inside, the body of the message.
  */
 function headersOf(message: tb.MessagePart): Record<string, string[]> {
   const headers: Record<string, string[]> = {};
   const add = (part: tb.MessagePart, wanted: (name: string) => boolean): void => {
-    for (const [name, values] of Object.entries(part.headers ?? {})) {
-      const key = name.toLowerCase();
+    for (const [key, values] of rawHeaders(part)) {
       if (wanted(key)) {
-        (headers[key] ??= []).push(...(Array.isArray(values) ? values.map(String) : [String(values)]));
+        (headers[key] ??= []).push(...values);
       }
     }
   };
@@ -340,9 +392,9 @@ function headersOf(message: tb.MessagePart): Record<string, string[]> {
 
 /** Every value of a header of a part, whatever case its name is written in. */
 function headerValues(part: tb.MessagePart, wanted: string): string[] {
-  return Object.entries(part.headers ?? {})
-    .filter(([name]) => name.toLowerCase() === wanted)
-    .flatMap(([, values]) => (Array.isArray(values) ? values.map(String) : [String(values)]));
+  return rawHeaders(part)
+    .filter(([name]) => name === wanted)
+    .flatMap(([, values]) => values);
 }
 
 /**

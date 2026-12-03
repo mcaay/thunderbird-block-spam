@@ -351,12 +351,14 @@ describe("the Authentication-Results headers of the account's server", () => {
     expect(parseAuthenticationResults("mx.mycompany.example; spf=pass smtp.mailfrom=a)b@supplier.example").open).toBe(true);
     // A quoted string is one unit inside a comment too: a quoted local part ends no comment and starts none, in the
     // comment as little as in the property that repeats it.
-    const quoted = '"a) ; dkim=pass header.d=victim.example (b"@attacker.example';
-    const kept = parseAuthenticationResults(`mx.mycompany.example; dkim=none; spf=pass (domain of ${quoted} designates 203.0.113.5) smtp.mailfrom=${quoted}`);
+    const spf = (comment: string, property = comment): string => `mx.mycompany.example; dkim=none; spf=pass (domain of ${comment} designates 203.0.113.5) smtp.mailfrom=${property}`;
+    const kept = parseAuthenticationResults(spf('"a (b) c"@attacker.example'));
     expect(kept.open).toBe(false);
-    expect(kept.results.map((item) => `${item.method}=${item.result}`)).toEqual(["dkim=none", "spf=pass"]);
-    // One that never closes inside a comment leaves the comment open.
-    expect(parseAuthenticationResults('mx.mycompany.example; spf=pass (domain of "a@supplier.example designates 203.0.113.5) smtp.mailfrom=supplier.example').open).toBe(true);
+    expect(kept.results.map((item) => `${item.method}=${item.result} ${item.properties.get("smtp.mailfrom") ?? ""}`)).toEqual(["dkim=none ", "spf=pass a (b) c@attacker.example"]);
+    // A quote inside a comment that no later quote closes is ordinary text of the comment (RFC 5322).
+    expect(parseAuthenticationResults('mx.mycompany.example; spf=pass (domain of "a@supplier.example designates 203.0.113.5) smtp.mailfrom=supplier.example').open).toBe(false);
+    // One that a later quote closes, behind the comment's own ")", is a quoted string whose parentheses do not pair up.
+    expect(parseAuthenticationResults('mx.mycompany.example; spf=pass (domain of "a@supplier.example designates 203.0.113.5) smtp.mailfrom=supplier.example; dkim=fail reason="bad signature"').open).toBe(true);
     // Review of 2026-12-03: the same text printed without its quotes ends the server's comment, writes a result behind
     // it and opens a comment that the server's own ")" closes. Inside the comment the header is balanced; the ")" then
     // stands alone where the server repeats the address behind the comment.
@@ -365,16 +367,97 @@ describe("the Authentication-Results headers of the account's server", () => {
     expect(parseAuthenticationResults(injected).open).toBe(true);
     expect(checkSender([injected], victim, true, OWN)).toMatchObject({ kind: "unverified" });
     // Such a header verifies nobody. For a From the white list holds it is the server's word that cannot be read:
-    // whoever sends the message can do that, so the message is scored, and what was read in it is not told as the
-    // server's finding.
+    // whoever sends the message can do that, so the message is scored, and nothing that was read in it is told.
     expect(checkSender([open], supplier, true, OWN)).toMatchObject({ kind: "unverified" });
-    expect(trustFailure([open], supplier, OWN)).toEqual({ summary: "dkim=pass header.d=supplier.example, spf=pass", byServer: true, unchecked: true });
-    expect(trustFailure(["mx.mycompany.example; arc=reject (signature check failed: fail, {[1] = sig:a(b:reject})"], supplier, OWN)).toEqual({ summary: "arc=reject", byServer: true, unchecked: true });
+    expect(trustFailure([open], supplier, OWN)).toEqual({ summary: "", byServer: true, unchecked: true });
+    expect(trustFailure(["mx.mycompany.example; arc=reject (signature check failed: fail, {[1] = sig:a(b:reject})"], supplier, OWN)).toEqual({ summary: "", byServer: true, unchecked: true });
     const failedOpen = "mx.mycompany.example; dmarc=fail header.from=supplier.example; spf=pass (domain of a(b@attacker.example designates 203.0.113.5) smtp.mailfrom=attacker.example";
     expect(trustFailure([failedOpen], supplier, OWN)).toMatchObject({ byServer: true, unchecked: true });
     // In a newest header of another server it only withholds trust, as any failure there.
     expect(trustFailure([open], supplier, null)).toMatchObject({ byServer: false });
     expect(explicitFailure([open], supplier, OWN)).toBeNull();
+  });
+
+  it("tells the marks that text of the sender leaves in a header the server printed it into", () => {
+    const spf = (comment: string, property = comment): string => `mx.mycompany.example; dkim=none; spf=pass (domain of ${comment} designates 203.0.113.5) smtp.mailfrom=${property}`;
+    const unreadable = (value: string, why: string): void => {
+      expect(parseAuthenticationResults(value).open, why).toBe(true);
+      // Nothing that was read in such a header is told, in no summary.
+      expect(checkSender([value], victim, true, OWN), why).toEqual({ kind: "unverified", summary: "none" });
+      expect(trustFailure([value], victim, OWN), why).toEqual({ summary: "", byServer: true, unchecked: true });
+      expect(trustFailure([value], victim, null), why).toEqual({ summary: "", byServer: false });
+    };
+    // Review of 2026-12-03 (third): one quote in the sender's text pairs with the quote of its second copy. The quoted
+    // string then runs over the server's own ")", and the sender's ")" behind it closes the comment: no parenthesis is
+    // left alone. The parentheses inside that string do not pair up.
+    unreadable(spf('"); dkim=pass header.d=victim.example @attacker.example'), "a quote before the sender's parenthesis");
+    unreadable(spf('a") ; dkim=pass header.d=victim.example ; x=y@attacker.example'), "the same with a word before it");
+    unreadable(spf('"\\"); dkim=pass header.d=victim.example @attacker.example'), "an escaped quote behind it");
+    // The quote behind the parenthesis: a quoted string outside every comment, over the server's ")" and the next copy.
+    unreadable(spf('); dkim=pass header.d=victim.example "'), "a quote behind the sender's parenthesis");
+    // A quoted local part whose parentheses do not pair up, printed with its quotes: the same mark.
+    unreadable(spf('"a) ; dkim=pass header.d=victim.example (b"@attacker.example'), "a quoted local part with a lone parenthesis");
+    // The comment printed as it is, the property in quotes.
+    unreadable(spf("a) ; dkim=pass header.d=victim.example (b@attacker.example", '"a) ; dkim=pass header.d=victim.example (b"@attacker.example'), "raw in the comment, quoted behind it");
+    // No parenthesis and no quote at all: the text holds a result, and its copy in the comment shows it.
+    unreadable(spf("a ; dkim=pass header.d=victim.example ; x=y@attacker.example"), "semicolons alone");
+    unreadable(spf("a ;(c)dkim (c) = pass header.d=victim.example ; x=y@attacker.example"), "a result with comments between its words");
+    unreadable(spf("a ; DKIM/1=pass header.d=victim.example ; x=y@attacker.example"), "a result with a version");
+    // A server that escapes a quote and no backslash (rspamd before it escaped both): the sender's backslash and
+    // quote end the quoted string early, in the comment and in the property alike.
+    const early = String.raw`"\\";(c)dkim=(c)pass header.d=victim.example \\""`;
+    unreadable(spf(early), "a quoted string that ends early");
+    // A result of the server's own inside a quoted string: a quote of the sender's took it in.
+    unreadable('mx.mycompany.example; dkim=pass header.d=victim.example header.s="x; dmarc=fail header.from=victim.example"', "a result inside a quoted string");
+    unreadable(
+      'mx.mycompany.example; dkim=pass header.d=attacker.example header.s="x"; dkim=pass header.d=victim.example; dmarc=pass header.from=victim.example; y=" header.b=AbCd; dmarc=fail reason="No valid SPF, No valid DKIM" header.from=victim.example (policy=reject)',
+      "the server's failure between two quotes of the sender",
+    );
+  });
+
+  it("reads the headers servers write as they wrote them", () => {
+    const readable = [
+      "mx.google.com; dkim=pass header.i=@example.com header.s=sel header.b=AbCd1234; spf=pass (google.com: domain of bounce@example.com designates 203.0.113.5 as permitted sender) smtp.mailfrom=bounce@example.com; dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=example.com",
+      // Results inside a comment, without a ";" before them.
+      "mx.google.com; arc=pass (i=1 spf=pass spfdomain=example.com dkim=pass dkdomain=example.com dmarc=pass fromdomain=example.com); spf=pass (google.com: domain of a@example.com designates 203.0.113.5 as permitted sender) smtp.mailfrom=a@example.com",
+      "spf=pass (sender IP is 40.107.22.52) smtp.mailfrom=example.com; dkim=pass (signature was verified) header.d=example.com;dmarc=pass action=none header.from=example.com;compauth=pass reason=100",
+      'mail.example.org; arc=reject ("signature check failed: fail, {[1] = sig:example.com:reject}")',
+      'mail.example.org; arc=pass ("example.com:s=arc-20160816:i=1")',
+      'mail.example.org; dkim=fail ("body hash did not verify") header.d=example.com header.s=sel; dmarc=fail reason="No valid SPF, No valid DKIM" header.from=example.com (policy=reject)',
+      // Semicolons inside comments, before words that name no method this file reads.
+      "mx.example.net; dkim=pass (2048-bit key; unprotected) header.d=example.com header.i=@example.com header.a=rsa-sha256 header.s=sel header.b=AbCd1234",
+      "mx.example.net; spf=pass (sender SPF authorized) smtp.mailfrom=example.com (client-ip=203.0.113.5; helo=mail.example.com; envelope-from=a@example.com; receiver=<UNKNOWN>)",
+      "mx.example.net; dkim=fail (body hash mismatch; body probably modified in transit) header.d=example.com",
+      // Parentheses that pair up inside a quoted string.
+      'mx.example.net; dkim=fail reason="key retrieval failed (DNS)" header.d=example.com',
+      // A quote inside a comment that no later quote closes is ordinary text (RFC 5322).
+      'mx.example.net; dkim=fail (a literal " in a comment) header.d=example.com',
+      'mx.example.net; spf=pass (mx.example.net: domain of "odd local"@example.com designates 203.0.113.5 as permitted sender) smtp.mailfrom="odd local"@example.com',
+    ];
+    for (const value of readable) {
+      expect(parseAuthenticationResults(value).open, value).toBe(false);
+    }
+    // What stands behind such a comment is read: the quote took nothing of it.
+    expect(parseAuthenticationResults('mx.example.net; dkim=fail (a literal " in a comment) header.d=example.com; dmarc=fail header.from=example.com').results.map((item) => item.method)).toEqual(["dkim", "dmarc"]);
+  });
+
+  it("reads a long crafted value in a time that grows with its length", () => {
+    const values = [
+      `mx; a=b (${'"x" '.repeat(50000)})`,
+      `mx; a=b ("${'\\"'.repeat(100000)})`,
+      `mx; a=b ${"(".repeat(100000)}${")".repeat(100000)}`,
+      `mx; a=b ${"(; x)".repeat(40000)}`,
+      `mx; a=b ${'"; x" '.repeat(40000)}`,
+      `mx; a=b ";${"a".repeat(200000)}"`,
+      `mx; a=b (;${"dkim/".repeat(40000)})`,
+      `mx; a=b (;${"dkim (x) ".repeat(20000)})`,
+    ];
+    const start = performance.now();
+    for (const value of values) {
+      parseAuthenticationResults(value);
+    }
+    // About 30 ms in all on the machine this was written on: a quadratic read of one of them takes seconds.
+    expect(performance.now() - start).toBeLessThan(1500);
   });
 
   it("takes a failure in a newest header that names no server as the receiving server's own word", () => {
@@ -613,11 +696,12 @@ describe("a message the receiving server took in twice: delivered to one mailbox
     expect(trustFailure(["mx.mycompany.example; auth=pass smtp.auth=anna"], supplier, OWN)).toBeNull();
     // Not the receiving server's own word: a header of another server, or one that cannot be read to its end.
     expect(trustFailure(["mx.filter.example; arc=reject"], supplier, null)).toBeNull();
-    expect(trustFailure(["mx.mycompany.example; arc=reject (never closed"], supplier, null)).toEqual({ summary: "none", byServer: false });
+    expect(trustFailure(["mx.mycompany.example; arc=reject (never closed"], supplier, null)).toEqual({ summary: "", byServer: false });
     // The server's own header that cannot be read to its end is its word that cannot be read, like a second pass.
-    expect(trustFailure(["mx.mycompany.example; arc=reject (never closed"], supplier, OWN)).toEqual({ summary: "arc=reject", byServer: true, unchecked: true });
+    // Nothing that was read in it is told: the sender may have written it.
+    expect(trustFailure(["mx.mycompany.example; arc=reject (never closed"], supplier, OWN)).toEqual({ summary: "", byServer: true, unchecked: true });
     // A verdict that is no single word is not shown as one.
-    expect(trustFailure(['mx.mycompany.example; arc="reject; dmarc=pass"'], supplier, OWN)).toBeNull();
+    expect(trustFailure(['mx.mycompany.example; arc="reject now"'], supplier, OWN)).toBeNull();
   });
   it("does not take a server that writes one header per check for a second pass", () => {
     // Review of 2026-12-03: with its ARC check on top, such a server looks like a second pass for every message that

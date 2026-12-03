@@ -138,7 +138,7 @@ export class FakeBrowser {
         },
         listAttachments: async () => [],
         listInlineTextParts: async () => [{ contentType: "text/plain", content: "Hello" }],
-        getFull: async () => ({ contentType: "text/plain", headers: {}, body: "Hello", parts: [] }),
+        getFull: async () => ({ contentType: "text/plain", rawHeaders: {}, body: "Hello", parts: [] }),
         update: async (id: number, properties: { read?: boolean }) => {
           this.updates.push({ id, ...properties });
           for (const [folderId, messages] of this.folderMessages) {

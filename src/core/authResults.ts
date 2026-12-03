@@ -41,12 +41,13 @@ interface AuthHeader {
   authservId: string | null;
   results: AuthResult[];
   /**
-   * The value cannot be read as its server wrote it: a comment or a quoted string never closes, so that everything
-   * after its start was read as part of it, or a ")" stands outside every comment, which closes what the server never
-   * opened. A comment of the server can hold text of the sender (the envelope sender in the comment of an SPF result,
-   * the signing domain of a seal it rejected), and a server that copies it as it is lets the sender end the comment and
-   * write results behind it. Such a header verifies nobody, and for a From the white list holds it is a word of the
-   * server that cannot be read (see trustFailure).
+   * The value cannot be read as its server wrote it: it holds a mark that no server leaves by itself (see tokenize: a
+   * comment or a quoted string that never closes, a ")" outside every comment, a quoted string whose parentheses do
+   * not pair up, a result inside a comment or a quoted string). A header of the server can hold text of the sender
+   * (the envelope sender in the comment of an SPF result and behind it, the signing domain of a seal it rejected), and
+   * a server that copies it as it is lets the sender end a comment or a quoted string and write results behind it.
+   * Such a header verifies nobody, nothing that was read in it is told, and for a From the white list holds it is a
+   * word of the server that cannot be read (see trustFailure).
    */
   open: boolean;
 }
@@ -59,16 +60,69 @@ interface Token {
   joined: boolean;
 }
 
+/** A method whose results this file reads, with the version a server may write behind it ("dkim/1"). */
+const READ_METHOD = /^(?:dkim|spf|dmarc|arc)(?:\/.*)?$/i;
+
+/**
+ * Whether text that stands inside a comment or a quoted string of a header value holds a result of its own: a ";",
+ * the name of a method this file reads, and "=", with nothing but spaces and comments between them, at any depth of
+ * its parentheses. No server writes that into a comment or a quoted string by itself. Text of the sender that a
+ * server prints twice does (where one copy is read as a result, the other one lies in a comment or in a quoted
+ * string), and so does a result of the server's own that a quote of the sender's took into a quoted string.
+ * One pass: each depth of the parentheses keeps where it stands between the ";" and the "=".
+ */
+function holdsResult(text: string): boolean {
+  // Where a depth stands: nowhere, behind a ";", inside the word behind it (from `word` on), behind a method's name.
+  type Place = "none" | "behind" | "word" | "named";
+  const outer: Place[] = [];
+  let place: Place = "none";
+  let word = 0;
+  /** The place once the word that ends before `end` is read: a word is looked at once, where it ends. */
+  const ended = (end: number): Place => (place !== "word" ? place : READ_METHOD.test(text.slice(word, end)) ? "named" : "none");
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text.charAt(index);
+    if (char === "(") {
+      // A comment between the words: it is read by itself, and the words around it go on behind it.
+      outer.push(ended(index));
+      place = "none";
+    } else if (char === ")") {
+      place = outer.pop() ?? ended(index);
+    } else if (char === ";") {
+      place = "behind";
+    } else if (char === "=") {
+      if (ended(index) === "named") {
+        return true;
+      }
+      place = "none";
+    } else if (/\s/.test(char)) {
+      place = ended(index);
+    } else if (place === "behind") {
+      place = "word";
+      word = index;
+    } else if (place === "named") {
+      place = "none";
+    }
+  }
+  return false;
+}
+
 /**
  * The parts of a header value between the semicolons, as tokens, read left to right: a quoted string (with its
  * backslash escapes) is one token and never split, comments (which nest) are dropped, "=" is a token of its own.
  * A quoted string is one unit inside a comment too, so that the same text reads the same way wherever the server
  * copies it: a ")" or a "(" in a quoted local part then neither ends a comment nor starts one, in the comment as
- * little as in the property that repeats the address behind it.
- * `open` says that the value cannot be read as its server wrote it (see AuthHeader.open): a comment or a quoted string
- * never closes, or a ")" stands outside every comment. Parentheses nest, so a "(" the sender adds is closed by no
- * comment of the server's own, and a ")" the sender adds to end one stands alone wherever the server repeats the same
- * text outside a comment.
+ * little as in the property that repeats the address behind it. A quote inside a comment that no later quote closes
+ * is ordinary text, as RFC 5322 has it.
+ * `open` says that the value cannot be read as its server wrote it (see AuthHeader.open). A server can print text of
+ * the sender into its header (the envelope sender, in the comment of an SPF result and again in `smtp.mailfrom`), and
+ * one that does not escape it lets the sender end a comment or a quoted string and write results behind it. Each of
+ * these marks is something no server writes by itself, and something such text leaves behind:
+ * - a comment or a quoted string never closes, or a ")" stands outside every comment. Parentheses nest, so a "(" the
+ *   sender adds is closed by no comment of the server's own, and a ")" the sender adds to end one stands alone
+ *   wherever the server repeats the same text outside a comment;
+ * - the parentheses inside a quoted string do not pair up. A quote of the sender's pairs with the quote of the next
+ *   copy of the same text, and between the two copies stands a parenthesis of the server's own comment;
+ * - a comment or a quoted string holds a result of its own (see holdsResult).
  */
 function tokenize(value: string): { parts: Token[][]; open: boolean } {
   const parts: Token[][] = [[]];
@@ -78,6 +132,8 @@ function tokenize(value: string): { parts: Token[][]; open: boolean } {
   let adjacent = false;
   /** Whether the word being read follows a token at once. */
   let wordJoined = false;
+  /** From here on no quote closes a quoted string: found once, so that a value is not searched again and again. */
+  let unclosedFrom = value.length + 1;
   const current = (): Token[] => parts[parts.length - 1] as Token[];
   const push = (text: string, quoted: boolean, joined: boolean): void => {
     current().push({ text, quoted, joined });
@@ -89,47 +145,72 @@ function tokenize(value: string): { parts: Token[][]; open: boolean } {
       word = "";
     }
   };
+  /**
+   * Reads the quoted string whose opening quote stands before `from`: where its closing quote stands (the length of
+   * the value when none comes), its text without the escapes, and whether its parentheses pair up.
+   */
+  const quotedString = (from: number): { end: number; text: string; paired: boolean } => {
+    let text = "";
+    let depth = 0;
+    let paired = true;
+    let end = from;
+    while (end < value.length && value.charAt(end) !== '"') {
+      if (value.charAt(end) === "\\" && end + 1 < value.length) {
+        end += 1;
+      } else if (value.charAt(end) === "(") {
+        depth += 1;
+      } else if (value.charAt(end) === ")") {
+        depth -= 1;
+        paired &&= depth >= 0;
+      }
+      text += value.charAt(end);
+      end += 1;
+    }
+    return { end, text, paired: paired && depth === 0 };
+  };
   let index = 0;
   while (index < value.length) {
     const char = value.charAt(index);
     if (char === '"') {
       endWord();
       const joined = adjacent;
-      let text = "";
-      index += 1;
-      while (index < value.length && value.charAt(index) !== '"') {
-        if (value.charAt(index) === "\\" && index + 1 < value.length) {
-          index += 1;
-        }
-        text += value.charAt(index);
-        index += 1;
-      }
-      open ||= index >= value.length;
-      index += 1;
-      push(text, true, joined);
+      const quoted = quotedString(index + 1);
+      open ||= quoted.end >= value.length || !quoted.paired || holdsResult(quoted.text);
+      index = quoted.end + 1;
+      push(quoted.text, true, joined);
     } else if (char === "(") {
       endWord();
       adjacent = false;
       let depth = 1;
+      let text = "";
       index += 1;
       while (index < value.length && depth > 0) {
         const inner = value.charAt(index);
         if (inner === "\\") {
           index += 1;
-        } else if (inner === '"') {
-          index += 1;
-          while (index < value.length && value.charAt(index) !== '"') {
-            index += value.charAt(index) === "\\" ? 2 : 1;
+          text += value.charAt(index);
+        } else if (inner === '"' && index + 1 < unclosedFrom) {
+          const quoted = quotedString(index + 1);
+          if (quoted.end >= value.length) {
+            // No quote closes it: ordinary text of the comment.
+            unclosedFrom = index + 1;
+            text += inner;
+          } else {
+            open ||= !quoted.paired;
+            text += `"${quoted.text}"`;
+            index = quoted.end;
           }
-          // Its closing quote is passed below. One that never comes leaves the comment open.
-        } else if (inner === "(") {
-          depth += 1;
-        } else if (inner === ")") {
-          depth -= 1;
+        } else {
+          if (inner === "(") {
+            depth += 1;
+          } else if (inner === ")") {
+            depth -= 1;
+          }
+          text += depth > 0 ? inner : "";
         }
         index += 1;
       }
-      open ||= depth > 0;
+      open ||= depth > 0 || holdsResult(text);
     } else if (char === ")") {
       // Closes a comment that was never opened: no server writes that by itself.
       endWord();
@@ -620,7 +701,9 @@ export function checkSender(values: readonly string[] | undefined, sender: Sende
     verified = signatures.length > 0;
   }
   if (!verified) {
-    return { kind: "unverified", summary: summaryOf(results) };
+    // Nothing that was read in a header that cannot be read as its server wrote it is told: the sender may have
+    // written it.
+    return { kind: "unverified", summary: summaryOf(headers.some((header) => header.open) ? [] : results) };
   }
   // The registrable domain itself is established only by its own authentication in the newest header, of a kind that
   // verifies the sender in this case: a signature of it, or, where DMARC passed, SPF for an envelope sender at it. A
@@ -715,7 +798,7 @@ function uncheckedPass(header: AuthHeader): string | null {
 
 /** What keeps the white list from trusting a From. */
 export interface TrustFailure {
-  /** What the header found, for the Log. */
+  /** What the header found, for the Log. Empty for a header that cannot be read as its server wrote it. */
   summary: string;
   /**
    * The receiving server itself failed the From, in its own newest header (or in what it found at the first pass, see
@@ -741,9 +824,9 @@ export interface TrustFailure {
  *   message can keep the server's word from being read, so a From the white list holds is not trusted without it):
  *   - the server's only header says nothing of the sender because the server took the message in twice, and what it
  *     found at the first pass cannot be read (see uncheckedPass). The summary is the server's verdict on the chain.
- *   - the server's own newest header cannot be read as the server wrote it (see AuthHeader.open): text of the sender
- *     that the server copied into it ends a comment or never closes one. Whatever results were read in it, also a
- *     failure, are then not told as the server's findings, since the sender may have written them.
+ *   - the server's own newest header cannot be read as the server wrote it (see AuthHeader.open and tokenize): text
+ *     of the sender that the server copied into it left a mark there. Whatever results were read in it, also a
+ *     failure, are then not told at all, since the sender may have written them: the summary is empty.
  * - Not `byServer`, which costs the sender's real mail nothing but its trust:
  *   - a header in the server's name below its own says DMARC failed (anybody on the way can write one);
  *   - the server's newest header holds only a verdict on an ARC chain while more headers in its name stand below it. A
@@ -764,7 +847,7 @@ export function trustFailure(values: readonly string[] | undefined, sender: Send
   }
   const own = serverId !== null;
   if (own && newest.open) {
-    return { summary: uncheckedPass(newest) ?? summaryOf(newest.results), byServer: true, unchecked: true };
+    return { summary: "", byServer: true, unchecked: true };
   }
   const results = headers.flatMap((header) => header.results);
   if (failedDmarc(newest.results, sender) || failedSpf(newest.results, sender)) {
@@ -775,5 +858,9 @@ export function trustFailure(values: readonly string[] | undefined, sender: Send
   if (unchecked !== null) {
     return headers.length === 1 ? { summary: unchecked, byServer: true, unchecked: true } : { summary: unchecked, byServer: false };
   }
-  return failedDmarc(results, sender) || newest.open ? { summary: summaryOf(results), byServer: false } : null;
+  if (failedDmarc(results, sender)) {
+    return { summary: summaryOf(results), byServer: false };
+  }
+  // Another server's header that cannot be read: nothing of what was read in it is told either.
+  return newest.open ? { summary: "", byServer: false } : null;
 }

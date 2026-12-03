@@ -2,7 +2,8 @@
 // shared between accounts, the public mail providers, the forwarding mailboxes with the
 // labels their forwarded header blocks use, and the domains of the user's own mail server.
 
-import { normalizeAddress, normalizeDomain, registrableDomainOf } from "../../core/address";
+import { buildPublicDomains, normalizeAddress, normalizeDomain } from "../../core/address";
+import { typedServerDomain } from "../../core/edit";
 import type { SettingsPatch } from "../../core/edit";
 import { whiteListTrusts } from "../../core/exportImport";
 import type { Settings } from "../../core/types";
@@ -294,20 +295,15 @@ export function advancedSection(): Section {
       return;
     }
     // The address of the redirecting mailbox is taken too. What counts, and what the list then shows, is the
-    // registrable domain: a server seals with the mailbox's domain or with the domain above it.
-    const typed = normalizeDomain(serverDomain.value.slice(serverDomain.value.lastIndexOf("@") + 1));
-    const value = typed === null ? null : registrableDomainOf(typed);
-    if (value === null) {
-      serverDomainError.set(t("publicInvalid"));
-      serverDomain.focus();
-      return;
-    }
-    if ((BUNDLED.has(value) || settings.publicDomainsAdded.includes(value)) && !settings.publicDomainsRemoved.includes(value)) {
+    // registrable domain (see typedServerDomain).
+    const typed = typedServerDomain(serverDomain.value, buildPublicDomains(BUNDLED_PUBLIC_DOMAINS, settings.publicDomainsAdded, settings.publicDomainsRemoved));
+    if (typed.refused !== undefined) {
       // A public mail provider is nobody's own server: its domain here would say something that is never true.
-      serverDomainError.set(t("serverDomainPublic", value));
+      serverDomainError.set(typed.refused === "public" ? t("serverDomainPublic", typed.domain) : t("publicInvalid"));
       serverDomain.focus();
       return;
     }
+    const value = typed.domain;
     // The next action in this list: the rows that were removed leave their places.
     serverDomains.clear();
     void guard(

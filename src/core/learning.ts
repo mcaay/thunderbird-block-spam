@@ -231,7 +231,16 @@ export async function sentCopyByUser(
   parse: (raw: string) => Promise<string[]>,
 ): Promise<boolean> {
   const first = author.trim() === "" ? [] : (await parse(author)).map(parseSender);
-  return sentByUser(first, headers, { own, publicDomains: state.publicDomains, serverDomains: state.serverDomains }, (read) => fromAuthors(read, author, parse));
+  const context: SentCopyContext = {
+    own,
+    publicDomains: state.publicDomains,
+    // As they are when the server's word is read, behind the read of the headers: a domain the user removed meanwhile
+    // no longer counts (as for MessageReader.word in core/decision.ts).
+    get serverDomains() {
+      return state.serverDomains;
+    },
+  };
+  return sentByUser(first, headers, context, (read) => fromAuthors(read, author, parse));
 }
 
 /**

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { applySettingsPatch } from "../../src/core/edit";
+import { buildPublicDomains } from "../../src/core/address";
+import { applySettingsPatch, typedServerDomain } from "../../src/core/edit";
 import { accountAsksAi, withAccountAi, withAccountSwitch } from "../../src/core/folders";
 import { EMPTY_LOG_META, KEY_ENTRIES, KEY_SETTINGS, logChunkKey } from "../../src/core/keys";
 import type { LogMeta } from "../../src/core/keys";
@@ -587,6 +588,26 @@ describe("settings and state", () => {
     expect(invalidSettings(older)).toEqual([]);
     expect(invalidSettings({ ...older, serverDomains: "othercompany.example" })).toEqual(["serverDomains"]);
     expect(() => applySettingsPatch(defaultSettings(NOW), { serverDomains: "othercompany.example" })).toThrow();
+  });
+
+  it("reads what is typed into the field of the server's domains: the registrable domain, never a public mail provider", () => {
+    const publicDomains = buildPublicDomains(BUNDLED_PUBLIC_DOMAINS, ["webmail.example"], []);
+    expect(typedServerDomain("othercompany.example", publicDomains)).toEqual({ domain: "othercompany.example" });
+    // The address of the redirecting mailbox, a host below the domain, upper case, a dot at the end.
+    expect(typedServerDomain("office@Mail.Shop.Example.", publicDomains)).toEqual({ domain: "shop.example" });
+    for (const text of ["", "localhost", "co.uk", "com", "[192.0.2.1]", "192.0.2.1", "office@", "a b.example"]) {
+      expect(typedServerDomain(text, publicDomains), text).toEqual({ refused: "invalid" });
+    }
+    // A public mail provider is nobody's own server: by its registrable domain, and by the host that was typed when
+    // the list of providers holds that host (review of 2026-12-03: such a host gave the domain above it, which the
+    // list does not hold).
+    expect(typedServerDomain("anna@gmail.com", publicDomains)).toEqual({ refused: "public", domain: "gmail.com" });
+    expect(typedServerDomain("mail.webmail.example", publicDomains)).toEqual({ refused: "public", domain: "webmail.example" });
+    const host = BUNDLED_PUBLIC_DOMAINS.find((domain) => typedServerDomain(domain, new Set()).domain !== domain && !BUNDLED_PUBLIC_DOMAINS.includes(typedServerDomain(domain, new Set()).domain ?? ""));
+    expect(host).toBeDefined();
+    expect(typedServerDomain(`user@${host}`, publicDomains)).toEqual({ refused: "public", domain: host });
+    // One the user took off the list of providers is a domain like any other.
+    expect(typedServerDomain("gmail.com", buildPublicDomains(BUNDLED_PUBLIC_DOMAINS, [], ["gmail.com"]))).toEqual({ domain: "gmail.com" });
   });
 
   it("reads settings that were stored before forwards could be kept from AI services: they are scored", () => {

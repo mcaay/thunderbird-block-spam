@@ -198,13 +198,16 @@
       continueList: async () => ({ id: null, messages: [] }),
       abortList: async () => {},
       // As Thunderbird gives a message: a message/rfc822 part with the message's headers, whose Content- headers stand
-      // on the body inside.
-      getFull: async (id) => {
+      // on the body inside. With `decodeHeaders: false` the headers come as `rawHeaders`, as the message carries them,
+      // and the outer part gets no Content-Type of its own.
+      getFull: async (id, options = {}) => {
         const { headers, body } = locate(id).message;
         const content = (name) => name.toLowerCase().startsWith("content-");
         const own = Object.fromEntries(Object.entries(headers).filter(([name]) => !content(name)));
         const inner = { "content-type": ["text/plain; charset=UTF-8"], ...Object.fromEntries(Object.entries(headers).filter(([name]) => content(name))) };
-        return { contentType: "message/rfc822", headers: { ...own, "content-type": ["message/rfc822"] }, parts: [{ contentType: "text/plain", headers: inner, body, parts: [] }] };
+        const key = options.decodeHeaders === false ? "rawHeaders" : "headers";
+        const outer = key === "headers" ? { ...own, "content-type": ["message/rfc822"] } : own;
+        return { contentType: "message/rfc822", [key]: outer, parts: [{ contentType: "text/plain", [key]: inner, body, parts: [] }] };
       },
       listAttachments: async () => [],
       listInlineTextParts: async (id) => [{ contentType: "text/plain", content: locate(id).message.body }],

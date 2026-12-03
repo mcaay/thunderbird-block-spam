@@ -54,9 +54,10 @@ export const REASONS = {
   senderFailed: "sender-failed",
   /**
    * A check of the sender in the message says that the From of a sender on the white list failed, but the check is not
-   * the receiving server's own word: a header below the server's own, a newest header of another server (a filtering
-   * service in front of the mailbox server), or a header that cannot be read to its end. The message is not trusted,
-   * not sent anywhere and stays where it is.
+   * the receiving server's own word: a header below the server's own, or a newest header of another server (a
+   * filtering service in front of the mailbox server), which says so or cannot be read as it was written. So is the
+   * server's verdict on an ARC chain that stands alone above more headers in its name (a server that writes one header
+   * per check). The message is not trusted, not sent anywhere and stays where it is.
    */
   senderFailedUnsure: "sender-failed-unsure",
   /** The receiving server failed the From of a sender on the white list, and the AI service did not call it spam: it stays. */
@@ -64,9 +65,11 @@ export const REASONS = {
   /** The receiving server failed the From of a sender on the white list, and the AI service called it spam: only the message is moved. */
   senderFailedSpam: "sender-failed-spam",
   /**
-   * The sender is on the white list, but the receiving server took the message in twice (a redirect from another
-   * mailbox) and what it found about the sender cannot be read (owner decision of 2026-12-02): decided as a From the
-   * server failed. Without a verdict the message stays where it is; the detail is the server's verdict on the chain.
+   * The sender is on the white list, but what the receiving server found about the sender cannot be read: it took the
+   * message in twice (a redirect from another mailbox) and its first pass is not there to read (owner decision of
+   * 2026-12-02), or its own newest header cannot be read as it wrote it (since 2026-12-03). Decided as a From the
+   * server failed. Without a verdict the message stays where it is. The detail is the server's verdict on the chain,
+   * and empty for a header that cannot be read: nothing that was read in such a header is told.
    */
   senderUnchecked: "sender-unchecked",
   /** Such a message, and an AI service let it pass: it stays where it is, and the pass trusts nobody. */

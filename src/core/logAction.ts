@@ -43,10 +43,11 @@ export function serverFailedSender(entry: Decided): boolean {
 }
 
 /**
- * A decision about a message of a sender on the white list that the receiving server took in twice, and whose word
- * about the sender cannot be read (owner decision of 2026-12-02): left without a verdict (REASONS.senderUnchecked),
- * passed by an AI service (senderUncheckedPassed) or called spam by one (senderUncheckedSpam). The detail of such an
- * entry is the server's verdict on the chain that carries its first pass.
+ * A decision about a message of a sender on the white list whose receiving server's word about the sender cannot be
+ * read (a redirect whose first pass is not there to read, owner decision of 2026-12-02, or the server's own header
+ * that cannot be read as it wrote it): left without a verdict (REASONS.senderUnchecked), passed by an AI service
+ * (senderUncheckedPassed) or called spam by one (senderUncheckedSpam). The detail of such an entry is the server's
+ * verdict on the chain that carries its first pass, and empty for a header that cannot be read.
  */
 export function uncheckedSender(entry: Decided): boolean {
   const reason = decisionOf(entry);

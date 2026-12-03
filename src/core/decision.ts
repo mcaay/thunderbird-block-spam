@@ -14,6 +14,7 @@ import { aiListedAnotherAddress, entryKey, keyOf, matchSender } from "./lists";
 import type { EntryMap, NewEntry } from "./lists";
 import { neverBlockedDomains } from "./commands";
 import { logEntry } from "./log";
+import { failedTrustedSender } from "./logAction";
 import { processedId } from "./processed";
 import { REASONS, UNREADABLE_TIMEOUT } from "./reasons";
 import { MoveCancelled, moveMessages } from "./move";
@@ -680,8 +681,10 @@ export class MessageReader {
 
   /**
    * The receiving server's word about the sender of the message (see serverWord in core/authResults.ts), worked out
-   * once from its headers, whoever asks, and again only when the domains the user named as the server's own changed
-   * (AppState.refreshDerived makes a new set then). Rejects when the headers cannot be read.
+   * once from its headers, whoever asks, and again when the set of the domains the user named as the server's own is
+   * another one: AppState.refreshDerived makes a new set whenever settings are saved, so a domain the user removed
+   * stops counting for a message that is being scored. Only the parsing is done again, the headers are read once.
+   * Rejects when the headers cannot be read.
    */
   word(): Promise<ServerWord> {
     const domains = this.serverDomains();
@@ -1377,9 +1380,13 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
       entry.action = "none";
       entry.decided = reason;
       entry.reason = REASONS.moveFailed;
-      // For a From the white list holds and a check failed, the detail stays what the check found: the Log shows it
-      // as that, and the message for the sender's IT is written from it.
-      entry.detail = failedTrusted !== null ? detail : joinDetail(detail, errorText(error));
+      if (failedTrustedSender({ reason })) {
+        // The detail of such a row is what the check found: the Log shows it as that, and the message for the
+        // sender's IT is written from it. Why the move failed stands apart.
+        entry.moveError = errorText(error);
+      } else {
+        entry.detail = joinDetail(detail, errorText(error));
+      }
     }
     return entry;
   };

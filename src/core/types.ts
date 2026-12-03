@@ -257,6 +257,12 @@ export interface LogEntry {
    * message only moves still lists nobody when the move did not happen. Missing otherwise.
    */
   decided?: string;
+  /**
+   * Why a move failed, for a row whose detail is what a check found (a From of the white list that a check failed):
+   * the detail stays the finding, which the Log shows as that and the message for the sender's IT is written from.
+   * Every other row of a failed move keeps the error in its detail. Missing otherwise.
+   */
+  moveError?: string;
   detail: string;
   observed: boolean;
   test: boolean;
