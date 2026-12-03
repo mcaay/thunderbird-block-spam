@@ -101,7 +101,7 @@ export function reportLines(found: readonly Finding[], sender: Sender): ReportLi
 }
 
 /** The sender and the lines of the message a Log row offers, or null when it offers none. */
-function reportOf(entry: Pick<LogEntry, "sender" | "via" | "test" | "detail" | "reason">): { sender: Sender; lines: ReportLine[] } | null {
+function reportOf(entry: Pick<LogEntry, "sender" | "via" | "test" | "detail" | "reason" | "decided">): { sender: Sender; lines: ReportLine[] } | null {
   // For a wrapped forward the server's findings are about the forwarding mailbox, not about the sender the row names.
   // Only what the receiving server itself found is told as its finding (see serverFailedSender).
   if (!serverFailedSender(entry) || entry.test || entry.via !== "") {
@@ -116,7 +116,7 @@ function reportOf(entry: Pick<LogEntry, "sender" | "via" | "test" | "detail" | "
  * Whether a Log row offers the message: the decision is about a direct message of a sender on the white list whose From
  * the receiving server failed, and the Log kept at least one finding to tell.
  */
-export function offersReport(entry: Pick<LogEntry, "sender" | "via" | "test" | "detail" | "reason">): boolean {
+export function offersReport(entry: Pick<LogEntry, "sender" | "via" | "test" | "detail" | "reason" | "decided">): boolean {
   return reportOf(entry) !== null;
 }
 
@@ -137,7 +137,7 @@ type TranslateCode = (prefix: string, code: string, ...substitutions: string[]) 
  * texts are plain text for a message: a no-break space that ties words in the interface is a plain space here. The
  * line of the server's own summary is written from the findings that were read, never from the stored text as it is.
  */
-export function senderReport(entry: Pick<LogEntry, "sender" | "via" | "test" | "detail" | "reason">, when: string, t: Translate, tCode: TranslateCode): ReportDraft | null {
+export function senderReport(entry: Pick<LogEntry, "sender" | "via" | "test" | "detail" | "reason" | "decided">, when: string, t: Translate, tCode: TranslateCode): ReportDraft | null {
   const report = reportOf(entry);
   if (report === null) {
     return null;

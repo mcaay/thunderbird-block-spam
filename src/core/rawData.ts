@@ -3,9 +3,9 @@
 // secret, and it is the kind of file people attach to a bug report. So it is built from
 // an explicit list of what rescues them, read leniently: anything else in storage is left
 // out, and so are API keys and sign-ins, and what could link the file to this
-// installation or to past contacts: the installation id, the id a ChatGPT sign-in
-// registered with, and the samples the server of each account is learned from. The
-// subjects of the log go without codes and the tokens of links, as an AI service gets them.
+// installation or to past contacts: the installation id and the id a ChatGPT sign-in
+// registered with. The subjects of the log go without codes and the tokens of links, as an
+// AI service gets them.
 
 import { downloadedEndpoint } from "./endpoint";
 import { KEY_ACCESS_POINTS, KEY_ENTRIES, KEY_LOG_META, KEY_META, KEY_SETTINGS, PREFIX_LOG } from "./keys";

@@ -182,8 +182,8 @@ describe("the Authentication-Results headers of the account's server", () => {
     // A hop named by an address only, or by a name of an internal network, names no server.
     expect(receivingDomains(["from a (a [203.0.113.9]) by [192.0.2.7] with ESMTP; Tue, 24 Nov 2026 10:00:00 +0000"])).toEqual(new Set());
     expect(receivingDomains(["from a (a [127.0.0.1]) by mailmx.nyi.internal (Postfix); x", HOP])).toEqual(new Set(["mycompany.example"]));
-    // A "by" inside a comment or in place of the name of the sending host is not the receiving host.
-    expect(receivingDomains(["from by (helo by mx.forged.example) by mx.mycompany.example; x"])).toEqual(new Set(["mycompany.example"]));
+    // A "by" inside a comment counts too: a name the sender adds this way takes none of the server's away.
+    expect(receivingDomains(["from by (helo by mx.forged.example) by mx.mycompany.example; x"])).toEqual(new Set(["forged.example", "mycompany.example"]));
   });
 
   it("reads an older hop only while the hop above it came from one of the account's own servers", () => {
@@ -341,16 +341,50 @@ describe("the Authentication-Results headers of the account's server", () => {
     expect(trustFailure(undefined, supplier, OWN)).toBeNull();
   });
 
-  it("treats a header whose comment or quoted string never closes as one that cannot be read", () => {
+  it("treats a header that cannot be read as its server wrote it as one that verifies nobody", () => {
     // The sender's "(" inside the comment of the SPF result swallows the DMARC failure behind it.
     const open = "mx.mycompany.example; dkim=pass header.d=supplier.example; spf=pass (domain of a(b@supplier.example designates 203.0.113.5) smtp.mailfrom=supplier.example; dmarc=fail header.from=supplier.example";
     expect(parseAuthenticationResults(open).open).toBe(true);
     expect(parseAuthenticationResults('mx.mycompany.example; dkim=pass header.d="supplier.example').open).toBe(true);
     expect(parseAuthenticationResults("mx.mycompany.example; dkim=pass (a (nested) comment) header.d=supplier.example").open).toBe(false);
-    // It verifies nobody, and for a From the white list holds it withholds trust, though not as the server's word.
+    // A ")" outside every comment closes what the server never opened.
+    expect(parseAuthenticationResults("mx.mycompany.example; spf=pass smtp.mailfrom=a)b@supplier.example").open).toBe(true);
+    // A quoted string is one unit inside a comment too: a quoted local part ends no comment and starts none, in the
+    // comment as little as in the property that repeats it.
+    const quoted = '"a) ; dkim=pass header.d=victim.example (b"@attacker.example';
+    const kept = parseAuthenticationResults(`mx.mycompany.example; dkim=none; spf=pass (domain of ${quoted} designates 203.0.113.5) smtp.mailfrom=${quoted}`);
+    expect(kept.open).toBe(false);
+    expect(kept.results.map((item) => `${item.method}=${item.result}`)).toEqual(["dkim=none", "spf=pass"]);
+    // One that never closes inside a comment leaves the comment open.
+    expect(parseAuthenticationResults('mx.mycompany.example; spf=pass (domain of "a@supplier.example designates 203.0.113.5) smtp.mailfrom=supplier.example').open).toBe(true);
+    // Review of 2026-12-03: the same text printed without its quotes ends the server's comment, writes a result behind
+    // it and opens a comment that the server's own ")" closes. Inside the comment the header is balanced; the ")" then
+    // stands alone where the server repeats the address behind the comment.
+    const unquoted = "a) ; dkim=pass header.d=victim.example (b@attacker.example";
+    const injected = `mx.mycompany.example; dkim=none; spf=pass (domain of ${unquoted} designates 203.0.113.5) smtp.mailfrom=${unquoted}`;
+    expect(parseAuthenticationResults(injected).open).toBe(true);
+    expect(checkSender([injected], victim, true, OWN)).toMatchObject({ kind: "unverified" });
+    // Such a header verifies nobody. For a From the white list holds it is the server's word that cannot be read:
+    // whoever sends the message can do that, so the message is scored, and what was read in it is not told as the
+    // server's finding.
     expect(checkSender([open], supplier, true, OWN)).toMatchObject({ kind: "unverified" });
-    expect(trustFailure([open], supplier, OWN)).toMatchObject({ byServer: false });
+    expect(trustFailure([open], supplier, OWN)).toEqual({ summary: "dkim=pass header.d=supplier.example, spf=pass", byServer: true, unchecked: true });
+    expect(trustFailure(["mx.mycompany.example; arc=reject (signature check failed: fail, {[1] = sig:a(b:reject})"], supplier, OWN)).toEqual({ summary: "arc=reject", byServer: true, unchecked: true });
+    const failedOpen = "mx.mycompany.example; dmarc=fail header.from=supplier.example; spf=pass (domain of a(b@attacker.example designates 203.0.113.5) smtp.mailfrom=attacker.example";
+    expect(trustFailure([failedOpen], supplier, OWN)).toMatchObject({ byServer: true, unchecked: true });
+    // In a newest header of another server it only withholds trust, as any failure there.
+    expect(trustFailure([open], supplier, null)).toMatchObject({ byServer: false });
     expect(explicitFailure([open], supplier, OWN)).toBeNull();
+  });
+
+  it("takes a failure in a newest header that names no server as the receiving server's own word", () => {
+    // Kept and written down after the review of 2026-12-03 (see "Known limits"): such a header is the receiving
+    // server's by its shape alone, as Microsoft 365 writes it. It verifies nobody, and a failure in it is scored.
+    const unnamed = ["spf=pass (sender IP is 203.0.113.5) smtp.mailfrom=lists.example.org; dkim=fail (body hash did not verify) header.d=supplier.example;dmarc=fail action=none header.from=supplier.example;compauth=fail reason=000"];
+    expect(receivingServer(unnamed, [HOP])).toBe(NO_ID);
+    expect(trustFailure(unnamed, supplier, NO_ID)).toMatchObject({ byServer: true });
+    expect(trustFailure(["arc=fail (47)"], supplier, NO_ID)).toEqual({ summary: "arc=fail", byServer: true, unchecked: true });
+    expect(checkSender(["dkim=pass header.d=supplier.example"], supplier, true, NO_ID)).toEqual({ kind: "unknown", why: "unnamed" });
   });
 
   it("keeps only result words in the summary for the Log, never a text written in place of one", () => {
@@ -373,10 +407,45 @@ describe("the receiving server's own clause in a hop, whatever name the sending 
       // The hop below, which came with the message, is never read: the message came in at the server's own hop.
       expect(domains.has("forged.example"), announced.slice(0, 30)).toBe(false);
     }
-    expect(receivingDomains([hop("x by evil.example")])).toEqual(new Set(["mycompany.example"]));
+    // Every "by" of the hop counts: a name the sender adds takes none of the server's away (see receivingDomains).
+    expect(receivingDomains([hop("x by evil.example")])).toEqual(new Set(["evil.example", "mycompany.example"]));
     expect(receivingDomains([hop("x;y")])).toEqual(new Set(["mycompany.example"]));
-    // Where a comment never closes, the server's clause is hidden from the words, and every "by" of the hop is taken.
     expect(receivingDomains([hop("x( by evil.example")])).toEqual(new Set(["evil.example", "mycompany.example"]));
+  });
+
+  it("is not hidden by what the sender writes behind it: the envelope sender and the recipient", () => {
+    // Review of 2026-12-03: Exim and Dovecot's LMTP write "(envelope-from <...>)" behind the server's clause, and most
+    // servers write "for <recipient>". A quoted local part can hold spaces, parentheses and a word "by", so the last
+    // "by" of a hop can be the sender's, as the first one can.
+    const exim = (envelope: string, helo = "mail.spammer.example"): string =>
+      `from mail.spammer.example ([203.0.113.5] helo=${helo}) by mx.mycompany.example with esmtps (TLS1.3) tls TLS_AES_256_GCM_SHA384 (Exim 4.96) (envelope-from <${envelope}>) id 1abc-0001-AB for me@mycompany.example; Tue, 01 Dec 2026 10:00:00 +0100`;
+    const postfix = (recipient: string): string => `from mail.spammer.example (mail.spammer.example [203.0.113.5]) by mx.mycompany.example (Postfix) with ESMTPS id 4F2 for <${recipient}>; Tue, 01 Dec 2026 10:00:00 +0100`;
+    const lmtp = (envelope: string): string => `from mx.mycompany.example ([10.0.0.2]) by store (Dovecot) with LMTP id AbCd (envelope-from <${envelope}>) for <me@mycompany.example>; Tue, 01 Dec 2026 10:00:01 +0100`;
+    const entry = hop("mail.spammer.example");
+    const hops: string[][] = [
+      [exim('"a) by evil.example ("@spammer.example')],
+      // The announced name opens a comment and the envelope sender closes it: the server's clause stands inside.
+      [exim('"a)) by evil.example (b"@spammer.example', "x(")],
+      [postfix('"me+x by evil.example y"@mycompany.example')],
+      // The top hop of a server that hands the message to its store: what the sender writes behind its clause must
+      // neither hide the hop below, which names the server, nor be read as the peer the server recorded.
+      [lmtp('"a) by evil.example (b"@spammer.example'), entry],
+      [lmtp('"[203.0.113.9]) by evil.example ("@spammer.example'), entry],
+    ];
+    for (const received of hops) {
+      expect(receivingDomains(received).has("mycompany.example"), received[0]).toBe(true);
+      expect(receivingServer([server], received), received[0]).toBe(OWN);
+      expect(trustFailure([server], supplier, receivingServer([server], received)), received[0]).toMatchObject({ byServer: true });
+    }
+    // The hop below the one at which the message came in is still not read.
+    expect(receivingDomains([lmtp('"[10.0.0.9]) by evil.example ("@spammer.example'), entry, below]).has("forged.example")).toBe(false);
+  });
+
+  it("reads the peer of a long hop in one pass", () => {
+    // A run of spaces behind "helo" was read again from every position of it: 60,000 of them took about two seconds.
+    const started = Date.now();
+    expect(receivingDomains([`from x (helo${" ".repeat(60000)}x [203.0.113.5]) by mx.mycompany.example (Postfix); x`])).toEqual(new Set(["mycompany.example"]));
+    expect(Date.now() - started).toBeLessThan(500);
   });
 
   it("keeps the server's header the server's own under such a name, so that its failure stands", () => {
@@ -389,9 +458,14 @@ describe("the receiving server's own clause in a hop, whatever name the sending 
 
   it("still reads a hop below only while the hop above it came from one of the server's own hosts", () => {
     const inner = "from filter.mycompany.example (filter.mycompany.example [10.0.0.5]) by store.corp (Dovecot) with LMTP id 7; x";
-    expect(receivingDomains([inner, hop("x by evil.example"), below])).toEqual(new Set(["mycompany.example"]));
-    // A name the sender announced never makes the hop at which the message came in an internal one.
-    expect(receivingDomains([hop("x (filter [10.0.0.5]) by evil.example"), below])).toEqual(new Set(["mycompany.example"]));
+    expect(receivingDomains([inner, hop("x by evil.example"), below])).toEqual(new Set(["evil.example", "mycompany.example"]));
+    // The address the server recorded stands in front of its own clause, and so does the name the host announced. A
+    // server that records such a name with spaces and parentheses as it is lets the name make the hop look like a
+    // hand-over, so that the hops below are read too. That only adds names: the server's own stays, and its header
+    // stays its own.
+    const planted = [hop("x (filter [10.0.0.5]) by evil.example"), below];
+    expect(receivingDomains(planted)).toEqual(new Set(["evil.example", "mycompany.example", "forged.example"]));
+    expect(receivingServer([server], planted)).toBe(OWN);
   });
 });
 
@@ -524,9 +598,11 @@ describe("a message the receiving server took in twice: delivered to one mailbox
     expect(failure({ "arc-seal": [seal(1, "attacker.example")] })).toEqual({ summary: "arc=pass", byServer: true, unchecked: true });
     expect(failure({ "arc-seal": [] })).toMatchObject({ summary: "arc=pass", unchecked: true });
     expect(failure({ "arc-authentication-results": [first, first] })).toMatchObject({ summary: "arc=pass", unchecked: true });
-    // A header in the server's name that the sender put below its own keeps the first pass from being read, and clears nothing.
+    // A header in the server's name below its own keeps the first pass from being read, and clears nothing. It is not
+    // the shape of a second pass, though (see the test of a server that writes one header per check): trust is
+    // withheld, and nothing is sent.
     const below = "mx.mycompany.example; dkim=pass header.d=supplier.example; dmarc=pass header.from=supplier.example";
-    expect(failure({ "authentication-results": [second, below] })).toEqual({ summary: "arc=pass", byServer: true, unchecked: true });
+    expect(failure({ "authentication-results": [second, below] })).toEqual({ summary: "arc=pass", byServer: false });
     // A message that passed three times: the newest set is the one of the second pass, which checked nobody either.
     expect(failure({ "arc-authentication-results": ["i=2; mx.mycompany.example; arc=pass", first], "arc-seal": [seal(2, "mycompany.example"), seal(1, "mycompany.example")] })).toMatchObject({ summary: "arc=pass", unchecked: true });
     // Not a second pass: the server checked the sender, the message carries no chain, or the header says nothing at all.
@@ -537,8 +613,23 @@ describe("a message the receiving server took in twice: delivered to one mailbox
     expect(trustFailure(["mx.mycompany.example; auth=pass smtp.auth=anna"], supplier, OWN)).toBeNull();
     // Not the receiving server's own word: a header of another server, or one that cannot be read to its end.
     expect(trustFailure(["mx.filter.example; arc=reject"], supplier, null)).toBeNull();
-    expect(trustFailure(["mx.mycompany.example; arc=reject (never closed"], supplier, OWN)).toEqual({ summary: "none", byServer: false });
+    expect(trustFailure(["mx.mycompany.example; arc=reject (never closed"], supplier, null)).toEqual({ summary: "none", byServer: false });
+    // The server's own header that cannot be read to its end is its word that cannot be read, like a second pass.
+    expect(trustFailure(["mx.mycompany.example; arc=reject (never closed"], supplier, OWN)).toEqual({ summary: "arc=reject", byServer: true, unchecked: true });
     // A verdict that is no single word is not shown as one.
     expect(trustFailure(['mx.mycompany.example; arc="reject; dmarc=pass"'], supplier, OWN)).toBeNull();
+  });
+  it("does not take a server that writes one header per check for a second pass", () => {
+    // Review of 2026-12-03: with its ARC check on top, such a server looks like a second pass for every message that
+    // carries a chain (mail a list or a forwarder sealed, mail sent through a large provider), redirected or not, and
+    // its checks of the sender stand in the headers below. Mail of contacts must not go to an AI service for that.
+    const arcOnly = "mx.mycompany.example; arc=pass smtp.remote-ip=40.107.22.52";
+    const checks = ["mx.mycompany.example; dmarc=pass (p=reject dis=none) header.from=supplier.example", "mx.mycompany.example; spf=pass smtp.mailfrom=supplier.example", "mx.mycompany.example; dkim=pass header.d=supplier.example"];
+    expect(trustFailure([arcOnly, ...checks], supplier, OWN)).toEqual({ summary: "arc=pass", byServer: false });
+    // The server's only header stays a word that checked nobody.
+    expect(trustFailure([arcOnly], supplier, OWN)).toEqual({ summary: "arc=pass", byServer: true, unchecked: true });
+    // Without a chain the message is trusted as before, and a failure in a header below still withholds trust.
+    expect(trustFailure(["mx.mycompany.example; arc=none", ...checks], supplier, OWN)).toBeNull();
+    expect(trustFailure(["mx.mycompany.example; arc=none", "mx.mycompany.example; dmarc=fail header.from=supplier.example"], supplier, OWN)).toMatchObject({ byServer: false });
   });
 });

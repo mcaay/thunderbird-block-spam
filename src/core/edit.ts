@@ -1,7 +1,7 @@
 // Validation of edits that arrive from the settings page. The background applies
 // them; the page never writes storage itself.
 
-import { MAX_ADDRESS_LENGTH, normalizeAddress, normalizeDomain, registrableDomain } from "./address";
+import { MAX_ADDRESS_LENGTH, normalizeAddress, normalizeDomain, registrableDomain, registrableDomainOf } from "./address";
 import type { NewEntry } from "./lists";
 import { uniqueFolders } from "./folders";
 import { roundScore } from "./score";
@@ -109,11 +109,28 @@ export function applySettingsPatch(current: Settings, patch: unknown): { setting
         settings.prompt = validatePrompt(value, key);
         break;
       case "publicDomainsAdded":
-      case "publicDomainsRemoved":
-      case "serverDomains": {
+      case "publicDomainsRemoved": {
         const result = normalizeDomainList(stringList(value, key));
         invalid.push(...result.invalid);
         settings[key] = result.valid.sort();
+        break;
+      }
+      case "serverDomains": {
+        // Kept as registrable domains, which is what counts (see serverDomainsOf in core/authResults.ts), so that the
+        // list shows what is trusted. A value without one (a public suffix, a single label, an address) names no
+        // domain a server can sign with.
+        const result = normalizeDomainList(stringList(value, key));
+        invalid.push(...result.invalid);
+        const domains = new Set<string>();
+        for (const domain of result.valid) {
+          const registrable = registrableDomainOf(domain);
+          if (registrable === null) {
+            invalid.push(domain);
+          } else {
+            domains.add(registrable);
+          }
+        }
+        settings.serverDomains = [...domains].sort();
         break;
       }
       case "forwardingMailboxes": {

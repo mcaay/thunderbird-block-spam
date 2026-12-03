@@ -645,8 +645,11 @@ export class MessageReader {
   constructor(
     private readonly mail: MailPort,
     readonly message: MessageInfo,
-    /** The domains the user named as the receiving server's own (AppState.serverDomains), for the server's word. */
-    private readonly serverDomains: ReadonlySet<string>,
+    /**
+     * The domains the user named as the receiving server's own (AppState.serverDomains), as they are when the server's
+     * word is asked: a domain the user removes while a message is scored no longer counts for it.
+     */
+    private readonly serverDomains: () => ReadonlySet<string>,
     /** The headers when they were read already, for example to tell when the message arrived. */
     headers?: Promise<Record<string, string[]>>,
     /** Thunderbird's parser of mailbox values, or the engine's cache of it (the screening sweep). */
@@ -672,11 +675,21 @@ export class MessageReader {
     this.failure ??= { error };
   }
 
+  /** The server's word as it was last worked out, with the named domains it was worked out for. */
+  private worded: { domains: ReadonlySet<string>; word: Promise<ServerWord> } | null = null;
+
   /**
    * The receiving server's word about the sender of the message (see serverWord in core/authResults.ts), worked out
-   * once from its headers, whoever asks. Rejects when the headers cannot be read.
+   * once from its headers, whoever asks, and again only when the domains the user named as the server's own changed
+   * (AppState.refreshDerived makes a new set then). Rejects when the headers cannot be read.
    */
-  readonly word: () => Promise<ServerWord> = once(async () => serverWord(await this.headers(), this.serverDomains));
+  word(): Promise<ServerWord> {
+    const domains = this.serverDomains();
+    if (this.worded?.domains !== domains) {
+      this.worded = { domains, word: this.headers().then((headers) => serverWord(headers, domains)) };
+    }
+    return this.worded.word;
+  }
 
   /** The headers when they were read already (or are being read), or null: nothing is read for this. */
   headersIfRead(): Promise<Record<string, string[]>> | null {
@@ -904,8 +917,8 @@ export class MessageReader {
    * the message: the white list then does not trust the sender. For a wrapped forward the headers describe the
    * forwarding mailbox, so its original sender is trusted only while the server does not fail the forwarding mailbox.
    * "unreadable" when the headers cannot be read, so that nothing can be said: the screening sweep does not release
-   * such a message, and a block command only moves it. Null otherwise, also when the newest header is not the
-   * receiving server's (see receivingServer in core/authResults.ts).
+   * such a message, and a block command only moves it. Null otherwise. A newest header of another server than the
+   * receiving one (see receivingServer in core/authResults.ts) is taken at its word for a failure.
    * `whiteListed`: asked for a sender the white list would trust (see trustFailure in core/authResults.ts). Then an
    * SPF failure that DMARC did not judge and nothing vouched against counts as failed too: a From the white list holds
    * is worth forging. `byServer` says that the receiving server's own newest word failed the From: only such a
@@ -1135,7 +1148,7 @@ function isRelay(sender: Sender): boolean {
  */
 export async function decideMessage(deps: DecisionDeps, message: MessageInfo, readAlready?: Promise<Record<string, string[]>>): Promise<LogEntry> {
   const { state, mail, now } = deps;
-  const reader = new MessageReader(mail, message, state.serverDomains, readAlready);
+  const reader = new MessageReader(mail, message, () => state.serverDomains, readAlready);
   // What tells who sent a forwarded message, as the sender is resolved: a request goes only while it holds.
   const resolvedWith = forwardResolution(state.settings);
   /** The user's own addresses, or null while they are not known. Without those of the check they are read for a From of several authors. */
@@ -1170,13 +1183,15 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   let failedTrusted: string | null = null;
   /**
    * Whether the failure is the receiving server's own word (see TrustFailure.byServer). Only then is the message
-   * scored. Any other sign of a failure (a header below the server's own, a newest header of another server, a header
-   * that cannot be read to its end) withholds trust and nothing more: the message is sent nowhere and stays.
+   * scored. Any other sign of a failure (a header below the server's own, a newest header of another server, a verdict
+   * on an ARC chain above more headers in the server's name) withholds trust and nothing more: the message is sent
+   * nowhere and stays.
    */
   let failedByServer = false;
   /**
-   * The server failed nothing, but took the message in twice, and its word about the sender cannot be read (see
-   * TrustFailure.unchecked, owner decision of 2026-12-02): decided as a From it failed, and logged under reasons of its own.
+   * The server failed nothing, but its word about the sender cannot be read: it took the message in twice, or its own
+   * header cannot be read as it wrote it (see TrustFailure.unchecked, owner decision of 2026-12-02): decided as a From
+   * it failed, and logged under reasons of its own.
    */
   let failedUnchecked = false;
   /** The server's word was asked for the sender and failed nothing: it is not asked again for another white list entry. */
@@ -1250,8 +1265,8 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   /**
    * True when another author does not agree with the entry that decides the sender (`decided`, null for a sender on
    * neither list): one is on a list while the sender is on none, or on the other list (one blocked, one trusted).
-   * Whom the message is from is not clear then, in whatever order From names them: it is not sent anywhere, stays
-   * where it is, and nobody is listed. Asked again wherever the decision looks at the lists again.
+   * Whom the message is from is not clear then, in whatever order the source names them: it is not sent anywhere,
+   * stays where it is, and nobody is listed. Asked again wherever the decision looks at the lists again.
    */
   const authorsDisagree = (decided: Entry | null): boolean =>
     coAuthors.some((author) => {
@@ -1308,6 +1323,9 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     const target = targetOf(action);
     if (target === null) {
       entry.action = "none";
+      // What the row offers still goes by the decision (see LogEntry.decided): a row that only moves its message
+      // lists nobody because the account has no folder to move to.
+      entry.decided = reason;
       entry.reason = action === "junk" ? REASONS.noJunkFolder : REASONS.noScreeningFolder;
       return entry;
     }
@@ -1357,8 +1375,11 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
         return defer();
       }
       entry.action = "none";
+      entry.decided = reason;
       entry.reason = REASONS.moveFailed;
-      entry.detail = joinDetail(detail, errorText(error));
+      // For a From the white list holds and a check failed, the detail stays what the check found: the Log shows it
+      // as that, and the message for the sender's IT is written from it.
+      entry.detail = failedTrusted !== null ? detail : joinDetail(detail, errorText(error));
     }
     return entry;
   };
@@ -1413,19 +1434,26 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     return finish("no-verdict", action, reason, detail);
   };
 
-  if (effective.source === "unreadable") {
-    // Thunderbird failed to parse the sender, or to read a part that names it: without a list lookup nothing is
-    // decided, and nothing is sent. At its last try (see UNREADABLE_TRIES) the message is left where it is.
-    return lastTry("unreadable") ? finish("no-verdict", "none", REASONS.unreadable, unreadableDetail(reader.failure)) : defer();
-  }
-
   if (fromOfSeveral(effective, ownAddresses)) {
     // The From of the message itself names several authors (owner decision of 2026-12-02): mail programs write one,
     // so the message goes to Spam as it is, before the lists are asked and without an AI service. Nobody is listed:
     // whom it is from is not known, and any of the names may be borrowed. Its Log row moves it back (see
-    // severalAuthorsSpam in core/logAction.ts).
+    // severalAuthorsSpam in core/logAction.ts). The From alone decides, so this comes before the exit for a wrapped
+    // forward whose original sender cannot be read, and the row names an author of the From: the first that is not
+    // the user's own, whatever the forward names as its original sender (nobody, or one of the user's addresses,
+    // for which the row could not move the message back).
+    const author = effective.authors?.find((item) => ownAddresses?.has(item.address) !== true);
+    entry.sender = author?.address ?? entry.sender;
+    entry.via = "";
+    delete entry.recovered;
     byShape = true;
     return finish("spam", "junk", REASONS.severalAuthorsSpam, "");
+  }
+
+  if (effective.source === "unreadable") {
+    // Thunderbird failed to parse the sender, or to read a part that names it: without a list lookup nothing is
+    // decided, and nothing is sent. At its last try (see UNREADABLE_TRIES) the message is left where it is.
+    return lastTry("unreadable") ? finish("no-verdict", "none", REASONS.unreadable, unreadableDetail(reader.failure)) : defer();
   }
 
   /**

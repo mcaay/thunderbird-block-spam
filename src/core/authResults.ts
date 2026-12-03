@@ -41,10 +41,12 @@ interface AuthHeader {
   authservId: string | null;
   results: AuthResult[];
   /**
-   * A comment or a quoted string of the value never closes: everything after its start was read as part of it, so the
-   * results that stand there are not known. A comment of the server can hold text of the sender (the envelope sender
-   * in the comment of an SPF result), so such a header is one that cannot be read: it verifies nobody, and for a From
-   * the white list holds it counts as a failure.
+   * The value cannot be read as its server wrote it: a comment or a quoted string never closes, so that everything
+   * after its start was read as part of it, or a ")" stands outside every comment, which closes what the server never
+   * opened. A comment of the server can hold text of the sender (the envelope sender in the comment of an SPF result,
+   * the signing domain of a seal it rejected), and a server that copies it as it is lets the sender end the comment and
+   * write results behind it. Such a header verifies nobody, and for a From the white list holds it is a word of the
+   * server that cannot be read (see trustFailure).
    */
   open: boolean;
 }
@@ -60,7 +62,13 @@ interface Token {
 /**
  * The parts of a header value between the semicolons, as tokens, read left to right: a quoted string (with its
  * backslash escapes) is one token and never split, comments (which nest) are dropped, "=" is a token of its own.
- * `open` says that a comment or a quoted string never closes (see AuthHeader.open).
+ * A quoted string is one unit inside a comment too, so that the same text reads the same way wherever the server
+ * copies it: a ")" or a "(" in a quoted local part then neither ends a comment nor starts one, in the comment as
+ * little as in the property that repeats the address behind it.
+ * `open` says that the value cannot be read as its server wrote it (see AuthHeader.open): a comment or a quoted string
+ * never closes, or a ")" stands outside every comment. Parentheses nest, so a "(" the sender adds is closed by no
+ * comment of the server's own, and a ")" the sender adds to end one stands alone wherever the server repeats the same
+ * text outside a comment.
  */
 function tokenize(value: string): { parts: Token[][]; open: boolean } {
   const parts: Token[][] = [[]];
@@ -108,6 +116,12 @@ function tokenize(value: string): { parts: Token[][]; open: boolean } {
         const inner = value.charAt(index);
         if (inner === "\\") {
           index += 1;
+        } else if (inner === '"') {
+          index += 1;
+          while (index < value.length && value.charAt(index) !== '"') {
+            index += value.charAt(index) === "\\" ? 2 : 1;
+          }
+          // Its closing quote is passed below. One that never comes leaves the comment open.
         } else if (inner === "(") {
           depth += 1;
         } else if (inner === ")") {
@@ -116,6 +130,12 @@ function tokenize(value: string): { parts: Token[][]; open: boolean } {
         index += 1;
       }
       open ||= depth > 0;
+    } else if (char === ")") {
+      // Closes a comment that was never opened: no server writes that by itself.
+      endWord();
+      adjacent = false;
+      open = true;
+      index += 1;
     } else if (char === ";") {
       endWord();
       parts.push([]);
@@ -222,56 +242,18 @@ export const NO_ID = "(none)";
 /** How many Received headers from the top are read for the hops of the receiving server. */
 const RECEIVED_HOPS = 5;
 /**
- * The longest part of one Received header that is read: longer than any command a mail server takes, so that the name
- * a sending host announces (the sender chooses it) never pushes the server's own clause out of what is read.
+ * The longest part of one Received header that is read: longer than any command a mail server takes, so that nothing
+ * the sender chooses in a hop (the name its host announces, the envelope sender, the recipient) pushes the server's own
+ * clause out of what is read.
  */
 const RECEIVED_LIMIT = 65536;
+/**
+ * A "by <host>" of a Received header, wherever it stands: at the start of the value or after a space or a parenthesis.
+ * Linear in the length of the value.
+ */
+const BY_HOST = /(?<![^\s()])by\s+([^\s;()]+)/gi;
 /** Names that only a network of its own resolves: a hop named so is the receiving server's, but names nobody. */
 const INTERNAL_SUFFIXES: ReadonlySet<string> = new Set(["internal", "local", "localdomain", "localhost", "lan", "home", "corp", "intranet", "private", "arpa"]);
-
-/**
- * The words of a header value outside comments, each with where it starts. A ";" only ends a word: the name a sending
- * host announced can hold one, in front of the server's own clause. `open` says that a comment never closes, so that
- * what stands after its start was read as part of it.
- */
-function wordsOf(value: string): { words: { text: string; at: number }[]; open: boolean } {
-  const words: { text: string; at: number }[] = [];
-  let word = "";
-  let start = 0;
-  let depth = 0;
-  const end = (): void => {
-    if (word !== "") {
-      words.push({ text: word, at: start });
-      word = "";
-    }
-  };
-  for (let index = 0; index < value.length; index += 1) {
-    const char = value.charAt(index);
-    if (depth > 0) {
-      if (char === "\\") {
-        index += 1;
-      } else if (char === "(") {
-        depth += 1;
-      } else if (char === ")") {
-        depth -= 1;
-      }
-      continue;
-    }
-    if (char === "(") {
-      end();
-      depth = 1;
-    } else if (char === ";" || /\s/.test(char)) {
-      end();
-    } else {
-      if (word === "") {
-        start = index;
-      }
-      word += char;
-    }
-  }
-  end();
-  return { words, open: depth > 0 };
-}
 
 /** A host name a hop gives, lowercased, or null for an address, a single label or a name of an internal network. */
 function namedHost(value: string | undefined): string | null {
@@ -347,7 +329,8 @@ function recordedPeer(from: string, announced: string | undefined): { external: 
     if (BARE_ADDRESS.test(comment.trim())) {
       recorded.push(comment.trim());
     }
-    for (const match of comment.matchAll(/(helo\s*=?\s*)?\[(?:ipv6:)?([0-9a-f:.]+)\]/gi)) {
+    // "helo" with or without "=": written so that a long run of spaces is read once (the hop can be 65,536 characters).
+    for (const match of comment.matchAll(/(helo(?:\s*=)?\s*)?\[(?:ipv6:)?([0-9a-f:.]+)\]/gi)) {
       if (match[1] === undefined) {
         recorded.push(match[2] ?? "");
       }
@@ -360,7 +343,7 @@ function recordedPeer(from: string, announced: string | undefined): { external: 
 }
 
 /**
- * The registrable domains of the hosts that the receiving server's own hops name in their "by" part: the newest
+ * The registrable domains of the hosts that the receiving server's own hops name in a "by" part: the newest
  * Received headers, at most RECEIVED_HOPS of them, down to the hop at which the message came in from outside. The
  * newest hop is the account's server's own; an older one is read only while the hop above it took the message from
  * one of the account's own servers: it names no host it came from (a local hand-over), or the address the server
@@ -369,46 +352,37 @@ function recordedPeer(from: string, announced: string | undefined): { external: 
  * message came in: the name a host announces, which the sender chooses, never makes a hop internal, also when it looks
  * like an address of a network of its own. Everything below that hop was written before the message reached the
  * account's server, by anybody.
+ *
+ * A hop holds text of the sender on both sides of the server's own clause: the name the sending host announced in
+ * front of it, and behind it the envelope sender ("(envelope-from <...>)", as Exim and Dovecot's LMTP write it) and the
+ * recipient ("for <...>"), whose quoted local part can hold spaces, parentheses and a word "by". So no single "by" is
+ * picked as the server's: every "by <host>" of a hop that is read counts, inside comments too. Nothing the sender
+ * writes can then take the server's name away. A name the sender adds this way counts only where the newest
+ * Authentication-Results header is not the server's own, which happens on a server that writes none (see
+ * receivingServer). What says where the hop came from is read up to the first "by" only: in a hop that the server
+ * wrote for a hand-over between its own hosts that is its own clause, so that an address the sender plants behind it
+ * is never read as the recorded peer and never hides the server's hops below. In the hop at which the message came in,
+ * a server that records an announced name with spaces and parentheses as it is lets the sender put a "by" and an
+ * address of an internal network in front of the recorded peer: the hops below, which the sender wrote, are then read
+ * too. That only adds names, with the consequence said above.
  */
 export function receivingDomains(received: readonly string[] | undefined): Set<string> {
   const domains = new Set<string>();
-  const add = (name: string | undefined): void => {
-    const host = namedHost(name);
-    if (host !== null) {
-      domains.add(registrableDomain(host));
-    }
-  };
   for (const value of (received ?? []).slice(0, RECEIVED_HOPS)) {
     const text = value.slice(0, RECEIVED_LIMIT);
-    const { words, open } = wordsOf(text);
-    const from = words[0]?.text.toLowerCase() === "from";
-    // The server writes its own clause after the name the sending host announced, and the sender chooses that name: a
-    // server that records it as given lets it hold a word "by", a ";" or a "(". So the server's clause is the last
-    // "by" outside comments, never the first one, and nothing ends the search before the end of the hop.
-    let last = -1;
-    for (let index = from ? 2 : 0; index < words.length - 1; index += 1) {
-      if (words[index]?.text.toLowerCase() === "by") {
-        last = index;
-      }
-    }
-    /** Where the server's own clause starts: what stands before it is what the hop says of the sending host. */
+    /** Where the first "by" starts: what stands before it is what the hop says of the sending host. */
     let clause = text.length;
-    if (!open && last >= 0) {
-      add(words[last + 1]?.text);
-      clause = words[last]?.at ?? text.length;
-    } else {
-      // A comment that never closes (a "(" in the announced name) hides the server's clause from the words, or the
-      // hop names no host at all: every "by <host>" of its text is taken then, wherever it stands. A name the sender
-      // added this way counts only where the newest Authentication-Results header is not the server's own, which
-      // happens on a server that writes none (see receivingServer).
-      for (const match of text.matchAll(/(?<![^\s()])by\s+([^\s;()]+)/gi)) {
-        add(match[1]);
-        clause = match.index;
+    for (const match of text.matchAll(BY_HOST)) {
+      const host = namedHost(match[1]);
+      if (host !== null) {
+        domains.add(registrableDomain(host));
       }
+      clause = Math.min(clause, match.index);
     }
-    if (from) {
-      const came = recordedPeer(text.slice(0, clause), words[1]?.text);
-      if (came.external || !came.internal) {
+    const came = /^\s*from\s+(\S+)/i.exec(text.slice(0, clause));
+    if (came !== null) {
+      const peer = recordedPeer(text.slice(0, clause), came[1]);
+      if (peer.external || !peer.internal) {
         break;
       }
     }
@@ -722,22 +696,14 @@ function failedSpf(results: readonly AuthResult[], sender: Sender): boolean {
 }
 
 /**
- * The summary of an SPF failure that DMARC did not judge (see failedSpf), in the newest header alone, so that a header
- * in the server's name further down, which anybody on the way can write, never clears a message. A newest header of
- * another server is taken at its word. Null otherwise.
- */
-export function spfFailure(values: readonly string[] | undefined, sender: Sender, serverId: string | null): string | null {
-  const newest = failureHeaders(values, serverId)?.[0];
-  return newest !== undefined && failedSpf(newest.results, sender) ? summaryOf(newest.results) : null;
-}
-
-/**
  * The ARC verdicts of a header that says nothing of the sender, or null for any other header: it holds a verdict on an
  * ARC chain (anything but "none", which says that the message carries no chain) and no DKIM, SPF or DMARC result. The
  * receiving server writes such a header at the second pass of a message it took in twice (see firstPassResults), where
  * it checks no sender. serverWord puts what the server found at the first pass in its place when that can be read, so
  * a header of this kind that is still asked about is one whose first pass cannot be read: the server rejected the
- * chain (`arc=reject`), another domain sealed it, or the sender added headers that keep it from being read.
+ * chain (`arc=reject`), a domain sealed it that is neither the server's own nor named by the user, or the chain holds
+ * headers that keep it from being read. A server that writes one header per check writes such a header too, above its
+ * checks of the sender: trustFailure tells the two apart by the headers in the server's name below it.
  */
 function uncheckedPass(header: AuthHeader): string | null {
   const verdicts = header.results.filter((item) => item.method === "arc" && item.result !== "none" && /^[a-z]{1,20}$/.test(item.result));
@@ -753,28 +719,42 @@ export interface TrustFailure {
   summary: string;
   /**
    * The receiving server itself failed the From, in its own newest header (or in what it found at the first pass, see
-   * serverWord), or it took the message in twice and its word about the sender cannot be read (see uncheckedPass).
-   * Only then is the message decided as mail of a sender on neither list and scored by an AI service (owner decisions
-   * of 2026-12-01 and 2026-12-02). Any other sign of a failure withholds trust as before those decisions: the message
-   * is not sent anywhere and stays where it is.
+   * serverWord), or its word about the sender cannot be read (see `unchecked`). Only then is the message decided as
+   * mail of a sender on neither list and scored by an AI service (owner decisions of 2026-12-01 and 2026-12-02). Any
+   * other sign of a failure withholds trust as before those decisions: the message is not sent anywhere and stays
+   * where it is.
    */
   byServer: boolean;
-  /** The server failed nothing: it took the message in twice, and its word about the sender cannot be read (see uncheckedPass). */
+  /**
+   * The server failed nothing, but its word about the sender cannot be read: it took the message in twice and what it
+   * found at the first pass is not there to read (see uncheckedPass), or its own newest header cannot be read as it
+   * wrote it (see AuthHeader.open).
+   */
   unchecked?: true;
 }
 
 /**
  * What keeps the white list from trusting a From, or null.
  * - `byServer`: the receiving server's own newest header says DMARC failed for the From, or SPF failed where DMARC did
- *   not judge and nothing vouched (see failedSpf); or that header says nothing of the sender because the server took
- *   the message in twice, and what it found at the first pass cannot be read (see uncheckedPass, owner decision of
- *   2026-12-02: whoever sends a message can break the chain that carries the first pass, so a From the white list
- *   holds is not trusted on a pass that checked nobody). The summary is then the server's verdict on the chain.
- * - Not `byServer`, which costs the sender's real mail nothing but its trust: a header in the server's name below its
- *   own says DMARC failed (anybody on the way can write one); the server's newest header cannot be read to its end
- *   (see AuthHeader.open), so that a failure may stand in the part that was not read; or the newest header is another
- *   server's and says either (no receiving hop names its server: a filtering service in front of the mailbox server,
- *   or a hop that cannot be read), taken at its word.
+ *   not judge and nothing vouched (see failedSpf).
+ * - `byServer` and `unchecked`, the server's word that cannot be read (owner decision of 2026-12-02: whoever sends a
+ *   message can keep the server's word from being read, so a From the white list holds is not trusted without it):
+ *   - the server's only header says nothing of the sender because the server took the message in twice, and what it
+ *     found at the first pass cannot be read (see uncheckedPass). The summary is the server's verdict on the chain.
+ *   - the server's own newest header cannot be read as the server wrote it (see AuthHeader.open): text of the sender
+ *     that the server copied into it ends a comment or never closes one. Whatever results were read in it, also a
+ *     failure, are then not told as the server's findings, since the sender may have written them.
+ * - Not `byServer`, which costs the sender's real mail nothing but its trust:
+ *   - a header in the server's name below its own says DMARC failed (anybody on the way can write one);
+ *   - the server's newest header holds only a verdict on an ARC chain while more headers in its name stand below it. A
+ *     server that writes one header per check looks so for every message that carries a chain, redirected or not, and
+ *     its checks of the sender stand in those headers: such mail is not sent to an AI service. Nor is it trusted,
+ *     since on a server that leaves a header in its own name in a message it takes in, the sender can have written
+ *     the headers below;
+ *   - the newest header is another server's and says either, or cannot be read (no receiving hop names its server: a
+ *     filtering service in front of the mailbox server, or a hop that cannot be read), taken at its word.
+ * A newest header that names no server (`serverId` NO_ID) is the receiving server's own by its shape alone, as
+ * everywhere else: a failure in it is `byServer`.
  */
 export function trustFailure(values: readonly string[] | undefined, sender: Sender, serverId: string | null): TrustFailure | null {
   const headers = failureHeaders(values, serverId);
@@ -782,15 +762,18 @@ export function trustFailure(values: readonly string[] | undefined, sender: Send
   if (headers === null || newest === undefined) {
     return null;
   }
+  const own = serverId !== null;
+  if (own && newest.open) {
+    return { summary: uncheckedPass(newest) ?? summaryOf(newest.results), byServer: true, unchecked: true };
+  }
   const results = headers.flatMap((header) => header.results);
   if (failedDmarc(newest.results, sender) || failedSpf(newest.results, sender)) {
     // The summary holds the newest header alone: what stands below it is not the server's own finding.
-    return { summary: summaryOf(newest.results), byServer: serverId !== null && !newest.open };
+    return { summary: summaryOf(newest.results), byServer: own };
   }
-  const unchecked = serverId !== null && !newest.open ? uncheckedPass(newest) : null;
+  const unchecked = own ? uncheckedPass(newest) : null;
   if (unchecked !== null) {
-    // Whatever stands below the server's own header: it checked no sender at this pass, and that is its own word.
-    return { summary: unchecked, byServer: true, unchecked: true };
+    return headers.length === 1 ? { summary: unchecked, byServer: true, unchecked: true } : { summary: unchecked, byServer: false };
   }
   return failedDmarc(results, sender) || newest.open ? { summary: summaryOf(results), byServer: false } : null;
 }

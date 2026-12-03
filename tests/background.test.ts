@@ -2176,6 +2176,19 @@ describe("undoing a decision from the log", () => {
   });
 });
 
+describe("the domains the user names as the mail server's", () => {
+  it("are stored as registrable domains by the settings request, which says what names no domain", async () => {
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()) });
+    const background = await loadBackground(fake, fakeFetch({}).fetch);
+    await settle();
+    expect(await background.send("updateSettings", { patch: { serverDomains: ["Office.Shop.example", "co.uk", "shop.example"] } })).toMatchObject({ ok: true, result: { invalid: ["co.uk"] } });
+    expect((fake.storage[KEY_SETTINGS] as { serverDomains: string[] }).serverDomains).toEqual(["shop.example"]);
+    // Taken off again, the list is empty: nothing but this request sets it.
+    expect(await background.send("updateSettings", { patch: { serverDomains: [] } })).toMatchObject({ ok: true, result: { invalid: [] } });
+    expect((fake.storage[KEY_SETTINGS] as { serverDomains: string[] }).serverDomains).toEqual([]);
+  });
+});
+
 describe("the models of a service that is not saved yet", () => {
   const draft = { type: "openai-chat", name: "New", enabled: true, endpoint: COLLECTOR, model: "" } as const;
 

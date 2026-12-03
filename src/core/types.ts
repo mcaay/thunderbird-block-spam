@@ -251,6 +251,12 @@ export interface LogEntry {
   accessPoint: string;
   /** Machine-readable reason code, see core/reasons.ts. */
   reason: string;
+  /**
+   * The reason of the decision, kept when a move that did not happen took its place in `reason` (no folder to move
+   * to, the move failed). What a Log row offers goes by it (see decisionOf in core/logAction.ts), so that a row whose
+   * message only moves still lists nobody when the move did not happen. Missing otherwise.
+   */
+  decided?: string;
   detail: string;
   observed: boolean;
   test: boolean;

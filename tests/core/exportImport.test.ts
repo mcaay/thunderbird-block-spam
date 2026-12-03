@@ -161,6 +161,25 @@ describe("export", () => {
     expect(() => applyImport(target(), { ...structuredClone(file), settings: { ...older, trustPassedSenders: "yes" } }, "replace", context())).toThrow(ValidationError);
   });
 
+  it("never carries the domains named as the mail server's: an export leaves them out, and an import leaves them as they are", () => {
+    // A domain named there is trusted to say who sent a message: no file names one.
+    const named = source();
+    named.settings.serverDomains = ["othercompany.example"];
+    const { file } = buildExport(named, ACCOUNTS, NOW);
+    expect(JSON.stringify(file)).not.toContain("othercompany.example");
+    expect(Object.keys(file.settings)).not.toContain("serverDomains");
+    const crafted = { ...structuredClone(file), settings: { ...structuredClone(file.settings), serverDomains: ["attacker.example"] } };
+    for (const mode of ["merge", "replace"] as const) {
+      const here = target();
+      here.settings.serverDomains = ["shop.example"];
+      applyImport(here, structuredClone(crafted), mode, context());
+      expect(here.settings.serverDomains, mode).toEqual(["shop.example"]);
+      const none = target();
+      applyImport(none, structuredClone(crafted), mode, context());
+      expect(none.settings.serverDomains, mode).toEqual([]);
+    }
+  });
+
   it("carries the choices that keep mail away from AI services: Replace takes them for the accounts here, a merge leaves them", () => {
     const kept = source();
     kept.settings.forwardUnresolved = "never";
@@ -919,13 +938,14 @@ describe("edits from the settings page", () => {
       publicDomainsAdded: ["MyISP.example", "not a domain", "myisp.example", ""],
       forwardingMailboxes: ["Office@Partner.example", "nonsense"],
       forwardLabels: [" Von: ", "", "De:", "x".repeat(60)],
-      serverDomains: ["@OtherCompany.example ", "othercompany.example", "an address@x", "alpha.example"],
+      // Kept as registrable domains, which is what counts; a value that has none names no domain.
+      serverDomains: ["@OtherCompany.example ", "othercompany.example", "an address@x", "alpha.example", "office.shop.example", "mail.shop.example", "co.uk", "localhost", "192.0.2.1"],
     });
     expect(settings.publicDomainsAdded).toEqual(["myisp.example"]);
     expect(settings.forwardingMailboxes).toEqual(["office@partner.example"]);
     expect(settings.forwardLabels).toEqual(["Von:", "De:"]);
-    expect(settings.serverDomains).toEqual(["alpha.example", "othercompany.example"]);
-    expect(invalid).toEqual(["not a domain", "nonsense", "x".repeat(60), "an address@x"]);
+    expect(settings.serverDomains).toEqual(["alpha.example", "othercompany.example", "shop.example"]);
+    expect(invalid).toEqual(["not a domain", "nonsense", "x".repeat(60), "an address@x", "co.uk", "localhost", "192.0.2.1"]);
   });
 
   it("keeps a domain either added or removed, never both", () => {

@@ -17,13 +17,29 @@ export function isLogAction(value: unknown): value is LogAction {
   return typeof value === "string" && (LOG_ACTIONS as readonly string[]).includes(value);
 }
 
+/** What a Log entry says of its decision, as far as the actions of its row go by it. */
+interface Decided {
+  reason?: string;
+  decided?: string;
+}
+
+/**
+ * The reason of the decision an entry logs: the one it was made for, also when a move that did not happen replaced
+ * it in `reason` (see LogEntry.decided). The kinds of rows below are told by it, so that a row whose message only
+ * moves never lists anybody because the account has no Spam folder or the move failed.
+ */
+export function decisionOf(entry: Decided): string | undefined {
+  return entry.decided ?? entry.reason;
+}
+
 /**
  * A decision about a message whose From the receiving server itself failed although the white list holds its sender:
  * left without a verdict (REASONS.senderFailed), passed by an AI service (senderFailedPassed) or called spam by one
  * (senderFailedSpam). The detail of such an entry is what the server found.
  */
-export function serverFailedSender(entry: { reason?: string }): boolean {
-  return entry.reason === REASONS.senderFailed || entry.reason === REASONS.senderFailedPassed || entry.reason === REASONS.senderFailedSpam;
+export function serverFailedSender(entry: Decided): boolean {
+  const reason = decisionOf(entry);
+  return reason === REASONS.senderFailed || reason === REASONS.senderFailedPassed || reason === REASONS.senderFailedSpam;
 }
 
 /**
@@ -32,8 +48,9 @@ export function serverFailedSender(entry: { reason?: string }): boolean {
  * passed by an AI service (senderUncheckedPassed) or called spam by one (senderUncheckedSpam). The detail of such an
  * entry is the server's verdict on the chain that carries its first pass.
  */
-export function uncheckedSender(entry: { reason?: string }): boolean {
-  return entry.reason === REASONS.senderUnchecked || entry.reason === REASONS.senderUncheckedPassed || entry.reason === REASONS.senderUncheckedSpam;
+export function uncheckedSender(entry: Decided): boolean {
+  const reason = decisionOf(entry);
+  return reason === REASONS.senderUnchecked || reason === REASONS.senderUncheckedPassed || reason === REASONS.senderUncheckedSpam;
 }
 
 /**
@@ -42,8 +59,8 @@ export function uncheckedSender(entry: { reason?: string }): boolean {
  * not the server's own word failed it (REASONS.senderFailedUnsure). Its Log row never lists anybody: the sender is one
  * the user writes to.
  */
-export function failedTrustedSender(entry: { reason?: string }): boolean {
-  return serverFailedSender(entry) || uncheckedSender(entry) || entry.reason === REASONS.senderFailedUnsure;
+export function failedTrustedSender(entry: Decided): boolean {
+  return serverFailedSender(entry) || uncheckedSender(entry) || decisionOf(entry) === REASONS.senderFailedUnsure;
 }
 
 /**
@@ -51,8 +68,8 @@ export function failedTrustedSender(entry: { reason?: string }): boolean {
  * decision of 2026-12-02). Its Log row only moves the message, back to the Inbox or, when the decision moved nothing,
  * to Spam: whom the message is from is not known, so nobody is trusted or blocked from it.
  */
-export function severalAuthorsSpam(entry: { reason?: string }): boolean {
-  return entry.reason === REASONS.severalAuthorsSpam;
+export function severalAuthorsSpam(entry: Decided): boolean {
+  return decisionOf(entry) === REASONS.severalAuthorsSpam;
 }
 
 /**
@@ -60,7 +77,7 @@ export function severalAuthorsSpam(entry: { reason?: string }): boolean {
  * the white list (see failedTrustedSender), or the headers of such a message could not be read, so that it is not
  * known to be the sender's either. Block does the same.
  */
-function onlyMovesMessage(entry: { outcome: LogEntry["outcome"]; reason?: string; unread?: boolean }): boolean {
+function onlyMovesMessage(entry: Decided & { outcome: LogEntry["outcome"]; unread?: boolean }): boolean {
   return failedTrustedSender(entry) || (entry.unread === true && entry.outcome === "trusted");
 }
 
@@ -78,18 +95,19 @@ function onlyMovesMessage(entry: { outcome: LogEntry["outcome"]; reason?: string
  * is on no white list (LogEntry.forged) is only moved to Junk too: its row offers "Block anyway" as the second action
  * (see secondAction).
  */
-export function fittingAction(entry: Pick<LogEntry, "outcome" | "action" | "test" | "sender" | "messageId"> & { copy?: string; reason?: string; forged?: boolean; observed?: boolean; unread?: boolean; recovered?: boolean }): LogAction | null {
+export function fittingAction(entry: Pick<LogEntry, "outcome" | "action" | "test" | "sender" | "messageId"> & Decided & { copy?: string; forged?: boolean; observed?: boolean; unread?: boolean; recovered?: boolean }): LogAction | null {
   if (entry.test || entry.sender === "" || (entry.messageId === "" && entry.copy === undefined) || entry.outcome === "error") {
     return null;
   }
-  if ((entry.reason === REASONS.senderFailedSpam || entry.reason === REASONS.senderUncheckedSpam) && (entry.action === "junk" || entry.action === "screening") && entry.observed !== true) {
+  const decided = decisionOf(entry);
+  if ((decided === REASONS.senderFailedSpam || decided === REASONS.senderUncheckedSpam) && (entry.action === "junk" || entry.action === "screening") && entry.observed !== true) {
     // An AI verdict moved a message whose From the server failed although the white list holds its sender: it goes
     // back to the Inbox, and the lists stay as they are.
     return "inbox";
   }
   if (severalAuthorsSpam(entry)) {
     // A From of several authors: the message goes back to the Inbox when the decision moved it, and to Spam when it
-    // moved nothing (observation mode, no folder to move to). The lists stay as they are.
+    // moved nothing (observation mode, no folder to move to, a move that failed). The lists stay as they are.
     return (entry.action === "junk" || entry.action === "screening") && entry.observed !== true ? "inbox" : "spam";
   }
   if (onlyMovesMessage(entry)) {
@@ -225,7 +243,7 @@ function decidingWithout(entries: EntryMap, sender: Sender, accountId: string, w
  */
 export function logOffer(
   state: { entries: EntryMap; publicDomains: ReadonlySet<string>; newEntryScope: (accountId: string) => Scope; own: ReadonlySet<string>; ownDomains?: ReadonlySet<string> },
-  entry: Pick<LogEntry, "accountId" | "sender" | "outcome"> & { unread?: boolean; forged?: boolean; reason?: string; recovered?: boolean },
+  entry: Pick<LogEntry, "accountId" | "sender" | "outcome"> & Decided & { unread?: boolean; forged?: boolean; recovered?: boolean },
   action: LogAction,
 ): LogOffer | null {
   const sender = parseSender(entry.sender);
@@ -303,7 +321,7 @@ interface LogActionPlan extends LogOffer {
  */
 export function applyLogAction(
   state: AppState,
-  entry: Pick<LogEntry, "accountId" | "sender" | "outcome"> & { reason?: string; unread?: boolean; recovered?: boolean },
+  entry: Pick<LogEntry, "accountId" | "sender" | "outcome"> & Decided & { unread?: boolean; recovered?: boolean },
   action: LogAction,
   ownAddresses: ReadonlySet<string>,
   now: number,

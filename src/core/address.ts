@@ -70,6 +70,14 @@ export function registrableDomain(host: string): string {
   return getDomain(host, { allowPrivateDomains: true, extractHostname: false }) ?? host;
 }
 
+/**
+ * The registrable domain of a host, or null for a host that has none: a public suffix ("co.uk"), a single label
+ * ("localhost"), an address literal.
+ */
+export function registrableDomainOf(host: string): string | null {
+  return isIpLiteral(host) ? null : getDomain(host, { allowPrivateDomains: true, extractHostname: false });
+}
+
 /** Normalizes a domain typed by the user or stored in settings. Returns null when invalid. */
 export function normalizeDomain(raw: string): string | null {
   const text = raw.trim().replace(/^@/, "");

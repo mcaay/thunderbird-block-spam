@@ -10,7 +10,7 @@ export const LOG_LABELS = ["trust-address", "trust-domain", "unblock-address", "
 /** The tooltips, as the codes of their messages ("logTitle_trust_move"). */
 export const LOG_TITLES = ["trust", "trust-move", "unblock", "unblock-move", "block", "move-inbox", "move-inbox-forged", "move-inbox-failed", "move-inbox-several", "move-junk", "move-junk-failed", "move-junk-several", "move-junk-forged", "move-junk-unread", "move-junk-own", "move-junk-recovered", "trusted-now"] as const;
 /** The lines that report the change on the lists, as the codes of their messages ("logResult_unblocked"). */
-export const LOG_RESULTS = ["trusted", "blocked", "moved-white", "moved-black", "unblocked", "already-trusted", "already-blocked", "message-only", "message-only-white", "message-only-trusted"] as const;
+export const LOG_RESULTS = ["trusted", "blocked", "moved-white", "moved-black", "unblocked", "already-trusted", "already-blocked", "message-only", "message-only-white", "message-only-trusted", "message-only-several"] as const;
 
 /** The lines that say what is true again after Undo, as the codes of their messages ("logUndone_black_again"). */
 export const LOG_UNDONE = ["black-again", "white-again", "neither-again"] as const;

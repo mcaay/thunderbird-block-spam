@@ -12,6 +12,7 @@ import type { AiPort, MailPort, MimePart } from "../../src/core/ports";
 import { ReadTimedOut } from "../../src/core/ports";
 import { findProblems } from "../../src/core/problems";
 import { PASSED_LIMIT, PassedIndex, SCORING_PER_DAY, SCORING_PER_HOUR, ScoringCeiling, UNREADABLE_WAITS_MS } from "../../src/core/recent";
+import { validateLogEntry } from "../../src/core/log";
 import { validateSettings, ValidationError } from "../../src/core/settings";
 import type { AccessPoint, LogEntry } from "../../src/core/types";
 import { logLabel, logResult } from "../../src/options/logLabels";
@@ -40,6 +41,9 @@ const deliveredBy = (domain: string): Record<string, string[]> => ({ ...verified
 const blackEntries = (h: Harness): string[] => [...h.state.entries.values()].filter((entry) => entry.list === "black").map((entry) => entry.value);
 
 /** An AI that asks the guard right before its request, as the AI layer does. */
+/** A Log entry as the background reads one that a page sent back. */
+const validateLogEntryForTest = (entry: LogEntry): LogEntry => validateLogEntry(JSON.parse(JSON.stringify(entry)), "entry");
+
 function askingAi(h: Harness, reply: (point: AccessPoint) => number | Promise<number>): string[] {
   const sent: string[] = [];
   const ai: AiPort = {
@@ -391,9 +395,9 @@ describe("an AI verdict lists a sender only with the word of the account's serve
     // Owner decision of 2026-12-02: the second pass checked nobody, and whoever sends a message can break the chain
     // that carries the first one, so the white list does not trust such a From.
     const rejected = { "authentication-results": [`${SERVER}; arc=reject`], "arc-authentication-results": [`i=1; ${SERVER}; dkim=pass header.d=customer.example; dmarc=pass header.from=customer.example`], "arc-seal": ["i=1; s=dkim; d=mycompany.example; cv=none; b=AbCd=="] };
-    // The sender put a header in the server's name below the server's own, which keeps the first pass from being read.
-    const added = { ...rejected, "authentication-results": [`${SERVER}; arc=pass`, `${SERVER}; dkim=pass header.d=customer.example; dmarc=pass header.from=customer.example`] };
-    for (const [headers, verdict] of [[rejected, "arc=reject"], [added, "arc=pass"]] as const) {
+    // The chain is in order, but another domain sealed it than the server's own or one the user named.
+    const foreign = { ...rejected, "authentication-results": [`${SERVER}; arc=pass`], "arc-seal": ["i=1; s=k; d=othercompany.example; cv=none; b=AbCd=="] };
+    for (const [headers, verdict] of [[rejected, "arc=reject"], [foreign, "arc=pass"]] as const) {
       const h = await ready();
       h.state.addEntry({ list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent" }, 1);
       h.ai.replies["*"] = 0.97;
@@ -424,6 +428,83 @@ describe("an AI verdict lists a sender only with the word of the account's serve
         ["spam", null, false, false],
         ["spam", null, false, false],
       ]);
+    }
+  });
+
+  it("only withholds trust when more headers in the server's name stand below the one that checked nobody", async () => {
+    // Review of 2026-12-03: a server that writes one header per check looks like a second pass for every message that
+    // carries a chain, and its checks of the sender stand in the headers below. Such mail of a contact is not sent to
+    // an AI service. It is not trusted either: on a server that leaves a header in its own name in a message it takes
+    // in, the sender can have written those headers.
+    const h = await ready();
+    h.state.addEntry({ list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent" }, 1);
+    h.ai.replies["*"] = 0.97;
+    const perCheck = { "authentication-results": [`${SERVER}; arc=pass smtp.remote-ip=40.107.22.52`, `${SERVER}; dmarc=pass header.from=customer.example`, `${SERVER}; spf=pass smtp.mailfrom=customer.example`, `${SERVER}; dkim=pass header.d=customer.example`] };
+    const msg = h.mail.put(INBOX1, { author: "anna@customer.example", date: arrived(h), headers: perCheck });
+    // Without a chain the same server's mail is trusted as before.
+    const plain = h.mail.put(INBOX1, { author: "bob@customer.example", date: arrived(h), headers: { "authentication-results": [`${SERVER}; arc=none`, ...perCheck["authentication-results"].slice(1)] } });
+    await h.engine.tick();
+    expect(h.ai.calls).toHaveLength(0);
+    expect(h.mail.ids(INBOX1)).toEqual([msg.id, plain.id]);
+    const rows = h.log() as LogEntry[];
+    expect(rows).toMatchObject([
+      { sender: "anna@customer.example", outcome: "no-verdict", action: "none", reason: "sender-failed-unsure", detail: "arc=pass" },
+      { sender: "bob@customer.example", outcome: "trusted", reason: "white-domain" },
+    ]);
+    const row = rows[0] as LogEntry;
+    expect([fittingAction(row), secondAction(row), offersAction(row, "block"), offersReport(row)]).toEqual(["spam", null, false, false]);
+  });
+
+  it("stops counting a domain of the server for a message that is being scored when the user removes it", async () => {
+    // Review of 2026-12-03: the reader of a message asks for the named domains when the server's word is asked.
+    const h = await ready();
+    h.state.settings.serverDomains = ["othercompany.example"];
+    h.state.refreshDerived();
+    const sealed = {
+      "authentication-results": [`${SERVER}; arc=pass`],
+      "arc-authentication-results": [`i=1; ${SERVER}; dkim=pass header.d=outreach.example; dmarc=pass header.from=outreach.example`],
+      "arc-seal": ["i=1; s=dkim; d=othercompany.example; cv=none; b=AbCd=="],
+    };
+    askingAi(h, () => {
+      h.state.settings.serverDomains = [];
+      h.state.refreshDerived();
+      return 0.97;
+    });
+    const msg = h.mail.put(INBOX1, { author: "cold@outreach.example", date: arrived(h), headers: sealed });
+    await h.engine.tick();
+    expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+    expect(blackEntries(h)).toEqual([]);
+    expect(h.log()).toMatchObject([{ outcome: "spam", reason: "ai-unverified" }]);
+  });
+
+  it("keeps a failed sender of the white list a failed sender under a hop whose envelope sender or recipient holds a word by", async () => {
+    // Review of 2026-12-03: what the sender writes behind the server's clause of a hop (the envelope sender, the
+    // recipient) took the server's name away, so that the server's own header counted as another server's: a From it
+    // failed stayed unscored, a redirect was trusted, and a verified spammer was never listed.
+    const lmtp = (envelope: string): string[] => [
+      `from mx.mycompany.example ([10.0.0.2]) by store (Dovecot) with LMTP id AbCd (envelope-from <${envelope}>) for <me@mycompany.example>; Tue, 01 Dec 2026 10:00:01 +0100`,
+      "from mail.sender.example (mail.sender.example [203.0.113.5]) by mx.mycompany.example (Postfix) with ESMTPS id 4F2; Tue, 01 Dec 2026 10:00:00 +0100",
+    ];
+    const crafted = '"[203.0.113.9]) by evil.example ("@attacker.example';
+    const sealedBy = "i=1; s=dkim; d=mycompany.example; cv=none; b=AbCd==";
+    for (const envelope of ["bounce@attacker.example", crafted]) {
+      const h = await ready();
+      h.state.addEntry({ list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent" }, 1);
+      h.ai.replies["*"] = 0.97;
+      const received = lmtp(envelope);
+      const direct = h.mail.put(INBOX1, { author: "ceo@customer.example", date: arrived(h), headers: { received, "authentication-results": [`${SERVER}; dkim=none; spf=pass smtp.mailfrom=attacker.example; dmarc=fail header.from=customer.example`] } });
+      const redirected = h.mail.put(INBOX1, {
+        author: "cfo@customer.example",
+        date: arrived(h),
+        headers: { received, "authentication-results": [`${SERVER}; arc=pass`], "arc-authentication-results": [`i=1; ${SERVER}; dkim=none; dmarc=fail header.from=customer.example`], "arc-seal": [sealedBy] },
+      });
+      const unchecked = h.mail.put(INBOX1, { author: "coo@customer.example", date: arrived(h), headers: { received, "authentication-results": [`${SERVER}; arc=reject`] } });
+      const spammer = h.mail.put(INBOX1, { author: "cold@outreach.example", date: arrived(h), headers: { received, "authentication-results": [`${SERVER}; dkim=pass header.d=outreach.example; dmarc=pass header.from=outreach.example`] } });
+      await h.engine.tick();
+      expect(h.ai.calls, envelope).toHaveLength(4);
+      expect(h.mail.ids(JUNK1), envelope).toEqual([direct.id, redirected.id, unchecked.id, spammer.id]);
+      expect(h.log().map((entry) => entry.reason), envelope).toEqual(["sender-failed-spam", "sender-failed-spam", "sender-unchecked-spam", "ai-above"]);
+      expect(blackEntries(h), envelope).toEqual(["cold@outreach.example"]);
     }
   });
 
@@ -1424,10 +1505,81 @@ describe("a From with more than one mailbox or none", () => {
     await h.engine.tick();
     expect(sent).toEqual([]);
     expect(h.mail.ids(JUNK1)).toEqual([direct.id, wrapped.id]);
-    expect(h.log().map((entry) => [entry.sender, entry.reason, entry.action])).toEqual([
-      ["cold@outreach.example", "several-authors-spam", "junk"],
-      ["cold@outreach.example", "several-authors-spam", "junk"],
+    // The row names an author of the From, whatever the forward names as its original sender.
+    expect(h.log().map((entry) => [entry.sender, entry.via, entry.reason, entry.action])).toEqual([
+      ["cold@outreach.example", "", "several-authors-spam", "junk"],
+      ["team@partner.example", "", "several-authors-spam", "junk"],
     ]);
+  });
+
+  it("decides a From of several authors by the From alone, also when the forward in it cannot be read or names nobody", async () => {
+    // Review of 2026-12-03: the exit for a wrapped forward whose original sender cannot be read came first, so the
+    // message stayed; and a row whose sender was nobody, or one of the user's own addresses, could not move it back.
+    const h = await ready();
+    h.state.settings.forwardingMailboxes = ["office@partner.example"];
+    h.state.refreshDerived();
+    const sent = askingAi(h, () => 0.02);
+    h.mail.failBody = true;
+    const unreadable = h.mail.put(INBOX1, { author: "office@partner.example, other@elsewhere.example", date: arrived(h) });
+    await h.engine.tick();
+    h.mail.failBody = false;
+    const unnamed = h.mail.put(INBOX1, { author: "office@partner.example, other@elsewhere.example", date: arrived(h), body: "No header lines here." });
+    const own = h.mail.put(INBOX1, { author: "office@partner.example, other@elsewhere.example", date: arrived(h), headers: { "x-original-from": ["me@mycompany.example"] } });
+    await h.engine.tick();
+    expect(sent).toEqual([]);
+    expect(h.mail.ids(JUNK1)).toEqual([unreadable.id, unnamed.id, own.id]);
+    const rows = h.log() as LogEntry[];
+    expect(rows.map((entry) => [entry.sender, entry.via, entry.reason, entry.action])).toEqual([
+      ["office@partner.example", "", "several-authors-spam", "junk"],
+      ["office@partner.example", "", "several-authors-spam", "junk"],
+      ["office@partner.example", "", "several-authors-spam", "junk"],
+    ]);
+    for (const row of rows) {
+      expect([fittingAction(row), secondAction(row), offersAction(row, "trust"), offersAction(row, "block")]).toEqual(["inbox", null, false, false]);
+      expect(await h.engine.runLogAction(row, "inbox")).toMatchObject({ change: "message", move: "moved" });
+    }
+    expect(h.mail.ids(INBOX1)).toEqual([unreadable.id, unnamed.id, own.id]);
+    expect([...h.state.entries.values()].filter((entry) => entry.source !== "identity")).toEqual([]);
+  });
+
+  it("keeps a row that only moves its message such a row when the move does not happen", async () => {
+    // Review of 2026-12-03: without a Spam folder, or when the move failed, the reason of the decision was replaced
+    // and the row became an ordinary spam verdict, which offers Trust: for a From of several authors that put the
+    // first author's domain on the white list.
+    for (const how of ["no-junk-folder", "move-failed"] as const) {
+      const h = await ready();
+      h.state.addEntry({ list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent" }, 1);
+      h.ai.replies["*"] = 0.97;
+      if (how === "no-junk-folder") {
+        h.mail.removeFolder(JUNK1);
+      } else {
+        h.mail.failMoves = true;
+      }
+      const several = h.mail.put(INBOX1, { author: "ceo@bank.example, cold@outreach.example", date: arrived(h) });
+      const failed = h.mail.put(INBOX1, { author: "ceo@customer.example", date: arrived(h), headers: { "authentication-results": [`${SERVER}; dkim=none; dmarc=fail header.from=customer.example`] } });
+      const unchecked = h.mail.put(INBOX1, { author: "cfo@customer.example", date: arrived(h), headers: { "authentication-results": [`${SERVER}; arc=reject`] } });
+      await h.engine.tick();
+      expect(h.mail.ids(INBOX1), how).toEqual([several.id, failed.id, unchecked.id]);
+      const rows = h.log() as LogEntry[];
+      expect(rows, how).toMatchObject([
+        { outcome: "spam", action: "none", reason: how, decided: "several-authors-spam" },
+        { outcome: "spam", action: "none", reason: how, decided: "sender-failed-spam", detail: "dkim=none, dmarc=fail header.from=customer.example" },
+        { outcome: "spam", action: "none", reason: how, decided: "sender-unchecked-spam", detail: "arc=reject" },
+      ]);
+      // Each row offers to move its message to Spam and nothing else; the message for the sender's IT stays offered
+      // where the server itself failed the From.
+      expect(rows.map((row) => [fittingAction(row), secondAction(row), offersAction(row, "trust"), offersAction(row, "block"), offersReport(row)]), how).toEqual([
+        ["spam", null, false, false, false],
+        ["spam", null, false, false, true],
+        ["spam", null, false, false, false],
+      ]);
+      for (const row of rows) {
+        await expect(h.engine.runLogAction(row, "trust"), how).rejects.toThrow();
+        // A row that came back from a page keeps what it says of its decision.
+        expect(validateLogEntryForTest(row).decided, how).toBe(row.decided);
+      }
+      expect([...h.state.entries.values()].filter((entry) => entry.source === "manual" || entry.source === "ai"), how).toEqual([]);
+    }
   });
 });
 
