@@ -49,6 +49,7 @@ const SETTING_LABELS: Partial<Record<SettingName, () => string>> = {
   publicDomainsRemoved: () => t("publicRemovedTitle"),
   forwardingMailboxes: () => t("forwardingTitle"),
   forwardLabels: () => t("forwardLabelsTitle"),
+  serverDomains: () => t("serverDomainsTitle"),
   neverSendReplies: () => t("neverSendRepliesLabel"),
   keepUnfoundReplies: () => t("keepUnfoundRepliesLabel"),
   trustPassedSenders: () => t("trustPassedLabel"),
@@ -93,6 +94,7 @@ function settingDefault(name: string): string {
     case "publicDomainsAdded":
     case "publicDomainsRemoved":
     case "forwardingMailboxes":
+    case "serverDomains":
     case "sentFoldersAdded":
     case "sentFoldersRemoved":
     case "monitoredFoldersAdded":

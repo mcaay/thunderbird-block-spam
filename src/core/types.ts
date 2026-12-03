@@ -78,6 +78,14 @@ export interface Settings {
    */
   forwardUnresolved: ForwardUnresolved;
   /**
+   * The domains whose mail the user's own mail server keeps besides the domain of its name. A message that such a
+   * server delivered to one mailbox and redirected to another carries what the server found about its sender only in
+   * the result it sealed at the first pass, and it seals with the domain of the first mailbox: a seal of one of these
+   * domains counts as the server's own (see firstPassResults in core/authResults.ts). Empty by default, also for
+   * settings stored before it existed.
+   */
+  serverDomains: string[];
+  /**
    * True: a reply from a sender on neither list to a message the user wrote is never sent to an AI service; it is
    * handled as mail without an AI verdict. True by default, also for settings stored before it existed.
    */

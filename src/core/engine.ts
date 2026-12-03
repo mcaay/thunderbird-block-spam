@@ -1182,7 +1182,7 @@ export class Engine {
               continue; // a virtual folder or a unified view shows a message of another folder: it is not this one's to release
             }
             // One reader, so that the headers are read once for the sender, its arrival and its verification.
-            const reader = new MessageReader(mail, message, undefined, (raw) => this.parsedAddresses(raw));
+            const reader = new MessageReader(mail, message, state.serverDomains, undefined, (raw) => this.parsedAddresses(raw));
             const effective = await reader.effectiveSender(state, false, context.own);
             if (effective.sender === null) {
               continue;
@@ -1418,7 +1418,7 @@ export class Engine {
     const selected: CommandMessage[] = [];
     for (const message of messages) {
       // A sender whose From the server failed is not listed by Block, only by "Block anyway", and the command says so: only Block reads it.
-      const effective = await new MessageReader(mail, message).effectiveSender(state, command.startsWith("block"), context.own);
+      const effective = await new MessageReader(mail, message, state.serverDomains).effectiveSender(state, command.startsWith("block"), context.own);
       const location = context.isJunk(message.folder)
         ? "junk"
         : message.folder !== null && screening.has(folderKey(message.folder))
@@ -1576,7 +1576,7 @@ export class Engine {
   async describeSender(message: MessageInfo): Promise<SenderInfo> {
     const { state, mail } = this.deps;
     const context = await this.context();
-    const effective = await new MessageReader(mail, message).effectiveSender(state, true, context.own);
+    const effective = await new MessageReader(mail, message, state.serverDomains).effectiveSender(state, true, context.own);
     const sender = effective.sender;
     const where = { accountId: message.accountId, messageId: message.headerMessageId, copy: await processedId(message) };
     if (sender === null) {
@@ -1892,7 +1892,7 @@ export class Engine {
         // A reset began: nothing more of the test is read or sent.
         break;
       }
-      const reader = new MessageReader(mail, message);
+      const reader = new MessageReader(mail, message, state.serverDomains);
       const resolvedWith = forwardResolution(state.settings);
       const effective = await reader.effectiveSender(state, false, context.own);
       // The user asked for the test, so every request may go, and each service that gets the mail is on the record.

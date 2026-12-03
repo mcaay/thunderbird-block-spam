@@ -483,11 +483,13 @@ function arcSeal(value: string): { instance: number | null; domain: string | nul
  * - the ARC set with the highest instance has exactly one ARC-Authentication-Results and exactly one ARC-Seal;
  * - that ARC-Authentication-Results names the receiving server, and that seal is signed with a domain of the server's
  *   own registrable domain: only the server holds that key, so the set is its own, and nobody else could have put a
- *   set above it without breaking the chain the server just validated.
+ *   set above it without breaking the chain the server just validated. A server that keeps the mail of several
+ *   domains seals with the domain of the mailbox it delivered to, which need not be the domain of its own name: the
+ *   registrable domains the user named as the server's (`serverDomains`, the setting of the same name) count the same.
  * A seal of any other domain is never taken, also when its results name the server: anybody can seal results they
  * wrote themselves.
  */
-function firstPassResults(headers: Readonly<Record<string, string[]>>, serverId: string | null): string | null {
+function firstPassResults(headers: Readonly<Record<string, string[]>>, serverId: string | null, serverDomains: ReadonlySet<string>): string | null {
   if (serverId === null || serverId === NO_HEADER || serverId === NO_ID) {
     return null;
   }
@@ -511,7 +513,8 @@ function firstPassResults(headers: Readonly<Record<string, string[]>>, serverId:
     return null;
   }
   const host = normalizeDomain(serverId.replace(/\.$/, ""));
-  if (host === null || registrableDomain(seal.domain) !== registrableDomain(host)) {
+  const sealedBy = registrableDomain(seal.domain);
+  if (host === null || (sealedBy !== registrableDomain(host) && !serverDomains.has(sealedBy))) {
     return null;
   }
   const first = parseAuthenticationResults(set.rest);
@@ -526,14 +529,20 @@ export interface ServerWord {
   values: readonly string[] | undefined;
 }
 
+/** The registrable domains of the domains the user named as the receiving server's own (the setting `serverDomains`). */
+export function serverDomainsOf(domains: readonly string[]): Set<string> {
+  return new Set(domains.map(registrableDomain));
+}
+
 /**
  * The receiving server's word about the sender of a message, from the headers Thunderbird gives: its
  * Authentication-Results headers, or, for a message the server took in twice, what it found at the first pass (see
  * firstPassResults). Everything that asks whether the server verified or failed a sender reads this.
+ * `serverDomains` (see serverDomainsOf) is required, so that no reader of the server's word forgets the setting.
  */
-export function serverWord(headers: Readonly<Record<string, string[]>>): ServerWord {
+export function serverWord(headers: Readonly<Record<string, string[]>>, serverDomains: ReadonlySet<string>): ServerWord {
   const serverId = serverOf(headers);
-  const first = firstPassResults(headers, serverId);
+  const first = firstPassResults(headers, serverId, serverDomains);
   return { serverId, values: first === null ? headers["authentication-results"] : [first] };
 }
 

@@ -2996,6 +2996,27 @@
   "forwardingAddOne": {
     "message": "Dodaj skrzynkę"
   },
+  "serverDomainsTitle": {
+    "message": "Domeny serwera pocztowego"
+  },
+  "serverDomainsHint": {
+    "message": "Gdy inna skrzynka na Twoim serwerze przekazuje pocztę do Ciebie, serwer sprawdza nadawcę tylko przy pierwszym odbiorze i podpisuje wynik domeną tamtej skrzynki. Jeśli to inna domena niż domena serwera, dodaj ją tutaj: bez tego Block Spam nie uznaje takiego wyniku."
+  },
+  "serverDomainsMore": {
+    "message": "Przykład: Twoja poczta jest na serwerze mail.firma.example, a skrzynka biuro@sklep.example na tym samym serwerze przekazuje pocztę do Ciebie. Dodaj sklep.example. Od tej chwili nadawca takiej wiadomości może zostać potwierdzony: nadawca spamu trafia na czarną listę, a poczta od nadawców z białej listy zostaje bez pytania usługi AI."
+  },
+  "serverDomainsWarning": {
+    "message": "Dodawaj tylko domeny, których pocztę obsługuje Twój serwer. Kto ma klucz podpisujący takiej domeny, może potwierdzić Block Spamowi dowolnego nadawcę."
+  },
+  "serverDomainLabel": {
+    "message": "Domena:"
+  },
+  "serverDomainName": {
+    "message": "Domena serwera pocztowego"
+  },
+  "serverDomainsAddOne": {
+    "message": "Dodaj domenę serwera"
+  },
   "exportTitle": {
     "message": "Eksport"
   },

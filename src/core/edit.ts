@@ -45,6 +45,7 @@ export interface SettingsPatch {
   forwardingMailboxes?: string[];
   forwardLabels?: string[];
   forwardUnresolved?: ForwardUnresolved;
+  serverDomains?: string[];
   neverSendReplies?: boolean;
   keepUnfoundReplies?: boolean;
   trustPassedSenders?: boolean;
@@ -108,7 +109,8 @@ export function applySettingsPatch(current: Settings, patch: unknown): { setting
         settings.prompt = validatePrompt(value, key);
         break;
       case "publicDomainsAdded":
-      case "publicDomainsRemoved": {
+      case "publicDomainsRemoved":
+      case "serverDomains": {
         const result = normalizeDomainList(stringList(value, key));
         invalid.push(...result.invalid);
         settings[key] = result.valid.sort();

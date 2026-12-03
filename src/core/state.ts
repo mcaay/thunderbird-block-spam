@@ -2,6 +2,7 @@
 // writer; nothing depends on this object surviving, it is rebuilt from storage.
 
 import { buildPublicDomains } from "./address";
+import { serverDomainsOf } from "./authResults";
 import { isDeferred, trustOnPass } from "./decision";
 import { accountProtected, monitoredSinceAfter, screeningSinceAfter, withCoverage } from "./folders";
 import { DEFAULT_FORWARD_LABELS, EARLIER_FORWARD_LABELS } from "./forward";
@@ -233,6 +234,8 @@ export class AppState {
 
   publicDomains: Set<string> = new Set();
   forwardingMailboxes: Set<string> = new Set();
+  /** The registrable domains the user named as the receiving server's own (see serverDomainsOf in core/authResults.ts). */
+  serverDomains: Set<string> = new Set();
   /** The Sent copies that an earlier version kept waiting, and whose recipients' mail waits with them until they are decided. */
   readonly pendingSent: PendingSentCopies;
   /** The senders whose mail passed in a real decision of the log. */
@@ -616,6 +619,7 @@ export class AppState {
       this.settings.publicDomainsRemoved,
     );
     this.forwardingMailboxes = new Set(this.settings.forwardingMailboxes);
+    this.serverDomains = serverDomainsOf(this.settings.serverDomains);
   }
 
   /** Scope of entries created by learning, by AI and by shortcuts. */

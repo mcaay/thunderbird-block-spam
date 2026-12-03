@@ -239,6 +239,8 @@ Advanced:
 - [ ] With two or more mail accounts "Sharing between accounts" (shared or per account) is the first group, and the lead sentence of the pane names it. Its hint says that an entry added with the form under Lists uses its own "Applies to", and "Lists" in it opens the Lists pane. "Learn more" of the Lists pane says where sharing is set, with a link to Advanced.
 - [ ] Public mail providers: check a domain, treat a company domain as public and back.
 - [ ] Forwarding mailboxes and labels: add and remove a mailbox (the removed row stays in its place with Undo, and Undo puts it back where it was), change the labels and save. Save is filled only while the labels are changed.
+- [ ] Domains of your mail server: Add is unavailable while the field is empty, "not a domain" gives "Enter a domain such as example.com.", an address gives its domain, and a removed row stays in its place with Undo.
+- [ ] With a mailbox of a second domain of your server that redirects to you (the newest Authentication-Results header of such mail says only `arc=pass`, and its ARC-Seal with the highest `i=` has `d=` of that second domain): before the domain is named, spam that comes that way lists nobody ("the sender could not be verified") and mail of a contact on your white list is scored; after it is named, the sender of such spam is put on the black list and the contact's mail stays without a request to an AI service.
 
 AI:
 

@@ -443,6 +443,47 @@ describe("an AI verdict lists a sender only with the word of the account's serve
     expect(h.log().map((entry) => entry.outcome)).toEqual(["trusted", "trusted", "trusted"]);
   });
 
+  it("reads the first pass under a seal of a domain the user named as the server's own", async () => {
+    // Owner decision of 2026-12-03: a server that keeps several domains seals with the domain of the mailbox it
+    // delivered to. Until the user names that domain, its seal is a stranger's.
+    const sealed = (domain: string): Record<string, string[]> => ({
+      "authentication-results": [`${SERVER}; arc=pass ("othercompany.example:s=dkim:i=1")`],
+      "arc-authentication-results": [`i=1; ${SERVER}; dkim=pass header.d=${domain}; dmarc=pass header.from=${domain}; spf=pass smtp.mailfrom=bounce@${domain}`],
+      "arc-seal": ["i=1; s=dkim; d=othercompany.example; cv=none; b=AbCd=="],
+    });
+    const h = await ready();
+    h.state.addEntry({ list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent" }, 1);
+    h.ai.replies["*"] = 0.97;
+    const spamBefore = h.mail.put(INBOX1, { author: "cold@outreach.example", date: arrived(h), headers: sealed("outreach.example") });
+    await h.engine.tick();
+    h.ai.replies["*"] = 0.02;
+    const contactBefore = h.mail.put(INBOX1, { author: "anna@customer.example", date: arrived(h), headers: sealed("customer.example") });
+    await h.engine.tick();
+    // Not named yet: the spam moves and lists nobody, and the contact's message is scored.
+    expect(h.ai.calls).toHaveLength(2);
+    expect(blackEntries(h)).toEqual([]);
+    expect(h.log().map((entry) => entry.reason)).toEqual(["ai-unverified", "sender-unchecked-passed"]);
+
+    h.state.settings.serverDomains = ["othercompany.example"];
+    h.state.refreshDerived();
+    h.ai.replies["*"] = 0.97;
+    const spamAfter = h.mail.put(INBOX1, { author: "sales@rival.example", date: arrived(h), headers: sealed("rival.example") });
+    const contactAfter = h.mail.put(INBOX1, { author: "bob@customer.example", date: arrived(h), headers: sealed("customer.example") });
+    // A seal of a domain that was not named is still a stranger's.
+    const foreign = h.mail.put(INBOX1, { author: "billing@victim.example", date: arrived(h), headers: { ...sealed("victim.example"), "arc-seal": ["i=1; s=k; d=attacker.example; cv=none; b=AbCd=="] } });
+    await h.engine.tick();
+    // Named: the spam's sender is verified and listed, and the contact's message stays without an AI service.
+    expect(h.ai.calls).toHaveLength(4);
+    expect(blackEntries(h)).toEqual(["sales@rival.example"]);
+    expect(h.log().slice(2)).toMatchObject([
+      { sender: "sales@rival.example", outcome: "spam", reason: "ai-above" },
+      { sender: "bob@customer.example", outcome: "trusted", reason: "white-domain" },
+      { sender: "billing@victim.example", outcome: "spam", reason: "ai-unverified" },
+    ]);
+    expect(h.mail.ids(JUNK1)).toEqual([spamBefore.id, spamAfter.id, foreign.id]);
+    expect(h.mail.ids(INBOX1)).toEqual([contactBefore.id, contactAfter.id]);
+  });
+
   it("lists only the address when the server established a host below the registrable domain", async () => {
     const h = await ready();
     h.ai.replies["*"] = 0.97;

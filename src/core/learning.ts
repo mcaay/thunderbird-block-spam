@@ -176,6 +176,8 @@ export interface SentCopyContext {
   /** The user's own addresses, normalized. */
   own: ReadonlySet<string>;
   publicDomains: ReadonlySet<string>;
+  /** The domains the user named as the receiving server's own (AppState.serverDomains). */
+  serverDomains: ReadonlySet<string>;
 }
 
 /**
@@ -212,7 +214,7 @@ export async function sentByUser(
   if (!all.every((author) => author !== null && own.has(author.address))) {
     return false;
   }
-  const word = serverWord(read);
+  const word = serverWord(read, context.serverDomains);
   return all.every((author) => author !== null && checkSender(word.values, author, true, word.serverId).kind === "verified");
 }
 
@@ -222,14 +224,14 @@ export async function sentByUser(
  * headers cannot be read.
  */
 export async function sentCopyByUser(
-  state: Pick<AppState, "publicDomains">,
+  state: Pick<AppState, "publicDomains" | "serverDomains">,
   own: ReadonlySet<string>,
   author: string,
   headers: () => Promise<Record<string, string[]>>,
   parse: (raw: string) => Promise<string[]>,
 ): Promise<boolean> {
   const first = author.trim() === "" ? [] : (await parse(author)).map(parseSender);
-  return sentByUser(first, headers, { own, publicDomains: state.publicDomains }, (read) => fromAuthors(read, author, parse));
+  return sentByUser(first, headers, { own, publicDomains: state.publicDomains, serverDomains: state.serverDomains }, (read) => fromAuthors(read, author, parse));
 }
 
 /**

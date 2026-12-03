@@ -240,7 +240,7 @@ describe("identities", () => {
 describe("a copy in a Sent folder", () => {
   const own = new Set(["me@mycompany.example"]);
   const me = parseSender("me@mycompany.example");
-  const copy = (headers: Record<string, string[]>) => sentByUser([me], async () => headers, { own, publicDomains });
+  const copy = (headers: Record<string, string[]>) => sentByUser([me], async () => headers, { own, publicDomains, serverDomains: new Set<string>() });
   const verified = "mx.mycompany.example; dkim=pass header.d=mycompany.example; dmarc=pass header.from=mycompany.example";
 
   it("counts as delivered by the headers of delivery, also SPF, ARC, the marks of a spam filter and Exchange's anonymous mark", () => {
@@ -266,7 +266,7 @@ describe("a copy in a Sent folder", () => {
     await expect(copy({ "delivered-to": ["me@mycompany.example"] })).resolves.toBe(false);
     // A colleague at the user's own domain, or an automatic reply, is not the user's either.
     const colleague = parseSender("anna@mycompany.example");
-    await expect(sentByUser([colleague], async () => ({ "delivered-to": ["x"] }), { own, publicDomains })).resolves.toBe(false);
+    await expect(sentByUser([colleague], async () => ({ "delivered-to": ["x"] }), { own, publicDomains, serverDomains: new Set<string>() })).resolves.toBe(false);
     await expect(copy({ "authentication-results": [verified], received: [RECEIVED_HOP], "auto-submitted": ["auto-replied"] })).resolves.toBe(false);
   });
 });

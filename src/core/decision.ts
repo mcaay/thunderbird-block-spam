@@ -645,6 +645,8 @@ export class MessageReader {
   constructor(
     private readonly mail: MailPort,
     readonly message: MessageInfo,
+    /** The domains the user named as the receiving server's own (AppState.serverDomains), for the server's word. */
+    private readonly serverDomains: ReadonlySet<string>,
     /** The headers when they were read already, for example to tell when the message arrived. */
     headers?: Promise<Record<string, string[]>>,
     /** Thunderbird's parser of mailbox values, or the engine's cache of it (the screening sweep). */
@@ -674,7 +676,7 @@ export class MessageReader {
    * The receiving server's word about the sender of the message (see serverWord in core/authResults.ts), worked out
    * once from its headers, whoever asks. Rejects when the headers cannot be read.
    */
-  readonly word: () => Promise<ServerWord> = once(async () => serverWord(await this.headers()));
+  readonly word: () => Promise<ServerWord> = once(async () => serverWord(await this.headers(), this.serverDomains));
 
   /** The headers when they were read already (or are being read), or null: nothing is read for this. */
   headersIfRead(): Promise<Record<string, string[]>> | null {
@@ -1133,7 +1135,7 @@ function isRelay(sender: Sender): boolean {
  */
 export async function decideMessage(deps: DecisionDeps, message: MessageInfo, readAlready?: Promise<Record<string, string[]>>): Promise<LogEntry> {
   const { state, mail, now } = deps;
-  const reader = new MessageReader(mail, message, readAlready);
+  const reader = new MessageReader(mail, message, state.serverDomains, readAlready);
   // What tells who sent a forwarded message, as the sender is resolved: a request goes only while it holds.
   const resolvedWith = forwardResolution(state.settings);
   /** The user's own addresses, or null while they are not known. Without those of the check they are read for a From of several authors. */
@@ -1916,7 +1918,7 @@ async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readon
       }
       const read = await headers();
       const authors = await fromAuthors(read, copy.author, parse);
-      const word = serverWord(read);
+      const word = serverWord(read, state.serverDomains);
       return trustedAll(authors) && authors.every((author) => trustFailure(word.values, author, word.serverId) === null);
     } catch {
       return "unknown";

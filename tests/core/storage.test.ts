@@ -579,6 +579,16 @@ describe("settings and state", () => {
     expect(invalidSettings({ ...older, markJunkRead: 1 })).toEqual(["markJunkRead"]);
   });
 
+  it("reads settings that were stored before domains of the server could be named: none is", () => {
+    const { serverDomains, ...older } = defaultSettings(NOW);
+    expect(serverDomains).toEqual([]);
+    expect(validateSettings(older).serverDomains).toEqual([]);
+    expect(validateSettings({ ...older, serverDomains: ["othercompany.example"] }).serverDomains).toEqual(["othercompany.example"]);
+    expect(invalidSettings(older)).toEqual([]);
+    expect(invalidSettings({ ...older, serverDomains: "othercompany.example" })).toEqual(["serverDomains"]);
+    expect(() => applySettingsPatch(defaultSettings(NOW), { serverDomains: "othercompany.example" })).toThrow();
+  });
+
   it("reads settings that were stored before forwards could be kept from AI services: they are scored", () => {
     const { forwardUnresolved, ...older } = defaultSettings(NOW);
     expect(forwardUnresolved).toBe("score");

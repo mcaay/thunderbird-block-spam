@@ -1,6 +1,6 @@
 // Advanced: the language of the add-on, whether the entries the add-on makes by itself are
-// shared between accounts, the public mail providers, and the forwarding mailboxes with the
-// labels their forwarded header blocks use.
+// shared between accounts, the public mail providers, the forwarding mailboxes with the
+// labels their forwarded header blocks use, and the domains of the user's own mail server.
 
 import { normalizeAddress, normalizeDomain } from "../../core/address";
 import type { SettingsPatch } from "../../core/edit";
@@ -271,6 +271,49 @@ export function advancedSection(): Section {
     }
   }
 
+  // The domains of the user's own mail server besides the domain of its name (Settings.serverDomains): what the server
+  // found about the sender of a message it redirected from a mailbox of such a domain counts as its own finding.
+  const serverDomain = h("input", {
+    type: "text",
+    id: "server-domain",
+    placeholder: "example.com",
+    oninput: () => {
+      serverDomainError.set(null);
+      // Nothing can be added before something is typed: the button says so by being unavailable.
+      addServerDomainButton.disabled = serverDomain.value.trim() === "";
+    },
+    // The label next to it says "Domain:", as the one of the public providers does. The name says of what.
+    attrs: { spellcheck: "false", autocomplete: "off", "aria-label": t("serverDomainName") },
+  });
+  const addServerDomainButton = h("button", { type: "submit", text: t("add"), disabled: true, attrs: { "aria-label": t("serverDomainsAddOne") } });
+  const serverDomainError = fieldError(serverDomain, "server-domain-error");
+  const serverDomains = plainList({ labelledBy: "server-domains-title" }, redraw);
+  const addServerDomain = (): void => {
+    const settings = model?.settings;
+    if (settings === null || settings === undefined) {
+      return;
+    }
+    // The address of the redirecting mailbox is taken too: its domain is what counts.
+    const value = normalizeDomain(serverDomain.value.slice(serverDomain.value.lastIndexOf("@") + 1));
+    if (value === null) {
+      serverDomainError.set(t("publicInvalid"));
+      serverDomain.focus();
+      return;
+    }
+    // The next action in this list: the rows that were removed leave their places.
+    serverDomains.clear();
+    void guard(
+      async () => {
+        await update({ serverDomains: [...settings.serverDomains, value] });
+        serverDomain.value = "";
+        addServerDomainButton.disabled = true;
+        serverDomainError.set(null);
+        serverDomain.focus();
+      },
+      (message) => serverDomainError.set(message),
+    );
+  };
+
   /**
    * Said under the field once a mailbox was added whose mail the white list decided until then (an entry of its address,
    * of its domain or of one of the user's own addresses): that mail stayed on this computer, and from now on a forward
@@ -374,6 +417,26 @@ export function advancedSection(): Section {
     description(t("forwardLabelsHint"), learnMore(t("forwardLabelsTitle"), t("forwardLabelsMore"))),
     h("div", { class: "row" }, h("label", { for: "forward-labels", class: "visually-hidden", text: t("forwardLabelsTitle") }), labels, saveLabels, labelsStatus.element),
     labelsError.element,
+    h("h2", { text: t("serverDomainsTitle"), id: "server-domains-title" }),
+    description(t("serverDomainsHint"), learnMore(t("serverDomainsTitle"), t("serverDomainsMore"))),
+    // Said in the open, not under "Learn more": a domain named here is trusted to say who sent a message.
+    description(t("serverDomainsWarning")),
+    h(
+      "form",
+      {
+        class: "row",
+        attrs: { novalidate: "" },
+        onsubmit: (event) => {
+          event.preventDefault();
+          addServerDomain();
+        },
+      },
+      h("label", { for: "server-domain", text: t("serverDomainLabel") }),
+      serverDomain,
+      addServerDomainButton,
+    ),
+    serverDomainError.element,
+    serverDomains.element,
     // The same reset as for data that cannot be read, also while it is healthy: the user's way to erase everything.
     h("h2", { text: t("resetTitle") }),
     description(t("resetHint")),
@@ -409,7 +472,7 @@ export function advancedSection(): Section {
       language.value = settings.language;
       // A removed item stays in its place as a quiet row with Undo. Both apply to the list as it is then, not as it
       // was when the row was drawn, and Undo puts the item back in the place it had.
-      const remover = (name: "publicDomainsAdded" | "publicDomainsRemoved" | "forwardingMailboxes") => (item: string) => {
+      const remover = (name: "publicDomainsAdded" | "publicDomainsRemoved" | "forwardingMailboxes" | "serverDomains") => (item: string) => {
         const index = model?.settings?.[name].indexOf(item) ?? -1;
         return {
           remove: async () => {
@@ -431,6 +494,7 @@ export function advancedSection(): Section {
       added.draw(settings.publicDomainsAdded, remover("publicDomainsAdded"));
       removed.draw(settings.publicDomainsRemoved, remover("publicDomainsRemoved"));
       mailboxes.draw(settings.forwardingMailboxes, remover("forwardingMailboxes"));
+      serverDomains.draw(settings.serverDomains, remover("serverDomains"));
       // The note asks only while it is true: such forwards are kept here already, or the mailbox was removed.
       if (nowSentFor !== null && (settings.forwardUnresolved !== "score" || !settings.forwardingMailboxes.includes(nowSentFor))) {
         hideNowSent();
@@ -453,14 +517,16 @@ export function advancedSection(): Section {
       }
     },
     unsaved() {
-      // The labels, and the address of a mailbox that was typed and not added yet, are lost with the page. The domain
-      // field is a question the page answers while it is typed: nothing of it is waiting to be saved.
-      return labelsDirty() || mailbox.value.trim() !== "";
+      // The labels, and the address of a mailbox or the domain of the server that was typed and not added yet, are lost
+      // with the page. The domain field of the public providers is a question the page answers while it is typed:
+      // nothing of it is waiting to be saved.
+      return labelsDirty() || mailbox.value.trim() !== "" || serverDomain.value.trim() !== "";
     },
     leave() {
       added.clear();
       removed.clear();
       mailboxes.clear();
+      serverDomains.clear();
       hideNowSent();
     },
   };

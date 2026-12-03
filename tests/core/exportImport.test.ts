@@ -919,11 +919,13 @@ describe("edits from the settings page", () => {
       publicDomainsAdded: ["MyISP.example", "not a domain", "myisp.example", ""],
       forwardingMailboxes: ["Office@Partner.example", "nonsense"],
       forwardLabels: [" Von: ", "", "De:", "x".repeat(60)],
+      serverDomains: ["@OtherCompany.example ", "othercompany.example", "an address@x", "alpha.example"],
     });
     expect(settings.publicDomainsAdded).toEqual(["myisp.example"]);
     expect(settings.forwardingMailboxes).toEqual(["office@partner.example"]);
     expect(settings.forwardLabels).toEqual(["Von:", "De:"]);
-    expect(invalid).toEqual(["not a domain", "nonsense", "x".repeat(60)]);
+    expect(settings.serverDomains).toEqual(["alpha.example", "othercompany.example"]);
+    expect(invalid).toEqual(["not a domain", "nonsense", "x".repeat(60), "an address@x"]);
   });
 
   it("keeps a domain either added or removed, never both", () => {

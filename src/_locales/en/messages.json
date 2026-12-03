@@ -2996,6 +2996,27 @@
   "forwardingAddOne": {
     "message": "Add a mailbox"
   },
+  "serverDomainsTitle": {
+    "message": "Domains of your mail server"
+  },
+  "serverDomainsHint": {
+    "message": "When another mailbox on your server redirects mail to you, the server checks the sender only when the message first arrives and signs the result with the domain of that mailbox. If that is another domain than the server's own, add it here: without it Block Spam does not accept such a result."
+  },
+  "serverDomainsMore": {
+    "message": "Example: your mail is on the server mail.company.example, and the mailbox office@shop.example on the same server redirects mail to you. Add shop.example. From then on the sender of such a message can be verified: the sender of spam is put on the black list, and mail from senders on the white list stays without asking an AI service."
+  },
+  "serverDomainsWarning": {
+    "message": "Add only domains whose mail your own server handles. Whoever holds the signing key of such a domain can make Block Spam accept any sender as verified."
+  },
+  "serverDomainLabel": {
+    "message": "Domain:"
+  },
+  "serverDomainName": {
+    "message": "Domain of your mail server"
+  },
+  "serverDomainsAddOne": {
+    "message": "Add a server domain"
+  },
   "exportTitle": {
     "message": "Export"
   },

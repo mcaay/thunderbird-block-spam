@@ -61,6 +61,7 @@ export function defaultSettings(now: number): Settings {
     forwardingMailboxes: [],
     forwardLabels: [...DEFAULT_FORWARD_LABELS],
     forwardUnresolved: "score",
+    serverDomains: [],
     neverSendReplies: true,
     keepUnfoundReplies: false,
     trustPassedSenders: false,
@@ -216,6 +217,9 @@ const SETTINGS_FIELDS: { [Name in keyof Settings]: (value: unknown, path: string
   forwardLabels: (value, path) => asArray(value, path, asString),
   // Settings stored before this option existed score such mail, as they always did.
   forwardUnresolved: (value, path) => (value === undefined ? "score" : asOneOf<ForwardUnresolved>(value, FORWARD_UNRESOLVED, path)),
+  // Only the server's own domain seals for it unless the user named more: settings stored before this option existed
+  // name none.
+  serverDomains: (value, path) => (value === undefined ? [] : asArray(value, path, asString)),
   // Replies to the user's own messages stay on this computer unless the user chose to send them: settings stored
   // before this option existed (version 1.0.5) keep them local too. Only a stored false sends them.
   neverSendReplies: (value, path) => (value === undefined ? true : asBoolean(value, path)),
