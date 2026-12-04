@@ -33,7 +33,7 @@ Both diagrams are in one Obsidian canvas: [IDEA.canvas](IDEA.canvas)
 - manually add addresses and domains to the BLACK LIST or remove them from it - via GUI or with keyboard shortcuts:
     - `Alt` + `B` ⮕ add the address to the BLACK LIST (sadly the shortcut can't be just `B` - it would require Thunderbird's Experiment APIs, which give the plugin full access to your computer, and I can't accept that)
     - `Alt` + `Shift` + `B` ⮕ add the domain to the BLACK LIST
-- manually add addresses and domains to the WHITE LIST or remove them from it - via GUI
+- manually add addresses and domains to the WHITE LIST or remove them from it - via GUI or with keyboard shortcuts (`Alt` + `W` for the address, `Alt` + `Shift` + `W` for the domain)
 - WHITE LIST and BLACK LIST are shared by all email accounts by default, but you can change it to have separate white lists and black lists for each account, or to have both shared and individual ones
 - use AI via API or your ChatGPT subscription (sadly connecting Claude, Grok, Muse, Gemini or Kimi subscriptions is not allowed, so I couldn't implement it)
 - use AI decision models instead of LLMs
@@ -64,8 +64,11 @@ Both diagrams are in one Obsidian canvas: [IDEA.canvas](IDEA.canvas)
 ## Privacy
 
 - the plugin has no server of its own and collects no usage data - the WHITE LIST, BLACK LIST, settings and log stay in your Thunderbird profile - I made this plugin primarily for myself and I have no interest in your data - there is no business model here
-- emails from senders on the WHITE LIST or the BLACK LIST never leave your computer (unless you send them to AI yourself as a test)
-- only emails from unknown senders (on neither list) are sent, and only to the AI you connected yourself - it gets the sender, the `Reply-To` address, the recipients, the subject, the date and the first 20,000 characters of the text, never the attachments
+- emails from senders on the WHITE LIST or the BLACK LIST never leave your computer, except for a few special cases:
+    - you send them to AI yourself as a test
+    - or your mail server says the email didn't really come from that sender (someone forged the address, or the sender's company set up DKIM, SPF or DMARC wrongly, which is very rare among legitimate businesses these days)
+    - or your mail server couldn't tell where the email really came from (e.g. it was automatically redirected to you from another mailbox)
+- only emails from unknown senders are sent, and only to the AI you connected yourself - it gets the sender, the `Reply-To` address, the recipients, the subject, the date and the first 20,000 characters of the text, never the attachments
 - what the AI company does with them depends on its own terms
 - without AI, or with an AI model running on your own computer (e.g. Ollama or LM Studio), no email leaves your computer
 - API keys and sign-ins are stored unencrypted in your Thunderbird profile, and the plugin never asks for full access to Thunderbird or your computer
