@@ -263,6 +263,7 @@ AI:
 - [ ] A service that came from an import works after you open it, enter the key and save: the save shows the consent dialog and asks for the host permission.
 - [ ] Before that save, Test and the enable checkbox of the imported service send nothing: Test reports "no permission for ...". The same happens after removing the host permission of a working service in the Add-ons Manager (Block Spam, Permissions).
 - [ ] Prompt: Save is available and filled only after a change, followed by "Unsaved changes" and "Discard changes". "Restore default" only fills the field. An empty prompt is refused under the field. Leaving the page with an unsaved prompt asks first. A line under the field says why the default prompt is English.
+- [ ] With the default prompt, a newsletter of a company you signed up with (one that says "You're receiving this email because you signed up" and has an Unsubscribe link) scores above the cutoff, while a message about your own order or invoice and a personal message do not. After the update from a version before 2026-12-04, Settings, AI shows the new default prompt where the earlier default stood, and a prompt you wrote yourself is unchanged.
 - [ ] A failed Test and the line about the last failed request are in the language of the interface, with only the service's own message quoted.
 - [ ] Cutoff: a valid value is saved when the field is left, values outside 0.00 to 1.00 are refused under the field.
 

@@ -34,6 +34,7 @@ The rule everything else follows from: **the AI is consulted only when the sende
 - **BLACK LIST.** Senders you block, and senders the AI scored as spam. Their mail goes to the account's Spam folder.
 - The folder that Thunderbird 153 calls **Spam** in English (Niechciane in Polish, Junk in older versions) is the one meant by "the Spam folder" here and in the add-on.
 - **Unknown senders** (on neither list) are scored by the AI. A score above the cutoff blacklists the sender and moves the message to the Spam folder. Any other score leaves the message alone, and the sender is put on no list; only a digest of its address and domain is kept, so that a later verdict never blocks it.
+- The default prompt counts every newsletter and every other mass mailing as spam, also from a company you signed up with. To keep such mail, put its sender on the white list.
 - An address entry always beats a domain entry: a blocked newsletter address stays blocked inside a trusted company domain, and a trusted person passes inside a blocked domain.
 
 Nothing is ever deleted. Every failure leaves mail where it is.

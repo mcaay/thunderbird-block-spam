@@ -16,6 +16,7 @@ import {
   asOneOf,
   asRecord,
   asString,
+  currentPrompt,
   FORWARD_UNRESOLVED,
   NEW_ENTRY_SCOPES,
   NO_VERDICT_ACTIONS,
@@ -847,7 +848,8 @@ function parseFile(value: unknown): ExportFile {
       smart: asBoolean(settings.smart, "file.settings.smart"),
       cutoff: validateCutoff(settings.cutoff, "file.settings.cutoff"),
       // Bounded like every text of a file: the prompt goes with every message an AI service gets.
-      prompt: validatePrompt(fileString(settings.prompt, "file.settings.prompt"), "file.settings.prompt"),
+      // A file saved with the default prompt of an earlier version holds the default: it imports as the current one.
+      prompt: currentPrompt(validatePrompt(fileString(settings.prompt, "file.settings.prompt"), "file.settings.prompt")),
       publicDomainsAdded: fileArray(settings.publicDomainsAdded, "file.settings.publicDomainsAdded", IMPORT_LIMITS.strings, fileString),
       publicDomainsRemoved: fileArray(settings.publicDomainsRemoved, "file.settings.publicDomainsRemoved", IMPORT_LIMITS.strings, fileString),
       forwardingMailboxes: fileArray(settings.forwardingMailboxes, "file.settings.forwardingMailboxes", IMPORT_LIMITS.strings, fileString),
