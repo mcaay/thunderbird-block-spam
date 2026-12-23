@@ -204,6 +204,7 @@ Lists:
 - [ ] "Add" is unavailable while the field is empty.
 - [ ] The line under the filter reads "Showing 200 of 4,001." without a filter, and "Matching: 12 of 4,001." with a filter or a search.
 - [ ] With more than 200 entries the button under the table reads like "Show 200 more (3,801 left)".
+- [ ] Lists and Log: press "Show N more". Expected: the page does not scroll, the new rows appear where the button was, and the button is below them. Down then moves on from the first new row.
 
 Log:
 

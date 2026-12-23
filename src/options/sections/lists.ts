@@ -424,8 +424,9 @@ export function listsSection(): Section {
             removed.clear();
             limit += PAGE;
             draw();
-            // The button was drawn anew, or is gone with the last rows: the keyboard stays on it, or goes on with the first new row.
-            (more.querySelector("button") ?? rows.querySelectorAll<HTMLElement>("tr")[first])?.focus();
+            // The new rows stand where the button was, and the page stays where it is: the keyboard goes on with the first
+            // of them. The button is now below all of them, so focusing it would scroll the page past every new row.
+            rows.querySelectorAll<HTMLElement>("tr")[first]?.focus({ preventScroll: true });
           })
         : null,
     );
