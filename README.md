@@ -42,6 +42,7 @@ Both diagrams are in one Obsidian canvas: [IDEA.canvas](IDEA.canvas)
 - AI returns only a probability value that the email is spam, nothing else - the value is between 0.00 and 1.00 (always only 2 decimal digits)
 - the user can modify the cutoff point - by default the cutoff is 0.85, meaning any probability above this value will classify the email as spam
 - connect multiple AI services as fallback (when your limits run out on the main subscription, the next connected service can keep AI functioning)
+- works together with my other two Thunderbird plugins, AI Translator and AI Responder, with nothing to set up: they wait until Block Spam has decided about a new email, and whoever you exclude from AI there is never sent to AI here either ([how they work together](docs/together.md))
 
 
 ## Extra features for non-AI usage
@@ -70,6 +71,7 @@ Both diagrams are in one Obsidian canvas: [IDEA.canvas](IDEA.canvas)
     - or your mail server couldn't tell where the email really came from (e.g. it was automatically redirected to you from another mailbox)
 - only emails from unknown senders are sent, and only to the AI you connected yourself - it gets the sender, the `Reply-To` address, the recipients, the subject, the date and the first 20,000 characters of the text, never the attachments
 - what the AI company does with them depends on its own terms
+- emails that mention a company or person you excluded from AI in AI Translator or AI Responder are never sent, not even as a test
 - without AI, or with an AI model running on your own computer (e.g. Ollama or LM Studio), no email leaves your computer
 - API keys and sign-ins are stored unencrypted in your Thunderbird profile, and the plugin never asks for full access to Thunderbird or your computer
 

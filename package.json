@@ -1,6 +1,6 @@
 {
   "name": "thunderbird-block-spam",
-  "version": "1.0.6",
+  "version": "1.1.0",
   "description": "Block Spam for Thunderbird: local white and black lists learned from sent mail, with AI scoring only for mail from unknown senders.",
   "license": "MIT",
   "private": true,

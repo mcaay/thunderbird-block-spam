@@ -1,0 +1,44 @@
+# Working together
+
+Block Spam, AI Translator and AI Responder are three separate Thunderbird add-ons by the same owner. Each works alone, and any two or all three work together, whatever is installed, removed, switched off or updated first. Nothing has to be set up for that. This file is the same in all three repositories.
+
+| Add-on | ID | Lock |
+|---|---|---|
+| Block Spam | `block-spam@thunderbird-block-spam` | `lock1.0` |
+| AI Translator | `ai-translator@mcaay.github.io` | `lock2.0` |
+| AI Responder | `ai-responder@thunderbird-ai-responder` | `lock3.0` |
+
+## Who may go to an AI
+
+1. **Excluded** ("Wyklucz"): a company or person whose mail never goes to an AI, in none of the three add-ons, whoever asks, also not by hand. It beats every other list and setting. A company is excluded with its whole domain and all subdomains, a person at a public provider (gmail.com, wp.pl) with the address. A mail counts as soon as an excluded address stands anywhere in it: sender, recipients, forwarded or quoted text. Only a person takes an exclusion back.
+2. **Known company**: somebody of its own domain has been written to. Its mail does not go to an AI by itself. A person can have one mail handled, or put the company on the list "always" of that add-on. The list "always" is separate in AI Translator and in AI Responder. A setting "for everyone" switches this rule off.
+3. **Everybody else**: strangers, and known people at public providers. AI Translator and AI Responder handle their mail by themselves. Block Spam has only strangers scored.
+
+Known means: on the white list of Block Spam, when that is installed and its list is complete. Otherwise the add-on's own list decides, made once from the recipients in Sent (addresses only, no AI) and extended by every mail that is sent. A company's own domain is known as a whole, as in Block Spam. The own list is kept up to date also while Block Spam is there, so that nothing changes for the worse when it goes. Old mail is never searched for a single message.
+
+When something cannot be found out (an add-on is installed but does not answer in time, a list is not ready yet), the mail does not go to an AI by itself. A missing add-on is no such case: the call then fails at once.
+
+## Messages between the add-ons
+
+Sent with `browser.runtime.sendMessage(ID, message)` and answered in `runtime.onMessageExternal`, only to the three IDs above (`sender.id`). Each answers from its own data and never asks on, so nothing can go round in circles. Unknown messages get no answer. New fields may be added; whoever does not know one ignores it. `accountId` is Thunderbird's id of the account. Whoever asks waits at most 3 seconds.
+
+| Message | Answered by | Answer |
+|---|---|---|
+| `{ type: "hello" }` | all | `{ name, version, lock }`. Every add-on says it to the two others when it starts, so each knows who is there. |
+| `{ type: "isWhitelisted", address, accountId }` | Block Spam | `{ whitelisted, complete }`. By address or domain, in the lists that hold for this account. `complete`: Sent was scanned and learning from sent mail is on, so "not on the list" means "unknown". |
+| `{ type: "isExcluded", addresses, accountId }` | AI Translator, AI Responder | `{ excluded, entry }`: whether one of the addresses is excluded, and by which entry. (`address` alone is understood as well.) |
+| `{ type: "willTranslate", accountId, headerMessageId, address }` | AI Translator | `{ translates }`: whether a reply to this mail that is written in the employee's language will be translated when it is sent. AI Responder writes in the client's language when the answer is not `true`. |
+
+## The numbered locks
+
+An open convention, so that add-ons that handle new mail take turns: nobody should translate, answer and pay for what a spam filter is about to move. Any other add-on may join with a number of its own: `lock1.5` comes between the first two.
+
+1. As soon as you hear of a new message (`messages.onNewMailReceived`), put a tag on it whose key and name are your lock. Make the tag first with `messages.tags.create`, otherwise Thunderbird ignores it.
+2. Wait one second, so that the others can do the same. Then wait until the message has no tag `lock<number>` with a lower number than yours.
+3. If the message has left its folder or is junk by then, leave it alone.
+4. When you are done, or put the message off for later, take your tag off, also from the copy when it was moved. Delete the tag with `messages.tags.delete` when no message has it, so that the user's list of tags stays clean. When you start, take off what you left behind, on the messages as well.
+5. A lock that is still there after 5 minutes may have been left behind. Do not treat the message as checked: do nothing with it by yourself, until the lock is gone or a person opens the message.
+
+Good to know: `messages.update` replaces the whole list of tags, so two add-ons can wipe each other's. Read the tags right before you write them, and again after about 100 ms, until your change holds. Never touch other tags. Do not wait for `messages.update` without a limit: it may never answer when the message is moved at the same time. On IMAP the tag is stored on the server, so on a shared mailbox all computers see it, and the first one to take it off takes it off for all.
+
+Block Spam puts its lock on by itself when one of the two others is installed (`hello`), and otherwise only when the user asks for it in its settings, for add-ons of other people.

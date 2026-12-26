@@ -385,7 +385,9 @@ Block and trust:
 
 ## The lock of new mail for other add-ons
 
-- [ ] Incoming mail, tick "Let other add-ons wait for the decision": Thunderbird asks to allow creating and deleting tags. Declined, the box is unticked again. Allowed, a new message from an unknown sender carries the tag "lock1.0" while the AI service is asked, and has none afterwards; the list of tags in the settings of Thunderbird does not show it then. Untick it: the permission is gone from the Add-ons Manager.
+- [ ] Without AI Translator and AI Responder: Incoming mail, tick "Let other add-ons wait for the decision". A new message from an unknown sender carries the tag "lock1.0" while the AI service is asked, and has none afterwards; the list of tags in the settings of Thunderbird does not show it then. Untick it: new mail has no tag any more.
+- [ ] Install AI Translator while the box is not ticked, and open the settings page: the box is ticked and cannot be changed, and the line below it names AI Translator. New mail carries the tag. Remove AI Translator: after the next new message, or half a minute with the page opened again, the box is as it was.
+- [ ] Exclude a company in AI Translator and send yourself a message from an unknown address that quotes somebody of that company: the log says that the message was not sent to AI, by which entry and of which add-on. "Test AI on selected messages" does not send it either.
 - [ ] The same on an IMAP account with a message that is moved to Spam: the copy in the Spam folder has no tag "lock1.0", also when another new message is being decided (only then does Thunderbird show a tag that was left).
 - [ ] Two profiles on one IMAP mailbox, both with the box ticked: after a spam message and a wanted one were decided in both, neither message has the tag in either profile. Neither profile searches all folders after that: "lock1.0" is not left on the list of tags.
 - [ ] Close Thunderbird while a message has the tag and start it again: the message has none within a minute, and the list of tags does not show it.
