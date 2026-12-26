@@ -2,6 +2,7 @@
 // identities APIs.
 
 import { normalizeAddress } from "../core/address";
+import { decodedWords } from "../core/encodedWords";
 import { physicalFolder } from "../core/folders";
 import { isForwardWrapper } from "../core/forward";
 import type { MailPort, MimePart, SpecialUse } from "../core/ports";
@@ -320,31 +321,6 @@ async function withTimeout<T>(read: Promise<T>, message: string, within = READ_T
 
 /** Parts nested deeper than this are not looked at: no real message has them, and one that does counts as unreadable. */
 const MAX_PART_DEPTH = 32;
-
-/** An RFC 2047 encoded word: "=?charset?B?text?=" or "=?charset?Q?text?=". */
-const ENCODED_WORD = /=\?([^?\s]*)\?([bq])\?([^?\s]*)\?=/gi;
-
-/** The space between two encoded words, which is no part of the text they give. */
-const BETWEEN_ENCODED_WORDS = /(\?=)[ \t]+(?==\?[^?\s]*\?[bq]\?[^?\s]*\?=)/gi;
-
-/**
- * A header value with its RFC 2047 encoded words decoded, each in its charset; one that cannot be decoded (an unknown
- * charset, text that is no base64) stays as it is written. Only for the Content- headers (see rawHeaders).
- */
-function decodedWords(value: string): string {
-  return value.replace(BETWEEN_ENCODED_WORDS, "$1").replace(ENCODED_WORD, (word: string, charset: string, form: string, text: string) => {
-    try {
-      const bytes =
-        form.toLowerCase() === "b"
-          ? atob(text)
-          : text.replace(/_/g, " ").replace(/=([0-9a-f]{2})/gi, (_all, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
-      // The charset can carry a language behind "*" (RFC 2231).
-      return new TextDecoder(charset.split("*")[0]).decode(Uint8Array.from(bytes, (char) => char.charCodeAt(0) & 0xff));
-    } catch {
-      return word;
-    }
-  });
-}
 
 /**
  * The headers of a part by lowercase name, as the message carries them: Thunderbird's raw values, with the line breaks

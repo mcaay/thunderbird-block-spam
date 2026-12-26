@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addressesIn, PLACES_LIMIT } from "../../src/core/mentioned";
+import { addressesIn, PLACES_LIMIT, UNREADABLE_LOCAL } from "../../src/core/mentioned";
 
 describe("addressesIn", () => {
   it.each([
@@ -17,12 +17,21 @@ describe("addressesIn", () => {
     ["spaces around the sign", "jan @ firma.pl", ["jan@firma.pl"]],
     ["a quoted local part", '"jan-nowak"@firma.pl', ["jan-nowak@firma.pl"]],
     ["signs an address may hold", "jan+sklep@wp.pl o'neil@firma.pl sales!@firma.pl", ["jan+sklep@wp.pl", "o'neil@firma.pl", "sales!@firma.pl"]],
+    ["the sign in words", "jan [at] firma.pl, ola(at)firma.pl; ewa {AT} firma [dot] pl, adam [małpa] firma (kropka) pl", ["jan@firma.pl", "ola@firma.pl", "ewa@firma.pl", "adam@firma.pl"]],
+    ["a comment", "jan(biuro)@firma.pl, ola (sklep) @ firma.pl, ewa@(biuro)firma.pl", ["jan@firma.pl", "ola@firma.pl", "ewa@firma.pl"]],
+    ["text glued to the domain", "a@firma.plTel b@firma.pl600100200 c@firma.pl-Zapraszam d@firma.com.plZapraszam e@firma.plAy f@firma.plTel.600", ["a@firma.pl", "b@firma.pl", "c@firma.pl", "d@firma.com.pl", "e@firma.pl", "f@firma.pl"]],
+    ["several words glued with dots", "jan@firma.pl.Zapraszam.do.nas", ["jan@firma.pl"]],
+    ["a link of HTML with every letter encoded", '<a href="&#109;&#97;&#x69;lto:&#106;an&#64;fi&#114;ma&#46;pl">Jan</a>', ["jan@firma.pl"]],
+    ["encoded words", "=?utf-8?Q?Jan_jan=40firma.pl?= <x@list.example>, =?iso-8859-2?B?b2xhQGZpcg==?= =?iso-8859-2?B?bWEucGw=?=", ["jan@firma.pl", "x@list.example", "ola@firma.pl"]],
+    ["an unknown local part", '"Jan Nowak"@firma.pl', [`${UNREADABLE_LOCAL}@firma.pl`]],
+    ["only a domain", "pisz do nas: @firma.pl", [`${UNREADABLE_LOCAL}@firma.pl`]],
   ])("finds the addresses in %s", (_what, text, expected) => {
     expect(addressesIn([text])).toEqual(expect.arrayContaining(expected));
   });
 
   it("finds none where there is none, and names each once", () => {
     expect(addressesIn(["", "50% @ home", "@jan", "jan@", "a@b"])).toEqual([]);
+    expect(addressesIn(["jan@firma.com ola@firma.plus"])).toEqual(["jan@firma.com", "ola@firma.plus"]);
     expect(addressesIn(["jan@firma.pl JAN@FIRMA.PL", "<jan@firma.pl>"])).toEqual(["jan@firma.pl"]);
   });
 
@@ -32,5 +41,14 @@ describe("addressesIn", () => {
     const started = Date.now();
     addressesIn(["a@b.pl ".repeat(PLACES_LIMIT * 20), "@".repeat(2_000_000), "a".repeat(2_000_000), `${"x.".repeat(500_000)}@${"x.".repeat(500_000)}`]);
     expect(Date.now() - started).toBeLessThan(3000);
+  });
+
+  it("is not held up by long domains, each another one", () => {
+    const label = (index: number): string => `${"abcdefghij"[index % 10]}${index.toString(36)}`;
+    const long = Array.from({ length: 20_000 }, (_, index) => `x@${label(index)}.${"a.".repeat(118)}${label(index)}zzzzzzzzzzzzzzzzzzzz`).join(" ");
+    expect(long.length).toBeGreaterThan(4_900_000);
+    const started = Date.now();
+    addressesIn([long]);
+    expect(Date.now() - started).toBeLessThan(1500);
   });
 });
