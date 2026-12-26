@@ -2,6 +2,7 @@
 
 import { AccessPointError } from "../../src/core/chain";
 import { Engine } from "../../src/core/engine";
+import type { Barred } from "../../src/core/decision";
 import { logChunkKey } from "../../src/core/keys";
 import { NOT_SPAM_SAMPLE_PAYLOAD } from "../../src/core/payload";
 import { SendCancelled } from "../../src/core/ports";
@@ -90,6 +91,10 @@ export interface Harness {
   warnings: string[];
   /** The messages the engine told to be done with, in order. */
   decided: number[];
+  /** The messages a check said it is about to decide, page by page. */
+  deciding: number[][];
+  /** What the other add-ons say about sending mail to an AI service, and the addresses they were asked about, per request. */
+  others: { answer: Barred; asked: { addresses: readonly string[]; accountId: string }[] };
   clock: { now: number };
   /** All log entries stored so far, oldest first. */
   log(): LogEntry[];
@@ -109,13 +114,20 @@ export async function harness(raw: Record<string, unknown> = {}): Promise<Harnes
   const ai = new FakeAi();
   const warnings: string[] = [];
   const decided: number[] = [];
+  const deciding: number[][] = [];
+  const others: Harness["others"] = { answer: null, asked: [] };
   const clock = { now: NOW };
   const engine = new Engine({
     state,
     mail,
     ai,
     routeApproved: () => true,
+    exclusion: async (addresses, accountId) => {
+      others.asked.push({ addresses, accountId });
+      return others.answer;
+    },
     now: () => clock.now,
+    deciding: (messageIds) => deciding.push([...messageIds]),
     decided: (messageId) => decided.push(messageId),
     warn: (message) => warnings.push(message),
   });
@@ -127,6 +139,8 @@ export async function harness(raw: Record<string, unknown> = {}): Promise<Harnes
     engine,
     warnings,
     decided,
+    deciding,
+    others,
     clock,
     log() {
       const meta = (store.data.logMeta ?? { first: 0, last: 0 }) as { first: number; last: number };

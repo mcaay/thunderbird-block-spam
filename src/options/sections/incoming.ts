@@ -10,7 +10,6 @@ import { folderKey } from "../../core/ports";
 import { aiHealth } from "../../core/stats";
 import type { Settings } from "../../core/types";
 import { t, tCode, tn } from "../../tb/i18n";
-import { LOCK_PERMISSION } from "../../tb/lock";
 import { send } from "../../tb/protocol";
 import { beforeScanText, noVerdictOutcomeText, whereText } from "../../tb/stateText";
 import { addressed, bar, button, byId, checkRow, closeButton, description, errorText, guard, h, inlineStatus, option, reconcile, removedRows, replace, scanQuestion, setUnavailable, whileBusy } from "../dom";
@@ -99,21 +98,10 @@ export function incomingSection(shell: Shell): Section {
   periodic.input.setAttribute("aria-describedby", "periodic-hint");
   const junkRead = checkRow("junk-read-switch", t("junkReadLabel"), (checked) => void guard(() => update({ markJunkRead: checked })));
   junkRead.input.setAttribute("aria-describedby", "junk-read-hint");
-  /** Whether new mail is locked for other add-ons is the permission itself: there is no setting next to it that could say otherwise. */
-  const lock = checkRow("lock-switch", t("lockLabel"), (checked) => {
-    // Asked for while the click is being handled: nothing may be awaited before the request.
-    const change = checked ? browser.permissions.request({ permissions: [LOCK_PERMISSION] }) : send("stopLock", {});
-    void guard(() => change).finally(showLock);
-  });
-  lock.input.setAttribute("aria-describedby", "lock-hint");
-  const showLock = (): void => {
-    void browser.permissions
-      .contains({ permissions: [LOCK_PERMISSION] })
-      .then((allowed) => {
-        lock.input.checked = allowed;
-      })
-      .catch(() => undefined);
-  };
+  const lock = checkRow("lock-switch", t("lockLabel"), (checked) => void guard(() => update({ lockNewMail: checked })));
+  lock.input.setAttribute("aria-describedby", "lock-on lock-hint");
+  /** Why it is on whatever the box said before: one of the owner's other add-ons is installed. */
+  const lockOn = h("div", { class: "description indent", id: "lock-on", hidden: true, attrs: { role: "status" } });
 
   replace(
     root,
@@ -125,6 +113,7 @@ export function incomingSection(shell: Shell): Section {
     junkRead.row,
     h("div", { class: "description indent", id: "junk-read-hint", text: t("junkReadHint") }),
     lock.row,
+    lockOn,
     h("div", { class: "description indent", id: "lock-hint", text: t("lockHint") }),
     // The choice every user makes stands first. The list that grows with the accounts follows it.
     h("h2", { text: t("noVerdictTitle") }),
@@ -421,7 +410,11 @@ export function incomingSection(shell: Shell): Section {
       noVerdict.value = settings.noVerdictAction;
       periodic.input.checked = settings.periodicCheck;
       junkRead.input.checked = settings.markJunkRead;
-      showLock();
+      const { others } = next.status;
+      lock.input.checked = settings.lockNewMail || others.length > 0;
+      lock.input.disabled = others.length > 0;
+      lockOn.hidden = others.length === 0;
+      lockOn.textContent = others.length === 0 ? "" : t("lockOn", others.join(", "));
       drawChoice(next);
       noAccounts.hidden = next.accounts.length > 0;
       // The folders belong to the one option that uses them. Without a mail account there is no folder to choose either.

@@ -41,6 +41,10 @@ export const REASONS = {
   /** The user keeps the mail of this account away from AI services. */
   aiOffAccount: "ai-off-account",
   aiFailed: "ai-failed",
+  /** AI Translator or AI Responder excludes an address in the message from AI: nothing went to a service. */
+  excluded: "excluded",
+  /** One of them is installed and did not say, at several checks, whether an address in the message is excluded. */
+  exclusionUnknown: "exclusion-unknown",
   /** An answer was cut off at the output cap, or was far too long to be a score: no other service got the message. */
   aiCutOff: "ai-cut-off",
   /** Automatic scoring is paused: the most messages an hour were sent already. */

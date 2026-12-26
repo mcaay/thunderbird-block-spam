@@ -42,6 +42,7 @@ const SETTING_LABELS: Partial<Record<SettingName, () => string>> = {
   smart: () => t("smartTitle"),
   periodicCheck: () => t("periodicLabel"),
   markJunkRead: () => t("junkReadLabel"),
+  lockNewMail: () => t("lockLabel"),
   language: () => t("languageTitle"),
   cutoff: () => t("cutoffTitle"),
   prompt: () => t("promptTitle"),
@@ -76,6 +77,7 @@ function settingDefault(name: string): string {
     case "observation":
     case "keepUnfoundReplies":
     case "trustPassedSenders":
+    case "lockNewMail":
       return t("settingOff");
     case "smart":
     case "periodicCheck":

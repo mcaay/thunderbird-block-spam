@@ -90,6 +90,7 @@ export function defaultSettings(now: number): Settings {
     smart: true,
     periodicCheck: true,
     markJunkRead: true,
+    lockNewMail: false,
     language: "auto",
     cutoff: DEFAULT_CUTOFF,
     prompt: DEFAULT_PROMPT,
@@ -244,6 +245,8 @@ const SETTINGS_FIELDS: { [Name in keyof Settings]: (value: unknown, path: string
   periodicCheck: (value, path) => (value === undefined ? true : asBoolean(value, path)),
   // The same for marking mail moved to Junk as read: settings stored before it existed get the default.
   markJunkRead: (value, path) => (value === undefined ? true : asBoolean(value, path)),
+  // And for the lock of new mail for add-ons of other people: off, as it was.
+  lockNewMail: (value, path) => (value === undefined ? false : asBoolean(value, path)),
   // Settings stored before the language could be chosen follow Thunderbird's language, as they always did.
   language: (value, path) => (value === undefined ? "auto" : asOneOf<LanguageChoice>(value, LANGUAGE_CHOICES, path)),
   cutoff: validateCutoff,

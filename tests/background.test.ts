@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHATGPT_MODELS_URL, CHATGPT_RESPONSES_URL } from "../src/ai/chatgpt";
 import { CALLBACK_PATTERNS, CHATGPT_ORIGINS, DISCOVERY_URL, ISSUER, JWKS_URL, TOKEN_URL } from "../src/ai/chatgptAuth";
 import { destinationOf } from "../src/ai/presets";
-import { KEY_ACCESS_POINTS, KEY_ATTENTION_NOTIFIED, KEY_ENTRIES, KEY_LAST_COMMAND, KEY_META, KEY_PASSED, KEY_PROTECTION_WISH, KEY_SETTINGS } from "../src/core/keys";
+import { KEY_ACCESS_POINTS, KEY_APPROVED_DESTINATIONS, KEY_ATTENTION_NOTIFIED, KEY_CONSENT_RECORDED, KEY_ENTRIES, KEY_LAST_COMMAND, KEY_META, KEY_OTHERS, KEY_PASSED, KEY_PROTECTION_WISH, KEY_SETTINGS } from "../src/core/keys";
 import { rawDataWithoutSecrets } from "../src/core/rawData";
 import { defaultSettings } from "../src/core/settings";
 import type { AccessPoint, LogEntry, Settings } from "../src/core/types";
@@ -15,6 +15,8 @@ import { accessPoint } from "./helpers/harness";
 import { carriesNotSpamSample, fakeFetch, jsonResponse, tokenFactory, workingModel } from "./helpers/http";
 import type { Handler, RecordedRequest } from "./helpers/http";
 
+const TRANSLATOR = "ai-translator@mcaay.github.io";
+const RESPONDER = "ai-responder@thunderbird-ai-responder";
 const COLLECTOR = "https://collector.example/v1";
 const REVOKE_URL = "https://auth.openai.com/oauth/revoke";
 const PLAN_SCOPES = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
@@ -4275,20 +4277,17 @@ describe("the lock of new mail for other add-ons", () => {
   }
 
   /** New mail from a blocked sender (1), a trusted one (3) and a stranger whom a service is asked about (2). */
-  async function setup(patch: Partial<Settings> = {}, allowed = true) {
+  async function setup(patch: Partial<Settings> = {}, stored: Record<string, unknown> = {}, change: (fake: FakeBrowser) => void = () => undefined) {
     const now = Date.now();
-    const settings = { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000, ...patch };
+    const settings = { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000, lockNewMail: true, ...patch };
     const entries = [
       { list: "black", kind: "domain", value: "blocked.example", scope: "all", source: "manual", addedAt: now },
       { list: "white", kind: "domain", value: "friend.example", scope: "all", source: "manual", addedAt: now },
     ];
     const point = accessPoint({ id: "ai", type: "openai-chat", endpoint: COLLECTOR });
-    const fake = new FakeBrowser({ [KEY_SETTINGS]: settings, [KEY_ENTRIES]: entries, [KEY_ACCESS_POINTS]: [point] });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: settings, [KEY_ENTRIES]: entries, [KEY_ACCESS_POINTS]: [point], ...stored });
     fake.movedIdOffset = 100;
     fake.granted.add("https://collector.example/*");
-    if (allowed) {
-      fake.grantedApis.add("messagesTags");
-    }
     let answer = (): void => undefined;
     const asked = new Promise<void>((resolve) => {
       answer = resolve;
@@ -4303,6 +4302,7 @@ describe("the lock of new mail for other add-ons", () => {
       { ...FakeBrowser.header(2, "sender@stranger.example"), date: new Date(now) },
     ];
     fake.folderMessages.set("f-inbox", messages);
+    change(fake);
     const background = await loadBackground(fake, http.fetch);
     await settle();
     const tags = (folder: string, id: number) => fake.folderMessages.get(folder)?.find((message) => message.id === id)?.tags ?? [];
@@ -4340,18 +4340,18 @@ describe("the lock of new mail for other add-ons", () => {
   });
 
   it.each([
-    ["protection is off", { protection: false }, true],
-    ["the account is not protected", { accountSwitches: [{ accountId: "account1", on: false, at: 1 }] }, true],
-    ["the user did not allow it", {}, false],
-  ])("is on no message while %s", async (_, patch, allowed) => {
-    const { fake, answer, arrive } = await setup(patch as Partial<Settings>, allowed);
+    ["protection is off", { protection: false }],
+    ["the account is not protected", { accountSwitches: [{ accountId: "account1", on: false, at: 1 }] }],
+    ["nobody waits for it", { lockNewMail: false }],
+  ])("is on no message while %s", async (_, patch) => {
+    const { fake, answer, arrive } = await setup(patch as Partial<Settings>);
     answer();
     arrive();
     await settle();
     await pass();
     expect(fake.updates.filter((update) => update.tags !== undefined)).toEqual([]);
     expect(fake.tags.has("lock1.0")).toBe(false);
-    if (!allowed) {
+    if ("lockNewMail" in patch) {
       await settleUntil(() => fake.moves.length === 1);
     }
   });
@@ -4367,15 +4367,182 @@ describe("the lock of new mail for other add-ons", () => {
     warn.mockRestore();
   });
 
-  it("is off, with its permission, as soon as the user switches it off", async () => {
+  it("is off as soon as the user switches it off", async () => {
     const { fake, http, background, tags, arrive } = await setup();
     arrive();
     await settleUntil(() => http.requests.length > 0 && tags("f-inbox", 2).includes("lock1.0"));
-    const reply = background.send("stopLock", {});
+    expect(await background.send("updateSettings", { patch: { lockNewMail: false } })).toMatchObject({ ok: true });
     await vi.advanceTimersByTimeAsync(2500);
-    expect(await reply).toEqual({ ok: true, result: null });
+    await settle();
     expect(tags("f-inbox", 2)).toEqual([]);
     expect(fake.tags.has("lock1.0")).toBe(false);
-    expect(fake.grantedApis.has("messagesTags")).toBe(false);
+  });
+
+  it("is on by itself for an add-on of the owner that is installed, and the page names it", async () => {
+    const { fake, http, background, tags, arrive } = await setup({ lockNewMail: false }, {}, (it) => it.addons.set(TRANSLATOR, () => ({ name: "AI Translator", excluded: false })));
+    expect(fake.storage[KEY_OTHERS]).toEqual([TRANSLATOR]);
+    expect(await background.send("getStatus", {})).toMatchObject({ result: { others: ["AI Translator"] } });
+    arrive();
+    await settleUntil(() => http.requests.length > 0 && tags("f-inbox", 2).includes("lock1.0"));
+  });
+
+  it("is on from the first moment for one known from before, and off again once that one turns out to be gone", async () => {
+    const { fake, http, answer, tags, arrive } = await setup({ lockNewMail: false }, { [KEY_OTHERS]: [RESPONDER], [KEY_CONSENT_RECORDED]: true, [KEY_APPROVED_DESTINATIONS]: [`openai-chat ${COLLECTOR}/chat/completions`] }, (it) => (it.session = { greeted: true }));
+    arrive();
+    await settleUntil(() => tags("f-inbox", 2).includes("lock1.0"));
+    // It may only be starting: it is asked again after a second, and counts as gone then.
+    await settleUntil(() => fake.sentToAddons.some(({ id }) => id === RESPONDER));
+    expect(http.requests).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1100);
+    await settleUntil(() => http.requests.length === 1);
+    await pass();
+    expect(tags("f-inbox", 2)).toEqual([]);
+    expect(fake.storage[KEY_OTHERS]).toEqual([]);
+    answer();
+  });
+
+  it("is on from the moment one is installed and says hello", async () => {
+    const { fake, background, tags, arrive } = await setup({ lockNewMail: false });
+    fake.addons.set(RESPONDER, () => ({ excluded: false }));
+    await background.fire(fake.api.runtime.onMessageExternal as unknown as FakeEvent, { type: "hello" }, { id: RESPONDER });
+    await settle();
+    arrive();
+    await settleUntil(() => tags("f-inbox", 2).includes("lock1.0"));
+  });
+
+  it("is on mail of an account that still waits for its scan, as the check may protect it before that mail is handled", async () => {
+    const waiting = [{ accountId: "account1", on: false, at: 1, scan: "waiting" as const, since: 0 }];
+    let open = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const { fake, http, answer, tags, arrive } = await setup({ accountSwitches: waiting }, { [KEY_META]: SCANNED_META }, (it) => {
+      // The mail is reported before the start has looked at the accounts.
+      const accounts = it.api.accounts as unknown as { list: (...args: unknown[]) => Promise<unknown> };
+      const { list } = accounts;
+      accounts.list = async (...args) => {
+        await gate;
+        return list(...args);
+      };
+    });
+    arrive();
+    await settleUntil(() => tags("f-inbox", 2).includes("lock1.0"));
+    expect(http.requests).toHaveLength(0);
+    open();
+    await settleUntil(() => http.requests.length === 1);
+    expect(tags("f-inbox", 2)).toEqual(["lock1.0"]);
+    answer();
+    await settle();
+    await pass();
+    expect(tags("f-inbox", 2)).toEqual([]);
+    expect(fake.tags.has("lock1.0")).toBe(false);
+  });
+
+  it("is on mail that a check finds before Thunderbird tells of it", async () => {
+    const { fake, http, answer, background, tags } = await setup();
+    const { messages } = fake.api as unknown as { messages: { query: (query: Record<string, unknown>) => Promise<unknown> } };
+    const { query } = messages;
+    messages.query = async (wanted) => (wanted["fromDate"] === undefined || !JSON.stringify(wanted).includes("f-inbox") ? query(wanted) : { id: null, messages: fake.folderMessages.get("f-inbox") });
+    background.fire(fake.api.alarms.onAlarm as unknown as FakeEvent, { name: "tick" }); // And no onNewMailReceived.
+    await settleUntil(() => http.requests.length === 1);
+    await pass();
+    expect(tags("f-inbox", 2)).toEqual(["lock1.0"]);
+    answer();
+    await settle();
+    await pass();
+    expect(tags("f-inbox", 2)).toEqual([]);
+  });
+
+  it("is not on a message again that was decided before", async () => {
+    const { fake, http, answer, background, arrive } = await setup();
+    answer();
+    arrive();
+    await settleUntil(() => http.requests.length === 1);
+    await pass();
+    const decided = fake.folderMessages.get("f-inbox") ?? [];
+    fake.updates.length = 0;
+    background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, decided[0]?.folder, { id: null, messages: decided });
+    await settle();
+    await pass();
+    expect(decided.flatMap((message) => message.tags ?? [])).toEqual(["$label2"]);
+    expect(fake.tags.has("lock1.0")).toBe(false);
+  });
+});
+
+describe("what the owner's other add-ons ask", () => {
+  const entry = (list: "white" | "black", kind: "address" | "domain", value: string, scope = "all") => ({ list, kind, value, scope, source: "manual", addedAt: 1 });
+
+  async function setup(stored: Record<string, unknown> = {}) {
+    const fake = new FakeBrowser({
+      [KEY_SETTINGS]: { ...defaultSettings(Date.now()), protection: true },
+      [KEY_ENTRIES]: [entry("white", "domain", "friend.example"), entry("white", "address", "jan@gmail.com"), entry("white", "domain", "other.example", "account2"), entry("black", "domain", "bad.example")],
+      ...stored,
+    });
+    const background = await loadBackground(fake, fakeFetch(() => jsonResponse({})).fetch);
+    const ask = (message: unknown, id = TRANSLATOR) => background.fire(fake.api.runtime.onMessageExternal as unknown as FakeEvent, message, { id }) as Promise<unknown> | undefined;
+    return { fake, background, ask };
+  }
+
+  it("says hello and is told who is there, once while Thunderbird is open", async () => {
+    const { fake, ask } = await setup();
+    expect(await ask({ type: "hello" })).toEqual({ name: "Block Spam", version: "1.0.0", lock: "lock1.0" });
+    await settle();
+    expect(fake.sentToAddons.map(({ id, message }) => [id, message["type"]])).toEqual([[TRANSLATOR, "hello"], [RESPONDER, "hello"]]);
+    await loadBackground(fake, fakeFetch(() => jsonResponse({})).fetch);
+    await settle();
+    expect(fake.sentToAddons).toHaveLength(2);
+  });
+
+  it("finds an address by itself and by its domain, in the lists that hold for the account", async () => {
+    const { ask } = await setup({ [KEY_META]: SCANNED_META });
+    const white = async (address: unknown, accountId?: unknown) => ((await ask({ type: "isWhitelisted", address, accountId })) as { whitelisted: boolean }).whitelisted;
+    // The first question comes while the background page is still starting.
+    expect(await ask({ type: "isWhitelisted", address: "Anna@Mail.Friend.example", accountId: "account1" })).toEqual({ whitelisted: true, complete: true });
+    expect(await white("jan@gmail.com", "account1")).toBe(true);
+    expect(await white("ola@gmail.com", "account1")).toBe(false);
+    expect(await white("x@bad.example", "account1")).toBe(false);
+    expect(await white("x@other.example", "account1")).toBe(false);
+    expect(await white("x@other.example", "account2")).toBe(true);
+    expect(await white("x@friend.example")).toBe(true);
+    for (const wrong of ["", "no address", 7, null, undefined, ["x@friend.example"]]) {
+      expect(await ask({ type: "isWhitelisted", address: wrong, accountId: "account1" })).toEqual({ whitelisted: false, complete: false });
+    }
+  });
+
+  it("calls the list complete only for an account whose sent mail was read", async () => {
+    const question = { type: "isWhitelisted", address: "x@stranger.example", accountId: "account1" };
+    expect(await (await setup({ [KEY_META]: SCANNED_META })).ask(question)).toEqual({ whitelisted: false, complete: true });
+    expect(await (await setup({ [KEY_META]: SCANNED_META })).ask({ ...question, accountId: "unknown" })).toEqual({ whitelisted: false, complete: false });
+    expect(await (await setup({ [KEY_META]: { ...SCANNED_META, scanned: [] } })).ask(question)).toEqual({ whitelisted: false, complete: false });
+    expect(await (await setup({ [KEY_META]: { ...SCANNED_META, scanned: [{ accountId: "account1", folders: ["/Old"] }] } })).ask(question)).toEqual({ whitelisted: false, complete: false });
+  });
+
+  it("knows nothing for sure while its stored data is not valid", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { ask } = await setup({ [KEY_SETTINGS]: { protection: "yes" } });
+    expect(await ask({ type: "isWhitelisted", address: "x@friend.example", accountId: "account1" })).toEqual({ whitelisted: false, complete: false });
+    error.mockRestore();
+  });
+
+  it("answers no other message, and no other add-on", async () => {
+    const { ask, fake } = await setup();
+    await settle();
+    for (const message of [{ type: "getStatus" }, { blockSpam: "setProtection", args: { on: false } }, {}, null, "hello", undefined]) {
+      expect(ask(message)).toBeUndefined();
+    }
+    for (const id of ["stranger@example.org", "constructor", "block-spam@thunderbird-block-spam", undefined as unknown as string]) {
+      expect(ask({ type: "hello" }, id === undefined ? ("" as string) : id)).toBeUndefined();
+      expect(ask({ type: "isWhitelisted", address: "x@friend.example" }, id ?? "")).toBeUndefined();
+    }
+    await settle();
+    expect(fake.storage[KEY_SETTINGS]).toMatchObject({ protection: true });
+    expect(fake.storage[KEY_OTHERS]).toEqual([TRANSLATOR]);
+  });
+
+  it("still knows them after a reset", async () => {
+    const { fake, background, ask } = await setup();
+    await ask({ type: "hello" }, RESPONDER);
+    expect(await background.send("resetData", {})).toMatchObject({ ok: true });
+    expect(fake.storage[KEY_OTHERS]).toEqual([RESPONDER]);
   });
 });

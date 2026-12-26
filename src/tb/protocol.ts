@@ -87,8 +87,6 @@ export interface Requests {
   undoLogAction: { request: { undo: LogActionUndo }; result: { move: MoveResult; failure: string; kept: string[] } };
   startScan: { request: { from: number | null; to: number | null }; result: null };
   cancelScan: { request: Record<string, never>; result: null };
-  /** Stops locking new mail for other add-ons (see tb/lock.ts) and gives its permission back. Switched on by granting it. */
-  stopLock: { request: Record<string, never>; result: null };
   createScreeningFolder: { request: { accountId: string }; result: { path: string } };
   /**
    * The editor's Save. `approved`: the destination (see destinationOf) its consent dialog named, or that was agreed to
@@ -315,6 +313,8 @@ export interface Status {
    * protected now), until the user dismisses their notice.
    */
   joinedAi: string[];
+  /** The names of the other two add-ons of the owner that are installed: while one is, new mail is locked for it (see tb/lock.ts). */
+  others: string[];
   /** "Switch protection on" that waits for the scan: whether one is waiting, and what the last one came to until the user has seen it. */
   wish: {
     waiting: boolean;

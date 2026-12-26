@@ -130,6 +130,7 @@ describe("a From that names several authors", () => {
       accountName: () => "Work",
       junkFolder: () => JUNK1,
       sentUnread: () => false,
+      exclusion: async () => null,
       specialFolders: { sent: [], inbox: [INBOX1], junk: [JUNK1] },
     };
     const reversed = h.mail.put(INBOX1, { author: "me@mycompany.example, late@outreach.example", date: arrived(h) });

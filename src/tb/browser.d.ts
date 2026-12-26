@@ -273,6 +273,11 @@ declare namespace tb {
         remove(keys: string | string[]): Promise<void>;
         clear(): Promise<void>;
       };
+      /** Kept until Thunderbird is closed or the add-on is stopped. */
+      session: {
+        get(keys: string): Promise<Record<string, unknown>>;
+        set(items: Record<string, unknown>): Promise<void>;
+      };
       onChanged: WebExtEvent<(changes: Record<string, StorageChange>, areaName: string) => void>;
     };
     runtime: {
@@ -284,7 +289,9 @@ declare namespace tb {
       getPlatformInfo(): Promise<{ os: string }>;
       openOptionsPage(): Promise<void>;
       sendMessage(message: unknown): Promise<unknown>;
+      sendMessage(extensionId: string, message: unknown): Promise<unknown>;
       onMessage: WebExtEvent<(message: unknown, sender: MessageSender) => Promise<unknown> | undefined>;
+      onMessageExternal: WebExtEvent<(message: unknown, sender: MessageSender) => Promise<unknown> | undefined>;
       onInstalled: WebExtEvent<(details: { reason: string }) => void>;
       onStartup: WebExtEvent<() => void>;
     };

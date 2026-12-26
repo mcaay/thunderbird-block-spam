@@ -36,7 +36,7 @@ import {
   saveProblems,
 } from "./ai/presets";
 import type { AccessPointDefinition } from "./ai/presets";
-import { buildPublicDomains, normalizeAddress, ownDomains } from "./core/address";
+import { buildPublicDomains, normalizeAddress, ownDomains, parseSender } from "./core/address";
 import { COMMAND_LABELS, COMMANDS, isCommandName } from "./core/commandNames";
 import type { CommandName } from "./core/commandNames";
 import { errorText } from "./core/decision";
@@ -46,8 +46,8 @@ import type { FolderFacts } from "./core/folders";
 import { Engine, stopsBeforeNow } from "./core/engine";
 import type { CommandUndo, LogActionUndo, ScanProgress } from "./core/engine";
 import { applyImport, buildExport, firstSkipped } from "./core/exportImport";
-import { approvedDestinations, KEY_ACCESS_POINTS, KEY_APPROVED_DESTINATIONS, KEY_ATTENTION_NOTIFIED, KEY_CONSENT_BEFORE_PROMPT, KEY_CONSENT_RECORDED, KEY_ENTRIES, KEY_LAST_COMMAND, KEY_LAST_IMPORT, KEY_LOG_META, KEY_META, KEY_PENDING_REVOCATIONS, KEY_PENDING_SIGN_IN, KEY_PROTECTION_WISH, KEY_SETTINGS, PREFIX_LOG, PREFIX_PROCESSED_IN, PREFIX_PROCESSED_SENT } from "./core/keys";
-import { keyOf, sameEntry, writtenAt } from "./core/lists";
+import { approvedDestinations, KEY_ACCESS_POINTS, KEY_APPROVED_DESTINATIONS, KEY_ATTENTION_NOTIFIED, KEY_CONSENT_BEFORE_PROMPT, KEY_CONSENT_RECORDED, KEY_ENTRIES, KEY_LAST_COMMAND, KEY_LAST_IMPORT, KEY_LOG_META, KEY_META, KEY_OTHERS, KEY_PENDING_REVOCATIONS, KEY_PENDING_SIGN_IN, KEY_PROTECTION_WISH, KEY_SETTINGS, PREFIX_LOG, PREFIX_PROCESSED_IN, PREFIX_PROCESSED_SENT } from "./core/keys";
+import { keyOf, matchSender, sameEntry, writtenAt } from "./core/lists";
 import { validateLogEntry } from "./core/log";
 import { senderReport } from "./core/senderReport";
 import { isLogAction, offersAction } from "./core/logAction";
@@ -78,8 +78,9 @@ import { BUNDLED_PUBLIC_DOMAINS } from "./data/publicDomains";
 import { DATA_COLLECTION } from "./tb/dataCollection";
 import { stringsLocale, t, tCode, tn, useLanguage } from "./tb/i18n";
 import { hold, withKeepAlive } from "./tb/keepAlive";
-import { LOCK_PERMISSION, MailLock } from "./tb/lock";
+import { LOCK, MailLock } from "./tb/lock";
 import { collect, messagePages, messagesOfTab, ThunderbirdMail } from "./tb/mail";
+import { isOther, Others, readOthers } from "./tb/others";
 import { commandLines, undoneLines } from "./tb/commandText";
 import { noVerdictOutcomeText, problemNames, servicesOutcomeText, wishOutcomeText } from "./tb/stateText";
 import type {
@@ -114,7 +115,16 @@ const mail = new ThunderbirdMail();
 const queue = new SerialQueue();
 /** Lets other add-ons wait until Block Spam has decided about a new message. */
 const lock = new MailLock();
-void lock.takeLeftOver();
+/** AI Translator and AI Responder, of the same owner: new mail is locked for them while one is installed. */
+const others = new Others(() => {
+  // After the start: it tells the data of version 1.0.5 by the keys there are (see loadConsent).
+  void ready.then(() => store.set({ [KEY_OTHERS]: others.ids() })).catch((error: unknown) => console.warn("Block Spam: the other add-ons could not be noted", error));
+  void unlockUnwanted();
+});
+void lock.takeLeftOver(async () => {
+  requestTick();
+  await queue.idle();
+});
 /** Every request goes to an AI service or the ChatGPT sign-in: without Thunderbird's cookies, and asking for English. */
 const httpFetch = (url: string, init?: RequestInit): Promise<Response> => fetch(url, privateInit(init));
 
@@ -231,6 +241,11 @@ async function setConsentBeforePrompt(value: boolean): Promise<void> {
   }
 }
 
+/** Resolves once the settings are known, or cannot be: new mail is locked from then on, before the rest of the start. */
+let markLoaded: () => void = () => undefined;
+const loaded = new Promise<void>((resolve) => {
+  markLoaded = resolve;
+});
 let ready = start();
 
 /**
@@ -255,6 +270,7 @@ async function start(): Promise<void> {
   let raw: Record<string, unknown> | null = null;
   try {
     raw = await store.all();
+    others.remember(readOthers(raw[KEY_OTHERS]));
     revocations = readRevocations(raw[KEY_PENDING_REVOCATIONS]);
     const state = await AppState.load(raw, store, BUNDLED_PUBLIC_DOMAINS, Date.now());
     // Everything the background writes from here on (the menu, the button, notifications) is in the chosen language.
@@ -278,12 +294,19 @@ async function start(): Promise<void> {
         return destination === null || approved.has(destination);
       },
       now: Date.now,
+      exclusion: (addresses, accountId) => others.exclusion(addresses, accountId),
+      deciding: (messageIds) => {
+        if (locksNewMail()) {
+          lock.put(messageIds);
+        }
+      },
       decided: (messageId, moved) => lock.release(messageId, moved),
       warn: (message, error) => console.warn(`Block Spam: ${message}`, error ?? ""),
     });
     app = { state, engine, ai };
     fatal = null;
     repair = null;
+    markLoaded();
     await loadConsent(raw, state);
     if (revocations.length > 0) {
       // Sessions that signing out or removing a service ended before Thunderbird stopped, without OpenAI confirming it.
@@ -327,6 +350,7 @@ async function start(): Promise<void> {
     app = null;
     wish = NO_WISH;
     fatal = errorText(error);
+    markLoaded();
     repair = raw === null ? null : await repairableSettings(raw);
     console.error("Block Spam: stored data is not valid. Protection is off.", error);
   }
@@ -463,20 +487,87 @@ browser.messages.onNewMailReceived.addListener((folder, list) => {
   });
 });
 
-/** Locks the messages of a page of new mail that Block Spam will decide about. Returns their ids. */
+/** Whether new mail is locked until it is decided: for an add-on of the owner that is installed, or because the user wants it for others. */
+function locksNewMail(): boolean {
+  return app !== null && !resetting && (app.state.settings.lockNewMail || others.ids().length > 0);
+}
+
+/** Takes every lock off when nobody is left to wait for it. */
+async function unlockUnwanted(): Promise<void> {
+  await loaded;
+  if (!locksNewMail()) {
+    await lock.stop();
+  }
+}
+
+/**
+ * Locks a page of new mail at once, and takes the lock off the messages again that Block Spam does not decide about:
+ * whether one was decided before takes longer to tell. Returns the ids of those that keep it.
+ */
 async function lockNewMail(folder: FolderRef, page: readonly MessageInfo[]): Promise<number[]> {
   try {
-    if (!(await lock.allowed())) {
+    await loaded;
+    if (app === null || !locksNewMail() || !(await app.engine.mayHandle(folder))) {
       return [];
     }
-    await ready;
-    const ids = app === null || resetting ? [] : await app.engine.willDecide(folder, page);
-    lock.put(ids);
-    return ids;
+    lock.put(page.map((message) => message.id));
+    const ids = new Set(await app.engine.willDecide(page));
+    page.filter((message) => !ids.has(message.id)).forEach((message) => lock.release(message.id));
+    return [...ids];
   } catch (error) {
     console.warn("Block Spam: new mail could not be locked for other add-ons", error);
-    return [];
+    return page.map((message) => message.id);
   }
+}
+
+// ---------------------------------------------------------------------------
+// AI Translator and AI Responder: what the three add-ons tell each other stands in docs/together.md.
+
+/** Set in the storage of this session once the others were greeted: the background page starts many times in it. */
+const GREETED = "greeted";
+void (async () => {
+  await loaded;
+  if ((await browser.storage.session.get(GREETED))[GREETED] !== true) {
+    await browser.storage.session.set({ [GREETED]: true });
+    await withKeepAlive(() => others.greet());
+  }
+})().catch((error: unknown) => console.warn("Block Spam: the other add-ons could not be greeted", error));
+
+browser.runtime.onMessageExternal.addListener((message, sender) => {
+  if (!isOther(sender.id)) {
+    return undefined;
+  }
+  others.heard(sender.id);
+  const { type, address, accountId } = typeof message === "object" && message !== null ? (message as Record<string, unknown>) : {};
+  switch (type) {
+    case "hello":
+      return Promise.resolve({ name: "Block Spam", version: browser.runtime.getManifest().version, lock: LOCK });
+    case "isWhitelisted":
+      return withKeepAlive(() => isWhitelisted(address, accountId));
+    default:
+      return undefined;
+  }
+});
+
+/**
+ * Whether an address is on the white list, by itself or by its domain, in the lists that hold for this account, or for
+ * any account when none is named. `complete`: every Sent folder of the account was read by a scan and is still read, so
+ * that somebody who is not on the list is a stranger. Mail that is sent is always learned from.
+ */
+async function isWhitelisted(address: unknown, accountId: unknown): Promise<{ whitelisted: boolean; complete: boolean }> {
+  await ready;
+  const sender = typeof address === "string" ? parseSender(address) : null;
+  if (app === null || resetting || sender === null) {
+    return { whitelisted: false, complete: false };
+  }
+  const { state, engine } = app;
+  const { accountIds, sent, noSent } = await sentFacts(state);
+  const asked = typeof accountId === "string" ? [accountId] : accountIds;
+  const unread = [...unscannedAccounts(accountIds, sent, state.scanned ?? []), ...noSent];
+  return {
+    whitelisted: asked.some((id) => matchSender(state.entries, sender, id)?.list === "white"),
+    complete: asked.length > 0 && asked.every((id) => accountIds.includes(id) && !unread.includes(id) && engine.readsSent(id)),
+  };
 }
 
 // After the start: the setting is known only then. A start that follows a repair of stored data sets it again.
@@ -2252,6 +2343,7 @@ async function createScreeningFolder(accountId: string): Promise<{ path: string 
 
 const handlers: Handlers = {
   async getStatus(): Promise<Status> {
+    void others.look(); // One that came or went changes the storage, and with it the page.
     return {
       fatal,
       repair,
@@ -2267,6 +2359,7 @@ const handlers: Handlers = {
       scoring: scoringJob !== null,
       scoringPausedUntil: app === null ? null : app.state.ceiling.pausedUntil(Date.now()),
       scoringLimit: app?.state.ceiling.pause(Date.now())?.limit ?? null,
+      others: others.names(),
       unresolvedForwards: app === null ? [] : app.state.unresolvedForwards(Date.now()),
       consentCarried: app === null ? false : await consentCarried(app.state),
       joinedAi: app?.state.joinedNotice ?? [],
@@ -2424,6 +2517,9 @@ const handlers: Handlers = {
       await setupMenus().catch((error: unknown) => console.error("Block Spam: the context menu could not be created", error));
       requestAttention("badge");
     }
+    if (!settings.lockNewMail && before.lockNewMail) {
+      void unlockUnwanted();
+    }
     if (periodicChanged) {
       await syncAlarm();
       if (settings.periodicCheck) {
@@ -2530,12 +2626,6 @@ const handlers: Handlers = {
     if (scan !== null) {
       scan.cancelled = true;
     }
-    return null;
-  },
-
-  async stopLock() {
-    await lock.stop();
-    await giveBack({ permissions: [LOCK_PERMISSION] });
     return null;
   },
 
@@ -3166,6 +3256,7 @@ const handlers: Handlers = {
     } finally {
       resetting = false;
     }
+    await store.set({ [KEY_OTHERS]: others.ids() });
     await syncAlarm();
     requestTick();
     return { unconfirmed, kept, signInsEnded };

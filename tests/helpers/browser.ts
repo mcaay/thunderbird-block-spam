@@ -94,6 +94,13 @@ export class FakeBrowser {
   private nextList = 1;
   private nextTab = 100;
 
+  /** The other add-ons that are installed, by id, and how each answers a message. One that is missing makes the call fail. */
+  readonly addons = new Map<string, (message: Record<string, unknown>) => unknown>();
+  /** Messages the background sent to other add-ons. */
+  readonly sentToAddons: { id: string; message: Record<string, unknown> }[] = [];
+  /** Kept until Thunderbird is closed. */
+  session: Record<string, unknown> = {};
+
   constructor(storage: Record<string, unknown> = {}) {
     this.storage = structuredClone(storage);
     const page = (messages: tb.MessageHeader[]): tb.MessageList => {
@@ -343,20 +350,37 @@ export class FakeBrowser {
             this.storage = {};
           },
         },
+        session: {
+          get: async (key: string) => (key in this.session ? { [key]: this.session[key] } : {}),
+          set: async (items: Record<string, unknown>) => {
+            Object.assign(this.session, items);
+          },
+        },
         onChanged: new FakeEvent(),
       },
       runtime: {
         id: "block-spam@thunderbird-block-spam",
         getURL: (path: string) => `moz-extension://test/${path}`,
-        getManifest: () => ({ version: "1.0.0", name: "Block Spam", optional_permissions: ["accountsFolders", "messagesTags", "webRequest"] }),
+        getManifest: () => ({ version: "1.0.0", name: "Block Spam", optional_permissions: ["accountsFolders", "webRequest"] }),
         getPlatformInfo: async () => ({ os: "linux" }),
         openOptionsPage: async () => {
           this.optionsPageOpened += 1;
         },
-        sendMessage: async (message: unknown) => {
-          this.pageEvents.push(message);
+        sendMessage: async (...args: unknown[]) => {
+          if (args.length === 1) {
+            this.pageEvents.push(args[0]);
+            return undefined;
+          }
+          const [id, message] = args as [string, Record<string, unknown>];
+          this.sentToAddons.push({ id, message });
+          const answer = this.addons.get(id);
+          if (answer === undefined) {
+            throw new Error("Could not establish connection. Receiving end does not exist.");
+          }
+          return answer(message);
         },
         onMessage: new FakeEvent(),
+        onMessageExternal: new FakeEvent(),
         onInstalled: new FakeEvent(),
         onStartup: new FakeEvent(),
       },

@@ -22,6 +22,7 @@ import { buildPayload, MAX_BODY_MESSAGE_SIZE, NOT_SPAM_SAMPLE_PAYLOAD, SAMPLE_PA
 import type { AiPort, MailPort, MimePart, SendGuard } from "./ports";
 import { ReadTimedOut, sameFolder } from "./ports";
 import { forwardResolution, reserveThenCheck, UNREADABLE_TRIES } from "./recent";
+import { addressesIn } from "./mentioned";
 import type { TryKind } from "./recent";
 import { isSpam } from "./score";
 import type { AppState } from "./state";
@@ -54,7 +55,18 @@ interface Payload {
    * verdict on it lists nobody, as for a text that could not be read.
    */
   large?: true;
+  /**
+   * Every address that stands in the text and in the headers of the message, the sender's first: the other add-ons are
+   * asked about them before it goes (see DecisionDeps.exclusion). The text as shown, longer than what is sent of it.
+   */
+  addresses: readonly string[];
 }
+
+/**
+ * What the other add-ons of the owner say about a message whose addresses they were asked about, right before it goes
+ * to an AI service: `excluded` by an entry of one of them, or one that is installed gave no answer. Null: it may go.
+ */
+export type Barred = { is: "excluded"; by: string; entry: string } | { is: "silent"; by: string } | null;
 
 /** The first line of an OpenPGP message in ASCII armor, and its last line. */
 const PGP_ARMOR = "-----BEGIN PGP MESSAGE-----";
@@ -1019,10 +1031,10 @@ export class MessageReader {
   async payload(effective: EffectiveSender, lastTry = false): Promise<Payload> {
     const shown = await this.shownText();
     if (shown.kind === "encrypted" || shown.kind === "unreadable") {
-      return { text: "", withheld: shown.kind };
+      return { text: "", withheld: shown.kind, addresses: [] };
     }
     if (shown.kind === "unread" && !lastTry) {
-      return { text: "", withheld: "unreadable", textUnread: true };
+      return { text: "", withheld: "unreadable", textUnread: true, addresses: [] };
     }
     let replyTo: string[] = [];
     try {
@@ -1041,13 +1053,22 @@ export class MessageReader {
       date: this.message.date,
       body,
     });
+    const payload = { text, withheld: null, addresses: await this.addresses(effective, body) };
     if (shown.kind === "text") {
-      return { text, withheld: null };
+      return payload;
     }
     if (shown.kind === "untold") {
-      return { text, withheld: null, textUnread: true, untold: true };
+      return { ...payload, textUnread: true, untold: true };
     }
-    return shown.kind === "large" ? { text, withheld: null, textUnread: true, large: true } : { text, withheld: null, textUnread: true };
+    return shown.kind === "large" ? { ...payload, textUnread: true, large: true } : { ...payload, textUnread: true };
+  }
+
+  /** See Payload.addresses: of the senders found, of the message as Thunderbird lists it, of the text, and of every header. */
+  private async addresses(effective: EffectiveSender, body: string): Promise<string[]> {
+    const { author, recipients, ccList, bccList, subject } = this.message;
+    const people = [effective.sender, ...(effective.authors ?? []), ...(effective.originalAuthors ?? [])].map((sender) => sender?.address ?? "");
+    const headers = await this.headers().catch((): Record<string, string[]> => ({}));
+    return addressesIn([[...people, effective.forwarder ?? "", author, ...recipients, ...ccList, ...bccList].join("\n"), subject, body, Object.values(headers).flat().join("\n")]);
   }
 }
 
@@ -1067,13 +1088,16 @@ export interface DecisionDeps {
    * when that fails, whose domain is the user's own is not known, and an AI verdict lists the address only.
    */
   own?: ReadonlySet<string>;
+  /** Asks the other add-ons of the owner whether one of these addresses is excluded from AI there. */
+  exclusion(addresses: readonly string[], accountId: string): Promise<Barred>;
   /** The Sent, Inbox and Junk folders of Thunderbird, as the engine read them for this check. */
   specialFolders: Readonly<Record<"sent" | "inbox" | "junk", readonly FolderRef[]>>;
 }
 
-/** What scoring gave. `withheld`: the payload was never sent, see Payload. */
+/** What scoring gave. `withheld`: the payload was never sent, see Payload. `barred`: another add-on kept it from a service, which ended the chain. */
 interface ScoreResult extends ChainResult {
   withheld: Payload["withheld"];
+  barred: Barred;
 }
 
 /**
@@ -1082,10 +1106,13 @@ interface ScoreResult extends ChainResult {
  * every request that carries the payload, with the checks of the AI layer to await after its reservation (see
  * SendGuard); the AI layer of the caller notes where the mail went (Engine.notingAi). `only`, when given, gives the
  * services of the chain from the services as they are now, in the order to ask them: every other one is left out. A
- * withheld payload is never sent.
+ * withheld payload is never sent. All text of a message that goes to a service goes through here, whoever asked for it,
+ * so here the other add-ons are asked about its addresses, before every request: nothing goes when one of them excludes
+ * one, or is installed and does not say.
  */
 export async function scorePayload(
-  deps: Pick<DecisionDeps, "state" | "ai" | "now">,
+  deps: Pick<DecisionDeps, "state" | "ai" | "now" | "exclusion">,
+  accountId: string,
   payload: Payload,
   stop: ((point: AccessPoint) => boolean) | undefined,
   beforeSend: (point: AccessPoint, checks: () => Promise<void>) => Promise<boolean>,
@@ -1093,9 +1120,15 @@ export async function scorePayload(
 ): Promise<ScoreResult> {
   const { state, ai, now } = deps;
   if (payload.withheld !== null) {
-    return { verdict: null, available: state.accessPoints.some((point) => point.enabled), attempts: [], stateChanged: false, cancelled: false, cutOff: false, withheld: payload.withheld };
+    return { verdict: null, available: state.accessPoints.some((point) => point.enabled), attempts: [], stateChanged: false, cancelled: false, cutOff: false, withheld: payload.withheld, barred: null };
   }
-  const asked = (point: AccessPoint): SendGuard => ({ beforeSend: (checks) => beforeSend(point, checks) });
+  let barred = null as Barred;
+  const asked = (point: AccessPoint): SendGuard => ({
+    beforeSend: async (checks) => {
+      barred = await deps.exclusion(payload.addresses, accountId);
+      return barred === null && beforeSend(point, checks);
+    },
+  });
   const points = only === undefined ? state.accessPoints : only(state.accessPoints);
   const result = await runChain(points, (point) => ai.score(point, state.settings.prompt, payload.text, asked(point)), now, {
     probe: (point) => ai.score(point, state.settings.prompt, SAMPLE_PAYLOAD),
@@ -1106,7 +1139,7 @@ export async function scorePayload(
   if (result.stateChanged) {
     await state.saveAccessPoints();
   }
-  return { ...result, withheld: null };
+  return { ...result, withheld: null, barred };
 }
 
 function matchReason(entry: Entry): string {
@@ -1124,6 +1157,11 @@ export function entryDetail(entry: Pick<Entry, "value" | "scope">): string {
 /** The detail of a log entry without a verdict: what each service that was asked failed with. */
 export function attemptsDetail(result: Pick<ChainResult, "attempts">): string {
   return result.attempts.map((attempt) => `${attempt.accessPoint}: ${attempt.error}`).join("; ");
+}
+
+/** The detail of a log entry of an excluded message: the entry of the exclusions, and whose they are. */
+export function barredDetail(barred: Exclude<Barred, null>): string {
+  return barred.is === "excluded" && barred.entry !== "" ? `${barred.entry} (${barred.by})` : barred.by;
 }
 
 const RELAYS: ReadonlySet<string> = new Set(RELAY_SERVICES);
@@ -1701,7 +1739,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     counted = true;
     return release;
   };
-  const result = await scorePayload(deps, payload, (point) => !wanted(point), (point, checks) => reserveThenCheck(point, checks, wanted, reserve, state, deps.routeApproved, now));
+  const result = await scorePayload(deps, message.accountId, payload, (point) => !wanted(point), (point, checks) => reserveThenCheck(point, checks, wanted, reserve, state, deps.routeApproved, now));
   if (result.verdict !== null) {
     entry.score = result.verdict.score;
     entry.accessPoint = result.verdict.accessPoint;
@@ -1715,6 +1753,13 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   }
   if (coAuthorListed()) {
     return severalAuthors();
+  }
+  if (result.barred !== null && active() && accountAsksAi(state.settings, message.accountId)) {
+    // Nothing went to the service. An add-on that did not say may only be busy: the message waits for its next checks.
+    if (result.barred.is === "excluded") {
+      return noVerdict(REASONS.excluded, barredDetail(result.barred));
+    }
+    return lastTry("exclusion") ? noVerdict(REASONS.exclusionUnknown, result.barred.by) : defer();
   }
   if (result.cancelled || !active() || !accountAsksAi(state.settings, message.accountId)) {
     // The account kept away from AI services meanwhile: the next check takes the path without a verdict.

@@ -1613,6 +1613,12 @@
   "reason_ai_failed": {
     "message": "Wszystkie usługi AI zawiodły"
   },
+  "reason_excluded": {
+    "message": "Adres w tej wiadomości jest wykluczony z AI w innym dodatku, więc nic nie trafiło do usługi AI"
+  },
+  "reason_exclusion_unknown": {
+    "message": "Nie udało się ustalić, czy adres w tej wiadomości jest wykluczony z AI, więc nic nie trafiło do usługi AI"
+  },
   "reason_sender_unparsed": {
     "message": "Nie udało się odczytać nadawcy z pola „Od”"
   },
@@ -1795,6 +1801,12 @@
   },
   "logSentTo": {
     "message": "Wysłano do: $1"
+  },
+  "logExcluded": {
+    "message": "Wykluczenie: $1"
+  },
+  "logNoAnswer": {
+    "message": "Ten dodatek nie odpowiedział: $1"
   },
   "notifyOwnDomain": {
     "message": "$1 to Twoja własna domena: zablokowano tylko $2"
@@ -2076,7 +2088,10 @@
     "message": "Pozwól innym dodatkom poczekać na decyzję"
   },
   "lockHint": {
-    "message": "Dla dodatków, które też zajmują się nową pocztą i znają ten znak, na przykład tłumaczących wiadomości: dzięki temu nie ruszają spamu. Nowa wiadomość ma etykietę „lock1.0”, dopóki Block Spam nie podejmie o niej decyzji. Thunderbird zapyta, czy Block Spam może tworzyć i usuwać etykiety; Twoje etykiety pozostają bez zmian. Bez takiego dodatku nie jest to potrzebne."
+    "message": "Dla dodatków, które też zajmują się nową pocztą i znają ten znak, na przykład tłumaczących wiadomości: dzięki temu nie ruszają spamu. Nowa wiadomość ma etykietę „lock1.0”, dopóki Block Spam nie podejmie o niej decyzji; Twoje etykiety pozostają bez zmian. Dla AI Translatora i AI Respondera w tym Thunderbirdzie włącza się to samo. Zaznacz dla innych dodatków, które znają ten znak, a także wtedy, gdy AI Translator lub AI Responder działa na innym komputerze, który korzysta z tej samej skrzynki."
+  },
+  "lockOn": {
+    "message": "Teraz włączone samo ze względu na: $1. Najpierw Block Spam podejmuje decyzję o nowej wiadomości, więc spam nie jest tłumaczony i nie dostaje odpowiedzi."
   },
   "statusNoPeriodic": {
     "message": "Sprawdzanie co 5 minut jest wyłączone."

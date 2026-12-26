@@ -123,9 +123,9 @@ export const TRIES_KEEP_DAYS = 30;
  * What is counted per message, check by check, up to a limit: "unreadable" (its sender, its encryption or its text
  * could not be read), "reply-incomplete" (a recipient of the user's message it answers could not be read),
  * "reply-check" (whether it answers one of the user's own could not be checked), "reply-wait" (the message it answers
- * was not found yet), and for a sent message "sent" (its recipients could not be read by a watch).
+ * was not found yet), "exclusion" (another add-on did not say whether it is excluded from AI), and for a sent message "sent" (its recipients could not be read by a watch).
  */
-export type TryKind = "unreadable" | "reply-incomplete" | "reply-check" | "reply-wait" | "sent";
+export type TryKind = "unreadable" | "reply-incomplete" | "reply-check" | "reply-wait" | "exclusion" | "sent";
 /**
  * What is remembered of a message: "awaited" (the message it answers was looked for at as many checks as intended,
  * so that a later try does not wait again) and "own" (it was found to answer one of the user's own messages, so that
@@ -144,11 +144,11 @@ export const UNREADABLE_TRIES = UNREADABLE_WAITS_MS.length + 1;
 const WAIT_SLACK_MS = 60 * 1000;
 
 /** What the decision of an incoming message counts and remembers until the message is decided, */
-export const INCOMING_TRIES: readonly (TryKind | TryMark)[] = ["unreadable", "reply-incomplete", "reply-check", "reply-wait", "awaited"];
+export const INCOMING_TRIES: readonly (TryKind | TryMark)[] = ["unreadable", "reply-incomplete", "reply-check", "reply-wait", "exclusion", "awaited"];
 /** and what the Sent watch counts for a sent message until it is recorded. */
 export const SENT_TRIES: readonly (TryKind | TryMark)[] = ["sent"];
 
-const TRY_NAMES: ReadonlySet<string> = new Set<TryKind | TryMark>(["unreadable", "reply-incomplete", "reply-check", "reply-wait", "sent", "awaited", "own"]);
+const TRY_NAMES: ReadonlySet<string> = new Set<TryKind | TryMark>(["unreadable", "reply-incomplete", "reply-check", "reply-wait", "exclusion", "sent", "awaited", "own"]);
 
 /** A stored record of one message: its identity, when a check last touched it, and what is counted or remembered. */
 export type StoredTries = [id: string, time: number, counts: Record<string, number>];

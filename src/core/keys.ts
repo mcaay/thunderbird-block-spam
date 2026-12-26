@@ -54,6 +54,8 @@ export const KEY_CONSENT_RECORDED = "consentRecorded";
  * their refresh tokens. Private: never exported, never in the raw data, and removed by Reset after it tried them.
  */
 export const KEY_PENDING_REVOCATIONS = "pendingRevocations";
+/** The ids of the other two add-ons of the owner that were installed when Block Spam last looked, see tb/others.ts. */
+export const KEY_OTHERS = "others";
 export const PREFIX_PROCESSED_IN = "processed:in:";
 export const PREFIX_PROCESSED_SENT = "processed:sent:";
 export const PREFIX_LOG = "log:";

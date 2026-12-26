@@ -37,6 +37,7 @@ export interface SettingsPatch {
   smart?: boolean;
   periodicCheck?: boolean;
   markJunkRead?: boolean;
+  lockNewMail?: boolean;
   language?: LanguageChoice;
   cutoff?: number;
   prompt?: string;
@@ -103,6 +104,7 @@ export function applySettingsPatch(current: Settings, patch: unknown): { setting
       case "smart":
       case "periodicCheck":
       case "markJunkRead":
+      case "lockNewMail":
       case "neverSendReplies":
       case "keepUnfoundReplies":
       case "trustPassedSenders":

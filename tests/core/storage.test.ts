@@ -600,6 +600,13 @@ describe("settings and state", () => {
     expect(invalidSettings({ ...older, markJunkRead: 1 })).toEqual(["markJunkRead"]);
   });
 
+  it("reads settings that were stored before the lock could be asked for: it is off", () => {
+    const { lockNewMail, ...older } = defaultSettings(NOW);
+    expect(lockNewMail).toBe(false);
+    expect(validateSettings(older).lockNewMail).toBe(false);
+    expect(invalidSettings({ ...older, lockNewMail: "yes" })).toEqual(["lockNewMail"]);
+  });
+
   it("reads settings that were stored before domains of the server could be named: none is", () => {
     const { serverDomains, ...older } = defaultSettings(NOW);
     expect(serverDomains).toEqual([]);

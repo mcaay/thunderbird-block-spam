@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LOCK_PERMISSION, MailLock } from "../../src/tb/lock";
+import { MailLock } from "../../src/tb/lock";
 import { FakeBrowser, FakeEvent } from "../helpers/browser";
 
 const LOCK = "lock1.0";
@@ -12,7 +12,6 @@ class FakeMail {
   readonly onUpdated = new FakeEvent();
   readonly onMoved = new FakeEvent();
   readonly onDeleted = new FakeEvent();
-  allowed = true;
   queries = 0;
   /** Runs once between the next read of the tags and the write that follows it. */
   between: (() => void) | null = null;
@@ -51,7 +50,6 @@ class FakeMail {
   }
 
   readonly api = {
-    permissions: { contains: async () => this.allowed },
     messages: {
       onUpdated: this.onUpdated,
       onMoved: this.onMoved,
@@ -242,7 +240,7 @@ describe("the lock of new mail for other add-ons", () => {
     mail.add(2, [LOCK], "Junk");
     mail.add(3);
     mail.listed.add(LOCK);
-    await lock.takeLeftOver();
+    await lock.takeLeftOver(async () => undefined);
     // New mail in the meantime is not taken for a message left over.
     lock.put([3]);
     await later();
@@ -253,11 +251,59 @@ describe("the lock of new mail for other add-ons", () => {
   });
 
   it("searches no folder at a start with nothing left over", async () => {
-    await lock.takeLeftOver();
-    mail.allowed = false;
-    mail.listed.add(LOCK);
-    await lock.takeLeftOver();
+    const decide = vi.fn(async () => undefined);
+    await lock.takeLeftOver(decide);
     expect(mail.queries).toBe(0);
+    expect(decide).not.toHaveBeenCalled();
+  });
+
+  it("left over stays on until the messages are decided, and comes off each as soon as that one is", async () => {
+    mail.add(1, [LOCK]);
+    mail.add(2, [LOCK]);
+    mail.add(3, [LOCK]);
+    mail.listed.add(LOCK);
+    let decided = (): void => undefined;
+    const taken = lock.takeLeftOver(() => new Promise((resolve) => (decided = resolve)));
+    await later();
+    expect([1, 2, 3].map((id) => mail.tags(id))).toEqual([[LOCK], [LOCK], [LOCK]]);
+    lock.release(1);
+    lock.release(2, true);
+    mail.move(2, 20);
+    await later();
+    expect([1, 20, 3].map((id) => mail.tags(id))).toEqual([[], [LOCK], [LOCK]]);
+    decided();
+    await taken;
+    await later();
+    expectClean();
+  });
+
+  it("left over comes off also when the messages cannot be decided", async () => {
+    warn.mockImplementation(() => undefined);
+    mail.add(1, [LOCK]);
+    mail.listed.add(LOCK);
+    await lock.takeLeftOver(async () => Promise.reject(new Error("no")));
+    await later();
+    expectClean();
+  });
+
+  it("is put back when something else wipes it before the decision, but not for ever", async () => {
+    mail.add(1);
+    lock.put([1]);
+    await later();
+    for (let wiped = 0; wiped < 3; wiped += 1) {
+      mail.write(1, ["lock2.0"]);
+      await later();
+      expect(mail.tags(1)).toEqual(["lock2.0", LOCK]);
+    }
+    // Another computer that has decided takes it off, and keeps taking it off.
+    mail.write(1, ["lock2.0"]);
+    await later();
+    expect(mail.tags(1)).toEqual(["lock2.0"]);
+    lock.release(1);
+    await later();
+    mail.write(1, []);
+    await later();
+    expectClean();
   });
 
   it("is off every message, and its tag off the list, once it is stopped", async () => {
@@ -285,9 +331,5 @@ describe("the lock of new mail for other add-ons", () => {
     lock.release(1);
     await later();
     expect(warn).toHaveBeenCalled();
-  });
-
-  it("asks for one permission, that to create and delete tags", () => {
-    expect(LOCK_PERMISSION).toBe("messagesTags");
   });
 });

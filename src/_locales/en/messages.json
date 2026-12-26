@@ -1613,6 +1613,12 @@
   "reason_ai_failed": {
     "message": "All AI services failed"
   },
+  "reason_excluded": {
+    "message": "An address in the message is excluded from AI in another add-on, so nothing was sent to an AI service"
+  },
+  "reason_exclusion_unknown": {
+    "message": "It could not be found out whether an address in the message is excluded from AI, so nothing was sent to an AI service"
+  },
   "reason_sender_unparsed": {
     "message": "The sender could not be read from the “From” field"
   },
@@ -1795,6 +1801,12 @@
   },
   "logSentTo": {
     "message": "Sent to: $1"
+  },
+  "logExcluded": {
+    "message": "Excluded: $1"
+  },
+  "logNoAnswer": {
+    "message": "This add-on did not answer: $1"
   },
   "notifyOwnDomain": {
     "message": "$1 is your own domain: only $2 was blocked"
@@ -2076,7 +2088,10 @@
     "message": "Let other add-ons wait for the decision"
   },
   "lockHint": {
-    "message": "For add-ons that also work on new mail and know this sign, for example one that translates it: they then leave spam alone. A new message carries the tag “lock1.0” until Block Spam has decided about it. Thunderbird asks you to allow Block Spam to create and delete tags; your own tags stay as they are. Without such an add-on you do not need this."
+    "message": "For add-ons that also work on new mail and know this sign, for example one that translates it: they then leave spam alone. A new message carries the tag “lock1.0” until Block Spam has decided about it; your own tags stay as they are. For AI Translator and AI Responder in this Thunderbird it is on by itself. Tick it for other add-ons that know the sign, and when AI Translator or AI Responder runs on another computer that uses the same mailbox."
+  },
+  "lockOn": {
+    "message": "On by itself now because of: $1. Block Spam decides about a new message first, so that spam is neither translated nor answered."
   },
   "statusNoPeriodic": {
     "message": "The check every 5 minutes is switched off."

@@ -7,7 +7,7 @@ import { COMMANDS } from "./commandNames";
 import type { CommandName } from "./commandNames";
 import { applyCommand, commandEffect, commandTarget, isOwnCopy, undoneEntries } from "./commands";
 import type { CommandMessage, CommandPlan, UndoneEntry } from "./commands";
-import { attemptsDetail, decideMessage, entryDetail, errorText, isDeferred, listedByVerdict, MessageReader, replyOf, scorePayload } from "./decision";
+import { attemptsDetail, barredDetail, decideMessage, entryDetail, errorText, isDeferred, listedByVerdict, MessageReader, replyOf, scorePayload } from "./decision";
 import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders, uniqueFolders } from "./folders";
@@ -67,6 +67,10 @@ interface EngineDeps {
   /** True while the user's agreement covers the route a request of this service takes. Asked last before a request goes. */
   routeApproved: (point: AccessPoint) => boolean;
   now: () => number;
+  /** Asks the other add-ons of the owner about the addresses of a message before it goes to a service, see DecisionDeps. */
+  exclusion: DecisionDeps["exclusion"];
+  /** Told by a check which of the messages it is about to go through it may decide, before the first one, see `decided`. */
+  deciding?: (messageIds: readonly number[]) => void;
   /**
    * Told as soon as an incoming message is decided, left alone or left for a later check, and whether it was moved: add-ons that
    * wait for the decision (see tb/lock.ts) can go on.
@@ -428,6 +432,9 @@ interface ScoreSelectedOptions {
 
 /** Why a test gave no verdict, when its account and the choice for forwards let it go. */
 function testReason(result: Awaited<ReturnType<typeof scorePayload>>): string {
+  if (result.barred !== null) {
+    return result.barred.is === "excluded" ? REASONS.excluded : REASONS.exclusionUnknown;
+  }
   if (result.cancelled && result.verdict === null) {
     return REASON_UNDECIDED; // something changed before a request went, a service switched off for example
   }
@@ -510,15 +517,28 @@ export class Engine {
     return settings.protection && resolveProtectedFolders(context.inboxes, settings).some((candidate) => sameFolder(candidate, folder));
   }
 
+  /** Whether the last watch could read every Sent folder of the account, so that the people the user wrote to are known. */
+  readsSent(accountId: string): boolean {
+    return !this.sentUnread.has(accountId);
+  }
+
   /**
-   * The ids of the new messages of a folder that will be decided, as handleNewMail asks before it reads one. When a
+   * Whether new mail of this folder may be handled, asked before the other work of a check. An account that waits for
+   * the scan of its sent mail counts too: the check looks first whether it still has to wait.
+   */
+  async mayHandle(folder: FolderRef): Promise<boolean> {
+    const { state, mail } = this.deps;
+    const inboxes = await mail.specialFolders("inbox");
+    const accountSwitches = state.settings.accountSwitches.map((item) => (item.scan === "waiting" ? { ...item, on: true } : item));
+    return state.settings.protection && resolveProtectedFolders(inboxes, { ...state.settings, accountSwitches }).some((candidate) => sameFolder(candidate, folder));
+  }
+
+  /**
+   * The ids of new messages of such a folder that will be decided, as handleNewMail asks before it reads one. When a
    * message arrived is told only by its headers: one that is left alone for that is among them.
    */
-  async willDecide(folder: FolderRef, messages: readonly MessageInfo[]): Promise<number[]> {
-    const { state, mail, now } = this.deps;
-    if (!state.settings.protection || !this.monitors({ inboxes: await mail.specialFolders("inbox") }, folder)) {
-      return [];
-    }
+  async willDecide(messages: readonly MessageInfo[]): Promise<number[]> {
+    const { state, now } = this.deps;
     const ids: number[] = [];
     for (const message of messages) {
       const { id, done } = await this.seen("in", message);
@@ -539,6 +559,7 @@ export class Engine {
       accountName: context.accountName,
       junkFolder: (accountId) => context.junk(accountId),
       sentUnread: (accountId) => this.sentUnread.has(accountId),
+      exclusion: this.deps.exclusion,
       own: context.own,
       specialFolders: { sent: context.sentDefaults, inbox: context.inboxes, junk: context.junkFolders },
     };
@@ -967,6 +988,11 @@ export class Engine {
   ): Promise<boolean> {
     const { state, now } = this.deps;
     const old: string[] = [];
+    // Mail can be found by a check before Thunderbird tells of it, as when it starts. Only by the Date, so that mail
+    // from before protection, which is left alone, is not touched.
+    const recent = page.filter((message) => message.date >= Math.max(protectedSince, started - DAY_MS));
+    const open = new Set(this.deps.deciding === undefined || recent.length === 0 ? [] : await this.willDecide(recent));
+    this.deps.deciding?.([...open]);
     try {
       for (const message of page) {
         // Switched off, or the folder no longer monitored, while its mail was being handled: the rest is left alone.
@@ -995,11 +1021,13 @@ export class Engine {
           continue;
         }
         tried.add(seen.id);
+        open.delete(message.id);
         await this.handleIncoming(context, message, seen, headers);
       }
       // The next page is read only while the folder is still monitored.
       return this.monitors(context, folder);
     } finally {
+      open.forEach((id) => this.deps.decided?.(id, false)); // Left alone after all.
       await state.markProcessedMany("in", old, now());
     }
   }
@@ -1987,7 +2015,7 @@ export class Engine {
           state.reserveDispatch({ accountId: message.accountId, account: context.accountName(message.accountId), copy, service: point.id, name: point.name, time: now(), test: true }, false, now());
         // A service the user did not confirm is left out of the chain, so that the others are still asked, in the order
         // the question named them, whatever order the services have now.
-        result = await scorePayload({ state, ai: this.notingAi(sent), now }, payload, undefined, (point, checks) => reserveThenCheck(point, checks, mayGo, reserve, state, this.deps.routeApproved, now), options.services);
+        result = await scorePayload({ state, ai: this.notingAi(sent), now, exclusion: this.deps.exclusion }, message.accountId, payload, undefined, (point, checks) => reserveThenCheck(point, checks, mayGo, reserve, state, this.deps.routeApproved, now), options.services);
       } catch (error) {
         // The mail may have gone out before the failure: an entry says where, and the failure goes on as before.
         if (sent.length > 0) {
@@ -2003,7 +2031,7 @@ export class Engine {
       const entry = tested({
         outcome: "no-verdict",
         reason: !allowed(message) ? REASONS.aiOffAccount : forwardKept() ? REASONS.forwardUnresolved : leftOut ? REASON_UNDECIDED : testReason(result),
-        detail: attemptsDetail(result),
+        detail: result.barred === null ? attemptsDetail(result) : barredDetail(result.barred),
       });
       if (result.verdict === null) {
         summary.failed += 1;

@@ -353,21 +353,28 @@
           storageChanged.fire({}, "local");
         },
       },
+      session: { get: async () => ({}), set: async () => undefined },
       onChanged: storageChanged,
     },
     runtime: {
       id: ADDON_ID,
       lastError: null,
       getURL: (path) => path,
-      getManifest: () => ({ version: "0.0.0", name: "Block Spam", optional_permissions: ["accountsFolders", "messagesTags", "webRequest"] }),
+      getManifest: () => ({ version: "0.0.0", name: "Block Spam", optional_permissions: ["accountsFolders", "webRequest"] }),
       getPlatformInfo: async () => ({ os: "harness" }),
       openOptionsPage: async () => log("openOptionsPage"),
-      sendMessage: async (message) => {
+      sendMessage: async (...args) => {
+        if (args.length > 1) {
+          // Another add-on: none is installed here.
+          throw new Error("Could not establish connection. Receiving end does not exist.");
+        }
+        const [message] = args;
         const sender = { id: ADDON_ID, tab: { id: 5, windowId: 1, type: "content", active: true } };
         const replies = onMessage.fire(clone(message), sender).filter((reply) => reply !== undefined);
         return clone(await replies[0]);
       },
       onMessage,
+      onMessageExternal: makeEvent(),
       onInstalled: makeEvent(),
       onStartup: makeEvent(),
     },

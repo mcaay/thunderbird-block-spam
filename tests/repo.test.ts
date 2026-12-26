@@ -291,11 +291,11 @@ describe("manifest of the main add-on", () => {
 
   it("requests exactly the permissions of the specification, and menus for the context menu of the message list", () => {
     expect([...(manifest.permissions as string[])].sort()).toEqual(
-      ["accountsRead", "messagesRead", "messagesMove", "messagesUpdate", "compose", "storage", "alarms", "notifications", "menus"].sort(),
+      ["accountsRead", "messagesRead", "messagesMove", "messagesUpdate", "messagesTags", "compose", "storage", "alarms", "notifications", "menus"].sort(),
     );
-    expect([...(manifest.optional_permissions as string[])].sort()).toEqual(["accountsFolders", "messagesTags", "webRequest"]);
-    // Never a required one: Thunderbird holds an update back until the user agrees to a new required permission.
-    expect(manifest.permissions).not.toContain("messagesTags");
+    expect([...(manifest.optional_permissions as string[])].sort()).toEqual(["accountsFolders", "webRequest"]);
+    // Without an address for updates, each version is installed by hand: Thunderbird holds none back for a new required permission.
+    expect(gecko.update_url).toBeUndefined();
     expect(manifest.host_permissions).toBeUndefined();
     expect(manifest.optional_host_permissions).toEqual(["https://*/*", "http://localhost/*", "http://127.0.0.1/*"]);
   });
@@ -320,12 +320,14 @@ describe("manifest of the main add-on", () => {
 
   it("is the only add-on of the project, and takes no commands from another add-on", () => {
     // Decided by the owner on 2026-11-25: nothing here ever asks for full access, so there is no second add-on
-    // with an Experiment (it captured the bare keys B and W), and nothing listens to messages of other add-ons.
+    // with an Experiment (it captured the bare keys B and W). Since 1.1.0 the background answers the owner's two other
+    // add-ons (docs/together.md): whether an address is on the white list, and who it is. Nothing can be changed so.
     expect(existsSync(path.join(root, "companion"))).toBe(false);
     expect(read("scripts/build.mjs")).not.toMatch(/companion|block-spam-keys/);
     for (const file of sourceFiles) {
-      expect(read(file), file).not.toMatch(/experiment_apis|onMessageExternal|onConnectExternal/);
+      expect(read(file), file).not.toMatch(/experiment_apis|onConnectExternal/);
     }
+    expect(sourceFiles.filter((file) => /onMessageExternal\.addListener/.test(read(file)))).toEqual([path.join("src", "background.ts")]);
   });
 
   it("has a strict content security policy for its pages: its own scripts and styles, requests only to the services", () => {

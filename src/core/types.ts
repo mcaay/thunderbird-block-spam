@@ -65,6 +65,11 @@ export interface Settings {
   periodicCheck: boolean;
   /** Mail that Block Spam moves to Junk is marked read, so that Junk does not count it as unread. */
   markJunkRead: boolean;
+  /**
+   * New mail carries the numbered lock until it is decided (see tb/lock.ts) also without AI Translator or AI Responder,
+   * for add-ons of other people. While one of those two is installed, it does whatever this says.
+   */
+  lockNewMail: boolean;
   language: LanguageChoice;
   cutoff: number;
   prompt: string;

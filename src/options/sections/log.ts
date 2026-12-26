@@ -238,6 +238,10 @@ export function logSection(): Section {
       // Why Thunderbird did not give the message, at its last try. A test of it tries once, and its detail is the requests.
       return [reason, entry.detail === UNREADABLE_TIMEOUT ? t("logUnreadableTimeout") : t("logUnreadableError", isolated(entry.detail))];
     }
+    if (entry.reason === REASONS.excluded || entry.reason === REASONS.exclusionUnknown) {
+      // The detail names the entry of the exclusions and the add-on that holds it, or the add-on that did not answer.
+      return [reason, t(entry.reason === REASONS.excluded ? "logExcluded" : "logNoAnswer", isolated(entry.detail))];
+    }
     const listed = parseEntryDetail(entry.detail);
     if (listed === null) {
       return entry.detail === "" ? [reason] : [reason, ...attemptsLines(entry.detail)];

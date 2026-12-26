@@ -180,14 +180,14 @@ describe("tick", () => {
     h.mail.put(INBOX1, { author: "x@prospect.example", date: h.clock.now + MINUTE });
     h.clock.now += 5 * MINUTE;
     // The background page is unloaded while the AI is working: the score never arrives.
-    const interrupted = new Engine({ state: h.state, mail: h.mail, ai: { score: () => new Promise(() => undefined) }, routeApproved: () => true, now: () => h.clock.now });
+    const interrupted = new Engine({ state: h.state, mail: h.mail, ai: { score: () => new Promise(() => undefined) }, routeApproved: () => true, exclusion: async () => null, now: () => h.clock.now });
     void interrupted.tick();
     await new Promise((resolve) => setTimeout(resolve, 10));
 
     const restarted = await reload(h.store);
     restarted.accessPoints = [accessPoint()];
     h.ai.replies["*"] = 0.2;
-    const engine = new Engine({ state: restarted, mail: h.mail, ai: h.ai, routeApproved: () => true, now: () => h.clock.now });
+    const engine = new Engine({ state: restarted, mail: h.mail, ai: h.ai, routeApproved: () => true, exclusion: async () => null, now: () => h.clock.now });
     await engine.tick();
     expect(h.ai.calls).toHaveLength(1);
     await engine.tick();
@@ -563,6 +563,24 @@ describe("fast path for new mail", () => {
     expect(h.log()).toMatchObject([{ outcome: "blocked", sender: "a@blocked.example" }]);
     // Add-ons that wait are told of the messages left alone too, each in its turn.
     expect(h.decided).toEqual([backdated.id, old.id, unknown.id]);
+  });
+
+  it("tells which new mail a check is about to decide: not what was decided, not old mail, and it lets go of what it leaves alone", async () => {
+    const h = await harness();
+    h.protect();
+    h.clock.now += 3 * DAY;
+    const known = h.mail.put(INBOX1, { author: "a@blocked.example", date: h.clock.now });
+    await h.engine.tick();
+    h.deciding.length = h.decided.length = 0;
+    h.mail.put(INBOX1, { author: "old@prospect.example", date: h.clock.now - 2 * DAY });
+    const fresh = h.mail.put(INBOX1, { author: "new@prospect.example", date: h.clock.now + MINUTE });
+    // Dated now, and arrived long before protection: found out only when its headers are read.
+    const early = h.mail.put(INBOX1, { author: "early@prospect.example", date: h.clock.now + MINUTE, headers: { received: ["by mx.mycompany.example; Wed, 01 Jan 2020 00:00:05 +0000 (UTC)"] } });
+    h.clock.now += 2 * MINUTE;
+    await h.engine.tick();
+    expect([...new Set(h.deciding.flat())].sort()).toEqual([fresh.id, early.id].sort());
+    expect(h.decided).toEqual(expect.arrayContaining([fresh.id, early.id]));
+    expect(h.deciding.flat()).not.toContain(known.id);
   });
 
   it("goes by the arrival the server wrote, as the periodic check does: mail that arrived before protection is never sent", async () => {

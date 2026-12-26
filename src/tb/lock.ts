@@ -13,14 +13,18 @@
 
 import { collect, messagePages } from "./mail";
 
-const LOCK = "lock1.0";
+export const LOCK = "lock1.0";
 /** Thunderbird draws a tagged row in the color of the tag: a gray that can be read in the light and the dark theme. */
 const COLOR = "#808080";
-/** The optional permission to make and delete tags. Without it no message is locked. */
-export const LOCK_PERMISSION = "messagesTags";
 const CONFIRM_MS = 100;
 /** How often the tags of a message are read at most until they hold. */
 const READS = 20;
+/**
+ * How often a lock that went away before the decision is put back: another add-on that wrote its own tag at the same
+ * time, or an answer of the server that was older than the tag, wiped it. Not more often: on a shared mailbox another
+ * computer that has decided takes it off, and is right.
+ */
+const PUT_BACK = 3;
 
 interface Held {
   /** Whether the message is to have the lock: until it is decided. */
@@ -35,6 +39,8 @@ interface Held {
   before: readonly string[] | null;
   /** Tags that write took off without having read them: the user or another add-on put them on in between. */
   lost: string[];
+  /** How often the lock was put back, see PUT_BACK. */
+  again: number;
 }
 
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -50,11 +56,6 @@ export class MailLock {
   /** Whether this page put the tag on Thunderbird's list. Changed by one step after the other, in `listing`. */
   private listed = false;
   private listing: Promise<void> = Promise.resolve();
-
-  /** Whether the user lets Block Spam make the tag. */
-  allowed(): Promise<boolean> {
-    return browser.permissions.contains({ permissions: [LOCK_PERMISSION] }).catch(() => false);
-  }
 
   /** Locks messages that are about to be decided. */
   put(messageIds: readonly number[]): void {
@@ -77,16 +78,19 @@ export class MailLock {
       item.on = false;
       item.gone ||= moved;
       void this.settle(id, item);
+    } else if (this.searching && !moved) {
+      this.hold(id, false); // One left over, see takeLeftOver.
     }
   }
 
   /**
    * Takes off the locks left by a page that was closed in the middle, with Thunderbird or alone. Called first when the
-   * page starts. Only then is the tag still on Thunderbird's list, so no folder is searched otherwise.
+   * page starts. Only then is the tag still on Thunderbird's list, so no folder is searched otherwise. The messages
+   * that have one may not be decided yet, and other add-ons still wait for them: `decide` does that first.
    */
-  async takeLeftOver(): Promise<void> {
+  async takeLeftOver(decide: () => Promise<void>): Promise<void> {
     this.listing = this.listing.then(async () => {
-      this.searching = (await this.allowed()) && (await browser.messages.tags.delete(LOCK).then(() => true, () => false));
+      this.searching = await browser.messages.tags.delete(LOCK).then(() => true, () => false);
     });
     await this.listing;
     if (!this.searching) {
@@ -94,6 +98,7 @@ export class MailLock {
     }
     // Thunderbird finds and changes only tags that are on its list: this one goes back until the search is over.
     await this.list();
+    await decide().catch(warn);
     try {
       for await (const page of messagePages(await browser.messages.query({ tags: { mode: "any", tags: { [LOCK]: true } } }))) {
         for (const { id } of page) {
@@ -109,7 +114,7 @@ export class MailLock {
     await this.list();
   }
 
-  /** Takes off every lock, and the tag from Thunderbird's list, while the permission for it is still there. */
+  /** Takes off every lock, and the tag from Thunderbird's list. */
   async stop(): Promise<void> {
     for (const id of [...this.held.keys()]) {
       this.release(id);
@@ -122,7 +127,7 @@ export class MailLock {
   }
 
   private hold(id: number, on: boolean): void {
-    const item: Held = { on, running: false, written: !on, gone: false, before: null, lost: [] };
+    const item: Held = { on, running: false, written: !on, gone: false, before: null, lost: [], again: 0 };
     this.held.set(id, item);
     void this.settle(id, item);
   }
@@ -198,13 +203,20 @@ export class MailLock {
     return this.listing;
   }
 
-  /** Notes the tags that a write took off because they were put on after its read: the next round puts them back. */
+  /**
+   * Notes the tags that a write took off because they were put on after its read: the next round puts them back. And
+   * puts the lock back when something else wiped it before the message is decided.
+   */
   private readonly onUpdated = (message: tb.MessageHeader, changed: { tags?: string[] }, old: { tags?: string[] }): void => {
     const item = this.held.get(message.id);
     const { before } = item ?? {};
     if (item !== undefined && before && changed.tags !== undefined) {
       const { tags } = changed;
       item.lost.push(...(old.tags ?? []).filter((tag) => tag !== LOCK && !tags.includes(tag) && !before.includes(tag)));
+    }
+    if (item?.on === true && !item.running && changed.tags?.includes(LOCK) === false && item.again < PUT_BACK) {
+      item.again += 1;
+      void this.settle(message.id, item);
     }
   };
 

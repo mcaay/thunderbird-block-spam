@@ -1,0 +1,161 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { isOther, Others, readOthers } from "../../src/tb/others";
+
+const TRANSLATOR = "ai-translator@mcaay.github.io";
+const RESPONDER = "ai-responder@thunderbird-ai-responder";
+const MISSING = "Could not establish connection. Receiving end does not exist.";
+type Answer = (message: Record<string, unknown>) => unknown;
+
+/** The add-ons that are installed, and how each answers. */
+let addons: Map<string, Answer>;
+let sent: { id: string; message: Record<string, unknown> }[];
+let changes: string[][];
+let others: Others;
+
+const never = (): Promise<never> => new Promise(() => undefined);
+const ask = (addresses = ["anna@client.example", "jan@wp.pl"]) => others.exclusion(addresses, "account1");
+/** The answer, with the time it took on the fake clock. */
+async function timed<T>(run: Promise<T>): Promise<{ value: T; ms: number }> {
+  const started = Date.now();
+  let done: { value: T; ms: number } | null = null;
+  void run.then((value) => (done = { value, ms: Date.now() - started }));
+  for (let step = 0; step < 80 && done === null; step += 1) {
+    await vi.advanceTimersByTimeAsync(50);
+  }
+  if (done === null) {
+    throw new Error("no answer within 4 seconds");
+  }
+  return done;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  addons = new Map();
+  sent = [];
+  changes = [];
+  vi.stubGlobal("browser", {
+    runtime: {
+      sendMessage: async (id: string, message: Record<string, unknown>) => {
+        sent.push({ id, message });
+        const answer = addons.get(id);
+        if (answer === undefined) {
+          throw new Error(MISSING);
+        }
+        return answer(message);
+      },
+    },
+  });
+  others = new Others(() => changes.push(others.ids()));
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("the question whether an address is excluded from AI", () => {
+  it("costs no time while neither add-on is installed", async () => {
+    const { value, ms } = await timed(ask());
+    expect(value).toBeNull();
+    expect(ms).toBeLessThanOrEqual(50);
+    expect(changes).toEqual([]);
+  });
+
+  it("goes to both with every address, the account, and the sender for a version that knows one address only", async () => {
+    addons.set(TRANSLATOR, () => ({ excluded: false, entry: null }));
+    addons.set(RESPONDER, () => ({ excluded: false }));
+    expect((await timed(ask())).value).toBeNull();
+    const message = { type: "isExcluded", addresses: ["anna@client.example", "jan@wp.pl"], address: "anna@client.example", accountId: "account1" };
+    expect(sent).toEqual([{ id: TRANSLATOR, message }, { id: RESPONDER, message }]);
+  });
+
+  it("names who excludes it, and by what", async () => {
+    addons.set(TRANSLATOR, () => ({ excluded: false }));
+    addons.set(RESPONDER, () => ({ excluded: true, entry: "client.example" }));
+    expect((await timed(ask())).value).toEqual({ is: "excluded", by: "AI Responder", entry: "client.example" });
+    addons.set(RESPONDER, () => ({ excluded: true }));
+    expect((await timed(ask())).value).toEqual({ is: "excluded", by: "AI Responder", entry: "" });
+  });
+
+  it("counts an exclusion also when the other add-on does not answer", async () => {
+    addons.set(TRANSLATOR, never);
+    addons.set(RESPONDER, () => ({ excluded: true, entry: "wp.pl" }));
+    expect((await timed(ask())).value).toMatchObject({ is: "excluded" });
+  });
+
+  it("gives up after 3 seconds, and does not wait again for every message that follows", async () => {
+    addons.set(TRANSLATOR, never);
+    const first = await timed(ask());
+    expect(first.value).toEqual({ is: "silent", by: "AI Translator" });
+    expect(first.ms).toBeGreaterThanOrEqual(3000);
+    expect(first.ms).toBeLessThanOrEqual(3100);
+    const second = await timed(ask());
+    expect(second.value).toEqual({ is: "silent", by: "AI Translator" });
+    expect(second.ms).toBeLessThanOrEqual(50);
+    addons.set(TRANSLATOR, () => ({ excluded: false }));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect((await timed(ask())).value).toBeNull();
+  });
+
+  it.each([
+    ["nonsense", () => ({ excluded: "no" })],
+    ["nothing useful", () => ({})],
+    ["text", () => "yes"],
+    ["a failure", () => Promise.reject(new Error("The page was closed"))],
+  ])("takes %s for no answer", async (_what, answer) => {
+    addons.set(RESPONDER, answer);
+    expect((await timed(ask())).value).toEqual({ is: "silent", by: "AI Responder" });
+  });
+
+  it("takes an add-on that is too old to know the question for one that excludes nobody", async () => {
+    addons.set(TRANSLATOR, () => undefined);
+    expect((await timed(ask())).value).toBeNull();
+    expect(others.names()).toEqual(["AI Translator"]);
+  });
+
+  it("asks one that was there again after a second, as it may only be starting", async () => {
+    others.remember([TRANSLATOR]);
+    setTimeout(() => addons.set(TRANSLATOR, () => ({ excluded: true, entry: "wp.pl" })), 600);
+    expect((await timed(ask())).value).toMatchObject({ is: "excluded" });
+    expect(changes).toEqual([]);
+  });
+
+  it("forgets one that was removed or switched off, and then loses no time any more", async () => {
+    others.remember([TRANSLATOR]);
+    expect((await timed(ask())).value).toBeNull();
+    expect(changes).toEqual([[]]);
+    expect((await timed(ask())).ms).toBeLessThanOrEqual(50);
+  });
+
+  it("asks nobody about no address", async () => {
+    expect(await ask([])).toBeNull();
+    expect(sent).toEqual([]);
+  });
+});
+
+describe("who is there", () => {
+  it("is found by saying hello, and by what one says", async () => {
+    addons.set(TRANSLATOR, () => ({ name: "AI Translator", version: "1.1.0", lock: "lock2.0" }));
+    await timed(others.greet());
+    expect(others.names()).toEqual(["AI Translator"]);
+    others.heard(RESPONDER);
+    others.heard(RESPONDER);
+    expect(changes).toEqual([[TRANSLATOR], [TRANSLATOR, RESPONDER]]);
+  });
+
+  it("is looked at for the settings page now and then only", async () => {
+    await timed(others.look());
+    await timed(others.look());
+    expect(sent).toHaveLength(2);
+    addons.set(RESPONDER, () => ({ name: "AI Responder" }));
+    await vi.advanceTimersByTimeAsync(30_000);
+    await timed(others.look());
+    expect(others.names()).toEqual(["AI Responder"]);
+  });
+
+  it("is never a stranger, also not in what is stored", () => {
+    expect([TRANSLATOR, RESPONDER].every(isOther)).toBe(true);
+    expect(["stranger@example.org", "constructor", "", undefined].some(isOther)).toBe(false);
+    expect(readOthers(["stranger@example.org", RESPONDER])).toEqual([RESPONDER]);
+    expect([undefined, null, "x", { 0: RESPONDER }].map(readOthers)).toEqual([[], [], [], []]);
+  });
+});
