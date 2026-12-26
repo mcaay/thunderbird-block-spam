@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MailLock } from "../../src/tb/lock";
+import { LOCK_ALARM, MailLock } from "../../src/tb/lock";
 import { FakeBrowser, FakeEvent } from "../helpers/browser";
 
 const LOCK = "lock1.0";
@@ -55,7 +55,23 @@ class FakeMail {
     this.fire(this.onMoved, { id: null, messages: [header(id)] }, { id: null, messages: [header(to)] });
   }
 
+  /** What outlives the page. */
+  session: Record<string, unknown> = {};
+  alarms = 0;
+  private alarm: ReturnType<typeof setTimeout> | undefined;
+  /** What the alarm wakes: the page as it is then. */
+  wake = (): void => void lock.look();
+
   readonly api = {
+    storage: { session: { get: async (key: string) => ({ [key]: this.session[key] }), set: async (items: object) => void Object.assign(this.session, structuredClone(items)) } },
+    alarms: {
+      create: (name: string, { delayInMinutes }: { delayInMinutes: number }) => {
+        expect(name).toBe(LOCK_ALARM);
+        this.alarms += 1;
+        clearTimeout(this.alarm);
+        this.alarm = setTimeout(() => this.wake(), delayInMinutes * 60_000);
+      },
+    },
     messages: {
       onUpdated: this.onUpdated,
       onMoved: this.onMoved,
@@ -107,11 +123,23 @@ const warn = vi.spyOn(console, "warn");
 const soon = (): Promise<unknown> => vi.advanceTimersByTimeAsync(10);
 const later = (): Promise<unknown> => vi.advanceTimersByTimeAsync(3000);
 
-/** No message has the lock, the user does not see its tag, and nothing listens any more. */
-function expectClean(): void {
-  expect([...mail.messages.values()].flatMap(({ tags }) => tags)).not.toContain(LOCK);
+const minutes = (count: number): Promise<unknown> => vi.advanceTimersByTimeAsync(count * 60_000);
+
+/** No message has the lock, and after some minutes the user does not see its tag and nothing listens any more. */
+async function expectClean(): Promise<void> {
+  const none = (): void => expect([...mail.messages.values()].flatMap(({ tags }) => tags)).not.toContain(LOCK);
+  none();
+  await minutes(4);
+  none();
   expect(mail.listed.has(LOCK)).toBe(false);
   expect([mail.onUpdated, mail.onMoved, mail.onDeleted].map((event) => event.listeners.length)).toEqual([0, 0, 0]);
+}
+
+/** The page is closed, and the next one starts as Thunderbird starts it. */
+function restart(decide = async (): Promise<void> => undefined): Promise<void> {
+  mail.onUpdated.listeners.length = mail.onMoved.listeners.length = mail.onDeleted.listeners.length = 0;
+  lock = new MailLock();
+  return lock.takeLeftOver(decide);
 }
 
 beforeEach(() => {
@@ -137,7 +165,7 @@ describe("the lock of new mail for other add-ons", () => {
     lock.release(1);
     await later();
     expect(mail.tags(1)).toEqual(["$label1", "lock2.0"]);
-    expectClean();
+    await expectClean();
     expect(warn).not.toHaveBeenCalled();
   });
 
@@ -146,7 +174,7 @@ describe("the lock of new mail for other add-ons", () => {
     lock.release(1);
     lock.put([1]);
     await later();
-    expectClean();
+    await expectClean();
   });
 
   it("goes with a message that is moved, and comes off where it is then", async () => {
@@ -160,7 +188,7 @@ describe("the lock of new mail for other add-ons", () => {
     mail.move(1, 2);
     await later();
     expect(mail.tags(2)).toEqual(["$label1"]);
-    expectClean();
+    await expectClean();
   });
 
   it("comes off as well when Thunderbird tells of the move before the decision is told", async () => {
@@ -170,7 +198,7 @@ describe("the lock of new mail for other add-ons", () => {
     mail.move(1, 2);
     lock.release(1, true);
     await later();
-    expectClean();
+    await expectClean();
   });
 
   it("of another computer that is there already comes off too when the message is moved here", async () => {
@@ -182,7 +210,7 @@ describe("the lock of new mail for other add-ons", () => {
     mail.move(1, 2);
     await later();
     expect(mail.tags(2)).toEqual([]);
-    expectClean();
+    await expectClean();
   });
 
   it("is forgotten with a message that another computer took away", async () => {
@@ -193,7 +221,7 @@ describe("the lock of new mail for other add-ons", () => {
     mail.fire(mail.onDeleted, { id: null, messages: [header(1)] });
     await later();
     expect(mail.queries).toBe(0);
-    expectClean();
+    await expectClean();
   });
 
   it("is put on again when another add-on writes its tags over it", async () => {
@@ -208,7 +236,7 @@ describe("the lock of new mail for other add-ons", () => {
     mail.write(1, ["lock2.0", LOCK]);
     await later();
     expect(mail.tags(1)).toEqual(["lock2.0"]);
-    expectClean();
+    await expectClean();
   });
 
   it("puts a tag back that came between its read and its write", async () => {
@@ -221,7 +249,7 @@ describe("the lock of new mail for other add-ons", () => {
     lock.release(1);
     await later();
     expect(mail.tags(1).sort()).toEqual(["$label2", "lock2.0"]);
-    expectClean();
+    await expectClean();
   });
 
   it.each([true, false])("does not put back a tag that somebody else puts on and takes off again right after its write (lock on: %s)", async (on) => {
@@ -269,8 +297,10 @@ describe("the lock of new mail for other add-ons", () => {
     };
     lock.release(1);
     await soon();
-    expect(steps).toEqual(["message "]); // Not before the change has held.
-    await later();
+    expect(steps).toEqual(["message "]); // Not before the change has held for some minutes.
+    await minutes(2);
+    expect(steps).toEqual(["message "]);
+    await minutes(2);
     expect(steps).toEqual(["message ", "list, on the message: "]);
   });
 
@@ -296,7 +326,7 @@ describe("the lock of new mail for other add-ons", () => {
     expect(mail.tags(2)).toEqual([LOCK]);
     lock.release(2);
     await later();
-    expectClean();
+    await expectClean();
   });
 
   it("left by a Thunderbird that was closed in the middle comes off at the next start", async () => {
@@ -311,7 +341,7 @@ describe("the lock of new mail for other add-ons", () => {
     expect([1, 2, 3].map((id) => mail.tags(id))).toEqual([["$label1"], [], [LOCK]]);
     lock.release(3);
     await later();
-    expectClean();
+    await expectClean();
   });
 
   it("searches no folder at a start with nothing left over", async () => {
@@ -338,7 +368,7 @@ describe("the lock of new mail for other add-ons", () => {
     decided();
     await taken;
     await later();
-    expectClean();
+    await expectClean();
   });
 
   it("left over is off every message before its tag goes from the list", async () => {
@@ -352,9 +382,9 @@ describe("the lock of new mail for other add-ons", () => {
       return remove(key);
     };
     await lock.takeLeftOver(async () => undefined);
-    await later();
+    await minutes(4);
     expect(left).toEqual([[]]);
-    expectClean();
+    await expectClean();
   });
 
   it("left over keeps its tag on the list when it cannot be searched for, so that the next start does it", async () => {
@@ -367,10 +397,9 @@ describe("the lock of new mail for other add-ons", () => {
     await later();
     expect(mail.listed.has(LOCK)).toBe(true);
     mail.api.messages.query = query;
-    mail.onUpdated.listeners.length = mail.onMoved.listeners.length = mail.onDeleted.listeners.length = 0;
-    await new MailLock().takeLeftOver(async () => undefined);
+    await restart();
     await later();
-    expectClean();
+    await expectClean();
   });
 
   it("stays on the list while a message does not lose it, also when the lock is stopped", async () => {
@@ -386,7 +415,7 @@ describe("the lock of new mail for other add-ons", () => {
     expect([mail.tags(1), mail.listed.has(LOCK)]).toEqual([[LOCK], true]);
     await later();
     await stopped;
-    expectClean();
+    await expectClean();
   });
 
   it("left over comes off also when the messages cannot be decided", async () => {
@@ -395,7 +424,7 @@ describe("the lock of new mail for other add-ons", () => {
     mail.listed.add(LOCK);
     await lock.takeLeftOver(async () => Promise.reject(new Error("no")));
     await later();
-    expectClean();
+    await expectClean();
   });
 
   it("is put back when something else wipes it before the decision, but not for ever", async () => {
@@ -415,7 +444,158 @@ describe("the lock of new mail for other add-ons", () => {
     await later();
     mail.write(1, []);
     await later();
-    expectClean();
+    await expectClean();
+  });
+
+  describe("on a slow server", () => {
+    /** The server carries out the lock late and tells Thunderbird, which shows it again. */
+    const back = (id = 1): void => mail.write(id, [...mail.tags(id), LOCK]);
+    const decided = async (): Promise<void> => {
+      mail.add(1, ["$label1"]);
+      lock.put([1]);
+      await soon();
+      lock.release(1);
+      await later();
+      expect(mail.tags(1)).toEqual(["$label1"]);
+    };
+
+    it.each([1, 20, 120])("comes off again when it is back after %s seconds", async (seconds) => {
+      await decided();
+      await vi.advanceTimersByTimeAsync(seconds * 1000);
+      expect(mail.listed.has(LOCK)).toBe(true);
+      back();
+      await minutes(2.8);
+      expect(mail.tags(1)).toEqual(["$label1"]);
+      await minutes(3);
+      expect(mail.queries).toBe(0);
+      await expectClean();
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("comes off although an older answer hid it when the message was decided", async () => {
+      mail.add(1);
+      lock.put([1]);
+      await later();
+      const message = mail.messages.get(1);
+      if (message !== undefined) {
+        message.tags = [];
+      }
+      lock.release(1);
+      await soon();
+      back();
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(mail.tags(1)).toEqual([]);
+      await expectClean();
+    });
+
+    it("comes off the copy of a message that was moved", async () => {
+      mail.add(1);
+      lock.put([1]);
+      await later();
+      lock.release(1, true);
+      mail.move(1, 2);
+      await later();
+      back(2);
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(mail.tags(2)).toEqual([]);
+      mail.move(2, 3, "Clients"); // By the user, while it is still looked at.
+      await soon();
+      back(3);
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(mail.tags(3)).toEqual([]);
+      await expectClean();
+    });
+
+    it("comes off also when the page was asleep meanwhile, without a search", async () => {
+      await decided();
+      await vi.advanceTimersByTimeAsync(10_000);
+      const decide = vi.fn(async () => undefined);
+      mail.wake = () => void restart(decide).then(() => lock.look());
+      back();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(mail.tags(1)).toEqual(["$label1"]);
+      back();
+      await minutes(3);
+      expect(mail.tags(1)).toEqual(["$label1"]);
+      await minutes(3);
+      expect(mail.queries).toBe(0);
+      expect(decide).not.toHaveBeenCalled();
+      await expectClean();
+    });
+
+    it("is searched for when the page was closed with a message that was not decided", async () => {
+      await decided();
+      mail.add(2);
+      lock.put([2]);
+      await later();
+      const decide = vi.fn(async () => undefined);
+      await restart(decide);
+      await later();
+      expect(decide).toHaveBeenCalledOnce();
+      expect(mail.queries).toBe(1);
+      await expectClean();
+    });
+
+    it("stays on a message that got a new one on purpose, until that is decided", async () => {
+      await decided();
+      await restart();
+      lock.put([1]);
+      await minutes(4);
+      expect(mail.tags(1)).toEqual(["$label1", LOCK]);
+      expect(mail.listed.has(LOCK)).toBe(true);
+      lock.release(1);
+      await later();
+      back();
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(mail.tags(1)).toEqual(["$label1"]);
+      await expectClean();
+    });
+
+    it("stays on when it is put on anew while the last one is just coming off", async () => {
+      await decided();
+      await restart();
+      back();
+      mail.between = () => lock.put([1]);
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(mail.tags(1)).toEqual(["$label1", LOCK]);
+      lock.release(1);
+      await later();
+      await expectClean();
+    });
+
+    it("is left to another computer that wants it there for good", async () => {
+      await decided();
+      const writes = vi.fn();
+      mail.onUpdated.addListener((_message: unknown, { tags }: { tags: string[] }) => {
+        if (!tags.includes(LOCK)) {
+          writes();
+          setTimeout(() => back(), 1000);
+        }
+      });
+      back();
+      await minutes(30);
+      expect(writes.mock.calls.length).toBeLessThanOrEqual(8);
+      expect(mail.listed.has(LOCK)).toBe(false);
+    });
+
+    it("is no longer looked for on a message that is gone", async () => {
+      await decided();
+      mail.messages.delete(1);
+      mail.fire(mail.onDeleted, { id: null, messages: [header(1)] });
+      await later();
+      expect(mail.listed.has(LOCK)).toBe(false);
+    });
+
+    it("wakes the page three times for many messages, not for each", async () => {
+      const ids = Array.from({ length: 50 }, (_, id) => id + 1);
+      ids.forEach((id) => mail.add(id));
+      lock.put(ids);
+      await later();
+      ids.forEach((id) => lock.release(id));
+      await minutes(5);
+      expect(mail.alarms).toBeLessThanOrEqual(4);
+      await expectClean();
+    });
   });
 
   it("is off every message, and its tag off the list, once it is stopped", async () => {
@@ -426,7 +606,7 @@ describe("the lock of new mail for other add-ons", () => {
     const stopped = lock.stop();
     await later();
     await stopped;
-    expectClean();
+    await expectClean();
   });
 
   it("only warns when Thunderbird refuses", async () => {

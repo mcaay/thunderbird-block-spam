@@ -4276,6 +4276,21 @@ describe("the lock of new mail for other add-ons", () => {
     }
   }
 
+  /** The tag stays on Thunderbird's list until the messages were looked at for some minutes. */
+  async function offTheList(fake: FakeBrowser, background: Awaited<ReturnType<typeof loadBackground>>): Promise<void> {
+    const now = vi.spyOn(Date, "now");
+    const start = performance.timeOrigin + performance.now();
+    for (const minutes of [1, 2, 10]) {
+      expect(fake.tags.has("lock1.0")).toBe(true);
+      expect(fake.alarms.has("lock")).toBe(true);
+      now.mockReturnValue(start + minutes * 60_000);
+      background.fire(fake.api.alarms.onAlarm as unknown as FakeEvent, { name: "lock" });
+      await settle();
+    }
+    now.mockRestore();
+    expect(fake.tags.has("lock1.0")).toBe(false);
+  }
+
   /** New mail from a blocked sender (1), a trusted one (3) and a stranger whom a service is asked about (2). */
   async function setup(patch: Partial<Settings> = {}, stored: Record<string, unknown> = {}, change: (fake: FakeBrowser) => void = () => undefined) {
     const now = Date.now();
@@ -4311,7 +4326,7 @@ describe("the lock of new mail for other add-ons", () => {
   }
 
   it("is on each message until that one is decided, and on none that was moved", async () => {
-    const { fake, http, answer, tags, arrive } = await setup();
+    const { fake, background, http, answer, tags, arrive } = await setup();
     arrive();
     await settleUntil(() => http.requests.length > 0 && tags("f-inbox", 2).includes("lock1.0"));
     await pass();
@@ -4323,7 +4338,7 @@ describe("the lock of new mail for other add-ons", () => {
     await settle();
     await pass();
     expect(tags("f-inbox", 2)).toEqual([]);
-    expect(fake.tags.has("lock1.0")).toBe(false);
+    await offTheList(fake, background);
   });
 
   describe("with exclusions made on another computer", () => {
@@ -4462,7 +4477,7 @@ describe("the lock of new mail for other add-ons", () => {
     await vi.advanceTimersByTimeAsync(2500);
     await settle();
     expect(tags("f-inbox", 2)).toEqual([]);
-    expect(fake.tags.has("lock1.0")).toBe(false);
+    await offTheList(fake, background);
   });
 
   it("is on by itself for an add-on of the owner that is installed, and the page names it", async () => {
@@ -4503,7 +4518,7 @@ describe("the lock of new mail for other add-ons", () => {
     const gate = new Promise<void>((resolve) => {
       open = resolve;
     });
-    const { fake, http, answer, tags, arrive } = await setup({ accountSwitches: waiting }, { [KEY_META]: SCANNED_META }, (it) => {
+    const { fake, background, http, answer, tags, arrive } = await setup({ accountSwitches: waiting }, { [KEY_META]: SCANNED_META }, (it) => {
       // The mail is reported before the start has looked at the accounts.
       const accounts = it.api.accounts as unknown as { list: (...args: unknown[]) => Promise<unknown> };
       const { list } = accounts;
@@ -4522,7 +4537,7 @@ describe("the lock of new mail for other add-ons", () => {
     await settle();
     await pass();
     expect(tags("f-inbox", 2)).toEqual([]);
-    expect(fake.tags.has("lock1.0")).toBe(false);
+    await offTheList(fake, background);
   });
 
   it("is off a message that was not decided after all, once its batch is over", async () => {
@@ -4539,7 +4554,7 @@ describe("the lock of new mail for other add-ons", () => {
     await settle();
     await pass();
     expect([tags("f-inbox", 4), tags("f-inbox", 5)]).toEqual([[], []]);
-    expect(fake.tags.has("lock1.0")).toBe(false);
+    await offTheList(fake, background);
   });
 
   it("is on mail that a check finds before Thunderbird tells of it", async () => {
@@ -4569,7 +4584,7 @@ describe("the lock of new mail for other add-ons", () => {
     await settle();
     await pass();
     expect(decided.flatMap((message) => message.tags ?? [])).toEqual(["$label2"]);
-    expect(fake.tags.has("lock1.0")).toBe(false);
+    await offTheList(fake, background);
   });
 });
 

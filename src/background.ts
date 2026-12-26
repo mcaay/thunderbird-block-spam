@@ -78,7 +78,7 @@ import { BUNDLED_PUBLIC_DOMAINS } from "./data/publicDomains";
 import { DATA_COLLECTION } from "./tb/dataCollection";
 import { stringsLocale, t, tCode, tn, useLanguage } from "./tb/i18n";
 import { hold, withKeepAlive } from "./tb/keepAlive";
-import { LOCK, MailLock } from "./tb/lock";
+import { LOCK, LOCK_ALARM, MailLock } from "./tb/lock";
 import { collect, messagePages, messagesOfTab, ThunderbirdMail } from "./tb/mail";
 import { Elsewhere, readKnown } from "./tb/elsewhere";
 import { isOther, nameOf, Others, readOthers } from "./tb/others";
@@ -459,6 +459,9 @@ browser.runtime.onInstalled.addListener((details) => {
 });
 
 browser.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === LOCK_ALARM) {
+    void withKeepAlive(() => lock.look()).catch((error: unknown) => console.warn("Block Spam: the lock of new mail for other add-ons", error));
+  }
   if (alarm.name === TICK_ALARM) {
     requestTick(false, true);
     lookElsewhere();

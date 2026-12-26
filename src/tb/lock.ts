@@ -9,6 +9,8 @@
 // - Thunderbird only takes a tag that is on its list of tags. The user is not to see this one there, so it is on the
 //   list only while a message has it: first the tag goes from the message, and once that holds, it goes from the list.
 //   The other way round Thunderbird would not notice that a message lost it, and its open window would go on showing it.
+// - A slow server may carry out the first change of a tag after the second, and an older answer of it hides a tag that it
+//   puts on later. So each message is looked at for some minutes more, and for so long the tag stays on the list.
 //
 // No decision waits for any of this, and what fails here is only warned about.
 
@@ -27,6 +29,28 @@ const READS = 20;
  */
 const PUT_BACK = 3;
 
+/** Looks at a message that has lost its lock are due after about 5 seconds, 30 seconds and 3 minutes: the time from one to the next. */
+const LOOKS_MS = [5_000, 25_000, 150_000];
+/** A lock that is back is taken off, and the same look repeated, at most so often: another computer may want it there. */
+const REPEATED = 5;
+/** Wakes the background page for the next look, see MailLock.look. */
+export const LOCK_ALARM = "lock";
+/** In the storage of the session, which outlives the background page as the ids of the messages do. */
+const SESSION_KEY = "lock";
+
+/** A message that has lost its lock: which look is next, when, and how often the lock was back. */
+interface Watched {
+  look: number;
+  at: number;
+  back: number;
+}
+
+/** What the page was doing when it was closed. `open`: messages had the lock or were losing it. */
+interface Stored {
+  open: boolean;
+  watched: [number, Watched][];
+}
+
 interface Held {
   /** Whether the message is to have the lock: until it is decided. */
   on: boolean;
@@ -44,6 +68,8 @@ interface Held {
   taken: string[];
   /** How often the lock was put back, see PUT_BACK. */
   again: number;
+  /** Whether the looks at the message begin once the lock is off: not when a look found it. */
+  watch: boolean;
 }
 
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -55,6 +81,11 @@ const isListed = (): Promise<void> => browser.messages.tags.update(LOCK, {});
 export class MailLock {
   /** The messages that have the lock, are to get it or are losing it, by id. In memory only, see takeLeftOver. */
   private readonly held = new Map<number, Held>();
+  /** Messages that have lost their lock and may get it back from the server, by id. */
+  private readonly watched = new Map<number, Watched>();
+  /** What the storage of the session has, and when the alarm is set for. */
+  private stored = "";
+  private alarm = 0;
   /** Messages decided before their lock was asked for: they get none any more. */
   private readonly decided = new Set<number>();
   /** True while locks left over are being looked for. */
@@ -63,11 +94,16 @@ export class MailLock {
   private listed = false;
   private listing: Promise<void> = Promise.resolve();
 
-  /** Locks messages that are about to be decided. */
+  /** Locks messages that are about to be decided. One that is still looked at for its last lock gets a new one. */
   put(messageIds: readonly number[]): void {
-    for (const id of messageIds) {
-      if (!this.held.has(id) && !this.decided.has(id)) {
+    for (const id of messageIds.filter((one) => !this.decided.has(one))) {
+      this.watched.delete(id);
+      const item = this.held.get(id);
+      if (item === undefined) {
         this.hold(id, true);
+      } else if (!item.on) {
+        item.on = item.watch = true;
+        void this.settle(id, item);
       }
     }
   }
@@ -91,19 +127,27 @@ export class MailLock {
 
   /**
    * Takes off the locks left by a page that was closed in the middle, with Thunderbird or alone. Called first when the
-   * page starts. Only then is the tag still on Thunderbird's list, so no folder is searched otherwise. The messages
-   * that have one may not be decided yet, and other add-ons still wait for them: `decide` does that first.
+   * page starts. Only then is the tag still on Thunderbird's list, so no folder is searched otherwise, and none either
+   * when that page had only messages left to look at: this one goes on with them. The messages that have a lock may not
+   * be decided yet, and other add-ons still wait for them: `decide` does that first.
    */
   async takeLeftOver(decide: () => Promise<void>): Promise<void> {
     this.listing = this.listing.then(async () => {
-      this.searching = await isListed().then(() => true, () => false);
+      if (!(await isListed().then(() => true, () => false))) {
+        return;
+      }
+      const before = await browser.storage.session.get(SESSION_KEY).then(({ [SESSION_KEY]: value }) => value as Stored | undefined, () => undefined);
+      before?.watched.forEach(([id, item]) => this.held.has(id) || this.watched.set(id, item));
+      this.searching = before?.open !== false;
+      this.listed = true;
+      this.listen(true);
     });
     await this.listing;
+    await this.list();
     if (!this.searching) {
       return;
     }
-    // It stays on the list until the search is over: Thunderbird finds and changes only tags that are there.
-    await this.list();
+    // The tag stays on the list until the search is over: Thunderbird finds and changes only tags that are there.
     await decide().catch(warn);
     try {
       for await (const page of messagePages(await browser.messages.query({ tags: { mode: "any", tags: { [LOCK]: true } } }))) {
@@ -121,7 +165,37 @@ export class MailLock {
     await this.list();
   }
 
-  /** Takes off every lock, and the tag from Thunderbird's list. What takes longer than two seconds goes on by itself. */
+  /** For LOCK_ALARM: looks at the messages whose turn it is, and takes the lock off those that have it again. */
+  async look(): Promise<void> {
+    await this.listing;
+    for (const [id, item] of [...this.watched]) {
+      if (item.at > Date.now() + CONFIRM_MS) {
+        continue;
+      }
+      const tags = await browser.messages.get(id).then((message) => message.tags ?? [], () => null);
+      if (this.watched.get(id) !== item) {
+        continue; // It has got a new lock on purpose, or was moved.
+      }
+      const isBack = tags?.includes(LOCK) === true;
+      if (isBack && !this.held.has(id)) {
+        this.hold(id, false, false);
+      }
+      if (isBack && item.back < REPEATED) {
+        item.back += 1;
+      } else {
+        item.look += 1;
+      }
+      const next = LOOKS_MS[item.look];
+      if (tags === null || next === undefined) {
+        this.watched.delete(id);
+      } else {
+        item.at = Date.now() + next;
+      }
+    }
+    await this.list();
+  }
+
+  /** Takes off every lock. What takes longer than two seconds goes on by itself, and so do the looks at the messages. */
   async stop(): Promise<void> {
     for (const id of [...this.held.keys()]) {
       this.release(id);
@@ -132,8 +206,8 @@ export class MailLock {
     await this.list();
   }
 
-  private hold(id: number, on: boolean): void {
-    const item: Held = { on, running: false, written: !on, gone: false, write: null, lost: [], taken: [], again: 0 };
+  private hold(id: number, on: boolean, watch = true): void {
+    const item: Held = { on, running: false, written: !on, gone: false, write: null, lost: [], taken: [], again: 0, watch };
     this.held.set(id, item);
     void this.settle(id, item);
   }
@@ -141,6 +215,12 @@ export class MailLock {
   private drop(id: number): void {
     this.held.delete(id);
     void this.list();
+  }
+
+  private watch(id: number): void {
+    if (!this.watched.has(id)) {
+      this.watched.set(id, { look: 0, at: Date.now() + (LOOKS_MS[0] ?? 0), back: 0 });
+    }
   }
 
   /** Brings the lock of a message in line with `on`: reads its tags, writes them when they differ, and reads again until they hold. */
@@ -176,38 +256,66 @@ export class MailLock {
     }
     item.running = false;
     if (item.gone ? !item.written : holds && !item.on) {
+      if (!item.gone && item.written && item.watch) {
+        this.watch(id);
+      }
       this.drop(id);
     } else if (!item.gone && !holds) {
       warn("the tags of a message do not hold");
     }
   }
 
-  /** Puts the tag on Thunderbird's list, or takes it off it, as the messages held now need it. */
+  /** Puts the tag on Thunderbird's list, or takes it off it, as the messages need it now, and notes which these are. */
   private list(): Promise<void> {
     this.listing = this.listing
       .then(async () => {
-        const needed = this.held.size > 0 || this.searching;
-        if (needed === this.listed) {
+        const open = this.held.size > 0 || this.searching;
+        const needed = open || this.watched.size > 0;
+        const changed = needed !== this.listed;
+        this.listed = needed;
+        if (needed) {
+          await this.keep({ open, watched: [...this.watched] });
+        }
+        if (!changed) {
           return;
         }
-        this.listed = needed;
-        // Not at the top level of the background as every other listener: they serve only the messages held by this
-        // page, and Thunderbird would start the page for every message that is read, moved or deleted.
-        const { messages } = browser;
-        if (needed) {
-          messages.onUpdated.addListener(this.onUpdated);
-          messages.onMoved.addListener(this.onMoved);
-          messages.onDeleted.addListener(this.onDeleted);
-          await messages.tags.create(LOCK, LOCK, COLOR).catch(isListed);
-        } else {
-          messages.onUpdated.removeListener(this.onUpdated);
-          messages.onMoved.removeListener(this.onMoved);
-          messages.onDeleted.removeListener(this.onDeleted);
-          await messages.tags.delete(LOCK);
-        }
+        this.listen(needed);
+        const { tags } = browser.messages;
+        await (needed ? tags.create(LOCK, LOCK, COLOR).catch(isListed) : tags.delete(LOCK));
       })
       .catch(warn);
     return this.listing;
+  }
+
+  /** Notes for the next page what this one is doing, and has it started for the next look. */
+  private async keep(now: Stored): Promise<void> {
+    const text = JSON.stringify(now);
+    if (text !== this.stored) {
+      this.stored = text;
+      await browser.storage.session.set({ [SESSION_KEY]: JSON.parse(text) as Stored }).catch(warn);
+    }
+    const next = Math.min(...now.watched.map(([, { at }]) => at));
+    if (Number.isFinite(next) && next !== this.alarm) {
+      this.alarm = next;
+      await browser.alarms.create(LOCK_ALARM, { delayInMinutes: Math.max(next - Date.now(), CONFIRM_MS) / 60_000 });
+    }
+  }
+
+  /**
+   * Not at the top level of the background as every other listener: they serve only the messages this page knows, and
+   * Thunderbird would start the page for every message that is read, moved or deleted.
+   */
+  private listen(on: boolean): void {
+    const { onUpdated, onMoved, onDeleted } = browser.messages;
+    if (on) {
+      onUpdated.addListener(this.onUpdated);
+      onMoved.addListener(this.onMoved);
+      onDeleted.addListener(this.onDeleted);
+    } else {
+      onUpdated.removeListener(this.onUpdated);
+      onMoved.removeListener(this.onMoved);
+      onDeleted.removeListener(this.onDeleted);
+    }
   }
 
   /**
@@ -247,6 +355,11 @@ export class MailLock {
             if (copy !== undefined) {
               this.hold(copy.id, false);
             }
+          } else if (this.watched.has(id) && copy !== undefined) {
+            this.watch(copy.id);
+          }
+          if (this.watched.delete(id)) {
+            void this.list();
           }
         }
       })
@@ -259,7 +372,13 @@ export class MailLock {
    */
   private readonly onDeleted = (list: tb.MessageList): void => {
     void collect(list)
-      .then((messages) => messages.filter(({ id }) => this.held.has(id)).forEach(({ id }) => this.drop(id)))
+      .then((messages) =>
+        messages.forEach(({ id }) => {
+          if (this.watched.delete(id) || this.held.has(id)) {
+            this.drop(id);
+          }
+        }),
+      )
       .catch(warn);
   };
 }
