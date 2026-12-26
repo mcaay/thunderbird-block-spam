@@ -7,7 +7,8 @@
 // - Thunderbird writes the tags of a message as a whole list, so two add-ons can wipe each other's: each reads them
 //   again after a moment and repeats until its change holds.
 // - Thunderbird only takes a tag that is on its list of tags. The user is not to see this one there, so it is on the
-//   list only while a message has it.
+//   list only while a message has it: first the tag goes from the message, and once that holds, it goes from the list.
+//   The other way round Thunderbird would not notice that a message lost it, and its open window would go on showing it.
 //
 // No decision waits for any of this, and what fails here is only warned about.
 
@@ -47,6 +48,9 @@ interface Held {
 
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 const warn = (error: unknown): void => console.warn("Block Spam: the lock of new mail for other add-ons", error);
+
+/** Fails when the tag is not on Thunderbird's list. Changes nothing: to read the list would need a further permission. */
+const isListed = (): Promise<void> => browser.messages.tags.update(LOCK, {});
 
 export class MailLock {
   /** The messages that have the lock, are to get it or are losing it, by id. In memory only, see takeLeftOver. */
@@ -92,13 +96,13 @@ export class MailLock {
    */
   async takeLeftOver(decide: () => Promise<void>): Promise<void> {
     this.listing = this.listing.then(async () => {
-      this.searching = await browser.messages.tags.delete(LOCK).then(() => true, () => false);
+      this.searching = await isListed().then(() => true, () => false);
     });
     await this.listing;
     if (!this.searching) {
       return;
     }
-    // Thunderbird finds and changes only tags that are on its list: this one goes back until the search is over.
+    // It stays on the list until the search is over: Thunderbird finds and changes only tags that are there.
     await this.list();
     await decide().catch(warn);
     try {
@@ -111,12 +115,13 @@ export class MailLock {
       }
     } catch (error) {
       warn(error);
+      return; // The tag stays on the list, so the next start searches again.
     }
     this.searching = false;
     await this.list();
   }
 
-  /** Takes off every lock, and the tag from Thunderbird's list. */
+  /** Takes off every lock, and the tag from Thunderbird's list. What takes longer than two seconds goes on by itself. */
   async stop(): Promise<void> {
     for (const id of [...this.held.keys()]) {
       this.release(id);
@@ -124,7 +129,6 @@ export class MailLock {
     for (let read = 0; read < READS && this.held.size > 0; read += 1) {
       await pause(CONFIRM_MS);
     }
-    this.held.clear();
     await this.list();
   }
 
@@ -194,7 +198,7 @@ export class MailLock {
           messages.onUpdated.addListener(this.onUpdated);
           messages.onMoved.addListener(this.onMoved);
           messages.onDeleted.addListener(this.onDeleted);
-          await messages.tags.create(LOCK, LOCK, COLOR);
+          await messages.tags.create(LOCK, LOCK, COLOR).catch(isListed);
         } else {
           messages.onUpdated.removeListener(this.onUpdated);
           messages.onMoved.removeListener(this.onMoved);

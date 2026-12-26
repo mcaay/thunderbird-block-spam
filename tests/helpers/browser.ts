@@ -122,19 +122,22 @@ export class FakeBrowser {
         get: async (id: string) => (id === IDENTITY.id ? IDENTITY : null),
       },
       folders: {
-        query: async (query: { accountId?: string; specialUse?: string[] } = {}) =>
+        query: async (query: { accountId?: string; name?: string; specialUse?: string[] } = {}) =>
           [...FOLDERS, ...this.extraFolders].filter(
             (folder) =>
               (query.accountId === undefined || folder.accountId === query.accountId) &&
+              (query.name === undefined || folder.name === query.name) &&
               (query.specialUse === undefined || query.specialUse.every((use) => folder.specialUse.includes(use))),
           ),
         getFolderInfo: async (folderId: string) => ({ totalMessageCount: (this.folderMessages.get(folderId) ?? []).length }),
       },
       messages: {
-        // Only the lookups by Message-ID and by tag find messages: the date queries of a tick find none.
-        query: async (query: { accountId?: string; headerMessageId?: string; tags?: { tags: Record<string, boolean> } } = {}) =>
+        // Only the lookups by Message-ID, by tag and by subject find messages: the date queries of a tick find none.
+        query: async (query: { accountId?: string; folderId?: string; subject?: string; headerMessageId?: string; tags?: { tags: Record<string, boolean> } } = {}) =>
           query.tags !== undefined
             ? page([...this.folderMessages.values()].flat().filter((message) => Object.keys(query.tags?.tags ?? {}).some((tag) => message.tags?.includes(tag))))
+            : query.subject !== undefined
+            ? page((this.folderMessages.get(query.folderId ?? "") ?? []).filter((message) => message.subject.includes(query.subject ?? "")))
             : query.headerMessageId === undefined
             ? empty
             : page(
@@ -156,6 +159,11 @@ export class FakeBrowser {
             }
             this.tags.add(key);
             return key;
+          },
+          update: async (key: string) => {
+            if (!this.tags.has(key)) {
+              throw new Error("Specified key does not exist");
+            }
           },
           delete: async (key: string) => {
             if (!this.tags.delete(key)) {

@@ -86,6 +86,11 @@ class FakeMail {
           }
           this.listed.add(key);
         },
+        update: async (key: string) => {
+          if (!this.listed.has(key)) {
+            throw new Error("Specified key does not exist");
+          }
+        },
         delete: async (key: string) => {
           if (!this.listed.delete(key)) {
             throw new Error("Specified key does not exist");
@@ -333,6 +338,54 @@ describe("the lock of new mail for other add-ons", () => {
     decided();
     await taken;
     await later();
+    expectClean();
+  });
+
+  it("left over is off every message before its tag goes from the list", async () => {
+    mail.add(1, [LOCK]);
+    mail.add(2, [LOCK]);
+    mail.listed.add(LOCK);
+    const { delete: remove } = mail.api.messages.tags;
+    const left: string[][] = [];
+    mail.api.messages.tags.delete = async (key) => {
+      left.push([...mail.tags(1), ...mail.tags(2)]);
+      return remove(key);
+    };
+    await lock.takeLeftOver(async () => undefined);
+    await later();
+    expect(left).toEqual([[]]);
+    expectClean();
+  });
+
+  it("left over keeps its tag on the list when it cannot be searched for, so that the next start does it", async () => {
+    warn.mockImplementation(() => undefined);
+    mail.add(1, [LOCK]);
+    mail.listed.add(LOCK);
+    const { query } = mail.api.messages;
+    mail.api.messages.query = async () => Promise.reject(new Error("no"));
+    await lock.takeLeftOver(async () => undefined);
+    await later();
+    expect(mail.listed.has(LOCK)).toBe(true);
+    mail.api.messages.query = query;
+    mail.onUpdated.listeners.length = mail.onMoved.listeners.length = mail.onDeleted.listeners.length = 0;
+    await new MailLock().takeLeftOver(async () => undefined);
+    await later();
+    expectClean();
+  });
+
+  it("stays on the list while a message does not lose it, also when the lock is stopped", async () => {
+    warn.mockImplementation(() => undefined);
+    mail.add(1);
+    lock.put([1]);
+    await later();
+    const { update } = mail.api.messages;
+    mail.api.messages.update = async () => undefined; // The server is slow.
+    const stopped = lock.stop();
+    await vi.advanceTimersByTimeAsync(1000);
+    mail.api.messages.update = update;
+    expect([mail.tags(1), mail.listed.has(LOCK)]).toEqual([[LOCK], true]);
+    await later();
+    await stopped;
     expectClean();
   });
 

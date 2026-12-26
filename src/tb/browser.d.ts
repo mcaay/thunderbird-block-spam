@@ -47,6 +47,7 @@ declare namespace tb {
     headerMessageId: string;
     size: number;
     read?: boolean;
+    flagged?: boolean;
     /** The keys of its tags that are on Thunderbird's list of tags. */
     tags?: string[];
     external: boolean;
@@ -152,7 +153,9 @@ declare namespace tb {
       get(identityId: string): Promise<MailIdentity | null>;
     };
     folders: {
-      query(queryInfo?: { accountId?: string; specialUse?: string[] }): Promise<MailFolder[]>;
+      query(queryInfo?: { accountId?: string; name?: string; specialUse?: string[] }): Promise<MailFolder[]>;
+      /** From the folder right above up to the root of the account. */
+      getParentFolders(folderId: string): Promise<MailFolder[]>;
       getFolderInfo(folderId: string): Promise<{ totalMessageCount?: number }>;
       /** Needs the optional accountsFolders permission. */
       create?(folderId: string, childName: string): Promise<MailFolder>;
@@ -162,6 +165,8 @@ declare namespace tb {
         accountId?: string;
         folderId?: string;
         headerMessageId?: string;
+        /** Found anywhere in the subject. */
+        subject?: string;
         fromDate?: Date;
         toDate?: Date;
         tags?: { mode: "all" | "any"; tags: Record<string, boolean> };
@@ -179,10 +184,11 @@ declare namespace tb {
       getFull(messageId: number, options?: { decrypt?: boolean; decodeHeaders?: boolean }): Promise<MessagePart>;
       move(messageIds: number[], folderId: string): Promise<void>;
       /** Needs the messagesUpdate permission. `tags` replaces the whole list; a tag that is not on Thunderbird's list is left out. */
-      update(messageId: number, newProperties: { read?: boolean; tags?: string[] }): Promise<void>;
+      update(messageId: number, newProperties: { read?: boolean; flagged?: boolean; tags?: string[] }): Promise<void>;
       /** Thunderbird's list of tags. Changing it needs the optional messagesTags permission. */
       tags: {
         create(key: string, tag: string, color: string): Promise<string>;
+        update(key: string, updateProperties: { tag?: string; color?: string }): Promise<void>;
         delete(key: string): Promise<void>;
       };
       onNewMailReceived: WebExtEvent<(folder: MailFolder, messages: MessageList) => void>;
