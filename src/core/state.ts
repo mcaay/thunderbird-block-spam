@@ -72,6 +72,8 @@ export interface Meta {
   scanned: ScannedAccount[] | null;
   /** See AppState.scanFrom. */
   scanFrom: number | null;
+  /** See AppState.scanFromUnknown. Missing in meta stored before it. */
+  scanFromUnknown: boolean;
   /** See AppState.mailConsentSeen. */
   mailConsentSeen: boolean;
   /** See AppState.forwardingChangedAt. */
@@ -184,6 +186,11 @@ export class AppState {
   scanned: ScannedAccount[] | null;
   /** The start date of the last complete scan, the user's choice of how far back the contacts go. Null for none. */
   scanFrom: number | null;
+  /**
+   * The record of scans was not written by a scan of this version (taken over from an earlier one, or from an imported
+   * file), so nobody knows whether a start date limited it. Until the next complete scan.
+   */
+  scanFromUnknown: boolean;
   /**
    * Thunderbird was seen to grant one of the permissions to send mail (personal communications, personally
    * identifying information). Where it has data collection permissions, both are needed after this: one missing
@@ -305,6 +312,7 @@ export class AppState {
     this.hostId = parts.meta.hostId;
     this.scanned = parts.meta.scanned;
     this.scanFrom = parts.meta.scanFrom;
+    this.scanFromUnknown = parts.meta.scanFromUnknown;
     this.mailConsentSeen = parts.meta.mailConsentSeen;
     this.forwardingChangedAt = parts.meta.forwardingChangedAt;
     this.joinedAi = parts.meta.joinedAi;
@@ -374,6 +382,7 @@ export class AppState {
         hostId: `urn:uuid:${crypto.randomUUID()}`,
         scanned: migratedScan,
         scanFrom: null,
+        scanFromUnknown: false,
         mailConsentSeen: false,
         forwardingChangedAt: null,
         joinedAi: [],
@@ -398,6 +407,7 @@ export class AppState {
         hostId: asString(record.hostId, "meta.hostId"),
         scanned,
         scanFrom,
+        scanFromUnknown: record.scanFromUnknown === true,
         mailConsentSeen,
         forwardingChangedAt,
         joinedAi: accountIdList(record.joinedAi),
@@ -732,6 +742,7 @@ export class AppState {
   async recordScan(read: readonly ScannedAccount[], from: number | null): Promise<void> {
     this.scanned = withCoverage(this.scanned ?? [], read);
     this.scanFrom = from;
+    this.scanFromUnknown = false;
     await this.saveMeta();
   }
 
@@ -751,6 +762,7 @@ export class AppState {
     // Without a new record of scans (a merge), the record and its dates stay as they are.
     const scanned = next.scanned === undefined ? this.scanned : withCoverage([], next.scanned);
     const scanFrom = next.scanned === undefined || (scanned !== null && scanned.length > 0) ? this.scanFrom : null;
+    const scanFromUnknown = next.scanned === undefined ? this.scanFromUnknown : (scanned ?? []).length > 0;
     const forwardingChangedAt = forwardingOf(next.settings) === forwardingOf(this.settings) ? this.forwardingChangedAt : now;
     // A screening folder the commit sets (an import) counts from now; one an account keeps keeps its time. So does a
     // folder it adds to the monitored folders.
@@ -767,7 +779,7 @@ export class AppState {
       [KEY_SETTINGS]: next.settings,
       [KEY_ENTRIES]: [...next.entries.values()],
       [KEY_ACCESS_POINTS]: next.accessPoints,
-      [KEY_META]: this.metaWith({ scanned, scanFrom, forwardingChangedAt, screeningSince, monitoredSince }),
+      [KEY_META]: this.metaWith({ scanned, scanFrom, scanFromUnknown, forwardingChangedAt, screeningSince, monitoredSince }),
     });
     this.forwardingChangedAt = forwardingChangedAt;
     const changedMeanwhile = JSON.stringify(this.settings) !== JSON.stringify(base);
@@ -795,6 +807,7 @@ export class AppState {
     this.accessPoints = pointsMeanwhile ? this.accessPoints : next.accessPoints;
     this.scanned = scanned;
     this.scanFrom = scanFrom;
+    this.scanFromUnknown = scanFromUnknown;
     this.whiteAdded = true;
     this.refreshDerived();
     if (changedMeanwhile) {
@@ -815,6 +828,7 @@ export class AppState {
   /** Replaces the record of what scans read. Empty forgets every scan (an earlier installation without an account to scan). */
   async setScanned(scanned: readonly ScannedAccount[]): Promise<void> {
     this.scanned = withCoverage([], scanned);
+    this.scanFromUnknown = scanned.length > 0;
     if (scanned.length === 0) {
       this.scanFrom = null;
     }
@@ -865,6 +879,7 @@ export class AppState {
       hostId: this.hostId,
       scanned: this.scanned,
       scanFrom: this.scanFrom,
+      scanFromUnknown: this.scanFromUnknown,
       mailConsentSeen: this.mailConsentSeen,
       forwardingChangedAt: this.forwardingChangedAt,
       joinedAi: this.joinedAi,

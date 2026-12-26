@@ -108,7 +108,7 @@ function safeServices(value: unknown): unknown {
  * previous check, when forwarding was changed, whether consent was seen). The installation id (`hostId`), which names
  * this installation at OpenAI and rescues nothing, is left out, and so is any field not named here.
  */
-const META_FIELDS = ["lastTick", "scanned", "scanFrom", "mailConsentSeen", "forwardingChangedAt", "joinedAi", "joinedNotice", "screeningSince"] as const;
+const META_FIELDS = ["lastTick", "scanned", "scanFrom", "scanFromUnknown", "mailConsentSeen", "forwardingChangedAt", "joinedAi", "joinedNotice", "screeningSince"] as const;
 
 function safeMeta(meta: unknown): unknown {
   if (!isRecord(meta)) {

@@ -2850,7 +2850,7 @@ describe("the scan of the sent mail, remembered", () => {
       lastTick: expect.any(Number),
       hostId: "urn:uuid:host",
       scanned: [{ accountId: "account1", folders: ["/Sent"] }],
-      scanFrom: null,
+      scanFrom: null, scanFromUnknown: true,
       mailConsentSeen: false,
       forwardingChangedAt: null,
       // Protected as before, not newly: nothing is announced.
@@ -4515,6 +4515,27 @@ describe("what the owner's other add-ons ask", () => {
     expect(await (await setup({ [KEY_META]: SCANNED_META })).ask({ ...question, accountId: "unknown" })).toEqual({ whitelisted: false, complete: false });
     expect(await (await setup({ [KEY_META]: { ...SCANNED_META, scanned: [] } })).ask(question)).toEqual({ whitelisted: false, complete: false });
     expect(await (await setup({ [KEY_META]: { ...SCANNED_META, scanned: [{ accountId: "account1", folders: ["/Old"] }] } })).ask(question)).toEqual({ whitelisted: false, complete: false });
+  });
+
+  it("does not call the list complete when a start date limited the scan, or may have, until everything is scanned", async () => {
+    const question = { type: "isWhitelisted", address: "old@customer.example", accountId: "account1" };
+    const from = Date.UTC(2026, 0, 1);
+    // By a start date; by a record of an earlier version, of which nobody knows the start date.
+    const { scanned: _none, ...earlier } = SCANNED_META;
+    for (const stored of [{ [KEY_META]: { ...SCANNED_META, scanFrom: from } }, { [KEY_META]: earlier, [KEY_ENTRIES]: [{ ...entry("white", "domain", "friend.example"), source: "scan" }] }]) {
+      const { fake, background, ask } = await setup(stored);
+      fake.folderMessages.set("f-sent", [{ ...FakeBrowser.header(1, "me@mycompany.example", "f-sent"), recipients: ["anna@client.example"] }]);
+      await settle();
+      expect(await ask(question)).toEqual({ whitelisted: false, complete: false });
+      expect(await ask({ ...question, address: "x@friend.example" })).toEqual({ whitelisted: true, complete: false });
+      await background.send("startScan", { from, to: null });
+      await settle();
+      expect(await ask(question)).toMatchObject({ complete: false });
+      await background.send("startScan", { from: null, to: null });
+      await settle();
+      expect(await ask(question)).toEqual({ whitelisted: false, complete: true });
+      expect(fake.storage[KEY_META]).toMatchObject({ scanFrom: null, scanFromUnknown: false });
+    }
   });
 
   it("knows nothing for sure while its stored data is not valid", async () => {

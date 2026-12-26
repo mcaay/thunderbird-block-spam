@@ -551,8 +551,8 @@ browser.runtime.onMessageExternal.addListener((message, sender) => {
 
 /**
  * Whether an address is on the white list, by itself or by its domain, in the lists that hold for this account, or for
- * any account when none is named. `complete`: every Sent folder of the account was read by a scan and is still read, so
- * that somebody who is not on the list is a stranger. Mail that is sent is always learned from.
+ * any account when none is named. `complete`: every Sent folder of the account was read by a scan without a start date
+ * and is still read, so that somebody who is not on the list is a stranger. Mail that is sent is always learned from.
  */
 async function isWhitelisted(address: unknown, accountId: unknown): Promise<{ whitelisted: boolean; complete: boolean }> {
   await ready;
@@ -564,9 +564,11 @@ async function isWhitelisted(address: unknown, accountId: unknown): Promise<{ wh
   const { accountIds, sent, noSent } = await sentFacts(state);
   const asked = typeof accountId === "string" ? [accountId] : accountIds;
   const unread = [...unscannedAccounts(accountIds, sent, state.scanned ?? []), ...noSent];
+  // Whoever was written to only before the start date is not on the list, and no stranger either.
+  const whole = state.scanFrom === null && !state.scanFromUnknown;
   return {
     whitelisted: asked.some((id) => matchSender(state.entries, sender, id)?.list === "white"),
-    complete: asked.length > 0 && asked.every((id) => accountIds.includes(id) && !unread.includes(id) && engine.readsSent(id)),
+    complete: whole && asked.length > 0 && asked.every((id) => accountIds.includes(id) && !unread.includes(id) && engine.readsSent(id)),
   };
 }
 

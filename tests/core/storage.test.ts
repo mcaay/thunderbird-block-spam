@@ -803,6 +803,21 @@ describe("settings and state", () => {
     expect(older.meta.screeningSince.a1 ?? 0).toBe(0);
   });
 
+  it("knows no start date of scans it took from an imported file, until a complete scan of its own", async () => {
+    const { state, store } = await makeState();
+    const scanned = [{ accountId: "a1", folders: ["/Sent"] }];
+    const all = () => ({ settings: state.settings, entries: new Map(state.entries), accessPoints: state.accessPoints });
+    expect(state.scanFromUnknown).toBe(false);
+    await state.commit({ ...all(), scanned }, NOW);
+    expect((await reload(store)).scanFromUnknown).toBe(true);
+    await state.commit(all(), NOW); // A merge leaves the record as it is.
+    expect(state.scanFromUnknown).toBe(true);
+    await state.recordScan(scanned, null);
+    expect((await reload(store)).scanFromUnknown).toBe(false);
+    await state.commit({ ...all(), scanned: [] }, NOW);
+    expect(state.scanFromUnknown).toBe(false);
+  });
+
   it("trusts nobody whose mail an AI service let pass unless the user chose it, also with settings stored before the switch existed", () => {
     const { trustPassedSenders, ...older } = defaultSettings(NOW);
     expect(trustPassedSenders).toBe(false);
