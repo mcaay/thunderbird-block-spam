@@ -1,8 +1,8 @@
-// Incoming mail: how often mail is checked, whether mail moved to Spam is marked read, which accounts are protected, their
-// monitored folders, and what happens to mail without an AI verdict. The
-// screening folder of each account is the dependent part of the option that moves such
-// mail there: it stands under the menu, and only while that option is chosen. Under the
-// menu the pane says what the choice does right now, and guards it with "scan first".
+// Incoming mail: how often mail is checked, whether mail moved to Spam is marked read, whether other add-ons can wait
+// for the decision, which accounts are protected, their monitored folders, and what happens to mail without an AI
+// verdict. The screening folder of each account is the dependent part of the option that moves such mail there: it
+// stands under the menu, and only while that option is chosen. Under the menu the pane says what the choice does right
+// now, and guards it with "scan first".
 
 import type { SettingsPatch } from "../../core/edit";
 import { accountAsksAi, accountProtected, accountWaitsForScan, folderCandidates, mayJoin, screeningFolderPaths } from "../../core/folders";
@@ -10,6 +10,7 @@ import { folderKey } from "../../core/ports";
 import { aiHealth } from "../../core/stats";
 import type { Settings } from "../../core/types";
 import { t, tCode, tn } from "../../tb/i18n";
+import { LOCK_PERMISSION } from "../../tb/lock";
 import { send } from "../../tb/protocol";
 import { beforeScanText, noVerdictOutcomeText, whereText } from "../../tb/stateText";
 import { addressed, bar, button, byId, checkRow, closeButton, description, errorText, guard, h, inlineStatus, option, reconcile, removedRows, replace, scanQuestion, setUnavailable, whileBusy } from "../dom";
@@ -98,6 +99,21 @@ export function incomingSection(shell: Shell): Section {
   periodic.input.setAttribute("aria-describedby", "periodic-hint");
   const junkRead = checkRow("junk-read-switch", t("junkReadLabel"), (checked) => void guard(() => update({ markJunkRead: checked })));
   junkRead.input.setAttribute("aria-describedby", "junk-read-hint");
+  /** Whether new mail is locked for other add-ons is the permission itself: there is no setting next to it that could say otherwise. */
+  const lock = checkRow("lock-switch", t("lockLabel"), (checked) => {
+    // Asked for while the click is being handled: nothing may be awaited before the request.
+    const change = checked ? browser.permissions.request({ permissions: [LOCK_PERMISSION] }) : send("stopLock", {});
+    void guard(() => change).finally(showLock);
+  });
+  lock.input.setAttribute("aria-describedby", "lock-hint");
+  const showLock = (): void => {
+    void browser.permissions
+      .contains({ permissions: [LOCK_PERMISSION] })
+      .then((allowed) => {
+        lock.input.checked = allowed;
+      })
+      .catch(() => undefined);
+  };
 
   replace(
     root,
@@ -108,6 +124,8 @@ export function incomingSection(shell: Shell): Section {
     h("div", { class: "description indent", id: "periodic-hint", text: t("periodicHint") }),
     junkRead.row,
     h("div", { class: "description indent", id: "junk-read-hint", text: t("junkReadHint") }),
+    lock.row,
+    h("div", { class: "description indent", id: "lock-hint", text: t("lockHint") }),
     // The choice every user makes stands first. The list that grows with the accounts follows it.
     h("h2", { text: t("noVerdictTitle") }),
     // First which mail this is, then the question, then what the chosen answer needs.
@@ -403,6 +421,7 @@ export function incomingSection(shell: Shell): Section {
       noVerdict.value = settings.noVerdictAction;
       periodic.input.checked = settings.periodicCheck;
       junkRead.input.checked = settings.markJunkRead;
+      showLock();
       drawChoice(next);
       noAccounts.hidden = next.accounts.length > 0;
       // The folders belong to the one option that uses them. Without a mail account there is no folder to choose either.

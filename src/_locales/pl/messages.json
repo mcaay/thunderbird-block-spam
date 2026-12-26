@@ -2072,6 +2072,12 @@
   "junkReadHint": {
     "message": "Wtedy nie jest widoczna w Spamie jako nieprzeczytana. Gdy cofniesz decyzję, przyciskiem Cofnij albo w logu, wiadomość znów jest nieprzeczytana."
   },
+  "lockLabel": {
+    "message": "Pozwól innym dodatkom poczekać na decyzję"
+  },
+  "lockHint": {
+    "message": "Dla dodatków, które też zajmują się nową pocztą i znają ten znak, na przykład tłumaczących wiadomości: dzięki temu nie ruszają spamu. Nowa wiadomość ma etykietę „lock1.0”, dopóki Block Spam nie podejmie o niej decyzji. Thunderbird zapyta, czy Block Spam może tworzyć i usuwać etykiety; Twoje etykiety pozostają bez zmian. Bez takiego dodatku nie jest to potrzebne."
+  },
   "statusNoPeriodic": {
     "message": "Sprawdzanie co 5 minut jest wyłączone."
   },

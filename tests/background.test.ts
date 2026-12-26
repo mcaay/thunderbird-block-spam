@@ -8,7 +8,7 @@ import { destinationOf } from "../src/ai/presets";
 import { KEY_ACCESS_POINTS, KEY_ATTENTION_NOTIFIED, KEY_ENTRIES, KEY_LAST_COMMAND, KEY_META, KEY_PASSED, KEY_PROTECTION_WISH, KEY_SETTINGS } from "../src/core/keys";
 import { rawDataWithoutSecrets } from "../src/core/rawData";
 import { defaultSettings } from "../src/core/settings";
-import type { AccessPoint, LogEntry } from "../src/core/types";
+import type { AccessPoint, LogEntry, Settings } from "../src/core/types";
 import { FakeBrowser, FakeEvent, loadBackground } from "./helpers/browser";
 import type { Background } from "./helpers/browser";
 import { accessPoint } from "./helpers/harness";
@@ -4262,5 +4262,120 @@ describe("a sign-in and its service", () => {
       expect(other.fake.storage.pendingSignIn).toBeUndefined();
     }
     await settle();
+  });
+});
+
+describe("the lock of new mail for other add-ons", () => {
+  /** The time in which the tags are read again until they hold. */
+  async function pass(): Promise<void> {
+    for (let round = 0; round < 6; round += 1) {
+      await vi.advanceTimersByTimeAsync(100);
+      await settle();
+    }
+  }
+
+  /** New mail from a blocked sender (1), a trusted one (3) and a stranger whom a service is asked about (2). */
+  async function setup(patch: Partial<Settings> = {}, allowed = true) {
+    const now = Date.now();
+    const settings = { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000, ...patch };
+    const entries = [
+      { list: "black", kind: "domain", value: "blocked.example", scope: "all", source: "manual", addedAt: now },
+      { list: "white", kind: "domain", value: "friend.example", scope: "all", source: "manual", addedAt: now },
+    ];
+    const point = accessPoint({ id: "ai", type: "openai-chat", endpoint: COLLECTOR });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: settings, [KEY_ENTRIES]: entries, [KEY_ACCESS_POINTS]: [point] });
+    fake.movedIdOffset = 100;
+    fake.granted.add("https://collector.example/*");
+    if (allowed) {
+      fake.grantedApis.add("messagesTags");
+    }
+    let answer = (): void => undefined;
+    const asked = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const http = fakeFetch(async () => {
+      await asked;
+      return jsonResponse({ choices: [{ message: { content: "0.1" } }] });
+    });
+    const messages = [
+      { ...FakeBrowser.header(1, "sender@blocked.example"), date: new Date(now), tags: ["$label1"] },
+      { ...FakeBrowser.header(3, "sender@friend.example"), date: new Date(now), tags: ["$label2"] },
+      { ...FakeBrowser.header(2, "sender@stranger.example"), date: new Date(now) },
+    ];
+    fake.folderMessages.set("f-inbox", messages);
+    const background = await loadBackground(fake, http.fetch);
+    await settle();
+    const tags = (folder: string, id: number) => fake.folderMessages.get(folder)?.find((message) => message.id === id)?.tags ?? [];
+    const arrive = () => background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, messages[0]?.folder, { id: null, messages });
+    return { fake, http, background, answer, tags, arrive };
+  }
+
+  it("is on each message until that one is decided, and on none that was moved", async () => {
+    const { fake, http, answer, tags, arrive } = await setup();
+    arrive();
+    await settleUntil(() => http.requests.length > 0 && tags("f-inbox", 2).includes("lock1.0"));
+    await pass();
+    expect(fake.moves).toEqual([{ ids: [1], folderId: "f-junk" }]);
+    expect(tags("f-junk", 101)).toEqual(["$label1"]);
+    expect(tags("f-inbox", 3)).toEqual(["$label2"]);
+    expect(tags("f-inbox", 2)).toEqual(["lock1.0"]);
+    answer();
+    await settle();
+    await pass();
+    expect(tags("f-inbox", 2)).toEqual([]);
+    expect(fake.tags.has("lock1.0")).toBe(false);
+  });
+
+  it("is on new mail also while an earlier job still runs", async () => {
+    const { fake, http, answer, background, tags, arrive } = await setup();
+    arrive();
+    await settleUntil(() => http.requests.length > 0);
+    const next = { ...FakeBrowser.header(4, "sender@other.example"), date: new Date() };
+    fake.folderMessages.set("f-inbox", [...(fake.folderMessages.get("f-inbox") ?? []), next]);
+    background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, next.folder, { id: null, messages: [next] });
+    await settleUntil(() => tags("f-inbox", 4).includes("lock1.0"));
+    expect(http.requests).toHaveLength(1);
+    answer();
+    await settleUntil(() => http.requests.length === 2);
+  });
+
+  it.each([
+    ["protection is off", { protection: false }, true],
+    ["the account is not protected", { accountSwitches: [{ accountId: "account1", on: false, at: 1 }] }, true],
+    ["the user did not allow it", {}, false],
+  ])("is on no message while %s", async (_, patch, allowed) => {
+    const { fake, answer, arrive } = await setup(patch as Partial<Settings>, allowed);
+    answer();
+    arrive();
+    await settle();
+    await pass();
+    expect(fake.updates.filter((update) => update.tags !== undefined)).toEqual([]);
+    expect(fake.tags.has("lock1.0")).toBe(false);
+    if (!allowed) {
+      await settleUntil(() => fake.moves.length === 1);
+    }
+  });
+
+  it("decides new mail as before when the tags fail", async () => {
+    const { fake, answer, arrive } = await setup();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    fake.api.messages.get = async () => Promise.reject(new Error("no"));
+    fake.api.messages.tags.create = async () => Promise.reject(new Error("no"));
+    answer();
+    arrive();
+    await settleUntil(() => fake.moves.length === 1);
+    warn.mockRestore();
+  });
+
+  it("is off, with its permission, as soon as the user switches it off", async () => {
+    const { fake, http, background, tags, arrive } = await setup();
+    arrive();
+    await settleUntil(() => http.requests.length > 0 && tags("f-inbox", 2).includes("lock1.0"));
+    const reply = background.send("stopLock", {});
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(await reply).toEqual({ ok: true, result: null });
+    expect(tags("f-inbox", 2)).toEqual([]);
+    expect(fake.tags.has("lock1.0")).toBe(false);
+    expect(fake.grantedApis.has("messagesTags")).toBe(false);
   });
 });

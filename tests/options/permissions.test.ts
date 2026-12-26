@@ -22,7 +22,7 @@ type Behaviour = (request: Request) => Promise<boolean>;
 let requests: Request[] = [];
 let behaviour: Behaviour = async () => true;
 let granted: Request = { data_collection: [] };
-let optional: string[] | undefined = ["accountsFolders", "webRequest"];
+let optional: string[] | undefined = ["accountsFolders", "messagesTags", "webRequest"];
 /** What the page asked the background. */
 let messages: unknown[] = [];
 
@@ -53,7 +53,7 @@ beforeEach(() => {
   messages = [];
   behaviour = async () => true;
   granted = { data_collection: [] };
-  optional = ["accountsFolders", "webRequest"];
+  optional = ["accountsFolders", "messagesTags", "webRequest"];
   installFakeBrowser();
   resetPermissionSupport();
 });
@@ -70,7 +70,7 @@ describe("permission support detection", () => {
 
   it("detects a Thunderbird without them", async () => {
     granted = { origins: [], permissions: [] };
-    optional = ["accountsFolders"];
+    optional = ["accountsFolders", "messagesTags"];
     await detectPermissionSupport();
     expect(permissionSupport()).toEqual({ dataCollection: false, webRequest: false });
   });
@@ -125,7 +125,7 @@ describe("requestAccess", () => {
   });
 
   it("leaves webRequest and the loopback address out where Thunderbird does not offer it", async () => {
-    optional = ["accountsFolders"];
+    optional = ["accountsFolders", "messagesTags"];
     await detectPermissionSupport();
     await requestAccess([...OPENAI, LOOPBACK_ORIGIN], ["webRequest"]);
     expect(requests).toEqual([{ origins: OPENAI, permissions: [], data_collection: [...DATA_COLLECTION] }]);

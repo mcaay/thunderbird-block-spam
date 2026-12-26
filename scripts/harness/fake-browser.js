@@ -359,7 +359,7 @@
       id: ADDON_ID,
       lastError: null,
       getURL: (path) => path,
-      getManifest: () => ({ version: "0.0.0", name: "Block Spam", optional_permissions: ["accountsFolders", "webRequest"] }),
+      getManifest: () => ({ version: "0.0.0", name: "Block Spam", optional_permissions: ["accountsFolders", "messagesTags", "webRequest"] }),
       getPlatformInfo: async () => ({ os: "harness" }),
       openOptionsPage: async () => log("openOptionsPage"),
       sendMessage: async (message) => {

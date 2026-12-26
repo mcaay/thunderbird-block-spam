@@ -78,6 +78,7 @@ import { BUNDLED_PUBLIC_DOMAINS } from "./data/publicDomains";
 import { DATA_COLLECTION } from "./tb/dataCollection";
 import { stringsLocale, t, tCode, tn, useLanguage } from "./tb/i18n";
 import { hold, withKeepAlive } from "./tb/keepAlive";
+import { LOCK_PERMISSION, MailLock } from "./tb/lock";
 import { collect, messagePages, messagesOfTab, ThunderbirdMail } from "./tb/mail";
 import { commandLines, undoneLines } from "./tb/commandText";
 import { noVerdictOutcomeText, problemNames, servicesOutcomeText, wishOutcomeText } from "./tb/stateText";
@@ -111,6 +112,9 @@ type StoredSignIn = PendingSignIn & { url: string; afterScan?: boolean | null };
 const store = new BrowserStore();
 const mail = new ThunderbirdMail();
 const queue = new SerialQueue();
+/** Lets other add-ons wait until Block Spam has decided about a new message. */
+const lock = new MailLock();
+void lock.takeLeftOver();
 /** Every request goes to an AI service or the ChatGPT sign-in: without Thunderbird's cookies, and asking for English. */
 const httpFetch = (url: string, init?: RequestInit): Promise<Response> => fetch(url, privateInit(init));
 
@@ -274,6 +278,7 @@ async function start(): Promise<void> {
         return destination === null || approved.has(destination);
       },
       now: Date.now,
+      decided: (messageId, moved) => lock.release(messageId, moved),
       warn: (message, error) => console.warn(`Block Spam: ${message}`, error ?? ""),
     });
     app = { state, engine, ai };
@@ -428,8 +433,51 @@ browser.messages.onNewMailReceived.addListener((folder, list) => {
   if (accountId === undefined) {
     return;
   }
-  mailJob((engine) => engine.handleNewMail({ accountId, path: folder.path }, messagePages(list)));
+  const ref: FolderRef = { accountId, path: folder.path };
+  // Read now, and not when the jobs before this one are done: other add-ons wait only a second for the locks.
+  const pages: MessageInfo[][] = [];
+  const locks: Promise<number[]>[] = [];
+  const read = (async () => {
+    for await (const page of messagePages(list)) {
+      pages.push(page);
+      locks.push(lockNewMail(ref, page));
+    }
+  })();
+  read.catch(() => undefined); // The job below meets the error, after the pages before it.
+  mailJob((engine) =>
+    engine.handleNewMail(
+      ref,
+      (async function* () {
+        await read.catch(() => undefined);
+        yield* pages;
+        await read;
+      })(),
+    ),
+  );
+  // A message that was not decided after all (protection was switched off, it arrived long ago) loses its lock here.
+  queue.add(async () => {
+    void read
+      .catch(() => undefined)
+      .then(() => Promise.all(locks))
+      .then((ids) => ids.flat().forEach((id) => lock.release(id)));
+  });
 });
+
+/** Locks the messages of a page of new mail that Block Spam will decide about. Returns their ids. */
+async function lockNewMail(folder: FolderRef, page: readonly MessageInfo[]): Promise<number[]> {
+  try {
+    if (!(await lock.allowed())) {
+      return [];
+    }
+    await ready;
+    const ids = app === null || resetting ? [] : await app.engine.willDecide(folder, page);
+    lock.put(ids);
+    return ids;
+  } catch (error) {
+    console.warn("Block Spam: new mail could not be locked for other add-ons", error);
+    return [];
+  }
+}
 
 // After the start: the setting is known only then. A start that follows a repair of stored data sets it again.
 void ready.then(syncAlarm).catch((error) => console.error("Block Spam: the alarm could not be set", error));
@@ -2485,6 +2533,12 @@ const handlers: Handlers = {
     return null;
   },
 
+  async stopLock() {
+    await lock.stop();
+    await giveBack({ permissions: [LOCK_PERMISSION] });
+    return null;
+  },
+
   async createScreeningFolder({ accountId: rawAccountId }) {
     const accountId = asString(rawAccountId, "accountId");
     // The page asked for the right to create folders for this click: it goes back once no folder is being made.
@@ -3101,6 +3155,7 @@ const handlers: Handlers = {
       unconfirmed = [...new Set([...(await revokeAll([...sessions, ...pending])), ...late])];
       signInsEnded = sessions.length > 0 || pending.length > 0 || unconfirmed.length > 0;
       await store.clear();
+      await lock.stop();
       kept = await releaseEverything();
       app = null;
       await (ready = start());

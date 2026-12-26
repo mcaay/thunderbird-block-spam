@@ -47,6 +47,8 @@ declare namespace tb {
     headerMessageId: string;
     size: number;
     read?: boolean;
+    /** The keys of its tags that are on Thunderbird's list of tags. */
+    tags?: string[];
     external: boolean;
     folder?: MailFolder;
   }
@@ -161,9 +163,11 @@ declare namespace tb {
         headerMessageId?: string;
         fromDate?: Date;
         toDate?: Date;
+        tags?: { mode: "all" | "any"; tags: Record<string, boolean> };
         messagesPerPage?: number;
       }): Promise<MessageList>;
       list(folderId: string): Promise<MessageList>;
+      get(messageId: number): Promise<MessageHeader>;
       continueList(messageListId: string): Promise<MessageList>;
       abortList(messageListId: string): Promise<void>;
       listAttachments(messageId: number): Promise<MessageAttachment[]>;
@@ -171,9 +175,18 @@ declare namespace tb {
       /** `decrypt: false` returns encrypted parts as they are. */
       getFull(messageId: number, options?: { decrypt?: boolean; decodeHeaders?: boolean }): Promise<MessagePart>;
       move(messageIds: number[], folderId: string): Promise<void>;
-      /** Needs the messagesUpdate permission. */
-      update(messageId: number, newProperties: { read?: boolean }): Promise<void>;
+      /** Needs the messagesUpdate permission. `tags` replaces the whole list; a tag that is not on Thunderbird's list is left out. */
+      update(messageId: number, newProperties: { read?: boolean; tags?: string[] }): Promise<void>;
+      /** Thunderbird's list of tags. Changing it needs the optional messagesTags permission. */
+      tags: {
+        create(key: string, tag: string, color: string): Promise<string>;
+        delete(key: string): Promise<void>;
+      };
       onNewMailReceived: WebExtEvent<(folder: MailFolder, messages: MessageList) => void>;
+      onUpdated: WebExtEvent<(message: MessageHeader, changed: { tags?: string[] }, old: { tags?: string[] }) => void>;
+      /** The messages as they were and as they are now, in the same order. */
+      onMoved: WebExtEvent<(original: MessageList, moved: MessageList) => void>;
+      onDeleted: WebExtEvent<(messages: MessageList) => void>;
     };
     messengerUtilities: {
       parseMailboxString(mailboxString: string): Promise<ParsedMailbox[]>;

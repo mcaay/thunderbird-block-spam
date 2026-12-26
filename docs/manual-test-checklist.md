@@ -382,3 +382,11 @@ Block and trust:
 - [ ] Lists: the lead says what the white list and the black list do and that an address entry beats a domain entry; "Learn more" starts with how a sender is matched.
 - [ ] Incoming mail, an account without a screening folder: "... stays where it is until you choose or create a folder below." The warning on the Overview has the button "Set up the folder" (or "Set up the folders"). The bar "Mail without an AI verdict is now moved ..." has the button "Show the setting".
 - [ ] Polish log and popup: "przeniesiono do folderu do sprawdzenia"; observed decisions read "trafiłaby do folderu Spam", "trafiłaby do folderu do sprawdzenia", "trafiłaby do Odebranych".
+
+## The lock of new mail for other add-ons
+
+- [ ] Incoming mail, tick "Let other add-ons wait for the decision": Thunderbird asks to allow creating and deleting tags. Declined, the box is unticked again. Allowed, a new message from an unknown sender carries the tag "lock1.0" while the AI service is asked, and has none afterwards; the list of tags in the settings of Thunderbird does not show it then. Untick it: the permission is gone from the Add-ons Manager.
+- [ ] The same on an IMAP account with a message that is moved to Spam: the copy in the Spam folder has no tag "lock1.0", also when another new message is being decided (only then does Thunderbird show a tag that was left).
+- [ ] Two profiles on one IMAP mailbox, both with the box ticked: after a spam message and a wanted one were decided in both, neither message has the tag in either profile. Neither profile searches all folders after that: "lock1.0" is not left on the list of tags.
+- [ ] Close Thunderbird while a message has the tag and start it again: the message has none within a minute, and the list of tags does not show it.
+- [ ] Start Thunderbird with new mail waiting on the server: the new messages get the tag within a second of their arrival in the Inbox. When it takes longer, an add-on that waits can go first: write down how long.

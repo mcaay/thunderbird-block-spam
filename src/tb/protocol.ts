@@ -87,6 +87,8 @@ export interface Requests {
   undoLogAction: { request: { undo: LogActionUndo }; result: { move: MoveResult; failure: string; kept: string[] } };
   startScan: { request: { from: number | null; to: number | null }; result: null };
   cancelScan: { request: Record<string, never>; result: null };
+  /** Stops locking new mail for other add-ons (see tb/lock.ts) and gives its permission back. Switched on by granting it. */
+  stopLock: { request: Record<string, never>; result: null };
   createScreeningFolder: { request: { accountId: string }; result: { path: string } };
   /**
    * The editor's Save. `approved`: the destination (see destinationOf) its consent dialog named, or that was agreed to

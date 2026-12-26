@@ -293,7 +293,9 @@ describe("manifest of the main add-on", () => {
     expect([...(manifest.permissions as string[])].sort()).toEqual(
       ["accountsRead", "messagesRead", "messagesMove", "messagesUpdate", "compose", "storage", "alarms", "notifications", "menus"].sort(),
     );
-    expect([...(manifest.optional_permissions as string[])].sort()).toEqual(["accountsFolders", "webRequest"]);
+    expect([...(manifest.optional_permissions as string[])].sort()).toEqual(["accountsFolders", "messagesTags", "webRequest"]);
+    // Never a required one: Thunderbird holds an update back until the user agrees to a new required permission.
+    expect(manifest.permissions).not.toContain("messagesTags");
     expect(manifest.host_permissions).toBeUndefined();
     expect(manifest.optional_host_permissions).toEqual(["https://*/*", "http://localhost/*", "http://127.0.0.1/*"]);
   });

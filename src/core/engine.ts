@@ -67,6 +67,11 @@ interface EngineDeps {
   /** True while the user's agreement covers the route a request of this service takes. Asked last before a request goes. */
   routeApproved: (point: AccessPoint) => boolean;
   now: () => number;
+  /**
+   * Told as soon as an incoming message is decided, left alone or left for a later check, and whether it was moved: add-ons that
+   * wait for the decision (see tb/lock.ts) can go on.
+   */
+  decided?: (messageId: number, moved: boolean) => void;
   /** Non-fatal problems, for the console. */
   warn?: (message: string, error?: unknown) => void;
 }
@@ -500,9 +505,28 @@ export class Engine {
    * Whether new mail of this folder is handled now: protection is on, and the folder is a monitored folder of a
    * protected account, as the settings are now.
    */
-  private monitors(context: Context, folder: FolderRef): boolean {
+  private monitors(context: Pick<Context, "inboxes">, folder: FolderRef): boolean {
     const { settings } = this.deps.state;
     return settings.protection && resolveProtectedFolders(context.inboxes, settings).some((candidate) => sameFolder(candidate, folder));
+  }
+
+  /**
+   * The ids of the new messages of a folder that will be decided, as handleNewMail asks before it reads one. When a
+   * message arrived is told only by its headers: one that is left alone for that is among them.
+   */
+  async willDecide(folder: FolderRef, messages: readonly MessageInfo[]): Promise<number[]> {
+    const { state, mail, now } = this.deps;
+    if (!state.settings.protection || !this.monitors({ inboxes: await mail.specialFolders("inbox") }, folder)) {
+      return [];
+    }
+    const ids: number[] = [];
+    for (const message of messages) {
+      const { id, done } = await this.seen("in", message);
+      if (!done && state.tries.unreadableDue(id, now())) {
+        ids.push(message.id);
+      }
+    }
+    return ids;
   }
 
   private decisionDeps(context: Context, sent: Dispatch[]): DecisionDeps {
@@ -1025,10 +1049,12 @@ export class Engine {
           if (arrival === 0) {
             // Nothing tells when it arrived: the Date does, as the date window of the periodic check takes it.
             if (message.date !== 0 && message.date < protectionOnAt) {
+              this.deps.decided?.(message.id, false);
               continue;
             }
           } else if (arrivedOutside(arrival, message.date, protectionOnAt, started, false)) {
             old.push(seen.id);
+            this.deps.decided?.(message.id, false);
             continue;
           }
           tried.add(seen.id);
@@ -1080,6 +1106,8 @@ export class Engine {
         observed: state.settings.observation,
       });
     }
+    // A message that waits for a later check holds nobody up either: that can be a day away, and may never decide it.
+    this.deps.decided?.(message.id, !isDeferred(entry) && entry.action !== "none" && entry.observed !== true);
     if (isDeferred(entry)) {
       // What was counted for a message that waits for the next check (a text that could not be read, the message a reply
       // answers) is stored now, so that the next check goes on from it, also after an unload of the background page. A

@@ -55,7 +55,9 @@ export class FakeBrowser {
   readonly folderMessages = new Map<string, tb.MessageHeader[]>();
   readonly moves: { ids: number[]; folderId: string }[] = [];
   /** Every messages.update, in order. */
-  readonly updates: { id: number; read?: boolean }[] = [];
+  readonly updates: { id: number; read?: boolean; tags?: string[] }[] = [];
+  /** Thunderbird's list of tags. */
+  readonly tags = new Set<string>(["$label1", "$label2"]);
   /** The names of the alarms that are set. */
   readonly alarms = new Set<string>();
   readonly openedTabs: string[] = [];
@@ -82,6 +84,10 @@ export class FakeBrowser {
   menuItems: { id?: string; parentId?: string; title?: string; type?: string; contexts?: string[] }[] = [];
   /** Messages the background sent to open pages. */
   readonly pageEvents: unknown[] = [];
+  /** Thunderbird gives a moved message a new id. Here it keeps its own unless a test sets how far the new one is. */
+  movedIdOffset = 0;
+  /** Fired by messages.move. */
+  readonly onMoved = new FakeEvent();
   readonly api: tb.Browser;
 
   private readonly lists = new Map<string, tb.MessageHeader[]>();
@@ -118,15 +124,38 @@ export class FakeBrowser {
         getFolderInfo: async (folderId: string) => ({ totalMessageCount: (this.folderMessages.get(folderId) ?? []).length }),
       },
       messages: {
-        // Only the lookup by Message-ID finds messages: the date queries of a tick find none.
-        query: async (query: { accountId?: string; headerMessageId?: string } = {}) =>
-          query.headerMessageId === undefined
+        // Only the lookups by Message-ID and by tag find messages: the date queries of a tick find none.
+        query: async (query: { accountId?: string; headerMessageId?: string; tags?: { tags: Record<string, boolean> } } = {}) =>
+          query.tags !== undefined
+            ? page([...this.folderMessages.values()].flat().filter((message) => Object.keys(query.tags?.tags ?? {}).some((tag) => message.tags?.includes(tag))))
+            : query.headerMessageId === undefined
             ? empty
             : page(
                 [...this.folderMessages.values()]
                   .flat()
                   .filter((message) => message.headerMessageId === query.headerMessageId && message.folder?.accountId === query.accountId),
               ),
+        get: async (id: number) => {
+          const found = [...this.folderMessages.values()].flat().find((message) => message.id === id);
+          if (found === undefined) {
+            throw new Error(`Message not found: ${id}.`);
+          }
+          return { ...found, tags: (found.tags ?? []).filter((tag) => this.tags.has(tag)) };
+        },
+        tags: {
+          create: async (key: string) => {
+            if (this.tags.has(key)) {
+              throw new Error("Specified key already exists");
+            }
+            this.tags.add(key);
+            return key;
+          },
+          delete: async (key: string) => {
+            if (!this.tags.delete(key)) {
+              throw new Error("Specified key does not exist");
+            }
+          },
+        },
         list: async (folderId: string) => page([...(this.folderMessages.get(folderId) ?? [])]),
         continueList: async (id: string) => {
           const rest = this.lists.get(id) ?? [];
@@ -139,7 +168,7 @@ export class FakeBrowser {
         listAttachments: async () => [],
         listInlineTextParts: async () => [{ contentType: "text/plain", content: "Hello" }],
         getFull: async () => ({ contentType: "text/plain", rawHeaders: {}, body: "Hello", parts: [] }),
-        update: async (id: number, properties: { read?: boolean }) => {
+        update: async (id: number, properties: { read?: boolean; tags?: string[] }) => {
           this.updates.push({ id, ...properties });
           for (const [folderId, messages] of this.folderMessages) {
             this.folderMessages.set(
@@ -154,11 +183,18 @@ export class FakeBrowser {
           for (const [source, messages] of this.folderMessages) {
             for (const message of messages.filter((item) => ids.includes(item.id))) {
               this.folderMessages.set(source, (this.folderMessages.get(source) ?? []).filter((item) => item !== message));
-              this.folderMessages.set(folderId, [...(this.folderMessages.get(folderId) ?? []), { ...message, folder: target }]);
+              const moved = { ...message, id: message.id + this.movedIdOffset, folder: target };
+              this.folderMessages.set(folderId, [...(this.folderMessages.get(folderId) ?? []), moved]);
+              for (const listener of this.onMoved.listeners) {
+                (listener as (...lists: unknown[]) => void)({ id: null, messages: [message] }, { id: null, messages: [moved] });
+              }
             }
           }
         },
         onNewMailReceived: new FakeEvent(),
+        onUpdated: new FakeEvent(),
+        onMoved: this.onMoved,
+        onDeleted: new FakeEvent(),
       },
       messengerUtilities: {
         parseMailboxString: async (text: string) => fakeParseAddresses(text).map((email) => ({ email })),
@@ -312,7 +348,7 @@ export class FakeBrowser {
       runtime: {
         id: "block-spam@thunderbird-block-spam",
         getURL: (path: string) => `moz-extension://test/${path}`,
-        getManifest: () => ({ version: "1.0.0", name: "Block Spam", optional_permissions: ["accountsFolders", "webRequest"] }),
+        getManifest: () => ({ version: "1.0.0", name: "Block Spam", optional_permissions: ["accountsFolders", "messagesTags", "webRequest"] }),
         getPlatformInfo: async () => ({ os: "linux" }),
         openOptionsPage: async () => {
           this.optionsPageOpened += 1;

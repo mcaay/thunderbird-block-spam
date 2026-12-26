@@ -1,0 +1,239 @@
+// The numbered lock, an open convention among add-ons that handle new mail, so that each waits for the ones before it.
+// Block Spam is `lock1.0`, the lowest number, and waits for nobody; any other add-on takes a number of its own.
+//
+// - An add-on tags a new message with the name of its lock at once, and takes the tag off when it is done.
+// - One with a higher number waits a second for the locks to appear, and then until no lower one is on the message. A
+//   message that is gone from its folder by then was moved away, for example as spam, and is not for it any more.
+// - Thunderbird writes the tags of a message as a whole list, so two add-ons can wipe each other's: each reads them
+//   again after a moment and repeats until its change holds.
+// - Thunderbird only takes a tag that is on its list of tags. The user is not to see this one there, so it is on the
+//   list only while a message has it.
+//
+// No decision waits for any of this, and what fails here is only warned about.
+
+import { collect, messagePages } from "./mail";
+
+const LOCK = "lock1.0";
+/** Thunderbird draws a tagged row in the color of the tag: a gray that can be read in the light and the dark theme. */
+const COLOR = "#808080";
+/** The optional permission to make and delete tags. Without it no message is locked. */
+export const LOCK_PERMISSION = "messagesTags";
+const CONFIRM_MS = 100;
+/** How often the tags of a message are read at most until they hold. */
+const READS = 20;
+
+interface Held {
+  /** Whether the message is to have the lock: until it is decided. */
+  on: boolean;
+  /** Its tags are being brought in line. */
+  running: boolean;
+  /** The lock is on it on the server, or can be: it was written, or was there already, from another computer. */
+  written: boolean;
+  /** It is gone from its folder: a lock that was written went with it, and comes off where it is now (see onMoved). */
+  gone: boolean;
+  /** Its tags as read right before the write that is not confirmed yet. */
+  before: readonly string[] | null;
+  /** Tags that write took off without having read them: the user or another add-on put them on in between. */
+  lost: string[];
+}
+
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const warn = (error: unknown): void => console.warn("Block Spam: the lock of new mail for other add-ons", error);
+
+export class MailLock {
+  /** The messages that have the lock, are to get it or are losing it, by id. In memory only, see takeLeftOver. */
+  private readonly held = new Map<number, Held>();
+  /** Messages decided before their lock was asked for: they get none any more. */
+  private readonly decided = new Set<number>();
+  /** True while locks left over are being looked for. */
+  private searching = false;
+  /** Whether this page put the tag on Thunderbird's list. Changed by one step after the other, in `listing`. */
+  private listed = false;
+  private listing: Promise<void> = Promise.resolve();
+
+  /** Whether the user lets Block Spam make the tag. */
+  allowed(): Promise<boolean> {
+    return browser.permissions.contains({ permissions: [LOCK_PERMISSION] }).catch(() => false);
+  }
+
+  /** Locks messages that are about to be decided. */
+  put(messageIds: readonly number[]): void {
+    for (const id of messageIds) {
+      if (!this.held.has(id) && !this.decided.has(id)) {
+        this.hold(id, true);
+      }
+    }
+  }
+
+  /**
+   * The message is decided, or left for a later check. The lock of one that was moved is not taken off here:
+   * Thunderbird can show a message in its old folder until the server has moved it, and without its lock an add-on
+   * that waits would take it for one that stays.
+   */
+  release(id: number, moved = false): void {
+    this.decided.add(id);
+    const item = this.held.get(id);
+    if (item !== undefined) {
+      item.on = false;
+      item.gone ||= moved;
+      void this.settle(id, item);
+    }
+  }
+
+  /**
+   * Takes off the locks left by a page that was closed in the middle, with Thunderbird or alone. Called first when the
+   * page starts. Only then is the tag still on Thunderbird's list, so no folder is searched otherwise.
+   */
+  async takeLeftOver(): Promise<void> {
+    this.listing = this.listing.then(async () => {
+      this.searching = (await this.allowed()) && (await browser.messages.tags.delete(LOCK).then(() => true, () => false));
+    });
+    await this.listing;
+    if (!this.searching) {
+      return;
+    }
+    // Thunderbird finds and changes only tags that are on its list: this one goes back until the search is over.
+    await this.list();
+    try {
+      for await (const page of messagePages(await browser.messages.query({ tags: { mode: "any", tags: { [LOCK]: true } } }))) {
+        for (const { id } of page) {
+          if (!this.held.has(id)) {
+            this.hold(id, false);
+          }
+        }
+      }
+    } catch (error) {
+      warn(error);
+    }
+    this.searching = false;
+    await this.list();
+  }
+
+  /** Takes off every lock, and the tag from Thunderbird's list, while the permission for it is still there. */
+  async stop(): Promise<void> {
+    for (const id of [...this.held.keys()]) {
+      this.release(id);
+    }
+    for (let read = 0; read < READS && this.held.size > 0; read += 1) {
+      await pause(CONFIRM_MS);
+    }
+    this.held.clear();
+    await this.list();
+  }
+
+  private hold(id: number, on: boolean): void {
+    const item: Held = { on, running: false, written: !on, gone: false, before: null, lost: [] };
+    this.held.set(id, item);
+    void this.settle(id, item);
+  }
+
+  private drop(id: number): void {
+    this.held.delete(id);
+    void this.list();
+  }
+
+  /** Brings the lock of a message in line with `on`: reads its tags, writes them when they differ, and reads again until they hold. */
+  private async settle(id: number, item: Held): Promise<void> {
+    if (item.running) {
+      return; // The round that runs sees the change.
+    }
+    item.running = true;
+    await this.list();
+    let holds = false;
+    for (let read = 0; read < READS && !item.gone && !holds; read += 1) {
+      if (read > 0) {
+        await pause(CONFIRM_MS);
+      }
+      const tags = await browser.messages.get(id).then((message) => message.tags ?? [], () => null);
+      item.gone ||= tags === null;
+      if (tags === null || item.gone) {
+        break;
+      }
+      const lost = item.lost.splice(0).filter((tag) => !tags.includes(tag));
+      item.before = null;
+      item.written ||= tags.includes(LOCK);
+      if (tags.includes(LOCK) !== item.on || lost.length > 0) {
+        item.before = tags;
+        item.written = true;
+        // Not awaited: Thunderbird answers once it has seen the change, which never comes for a message that is moved
+        // at the same time. The next read tells.
+        void browser.messages.update(id, { tags: [...tags.filter((tag) => tag !== LOCK), ...lost, ...(item.on ? [LOCK] : [])] }).catch(() => undefined);
+      } else {
+        holds = read > 0;
+      }
+    }
+    item.running = false;
+    if (item.gone ? !item.written : holds && !item.on) {
+      this.drop(id);
+    } else if (!item.gone && !holds) {
+      warn("the tags of a message do not hold");
+    }
+  }
+
+  /** Puts the tag on Thunderbird's list, or takes it off it, as the messages held now need it. */
+  private list(): Promise<void> {
+    this.listing = this.listing
+      .then(async () => {
+        const needed = this.held.size > 0 || this.searching;
+        if (needed === this.listed) {
+          return;
+        }
+        this.listed = needed;
+        // Not at the top level of the background as every other listener: they serve only the messages held by this
+        // page, and Thunderbird would start the page for every message that is read, moved or deleted.
+        const { messages } = browser;
+        if (needed) {
+          messages.onUpdated.addListener(this.onUpdated);
+          messages.onMoved.addListener(this.onMoved);
+          messages.onDeleted.addListener(this.onDeleted);
+          await messages.tags.create(LOCK, LOCK, COLOR);
+        } else {
+          messages.onUpdated.removeListener(this.onUpdated);
+          messages.onMoved.removeListener(this.onMoved);
+          messages.onDeleted.removeListener(this.onDeleted);
+          await messages.tags.delete(LOCK);
+        }
+      })
+      .catch(warn);
+    return this.listing;
+  }
+
+  /** Notes the tags that a write took off because they were put on after its read: the next round puts them back. */
+  private readonly onUpdated = (message: tb.MessageHeader, changed: { tags?: string[] }, old: { tags?: string[] }): void => {
+    const item = this.held.get(message.id);
+    const { before } = item ?? {};
+    if (item !== undefined && before && changed.tags !== undefined) {
+      const { tags } = changed;
+      item.lost.push(...(old.tags ?? []).filter((tag) => tag !== LOCK && !tags.includes(tag) && !before.includes(tag)));
+    }
+  };
+
+  /** Block Spam or the user moved messages: a lock that went along comes off where the message is now. */
+  private readonly onMoved = (from: tb.MessageList, to: tb.MessageList): void => {
+    void Promise.all([collect(from), collect(to)])
+      .then(([originals, copies]) => {
+        for (const [index, { id }] of originals.entries()) {
+          const item = this.held.get(id);
+          const copy = copies[index];
+          if (item !== undefined) {
+            item.gone = true;
+            this.drop(id);
+            if (copy !== undefined) {
+              this.hold(copy.id, false);
+            }
+          }
+        }
+      })
+      .catch(warn);
+  };
+
+  /**
+   * Gone from its folder: deleted for good, or moved on another computer or a phone. Where it is then is not told, so a
+   * lock that went along stays on it: to search every folder for each such message would cost too much.
+   */
+  private readonly onDeleted = (list: tb.MessageList): void => {
+    void collect(list)
+      .then((messages) => messages.filter(({ id }) => this.held.has(id)).forEach(({ id }) => this.drop(id)))
+      .catch(warn);
+  };
+}

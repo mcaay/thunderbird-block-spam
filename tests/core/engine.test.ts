@@ -561,6 +561,8 @@ describe("fast path for new mail", () => {
     expect(h.mail.ids(JUNK1)).toEqual([backdated.id]);
     expect(h.mail.ids(INBOX1)).toEqual([old.id, unknown.id]);
     expect(h.log()).toMatchObject([{ outcome: "blocked", sender: "a@blocked.example" }]);
+    // Add-ons that wait are told of the messages left alone too, each in its turn.
+    expect(h.decided).toEqual([backdated.id, old.id, unknown.id]);
   });
 
   it("goes by the arrival the server wrote, as the periodic check does: mail that arrived before protection is never sent", async () => {

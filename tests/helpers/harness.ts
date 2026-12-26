@@ -88,6 +88,8 @@ export interface Harness {
   ai: FakeAi;
   engine: Engine;
   warnings: string[];
+  /** The messages the engine told to be done with, in order. */
+  decided: number[];
   clock: { now: number };
   /** All log entries stored so far, oldest first. */
   log(): LogEntry[];
@@ -106,6 +108,7 @@ export async function harness(raw: Record<string, unknown> = {}): Promise<Harnes
   const { state, store } = await makeState(raw);
   const ai = new FakeAi();
   const warnings: string[] = [];
+  const decided: number[] = [];
   const clock = { now: NOW };
   const engine = new Engine({
     state,
@@ -113,6 +116,7 @@ export async function harness(raw: Record<string, unknown> = {}): Promise<Harnes
     ai,
     routeApproved: () => true,
     now: () => clock.now,
+    decided: (messageId) => decided.push(messageId),
     warn: (message) => warnings.push(message),
   });
   return {
@@ -122,6 +126,7 @@ export async function harness(raw: Record<string, unknown> = {}): Promise<Harnes
     ai,
     engine,
     warnings,
+    decided,
     clock,
     log() {
       const meta = (store.data.logMeta ?? { first: 0, last: 0 }) as { first: number; last: number };

@@ -2072,6 +2072,12 @@
   "junkReadHint": {
     "message": "Then the Spam folder does not show it as unread. When you undo the decision, with Undo or in the log, the message is unread again."
   },
+  "lockLabel": {
+    "message": "Let other add-ons wait for the decision"
+  },
+  "lockHint": {
+    "message": "For add-ons that also work on new mail and know this sign, for example one that translates it: they then leave spam alone. A new message carries the tag “lock1.0” until Block Spam has decided about it. Thunderbird asks you to allow Block Spam to create and delete tags; your own tags stay as they are. Without such an add-on you do not need this."
+  },
   "statusNoPeriodic": {
     "message": "The check every 5 minutes is switched off."
   },
