@@ -240,7 +240,8 @@ export function logSection(): Section {
     }
     if (entry.reason === REASONS.excluded || entry.reason === REASONS.exclusionUnknown) {
       // The detail names the entry of the exclusions and the add-on that holds it, or the add-on that did not answer.
-      return [reason, t(entry.reason === REASONS.excluded ? "logExcluded" : "logNoAnswer", isolated(entry.detail))];
+      // Empty: the text of the message could not be searched.
+      return entry.detail === "" ? [reason] : [reason, t(entry.reason === REASONS.excluded ? "logExcluded" : "logNoAnswer", isolated(entry.detail))];
     }
     const listed = parseEntryDetail(entry.detail);
     if (listed === null) {

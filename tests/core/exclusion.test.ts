@@ -3,7 +3,8 @@
 
 import { describe, expect, it } from "vitest";
 import { entryKey } from "../../src/core/lists";
-import { accessPoint, harness, HOUR, INBOX1, JUNK1, sendThrough, transient } from "../helpers/harness";
+import { MAX_BODY_MESSAGE_SIZE } from "../../src/core/payload";
+import { accessPoint, harness, HOUR, INBOX1, JUNK1, lastTry, SCREEN1, sendThrough, transient, triesBeforeLast } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
 
 const MINUTE = 60 * 1000;
@@ -72,6 +73,44 @@ describe("mail of an excluded company or person", () => {
     expect(h.others.asked[0]?.addresses).toContain("anna@client.example");
   });
 
+  it("is found by an address that stands only in a link of the HTML, or in the plain part next to it", async () => {
+    const h = await ready();
+    const html = '<p>Hello, <a href="mailto:jan@link.example">Jan Kowalski</a> asks</p>';
+    h.mail.put(INBOX1, {
+      author: "eve@stranger.example",
+      date: arrived(h),
+      body: "Hello, Jan Kowalski asks",
+      structure: { contentType: "multipart/alternative", parts: [{ contentType: "text/plain", body: "Write to ola@plain.example", parts: [] }, { contentType: "text/html", body: html, parts: [] }] },
+    });
+    await check(h);
+    expect(h.others.asked[0]?.addresses).toEqual(expect.arrayContaining(["jan@link.example", "ola@plain.example"]));
+    expect(h.others.asked[0]).not.toHaveProperty("partly");
+  });
+
+  it("is found in the text of a message larger than 5 MB, of which only the headers go", async () => {
+    const h = await ready();
+    h.mail.put(INBOX1, { author: "eve@stranger.example", date: arrived(h), size: MAX_BODY_MESSAGE_SIZE + 1, body: "From: Jan <jan@client.example>" });
+    await check(h);
+    expect(went).toEqual(["A"]);
+    expect(h.others.asked[0]?.addresses).toContain("jan@client.example");
+    expect(h.others.asked[0]).not.toHaveProperty("partly");
+  });
+
+  it("is found by the forwarding mailbox and by every original author of a forward", async () => {
+    const h = await ready();
+    h.state.settings.forwardingMailboxes = ["collect@forward.example"];
+    h.state.refreshDerived();
+    h.mail.put(INBOX1, {
+      author: "Collect <collect@forward.example>",
+      subject: "Fwd: offer",
+      date: arrived(h),
+      attachedFrom: "First <first@origin.example>, Second <second@origin.example>",
+      body: "see the attached message",
+    });
+    await check(h);
+    expect(h.others.asked[0]?.addresses).toEqual(expect.arrayContaining(["collect@forward.example", "first@origin.example", "second@origin.example"]));
+  });
+
   it("never goes to a service, is not retried, and the Log says whose entry it is", async () => {
     const h = await ready();
     h.others.answer = EXCLUDED;
@@ -86,14 +125,35 @@ describe("mail of an excluded company or person", () => {
     expect([...h.state.entries.values()].filter((entry) => entry.list === "black")).toEqual([]);
   });
 
-  it("follows the setting for mail without a verdict, as when no service is there", async () => {
-    const h = await ready();
-    h.others.answer = EXCLUDED;
-    h.state.settings.noVerdictAction = "junk";
-    const message = h.mail.put(INBOX1, { author: "eve@stranger.example", date: arrived(h) });
-    await check(h);
-    expect(h.log()).toMatchObject([{ outcome: "no-verdict", action: "junk", reason: "excluded" }]);
-    expect(h.mail.ids(JUNK1)).toEqual([message.id]);
+  it.each(["junk", "screening"] as const)("stays where it is, also when mail without a verdict goes to %s: an exclusion never hides a client's mail", async (noVerdictAction) => {
+    for (const services of ["on", "off", "held", "account"] as const) {
+      const h = await ready();
+      h.others.answer = EXCLUDED;
+      h.state.settings.noVerdictAction = noVerdictAction;
+      h.state.settings.screeningFolders = [SCREEN1];
+      // Without a service to ask, nobody would have asked about the message.
+      h.state.accessPoints = services === "off" ? [] : h.state.accessPoints.map((point) => ({ ...point, needsAttention: services === "held" }));
+      h.state.settings.accountSwitches = services === "account" ? [{ accountId: "account1", on: true, at: 0, ai: false }] : [];
+      const message = h.mail.put(INBOX1, { author: "eve@stranger.example", date: arrived(h) });
+      await check(h);
+      expect(h.log(), services).toMatchObject([{ outcome: "no-verdict", action: "none", reason: "excluded", detail: "client.example (AI Translator)" }]);
+      expect(h.mail.ids(INBOX1)).toEqual([message.id]);
+    }
+  });
+
+  it("does not keep other mail from the folder for mail without a verdict, and without another add-on no text is read for it", async () => {
+    for (const there of [true, false]) {
+      const h = await ready();
+      h.others.there = there;
+      h.state.accessPoints = [];
+      h.state.settings.noVerdictAction = "junk";
+      const message = h.mail.put(INBOX1, { author: "eve@stranger.example", date: arrived(h) });
+      await check(h);
+      expect(h.log()).toMatchObject([{ outcome: "no-verdict", action: "junk", reason: "no-ai" }]);
+      expect(h.mail.ids(JUNK1)).toEqual([message.id]);
+      expect(h.others.asked).toHaveLength(there ? 1 : 0);
+      expect(h.mail.bodyReads > 0).toBe(there);
+    }
   });
 
   it("is still decided by the lists, without a question", async () => {
@@ -140,8 +200,9 @@ describe("an add-on that is installed and does not say", () => {
     expect(h.log()).toMatchObject([{ outcome: "passed" }]);
   });
 
-  it("ends at the third check with a reason of its own, and nothing sent", async () => {
+  it.each(["leave", "junk"] as const)("ends at the third check with a reason of its own, nothing sent, and the message where it is (%s)", async (noVerdictAction) => {
     const h = await ready();
+    h.state.settings.noVerdictAction = noVerdictAction;
     h.others.answer = SILENT;
     h.mail.put(INBOX1, { author: "eve@stranger.example", date: arrived(h) });
     for (let round = 0; round < 5; round += 1) {
@@ -150,6 +211,54 @@ describe("an add-on that is installed and does not say", () => {
     expect(went).toEqual([]);
     expect(h.others.asked).toHaveLength(3);
     expect(h.log()).toMatchObject([{ outcome: "no-verdict", action: "none", reason: "exclusion-unknown", detail: "AI Responder" }]);
+  });
+});
+
+describe("a message whose text nobody could search", () => {
+  // Its type cannot be told: only its headers would go.
+  const UNTOLD = { headers: { "content-type": ["text/plain", "multipart/encrypted"] } };
+  // Larger than 5 MB, and Thunderbird fails to convert its text.
+  const LARGE = { size: MAX_BODY_MESSAGE_SIZE + 1, structure: { contentType: "text/html", body: "<p>Hello</p>", parts: [] } };
+
+  it.each([
+    ["untold", UNTOLD],
+    ["large", LARGE],
+  ])("stays, not sent, while another add-on is there, and goes as before without one: %s", async (_what, message) => {
+    for (const there of [true, false]) {
+      const h = await ready();
+      h.others.there = there;
+      h.mail.failConversion = true;
+      h.state.settings.noVerdictAction = "junk";
+      const { id } = h.mail.put(INBOX1, { author: "eve@stranger.example", date: arrived(h), ...message });
+      await check(h);
+      expect(h.others.asked[0]?.partly).toBe(true);
+      expect(went).toEqual(there ? [] : ["A"]);
+      if (there) {
+        expect(h.log()).toMatchObject([{ outcome: "no-verdict", action: "none", reason: "exclusion-unknown", detail: "" }]);
+        expect(h.mail.ids(INBOX1)).toEqual([id]);
+      }
+    }
+  });
+
+  it("stays at the last try of a text that Thunderbird did not give", async () => {
+    const h = await ready();
+    h.others.there = true;
+    h.mail.failBody = true;
+    h.mail.put(INBOX1, { author: "eve@stranger.example", date: arrived(h) });
+    h.clock.now += 5 * MINUTE;
+    await triesBeforeLast(h);
+    await lastTry(h);
+    expect(went).toEqual([]);
+    expect(h.log()).toMatchObject([{ outcome: "no-verdict", action: "none", reason: "exclusion-unknown" }]);
+  });
+
+  it("is not sent as a test either", async () => {
+    const h = await ready();
+    h.others.there = true;
+    const message = h.mail.put(INBOX1, { author: "eve@stranger.example", date: arrived(h), ...UNTOLD });
+    expect(await h.engine.scoreSelected([message])).toEqual({ scored: 0, failed: 1 });
+    expect(went).toEqual([]);
+    expect(h.log()).toMatchObject([{ test: true, reason: "exclusion-unknown", detail: "" }]);
   });
 });
 

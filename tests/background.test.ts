@@ -2850,7 +2850,7 @@ describe("the scan of the sent mail, remembered", () => {
       lastTick: expect.any(Number),
       hostId: "urn:uuid:host",
       scanned: [{ accountId: "account1", folders: ["/Sent"] }],
-      scanFrom: null, scanFromUnknown: true,
+      scanFrom: null, scanFromUnknown: true, sentUnread: [],
       mailConsentSeen: false,
       forwardingChangedAt: null,
       // Protected as before, not newly: nothing is announced.
@@ -4438,6 +4438,23 @@ describe("the lock of new mail for other add-ons", () => {
     expect(fake.tags.has("lock1.0")).toBe(false);
   });
 
+  it("is off a message that was not decided after all, once its batch is over", async () => {
+    const { fake, http, answer, background, tags } = await setup();
+    const messages = [4, 5].map((id) => ({ ...FakeBrowser.header(id, `sender@stranger${id}.example`), date: new Date() }));
+    fake.folderMessages.set("f-inbox", messages);
+    background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, messages[0]?.folder, { id: null, messages });
+    await settleUntil(() => http.requests.length === 1 && tags("f-inbox", 5).includes("lock1.0"));
+    // Switched off while the first one is asked about: the second one is never looked at.
+    expect(await background.send("setProtection", { on: false })).toMatchObject({ ok: true });
+    await pass();
+    expect(tags("f-inbox", 5)).toEqual(["lock1.0"]);
+    answer();
+    await settle();
+    await pass();
+    expect([tags("f-inbox", 4), tags("f-inbox", 5)]).toEqual([[], []]);
+    expect(fake.tags.has("lock1.0")).toBe(false);
+  });
+
   it("is on mail that a check finds before Thunderbird tells of it", async () => {
     const { fake, http, answer, background, tags } = await setup();
     const { messages } = fake.api as unknown as { messages: { query: (query: Record<string, unknown>) => Promise<unknown> } };
@@ -4515,6 +4532,27 @@ describe("what the owner's other add-ons ask", () => {
     expect(await (await setup({ [KEY_META]: SCANNED_META })).ask({ ...question, accountId: "unknown" })).toEqual({ whitelisted: false, complete: false });
     expect(await (await setup({ [KEY_META]: { ...SCANNED_META, scanned: [] } })).ask(question)).toEqual({ whitelisted: false, complete: false });
     expect(await (await setup({ [KEY_META]: { ...SCANNED_META, scanned: [{ accountId: "account1", folders: ["/Old"] }] } })).ask(question)).toEqual({ whitelisted: false, complete: false });
+  });
+
+  it("does not call the list complete while a Sent folder cannot be read, also right after the page was closed", async () => {
+    const question = { type: "isWhitelisted", address: "x@stranger.example", accountId: "account1" };
+    const { fake, background, ask } = await setup({ [KEY_META]: SCANNED_META });
+    const { messages } = fake.api as unknown as { messages: { query: (query: Record<string, unknown>) => Promise<unknown> } };
+    const { query } = messages;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    messages.query = async (wanted) => (wanted["folderId"] === "f-sent" ? Promise.reject(new Error("offline")) : query(wanted));
+    background.fire(fake.api.alarms.onAlarm as unknown as FakeEvent, { name: "tick" });
+    await settleUntil(() => ((fake.storage[KEY_META] as { sentUnread?: string[] }).sentUnread ?? []).length > 0);
+    expect(await ask(question)).toEqual({ whitelisted: false, complete: false });
+    // Closed and woken by the question, before any check.
+    const woken = await loadBackground(fake, fakeFetch(() => jsonResponse({})).fetch);
+    const again = () => woken.fire(fake.api.runtime.onMessageExternal as unknown as FakeEvent, question, { id: TRANSLATOR }) as Promise<unknown>;
+    expect(await again()).toEqual({ whitelisted: false, complete: false });
+    messages.query = query;
+    woken.fire(fake.api.alarms.onAlarm as unknown as FakeEvent, { name: "tick" });
+    await settleUntil(() => (fake.storage[KEY_META] as { sentUnread: string[] }).sentUnread.length === 0);
+    expect(await again()).toEqual({ whitelisted: false, complete: true });
+    warn.mockRestore();
   });
 
   it("does not call the list complete when a start date limited the scan, or may have, until everything is scanned", async () => {

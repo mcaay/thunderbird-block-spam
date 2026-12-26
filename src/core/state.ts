@@ -74,6 +74,8 @@ export interface Meta {
   scanFrom: number | null;
   /** See AppState.scanFromUnknown. Missing in meta stored before it. */
   scanFromUnknown: boolean;
+  /** See AppState.sentUnread. Missing in meta stored before it. */
+  sentUnread: string[];
   /** See AppState.mailConsentSeen. */
   mailConsentSeen: boolean;
   /** See AppState.forwardingChangedAt. */
@@ -191,6 +193,11 @@ export class AppState {
    * file), so nobody knows whether a start date limited it. Until the next complete scan.
    */
   scanFromUnknown: boolean;
+  /**
+   * The accounts of which the last watch could not read every Sent folder: whom the user wrote to is not known there.
+   * Stored, so that it is known also right after the background page was closed.
+   */
+  sentUnread: ReadonlySet<string>;
   /**
    * Thunderbird was seen to grant one of the permissions to send mail (personal communications, personally
    * identifying information). Where it has data collection permissions, both are needed after this: one missing
@@ -313,6 +320,7 @@ export class AppState {
     this.scanned = parts.meta.scanned;
     this.scanFrom = parts.meta.scanFrom;
     this.scanFromUnknown = parts.meta.scanFromUnknown;
+    this.sentUnread = new Set(parts.meta.sentUnread);
     this.mailConsentSeen = parts.meta.mailConsentSeen;
     this.forwardingChangedAt = parts.meta.forwardingChangedAt;
     this.joinedAi = parts.meta.joinedAi;
@@ -383,6 +391,7 @@ export class AppState {
         scanned: migratedScan,
         scanFrom: null,
         scanFromUnknown: false,
+        sentUnread: [],
         mailConsentSeen: false,
         forwardingChangedAt: null,
         joinedAi: [],
@@ -408,6 +417,7 @@ export class AppState {
         scanned,
         scanFrom,
         scanFromUnknown: record.scanFromUnknown === true,
+        sentUnread: accountIdList(record.sentUnread),
         mailConsentSeen,
         forwardingChangedAt,
         joinedAi: accountIdList(record.joinedAi),
@@ -738,6 +748,15 @@ export class AppState {
     await this.put({ [KEY_SENT_WATCHED]: Object.fromEntries(this.sentWatched) });
   }
 
+  /** Remembers which accounts have a Sent folder the last watch could not read, see sentUnread. Written only when that changed. */
+  async setSentUnread(accountIds: readonly string[]): Promise<void> {
+    const before = this.sentUnread;
+    this.sentUnread = new Set(accountIds);
+    if (before.size !== this.sentUnread.size || accountIds.some((accountId) => !before.has(accountId))) {
+      await this.saveMeta();
+    }
+  }
+
   /** Remembers a scan of the sent mail that ran to its end, see scanned: what it read joins the record. */
   async recordScan(read: readonly ScannedAccount[], from: number | null): Promise<void> {
     this.scanned = withCoverage(this.scanned ?? [], read);
@@ -880,6 +899,7 @@ export class AppState {
       scanned: this.scanned,
       scanFrom: this.scanFrom,
       scanFromUnknown: this.scanFromUnknown,
+      sentUnread: [...this.sentUnread],
       mailConsentSeen: this.mailConsentSeen,
       forwardingChangedAt: this.forwardingChangedAt,
       joinedAi: this.joinedAi,

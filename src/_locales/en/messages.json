@@ -1614,10 +1614,10 @@
     "message": "All AI services failed"
   },
   "reason_excluded": {
-    "message": "An address in the message is excluded from AI in another add-on, so nothing was sent to an AI service"
+    "message": "An address in the message is excluded from AI in another add-on, so nothing was sent to an AI service and the message stays where it is"
   },
   "reason_exclusion_unknown": {
-    "message": "It could not be found out whether an address in the message is excluded from AI, so nothing was sent to an AI service"
+    "message": "It could not be found out whether an address in the message is excluded from AI, so nothing was sent to an AI service and the message stays where it is"
   },
   "reason_sender_unparsed": {
     "message": "The sender could not be read from the “From” field"
@@ -2124,7 +2124,7 @@
     "message": "Mail without an AI verdict"
   },
   "noVerdictScope": {
-    "message": "Mail from unknown senders, those on neither list, gets no AI verdict while no AI service is switched on or when all of them failed. Mail from senders on your lists is not affected."
+    "message": "Mail from unknown senders, those on neither list, gets no AI verdict while no AI service is switched on or when all of them failed. Mail from senders on your lists is not affected, and mail with an address excluded from AI in AI Translator or AI Responder always stays where it is."
   },
   "noVerdictLabel": {
     "message": "What to do with it:"

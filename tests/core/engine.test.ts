@@ -180,14 +180,14 @@ describe("tick", () => {
     h.mail.put(INBOX1, { author: "x@prospect.example", date: h.clock.now + MINUTE });
     h.clock.now += 5 * MINUTE;
     // The background page is unloaded while the AI is working: the score never arrives.
-    const interrupted = new Engine({ state: h.state, mail: h.mail, ai: { score: () => new Promise(() => undefined) }, routeApproved: () => true, exclusion: async () => null, now: () => h.clock.now });
+    const interrupted = new Engine({ state: h.state, mail: h.mail, ai: { score: () => new Promise(() => undefined) }, routeApproved: () => true, exclusion: async () => null, othersThere: () => false, now: () => h.clock.now });
     void interrupted.tick();
     await new Promise((resolve) => setTimeout(resolve, 10));
 
     const restarted = await reload(h.store);
     restarted.accessPoints = [accessPoint()];
     h.ai.replies["*"] = 0.2;
-    const engine = new Engine({ state: restarted, mail: h.mail, ai: h.ai, routeApproved: () => true, exclusion: async () => null, now: () => h.clock.now });
+    const engine = new Engine({ state: restarted, mail: h.mail, ai: h.ai, routeApproved: () => true, exclusion: async () => null, othersThere: () => false, now: () => h.clock.now });
     await engine.tick();
     expect(h.ai.calls).toHaveLength(1);
     await engine.tick();
@@ -563,6 +563,29 @@ describe("fast path for new mail", () => {
     expect(h.log()).toMatchObject([{ outcome: "blocked", sender: "a@blocked.example" }]);
     // Add-ons that wait are told of the messages left alone too, each in its turn.
     expect(h.decided).toEqual([backdated.id, old.id, unknown.id]);
+  });
+
+  it("tells whether a decided message was moved: an add-on that waits must not see it without its lock before it is gone", async () => {
+    const h = await harness();
+    h.protect();
+    h.state.accessPoints = [accessPoint()];
+    h.ai.replies["*"] = 0.99;
+    h.state.entries.set(entryKey("domain", "blocked.example", "all"), { list: "black", kind: "domain", value: "blocked.example", scope: "all", source: "manual", addedAt: 1 });
+    h.state.entries.set(entryKey("domain", "friend.example", "all"), { list: "white", kind: "domain", value: "friend.example", scope: "all", source: "manual", addedAt: 1 });
+    h.clock.now += HOUR;
+    const put = (author: string) => h.mail.put(INBOX1, { author, date: h.clock.now });
+    const [blocked, friend, spam] = [put("a@blocked.example"), put("b@friend.example"), put("c@spam.example")];
+    await h.engine.tick();
+    expect(h.mail.ids(JUNK1).sort()).toEqual([blocked.id, spam.id].sort());
+    expect(h.decided).toEqual(expect.arrayContaining([blocked.id, friend.id, spam.id]));
+    expect(h.moved.sort()).toEqual([blocked.id, spam.id].sort());
+    // Observed, nothing moves.
+    h.state.settings.observation = true;
+    h.moved.length = 0;
+    h.clock.now += HOUR;
+    put("d@blocked.example");
+    await h.engine.tick();
+    expect(h.moved).toEqual([]);
   });
 
   it("tells which new mail a check is about to decide: not what was decided, not old mail, and it lets go of what it leaves alone", async () => {
@@ -990,12 +1013,12 @@ describe("learning from sent mail", () => {
     await h.engine.tick();
     // Who wrote it is not known: nobody is learned, and the account's mail from unknown senders waits.
     expect(h.state.entries.has(entryKey("domain", "later.example", "all"))).toBe(false);
-    expect((h.engine as unknown as { sentUnread: Set<string> }).sentUnread.has("account1")).toBe(true);
+    expect(h.state.sentUnread.has("account1")).toBe(true);
     failing = false;
     h.clock.now += 5 * MINUTE;
     await h.engine.tick();
     expect(h.state.entries.has(entryKey("domain", "later.example", "all"))).toBe(true);
-    expect((h.engine as unknown as { sentUnread: Set<string> }).sentUnread.has("account1")).toBe(false);
+    expect(h.state.sentUnread.has("account1")).toBe(false);
   });
 
   it("learns nothing from an automatic reply or a return receipt in Sent, and records it as read", async () => {
@@ -1044,7 +1067,7 @@ describe("learning from sent mail", () => {
     // What does not count is recorded as read: it holds nothing back.
     expect(h.state.isProcessed("sent", await processedId(forged))).toBe(true);
     expect(h.state.isProcessed("sent", await processedId(colleague))).toBe(true);
-    expect((h.engine as unknown as { sentUnread: Set<string> }).sentUnread.has("account1")).toBe(false);
+    expect(h.state.sentUnread.has("account1")).toBe(false);
 
     // The scan reads no headers, so only Thunderbird's author decides: it names the user, or a domain of the user's own.
     const reads = h.mail.headerReads;
@@ -1094,7 +1117,7 @@ describe("learning from sent mail", () => {
     expect(waited.every((within) => within === SENT_HEADERS_MS)).toBe(true);
     expect(h.state.entries.has(entryKey("domain", "later.example", "all"))).toBe(true);
     expect(h.state.isProcessed("sent", await processedId(unread))).toBe(true);
-    expect((h.engine as unknown as { sentUnread: Set<string> }).sentUnread.has("account1")).toBe(false);
+    expect(h.state.sentUnread.has("account1")).toBe(false);
     // Somebody else's author still teaches nothing, and nothing of it is read.
     expect(h.state.entries.has(entryKey("domain", "evil-partner.example", "all"))).toBe(false);
     expect(h.state.isProcessed("sent", await processedId(stranger))).toBe(true);

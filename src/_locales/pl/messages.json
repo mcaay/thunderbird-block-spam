@@ -1614,10 +1614,10 @@
     "message": "Wszystkie usługi AI zawiodły"
   },
   "reason_excluded": {
-    "message": "Adres w tej wiadomości jest wykluczony z AI w innym dodatku, więc nic nie trafiło do usługi AI"
+    "message": "Adres w tej wiadomości jest wykluczony z AI w innym dodatku, więc nic nie trafiło do usługi AI, a wiadomość zostaje na miejscu"
   },
   "reason_exclusion_unknown": {
-    "message": "Nie udało się ustalić, czy adres w tej wiadomości jest wykluczony z AI, więc nic nie trafiło do usługi AI"
+    "message": "Nie udało się ustalić, czy adres w tej wiadomości jest wykluczony z AI, więc nic nie trafiło do usługi AI, a wiadomość zostaje na miejscu"
   },
   "reason_sender_unparsed": {
     "message": "Nie udało się odczytać nadawcy z pola „Od”"
@@ -2124,7 +2124,7 @@
     "message": "Poczta bez oceny AI"
   },
   "noVerdictScope": {
-    "message": "Poczta od nieznanych nadawców, czyli tych spoza obu list, nie otrzymuje oceny AI, gdy żadna usługa AI nie jest włączona albo wszystkie zawiodły. Poczty od nadawców z list to nie dotyczy."
+    "message": "Poczta od nieznanych nadawców, czyli tych spoza obu list, nie otrzymuje oceny AI, gdy żadna usługa AI nie jest włączona albo wszystkie zawiodły. Poczty od nadawców z list to nie dotyczy, a poczta z adresem wykluczonym z AI w AI Translatorze lub AI Responderze zawsze zostaje na miejscu."
   },
   "noVerdictLabel": {
     "message": "Co z nią zrobić:"

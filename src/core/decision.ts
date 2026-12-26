@@ -55,18 +55,27 @@ interface Payload {
    * verdict on it lists nobody, as for a text that could not be read.
    */
   large?: true;
+  /** The other add-ons are asked about these before it goes, see DecisionDeps.exclusion. */
+  mentioned: Mentioned;
+}
+
+/** The addresses that stand in a message. */
+export interface Mentioned {
   /**
-   * Every address that stands in the text and in the headers of the message, the sender's first: the other add-ons are
-   * asked about them before it goes (see DecisionDeps.exclusion). The text as shown, longer than what is sent of it.
+   * Of the headers, of the whole text as shown, and of the text parts as they are written: an HTML link can hold an
+   * address that is not shown. The sender's first.
    */
   addresses: readonly string[];
+  /** The text could not be searched, so that others may stand in it. */
+  partly?: true;
 }
 
 /**
  * What the other add-ons of the owner say about a message whose addresses they were asked about, right before it goes
- * to an AI service: `excluded` by an entry of one of them, or one that is installed gave no answer. Null: it may go.
+ * to an AI service: `excluded` by an entry of one of them; `silent`, one that is installed gave no answer; `unread`, one
+ * is installed and nobody knows every address in the message (see Mentioned.partly). Null: it may go.
  */
-export type Barred = { is: "excluded"; by: string; entry: string } | { is: "silent"; by: string } | null;
+export type Barred = { is: "excluded"; by: string; entry: string } | { is: "silent"; by: string } | { is: "unread" } | null;
 
 /** The first line of an OpenPGP message in ASCII armor, and its last line. */
 const PGP_ARMOR = "-----BEGIN PGP MESSAGE-----";
@@ -425,6 +434,16 @@ function shownParts(part: MimePart, depth: number, found: MimePart[]): void {
   const media = mediaType(part.contentType);
   if ((media === "text/plain" || media === "text/html") && part.body !== undefined && !filePart(part)) {
     found.push(part);
+  }
+}
+
+/** Every text of a message as its parts hold it, HTML as it is written: also of files and attached messages. */
+function* writtenTexts(part: MimePart): Iterable<string> {
+  if (part.body !== undefined) {
+    yield part.body;
+  }
+  for (const inner of part.parts) {
+    yield* writtenTexts(inner);
   }
 }
 
@@ -1031,10 +1050,10 @@ export class MessageReader {
   async payload(effective: EffectiveSender, lastTry = false): Promise<Payload> {
     const shown = await this.shownText();
     if (shown.kind === "encrypted" || shown.kind === "unreadable") {
-      return { text: "", withheld: shown.kind, addresses: [] };
+      return { text: "", withheld: shown.kind, mentioned: { addresses: [] } };
     }
     if (shown.kind === "unread" && !lastTry) {
-      return { text: "", withheld: "unreadable", textUnread: true, addresses: [] };
+      return { text: "", withheld: "unreadable", textUnread: true, mentioned: { addresses: [] } };
     }
     let replyTo: string[] = [];
     try {
@@ -1053,7 +1072,7 @@ export class MessageReader {
       date: this.message.date,
       body,
     });
-    const payload = { text, withheld: null, addresses: await this.addresses(effective, body) };
+    const payload = { text, withheld: null, mentioned: await this.mentioned(effective) };
     if (shown.kind === "text") {
       return payload;
     }
@@ -1063,12 +1082,34 @@ export class MessageReader {
     return shown.kind === "large" ? { ...payload, textUnread: true, large: true } : { ...payload, textUnread: true };
   }
 
-  /** See Payload.addresses: of the senders found, of the message as Thunderbird lists it, of the text, and of every header. */
-  private async addresses(effective: EffectiveSender, body: string): Promise<string[]> {
+  /**
+   * The addresses in the message: of the original senders found, of the message as Thunderbird lists it (its author is the
+   * forwarding mailbox of a forward), of its text and of every header.
+   */
+  async mentioned(effective: EffectiveSender): Promise<Mentioned> {
     const { author, recipients, ccList, bccList, subject } = this.message;
-    const people = [effective.sender, ...(effective.authors ?? []), ...(effective.originalAuthors ?? [])].map((sender) => sender?.address ?? "");
-    const headers = await this.headers().catch((): Record<string, string[]> => ({}));
-    return addressesIn([[...people, effective.forwarder ?? "", author, ...recipients, ...ccList, ...bccList].join("\n"), subject, body, Object.values(headers).flat().join("\n")]);
+    const people = [effective.sender, ...(effective.originalAuthors ?? [])].map((sender) => sender?.address ?? "");
+    const headers = await this.headers().catch(() => null);
+    const structure = (await this.layout())?.structure ?? null;
+    const shown = await this.searchedText();
+    const addresses = addressesIn([
+      [...people, author, ...recipients, ...ccList, ...bccList].join("\n"),
+      subject,
+      Object.values(headers ?? {}).flat().join("\n"),
+      shown ?? "",
+      ...(structure === null ? [] : writtenTexts(structure)),
+    ]);
+    return headers === null || structure === null || shown === null ? { addresses, partly: true } : { addresses };
+  }
+
+  /** The text as shown, for the search: also of a message larger than 5 MB, whose text no service gets. Null when it cannot be read. */
+  private async searchedText(): Promise<string | null> {
+    const shown = await this.shownText();
+    if (shown.kind !== "large") {
+      return shown.kind === "text" ? shown.text : null;
+    }
+    const structure = (await this.layout())?.structure ?? null;
+    return structure === null ? null : this.textOutside(structure).catch(() => null);
   }
 }
 
@@ -1089,7 +1130,9 @@ export interface DecisionDeps {
    */
   own?: ReadonlySet<string>;
   /** Asks the other add-ons of the owner whether one of these addresses is excluded from AI there. */
-  exclusion(addresses: readonly string[], accountId: string): Promise<Barred>;
+  exclusion(mentioned: Mentioned, accountId: string): Promise<Barred>;
+  /** Whether one of them is installed, as far as is known: without one no text is read only to ask them. */
+  othersThere(): boolean;
   /** The Sent, Inbox and Junk folders of Thunderbird, as the engine read them for this check. */
   specialFolders: Readonly<Record<"sent" | "inbox" | "junk", readonly FolderRef[]>>;
 }
@@ -1125,7 +1168,7 @@ export async function scorePayload(
   let barred = null as Barred;
   const asked = (point: AccessPoint): SendGuard => ({
     beforeSend: async (checks) => {
-      barred = await deps.exclusion(payload.addresses, accountId);
+      barred = await deps.exclusion(payload.mentioned, accountId);
       return barred === null && beforeSend(point, checks);
     },
   });
@@ -1159,8 +1202,11 @@ export function attemptsDetail(result: Pick<ChainResult, "attempts">): string {
   return result.attempts.map((attempt) => `${attempt.accessPoint}: ${attempt.error}`).join("; ");
 }
 
-/** The detail of a log entry of an excluded message: the entry of the exclusions, and whose they are. */
+/** The detail of a log entry of an excluded message: the entry of the exclusions, and whose they are. Empty when its text could not be searched. */
 export function barredDetail(barred: Exclude<Barred, null>): string {
+  if (barred.is === "unread") {
+    return "";
+  }
   return barred.is === "excluded" && barred.entry !== "" ? `${barred.entry} (${barred.by})` : barred.by;
 }
 
@@ -1470,12 +1516,34 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
       : finish("blocked", "junk", matchReason(match), entryDetail(match));
   };
 
-  const noVerdict = (reason: string, detail: string): Promise<LogEntry> => {
+  /** The other add-ons were asked about this message just now, and none of them excludes it. */
+  let cleared = false;
+  const exclusion: DecisionDeps["exclusion"] = async (mentioned, accountId) => {
+    const barred = await deps.exclusion(mentioned, accountId);
+    cleared = barred === null;
+    return barred;
+  };
+  /**
+   * An excluded message stays where it is, whatever the setting for mail without a verdict: an exclusion must never
+   * hide the mail of a client. An add-on that did not say may only be busy: the message waits for its next checks, and
+   * stays as well at the last one.
+   */
+  const leaveBarred = async (barred: Exclude<Barred, null>): Promise<LogEntry> =>
+    barred.is === "silent" && !lastTry("exclusion") ? defer() : finish("no-verdict", "none", barred.is === "excluded" ? REASONS.excluded : REASONS.exclusionUnknown, barredDetail(barred));
+
+  const noVerdict = async (reason: string, detail: string): Promise<LogEntry> => {
     // For a From the server failed although the white list holds it, finish leaves the message where it is whatever
     // this setting says: a sender the user writes to is never moved without a verdict. A real message of a client can
     // fail too, on a mailing list that changes it.
     const setting = state.settings.noVerdictAction;
     const action: Action = setting === "junk" ? "junk" : setting === "screening" ? "screening" : "none";
+    if (action !== "none" && failedTrusted === null && !cleared && deps.othersThere()) {
+      // It went to no service, so nobody was asked about it yet (no service is on, or none is available).
+      const barred = await exclusion(await reader.mentioned(effective), message.accountId);
+      if (barred !== null) {
+        return leaveBarred(barred);
+      }
+    }
     return finish("no-verdict", action, reason, detail);
   };
 
@@ -1739,7 +1807,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     counted = true;
     return release;
   };
-  const result = await scorePayload(deps, message.accountId, payload, (point) => !wanted(point), (point, checks) => reserveThenCheck(point, checks, wanted, reserve, state, deps.routeApproved, now));
+  const result = await scorePayload({ ...deps, exclusion }, message.accountId, payload, (point) => !wanted(point), (point, checks) => reserveThenCheck(point, checks, wanted, reserve, state, deps.routeApproved, now));
   if (result.verdict !== null) {
     entry.score = result.verdict.score;
     entry.accessPoint = result.verdict.accessPoint;
@@ -1755,11 +1823,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     return severalAuthors();
   }
   if (result.barred !== null && active() && accountAsksAi(state.settings, message.accountId)) {
-    // Nothing went to the service. An add-on that did not say may only be busy: the message waits for its next checks.
-    if (result.barred.is === "excluded") {
-      return noVerdict(REASONS.excluded, barredDetail(result.barred));
-    }
-    return lastTry("exclusion") ? noVerdict(REASONS.exclusionUnknown, result.barred.by) : defer();
+    return leaveBarred(result.barred);
   }
   if (result.cancelled || !active() || !accountAsksAi(state.settings, message.accountId)) {
     // The account kept away from AI services meanwhile: the next check takes the path without a verdict.

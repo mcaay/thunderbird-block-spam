@@ -13,7 +13,7 @@ let changes: string[][];
 let others: Others;
 
 const never = (): Promise<never> => new Promise(() => undefined);
-const ask = (addresses = ["anna@client.example", "jan@wp.pl"]) => others.exclusion(addresses, "account1");
+const ask = (addresses = ["anna@client.example", "jan@wp.pl"], partly = false) => others.exclusion({ addresses, ...(partly ? { partly } : {}) }, "account1");
 /** The answer, with the time it took on the fake clock. */
 async function timed<T>(run: Promise<T>): Promise<{ value: T; ms: number }> {
   const started = Date.now();
@@ -124,6 +124,18 @@ describe("the question whether an address is excluded from AI", () => {
     expect((await timed(ask())).value).toBeNull();
     expect(changes).toEqual([[]]);
     expect((await timed(ask())).ms).toBeLessThanOrEqual(50);
+  });
+
+  it("lets no message go whose text nobody could search, while one is there that can exclude somebody", async () => {
+    expect((await timed(ask(["jan@wp.pl"], true))).value).toBeNull();
+    addons.set(TRANSLATOR, () => undefined); // Too old: it excludes nobody.
+    expect((await timed(ask(["jan@wp.pl"], true))).value).toBeNull();
+    addons.set(RESPONDER, () => ({ excluded: false }));
+    expect((await timed(ask(["jan@wp.pl"], true))).value).toEqual({ is: "unread" });
+    expect((await timed(ask([], true))).value).toEqual({ is: "unread" });
+    expect((await timed(ask(["jan@wp.pl"]))).value).toBeNull();
+    addons.set(RESPONDER, () => ({ excluded: true, entry: "wp.pl" }));
+    expect((await timed(ask(["jan@wp.pl"], true))).value).toMatchObject({ is: "excluded" });
   });
 
   it("asks nobody about no address", async () => {

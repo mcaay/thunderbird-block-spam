@@ -69,6 +69,7 @@ interface EngineDeps {
   now: () => number;
   /** Asks the other add-ons of the owner about the addresses of a message before it goes to a service, see DecisionDeps. */
   exclusion: DecisionDeps["exclusion"];
+  othersThere: DecisionDeps["othersThere"];
   /** Told by a check which of the messages it is about to go through it may decide, before the first one, see `decided`. */
   deciding?: (messageIds: readonly number[]) => void;
   /**
@@ -465,12 +466,7 @@ export class Engine {
   private releasesWait = false;
   /** Parsed recipient header values, to spare one parser call per repeated recipient. */
   private readonly parsedRecipients = new Map<string, string[]>();
-  /**
-   * The accounts of which the last watch could not read every Sent folder: someone the user wrote to from another
-   * device may not be on the white list yet, so mail from unknown senders of these accounts waits. Set by each watch,
-   * which runs before every decision of a job.
-   */
-  private sentUnread = new Set<string>();
+
   constructor(private readonly deps: EngineDeps) {}
 
   private warn(message: string, error?: unknown): void {
@@ -519,7 +515,7 @@ export class Engine {
 
   /** Whether the last watch could read every Sent folder of the account, so that the people the user wrote to are known. */
   readsSent(accountId: string): boolean {
-    return !this.sentUnread.has(accountId);
+    return !this.deps.state.sentUnread.has(accountId);
   }
 
   /**
@@ -558,8 +554,9 @@ export class Engine {
       now: this.deps.now,
       accountName: context.accountName,
       junkFolder: (accountId) => context.junk(accountId),
-      sentUnread: (accountId) => this.sentUnread.has(accountId),
+      sentUnread: (accountId) => this.deps.state.sentUnread.has(accountId),
       exclusion: this.deps.exclusion,
+      othersThere: this.deps.othersThere,
       own: context.own,
       specialFolders: { sent: context.sentDefaults, inbox: context.inboxes, junk: context.junkFolders },
     };
@@ -647,7 +644,7 @@ export class Engine {
    * Learns from sent messages dated after the last watch that read every Sent folder of their account, minus 48 hours
    * for mail that reaches a Sent folder late (before such a watch: the previous tick). An account of which a folder
    * cannot be read keeps its moment, so that the next watch catches up, also beyond 48 hours, and its mail from
-   * unknown senders waits until then (sentUnread). A folder that no longer exists holds nothing to learn.
+   * unknown senders waits until then (AppState.sentUnread). A folder that no longer exists holds nothing to learn.
    */
   private async watchSentFolders(context: Context): Promise<void> {
     const { state, mail, now } = this.deps;
@@ -721,7 +718,8 @@ export class Engine {
         this.warn(`Sent folder ${folder.path} could not be read`, error);
       }
     }
-    this.sentUnread = new Set([...unread, ...held]);
+    // Not stored, it still holds until the page is closed, and every check watches again before it needs it.
+    await state.setSentUnread([...unread, ...held]).catch((error: unknown) => this.warn("The accounts whose sent mail could not be read could not be stored", error));
     const accounts = [...new Set(folders.map((folder) => folder.accountId))];
     const read = accounts.filter((accountId) => !unread.has(accountId) && !held.has(accountId));
     // An account not read in full keeps the moment it was read from, so that the next watch reads the same mail again;

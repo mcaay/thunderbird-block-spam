@@ -1,7 +1,7 @@
 // What Block Spam, AI Translator and AI Responder, three add-ons of the same owner, tell each other. The agreement is in
 // docs/together.md. Each answers from its own data, only to the two others, and whoever asks waits only for a moment.
 
-import type { Barred } from "../core/decision";
+import type { Barred, Mentioned } from "../core/decision";
 
 /** The two others: their ids, as Thunderbird knows them, and their names. */
 const NAMES: Readonly<Record<string, string>> = {
@@ -78,12 +78,14 @@ export class Others {
 
   /**
    * Whether one of the others excludes one of these addresses, asked right before a message goes to an AI service. The
-   * first address is the sender's: a version that knows only one address is asked about that one.
+   * first address is the sender's: a version that knows only one address is asked about that one. A message whose text
+   * could not be searched does not go while one of them is there that excludes anybody at all.
    */
-  async exclusion(addresses: readonly string[], accountId: string): Promise<Barred> {
-    if (addresses.length === 0) {
+  async exclusion({ addresses, partly }: Mentioned, accountId: string): Promise<Barred> {
+    if (addresses.length === 0 && partly !== true) {
       return null;
     }
+    let answered = false;
     const all = await Promise.all(
       IDS.map(async (id): Promise<Barred> => {
         const said = await this.ask(id, { type: "isExcluded", addresses, address: addresses[0], accountId });
@@ -93,11 +95,12 @@ export class Others {
         if (said === "silent" || typeof said["excluded"] !== "boolean") {
           return { is: "silent", by: nameOf(id) };
         }
+        answered = true;
         const { excluded, entry } = said;
         return excluded ? { is: "excluded", by: nameOf(id), entry: typeof entry === "string" ? entry.slice(0, 320) : "" } : null;
       }),
     );
-    return all.find((one) => one?.is === "excluded") ?? all.find((one) => one !== null) ?? null;
+    return all.find((one) => one?.is === "excluded") ?? all.find((one) => one !== null) ?? (partly === true && answered ? { is: "unread" } : null);
   }
 
   private note(id: string, there: boolean): void {

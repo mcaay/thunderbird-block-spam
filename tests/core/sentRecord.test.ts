@@ -409,7 +409,7 @@ describe("a request is reserved, then checked again", () => {
     const h = await ready();
     h.state.accessPoints = [accessPoint({ id: "a", name: "A" })];
     let agreed = true;
-    const engine = new Engine({ state: h.state, mail: h.mail, ai: h.ai, routeApproved: () => agreed, exclusion: async () => null, now: () => h.clock.now });
+    const engine = new Engine({ state: h.state, mail: h.mail, ai: h.ai, routeApproved: () => agreed, exclusion: async () => null, othersThere: () => false, now: () => h.clock.now });
     const sent = askingAi(h, () => 0.2);
     duringReservation(h, () => {
       agreed = false;
