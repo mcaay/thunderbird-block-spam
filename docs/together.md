@@ -26,7 +26,7 @@ Sent with `browser.runtime.sendMessage(ID, message)` and answered in `runtime.on
 |---|---|---|
 | `{ type: "hello" }` | all | `{ name, version, lock }`. Every add-on says it to the two others when it starts, so each knows who is there. |
 | `{ type: "isWhitelisted", address, accountId }` | Block Spam | `{ whitelisted, complete }`. By address or domain, in the lists that hold for this account. `complete`: Sent was scanned without a start date and learning from sent mail is on, so "not on the list" means "unknown". |
-| `{ type: "isExcluded", addresses, accountId }` | AI Translator, AI Responder | `{ excluded, entry, none }`: whether one of the addresses is excluded, and by which entry. `none: true` when nobody at all is excluded there for this account: then nothing has to be searched, and a mail that cannot be read is no obstacle. (`address` alone is understood as well, and so is an empty list.) |
+| `{ type: "isExcluded", addresses, accountId }` | AI Translator, AI Responder | `{ excluded, entry, none }`: whether one of the addresses is excluded, and by which entry. `none: true` when nobody at all is excluded there for this account: then nothing has to be searched, and a mail that cannot be read is no obstacle. (`address` alone is understood as well, and so is an empty list. Without `accountId` the answer holds for all mailboxes together.) |
 | `{ type: "willTranslate", accountId, headerMessageId, address }` | AI Translator | `{ translates }`: whether a reply to this mail that is written in the employee's language will be translated when it is sent. AI Responder writes in the client's language when the answer is not `true`. |
 
 ## Exclusions made on another computer
