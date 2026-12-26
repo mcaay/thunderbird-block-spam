@@ -35,10 +35,12 @@ interface Held {
   written: boolean;
   /** It is gone from its folder: a lock that was written went with it, and comes off where it is now (see onMoved). */
   gone: boolean;
-  /** Its tags as read right before the write that is not confirmed yet. */
-  before: readonly string[] | null;
+  /** The write whose change Thunderbird has not told yet: the tags as read right before it, and whether it leaves the lock on. */
+  write: { before: readonly string[]; on: boolean } | null;
   /** Tags that write took off without having read them: the user or another add-on put them on in between. */
   lost: string[];
+  /** Tags that write puts back because it had read them: somebody took them off in between. */
+  taken: string[];
   /** How often the lock was put back, see PUT_BACK. */
   again: number;
 }
@@ -127,7 +129,7 @@ export class MailLock {
   }
 
   private hold(id: number, on: boolean): void {
-    const item: Held = { on, running: false, written: !on, gone: false, before: null, lost: [], again: 0 };
+    const item: Held = { on, running: false, written: !on, gone: false, write: null, lost: [], taken: [], again: 0 };
     this.held.set(id, item);
     void this.settle(id, item);
   }
@@ -155,14 +157,15 @@ export class MailLock {
         break;
       }
       const lost = item.lost.splice(0).filter((tag) => !tags.includes(tag));
-      item.before = null;
+      const taken = item.taken.splice(0).filter((tag) => tags.includes(tag));
+      item.write = null;
       item.written ||= tags.includes(LOCK);
-      if (tags.includes(LOCK) !== item.on || lost.length > 0) {
-        item.before = tags;
+      if (tags.includes(LOCK) !== item.on || lost.length > 0 || taken.length > 0) {
+        item.write = { before: tags, on: item.on };
         item.written = true;
         // Not awaited: Thunderbird answers once it has seen the change, which never comes for a message that is moved
         // at the same time. The next read tells.
-        void browser.messages.update(id, { tags: [...tags.filter((tag) => tag !== LOCK), ...lost, ...(item.on ? [LOCK] : [])] }).catch(() => undefined);
+        void browser.messages.update(id, { tags: [...tags.filter((tag) => tag !== LOCK && !taken.includes(tag)), ...lost, ...(item.on ? [LOCK] : [])] }).catch(() => undefined);
       } else {
         holds = read > 0;
       }
@@ -204,15 +207,22 @@ export class MailLock {
   }
 
   /**
-   * Notes the tags that a write took off because they were put on after its read: the next round puts them back. And
-   * puts the lock back when something else wiped it before the message is decided.
+   * Notes what a write did to the tags of others because they were changed after its read, and the next round makes it
+   * good. Only until Thunderbird tells of the lock that this write put on or took off: whatever changes after that,
+   * somebody else has changed, and it stays so. And puts the lock back when something else wiped it before the message
+   * is decided.
    */
   private readonly onUpdated = (message: tb.MessageHeader, changed: { tags?: string[] }, old: { tags?: string[] }): void => {
     const item = this.held.get(message.id);
-    const { before } = item ?? {};
-    if (item !== undefined && before && changed.tags !== undefined) {
+    if (item?.write && changed.tags !== undefined) {
       const { tags } = changed;
-      item.lost.push(...(old.tags ?? []).filter((tag) => tag !== LOCK && !tags.includes(tag) && !before.includes(tag)));
+      const { before, on } = item.write;
+      for (const tag of (old.tags ?? []).filter((one) => one !== LOCK && !tags.includes(one))) {
+        (before.includes(tag) ? item.taken : item.lost).push(tag);
+      }
+      if (tags.includes(LOCK) === on) {
+        item.write = null;
+      }
     }
     if (item?.on === true && !item.running && changed.tags?.includes(LOCK) === false && item.again < PUT_BACK) {
       item.again += 1;

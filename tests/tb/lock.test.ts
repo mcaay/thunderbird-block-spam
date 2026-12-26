@@ -13,7 +13,7 @@ class FakeMail {
   readonly onMoved = new FakeEvent();
   readonly onDeleted = new FakeEvent();
   queries = 0;
-  /** Runs once between the next read of the tags and the write that follows it. */
+  /** Runs once between the next write and the read of the tags before it. */
   between: (() => void) | null = null;
   failing = false;
 
@@ -34,11 +34,17 @@ class FakeMail {
   write(id: number, wanted: string[]): void {
     const message = this.messages.get(id);
     if (message !== undefined) {
-      const old = message.tags.filter((tag) => this.listed.has(tag));
+      // One event for the tags that go, and then one for those that come.
       const hidden = message.tags.filter((tag) => !this.listed.has(tag));
-      const tags = wanted.filter((tag) => this.listed.has(tag));
-      message.tags = [...hidden, ...tags];
-      this.fire(this.onUpdated, { id }, { tags }, { tags: old });
+      const change = (tags: string[]): void => {
+        const old = message.tags.filter((tag) => this.listed.has(tag));
+        if (tags.length !== old.length) {
+          message.tags = [...hidden, ...tags];
+          this.fire(this.onUpdated, { id }, { tags }, { tags: old });
+        }
+      };
+      change(message.tags.filter((tag) => this.listed.has(tag) && wanted.includes(tag)));
+      change([...message.tags.filter((tag) => this.listed.has(tag)), ...wanted.filter((tag) => this.listed.has(tag) && !message.tags.includes(tag))]);
     }
   }
 
@@ -60,11 +66,14 @@ class FakeMail {
           throw new Error("Message not found");
         }
         const tags = message.tags.filter((tag) => this.listed.has(tag));
-        this.between?.();
-        this.between = null;
         return { id, tags };
       },
-      update: async (id: number, { tags }: { tags: string[] }) => this.write(id, tags),
+      update: async (id: number, { tags }: { tags: string[] }) => {
+        const { between } = this;
+        this.between = null;
+        between?.();
+        this.write(id, tags);
+      },
       query: async ({ tags }: { tags: { tags: Record<string, boolean> } }) => {
         this.queries += 1;
         const [key = ""] = Object.keys(tags.tags);
@@ -208,6 +217,56 @@ describe("the lock of new mail for other add-ons", () => {
     await later();
     expect(mail.tags(1).sort()).toEqual(["$label2", "lock2.0"]);
     expectClean();
+  });
+
+  it.each([true, false])("does not put back a tag that somebody else puts on and takes off again right after its write (lock on: %s)", async (on) => {
+    mail.add(1);
+    lock.put([1]);
+    if (!on) {
+      await later();
+      lock.release(1);
+    }
+    await soon();
+    const now = on ? [LOCK] : [];
+    expect(mail.tags(1)).toEqual(now);
+    mail.write(1, [...now, "lock2.0"]);
+    mail.write(1, now);
+    await later();
+    expect(mail.tags(1)).toEqual(now);
+  });
+
+  it.each([true, false])("takes off again what its write put back: a tag that somebody took off between its read and its write (lock on: %s)", async (on) => {
+    mail.add(1, ["$label1", "lock2.0"]);
+    if (!on) {
+      lock.put([1]);
+      await later();
+    }
+    mail.between = () => mail.write(1, on ? ["$label1"] : ["$label1", LOCK]);
+    if (on) {
+      lock.put([1]);
+    } else {
+      lock.release(1);
+    }
+    await later();
+    expect(mail.tags(1)).toEqual(on ? ["$label1", LOCK] : ["$label1"]);
+  });
+
+  it("goes from the message before its tag goes from the list, so that Thunderbird can still show the change", async () => {
+    mail.add(1);
+    lock.put([1]);
+    await later();
+    const steps: string[] = [];
+    mail.onUpdated.addListener((_message: unknown, { tags }: { tags: string[] }) => steps.push(`message ${tags.join()}`));
+    const { delete: remove } = mail.api.messages.tags;
+    mail.api.messages.tags.delete = async (key) => {
+      steps.push(`list, on the message: ${mail.tags(1).join()}`);
+      return remove(key);
+    };
+    lock.release(1);
+    await soon();
+    expect(steps).toEqual(["message "]); // Not before the change has held.
+    await later();
+    expect(steps).toEqual(["message ", "list, on the message: "]);
   });
 
   it("does not put back a tag that the user takes off", async () => {
