@@ -357,7 +357,7 @@ function rawHeaders(part: tb.MessagePart): [string, string[]][] {
  * Content- header of the message (its Content-Type, Content-Disposition, Content-Transfer-Encoding) on the part
  * inside, the body of the message.
  */
-function headersOf(message: tb.MessagePart): Record<string, string[]> {
+export function headersOf(message: tb.MessagePart): Record<string, string[]> {
   const headers: Record<string, string[]> = {};
   const add = (part: tb.MessagePart, wanted: (name: string) => boolean): void => {
     for (const [key, values] of rawHeaders(part)) {

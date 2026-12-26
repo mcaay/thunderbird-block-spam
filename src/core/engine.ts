@@ -7,7 +7,7 @@ import { COMMANDS } from "./commandNames";
 import type { CommandName } from "./commandNames";
 import { applyCommand, commandEffect, commandTarget, isOwnCopy, undoneEntries } from "./commands";
 import type { CommandMessage, CommandPlan, UndoneEntry } from "./commands";
-import { attemptsDetail, barredDetail, decideMessage, entryDetail, errorText, isDeferred, listedByVerdict, MessageReader, replyOf, scorePayload } from "./decision";
+import { attemptsDetail, barredDetail, barredReason, decideMessage, entryDetail, errorText, isDeferred, listedByVerdict, MessageReader, replyOf, scorePayload } from "./decision";
 import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders, uniqueFolders } from "./folders";
@@ -433,7 +433,7 @@ interface ScoreSelectedOptions {
 /** Why a test gave no verdict, when its account and the choice for forwards let it go. */
 function testReason(result: Awaited<ReturnType<typeof scorePayload>>): string {
   if (result.barred !== null) {
-    return result.barred.is === "excluded" ? REASONS.excluded : REASONS.exclusionUnknown;
+    return barredReason(result.barred);
   }
   if (result.cancelled && result.verdict === null) {
     return REASON_UNDECIDED; // something changed before a request went, a service switched off for example

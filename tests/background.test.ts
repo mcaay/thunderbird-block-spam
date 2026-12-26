@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHATGPT_MODELS_URL, CHATGPT_RESPONSES_URL } from "../src/ai/chatgpt";
 import { CALLBACK_PATTERNS, CHATGPT_ORIGINS, DISCOVERY_URL, ISSUER, JWKS_URL, TOKEN_URL } from "../src/ai/chatgptAuth";
 import { destinationOf } from "../src/ai/presets";
-import { KEY_ACCESS_POINTS, KEY_APPROVED_DESTINATIONS, KEY_ATTENTION_NOTIFIED, KEY_CONSENT_RECORDED, KEY_ENTRIES, KEY_LAST_COMMAND, KEY_META, KEY_OTHERS, KEY_PASSED, KEY_PROTECTION_WISH, KEY_SETTINGS } from "../src/core/keys";
+import { KEY_ACCESS_POINTS, KEY_APPROVED_DESTINATIONS, KEY_ATTENTION_NOTIFIED, KEY_CONSENT_RECORDED, KEY_ELSEWHERE, KEY_ENTRIES, KEY_LAST_COMMAND, KEY_META, KEY_OTHERS, KEY_PASSED, KEY_PROTECTION_WISH, KEY_SETTINGS, PREFIX_LOG } from "../src/core/keys";
 import { rawDataWithoutSecrets } from "../src/core/rawData";
 import { defaultSettings } from "../src/core/settings";
 import type { AccessPoint, LogEntry, Settings } from "../src/core/types";
@@ -4324,6 +4324,93 @@ describe("the lock of new mail for other add-ons", () => {
     await pass();
     expect(tags("f-inbox", 2)).toEqual([]);
     expect(fake.tags.has("lock1.0")).toBe(false);
+  });
+
+  describe("with exclusions made on another computer", () => {
+    const FOLDER = { ...FakeBrowser.folder("/AI Responder"), id: "f-records" };
+    const record = (id: number, entries: string[]) => ({ ...FakeBrowser.header(id, "AI Responder <ai-responder@localhost>"), subject: "exclusions", headerMessageId: `${id}@ai-responder`, folder: FOLDER, entries });
+    /** The folder of an add-on that is not installed here, with one record in it. */
+    const withRecord = (entries: string[]) => (fake: FakeBrowser): void => {
+      fake.extraFolders.push(FOLDER);
+      fake.folderMessages.set(FOLDER.id, [record(50, entries)]);
+      const { getFull } = fake.api.messages;
+      fake.api.messages.getFull = (async (id: number) => {
+        const found = fake.folderMessages.get(FOLDER.id)?.find((message) => message.id === id) as ReturnType<typeof record> | undefined;
+        return found === undefined
+          ? getFull(id)
+          : { rawHeaders: { from: [found.author], "message-id": [`<${found.headerMessageId}>`] }, body: `Text\n\n${JSON.stringify({ type: "exclusions", at: 1, entries: found.entries })}` };
+      }) as unknown as typeof getFull;
+    };
+    const seconds = async (count: number): Promise<void> => {
+      for (let step = 0; step < count * 4; step += 1) {
+        await vi.advanceTimersByTimeAsync(250);
+        await settle();
+      }
+    };
+    const reasons = (fake: FakeBrowser): unknown[] =>
+      Object.entries(fake.storage)
+        .filter(([key]) => key.startsWith(PREFIX_LOG))
+        .flatMap(([, chunk]) => chunk as { sender: string; reason: string; detail: string }[])
+        .filter(({ sender }) => sender === "sender@stranger.example")
+        .map(({ reason, detail }) => [reason, detail]);
+
+    it("sends no message with such an address, and the Log says why", async () => {
+      const { fake, http, arrive } = await setup({}, {}, withRecord(["stranger.example"]));
+      arrive();
+      await seconds(6);
+      // The folder is not read yet: the message waits for a later check.
+      expect(http.requests).toHaveLength(0);
+      expect(reasons(fake)).toEqual([]);
+      await seconds(6);
+      arrive();
+      await seconds(3);
+      expect(http.requests).toHaveLength(0);
+      expect(reasons(fake)).toEqual([["excluded-elsewhere", "stranger.example (AI Responder)"]]);
+      expect(fake.storage[KEY_ELSEWHERE]).toEqual({ [`${RESPONDER} account1`]: ["stranger.example"] });
+      expect(fake.moves).toEqual([{ ids: [1], folderId: "f-junk" }]);
+    });
+
+    it("asks a service about everybody else", async () => {
+      const { http, arrive } = await setup({}, {}, withRecord(["client.example"]));
+      await seconds(12);
+      arrive();
+      await seconds(3);
+      expect(http.requests).toHaveLength(1);
+    });
+
+    it("takes news in that folder for news, and never for mail", async () => {
+      const { fake, http, answer, background, tags, arrive } = await setup({}, {}, withRecord([]));
+      await seconds(12);
+      const news = record(51, ["stranger.example"]);
+      fake.folderMessages.set(FOLDER.id, [record(50, []), news]);
+      background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, FOLDER, { id: null, messages: [news] });
+      await seconds(5);
+      expect(tags(FOLDER.id, 51)).toEqual([]);
+      arrive();
+      await seconds(3);
+      answer();
+      expect(http.requests).toHaveLength(0);
+      expect(reasons(fake)).toEqual([["excluded-elsewhere", "stranger.example (AI Responder)"]]);
+    });
+
+    it("does not read the folder of one that is installed, and asks it", async () => {
+      const { fake, http, arrive } = await setup({}, {}, (it) => {
+        withRecord(["stranger.example"])(it);
+        it.addons.set(RESPONDER, () => ({ excluded: false, none: true }));
+      });
+      arrive();
+      await seconds(12);
+      expect(http.requests).toHaveLength(1);
+      expect(fake.updates.filter(({ id }) => id === 50)).toEqual([]);
+    });
+
+    it("knows them again after a reset", async () => {
+      const { fake, background } = await setup({}, {}, withRecord(["stranger.example"]));
+      await seconds(12);
+      expect(await background.send("resetData", {})).toMatchObject({ ok: true });
+      await seconds(12);
+      expect(fake.storage[KEY_ELSEWHERE]).toEqual({ [`${RESPONDER} account1`]: ["stranger.example"] });
+    });
   });
 
   it("is on new mail also while an earlier job still runs", async () => {

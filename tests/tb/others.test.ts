@@ -12,6 +12,8 @@ let sent: { id: string; message: Record<string, unknown> }[];
 let changes: string[][];
 let others: Others;
 let searched: number;
+/** What is known of the add-ons that are not installed. Null: not read yet. */
+let records: Map<string, string[] | null>;
 
 const never = (): Promise<never> => new Promise(() => undefined);
 const ask = (addresses = ["anna@client.example", "jan@wp.pl"], partly = false) => others.exclusion(async () => {
@@ -38,6 +40,7 @@ beforeEach(() => {
   sent = [];
   changes = [];
   searched = 0;
+  records = new Map();
   vi.stubGlobal("browser", {
     runtime: {
       sendMessage: async (id: string, message: Record<string, unknown>) => {
@@ -50,7 +53,7 @@ beforeEach(() => {
       },
     },
   });
-  others = new Others(() => changes.push(others.ids()));
+  others = new Others(() => changes.push(others.ids()), { entries: async (id) => (records.has(id) ? (records.get(id) ?? null) : []) });
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -64,6 +67,33 @@ describe("the question whether an address is excluded from AI", () => {
     expect(ms).toBeLessThanOrEqual(50);
     expect(searched).toBe(0);
     expect(changes).toEqual([]);
+  });
+
+  it.each([
+    ["an address of the message", ["klient.example", "jan@wp.pl"], { is: "excluded", by: "AI Responder", entry: "jan@wp.pl", elsewhere: true }],
+    ["nobody in the message", ["klient.example"], null],
+    ["who, not known yet", null, { is: "silent", by: "AI Responder", elsewhere: true }],
+  ])("counts what was excluded on another computer with one that is not installed here: %s", async (_, entries, barred) => {
+    addons.set(TRANSLATOR, () => ({ excluded: false, none: true }));
+    records.set(RESPONDER, entries);
+    expect((await timed(ask())).value).toEqual(barred);
+    expect(searched).toBe(1);
+    // The other way round, and with nobody installed at all.
+    addons.clear();
+    others = new Others(() => undefined, { entries: async (id) => (records.has(id) ? (records.get(id) ?? null) : []) });
+    expect((await timed(ask())).value).toEqual(barred);
+  });
+
+  it("lets no message go whose text nobody could search, while somebody was excluded on another computer", async () => {
+    records.set(TRANSLATOR, ["klient.example"]);
+    expect((await timed(ask(["x@y.example"], true))).value).toEqual({ is: "unread" });
+  });
+
+  it("asks one that is installed, and does not count its record", async () => {
+    addons.set(TRANSLATOR, () => ({ excluded: false, none: true }));
+    records.set(TRANSLATOR, ["client.example"]);
+    expect((await timed(ask())).value).toBeNull();
+    expect(searched).toBe(0);
   });
 
   it("goes to both with every address, the account, and the sender for a version that knows one address only", async () => {

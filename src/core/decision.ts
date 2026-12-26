@@ -64,9 +64,10 @@ interface Payload {
 /**
  * What the other add-ons of the owner say about a message whose addresses they were asked about, right before it goes
  * to an AI service: `excluded` by an entry of one of them; `silent`, one that is installed gave no answer; `unread`, one
- * is installed and nobody knows every address in the message (see Mentioned.partly). Null: it may go.
+ * is installed and nobody knows every address in the message (see Mentioned.partly). `elsewhere`: that add-on is not
+ * installed here, and its record in the mailbox says so, or could not be read. Null: it may go.
  */
-export type Barred = { is: "excluded"; by: string; entry: string } | { is: "silent"; by: string } | { is: "unread" } | null;
+export type Barred = { is: "excluded"; by: string; entry: string; elsewhere?: true } | { is: "silent"; by: string; elsewhere?: true } | { is: "unread" } | null;
 
 /** The first line of an OpenPGP message in ASCII armor, and its last line. */
 const PGP_ARMOR = "-----BEGIN PGP MESSAGE-----";
@@ -1276,6 +1277,14 @@ export function barredDetail(barred: Exclude<Barred, null>): string {
   return barred.is === "excluded" && barred.entry !== "" ? `${barred.entry} (${barred.by})` : barred.by;
 }
 
+/** The reason of such a log entry. */
+export function barredReason(barred: Exclude<Barred, null>): string {
+  if (barred.is === "excluded") {
+    return barred.elsewhere ? REASONS.excludedElsewhere : REASONS.excluded;
+  }
+  return barred.is === "silent" && barred.elsewhere ? REASONS.exclusionUnread : REASONS.exclusionUnknown;
+}
+
 const RELAYS: ReadonlySet<string> = new Set(RELAY_SERVICES);
 const RELAY_NAMES: ReadonlySet<string> = new Set(RELAY_BRANDS);
 
@@ -1595,7 +1604,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
    * stays as well at the last one.
    */
   const leaveBarred = async (barred: Exclude<Barred, null>): Promise<LogEntry> =>
-    barred.is === "silent" && !lastTry("exclusion") ? defer() : finish("no-verdict", "none", barred.is === "excluded" ? REASONS.excluded : REASONS.exclusionUnknown, barredDetail(barred));
+    barred.is === "silent" && !lastTry("exclusion") ? defer() : finish("no-verdict", "none", barredReason(barred), barredDetail(barred));
 
   const noVerdict = async (reason: string, detail: string): Promise<LogEntry> => {
     // For a From the server failed although the white list holds it, finish leaves the message where it is whatever

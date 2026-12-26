@@ -1616,8 +1616,14 @@
   "reason_excluded": {
     "message": "An address in the message is excluded from AI in another add-on, so nothing was sent to an AI service and the message stays where it is"
   },
+  "reason_excluded_elsewhere": {
+    "message": "An address in the message was excluded from AI on another computer, so nothing was sent to an AI service and the message stays where it is"
+  },
   "reason_exclusion_unknown": {
     "message": "It could not be found out whether an address in the message is excluded from AI, so nothing was sent to an AI service and the message stays where it is"
+  },
+  "reason_exclusion_unread": {
+    "message": "It could not be read who was excluded from AI on another computer, so nothing was sent to an AI service and the message stays where it is"
   },
   "reason_sender_unparsed": {
     "message": "The sender could not be read from the “From” field"
@@ -1804,6 +1810,9 @@
   },
   "logExcluded": {
     "message": "Excluded: $1"
+  },
+  "logNotRead": {
+    "message": "Exclusions from this add-on: $1"
   },
   "logNoAnswer": {
     "message": "This add-on did not answer: $1"

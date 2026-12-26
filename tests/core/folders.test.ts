@@ -10,6 +10,7 @@ import {
   newlyMonitored,
   newScreeningFolders,
   physicalFolder,
+  recordFolder,
   refusedFolders,
   resolveMonitoredFolders,
   resolveProtectedFolders,
@@ -95,6 +96,19 @@ describe("the folders a menu offers", () => {
     }
     expect(physicalFolder({ isRoot: false, isVirtual: false, isUnified: false, isTag: false })).toBe(true);
     expect(physicalFolder({})).toBe(true);
+  });
+
+  it.each([
+    ["/AI Translator", "AI Translator"],
+    ["/INBOX/AI Responder", "AI Responder"],
+    ["/Inbox/AI Responder", "AI Responder"],
+    ["/AI Responder/2026", null],
+    ["/Projects/AI Responder", null],
+    ["/AI Responder old", null],
+    ["/INBOX", null],
+  ])("the records of another add-on are no mail: %s", (path, owner) => {
+    expect(recordFolder(path)).toBe(owner);
+    expect(physicalFolder({ path })).toBe(owner === null);
     expect(folderFactsOf(ACCOUNT, { path: "/Clients", specialUse: ["archives"] })).toEqual({ accountId: ACCOUNT, path: "/Clients", specialUse: ["archives"], physical: true });
   });
 

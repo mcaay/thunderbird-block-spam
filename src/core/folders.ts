@@ -188,16 +188,25 @@ export interface FolderKind {
   isVirtual?: boolean;
   isUnified?: boolean;
   isTag?: boolean;
+  path?: string;
+}
+
+/** At the top of an account or right below its inbox. */
+const RECORD_FOLDER = /^\/(?:INBOX\/)?(AI Translator|AI Responder)$/i;
+
+/** The add-on whose folder this is: AI Translator and AI Responder keep records there, and no mail. Null for any other. */
+export function recordFolder(path: string): string | null {
+  return RECORD_FOLDER.exec(path)?.[1] ?? null;
 }
 
 /**
  * Whether a folder holds its own messages: not the root of an account, nor a view of other folders (a saved search, a
- * unified folder, a tag). Only such a folder can be on a list, so that a folder Block Spam watches, learns from or
+ * unified folder, a tag), nor the records of another add-on. Only such a folder can be on a list, so that a folder Block Spam watches, learns from or
  * moves mail out of never shows messages of another folder. The menus, the settings the background takes, the import
  * and the folders the background looks up for stored settings ask this one check.
  */
 export function physicalFolder(folder: FolderKind): boolean {
-  return folder.isRoot !== true && folder.isVirtual !== true && folder.isUnified !== true && folder.isTag !== true;
+  return folder.isRoot !== true && folder.isVirtual !== true && folder.isUnified !== true && folder.isTag !== true && recordFolder(folder.path ?? "") === null;
 }
 
 /**

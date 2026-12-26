@@ -43,8 +43,12 @@ export const REASONS = {
   aiFailed: "ai-failed",
   /** AI Translator or AI Responder excludes an address in the message from AI: nothing went to a service. */
   excluded: "excluded",
+  /** The same, with one of them that is not installed here: excluded on another computer with the same mailbox. */
+  excludedElsewhere: "excluded-elsewhere",
   /** One of them is installed and did not say, at several checks, whether an address in the message is excluded. */
   exclusionUnknown: "exclusion-unknown",
+  /** One of them is not installed here, and what was excluded with it on another computer could not be read. */
+  exclusionUnread: "exclusion-unread",
   /** An answer was cut off at the output cap, or was far too long to be a score: no other service got the message. */
   aiCutOff: "ai-cut-off",
   /** Automatic scoring is paused: the most messages an hour were sent already. */

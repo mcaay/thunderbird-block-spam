@@ -29,6 +29,20 @@ import type { Intent, Section } from "../section";
 import { loadShortcutKeys } from "../shortcutKeys";
 
 const OUTCOMES: Outcome[] = ["trusted", "blocked", "spam", "passed", "no-verdict", "released", "error"];
+/** The detail of a message that another add-on kept from the AI services, see barredReason. Null for any other. */
+function barredLine(reason: string, detail: string): string | null {
+  switch (reason) {
+    case REASONS.excluded:
+    case REASONS.excludedElsewhere:
+      return t("logExcluded", isolated(detail));
+    case REASONS.exclusionUnknown:
+      return t("logNoAnswer", isolated(detail));
+    case REASONS.exclusionUnread:
+      return t("logNotRead", isolated(detail));
+    default:
+      return null;
+  }
+}
 const LOG_PAGE = 100;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** The times a log is looked through by. */
@@ -238,10 +252,11 @@ export function logSection(): Section {
       // Why Thunderbird did not give the message, at its last try. A test of it tries once, and its detail is the requests.
       return [reason, entry.detail === UNREADABLE_TIMEOUT ? t("logUnreadableTimeout") : t("logUnreadableError", isolated(entry.detail))];
     }
-    if (entry.reason === REASONS.excluded || entry.reason === REASONS.exclusionUnknown) {
-      // The detail names the entry of the exclusions and the add-on that holds it, or the add-on that did not answer.
+    const barred = barredLine(entry.reason, entry.detail);
+    if (barred !== null) {
+      // The detail names the entry of the exclusions and the add-on that holds it, or the add-on that did not say.
       // Empty: the text of the message could not be searched.
-      return entry.detail === "" ? [reason] : [reason, t(entry.reason === REASONS.excluded ? "logExcluded" : "logNoAnswer", isolated(entry.detail))];
+      return entry.detail === "" ? [reason] : [reason, barred];
     }
     const listed = parseEntryDetail(entry.detail);
     if (listed === null) {

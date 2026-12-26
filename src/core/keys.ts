@@ -56,6 +56,8 @@ export const KEY_CONSENT_RECORDED = "consentRecorded";
 export const KEY_PENDING_REVOCATIONS = "pendingRevocations";
 /** The ids of the other two add-ons of the owner that were installed when Block Spam last looked, see tb/others.ts. */
 export const KEY_OTHERS = "others";
+/** Who was excluded on other computers with an add-on that is not installed here, as last read, see tb/elsewhere.ts. */
+export const KEY_ELSEWHERE = "excludedElsewhere";
 export const PREFIX_PROCESSED_IN = "processed:in:";
 export const PREFIX_PROCESSED_SENT = "processed:sent:";
 export const PREFIX_LOG = "log:";

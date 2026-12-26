@@ -41,12 +41,12 @@ import { COMMAND_LABELS, COMMANDS, isCommandName } from "./core/commandNames";
 import type { CommandName } from "./core/commandNames";
 import { errorText } from "./core/decision";
 import { applySettingsPatch, manualEntry } from "./core/edit";
-import { accountAsksAi, accountProtected, accountWaitsForScan, chosenFolders, coverageOf, folderFactsOf, mayJoin, newScreeningFolders, refusedFolders, resolveSentFolders, scanResult, screeningFolderPaths, unscannedAccounts, withAccountAi, withAccountSwitch, withoutSentFolder } from "./core/folders";
+import { accountAsksAi, accountProtected, accountWaitsForScan, chosenFolders, coverageOf, folderFactsOf, mayJoin, newScreeningFolders, recordFolder, refusedFolders, resolveSentFolders, scanResult, screeningFolderPaths, unscannedAccounts, withAccountAi, withAccountSwitch, withoutSentFolder } from "./core/folders";
 import type { FolderFacts } from "./core/folders";
 import { Engine, stopsBeforeNow } from "./core/engine";
 import type { CommandUndo, LogActionUndo, ScanProgress } from "./core/engine";
 import { applyImport, buildExport, firstSkipped } from "./core/exportImport";
-import { approvedDestinations, KEY_ACCESS_POINTS, KEY_APPROVED_DESTINATIONS, KEY_ATTENTION_NOTIFIED, KEY_CONSENT_BEFORE_PROMPT, KEY_CONSENT_RECORDED, KEY_ENTRIES, KEY_LAST_COMMAND, KEY_LAST_IMPORT, KEY_LOG_META, KEY_META, KEY_OTHERS, KEY_PENDING_REVOCATIONS, KEY_PENDING_SIGN_IN, KEY_PROTECTION_WISH, KEY_SETTINGS, PREFIX_LOG, PREFIX_PROCESSED_IN, PREFIX_PROCESSED_SENT } from "./core/keys";
+import { approvedDestinations, KEY_ACCESS_POINTS, KEY_APPROVED_DESTINATIONS, KEY_ATTENTION_NOTIFIED, KEY_CONSENT_BEFORE_PROMPT, KEY_CONSENT_RECORDED, KEY_ENTRIES, KEY_LAST_COMMAND, KEY_LAST_IMPORT, KEY_LOG_META, KEY_META, KEY_OTHERS, KEY_ELSEWHERE, KEY_PENDING_REVOCATIONS, KEY_PENDING_SIGN_IN, KEY_PROTECTION_WISH, KEY_SETTINGS, PREFIX_LOG, PREFIX_PROCESSED_IN, PREFIX_PROCESSED_SENT } from "./core/keys";
 import { keyOf, matchSender, sameEntry, writtenAt } from "./core/lists";
 import { validateLogEntry } from "./core/log";
 import { senderReport } from "./core/senderReport";
@@ -80,7 +80,8 @@ import { stringsLocale, t, tCode, tn, useLanguage } from "./tb/i18n";
 import { hold, withKeepAlive } from "./tb/keepAlive";
 import { LOCK, MailLock } from "./tb/lock";
 import { collect, messagePages, messagesOfTab, ThunderbirdMail } from "./tb/mail";
-import { isOther, Others, readOthers } from "./tb/others";
+import { Elsewhere, readKnown } from "./tb/elsewhere";
+import { isOther, nameOf, Others, readOthers } from "./tb/others";
 import { commandLines, undoneLines } from "./tb/commandText";
 import { noVerdictOutcomeText, problemNames, servicesOutcomeText, wishOutcomeText } from "./tb/stateText";
 import type {
@@ -115,12 +116,22 @@ const mail = new ThunderbirdMail();
 const queue = new SerialQueue();
 /** Lets other add-ons wait until Block Spam has decided about a new message. */
 const lock = new MailLock();
+/** What was excluded with AI Translator or AI Responder on another computer, for the one that is not installed here. */
+const elsewhere = new Elsewhere(
+  async (known) => {
+    await ready; // As below: only after the start.
+    if (!resetting) {
+      await store.set({ [KEY_ELSEWHERE]: known });
+    }
+  },
+  () => requestTick(),
+);
 /** AI Translator and AI Responder, of the same owner: new mail is locked for them while one is installed. */
 const others = new Others(() => {
   // After the start: it tells the data of version 1.0.5 by the keys there are (see loadConsent).
   void ready.then(() => store.set({ [KEY_OTHERS]: others.ids() })).catch((error: unknown) => console.warn("Block Spam: the other add-ons could not be noted", error));
   void unlockUnwanted();
-});
+}, elsewhere);
 void lock.takeLeftOver(async () => {
   requestTick();
   await queue.idle();
@@ -271,6 +282,7 @@ async function start(): Promise<void> {
   try {
     raw = await store.all();
     others.remember(readOthers(raw[KEY_OTHERS]));
+    elsewhere.remember(readKnown(raw[KEY_ELSEWHERE]));
     revocations = readRevocations(raw[KEY_PENDING_REVOCATIONS]);
     const state = await AppState.load(raw, store, BUNDLED_PUBLIC_DOMAINS, Date.now());
     // Everything the background writes from here on (the menu, the button, notifications) is in the chosen language.
@@ -449,12 +461,19 @@ browser.runtime.onInstalled.addListener((details) => {
 browser.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === TICK_ALARM) {
     requestTick(false, true);
+    lookElsewhere();
   }
 });
 
 browser.messages.onNewMailReceived.addListener((folder, list) => {
   const accountId = folder.accountId;
   if (accountId === undefined) {
+    return;
+  }
+  const owner = recordFolder(folder.path);
+  if (owner !== null) {
+    // News in the records of another add-on, and no mail.
+    void loaded.then(() => Promise.all(others.missing().filter((id) => nameOf(id) === owner).map((id) => elsewhere.look(id, accountId))));
     return;
   }
   const ref: FolderRef = { accountId, path: folder.path };
@@ -530,8 +549,14 @@ void (async () => {
   if ((await browser.storage.session.get(GREETED))[GREETED] !== true) {
     await browser.storage.session.set({ [GREETED]: true });
     await withKeepAlive(() => others.greet());
+    lookElsewhere();
   }
 })().catch((error: unknown) => console.warn("Block Spam: the other add-ons could not be greeted", error));
+
+/** Looks for exclusions that were made on another computer meanwhile. No mail waits for it. */
+function lookElsewhere(): void {
+  void loaded.then(() => elsewhere.lookAll(others.missing())).catch((error: unknown) => console.warn("Block Spam: exclusions made on another computer could not be read", error));
+}
 
 browser.runtime.onMessageExternal.addListener((message, sender) => {
   if (!isOther(sender.id)) {
@@ -3246,6 +3271,7 @@ const handlers: Handlers = {
         .map((item) => ({ name: item.name, auth: { clientId: item.clientId, refreshToken: item.refreshToken } }));
       unconfirmed = [...new Set([...(await revokeAll([...sessions, ...pending])), ...late])];
       signInsEnded = sessions.length > 0 || pending.length > 0 || unconfirmed.length > 0;
+      await elsewhere.forget();
       await store.clear();
       await lock.stop();
       kept = await releaseEverything();
@@ -3261,6 +3287,7 @@ const handlers: Handlers = {
     await store.set({ [KEY_OTHERS]: others.ids() });
     await syncAlarm();
     requestTick();
+    lookElsewhere();
     return { unconfirmed, kept, signInsEnded };
   },
 

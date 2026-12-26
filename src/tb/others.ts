@@ -3,6 +3,7 @@
 
 import type { Barred } from "../core/decision";
 import type { Mentioned } from "../core/mentioned";
+import { type Elsewhere, entryOf } from "./elsewhere";
 
 /** The two others: their ids, as Thunderbird knows them, and their names. */
 const NAMES: Readonly<Record<string, string>> = {
@@ -44,12 +45,20 @@ export class Others {
   private readonly quiet = new Map<string, number>();
   private looked = 0;
 
-  /** `changed`: another add-on came or went. */
-  constructor(private readonly changed: () => void) {}
+  /** `changed`: another add-on came or went. `elsewhere`: what was excluded with one that is not installed here. */
+  constructor(
+    private readonly changed: () => void,
+    private readonly elsewhere: Pick<Elsewhere, "entries">,
+  ) {}
 
   /** The ids of those that are installed, as far as is known: a failed call tells when one is gone. */
   ids(): string[] {
     return IDS.filter((id) => this.there.has(id));
+  }
+
+  /** The ids of those that are not installed, as far as is known. */
+  missing(): string[] {
+    return IDS.filter((id) => !this.there.has(id));
   }
 
   names(): string[] {
@@ -84,13 +93,15 @@ export class Others {
    * Whether one of the others excludes an address of a message, asked right before it goes to an AI service. First with
    * no address, whether they exclude anybody at all: otherwise the message is not searched, which can take a second. The
    * first address is the sender's: a version that knows only one address is asked about that one. A message whose text
-   * could not be searched does not go while one of them is there that excludes somebody.
+   * could not be searched does not go while one of them is there that excludes somebody. For one that is not installed
+   * the exclusions made with it on another computer count.
    */
   async exclusion(search: () => Promise<Mentioned>, accountId: string): Promise<Barred> {
     const question = { type: "isExcluded", accountId };
     const first = await Promise.all(IDS.map((id) => this.ask(id, { ...question, addresses: [] })));
     // Whatever else one says, also nothing: a version that does not know the question without an address is asked with them.
-    if (first.every((said) => said === "missing" || excludesNobody(said))) {
+    const records = await Promise.all(IDS.map((id, index) => (first[index] === "missing" ? this.elsewhere.entries(id, accountId) : [])));
+    if (first.every((said, index) => (said === "missing" ? records[index]?.length === 0 : excludesNobody(said)))) {
       return null;
     }
     const { addresses, partly } = await search();
@@ -99,17 +110,27 @@ export class Others {
     }
     let somebody = false;
     const all = await Promise.all(
-      IDS.map(async (id): Promise<Barred> => {
+      IDS.map(async (id, index): Promise<Barred> => {
+        const by = nameOf(id);
+        const known = records[index];
+        if (first[index] === "missing" && known?.length !== 0) {
+          if (!known) {
+            return { is: "silent", by, elsewhere: true };
+          }
+          somebody = true;
+          const entry = entryOf(addresses, known);
+          return entry === null ? null : { is: "excluded", by, entry, elsewhere: true };
+        }
         const said = await this.ask(id, { ...question, addresses, address: addresses[0] });
         if (said === "missing" || said === "unknown" || excludesNobody(said)) {
           return null;
         }
         if (said === "silent" || typeof said["excluded"] !== "boolean") {
-          return { is: "silent", by: nameOf(id) };
+          return { is: "silent", by };
         }
         somebody = true;
         const { excluded, entry } = said;
-        return excluded ? { is: "excluded", by: nameOf(id), entry: typeof entry === "string" ? entry.slice(0, 320) : "" } : null;
+        return excluded ? { is: "excluded", by, entry: typeof entry === "string" ? entry.slice(0, 320) : "" } : null;
       }),
     );
     return all.find((one) => one?.is === "excluded") ?? all.find((one) => one !== null) ?? (partly === true && somebody ? { is: "unread" } : null);

@@ -334,6 +334,8 @@ describe("Test AI on selected messages", () => {
   it.each([
     [EXCLUDED, "excluded", "client.example (AI Translator)"],
     [SILENT, "exclusion-unknown", "AI Responder"],
+    [{ ...EXCLUDED, elsewhere: true as const }, "excluded-elsewhere", "client.example (AI Translator)"],
+    [{ ...SILENT, elsewhere: true as const }, "exclusion-unread", "AI Responder"],
   ])("sends nothing either: %o", async (answer, reason, detail) => {
     const h = await ready();
     h.others.answer = answer;

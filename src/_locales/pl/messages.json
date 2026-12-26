@@ -1616,8 +1616,14 @@
   "reason_excluded": {
     "message": "Adres w tej wiadomości jest wykluczony z AI w innym dodatku, więc nic nie trafiło do usługi AI, a wiadomość zostaje na miejscu"
   },
+  "reason_excluded_elsewhere": {
+    "message": "Adres w tej wiadomości został wykluczony z AI na innym komputerze, więc nic nie trafiło do usługi AI, a wiadomość zostaje na miejscu"
+  },
   "reason_exclusion_unknown": {
     "message": "Nie udało się ustalić, czy adres w tej wiadomości jest wykluczony z AI, więc nic nie trafiło do usługi AI, a wiadomość zostaje na miejscu"
+  },
+  "reason_exclusion_unread": {
+    "message": "Nie udało się odczytać, kogo wykluczono z AI na innym komputerze, więc nic nie trafiło do usługi AI, a wiadomość zostaje na miejscu"
   },
   "reason_sender_unparsed": {
     "message": "Nie udało się odczytać nadawcy z pola „Od”"
@@ -1804,6 +1810,9 @@
   },
   "logExcluded": {
     "message": "Wykluczenie: $1"
+  },
+  "logNotRead": {
+    "message": "Wykluczenia z tego dodatku: $1"
   },
   "logNoAnswer": {
     "message": "Ten dodatek nie odpowiedział: $1"
