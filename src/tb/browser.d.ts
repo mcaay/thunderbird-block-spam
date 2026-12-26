@@ -66,6 +66,7 @@ declare namespace tb {
   /** A part of messages.getFull. */
   interface MessagePart {
     contentType?: string;
+    partName?: string;
     /** The name of the part, when it is a file. */
     name?: string;
     /** The headers with their RFC 2047 encoded words decoded: what messages.getFull gives by default. */
@@ -170,7 +171,9 @@ declare namespace tb {
       get(messageId: number): Promise<MessageHeader>;
       continueList(messageListId: string): Promise<MessageList>;
       abortList(messageListId: string): Promise<void>;
+      /** Thunderbird 153 fails here for a message with a message/* part that is no message, such as message/delivery-status. */
       listAttachments(messageId: number): Promise<MessageAttachment[]>;
+      getAttachmentFile(messageId: number, partName: string): Promise<File>;
       listInlineTextParts(messageId: number): Promise<InlineTextPart[]>;
       /** `decrypt: false` returns encrypted parts as they are. */
       getFull(messageId: number, options?: { decrypt?: boolean; decodeHeaders?: boolean }): Promise<MessagePart>;

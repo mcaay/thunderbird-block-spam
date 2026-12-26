@@ -24,6 +24,7 @@ import { ReadTimedOut, sameFolder } from "./ports";
 import { forwardResolution, reserveThenCheck, UNREADABLE_TRIES } from "./recent";
 import { mentionedIn } from "./mentioned";
 import type { Mentioned } from "./mentioned";
+import { sourceTexts } from "./rawText";
 import type { TryKind } from "./recent";
 import { isSpam } from "./score";
 import type { AppState } from "./state";
@@ -57,7 +58,7 @@ interface Payload {
    */
   large?: true;
   /** The other add-ons are asked about these before it goes, see DecisionDeps.exclusion. */
-  mentioned: Mentioned;
+  mentioned: () => Promise<Mentioned>;
 }
 
 /**
@@ -437,11 +438,12 @@ function* writtenTexts(part: MimePart): Iterable<string> {
   }
 }
 
-/** True when parts of the message are nested too deep to be read. */
-const cutShort = (part: MimePart): boolean => part.truncated === true || part.parts.some(cutShort);
+/** The parts of a message that are called a message: attached ones, and reports (message/delivery-status). */
+const messageParts = (part: MimePart): MimePart[] => part.parts.flatMap((inner) => (messagePart(inner) ? [inner] : messageParts(inner)));
 
-/** How many messages are attached to a message, by its structure. */
-const attachedIn = (part: MimePart): number => part.parts.reduce((sum, inner) => sum + (messagePart(inner) ? 1 : 0) + attachedIn(inner), 0);
+/** The types that hold a whole message, which Thunderbird 153 gives as one of its own. */
+const WHOLE_MESSAGES: ReadonlySet<string> = new Set(["message/rfc822", "message/global", "message/news"]);
+const wholeMessage = (part: MimePart): boolean => [part.contentType, ...(part.otherTypes ?? [])].some((type) => WHOLE_MESSAGES.has(mediaType(type)));
 
 /** How many attached messages are searched, at any depth. A message with more counts as one that could not be searched. */
 const ATTACHED_LIMIT = 50;
@@ -1047,12 +1049,13 @@ export class MessageReader {
    * at once (`textUnread` and `untold`), and so is that of a message larger than 5 MB (`textUnread` and `large`).
    */
   async payload(effective: EffectiveSender, lastTry = false): Promise<Payload> {
+    const mentioned = once(() => this.mentioned(effective));
     const shown = await this.shownText();
     if (shown.kind === "encrypted" || shown.kind === "unreadable") {
-      return { text: "", withheld: shown.kind, mentioned: { addresses: [] } };
+      return { text: "", withheld: shown.kind, mentioned };
     }
     if (shown.kind === "unread" && !lastTry) {
-      return { text: "", withheld: "unreadable", textUnread: true, mentioned: { addresses: [] } };
+      return { text: "", withheld: "unreadable", textUnread: true, mentioned };
     }
     let replyTo: string[] = [];
     try {
@@ -1071,7 +1074,7 @@ export class MessageReader {
       date: this.message.date,
       body,
     });
-    const payload = { text, withheld: null, mentioned: await this.mentioned(effective) };
+    const payload = { text, withheld: null, mentioned };
     if (shown.kind === "text") {
       return payload;
     }
@@ -1087,51 +1090,81 @@ export class MessageReader {
    * mail as an attachment.
    */
   async mentioned(effective: EffectiveSender): Promise<Mentioned> {
-    const { author, recipients, ccList, bccList, subject } = this.message;
-    const people = [effective.sender, ...(effective.originalAuthors ?? [])].map((sender) => sender?.address ?? "");
-    const headers = await this.headers().catch(() => null);
-    const structure = (await this.layout())?.structure ?? null;
-    const shown = await this.searchedText();
-    const attached = structure === null ? null : await this.attachedTexts(structure);
-    const found = mentionedIn([
-      [...people, author, ...recipients, ...ccList, ...bccList].join("\n"),
-      subject,
-      Object.values(headers ?? {}).flat().join("\n"),
-      shown ?? "",
-      ...(structure === null ? [] : writtenTexts(structure)),
-      ...(attached?.texts ?? []),
-    ]);
-    const whole = headers !== null && structure !== null && shown !== null && !cutShort(structure) && attached?.whole === true;
+    let whole = true;
+    const found = await mentionedIn(this.searchedTexts(effective, () => (whole = false)));
     return whole ? found : { ...found, partly: true };
   }
 
-  /** The headers and texts of the messages attached to this one, at any depth, and whether all of them could be read. */
-  private async attachedTexts(top: MimePart): Promise<{ texts: string[]; whole: boolean }> {
-    const texts: string[] = [];
+  /** `unread` is called when something cannot be read, also because it is encrypted. */
+  private async *searchedTexts(effective: EffectiveSender, unread: () => void): AsyncGenerator<string> {
+    const { author, recipients, ccList, bccList, subject } = this.message;
+    const people = [effective.sender, ...(effective.originalAuthors ?? [])].map((sender) => sender?.address ?? "");
+    yield [...people, author, ...recipients, ...ccList, ...bccList].join("\n");
+    yield subject;
+    const headers = await this.headers().catch(() => null);
+    if (headers === null) {
+      unread();
+    } else {
+      yield Object.values(headers).flat().join("\n");
+    }
+    const layout = await this.layout();
+    if (layout === null || layout.sealed) {
+      unread();
+    }
+    const structure = layout?.structure ?? null;
+    if (structure !== null) {
+      yield* writtenTexts(structure);
+      yield* this.attachedTexts(structure, unread);
+    }
+    const shown = await this.searchedText();
+    if (shown === null) {
+      unread();
+    } else {
+      yield shown;
+    }
+  }
+
+  /** The headers and texts of the messages attached to this one, at any depth. */
+  private async *attachedTexts(top: MimePart, unread: () => void): AsyncGenerator<string> {
     const open = [{ id: this.message.id, structure: top }];
     let read = 0;
-    try {
-      for (let next = open.pop(); next !== undefined; next = open.pop()) {
-        const expected = attachedIn(next.structure);
-        const ids = expected === 0 ? [] : await this.mail.attachedMessages(next.id);
-        read += ids.length;
-        if (ids.length < expected || read > ATTACHED_LIMIT) {
-          return { texts, whole: false };
-        }
-        for (const id of ids) {
-          texts.push(Object.values(await this.mail.headers(id)).flat().join("\n"));
+    for (let next = open.pop(); next !== undefined; next = open.pop()) {
+      const parts = messageParts(next.structure);
+      const expected = parts.filter(wholeMessage).length;
+      const given = expected === 0 ? [] : await this.mail.attachedMessages(next.id).catch(() => []);
+      const ids = given.length < expected ? [] : given;
+      read += Math.max(parts.length, ids.length);
+      if (read > ATTACHED_LIMIT) {
+        unread();
+        return;
+      }
+      for (const id of ids) {
+        try {
+          yield Object.values(await this.mail.headers(id)).flat().join("\n");
           const structure = await this.mail.structure(id);
-          texts.push(...writtenTexts(structure));
-          if (cutShort(structure)) {
-            return { texts, whole: false };
+          if (holdsSealed(structure, 0)) {
+            unread();
           }
+          yield* writtenTexts(structure);
           open.push({ id, structure });
+        } catch {
+          unread();
         }
       }
-    } catch {
-      return { texts, whole: false };
+      // Reports are never given as messages, and next to one no attached message is (Thunderbird 153 fails to list them).
+      for (const part of ids.length > 0 ? parts.filter((item) => !wholeMessage(item)) : parts) {
+        const source = await this.mail.partSource(next.id, part.partName ?? "").catch(() => null);
+        if (source !== null) {
+          const { texts, whole } = sourceTexts(source);
+          if (!whole) {
+            unread();
+          }
+          yield* texts;
+        } else if (wholeMessage(part)) {
+          unread();
+        }
+      }
     }
-    return { texts, whole: true };
   }
 
   /** The text as shown, for the search: also of a message larger than 5 MB, whose text no service gets. Null when it cannot be read. */
@@ -1161,10 +1194,11 @@ export interface DecisionDeps {
    * when that fails, whose domain is the user's own is not known, and an AI verdict lists the address only.
    */
   own?: ReadonlySet<string>;
-  /** Asks the other add-ons of the owner whether one of these addresses is excluded from AI there. */
-  exclusion(mentioned: Mentioned, accountId: string): Promise<Barred>;
-  /** Whether one of them is installed, as far as is known: without one no text is read only to ask them. */
-  othersThere(): boolean;
+  /**
+   * Asks the other add-ons of the owner whether one of these addresses is excluded from AI there. The message is searched
+   * for them only when one of the add-ons is installed that excludes anybody at all.
+   */
+  exclusion(mentioned: () => Promise<Mentioned>, accountId: string): Promise<Barred>;
   /** The Sent, Inbox and Junk folders of Thunderbird, as the engine read them for this check. */
   specialFolders: Readonly<Record<"sent" | "inbox" | "junk", readonly FolderRef[]>>;
 }
@@ -1569,9 +1603,9 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     // fail too, on a mailing list that changes it.
     const setting = state.settings.noVerdictAction;
     const action: Action = setting === "junk" ? "junk" : setting === "screening" ? "screening" : "none";
-    if (action !== "none" && failedTrusted === null && !cleared && deps.othersThere()) {
+    if (action !== "none" && failedTrusted === null && !cleared) {
       // It went to no service, so nobody was asked about it yet (no service is on, or none is available).
-      const barred = await exclusion(await reader.mentioned(effective), message.accountId);
+      const barred = await exclusion(() => reader.mentioned(effective), message.accountId);
       if (barred !== null) {
         return leaveBarred(barred);
       }

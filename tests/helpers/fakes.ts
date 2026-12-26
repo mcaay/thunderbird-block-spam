@@ -35,6 +35,8 @@ export interface FakeMessage extends MessageInfo {
   attachedFrom?: string | null;
   /** The ids of the messages attached to it, which are put as messages of their own. */
   attached?: number[];
+  /** The source of its parts, by their names. */
+  sources?: Record<string, string>;
   /** The structure Thunderbird reports without decrypting; "unreadable" when reading it fails. */
   structure?: MimePart | "unreadable";
 }
@@ -201,7 +203,19 @@ export class FakeMail implements MailPort {
   }
 
   async attachedMessages(messageId: number): Promise<number[]> {
-    return this.find(messageId).attached ?? [];
+    const { attached, sources } = this.find(messageId);
+    if (attached === undefined && sources !== undefined) {
+      throw new Error("An unexpected error occurred"); // As Thunderbird 153 for a message with a report.
+    }
+    return attached ?? [];
+  }
+
+  async partSource(messageId: number, partName: string): Promise<string> {
+    const source = this.find(messageId).sources?.[partName];
+    if (source === undefined) {
+      throw new Error(`Part ${partName} not found in message ${messageId}.`);
+    }
+    return source;
   }
 
   async bodyText(messageId: number): Promise<string> {

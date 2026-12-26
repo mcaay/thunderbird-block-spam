@@ -18,10 +18,12 @@ export interface Mentioned {
 }
 
 /**
- * How many places with an "@" are looked at in one text: far more than a letter holds. A text with more counts as one
- * that could not be searched, so that no address can be hidden behind them.
+ * How much of one message is looked at: how many readings of places with an "@" (one place can be read in several ways)
+ * and encoded words, and how many characters. Far more than a letter holds. A message with more counts as one that
+ * could not be searched, so that no address can be hidden behind them, and no message can hold up the others.
  */
 export const PLACES_LIMIT = 10_000;
+export const TEXT_LIMIT = 10_000_000;
 /**
  * Stands for the part before the "@" where none can be read. A company is excluded with its whole domain, so the
  * domain alone says enough; nobody has this address.
@@ -119,12 +121,15 @@ function localsOf(text: string): string[] {
   for (let bare = before.replace(COMMENT, ""); bare !== before; bare = before.replace(COMMENT, "")) {
     before = bare;
   }
-  return [LOCAL.exec(before)?.[0], PLAIN_LOCAL.exec(before)?.[0], QUOTED_LOCAL.exec(before)?.[1]].flatMap((local) => (local === undefined ? [] : [local.replace(/^['`]+/u, "")]));
+  const locals = [LOCAL.exec(before)?.[0], PLAIN_LOCAL.exec(before)?.[0], QUOTED_LOCAL.exec(before)?.[1]];
+  return [...new Set(locals.flatMap((local) => (local === undefined ? [] : [local.replace(/^['`]+/u, "")])))];
 }
 
-/** The addresses in these texts, each once, normalized, in the order they stand in. */
-export function mentionedIn(texts: Iterable<string>): Mentioned {
-  let whole = true;
+/**
+ * The addresses in the texts of a message, each once, normalized, in the order they stand in. The texts are read one
+ * after the other, and no further once the limits are reached.
+ */
+export async function mentionedIn(texts: AsyncIterable<string> | Iterable<string>): Promise<Mentioned> {
   const found = new Set<string>();
   /** The readings of each domain written in these texts, normalized: a text can hold the same one thousands of times. */
   const known = new Map<string, string[]>();
@@ -136,31 +141,35 @@ export function mentionedIn(texts: Iterable<string>): Mentioned {
     }
     return hosts;
   };
-  for (const written of texts) {
+  let places = PLACES_LIMIT;
+  let characters = TEXT_LIMIT;
+  /** False when the limits are reached. */
+  const search = (text: string): boolean => {
+    // Looks only around each "@", so that a long text costs no more than reading it.
+    for (let at = text.indexOf("@"); at >= 0; at = text.indexOf("@", at + 1)) {
+      const domain = DOMAIN.exec(text.slice(at, at + DOMAIN_REACH))?.[1];
+      if (domain === undefined) {
+        continue;
+      }
+      if (places <= 0) {
+        return false;
+      }
+      const hosts = hostsOf(domain);
+      const locals = localsOf(text.slice(Math.max(0, at - LOCAL_REACH), at));
+      places -= Math.max(1, hosts.length * locals.length);
+      const addresses = locals.flatMap((local) => hosts.flatMap((host) => normalizeAddress(`${local}@${host}`) ?? []));
+      (addresses.length > 0 ? addresses : hosts.map((host) => `${UNREADABLE_LOCAL}@${host}`)).forEach((address) => found.add(address));
+    }
+    return true;
+  };
+  for await (const written of texts) {
+    const words = written.split("=?").length - 1;
+    characters -= written.length;
+    places -= words;
     // Encoded words are read as well as what is written: one can hold a whole address, or only the name next to one.
-    for (const text of written.includes("=?") ? [written, decodedWords(written)] : [written]) {
-      whole = search(plainly(text), hostsOf, found) && whole;
+    if (characters < 0 || places < 0 || !search(plainly(written)) || (words > 0 && !search(plainly(decodedWords(written))))) {
+      return { addresses: [...found], partly: true };
     }
   }
-  return whole ? { addresses: [...found] } : { addresses: [...found], partly: true };
-}
-
-/** False when the text holds more places than are looked at. */
-function search(text: string, hostsOf: (domain: string) => string[], found: Set<string>): boolean {
-  // Looks only around each "@", so that a long text costs no more than reading it.
-  let places = 0;
-  for (let at = text.indexOf("@"); at >= 0; at = text.indexOf("@", at + 1)) {
-    const domain = DOMAIN.exec(text.slice(at, at + DOMAIN_REACH))?.[1];
-    if (domain === undefined) {
-      continue;
-    }
-    places += 1;
-    if (places > PLACES_LIMIT) {
-      return false;
-    }
-    const hosts = hostsOf(domain);
-    const addresses = localsOf(text.slice(Math.max(0, at - LOCAL_REACH), at)).flatMap((local) => hosts.flatMap((host) => normalizeAddress(`${local}@${host}`) ?? []));
-    (addresses.length > 0 ? addresses : hosts.map((host) => `${UNREADABLE_LOCAL}@${host}`)).forEach((address) => found.add(address));
-  }
-  return true;
+  return { addresses: [...found] };
 }

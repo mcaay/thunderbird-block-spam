@@ -97,7 +97,7 @@ export interface Harness {
   /** The messages a check said it is about to decide, page by page. */
   deciding: number[][];
   /** What the other add-ons say about sending mail to an AI service, and the addresses they were asked about, per request. */
-  others: { answer: Barred; /** One is installed, and excludes nobody named to it. */ there: boolean; asked: (Mentioned & { accountId: string })[] };
+  others: { answer: Barred; /** One is installed that excludes somebody, but nobody named to it. */ there: boolean; asked: (Mentioned & { accountId: string })[] };
   clock: { now: number };
   /** All log entries stored so far, oldest first. */
   log(): LogEntry[];
@@ -127,10 +127,13 @@ export async function harness(raw: Record<string, unknown> = {}): Promise<Harnes
     ai,
     routeApproved: () => true,
     exclusion: async (mentioned, accountId) => {
-      others.asked.push({ ...mentioned, accountId });
-      return others.answer ?? (others.there && mentioned.partly === true ? { is: "unread" } : null);
+      if (!others.there && others.answer === null) {
+        return null;
+      }
+      const found = await mentioned();
+      others.asked.push({ ...found, accountId });
+      return others.answer ?? (found.partly === true ? { is: "unread" } : null);
     },
-    othersThere: () => others.there || others.answer !== null,
     now: () => clock.now,
     deciding: (messageIds) => deciding.push([...messageIds]),
     decided: (messageId, wasMoved) => {

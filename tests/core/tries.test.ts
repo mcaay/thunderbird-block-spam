@@ -31,7 +31,7 @@ async function ready(): Promise<Harness> {
  */
 async function unloaded(h: Harness): Promise<Harness> {
   const state = await reload(h.store, h.clock.now);
-  const engine = new Engine({ state, mail: h.mail, ai: h.ai, routeApproved: () => true, exclusion: async () => null, othersThere: () => false, now: () => h.clock.now, warn: (message) => h.warnings.push(message) });
+  const engine = new Engine({ state, mail: h.mail, ai: h.ai, routeApproved: () => true, exclusion: async () => null, now: () => h.clock.now, warn: (message) => h.warnings.push(message) });
   return { ...h, state, engine };
 }
 

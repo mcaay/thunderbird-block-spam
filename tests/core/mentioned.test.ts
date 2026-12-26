@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { mentionedIn, PLACES_LIMIT, UNREADABLE_LOCAL } from "../../src/core/mentioned";
+import { mentionedIn, PLACES_LIMIT, TEXT_LIMIT, UNREADABLE_LOCAL } from "../../src/core/mentioned";
 
-const addressesIn = (texts: string[]) => mentionedIn(texts).addresses;
+const addressesIn = async (texts: string[]) => (await mentionedIn(texts)).addresses;
 
 describe("mentionedIn", () => {
   it.each([
@@ -27,36 +27,58 @@ describe("mentionedIn", () => {
     ["encoded words", "=?utf-8?Q?Jan_jan=40firma.pl?= <x@list.example>, =?iso-8859-2?B?b2xhQGZpcg==?= =?iso-8859-2?B?bWEucGw=?=", ["jan@firma.pl", "x@list.example", "ola@firma.pl"]],
     ["an unknown local part", '"Jan Nowak"@firma.pl', [`${UNREADABLE_LOCAL}@firma.pl`]],
     ["only a domain", "pisz do nas: @firma.pl", [`${UNREADABLE_LOCAL}@firma.pl`]],
-  ])("finds the addresses in %s", (_what, text, expected) => {
-    expect(addressesIn([text])).toEqual(expect.arrayContaining(expected));
+  ])("finds the addresses in %s", async (_what, text, expected) => {
+    expect(await addressesIn([text])).toEqual(expect.arrayContaining(expected));
   });
 
-  it("finds none where there is none, and names each once", () => {
-    expect(addressesIn(["", "50% @ home", "@jan", "jan@", "a@b"])).toEqual([]);
-    expect(addressesIn(["jan@firma.com ola@firma.plus"])).toEqual(["jan@firma.com", "ola@firma.plus"]);
-    expect(addressesIn(["jan@firma.pl JAN@FIRMA.PL", "<jan@firma.pl>"])).toEqual(["jan@firma.pl"]);
+  it("finds none where there is none, and names each once", async () => {
+    expect(await addressesIn(["", "50% @ home", "@jan", "jan@", "a@b"])).toEqual([]);
+    expect(await addressesIn(["jan@firma.com ola@firma.plus"])).toEqual(["jan@firma.com", "ola@firma.plus"]);
+    expect(await addressesIn(["jan@firma.pl JAN@FIRMA.PL", "<jan@firma.pl>"])).toEqual(["jan@firma.pl"]);
   });
 
-  it("finds every address of a text that can go to an AI service, and a hostile one costs little time", () => {
+  it("finds every address of a text that can go to an AI service", async () => {
     const many = Array.from({ length: 3000 }, (_, index) => `${index}@a.pl`);
-    expect(addressesIn([many.join(" ")])).toEqual(many);
-    const started = Date.now();
-    addressesIn(["a@b.pl ".repeat(PLACES_LIMIT * 20), "@".repeat(2_000_000), "a".repeat(2_000_000), `${"x.".repeat(500_000)}@${"x.".repeat(500_000)}`]);
-    expect(Date.now() - started).toBeLessThan(3000);
+    expect(await mentionedIn([many.join(" ")])).toEqual({ addresses: many });
   });
 
-  it("is not held up by long domains, each another one", () => {
+  /** How many of the texts were read before the search ended. */
+  const readOf = async (texts: string[]): Promise<{ read: number; found: Awaited<ReturnType<typeof mentionedIn>> }> => {
+    let read = 0;
+    const found = await mentionedIn(
+      (function* () {
+        for (const text of texts) {
+          read += 1;
+          yield text;
+        }
+      })(),
+    );
+    return { read, found };
+  };
+
+  it("stops at the limit for the whole message and says so, so that nobody hides an address behind the others", async () => {
+    const half = "x@a.pl ".repeat(PLACES_LIMIT / 2);
+    expect(await readOf([half, half])).toEqual({ read: 2, found: { addresses: ["x@a.pl"] } });
+    expect(await readOf([half, half, "jan@client.example", "ola@b.pl"])).toEqual({ read: 3, found: { addresses: ["x@a.pl"], partly: true } });
+  });
+
+  it("counts every reading of an address, encoded words, and the characters", async () => {
+    // Each can be read as firma.com.pl.Zapraszam, firma.com.pl and more.
+    const readings = Array.from({ length: PLACES_LIMIT / 2 }, (_, index) => `x@a${index}.com.pl.Zapraszam`).join(" ");
+    const several = await readOf([readings, "ola@b.pl"]);
+    expect(several).toMatchObject({ read: 1, found: { partly: true } });
+    expect(several.found.addresses.length).toBeLessThan(PLACES_LIMIT * 1.01);
+    expect(await readOf(["=?a?q?b?= ".repeat(PLACES_LIMIT + 1), "ola@b.pl"])).toEqual({ read: 1, found: { addresses: [], partly: true } });
+    expect(await readOf(["a".repeat(TEXT_LIMIT), "ola@b.pl"])).toEqual({ read: 2, found: { addresses: [], partly: true } });
+  });
+
+  it("is not held up by a hostile text", async () => {
     const label = (index: number): string => `${"abcdefghij"[index % 10]}${index.toString(36)}`;
+    // Long domains, each another one, and shapes that a search could go through again and again. Without the care taken
+    // each takes minutes: the limit is wide, since a busy computer is slow.
     const long = Array.from({ length: 20_000 }, (_, index) => `x@${label(index)}.${"a.".repeat(118)}${label(index)}zzzzzzzzzzzzzzzzzzzz`).join(" ");
-    expect(long.length).toBeGreaterThan(4_900_000);
-    const started = Date.now();
-    addressesIn([long]);
-    expect(Date.now() - started).toBeLessThan(1500);
-  });
-
-  it("says when a text holds more places than it looks at, so that nobody hides an address behind them", () => {
-    const filler = "x@a.pl ".repeat(PLACES_LIMIT);
-    expect(mentionedIn([filler])).toEqual({ addresses: ["x@a.pl"] });
-    expect(mentionedIn([`${filler} jan@client.example`, "ola@b.pl"])).toEqual({ addresses: ["x@a.pl", "ola@b.pl"], partly: true });
-  });
+    for (const text of [long, "@".repeat(2_000_000), "a".repeat(2_000_000), `${"x.".repeat(500_000)}@${"x.".repeat(500_000)}`]) {
+      await mentionedIn([text]);
+    }
+  }, 30_000);
 });

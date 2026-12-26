@@ -712,7 +712,7 @@ describe("an AI verdict lists a sender only with the word of the account's serve
     };
     const other = h.mail.put(INBOX1, { author: "sales@vendor.example", date: arrived(h), headers: verifiedBy("vendor.example") });
     await decideMessage(
-      { state: h.state, mail: h.mail, ai: h.ai, routeApproved: () => true, exclusion: async () => null, othersThere: () => false, now: () => h.clock.now, accountName: (id) => id, junkFolder: () => JUNK1, sentUnread: () => false, specialFolders: { sent: [], inbox: [INBOX1], junk: [JUNK1] } },
+      { state: h.state, mail: h.mail, ai: h.ai, routeApproved: () => true, exclusion: async () => null, now: () => h.clock.now, accountName: (id) => id, junkFolder: () => JUNK1, sentUnread: () => false, specialFolders: { sent: [], inbox: [INBOX1], junk: [JUNK1] } },
       other,
     );
     expect(h.state.entries.has(entryKey("domain", "vendor.example", "all"))).toBe(false);

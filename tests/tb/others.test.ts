@@ -11,9 +11,13 @@ let addons: Map<string, Answer>;
 let sent: { id: string; message: Record<string, unknown> }[];
 let changes: string[][];
 let others: Others;
+let searched: number;
 
 const never = (): Promise<never> => new Promise(() => undefined);
-const ask = (addresses = ["anna@client.example", "jan@wp.pl"], partly = false) => others.exclusion({ addresses, ...(partly ? { partly } : {}) }, "account1");
+const ask = (addresses = ["anna@client.example", "jan@wp.pl"], partly = false) => others.exclusion(async () => {
+    searched += 1;
+    return { addresses, ...(partly ? { partly } : {}) };
+  }, "account1");
 /** The answer, with the time it took on the fake clock. */
 async function timed<T>(run: Promise<T>): Promise<{ value: T; ms: number }> {
   const started = Date.now();
@@ -33,6 +37,7 @@ beforeEach(() => {
   addons = new Map();
   sent = [];
   changes = [];
+  searched = 0;
   vi.stubGlobal("browser", {
     runtime: {
       sendMessage: async (id: string, message: Record<string, unknown>) => {
@@ -57,6 +62,7 @@ describe("the question whether an address is excluded from AI", () => {
     const { value, ms } = await timed(ask());
     expect(value).toBeNull();
     expect(ms).toBeLessThanOrEqual(50);
+    expect(searched).toBe(0);
     expect(changes).toEqual([]);
   });
 
@@ -65,7 +71,8 @@ describe("the question whether an address is excluded from AI", () => {
     addons.set(RESPONDER, () => ({ excluded: false }));
     expect((await timed(ask())).value).toBeNull();
     const message = { type: "isExcluded", addresses: ["anna@client.example", "jan@wp.pl"], address: "anna@client.example", accountId: "account1" };
-    expect(sent).toEqual([{ id: TRANSLATOR, message }, { id: RESPONDER, message }]);
+    const first = { type: "isExcluded", addresses: [], accountId: "account1" };
+    expect(sent).toEqual([first, message].flatMap((asked) => [TRANSLATOR, RESPONDER].map((id) => ({ id, message: asked }))));
   });
 
   it("names who excludes it, and by what", async () => {
@@ -138,9 +145,45 @@ describe("the question whether an address is excluded from AI", () => {
     expect((await timed(ask(["jan@wp.pl"], true))).value).toMatchObject({ is: "excluded" });
   });
 
-  it("asks nobody about no address", async () => {
-    expect(await ask([])).toBeNull();
-    expect(sent).toEqual([]);
+  it("searches nothing when every one that is there excludes nobody at all, and a message that cannot be read goes", async () => {
+    addons.set(TRANSLATOR, () => ({ excluded: false, entry: null, none: true }));
+    expect((await timed(ask(["jan@wp.pl"], true))).value).toBeNull();
+    addons.set(RESPONDER, () => ({ excluded: false, entry: null, none: true }));
+    expect((await timed(ask(["jan@wp.pl"], true))).value).toBeNull();
+    expect(searched).toBe(0);
+  });
+
+  it.each([
+    ["does not know the field", { excluded: false }],
+    ["excludes somebody", { excluded: false, none: false }],
+    ["gives something else for it", { excluded: false, none: "true" }],
+  ])("searches when one %s", async (_what, answer) => {
+    addons.set(TRANSLATOR, () => ({ excluded: false, none: true }));
+    addons.set(RESPONDER, () => answer);
+    expect((await timed(ask(["jan@wp.pl"], true))).value).toEqual({ is: "unread" });
+    expect(searched).toBe(1);
+  });
+
+  it("lets a message go that cannot be read when one excludes nobody and the other is too old for the question", async () => {
+    addons.set(TRANSLATOR, () => ({ excluded: false, none: true }));
+    addons.set(RESPONDER, () => undefined);
+    expect((await timed(ask(["jan@wp.pl"], true))).value).toBeNull();
+  });
+
+  it("asks one with the addresses that does not understand a question without any", async () => {
+    addons.set(TRANSLATOR, ({ addresses }) => ((addresses as string[]).length === 0 ? undefined : { excluded: true, entry: "wp.pl" }));
+    expect((await timed(ask())).value).toMatchObject({ is: "excluded" });
+  });
+
+  it("counts somebody who is excluded while the message is searched", async () => {
+    addons.set(TRANSLATOR, ({ addresses }) => ((addresses as string[]).length === 0 ? { excluded: false, none: true } : { excluded: true, entry: "wp.pl" }));
+    addons.set(RESPONDER, () => ({ excluded: false }));
+    expect((await timed(ask())).value).toMatchObject({ is: "excluded", by: "AI Translator" });
+  });
+
+  it("lets a message go in which no address stands", async () => {
+    addons.set(TRANSLATOR, () => ({ excluded: false }));
+    expect((await timed(ask([]))).value).toBeNull();
   });
 });
 

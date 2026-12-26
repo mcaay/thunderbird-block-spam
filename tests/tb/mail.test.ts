@@ -81,6 +81,17 @@ describe("the structure of a message as Thunderbird reports it", () => {
     expect(await mail.attachedMessages(3)).toEqual([8, 9]);
   });
 
+  it("names a message or report inside, and reads its source by that name", async () => {
+    const getAttachmentFile = vi.fn(async () => new File(["Final-Recipient: x"], "a"));
+    const mail = await mailWith({
+      getAttachmentFile,
+      getFull: async () => ({ contentType: "message/rfc822", partName: "", parts: [{ contentType: "text/plain", partName: "1.1", body: "Hello" }, { contentType: "message/delivery-status", partName: "1.2" }] }),
+    });
+    expect((await mail.structure(4)).parts).toEqual([{ contentType: "text/plain", body: "Hello", parts: [] }, { contentType: "message/delivery-status", partName: "1.2", parts: [] }]);
+    expect(await mail.partSource(4, "1.2")).toBe("Final-Recipient: x");
+    expect(getAttachmentFile).toHaveBeenCalledWith(4, "1.2");
+  });
+
   it("fails as Thunderbird fails to read it", async () => {
     const broken = await mailWith({ getFull: async () => Promise.reject(new Error("Message not found")) });
     await expect(broken.structure(3)).rejects.toThrow("Message not found");

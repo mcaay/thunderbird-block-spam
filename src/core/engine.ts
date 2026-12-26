@@ -69,7 +69,6 @@ interface EngineDeps {
   now: () => number;
   /** Asks the other add-ons of the owner about the addresses of a message before it goes to a service, see DecisionDeps. */
   exclusion: DecisionDeps["exclusion"];
-  othersThere: DecisionDeps["othersThere"];
   /** Told by a check which of the messages it is about to go through it may decide, before the first one, see `decided`. */
   deciding?: (messageIds: readonly number[]) => void;
   /**
@@ -556,7 +555,6 @@ export class Engine {
       junkFolder: (accountId) => context.junk(accountId),
       sentUnread: (accountId) => this.deps.state.sentUnread.has(accountId),
       exclusion: this.deps.exclusion,
-      othersThere: this.deps.othersThere,
       own: context.own,
       specialFolders: { sent: context.sentDefaults, inbox: context.inboxes, junk: context.junkFolders },
     };

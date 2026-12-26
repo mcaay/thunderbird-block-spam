@@ -21,6 +21,7 @@ async function ready(): Promise<Harness> {
     went.push(point.name);
     return 0.2;
   };
+  h.others.there = true;
   h.protect();
   h.clock.now += HOUR;
   h.state.accessPoints = [accessPoint({ id: "a", name: "A" }), accessPoint({ id: "b", name: "B" })];
@@ -31,6 +32,8 @@ async function check(h: Harness): Promise<void> {
   h.clock.now += 5 * MINUTE;
   await h.engine.tick();
 }
+const TEXT = (body: string) => ({ contentType: "text/plain", body, parts: [] });
+const EML = { contentType: "message/rfc822", parts: [] };
 const EXCLUDED = { is: "excluded", by: "AI Translator", entry: "client.example" } as const;
 const SILENT = { is: "silent", by: "AI Responder" } as const;
 
@@ -98,8 +101,6 @@ describe("mail of an excluded company or person", () => {
   });
 
   describe("in an attached message", () => {
-    const TEXT = (body: string) => ({ contentType: "text/plain", body, parts: [] });
-    const EML = { contentType: "message/rfc822", parts: [] };
     const WITH = (body: string) => ({ contentType: "multipart/mixed", parts: [TEXT(body), EML] });
     /** A message, one attached to it, and one attached to that one, as Thunderbird gives them: each as its own message. */
     const forwarded = async (inner: object = {}, outer: object = {}) => {
@@ -121,10 +122,30 @@ describe("mail of an excluded company or person", () => {
       ["cannot be read", { structure: "unreadable" }, {}],
       ["is not given", {}, { attached: [] }],
       ["is attached to one and not given", { attached: [] }, {}],
+      ["holds an encrypted part", { structure: { contentType: "multipart/encrypted", parts: [] } }, {}],
     ])("is not known when one %s", async (_name, inner, outer) => {
       const h = await forwarded(inner, outer);
       await check(h);
       expect(h.others.asked[0]?.partly).toBe(true);
+    });
+
+    // As Thunderbird 153 does it: for a message with a report it lists no attachments at all, but reads each part.
+    const REPORT = { contentType: "message/delivery-status", partName: "1.2", parts: [] };
+    it("is found in a bounce, in the report and in the returned message, and a bounce goes when nobody in it is excluded", async () => {
+      const h = await ready();
+      const structure = { contentType: "multipart/report", parts: [TEXT("Delivery failed"), REPORT, { ...EML, partName: "1.3" }] };
+      const sources = { "1.2": "Final-Recipient: rfc822; kto@unknown.example", "1.3": "From: me@mycompany.example\nTo: jan@client.example\n\nHello" };
+      h.mail.put(INBOX1, { author: "daemon@stranger.example", date: arrived(h), structure, sources });
+      await check(h);
+      expect(h.others.asked[0]?.addresses).toEqual(expect.arrayContaining(["kto@unknown.example", "jan@client.example"]));
+      expect(went).toEqual(["A"]);
+    });
+
+    it.each(["message/delivery-status", "message/disposition-notification", "message/external-body; access-type=url", "message/partial"])("ignores a part of the type %s that cannot be read", async (contentType) => {
+      const h = await ready();
+      h.mail.put(INBOX1, { author: "eve@stranger.example", date: arrived(h), structure: { contentType: "multipart/mixed", parts: [TEXT("Buy now"), { contentType, partName: "1.2", parts: [] }] } });
+      await check(h);
+      expect(went).toEqual(["A"]);
     });
 
     it("is not known when there are more attached messages than are read, also when they hold themselves", async () => {
@@ -268,6 +289,8 @@ describe("a message whose text nobody could search", () => {
     ["crowded", CROWDED],
     ["nested too deep", DEEP],
     ["large", LARGE],
+    ["encrypted in part", { structure: { contentType: "multipart/mixed", parts: [TEXT("Hello"), { contentType: "application/pkcs7-mime; smime-type=enveloped-data", parts: [] }] } }],
+    ["with an encrypted message attached", { structure: { contentType: "multipart/mixed", parts: [TEXT("Hello"), { ...EML, partName: "1.2" }] }, sources: { "1.2": "Subject: x\nContent-Type: multipart/encrypted\n\nsecret" } }],
   ])("stays, not sent, while another add-on is there, and goes as before without one: %s", async (_what, message) => {
     for (const there of [true, false]) {
       const h = await ready();
@@ -276,7 +299,7 @@ describe("a message whose text nobody could search", () => {
       h.state.settings.noVerdictAction = "junk";
       const { id } = h.mail.put(INBOX1, { author: "eve@stranger.example", date: arrived(h), ...message });
       await check(h);
-      expect(h.others.asked[0]?.partly).toBe(true);
+      expect(h.others.asked.map(({ partly }) => partly)).toEqual(there ? [true] : []);
       expect(went).toEqual(there ? [] : ["A"]);
       if (there) {
         expect(h.log()).toMatchObject([{ outcome: "no-verdict", action: "none", reason: "exclusion-unknown", detail: "" }]);

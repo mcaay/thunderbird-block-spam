@@ -295,7 +295,6 @@ async function start(): Promise<void> {
       },
       now: Date.now,
       exclusion: (mentioned, accountId) => others.exclusion(mentioned, accountId),
-      othersThere: () => others.ids().length > 0,
       deciding: (messageIds) => {
         if (locksNewMail()) {
           lock.put(messageIds);

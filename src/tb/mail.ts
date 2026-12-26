@@ -242,6 +242,10 @@ export class ThunderbirdMail implements MailPort {
     return attachments.flatMap(({ message }) => (typeof message?.id === "number" ? [message.id] : []));
   }
 
+  async partSource(messageId: number, partName: string): Promise<string> {
+    return withTimeout(browser.messages.getAttachmentFile(messageId, partName).then((file) => file.text()), "Timed out reading an attachment");
+  }
+
   async bodyText(messageId: number): Promise<string> {
     // Like the headers, the text of a message still being downloaded can stay pending: the decision then waits.
     return withTimeout(this.shownText(messageId), "Timed out reading the text of the message");
@@ -403,6 +407,9 @@ function toMimePart(part: tb.MessagePart, depth = 0): MimePart {
   const dispositions = headerValues(part, "content-disposition").map((value) => value.toLowerCase());
   if (dispositions.length > 0) {
     result.dispositions = dispositions;
+  }
+  if (depth > 0 && part.partName !== undefined && [contentType, ...others].some((type) => type.startsWith("message/"))) {
+    result.partName = part.partName;
   }
   if (cut) {
     result.truncated = true;

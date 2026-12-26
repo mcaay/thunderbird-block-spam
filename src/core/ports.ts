@@ -33,6 +33,8 @@ export interface MailPort {
    * hold; their own headers and structure are read by these ids. Rejects when they cannot be read.
    */
   attachedMessages(messageId: number): Promise<number[]>;
+  /** The source of a part that is a message or a report (see MimePart.partName). Rejects when it cannot be read. */
+  partSource(messageId: number, partName: string): Promise<string>;
   /**
    * The text the user sees: the HTML parts converted to plain text when the message has one, otherwise its plain parts.
    * Thunderbird may decrypt for it: it is read only for a message without a part that may be encrypted. Rejects with
@@ -69,6 +71,8 @@ export interface MimePart {
   filename?: string;
   /** Every Content-Disposition value of the part as it carries them, lowercased, for the file names they give. */
   dispositions?: string[];
+  /** Of a message/* part below the top, whose content the structure leaves out: Thunderbird's name to read it by. */
+  partName?: string;
   /** The text of a text part, as the message carries it. */
   body?: string;
   /** Thunderbird's own word that the part was encrypted ("success", "fail" or "skipped"), where it gives one. */

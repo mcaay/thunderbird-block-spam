@@ -33,6 +33,9 @@ export const readOthers = (value: unknown): string[] => (Array.isArray(value) ? 
  */
 type Said = "missing" | "unknown" | "silent" | Record<string, unknown>;
 
+/** It says that it excludes nobody at all for this account. */
+const excludesNobody = (said: Said): boolean => typeof said === "object" && said["excluded"] === false && said["none"] === true;
+
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 export class Others {
@@ -78,30 +81,38 @@ export class Others {
   }
 
   /**
-   * Whether one of the others excludes one of these addresses, asked right before a message goes to an AI service. The
+   * Whether one of the others excludes an address of a message, asked right before it goes to an AI service. First with
+   * no address, whether they exclude anybody at all: otherwise the message is not searched, which can take a second. The
    * first address is the sender's: a version that knows only one address is asked about that one. A message whose text
-   * could not be searched does not go while one of them is there that excludes anybody at all.
+   * could not be searched does not go while one of them is there that excludes somebody.
    */
-  async exclusion({ addresses, partly }: Mentioned, accountId: string): Promise<Barred> {
+  async exclusion(search: () => Promise<Mentioned>, accountId: string): Promise<Barred> {
+    const question = { type: "isExcluded", accountId };
+    const first = await Promise.all(IDS.map((id) => this.ask(id, { ...question, addresses: [] })));
+    // Whatever else one says, also nothing: a version that does not know the question without an address is asked with them.
+    if (first.every((said) => said === "missing" || excludesNobody(said))) {
+      return null;
+    }
+    const { addresses, partly } = await search();
     if (addresses.length === 0 && partly !== true) {
       return null;
     }
-    let answered = false;
+    let somebody = false;
     const all = await Promise.all(
       IDS.map(async (id): Promise<Barred> => {
-        const said = await this.ask(id, { type: "isExcluded", addresses, address: addresses[0], accountId });
-        if (said === "missing" || said === "unknown") {
+        const said = await this.ask(id, { ...question, addresses, address: addresses[0] });
+        if (said === "missing" || said === "unknown" || excludesNobody(said)) {
           return null;
         }
         if (said === "silent" || typeof said["excluded"] !== "boolean") {
           return { is: "silent", by: nameOf(id) };
         }
-        answered = true;
+        somebody = true;
         const { excluded, entry } = said;
         return excluded ? { is: "excluded", by: nameOf(id), entry: typeof entry === "string" ? entry.slice(0, 320) : "" } : null;
       }),
     );
-    return all.find((one) => one?.is === "excluded") ?? all.find((one) => one !== null) ?? (partly === true && answered ? { is: "unread" } : null);
+    return all.find((one) => one?.is === "excluded") ?? all.find((one) => one !== null) ?? (partly === true && somebody ? { is: "unread" } : null);
   }
 
   private note(id: string, there: boolean): void {
