@@ -62,6 +62,18 @@ describe("the replies in the consent dialogs", () => {
   });
 });
 
+describe("the line about AI Translator and AI Responder", () => {
+  it("is there only while one of them is installed, and names only that one", async () => {
+    await line();
+    const { othersDecide } = await import("../../src/options/consent");
+    const with_ = (others: string[]): Model => ({ status: { others } }) as unknown as Model;
+    expect(othersDecide(null)).toEqual([]);
+    expect(othersDecide(with_([]))).toEqual([]);
+    expect(othersDecide(with_(["AI Responder"]))).toEqual(["othersDecideOne(AI Responder)"]);
+    expect(othersDecide(with_(["AI Translator", "AI Responder"]))).toEqual(["othersDecide"]);
+  });
+});
+
 describe("the forwarded mail in the consent dialogs", () => {
   it("says, with forwarding mailboxes, that a forward whose original sender is not found is sent, also from a trusted sender, or that it stays here", async () => {
     await line();

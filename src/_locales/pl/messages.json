@@ -1095,7 +1095,13 @@
     "message": "Poczta od nieznanych nadawców na tym koncie jest traktowana jak poczta bez oceny AI i nigdy nie trafia do usługi AI."
   },
   "privacyNoAi": {
-    "message": "Poczta tych kont nigdy nie trafia do usług AI: $1."
+    "message": "Block Spam nigdy nie wysyła poczty tych kont do usług AI: $1."
+  },
+  "othersDecide": {
+    "message": "Dotyczy to tylko Block Spama. AI Translator i AI Responder same decydują, które maile wysyłają do AI. Kogo tam wykluczysz, tego maile nie trafią do AI w żadnym z tych dodatków."
+  },
+  "othersDecideOne": {
+    "message": "Dotyczy to tylko Block Spama. $1 sam decyduje, które maile wysyła do AI. Kogo tam wykluczysz, tego maile nie trafią do AI w żadnym z tych dwóch dodatków."
   },
   "reason_ai_off_account": {
     "message": "Usługi AI nie są pytane o pocztę tego konta"

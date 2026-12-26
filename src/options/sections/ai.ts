@@ -55,7 +55,7 @@ import { formatLogTime, formatScore } from "../format";
 import { icon } from "../icons";
 import { LOOPBACK_ORIGIN, mailConsentMissing, refreshMailConsent, requestAccess } from "../permissions";
 import type { Model } from "../model";
-import { consentAccounts, consentForwards, consentReplies } from "../consent";
+import { consentAccounts, consentForwards, consentReplies, othersDecide } from "../consent";
 import { effectsOf, scanNeeded } from "../problems";
 
 /** The three types whose model reads the text of the mail and answers in words: OpenAI-compatible chat, Claude and the ChatGPT plan. */
@@ -374,6 +374,9 @@ export function aiSection(shell: Shell): Section {
     onchange: () => void guard(() => send("updateSettings", { patch: { keepUnfoundReplies: keepUnfound.checked } })),
   });
 
+  /** That AI Translator and AI Responder decide for themselves, while one of them is there. */
+  const othersNote = h("div", { class: "description", id: "others-decide", hidden: true });
+
   replace(
     root,
     h("h1", { text: t("catAi"), tabIndex: -1 }),
@@ -437,6 +440,7 @@ export function aiSection(shell: Shell): Section {
     h("div", { class: "description indent", id: "trust-passed-senders-hint", text: t("trustPassedHint") }),
     h("div", { class: "check" }, newAccountsAi, h("label", { for: "new-accounts-ai", text: t("newAccountsAiLabel") })),
     h("div", { class: "description indent", id: "new-accounts-ai-hint", text: t("newAccountsAiHint") }),
+    othersNote,
   );
 
   function drawPresetHint(): void {
@@ -582,6 +586,7 @@ export function aiSection(shell: Shell): Section {
         t("consentNever"),
         ...consentForwards(model),
         ...consentAccounts(model),
+        ...othersDecide(model),
         t("plainModelHint"),
         // Removing the add-on alone leaves the session at OpenAI open: said where the sign-in is agreed to, and in the
         // editor. Signing in on the tab leaves OpenAI's own login in Thunderbird, the browser does not: said with the
@@ -1061,6 +1066,7 @@ export function aiSection(shell: Shell): Section {
           ...consentForwards(model),
           // With more than one protected account: whose mail can go to the service, and how to keep one away.
           ...consentAccounts(model),
+          ...othersDecide(model),
           // A chat model reads the text of the mail: one sentence on what to connect. Decision models answer only a probability.
           ...(isChatModel(definition.type) ? [t("plainModelHint")] : []),
         ],
@@ -1836,6 +1842,8 @@ export function aiSection(shell: Shell): Section {
       newAccountsAi.checked = settings.newAccountsAi;
       keepUnfound.checked = settings.keepUnfoundReplies;
       keepUnfound.disabled = !settings.neverSendReplies;
+      othersNote.textContent = othersDecide(next).join("");
+      othersNote.hidden = othersNote.textContent === "";
       maybeWelcome();
     },
     grantsChanged(next) {

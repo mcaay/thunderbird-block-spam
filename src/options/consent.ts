@@ -1,6 +1,6 @@
 // What the consent dialogs of the AI services say about the accounts (with more than one protected account, whose
 // mail can go to the services, and the switch that keeps the mail of one away), about forwarded mail and about replies,
-// as their switches are.
+// as their switches are, and that AI Translator and AI Responder decide for themselves.
 
 import { accountAsksAi, accountProtected, accountWaitsForScan } from "../core/folders";
 import { t, tn } from "../tb/i18n";
@@ -55,4 +55,13 @@ export function consentReplies(model: Model | null): string[] {
     return [t("consentRepliesOff", t("neverSendRepliesLabel"))];
   }
   return [t(settings.keepUnfoundReplies ? "consentRepliesUnfound" : "consentRepliesOn")];
+}
+
+/**
+ * The line of a consent dialog and of the Privacy part of the AI pane about AI Translator and AI Responder, while one of
+ * them is in this Thunderbird: what is said there about mail that stays here holds for Block Spam alone.
+ */
+export function othersDecide(model: Model | null): string[] {
+  const names = model?.status.others ?? [];
+  return names.length === 0 ? [] : [names.length === 1 ? t("othersDecideOne", names.join()) : t("othersDecide")];
 }
