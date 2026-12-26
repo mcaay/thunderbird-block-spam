@@ -63,6 +63,7 @@ class FakeMail {
   wake = (): void => void lock.look();
 
   readonly api = {
+    runtime: { getPlatformInfo: async () => ({}) },
     storage: { session: { get: async (key: string) => ({ [key]: this.session[key] }), set: async (items: object) => void Object.assign(this.session, structuredClone(items)) } },
     alarms: {
       create: (name: string, { delayInMinutes }: { delayInMinutes: number }) => {
@@ -596,6 +597,105 @@ describe("the lock of new mail for other add-ons", () => {
       expect(mail.alarms).toBeLessThanOrEqual(4);
       await expectClean();
     });
+  });
+
+  describe("of a message that waits for the next check", () => {
+    beforeEach(async () => {
+      mail.add(1, ["$label1"]);
+      lock.put([1]);
+      await later();
+      lock.postpone(1);
+      lock.leave(1); // The work of the check that left it is over.
+    });
+
+    it("stays on until that check has decided it, however long that takes", async () => {
+      await minutes(4);
+      expect(mail.tags(1)).toEqual(["$label1", LOCK]);
+      lock.put([1], true);
+      await minutes(4);
+      expect(mail.tags(1)).toEqual(["$label1", LOCK]);
+      lock.release(1);
+      await later();
+      await expectClean();
+    });
+
+    it("comes off when it is five minutes old, once for all checks", async () => {
+      await vi.advanceTimersByTimeAsync(5 * 60_000 - 3100);
+      expect(mail.tags(1)).toContain(LOCK);
+      await later();
+      expect(mail.tags(1)).toEqual(["$label1"]);
+      await minutes(1);
+      // The next check takes it up, and leaves it again.
+      lock.put([1], true);
+      await later();
+      expect(mail.tags(1)).toContain(LOCK);
+      lock.postpone(1);
+      await later();
+      await expectClean();
+    });
+
+    it("has its five minutes once also when the page was closed meanwhile", async () => {
+      await minutes(6);
+      await restart();
+      lock.put([1], true);
+      await later();
+      expect(mail.tags(1)).toContain(LOCK);
+      lock.postpone(1);
+      await later();
+      await expectClean();
+    });
+
+    it("is put back when somebody wipes it", async () => {
+      await minutes(1);
+      mail.write(1, ["$label1", "lock2.0"]);
+      await later();
+      expect(mail.tags(1)).toEqual(["$label1", "lock2.0", LOCK]);
+      lock.release(1);
+      await later();
+      await expectClean();
+    });
+
+    it("comes off where the message is once the user moves it", async () => {
+      await minutes(1);
+      mail.move(1, 11, "Archive");
+      await later();
+      expect(mail.tags(11)).toEqual(["$label1"]);
+      await expectClean();
+      await minutes(5);
+      expect(mail.tags(11)).toEqual(["$label1"]);
+    });
+
+    it.each(["stop", "stopWaiting"] as const)("comes off with %s", async (how) => {
+      void lock[how]();
+      await later();
+      await expectClean();
+    });
+
+    it("stays on over the search of a page that starts anew, when the check leaves it once more", async () => {
+      await restart(async () => {
+        lock.put([1], true);
+        await later();
+        lock.postpone(1);
+      });
+      await minutes(1);
+      expect(mail.tags(1)).toEqual(["$label1", LOCK]);
+      await minutes(5);
+      await expectClean();
+    });
+  });
+
+  it("is on a message again that was let go before, when a check goes through it", async () => {
+    mail.add(1);
+    lock.release(1);
+    lock.put([1]);
+    await later();
+    expect(mail.tags(1)).toEqual([]);
+    lock.put([1], true);
+    await later();
+    expect(mail.tags(1)).toEqual([LOCK]);
+    lock.release(1);
+    await later();
+    await expectClean();
   });
 
   it("is off every message, and its tag off the list, once it is stopped", async () => {

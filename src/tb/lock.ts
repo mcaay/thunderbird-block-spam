@@ -11,9 +11,12 @@
 //   The other way round Thunderbird would not notice that a message lost it, and its open window would go on showing it.
 // - A slow server may carry out the first change of a tag after the second, and an older answer of it hides a tag that it
 //   puts on later. So each message is looked at for some minutes more, and for so long the tag stays on the list.
+// - A message whose decision waits for a check within the next minutes keeps its lock, but not for longer than the others
+//   wait for one.
 //
 // No decision waits for any of this, and what fails here is only warned about.
 
+import { hold as stayAwake } from "./keepAlive";
 import { collect, messagePages } from "./mail";
 
 export const LOCK = "lock1.0";
@@ -28,6 +31,9 @@ const READS = 20;
  * computer that has decided takes it off, and is right.
  */
 const PUT_BACK = 3;
+
+/** So long after it was put on, a lock counts as left behind for the others: a message that waits loses it by then. */
+const LONGEST_MS = 5 * 60_000;
 
 /** Looks at a message that has lost its lock are due after about 5 seconds, 30 seconds and 3 minutes: the time from one to the next. */
 const LOOKS_MS = [5_000, 25_000, 150_000];
@@ -45,15 +51,20 @@ interface Watched {
   back: number;
 }
 
-/** What the page was doing when it was closed. `open`: messages had the lock or were losing it. */
+/** What the page was doing when it was closed. `open`: messages had the lock or were losing it. `until`: see MailLock. */
 interface Stored {
   open: boolean;
   watched: [number, Watched][];
+  until?: [number, number][]; // Not from an earlier version in the same session.
 }
 
 interface Held {
   /** Whether the message is to have the lock: until it is decided. */
   on: boolean;
+  /** When it got the lock. */
+  since: number;
+  /** Ends the wait for a later check, and null while there is none, see MailLock.postpone. */
+  wait: (() => void) | null;
   /** Its tags are being brought in line. */
   running: boolean;
   /** The lock is on it on the server, or can be: it was written, or was there already, from another computer. */
@@ -83,10 +94,12 @@ export class MailLock {
   private readonly held = new Map<number, Held>();
   /** Messages that have lost their lock and may get it back from the server, by id. */
   private readonly watched = new Map<number, Watched>();
+  /** Until when a message that waits for a later check may keep its lock, by id. Kept until it is decided, so that each has this time once. */
+  private readonly until = new Map<number, number>();
   /** What the storage of the session has, and when the alarm is set for. */
   private stored = "";
   private alarm = 0;
-  /** Messages decided before their lock was asked for: they get none any more. */
+  /** Messages decided before their lock was asked for: they get none any more, unless a check goes through them again. */
   private readonly decided = new Set<number>();
   /** True while locks left over are being looked for. */
   private searching = false;
@@ -94,34 +107,88 @@ export class MailLock {
   private listed = false;
   private listing: Promise<void> = Promise.resolve();
 
-  /** Locks messages that are about to be decided. One that is still looked at for its last lock gets a new one. */
-  put(messageIds: readonly number[]): void {
+  /**
+   * Locks messages that are about to be decided. One that is still looked at for its last lock gets a new one. `open`:
+   * they are known to be undecided, whatever was told of them before.
+   */
+  put(messageIds: readonly number[], open = false): void {
+    if (open) {
+      messageIds.forEach((id) => this.decided.delete(id));
+    }
     for (const id of messageIds.filter((one) => !this.decided.has(one))) {
       this.watched.delete(id);
       const item = this.held.get(id);
+      item?.wait?.(); // It is decided now, however long that takes.
       if (item === undefined) {
         this.hold(id, true);
       } else if (!item.on) {
         item.on = item.watch = true;
+        item.since = Date.now();
         void this.settle(id, item);
       }
     }
   }
 
-  /**
-   * The message is decided, or left for a later check. The lock of one that was moved is not taken off here:
+  /** The message is decided, or waits for a check that is too far away. The lock of one that was moved is not taken off here:
    * Thunderbird can show a message in its old folder until the server has moved it, and without its lock an add-on
    * that waits would take it for one that stays.
    */
   release(id: number, moved = false): void {
     this.decided.add(id);
+    this.until.delete(id);
     const item = this.held.get(id);
     if (item !== undefined) {
+      item.wait?.();
       item.on = false;
       item.gone ||= moved;
       void this.settle(id, item);
     } else if (this.searching && !moved) {
       this.hold(id, false); // One left over, see takeLeftOver.
+    }
+  }
+
+  /**
+   * A check within the next minutes decides the message: its lock stays on until then, and at most until it is
+   * LONGEST_MS old. The page stays awake for that: asleep it would not hear when the user moves the message.
+   */
+  postpone(id: number): void {
+    const item = this.held.get(id);
+    if (item?.on !== true) {
+      return;
+    }
+    const until = this.until.get(id) ?? item.since + LONGEST_MS;
+    this.until.set(id, until);
+    item.wait?.();
+    const sleep = stayAwake();
+    const timer = setTimeout(
+      () => {
+        item.wait?.();
+        item.on = false;
+        void this.settle(id, item);
+      },
+      Math.max(until - Date.now(), 0),
+    );
+    item.wait = () => {
+      clearTimeout(timer);
+      sleep();
+      item.wait = null;
+    };
+    void this.list();
+  }
+
+  /** Whoever wanted to decide the message is through with its work: it loses its lock, unless it waits for a later check. */
+  leave(id: number): void {
+    if (this.until.has(id)) {
+      this.postpone(id);
+    } else {
+      this.release(id);
+    }
+  }
+
+  /** No later check comes: takes the lock off the messages that wait for one. */
+  stopWaiting(): void {
+    for (const id of [...this.until.keys()]) {
+      this.release(id);
     }
   }
 
@@ -133,10 +200,11 @@ export class MailLock {
    */
   async takeLeftOver(decide: () => Promise<void>): Promise<void> {
     this.listing = this.listing.then(async () => {
+      const before = await browser.storage.session.get(SESSION_KEY).then(({ [SESSION_KEY]: value }) => value as Stored | undefined, () => undefined);
+      before?.until?.forEach(([id, until]) => this.until.set(id, until));
       if (!(await isListed().then(() => true, () => false))) {
         return;
       }
-      const before = await browser.storage.session.get(SESSION_KEY).then(({ [SESSION_KEY]: value }) => value as Stored | undefined, () => undefined);
       before?.watched.forEach(([id, item]) => this.held.has(id) || this.watched.set(id, item));
       this.searching = before?.open !== false;
       this.listed = true;
@@ -207,12 +275,13 @@ export class MailLock {
   }
 
   private hold(id: number, on: boolean, watch = true): void {
-    const item: Held = { on, running: false, written: !on, gone: false, write: null, lost: [], taken: [], again: 0, watch };
+    const item: Held = { on, since: Date.now(), wait: null, running: false, written: !on, gone: false, write: null, lost: [], taken: [], again: 0, watch };
     this.held.set(id, item);
     void this.settle(id, item);
   }
 
   private drop(id: number): void {
+    this.held.get(id)?.wait?.();
     this.held.delete(id);
     void this.list();
   }
@@ -274,7 +343,7 @@ export class MailLock {
         const changed = needed !== this.listed;
         this.listed = needed;
         if (needed) {
-          await this.keep({ open, watched: [...this.watched] });
+          await this.keep({ open, watched: [...this.watched], until: [...this.until] });
         }
         if (!changed) {
           return;

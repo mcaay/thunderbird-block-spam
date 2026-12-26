@@ -72,10 +72,14 @@ interface EngineDeps {
   /** Told by a check which of the messages it is about to go through it may decide, before the first one, see `decided`. */
   deciding?: (messageIds: readonly number[]) => void;
   /**
-   * Told as soon as an incoming message is decided, left alone or left for a later check, and whether it was moved: add-ons that
-   * wait for the decision (see tb/lock.ts) can go on.
+   * Told as soon as an incoming message is decided, or waits longer than for the next check, and whether it was moved:
+   * add-ons that wait for the decision (see tb/lock.ts) can go on.
    */
   decided?: (messageId: number, moved: boolean) => void;
+  /** Told instead when the next check is to decide the message: the others go on waiting. */
+  postponed?: (messageId: number) => void;
+  /** Told of those of `deciding` that the check did not decide. One can wait for the next check since an earlier one. */
+  left?: (messageId: number) => void;
   /** Non-fatal problems, for the console. */
   warn?: (message: string, error?: unknown) => void;
 }
@@ -1023,7 +1027,8 @@ export class Engine {
       // The next page is read only while the folder is still monitored.
       return this.monitors(context, folder);
     } finally {
-      open.forEach((id) => this.deps.decided?.(id, false)); // Left alone after all.
+      const monitored = this.monitors(context, folder);
+      open.forEach((id) => (monitored ? this.deps.left?.(id) : this.deps.decided?.(id, false))); // Left alone after all.
       await state.markProcessedMany("in", old, now());
     }
   }
@@ -1130,14 +1135,19 @@ export class Engine {
         observed: state.settings.observation,
       });
     }
-    // A message that waits for a later check holds nobody up either: that can be a day away, and may never decide it.
-    this.deps.decided?.(message.id, !isDeferred(entry) && entry.action !== "none" && entry.observed !== true);
+    // The others wait on for a decision that the next check is to make. A later one can be a day away.
+    const open = isDeferred(entry) && !listedByVerdict(entry, state.entries);
+    if (open && message.folder !== null && this.monitors(context, message.folder) && state.tries.nextDecides(id, now())) {
+      this.deps.postponed?.(message.id);
+    } else {
+      this.deps.decided?.(message.id, !isDeferred(entry) && entry.action !== "none" && entry.observed !== true);
+    }
     if (isDeferred(entry)) {
       // What was counted for a message that waits for the next check (a text that could not be read, the message a reply
       // answers) is stored now, so that the next check goes on from it, also after an unload of the background page. A
       // count that cannot be stored only means one more try then.
       await state.saveTries(now()).catch((error: unknown) => this.warn("The tries of a message could not be stored", error));
-      if (!listedByVerdict(entry, state.entries)) {
+      if (open) {
         // The decision was not made (something changed meanwhile): the message is not recorded as processed, so that
         // the next check decides it by the state then. Checked before the copy is added, since a new object is no
         // longer the deferred one. Mail that went to a service before that stays on the record: an entry says where

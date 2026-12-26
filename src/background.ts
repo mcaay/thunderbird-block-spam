@@ -309,10 +309,19 @@ async function start(): Promise<void> {
       exclusion: (mentioned, accountId) => others.exclusion(mentioned, accountId),
       deciding: (messageIds) => {
         if (locksNewMail()) {
-          lock.put(messageIds);
+          lock.put(messageIds, true);
         }
       },
       decided: (messageId, moved) => lock.release(messageId, moved),
+      postponed: (messageId) => {
+        // Without the check every 5 minutes the next one comes only when a record that was waited for is read.
+        if (state.settings.periodicCheck || elsewhere.awaited()) {
+          lock.postpone(messageId);
+        } else {
+          lock.release(messageId);
+        }
+      },
+      left: (messageId) => lock.leave(messageId),
       warn: (message, error) => console.warn(`Block Spam: ${message}`, error ?? ""),
     });
     app = { state, engine, ai };
@@ -500,12 +509,12 @@ browser.messages.onNewMailReceived.addListener((folder, list) => {
       })(),
     ),
   );
-  // A message that was not decided after all (protection was switched off, it arrived long ago) loses its lock here.
+  // A message that was left alone after all (protection was switched off, it arrived long ago) loses its lock here.
   queue.add(async () => {
     void read
       .catch(() => undefined)
       .then(() => Promise.all(locks))
-      .then((ids) => ids.flat().forEach((id) => lock.release(id)));
+      .then((ids) => ids.flat().forEach((id) => lock.leave(id)));
   });
 });
 
@@ -866,6 +875,8 @@ async function switchProtection(state: AppState, on: boolean): Promise<void> {
   await state.saveSettings();
   if (on) {
     requestTick();
+  } else {
+    lock.stopWaiting();
   }
 }
 

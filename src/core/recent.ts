@@ -256,6 +256,14 @@ export class MessageTries {
     return now - record.time >= wait - WAIT_SLACK_MS;
   }
 
+  /**
+   * Whether the next check may decide a message that this one left open: not one that could not be read, which waits
+   * for its time, nor a reply that waits some checks for the message it answers.
+   */
+  nextDecides(id: string, now: number): boolean {
+    return this.unreadableDue(id, now) && this.records.get(id)?.counts.has("reply-wait") !== true;
+  }
+
   /** Remembers something of a message, unless the full record cannot take the message in. */
   mark(id: string, mark: TryMark, now: number): void {
     if (!this.marked(id, mark)) {

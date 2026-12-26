@@ -602,8 +602,52 @@ describe("fast path for new mail", () => {
     h.clock.now += 2 * MINUTE;
     await h.engine.tick();
     expect([...new Set(h.deciding.flat())].sort()).toEqual([fresh.id, early.id].sort());
-    expect(h.decided).toEqual(expect.arrayContaining([fresh.id, early.id]));
+    expect(h.decided).toContain(fresh.id);
+    expect(h.left).toContain(early.id);
     expect(h.deciding.flat()).not.toContain(known.id);
+  });
+
+  describe("tells of a message that waits", () => {
+    const silent: Harness["others"]["answer"] = { is: "silent", by: "AI Responder" };
+    async function waiting(change: (h: Harness) => void, more: Parameters<Harness["mail"]["put"]>[1] = {}): Promise<{ h: Harness; id: number }> {
+      const h = await harness();
+      h.state.accessPoints = [accessPoint()];
+      h.ai.score = async (_point, _prompt, _payload, guard) => sendThrough(guard).then(() => 0.2);
+      h.protect();
+      const { id } = h.mail.put(INBOX1, { author: "new@prospect.example", date: h.clock.now + MINUTE, ...more });
+      change(h);
+      h.clock.now += 2 * MINUTE;
+      await h.engine.tick();
+      return { h, id };
+    }
+
+    it("that the next check decides it, and then that it is decided", async () => {
+      const { h, id } = await waiting((it) => (it.others.answer = silent));
+      expect([h.postponed, h.decided]).toEqual([[id], []]);
+      h.others.answer = null;
+      h.clock.now += 5 * MINUTE;
+      await h.engine.tick();
+      expect([h.postponed, h.decided]).toEqual([[id], [id]]);
+    });
+
+    it("that nobody has to wait for it, when it cannot be read or waits some checks for the message it answers", async () => {
+      const unread = await waiting((it) => (it.mail.failBody = true), { size: 2000 });
+      expect([unread.h.postponed, unread.h.decided]).toEqual([[], [unread.id]]);
+      const reply = await waiting(() => undefined, { headers: { "in-reply-to": ["<never-sent@prospect.example>"] } });
+      expect([reply.h.postponed, reply.h.decided]).toEqual([[], [reply.id]]);
+    });
+
+    it("that nobody has to wait for it, when its account is switched off meanwhile", async () => {
+      const { h, id } = await waiting((it) => {
+        it.others.answer = silent;
+        const read = it.mail.headers.bind(it.mail);
+        it.mail.headers = (messageId) => {
+          it.state.settings.accountSwitches = [{ accountId: "account1", on: false, at: 1 }];
+          return read(messageId);
+        };
+      });
+      expect([h.postponed, h.decided]).toEqual([[], [id]]);
+    });
   });
 
   it("goes by the arrival the server wrote, as the periodic check does: mail that arrived before protection is never sent", async () => {

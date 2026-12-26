@@ -4325,6 +4325,14 @@ describe("the lock of new mail for other add-ons", () => {
     return { fake, http, background, answer, tags, arrive };
   }
 
+  /** The checks for missed mail find what is in the inbox, which the queries of the fake leave out. */
+  function findMissed(fake: FakeBrowser): void {
+    const { query } = fake.api.messages;
+    type Query = Parameters<typeof query>[0] & { fromDate?: Date };
+    fake.api.messages.query = ((asked: Query = {}) =>
+      asked.fromDate !== undefined && asked.folderId === "f-inbox" ? { id: null, messages: [...(fake.folderMessages.get("f-inbox") ?? [])] } : query(asked)) as unknown as typeof query;
+  }
+
   it("is on each message until that one is decided, and on none that was moved", async () => {
     const { fake, background, http, answer, tags, arrive } = await setup();
     arrive();
@@ -4385,6 +4393,36 @@ describe("the lock of new mail for other add-ons", () => {
       expect(fake.moves).toEqual([{ ids: [1], folderId: "f-junk" }]);
     });
 
+    it("keeps the lock on a message that waits for the folder to be read, until a service has answered", async () => {
+      const { fake, http, answer, tags, arrive } = await setup({}, {}, (it) => {
+        withRecord(["client.example"])(it);
+        findMissed(it);
+      });
+      arrive();
+      await seconds(6);
+      expect(http.requests).toHaveLength(0);
+      expect(tags("f-inbox", 2)).toEqual(["lock1.0"]);
+      expect(tags("f-inbox", 3)).toEqual(["$label2"]);
+      await seconds(6);
+      expect(http.requests).toHaveLength(1);
+      expect(tags("f-inbox", 2)).toEqual(["lock1.0"]);
+      answer();
+      await seconds(2);
+      expect(tags("f-inbox", 2)).toEqual([]);
+      expect(fake.updates.filter(({ id, tags: written }) => id === 2 && written !== undefined)).toHaveLength(2);
+    });
+
+    it("takes it off such a message when protection is switched off", async () => {
+      const { http, background, tags, arrive } = await setup({}, {}, withRecord(["client.example"]));
+      arrive();
+      await seconds(6);
+      expect(tags("f-inbox", 2)).toEqual(["lock1.0"]);
+      expect(await background.send("setProtection", { on: false })).toMatchObject({ ok: true });
+      await seconds(8);
+      expect(http.requests).toHaveLength(0);
+      expect(tags("f-inbox", 2)).toEqual([]);
+    });
+
     it("asks a service about everybody else", async () => {
       const { http, arrive } = await setup({}, {}, withRecord(["client.example"]));
       await seconds(12);
@@ -4426,6 +4464,37 @@ describe("the lock of new mail for other add-ons", () => {
       await seconds(12);
       expect(fake.storage[KEY_ELSEWHERE]).toEqual({ [`${RESPONDER} account1`]: ["stranger.example"] });
     });
+  });
+
+  it.each([
+    ["stays on a message while an add-on that is there says nothing, and the next check decides", true],
+    ["comes off such a message when no next check is sure to come", false],
+  ])("%s", async (_, periodicCheck) => {
+    let said: unknown;
+    const { fake, http, answer, background, tags, arrive } = await setup({ periodicCheck }, {}, (it) => {
+      it.addons.set(RESPONDER, () => said ?? new Promise(() => undefined));
+      findMissed(it);
+    });
+    arrive();
+    for (let step = 0; step < 60; step += 1) {
+      await vi.advanceTimersByTimeAsync(250);
+      await settle();
+    }
+    expect(http.requests).toHaveLength(0);
+    expect(tags("f-inbox", 2)).toEqual(periodicCheck ? ["lock1.0"] : []);
+    said = { excluded: false, none: true };
+    if (periodicCheck) {
+      background.fire(fake.api.alarms.onAlarm as unknown as FakeEvent, { name: "tick" });
+      // One that said nothing is left alone for a moment.
+      const now = vi.spyOn(Date, "now").mockReturnValue(performance.timeOrigin + performance.now() + 20_000);
+      await settleUntil(() => http.requests.length === 1);
+      expect(tags("f-inbox", 2)).toEqual(["lock1.0"]);
+      answer();
+      await settle();
+      await pass();
+      expect(tags("f-inbox", 2)).toEqual([]);
+      now.mockRestore();
+    }
   });
 
   it("is on new mail also while an earlier job still runs", async () => {

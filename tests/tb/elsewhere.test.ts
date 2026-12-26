@@ -32,6 +32,8 @@ let folders: { path: string; id: string }[];
 let type: string;
 /** How long the server takes to tell of news. */
 let slow: number;
+/** So many of the next writes do not make Thunderbird look into the folder. */
+let vain: number;
 let writes: object[];
 let reads: number;
 let queries: number;
@@ -77,6 +79,7 @@ beforeEach(() => {
   folders = [{ path: "/AI Responder", id: "f" }];
   type = "imap";
   slow = 1000;
+  vain = 0;
   writes = [];
   reads = 0;
   queries = 0;
@@ -101,7 +104,11 @@ beforeEach(() => {
       list: async () => list(shown),
       update: async (id: number, change: object) => {
         writes.push({ id, ...change });
-        open();
+        if (vain > 0) {
+          vain -= 1;
+        } else {
+          open();
+        }
       },
       getFull: async (id: number, options: object) => {
         expect(options).toEqual({ decrypt: false, decodeHeaders: false });
@@ -310,7 +317,22 @@ describe("exclusions made on another computer", () => {
     await later(60_000);
     const answers = await Promise.all([ask(), ask(), timed(elsewhere.lookAll([RESPONDER]))]);
     expect(answers[1].value).toEqual(["client.example", "b.example"]);
-    expect(writes).toHaveLength(1);
+    expect(writes.length).toBeLessThanOrEqual(4);
+  });
+
+  it("are asked for again when Thunderbird looked into the folder in vain, also at a later look", async () => {
+    server = shown = [record(["client.example"])];
+    await read();
+    writes = [];
+    server = [record(["client.example", "b.example"])];
+    vain = 2;
+    expect(await read()).toEqual(["client.example", "b.example"]);
+    // In vain all the time: the next look asks anew.
+    server = [record([])];
+    vain = 1000;
+    expect(await read()).toEqual(["client.example", "b.example"]);
+    vain = 0;
+    expect(await read()).toEqual([]);
   });
 
   it("are all forgotten with a reset, also those of a look that runs", async () => {

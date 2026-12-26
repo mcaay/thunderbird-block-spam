@@ -37,7 +37,7 @@ const WAIT_MS = 5000;
 const SETTLE_MS = 3000;
 const FIRST_SETTLE_MS = 8000;
 const STEP_MS = 250;
-/** So often Thunderbird is asked to look into the folder the first time: before it is connected it may look in vain. */
+/** So often Thunderbird is asked to look into the folder: it may do so in vain, not only before it is connected. */
 const NUDGE_MS = 1000;
 /** A folder that keeps changing is read as it is after this. */
 const LONGEST_MS = 60_000;
@@ -175,6 +175,11 @@ export class Elsewhere {
     return this.known.get(key) ?? [];
   }
 
+  /** Whether a message waits for a record that is being read: `ready` follows. */
+  awaited(): boolean {
+    return this.missed.size > 0;
+  }
+
   /** Looks for news of the add-ons with these ids in every account. */
   async lookAll(ids: readonly string[]): Promise<void> {
     const accounts = ids.length === 0 ? [] : await browser.accounts.list(false);
@@ -257,7 +262,7 @@ export class Elsewhere {
     while (last === 0 && !known ? Date.now() - start < EMPTY_MS : same < (first ? FIRST_SETTLE_MS : SETTLE_MS) && Date.now() - start < LONGEST_MS) {
       await pause(STEP_MS);
       same += STEP_MS;
-      if (first && Date.now() - nudged >= NUDGE_MS) {
+      if (Date.now() - nudged >= NUDGE_MS) {
         nudged = Date.now();
         await nudge();
       }
