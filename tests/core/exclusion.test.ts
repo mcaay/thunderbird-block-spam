@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import { entryKey } from "../../src/core/lists";
+import { PLACES_LIMIT } from "../../src/core/mentioned";
 import { MAX_BODY_MESSAGE_SIZE } from "../../src/core/payload";
 import { accessPoint, harness, HOUR, INBOX1, JUNK1, lastTry, SCREEN1, sendThrough, transient, triesBeforeLast } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
@@ -94,6 +95,45 @@ describe("mail of an excluded company or person", () => {
     expect(went).toEqual(["A"]);
     expect(h.others.asked[0]?.addresses).toContain("jan@client.example");
     expect(h.others.asked[0]).not.toHaveProperty("partly");
+  });
+
+  describe("in an attached message", () => {
+    const TEXT = (body: string) => ({ contentType: "text/plain", body, parts: [] });
+    const EML = { contentType: "message/rfc822", parts: [] };
+    const WITH = (body: string) => ({ contentType: "multipart/mixed", parts: [TEXT(body), EML] });
+    /** A message, one attached to it, and one attached to that one, as Thunderbird gives them: each as its own message. */
+    const forwarded = async (inner: object = {}, outer: object = {}) => {
+      const h = await ready();
+      const innermost = h.mail.put(JUNK1, { author: "ola@deep.example", date: 0, structure: TEXT("sent by jan@client.example"), headers: { to: ["b@deep.example"] } });
+      const middle = h.mail.put(JUNK1, { author: "m@middle.example", date: 0, structure: WITH("Middle"), headers: { cc: ["cc@middle.example"], "reply-to": ["r@middle.example"] }, attached: [innermost.id], ...inner });
+      h.mail.put(INBOX1, { author: "eve@stranger.example", date: arrived(h), structure: WITH("See attached"), attached: [middle.id], ...outer });
+      return h;
+    };
+
+    it("is found in its headers and its text, at any depth", async () => {
+      const h = await forwarded();
+      await check(h);
+      expect(h.others.asked[0]?.addresses).toEqual(expect.arrayContaining(["cc@middle.example", "r@middle.example", "b@deep.example", "jan@client.example"]));
+      expect(h.others.asked[0]?.partly).toBeUndefined();
+    });
+
+    it.each([
+      ["cannot be read", { structure: "unreadable" }, {}],
+      ["is not given", {}, { attached: [] }],
+      ["is attached to one and not given", { attached: [] }, {}],
+    ])("is not known when one %s", async (_name, inner, outer) => {
+      const h = await forwarded(inner, outer);
+      await check(h);
+      expect(h.others.asked[0]?.partly).toBe(true);
+    });
+
+    it("is not known when there are more attached messages than are read, also when they hold themselves", async () => {
+      const h = await ready();
+      const message = h.mail.put(INBOX1, { author: "eve@stranger.example", date: arrived(h), structure: WITH("Loop") });
+      message.attached = [message.id];
+      await check(h);
+      expect(h.others.asked[0]?.partly).toBe(true);
+    });
   });
 
   it("is found by the forwarding mailbox and by every original author of a forward", async () => {
@@ -217,11 +257,16 @@ describe("an add-on that is installed and does not say", () => {
 describe("a message whose text nobody could search", () => {
   // Its type cannot be told: only its headers would go.
   const UNTOLD = { headers: { "content-type": ["text/plain", "multipart/encrypted"] } };
+  // More addresses than are looked at: another one can stand behind them.
+  const CROWDED = { body: `${"x@a.pl ".repeat(PLACES_LIMIT)} jan@client.example` };
+  const DEEP = { structure: { contentType: "multipart/mixed", parts: [{ contentType: "text/plain", body: "Hello", parts: [] }, { contentType: "message/rfc822", parts: [], truncated: true }] } };
   // Larger than 5 MB, and Thunderbird fails to convert its text.
   const LARGE = { size: MAX_BODY_MESSAGE_SIZE + 1, structure: { contentType: "text/html", body: "<p>Hello</p>", parts: [] } };
 
   it.each([
     ["untold", UNTOLD],
+    ["crowded", CROWDED],
+    ["nested too deep", DEEP],
     ["large", LARGE],
   ])("stays, not sent, while another add-on is there, and goes as before without one: %s", async (_what, message) => {
     for (const there of [true, false]) {

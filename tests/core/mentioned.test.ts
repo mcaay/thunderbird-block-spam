@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { addressesIn, PLACES_LIMIT, UNREADABLE_LOCAL } from "../../src/core/mentioned";
+import { mentionedIn, PLACES_LIMIT, UNREADABLE_LOCAL } from "../../src/core/mentioned";
 
-describe("addressesIn", () => {
+const addressesIn = (texts: string[]) => mentionedIn(texts).addresses;
+
+describe("mentionedIn", () => {
   it.each([
     ["a header", "Jan Nowak <Jan.Nowak@Firma.pl>, ola@firma.pl; 'ewa@wp.pl'", ["jan.nowak@firma.pl", "ola@firma.pl", "ewa@wp.pl"]],
     ["a running text", "Proszę pisać na jan@firma.pl. Pozdrawiam", ["jan@firma.pl"]],
@@ -50,5 +52,11 @@ describe("addressesIn", () => {
     const started = Date.now();
     addressesIn([long]);
     expect(Date.now() - started).toBeLessThan(1500);
+  });
+
+  it("says when a text holds more places than it looks at, so that nobody hides an address behind them", () => {
+    const filler = "x@a.pl ".repeat(PLACES_LIMIT);
+    expect(mentionedIn([filler])).toEqual({ addresses: ["x@a.pl"] });
+    expect(mentionedIn([`${filler} jan@client.example`, "ola@b.pl"])).toEqual({ addresses: ["x@a.pl", "ola@b.pl"], partly: true });
   });
 });

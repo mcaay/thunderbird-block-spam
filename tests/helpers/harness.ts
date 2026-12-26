@@ -2,7 +2,8 @@
 
 import { AccessPointError } from "../../src/core/chain";
 import { Engine } from "../../src/core/engine";
-import type { Barred, Mentioned } from "../../src/core/decision";
+import type { Barred } from "../../src/core/decision";
+import type { Mentioned } from "../../src/core/mentioned";
 import { logChunkKey } from "../../src/core/keys";
 import { NOT_SPAM_SAMPLE_PAYLOAD } from "../../src/core/payload";
 import { SendCancelled } from "../../src/core/ports";

@@ -75,6 +75,12 @@ describe("the structure of a message as Thunderbird reports it", () => {
     });
   });
 
+  it("gives the messages attached to a message, not its files", async () => {
+    const file = { contentType: "application/pdf", name: "a.pdf", partName: "1.3", size: 1 };
+    const mail = await mailWith({ listAttachments: async () => [{ ...file, contentType: "message/rfc822", message: { id: 8 } }, file, { ...file, contentType: "message/rfc822", message: { id: 9 } }] });
+    expect(await mail.attachedMessages(3)).toEqual([8, 9]);
+  });
+
   it("fails as Thunderbird fails to read it", async () => {
     const broken = await mailWith({ getFull: async () => Promise.reject(new Error("Message not found")) });
     await expect(broken.structure(3)).rejects.toThrow("Message not found");

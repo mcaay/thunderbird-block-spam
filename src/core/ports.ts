@@ -29,6 +29,11 @@ export interface MailPort {
    */
   attachedMessageFrom(messageId: number, subject: string): Promise<string | null>;
   /**
+   * The messages attached to a message (message/rfc822), not those inside them. The structure leaves out what they
+   * hold; their own headers and structure are read by these ids. Rejects when they cannot be read.
+   */
+  attachedMessages(messageId: number): Promise<number[]>;
+  /**
    * The text the user sees: the HTML parts converted to plain text when the message has one, otherwise its plain parts.
    * Thunderbird may decrypt for it: it is read only for a message without a part that may be encrypted. Rejects with
    * ReadTimedOut when Thunderbird does not give it in time.

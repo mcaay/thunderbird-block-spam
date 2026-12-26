@@ -1,7 +1,8 @@
 // What Block Spam, AI Translator and AI Responder, three add-ons of the same owner, tell each other. The agreement is in
 // docs/together.md. Each answers from its own data, only to the two others, and whoever asks waits only for a moment.
 
-import type { Barred, Mentioned } from "../core/decision";
+import type { Barred } from "../core/decision";
+import type { Mentioned } from "../core/mentioned";
 
 /** The two others: their ids, as Thunderbird knows them, and their names. */
 const NAMES: Readonly<Record<string, string>> = {

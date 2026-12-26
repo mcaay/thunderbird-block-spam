@@ -33,6 +33,8 @@ export interface FakeMessage extends MessageInfo {
   headers?: Record<string, string[]>;
   body?: string;
   attachedFrom?: string | null;
+  /** The ids of the messages attached to it, which are put as messages of their own. */
+  attached?: number[];
   /** The structure Thunderbird reports without decrypting; "unreadable" when reading it fails. */
   structure?: MimePart | "unreadable";
 }
@@ -196,6 +198,10 @@ export class FakeMail implements MailPort {
 
   async attachedMessageFrom(messageId: number, _subject: string): Promise<string | null> {
     return this.find(messageId).attachedFrom ?? null;
+  }
+
+  async attachedMessages(messageId: number): Promise<number[]> {
+    return this.find(messageId).attached ?? [];
   }
 
   async bodyText(messageId: number): Promise<string> {

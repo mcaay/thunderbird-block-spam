@@ -22,7 +22,8 @@ import { buildPayload, MAX_BODY_MESSAGE_SIZE, NOT_SPAM_SAMPLE_PAYLOAD, SAMPLE_PA
 import type { AiPort, MailPort, MimePart, SendGuard } from "./ports";
 import { ReadTimedOut, sameFolder } from "./ports";
 import { forwardResolution, reserveThenCheck, UNREADABLE_TRIES } from "./recent";
-import { addressesIn } from "./mentioned";
+import { mentionedIn } from "./mentioned";
+import type { Mentioned } from "./mentioned";
 import type { TryKind } from "./recent";
 import { isSpam } from "./score";
 import type { AppState } from "./state";
@@ -57,17 +58,6 @@ interface Payload {
   large?: true;
   /** The other add-ons are asked about these before it goes, see DecisionDeps.exclusion. */
   mentioned: Mentioned;
-}
-
-/** The addresses that stand in a message. */
-export interface Mentioned {
-  /**
-   * Of the headers, of the whole text as shown, and of the text parts as they are written: an HTML link can hold an
-   * address that is not shown. The sender's first.
-   */
-  addresses: readonly string[];
-  /** The text could not be searched, so that others may stand in it. */
-  partly?: true;
 }
 
 /**
@@ -437,7 +427,7 @@ function shownParts(part: MimePart, depth: number, found: MimePart[]): void {
   }
 }
 
-/** Every text of a message as its parts hold it, HTML as it is written: also of files and attached messages. */
+/** Every text of a message as its parts hold it, HTML as it is written, also of files. */
 function* writtenTexts(part: MimePart): Iterable<string> {
   if (part.body !== undefined) {
     yield part.body;
@@ -446,6 +436,15 @@ function* writtenTexts(part: MimePart): Iterable<string> {
     yield* writtenTexts(inner);
   }
 }
+
+/** True when parts of the message are nested too deep to be read. */
+const cutShort = (part: MimePart): boolean => part.truncated === true || part.parts.some(cutShort);
+
+/** How many messages are attached to a message, by its structure. */
+const attachedIn = (part: MimePart): number => part.parts.reduce((sum, inner) => sum + (messagePart(inner) ? 1 : 0) + attachedIn(inner), 0);
+
+/** How many attached messages are searched, at any depth. A message with more counts as one that could not be searched. */
+const ATTACHED_LIMIT = 50;
 
 /**
  * True when a multipart file below the top (a multipart attachment, see filedByHeaders) holds a plain or HTML part,
@@ -1084,7 +1083,8 @@ export class MessageReader {
 
   /**
    * The addresses in the message: of the original senders found, of the message as Thunderbird lists it (its author is the
-   * forwarding mailbox of a forward), of its text and of every header.
+   * forwarding mailbox of a forward), of its text and of every header, and of the messages attached to it: people forward
+   * mail as an attachment.
    */
   async mentioned(effective: EffectiveSender): Promise<Mentioned> {
     const { author, recipients, ccList, bccList, subject } = this.message;
@@ -1092,14 +1092,46 @@ export class MessageReader {
     const headers = await this.headers().catch(() => null);
     const structure = (await this.layout())?.structure ?? null;
     const shown = await this.searchedText();
-    const addresses = addressesIn([
+    const attached = structure === null ? null : await this.attachedTexts(structure);
+    const found = mentionedIn([
       [...people, author, ...recipients, ...ccList, ...bccList].join("\n"),
       subject,
       Object.values(headers ?? {}).flat().join("\n"),
       shown ?? "",
       ...(structure === null ? [] : writtenTexts(structure)),
+      ...(attached?.texts ?? []),
     ]);
-    return headers === null || structure === null || shown === null ? { addresses, partly: true } : { addresses };
+    const whole = headers !== null && structure !== null && shown !== null && !cutShort(structure) && attached?.whole === true;
+    return whole ? found : { ...found, partly: true };
+  }
+
+  /** The headers and texts of the messages attached to this one, at any depth, and whether all of them could be read. */
+  private async attachedTexts(top: MimePart): Promise<{ texts: string[]; whole: boolean }> {
+    const texts: string[] = [];
+    const open = [{ id: this.message.id, structure: top }];
+    let read = 0;
+    try {
+      for (let next = open.pop(); next !== undefined; next = open.pop()) {
+        const expected = attachedIn(next.structure);
+        const ids = expected === 0 ? [] : await this.mail.attachedMessages(next.id);
+        read += ids.length;
+        if (ids.length < expected || read > ATTACHED_LIMIT) {
+          return { texts, whole: false };
+        }
+        for (const id of ids) {
+          texts.push(Object.values(await this.mail.headers(id)).flat().join("\n"));
+          const structure = await this.mail.structure(id);
+          texts.push(...writtenTexts(structure));
+          if (cutShort(structure)) {
+            return { texts, whole: false };
+          }
+          open.push({ id, structure });
+        }
+      }
+    } catch {
+      return { texts, whole: false };
+    }
+    return { texts, whole: true };
   }
 
   /** The text as shown, for the search: also of a message larger than 5 MB, whose text no service gets. Null when it cannot be read. */

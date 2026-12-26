@@ -6,9 +6,20 @@ import { parse } from "tldts";
 import { normalizeAddress } from "./address";
 import { decodedWords } from "./encodedWords";
 
+/** The addresses that stand in a message. */
+export interface Mentioned {
+  /**
+   * Of the headers, of the whole text as shown, and of the text parts as they are written: an HTML link can hold an
+   * address that is not shown. The sender's first.
+   */
+  addresses: readonly string[];
+  /** Not everything could be searched, so that others may stand in it. */
+  partly?: true;
+}
+
 /**
- * How many places with an "@" are looked at in one text, from its beginning: more than the text that goes to an AI
- * service can hold (20,000 characters, see BODY_LIMIT), so that every address in it is found.
+ * How many places with an "@" are looked at in one text: far more than a letter holds. A text with more counts as one
+ * that could not be searched, so that no address can be hidden behind them.
  */
 export const PLACES_LIMIT = 10_000;
 /**
@@ -112,7 +123,8 @@ function localsOf(text: string): string[] {
 }
 
 /** The addresses in these texts, each once, normalized, in the order they stand in. */
-export function addressesIn(texts: Iterable<string>): string[] {
+export function mentionedIn(texts: Iterable<string>): Mentioned {
+  let whole = true;
   const found = new Set<string>();
   /** The readings of each domain written in these texts, normalized: a text can hold the same one thousands of times. */
   const known = new Map<string, string[]>();
@@ -127,23 +139,28 @@ export function addressesIn(texts: Iterable<string>): string[] {
   for (const written of texts) {
     // Encoded words are read as well as what is written: one can hold a whole address, or only the name next to one.
     for (const text of written.includes("=?") ? [written, decodedWords(written)] : [written]) {
-      search(plainly(text), hostsOf, found);
+      whole = search(plainly(text), hostsOf, found) && whole;
     }
   }
-  return [...found];
+  return whole ? { addresses: [...found] } : { addresses: [...found], partly: true };
 }
 
-function search(text: string, hostsOf: (domain: string) => string[], found: Set<string>): void {
+/** False when the text holds more places than are looked at. */
+function search(text: string, hostsOf: (domain: string) => string[], found: Set<string>): boolean {
   // Looks only around each "@", so that a long text costs no more than reading it.
   let places = 0;
-  for (let at = text.indexOf("@"); at >= 0 && places < PLACES_LIMIT; at = text.indexOf("@", at + 1)) {
+  for (let at = text.indexOf("@"); at >= 0; at = text.indexOf("@", at + 1)) {
     const domain = DOMAIN.exec(text.slice(at, at + DOMAIN_REACH))?.[1];
     if (domain === undefined) {
       continue;
     }
     places += 1;
+    if (places > PLACES_LIMIT) {
+      return false;
+    }
     const hosts = hostsOf(domain);
     const addresses = localsOf(text.slice(Math.max(0, at - LOCAL_REACH), at)).flatMap((local) => hosts.flatMap((host) => normalizeAddress(`${local}@${host}`) ?? []));
     (addresses.length > 0 ? addresses : hosts.map((host) => `${UNREADABLE_LOCAL}@${host}`)).forEach((address) => found.add(address));
   }
+  return true;
 }

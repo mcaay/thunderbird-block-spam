@@ -237,6 +237,11 @@ export class ThunderbirdMail implements MailPort {
     return values.length > 0 ? values.join(", ") : (attached.author ?? null);
   }
 
+  async attachedMessages(messageId: number): Promise<number[]> {
+    const attachments = await withTimeout(browser.messages.listAttachments(messageId), "Timed out reading the attachments");
+    return attachments.flatMap(({ message }) => (typeof message?.id === "number" ? [message.id] : []));
+  }
+
   async bodyText(messageId: number): Promise<string> {
     // Like the headers, the text of a message still being downloaded can stay pending: the decision then waits.
     return withTimeout(this.shownText(messageId), "Timed out reading the text of the message");
