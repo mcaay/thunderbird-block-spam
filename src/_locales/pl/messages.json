@@ -1053,7 +1053,7 @@
     "message": "Nie znaleziono wysłanej poczty, więc ta usługa nie została włączona."
   },
   "importWithoutAi": {
-    "message": "Tak jak w pliku, poczta tych kont nigdy nie trafia do usług AI: $1."
+    "message": "Tak jak w pliku, Block Spam nigdy nie wysyła poczty tych kont do usług AI: $1."
   },
   "importForwardNever": {
     "message": "Tak jak w pliku, przekazana poczta, której pierwotnego nadawcy nie da się ustalić, nigdy nie jest wysyłana do usługi AI."
@@ -1092,7 +1092,7 @@
     "message": "Pytaj usługi AI o pocztę od nieznanych nadawców"
   },
   "accountAiOff": {
-    "message": "Poczta od nieznanych nadawców na tym koncie jest traktowana jak poczta bez oceny AI i nigdy nie trafia do usługi AI."
+    "message": "Poczta od nieznanych nadawców na tym koncie jest traktowana jak poczta bez oceny AI: Block Spam nigdy nie wysyła jej do usługi AI."
   },
   "privacyNoAi": {
     "message": "Block Spam nigdy nie wysyła poczty tych kont do usług AI: $1."
