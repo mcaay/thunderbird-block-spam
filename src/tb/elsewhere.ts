@@ -165,7 +165,9 @@ export class Elsewhere {
   async entries(id: string, accountId: string): Promise<readonly string[] | null> {
     const key = keyOf(id, accountId);
     await this.load();
-    if (Date.now() - (this.read.get(key) ?? 0) >= FRESH_MS && (this.failed.get(key) ?? 0) <= Date.now()) {
+    // A reading that a message waited for in vain and that still runs is not waited for again: `ready` tells of its end.
+    const pending = this.missed.has(key) && this.running.has(key);
+    if (!pending && Date.now() - (this.read.get(key) ?? 0) >= FRESH_MS && (this.failed.get(key) ?? 0) <= Date.now()) {
       await Promise.race([this.look(id, accountId), pause(WAIT_MS)]);
     }
     if (!this.read.has(key) && !this.absent.has(key)) {

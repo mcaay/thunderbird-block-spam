@@ -16,6 +16,7 @@ describe("mentionedIn", () => {
     ["characters nobody sees", "j\u200ban@\u00adfir\u2060ma.pl", ["jan@firma.pl"]],
     ["other shapes of letters", "\uff4a\uff41\uff4e\uff20firma.pl", ["jan@firma.pl"]],
     ["an international domain", "jan@żółw.pl", ["jan@xn--w-uga1v8h.pl"]],
+    ["a link with an international domain", "https://a.pl/?to=jan%40%C5%BC%C3%B3%C5%82w.pl&x=%25C5%25BC ola%2540%25C5%25BC%25C3%25B3%25C5%2582w.pl %B3", ["jan@xn--w-uga1v8h.pl", "ola@xn--w-uga1v8h.pl"]],
     ["spaces around the sign", "jan @ firma.pl", ["jan@firma.pl"]],
     ["a quoted local part", '"jan-nowak"@firma.pl', ["jan-nowak@firma.pl"]],
     ["signs an address may hold", "jan+sklep@wp.pl o'neil@firma.pl sales!@firma.pl", ["jan+sklep@wp.pl", "o'neil@firma.pl", "sales!@firma.pl"]],

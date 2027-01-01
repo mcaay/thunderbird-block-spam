@@ -4,6 +4,7 @@
 
 import { parse } from "tldts";
 import { normalizeAddress } from "./address";
+import { textOfBytes } from "./bytes";
 import { decodedWords } from "./encodedWords";
 
 /** The addresses that stand in a message. */
@@ -64,9 +65,10 @@ function plainly(text: string): string {
     .replace(/&period;/giu, ".")
     .normalize("NFKC")
     .replace(UNSEEN, "")
-    .replace(/%(?:25)*([0-9a-f]{2})/giu, (_match, code: string) => {
-      const char = String.fromCharCode(Number.parseInt(code, 16));
-      return /[\w.+@-]/u.test(char) ? char : " ";
+    .replace(/(?:%(?:25)*[0-9a-f]{2})+/giu, (run) => {
+      // A letter that is not plain ASCII is several bytes.
+      const bytes = run.replace(/%(?:25)*([0-9a-f]{2})/giu, (_match, code: string) => String.fromCharCode(Number.parseInt(code, 16)));
+      return (textOfBytes(bytes)?.normalize("NFKC").replace(UNSEEN, "") ?? bytes.replace(/[\x80-\xff]/g, " ")).replace(/[^\p{L}\p{M}\p{N}_.+@-]/gu, " ");
     })
     .replace(/\s{0,2}[([{<]\s{0,2}(?:at|ma[łl]pa|@)\s{0,2}[)\]}>]\s{0,2}/giu, "@")
     .replace(/\s{0,2}[([{<]\s{0,2}(?:dot|kropka|\.)\s{0,2}[)\]}>]\s{0,2}/giu, ".");

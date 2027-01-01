@@ -761,11 +761,17 @@ export class AppState {
     }
   }
 
-  /** Remembers a scan of the sent mail that ran to its end, see scanned: what it read joins the record. */
-  async recordScan(read: readonly ScannedAccount[], from: number | null): Promise<void> {
+  /**
+   * Remembers a scan of the sent mail that ran to its end, see scanned: what it read joins the record. `anew`: every
+   * folder of it gave its mail now. Otherwise one is only known from an earlier scan, whose start date then still holds:
+   * the record does not become complete by a folder that gave nothing.
+   */
+  async recordScan(read: readonly ScannedAccount[], from: number | null, anew = true): Promise<void> {
     this.scanned = withCoverage(this.scanned ?? [], read);
-    this.scanFrom = from;
-    this.scanFromUnknown = false;
+    if (anew || from !== null) {
+      this.scanFrom = from;
+      this.scanFromUnknown = false;
+    }
     await this.saveMeta();
   }
 

@@ -1,6 +1,6 @@
 // The AI chain: access points are tried in order and the first valid score is final.
 
-import { DIAGNOSTICS } from "./diagnostics";
+import { DIAGNOSTICS, timeoutDiagnostic } from "./diagnostics";
 import { SendCancelled } from "./ports";
 import { isSpam } from "./score";
 import type { AccessPoint, HoldKind, OutputCap } from "./types";
@@ -25,6 +25,10 @@ export const DEFAULT_COOLDOWN_MS = 10 * 60 * 1000;
 /** A cool-down never lasts longer, whatever a server asks for. */
 export const MAX_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 export const REQUEST_TIMEOUT_MS = 30 * 1000;
+/** New mail lies in the Inbox while it is scored: so long a service is waited for while another one can be asked. */
+export const HURRY_MS = 10 * 1000;
+/** So long a service that did not answer in HURRY_MS is skipped once another one gave the score. */
+export const SLOW_REST_MS = 2 * 60 * 1000;
 
 /**
  * How an access point failed.
@@ -223,6 +227,11 @@ export interface ChainOptions {
    */
   notSpam?: { cutoff: number; probe: (point: AccessPoint) => Promise<number> };
   /**
+   * The next service is asked when one does not answer in so many milliseconds, see HURRY_MS. The last one that can be
+   * asked gets its full time. What the slow one answers later is dropped.
+   */
+  hurry?: number;
+  /**
    * Asked before each access point. True ends the chain without a verdict, for example once the sender is on a list
    * or protection was paused: the result is then cancelled.
    */
@@ -234,6 +243,24 @@ function cooldownMs(retryAfterMs: number | null): number {
   return retryAfterMs !== null && Number.isFinite(retryAfterMs) && retryAfterMs >= 0
     ? Math.min(retryAfterMs, MAX_COOLDOWN_MS)
     : DEFAULT_COOLDOWN_MS;
+}
+
+/** Rejects when `answer` does not come in time, after `late` was called. */
+async function inTime<T>(answer: Promise<T>, within: number, late: () => void): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      answer,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          late();
+          reject(new AccessPointError("transient", timeoutDiagnostic(Math.round(within / 1000))));
+        }, within);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function asFailure(error: unknown): AccessPointError {
@@ -281,11 +308,12 @@ async function countSpam(
 
 /**
  * Runs the chain. Mutates cooldownUntil, needsAttention and lastError of the given
- * access points; the caller stores them when stateChanged is true.
+ * access points; the caller stores them when stateChanged is true. `score` is told whether its answer is still waited
+ * for (see ChainOptions.hurry): nothing more is sent once it is not.
  */
 export async function runChain(
   points: AccessPoint[],
-  score: (point: AccessPoint) => Promise<number>,
+  score: (point: AccessPoint, wanted: () => boolean) => Promise<number>,
   now: () => number,
   options: ChainOptions = {},
 ): Promise<ChainResult> {
@@ -297,7 +325,9 @@ export async function runChain(
     cancelled: false,
     cutOff: false,
   };
-  for (const point of points) {
+  /** The services that were not waited for any longer. */
+  const slow: AccessPoint[] = [];
+  for (const [index, point] of points.entries()) {
     if (!isAvailable(point, now())) {
       continue;
     }
@@ -323,7 +353,9 @@ export async function runChain(
       return !onHold(point) || (kind !== null && ATTENTION.has(kind));
     };
     try {
-      const value = await score(point);
+      const { hurry } = options;
+      const another = hurry !== undefined && points.slice(index + 1).some((next) => isAvailable(next, now()));
+      const value = await (another ? inTime(score(point, () => !slow.includes(point)), hurry, () => slow.push(point)) : score(point, () => true));
       if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
         throw new AccessPointError("transient", DIAGNOSTICS.invalidScore);
       }
@@ -337,6 +369,12 @@ export async function runChain(
       // before its verdict is used, the answer of this message counts for nothing.
       if (options.notSpam !== undefined && point.enabled && mayChange(null) && !point.needsAttention && (await countSpam(point, value, options.notSpam, mayChange))) {
         result.stateChanged = true;
+      }
+      for (const late of slow) {
+        if (isAvailable(late, now())) {
+          late.cooldownUntil = now() + SLOW_REST_MS;
+          result.stateChanged = true;
+        }
       }
       result.verdict = { score: value, accessPoint: point.name, service: point.id, request };
       return result;

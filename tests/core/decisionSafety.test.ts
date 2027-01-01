@@ -147,7 +147,7 @@ describe("an AI verdict never lists a service that carries other people's messag
     expect(fresh.has({ kind: "domain", value: `d${PASSED_LIMIT}.example` })).toBe(true);
   });
 
-  it("moves the message and lists nothing when earlier mail of the target passed, also after a reload of the log", async () => {
+  it("lists the address alone when other mail of the domain passed, and nobody when its own passed, also after a reload of the log", async () => {
     const h = await ready();
     h.ai.replies["*"] = 0.2;
     h.mail.put(INBOX1, { author: "alerts@bank.example", date: arrived(h), headers: verifiedBy("bank.example") });
@@ -157,8 +157,15 @@ describe("an AI verdict never lists a service that carries other people's messag
     const spam = h.mail.put(INBOX1, { author: "offers@bank.example", date: arrived(h), headers: verifiedBy("bank.example") });
     await h.engine.tick();
     expect(h.mail.ids(JUNK1)).toEqual([spam.id]);
-    expect(blackEntries(h)).toEqual([]);
-    expect(h.log()[1]).toMatchObject({ outcome: "spam", reason: "ai-passed-before" });
+    expect(blackEntries(h)).toEqual(["offers@bank.example"]);
+    h.mail.put(INBOX1, { author: "more@bank.example", date: arrived(h), headers: verifiedBy("bank.example") });
+    await h.engine.tick();
+    // A second address of it would list the whole domain otherwise.
+    expect(blackEntries(h).sort()).toEqual(["more@bank.example", "offers@bank.example"]);
+    h.mail.put(INBOX1, { author: "alerts@bank.example", date: arrived(h), headers: verifiedBy("bank.example") });
+    await h.engine.tick();
+    expect(blackEntries(h)).toHaveLength(2);
+    expect(h.log().at(-1)).toMatchObject({ outcome: "spam", reason: "ai-passed-before" });
     // The index is built again from the stored log.
     const state = await reload(h.store);
     expect(state.passed.has({ kind: "domain", value: "bank.example" })).toBe(true);
@@ -1667,6 +1674,9 @@ describe("a wrapped forward", () => {
     h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), headers: passed });
     await h.engine.tick();
     expect(h.ai.calls).toHaveLength(1);
+    // The prompt alone would call the newsletters of a trusted sender spam.
+    expect(h.ai.calls[0]?.prompt.startsWith(h.state.settings.prompt)).toBe(true);
+    expect(h.ai.calls[0]?.prompt).toContain("a sender whose mail the recipient\nwants");
     expect(h.log().map((entry) => [entry.outcome, entry.reason])).toEqual([
       ["passed", "sender-failed-passed"],
       ["trusted", "white-domain"],

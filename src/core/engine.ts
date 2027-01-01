@@ -561,6 +561,11 @@ export class Engine {
     return match?.list === "black" ? match : null;
   }
 
+  /** Whether a message may be tried now: one that could not be read waits (see UNREADABLE_WAITS_MS), unless the user blocked its sender by hand. */
+  private due(id: string, message: MessageInfo): boolean {
+    return this.deps.state.tries.unreadableDue(id, this.deps.now()) || this.blocks(message)?.source === "manual";
+  }
+
   /** Takes a message in hand, runs `decide` and lets it go. Nothing when another job holds it, or decided it meanwhile. */
   private async take(id: string, message: MessageInfo, decide: () => Promise<void>): Promise<void> {
     if (this.inHand.has(id) || this.deps.state.isProcessed("in", id)) {
@@ -1079,7 +1084,7 @@ export class Engine {
         // One whose decision was not made waits for the next check, also when the newest messages or another
         // monitored folder hold it again: each try of it counts for one check. One that could not be read waits until
         // its next try is due (see UNREADABLE_WAITS_MS), and is not read before.
-        if (seen.done || tried.has(seen.id) || !state.tries.unreadableDue(seen.id, now())) {
+        if (seen.done || tried.has(seen.id) || !this.due(seen.id, message)) {
           return;
         }
         if (this.inHand.has(seen.id)) {
@@ -1157,7 +1162,7 @@ export class Engine {
             return;
           }
           const seen = await this.seen("in", message);
-          if (seen.done || tried.has(seen.id) || !state.tries.unreadableDue(seen.id, now())) {
+          if (seen.done || tried.has(seen.id) || !this.due(seen.id, message)) {
             return;
           }
           await this.take(seen.id, message, async () => {

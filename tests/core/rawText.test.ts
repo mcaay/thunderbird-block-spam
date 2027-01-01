@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { mentionedIn } from "../../src/core/mentioned";
 import { sourceTexts } from "../../src/core/rawText";
 
 const inBase64 = (text: string): string => (btoa(text).match(/.{1,76}/g) ?? []).join("\r\n");
@@ -41,5 +42,18 @@ describe("the source of an attached message", () => {
     expect(sourceTexts(head + "QUJD\n".repeat(1_000_000)).whole).toBe(true);
     expect(sourceTexts(head + "a".repeat(5_000_000)).whole).toBe(true);
     expect(sourceTexts(head + "QUI=\nA=B\n====\nQ\n".repeat(100_000)).whole).toBe(true);
+  });
+
+  it("reads letters that are not plain ASCII, in UTF-8 and in the charset the source names", async () => {
+    const utf8 = btoa(String.fromCharCode(...new TextEncoder().encode("pisz na jan@żółw.pl")));
+    const latin2 = btoa("pisz na jan@\xbf\xf3\xb3w.pl");
+    for (const source of [
+      `Content-Transfer-Encoding: base64\nContent-Type: text/plain; charset=utf-8\n\n${utf8}\n`,
+      `Content-Transfer-Encoding: base64\nContent-Type: text/plain; charset="ISO-8859-2"\n\n${latin2}\n`,
+      "Content-Transfer-Encoding: quoted-printable\nContent-Type: text/plain; charset=utf-8\n\npisz na jan@=C5=BC=C3=\n=B3=C5=82w.pl\n",
+      "Content-Transfer-Encoding: quoted-printable\nContent-Type: text/plain; charset=iso-8859-2\n\npisz na jan@=BF=F3=B3w.pl\n",
+    ]) {
+      expect((await mentionedIn(sourceTexts(source).texts)).addresses).toContain("jan@xn--w-uga1v8h.pl");
+    }
   });
 });

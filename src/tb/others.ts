@@ -122,10 +122,11 @@ export class Others {
           return entry === null ? null : { is: "excluded", by, entry, elsewhere: true };
         }
         const said = await this.ask(id, { ...question, addresses, address: addresses[0] });
-        if (said === "missing" || said === "unknown" || excludesNobody(said)) {
+        if (((said === "missing" || said === "unknown") && said === first[index]) || excludesNobody(said)) {
           return null;
         }
-        if (said === "silent" || typeof said["excluded"] !== "boolean") {
+        // One that answered a moment ago and is gone now, as while it is updated, has cleared nothing.
+        if (said === "missing" || said === "unknown" || said === "silent" || typeof said["excluded"] !== "boolean") {
           return { is: "silent", by };
         }
         somebody = true;

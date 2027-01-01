@@ -4613,18 +4613,18 @@ describe("the lock of new mail for other add-ons", () => {
 
   it("is off a message that was not decided after all, once its batch is over", async () => {
     const { fake, http, answer, background, tags } = await setup();
-    const messages = [4, 5].map((id) => ({ ...FakeBrowser.header(id, `sender@stranger${id}.example`), date: new Date() }));
+    const messages = [4, 5, 6, 7, 8].map((id) => ({ ...FakeBrowser.header(id, `sender@stranger${id}.example`), date: new Date() }));
     fake.folderMessages.set("f-inbox", messages);
     background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, messages[0]?.folder, { id: null, messages });
-    await settleUntil(() => http.requests.length === 1 && tags("f-inbox", 5).includes("lock1.0"));
-    // Switched off while the first one is asked about: the second one is never looked at.
+    await settleUntil(() => http.requests.length === 4 && tags("f-inbox", 8).includes("lock1.0"));
+    // Switched off while four are asked about: the fifth one is never looked at.
     expect(await background.send("setProtection", { on: false })).toMatchObject({ ok: true });
     await pass();
-    expect(tags("f-inbox", 5)).toEqual(["lock1.0"]);
+    expect(tags("f-inbox", 8)).toEqual(["lock1.0"]);
     answer();
     await settle();
     await pass();
-    expect([tags("f-inbox", 4), tags("f-inbox", 5)]).toEqual([[], []]);
+    expect([tags("f-inbox", 4), tags("f-inbox", 8)]).toEqual([[], []]);
     await offTheList(fake, background);
   });
 

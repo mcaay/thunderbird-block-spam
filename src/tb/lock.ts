@@ -341,7 +341,6 @@ export class MailLock {
         const open = this.held.size > 0 || this.searching;
         const needed = open || this.watched.size > 0;
         const changed = needed !== this.listed;
-        this.listed = needed;
         if (needed) {
           await this.keep({ open, watched: [...this.watched], until: [...this.until] });
         }
@@ -351,6 +350,7 @@ export class MailLock {
         this.listen(needed);
         const { tags } = browser.messages;
         await (needed ? tags.create(LOCK, LOCK, COLOR).catch(isListed) : tags.delete(LOCK));
+        this.listed = needed; // Only now: what failed is tried again with the next message.
       })
       .catch(warn);
     return this.listing;

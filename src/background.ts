@@ -1054,9 +1054,9 @@ async function coverageChecked(): Promise<boolean> {
  * from now on (mail that arrived before is never touched, as when protection goes on), when every Sent folder of them
  * is read (`whole`).
  */
-async function afterCompleteScan(state: AppState, read: ReturnType<typeof coverageOf>, from: number | null, whole: readonly string[]): Promise<void> {
+async function afterCompleteScan(state: AppState, read: ReturnType<typeof coverageOf>, from: number | null, whole: readonly string[], anew: boolean): Promise<void> {
   if (read.length > 0) {
-    await state.recordScan(read, from);
+    await state.recordScan(read, from, anew);
   }
   const now = Date.now();
   let switches = state.settings.accountSwitches;
@@ -1282,7 +1282,8 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
       for (const accountId of nothing) {
         autoScanned.add(accountId);
       }
-      await afterCompleteScan(state, result.read, from, result.whole).catch((error: unknown) => console.error("Block Spam: the end of the scan could not be stored", error));
+      const anew = result.read.every((item) => item.folders.every((path) => gave.has(folderKey({ accountId: item.accountId, path }))));
+      await afterCompleteScan(state, result.read, from, result.whole, anew).catch((error: unknown) => console.error("Block Spam: the end of the scan could not be stored", error));
       // Named only while no scan read it, earlier or now.
       const facts = await sentFacts(state).catch(() => null);
       const unscanned = facts === null ? null : unscannedAccounts(facts.accountIds, facts.sent, state.scanned ?? []);

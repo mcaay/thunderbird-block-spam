@@ -94,6 +94,20 @@ describe.each([
     expect(h.log()).toMatchObject([{ sender: "cold@outreach.example", outcome: "no-verdict", action: "none", reason: "unreadable" }]);
   });
 
+  it("is moved at the next check once the user blocked its sender by hand, however long its next try is away", async () => {
+    let h = await ready();
+    const body = h.mail.failBody;
+    h.mail.failBody = true;
+    const message = h.mail.put(INBOX1, { author: "cold@outreach.example", date: arrived(h) });
+    h = await untilLastTry(h, unload);
+    h.mail.failBody = body;
+    h.state.addEntry({ list: "black", kind: "address", value: "cold@outreach.example", scope: "all", source: "manual" }, 1);
+    await h.state.saveEntries();
+    h = await check(h, unload);
+    expect(h.mail.ids(INBOX1)).not.toContain(message.id);
+    expect(h.log()).toMatchObject([{ outcome: "blocked", action: "junk" }]);
+  });
+
   it("with replies kept from AI services, says at the fifth check that a reply could not be checked", async () => {
     let h = await ready();
     h.state.settings.neverSendReplies = true;

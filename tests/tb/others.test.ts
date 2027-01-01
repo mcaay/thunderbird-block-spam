@@ -119,6 +119,17 @@ describe("the question whether an address is excluded from AI", () => {
     expect((await timed(ask())).value).toMatchObject({ is: "excluded" });
   });
 
+  it("is not cleared by one that answered and is gone when it is asked with the addresses", async () => {
+    let asked = 0;
+    addons.set(TRANSLATOR, () => {
+      asked += 1;
+      addons.delete(TRANSLATOR); // It is being updated.
+      return { excluded: false };
+    });
+    expect((await timed(ask())).value).toEqual({ is: "silent", by: "AI Translator" });
+    expect(asked).toBe(1);
+  });
+
   it("gives up after 3 seconds, and does not wait again for every message that follows", async () => {
     addons.set(TRANSLATOR, never);
     const first = await timed(ask());

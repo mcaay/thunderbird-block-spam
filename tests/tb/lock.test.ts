@@ -709,6 +709,23 @@ describe("the lock of new mail for other add-ons", () => {
     await expectClean();
   });
 
+  it("is put on Thunderbird's list again after that failed once", async () => {
+    mail.add(1);
+    mail.add(2);
+    const { tags } = mail.api.messages;
+    const { create, update } = tags;
+    tags.create = async () => Promise.reject(new Error("no"));
+    tags.update = async () => Promise.reject(new Error("no"));
+    warn.mockImplementation(() => undefined);
+    lock.put([1]);
+    await soon();
+    const again = vi.fn(create);
+    Object.assign(tags, { create: again, update });
+    lock.put([2]);
+    await soon();
+    expect(again).toHaveBeenCalled();
+  });
+
   it("only warns when Thunderbird refuses", async () => {
     mail.add(1);
     mail.api.messages.tags.create = async () => {

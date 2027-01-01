@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AccessPointError, capRefused, DEFAULT_COOLDOWN_MS, isAvailable, MAX_COOLDOWN_MS, onHold, onToolHold, OUTPUT_CAPS, REQUEST_TIMEOUT_MS, runChain, SPAM_STREAK, verdictHolds } from "../../src/core/chain";
+import { AccessPointError, capRefused, DEFAULT_COOLDOWN_MS, isAvailable, MAX_COOLDOWN_MS, onHold, onToolHold, OUTPUT_CAPS, REQUEST_TIMEOUT_MS, runChain, SLOW_REST_MS, SPAM_STREAK, verdictHolds } from "../../src/core/chain";
 import { DIAGNOSTICS } from "../../src/core/diagnostics";
 import { NOT_SPAM_SAMPLE_PAYLOAD } from "../../src/core/payload";
 import { requestOf } from "../../src/core/chain";
@@ -32,6 +32,27 @@ describe("chain", () => {
   it("uses a 30 second timeout and a 10 minute default cool-down", () => {
     expect(REQUEST_TIMEOUT_MS).toBe(30_000);
     expect(DEFAULT_COOLDOWN_MS).toBe(600_000);
+  });
+
+  it("asks the next service when one is too slow, sends nothing more for it, and lets it rest", async () => {
+    const list = points().slice(0, 2);
+    const waits: (() => boolean)[] = [];
+    const score = async (point: AccessPoint, wanted: () => boolean): Promise<number> => {
+      waits.push(wanted);
+      return point.id === "a" ? new Promise(() => undefined) : 0.9;
+    };
+    const result = await runChain(list, score, () => NOW, { hurry: 20 });
+    expect(result).toMatchObject({ verdict: { score: 0.9, service: "b" }, attempts: [{ accessPoint: "A" }], stateChanged: true });
+    expect(waits.map((wanted) => wanted())).toEqual([false, true]);
+    expect(list.map((point) => point.cooldownUntil)).toEqual([NOW + SLOW_REST_MS, 0]);
+  });
+
+  it("gives the last service that can be asked its full time", async () => {
+    const list = points().slice(0, 2);
+    const slow = async (): Promise<number> => new Promise((resolve) => setTimeout(() => resolve(0.2), 60));
+    list[1]!.enabled = false;
+    expect((await runChain(list, slow, () => NOW, { hurry: 20 })).verdict).toMatchObject({ score: 0.2, service: "a" });
+    expect(list[0]!.cooldownUntil).toBe(0);
   });
 
   it("returns the first valid score and stops", async () => {

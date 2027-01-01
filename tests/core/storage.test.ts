@@ -812,8 +812,15 @@ describe("settings and state", () => {
     expect((await reload(store)).scanFromUnknown).toBe(true);
     await state.commit(all(), NOW); // A merge leaves the record as it is.
     expect(state.scanFromUnknown).toBe(true);
+    // A folder that gave nothing now is only known from the earlier scan: the record stays as uncertain as it was.
+    await state.recordScan(scanned, null, false);
+    expect((await reload(store)).scanFromUnknown).toBe(true);
     await state.recordScan(scanned, null);
     expect((await reload(store)).scanFromUnknown).toBe(false);
+    await state.recordScan(scanned, 5);
+    await state.recordScan(scanned, null, false);
+    expect((await reload(store)).scanFrom).toBe(5);
+    await state.recordScan(scanned, null);
     await state.commit({ ...all(), scanned: [] }, NOW);
     expect(state.scanFromUnknown).toBe(false);
   });

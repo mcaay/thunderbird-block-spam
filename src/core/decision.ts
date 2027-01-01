@@ -4,7 +4,7 @@ import { RELAY_BRANDS, RELAY_SERVICES } from "../data/relayServices";
 import { addressLike, isPublic, normalizeAddress, parseSender, smartTarget } from "./address";
 import { checkSender, explicitFailure, serverWord, trustFailure } from "./authResults";
 import type { ServerWord } from "./authResults";
-import { isAvailable, runChain, verdictHolds } from "./chain";
+import { HURRY_MS, isAvailable, runChain, verdictHolds } from "./chain";
 import type { ChainResult, Verdict } from "./chain";
 import { accountAsksAi, accountProtected, resolveProtectedFolders, resolveSentFolders } from "./folders";
 import { coAuthorsOf, forwardKeptAway, fromOfSeveral, resolveEffectiveSender } from "./forward";
@@ -33,6 +33,15 @@ import type { AccessPoint, Action, Entry, FolderRef, LogEntry, MessageInfo, Outc
 /** The From of the text sent to an AI service when no address can be read from it. */
 const NO_READABLE_ADDRESS = "(no readable address)";
 
+/**
+ * Added to the prompt for mail in the name of a sender on the white list. The prompt says that senders whose mail the
+ * recipient wants never reach the service, so their newsletters would be spam.
+ */
+const WANTED_SENDER = `One exception for this email: its From names a sender whose mail the recipient
+wants, newsletters and marketing included, but the mail server could not
+confirm that the sender is real. Call it spam only when it looks like a scam,
+phishing or an email forged in the name of that sender.`;
+
 /** The text sent to an AI service, or why it is never sent. */
 interface Payload {
   text: string;
@@ -57,6 +66,11 @@ interface Payload {
    * verdict on it lists nobody, as for a text that could not be read.
    */
   large?: true;
+  /**
+   * True for mail of a sender on the white list whose From the account's server failed or could not be checked: the
+   * question is then only whether the mail is a fraud, see WANTED_SENDER.
+   */
+  wanted?: true;
   /** The other add-ons are asked about these before it goes, see DecisionDeps.exclusion. */
   mentioned: () => Promise<Mentioned>;
 }
@@ -1258,17 +1272,24 @@ export async function scorePayload(
     return { verdict: null, available: state.accessPoints.some((point) => point.enabled), attempts: [], stateChanged: false, cancelled: false, cutOff: false, withheld: payload.withheld, barred: null };
   }
   let barred = null as Barred;
-  const asked = (point: AccessPoint): SendGuard => ({
+  const asked = (point: AccessPoint, awaited: () => boolean): SendGuard => ({
     beforeSend: async (checks) => {
-      barred = await deps.exclusion(payload.mentioned, accountId);
-      return barred === null && beforeSend(point, checks);
+      const answer = await deps.exclusion(payload.mentioned, accountId);
+      if (!awaited()) {
+        return false; // Another service was asked meanwhile.
+      }
+      barred = answer;
+      return barred === null && (await beforeSend(point, checks)) && awaited();
     },
   });
   const points = only === undefined ? state.accessPoints : only(state.accessPoints);
-  const result = await runChain(points, (point) => ai.score(point, state.settings.prompt, payload.text, asked(point)), now, {
+  const prompt = payload.wanted === true ? `${state.settings.prompt}\n\n${WANTED_SENDER}` : state.settings.prompt;
+  const result = await runChain(points, (point, awaited) => ai.score(point, prompt, payload.text, asked(point, awaited)), now, {
     probe: (point) => ai.score(point, state.settings.prompt, SAMPLE_PAYLOAD),
     // A service whose answers were all above the cutoff for a while is checked with the sample that is not spam.
     notSpam: { cutoff: state.settings.cutoff, probe: (point) => ai.score(point, state.settings.prompt, NOT_SPAM_SAMPLE_PAYLOAD) },
+    // A test of selected messages waits for the services the user named.
+    ...(only === undefined ? { hurry: HURRY_MS } : {}),
     stop,
   });
   if (result.stateChanged) {
@@ -1907,6 +1928,9 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   if (payload.withheld !== null) {
     return finish("no-verdict", "none", REASONS.encrypted, "");
   }
+  if (failedTrusted !== null) {
+    payload = { ...payload, wanted: true };
+  }
   /**
    * Still to be scored by this service: nothing changed that would decide the message otherwise. Protection, the
    * account's switch for AI services, the sender and every other author, the switch for replies to the user's own
@@ -2029,7 +2053,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     return finish("spam", "junk", REASONS.aiRelay, "");
   }
   let target: Target = smartTarget(sender, state.publicDomains);
-  if (state.passed.has(target)) {
+  if (state.passed.has({ kind: "address", value: sender.address })) {
     return finish("spam", "junk", REASONS.aiPassedBefore, "");
   }
   // From is written by whoever sends the message, and so is any header. Only the account's own server can say that
@@ -2073,9 +2097,10 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
       target = { kind: "address", value: sender.address };
     }
   }
-  if (target.kind === "domain" && !aiListedAnotherAddress(state.entries, sender, message.accountId)) {
+  if (target.kind === "domain" && (!aiListedAnotherAddress(state.entries, sender, message.accountId) || state.passed.has(target))) {
     // One verdict on one message lists the sender's address. The whole domain only once an AI verdict put another
-    // address of it on the black list: an organization is never cut off for one message of one of its people.
+    // address of it on the black list: an organization is never cut off for one message of one of its people, nor one
+    // from which other mail passed.
     target = { kind: "address", value: sender.address };
   }
   const scope = state.newEntryScope(message.accountId);
