@@ -23,12 +23,12 @@ In scope:
 - Correct handling of automatically forwarded mail and copies.
 - Keyboard shortcuts to block and to trust senders.
 - Screening folder for use without AI.
-- AI scoring through an ordered chain of access points: decision models, LLMs with API keys, ChatGPT plan sign-in.
+- AI scoring through an ordered chain of access points: decision models, LLMs with API keys, ChatGPT plan sign-in, the Claude subscription through a separate add-on.
 - Editable prompt, cutoff, observation mode, test tools, decision log, export and import.
 
 Non-goals:
 
-- Experiment APIs or native messaging. Nothing in this project ever asks for full access to Thunderbird and the computer.
+- Experiment APIs or native messaging. Block Spam never asks for full access to Thunderbird and the computer. Only the separate, optional add-on for the Claude subscription does (section 8.7).
 - Signing in with Claude or Google subscriptions inside the add-on (section 8.7 lists the supported alternatives).
 - Server-side filtering, synchronization between computers (export and import cover this), running a model inside the add-on.
 - Sender authentication of its own (SPF, DKIM, DMARC; the result the receiving server wrote is read, section 18), analysis of attachments or remote content.
@@ -215,6 +215,7 @@ Access points form an ordered list that the user arranges. For each message they
 | OpenAI-compatible chat | OpenAI, Gemini, OpenRouter, Ollama, LM Studio, any custom URL | `POST <base>/chat/completions`; the system message is the prompt plus the fixed instructions, the user message is the marked payload | the reply text |
 | Anthropic | Claude with an API key | `POST https://api.anthropic.com/v1/messages`; `system` is the prompt plus the fixed instructions, the user message is the marked payload | the reply text |
 | ChatGPT plan | ChatGPT Plus, Pro, Business | section 8.6 | the reply text |
+| Claude subscription | the user's own Claude Code | section 8.7 | `output.probability` |
 
 Each type ships presets that fill in the endpoint and a default model:
 
@@ -310,7 +311,10 @@ Decision gate: the first implementation task is a prototype of this flow against
 ### 8.7 Claude and Google subscriptions
 
 - **Claude Max, Ultra and Team** include monthly API credits (Max 100 USD, Ultra 200 USD). The user links a Claude Console organization, creates a key and adds an Anthropic access point. This uses the subscription at no extra cost.
-- **Claude on plan limits, including Pro:** only the official Claude Code program may draw on plan limits. The user can run a local bridge that wraps their signed-in `claude` program behind an OpenAI-compatible URL and add it as a custom access point of that type. The README documents this. The add-on itself never handles Claude sign-in tokens and never imitates Claude Code.
+- **Claude subscription** (the owner's decision, 2027-01-01): the access point type `claude-code` asks the separate add-on "AI Subscription Bridge" (`ai-translator-claude@mcaay.github.io`, its code is in `bridge/` in the project of AI Translator). The bridge is as small as it can be, again the owner's decision: any add-on hands it a question and gets the answer, nothing else. It puts the question to the user's own, unmodified `claude` program without tools, without the user's settings and in an empty folder. It alone has full access to the computer. Block Spam never sees or handles the sign-in.
+  - The question is `{ system, input, schema, model, effort }`, the answer `{ output }` or `{ error }` with a code. A question with an empty `input` tells whether everything is ready: it goes first, four times within three seconds while the bridge is not there, because it may only be starting, so that no mail leaves when a program or a sign-in is missing. An answer is waited for 30 seconds.
+  - The type has no address, key or host permission. The agreement of the consent dialog is recorded as the destination `claude-code https://api.anthropic.com/`; without it nothing is sent.
+  - A missing or outdated bridge or program and a missing sign-in need the user, and the row of the service says what to do. A reached limit counts as a quota error (section 8.2).
 - **Google:** an AI Studio API key through the Gemini preset. Google does not permit third-party use of its consumer plans.
 
 ### 8.8 Scoring selected messages

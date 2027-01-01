@@ -7,6 +7,8 @@ import { AccessPointError, requestOf, sameRequest } from "../core/chain";
 import type { AccessPoint, ChatGptAuth } from "../core/types";
 import { scoreAnthropic } from "./anthropic";
 import { listChatGptModels, scoreChatGpt } from "./chatgpt";
+import { reachedClaude, scoreClaudeCode } from "./claudeCode";
+import type { AskClaude } from "./claudeCode";
 import type { FetchLike } from "./http";
 import { validateEndpoint } from "./http";
 import { listOpenAiChatModels, scoreOpenAiChat } from "./openaiChat";
@@ -17,6 +19,8 @@ import { scoreSystemOne } from "./systemOne";
 
 interface AiDeps {
   fetch: FetchLike;
+  /** Sends a question to the add-on that asks the Claude subscription, see claudeCode.ts. */
+  askClaude: AskClaude;
   now: () => number;
   /** Stores the access points, including renewed sign-in tokens. */
   persist: () => Promise<void>;
@@ -65,7 +69,7 @@ export function createAi(deps: AiDeps): Ai {
     // Save. Loading the models sends no mail and needs only the host.
     const destination = mail ? destinationOf(point) : null;
     if (destination !== null && !deps.destinationApproved(destination)) {
-      throw new AccessPointError("auth", permissionDiagnostic(origins[0] ?? destination));
+      throw new AccessPointError("auth", permissionDiagnostic(origins[0] ?? point.endpoint));
     }
   }
 
@@ -141,6 +145,19 @@ export function createAi(deps: AiDeps): Ai {
           }
           return response;
         },
+        // The same for the one question to the other add-on that carries the mail.
+        askClaude: async (question: Parameters<AskClaude>[0]): Promise<unknown> => {
+          const carries = letGo && question.input !== "";
+          if (carries) {
+            letGo = false;
+            guard?.sending?.();
+          }
+          const answer = await deps.askClaude(question);
+          if (carries && reachedClaude(answer)) {
+            guard?.answered?.();
+          }
+          return answer;
+        },
       };
       switch (fixed.type) {
         case "systemone":
@@ -153,6 +170,8 @@ export function createAi(deps: AiDeps): Ai {
           return scoreAnthropic(fixed, prompt, payload, send);
         case "chatgpt":
           return scoreChatGpt(point, prompt, payload, send);
+        case "claude-code":
+          return scoreClaudeCode(fixed, prompt, payload, send);
       }
     },
     async listModels(point) {

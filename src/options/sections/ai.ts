@@ -3,7 +3,7 @@
 
 import { AUTHORIZE_URL, CHATGPT_ORIGINS, USAGE_URL } from "../../ai/chatgptAuth";
 import { isLoopbackHost, originPattern, validateEndpoint } from "../../ai/http";
-import { checkDefinition, destinationLabel, destinationOf, endpointOrigin, FIXED_ENDPOINTS, normalizeDefinition, PRESET_GROUPS, PRESETS, routeOf, saveProblems } from "../../ai/presets";
+import { checkDefinition, destinationLabel, destinationOf, endpointOrigin, FIXED_ENDPOINTS, normalizeDefinition, PRESET_GROUPS, PRESETS, requiredOrigins, routeOf, saveProblems } from "../../ai/presets";
 import { onToolHold } from "../../core/chain";
 import type { AccessPointDefinition, DefinitionProblem, Preset } from "../../ai/presets";
 import { DIAGNOSTICS, parseDiagnostic } from "../../core/diagnostics";
@@ -58,7 +58,10 @@ import type { Model } from "../model";
 import { consentAccounts, consentForwards, consentReplies, othersDecide } from "../consent";
 import { effectsOf, scanNeeded } from "../problems";
 
-/** The three types whose model reads the text of the mail and answers in words: OpenAI-compatible chat, Claude and the ChatGPT plan. */
+/**
+ * The three types whose model reads the text of the mail and answers in words: OpenAI-compatible chat, Claude and the
+ * ChatGPT plan. Not the Claude subscription: the add-on it goes through starts Claude Code without tools by itself.
+ */
 function isChatModel(type: AccessPoint["type"]): boolean {
   return type === "openai-chat" || type === "anthropic" || type === "chatgpt";
 }
@@ -794,6 +797,8 @@ export function aiSection(shell: Shell): Section {
     const serial = editorSerial;
     const prefix = `editor-${serial}`;
     const fixed = FIXED_ENDPOINTS[type] !== undefined;
+    /** A service that is signed in to elsewhere: the editor shows no address and no key. */
+    const bySignIn = type === "chatgpt" || type === "claude-code";
     const presetName = preset === null ? "" : tCode("preset", preset.id);
     const canLoadModels = type === "openai-chat" || (type === "chatgpt" && existing !== null);
 
@@ -916,7 +921,7 @@ export function aiSection(shell: Shell): Section {
      */
     const keyLocalHint = h("span");
     const drawKeyHint = (): void => {
-      const text = type === "chatgpt" ? "" : ` ${t(isLocal(endpoint.value) ? "keyHintLocal" : "keyHintSpend")}`;
+      const text = bySignIn ? "" : ` ${t(isLocal(endpoint.value) ? "keyHintLocal" : "keyHintSpend")}`;
       if (keyLocalHint.textContent !== text) {
         keyLocalHint.textContent = text;
       }
@@ -949,7 +954,7 @@ export function aiSection(shell: Shell): Section {
     };
 
     function drawLocalNote(): void {
-      const local = type !== "chatgpt" && isLocal(endpoint.value);
+      const local = !bySignIn && isLocal(endpoint.value);
       if (local === (localNote.childElementCount > 0)) {
         return;
       }
@@ -1030,6 +1035,10 @@ export function aiSection(shell: Shell): Section {
       const stored = existing === null ? null : patternOf(existing.endpoint);
       const destination = destinationOf(definition);
       const agreed = destination === null || approvedHere.has(destination) || destination === consentedTo;
+      if (requiredOrigins(definition)?.length === 0) {
+        // No host to allow: what was agreed to is the whole of it.
+        return agreed;
+      }
       return granted.get(pattern) === true && (pattern === consented || pattern === stored) && agreed;
     }
 
@@ -1057,8 +1066,9 @@ export function aiSection(shell: Shell): Section {
       void dialog({
         title: t("consentTitle"),
         body: [
-          h("p", {}, ...withDestination(t("consentText", destinationLabel(definition)), destinationLabel(definition))),
+          h("p", {}, ...withDestination(t(definition.type === "claude-code" ? "claudeConsentText" : "consentText", destinationLabel(definition)), destinationLabel(definition))),
           t("consentWhat"),
+          ...(definition.type === "claude-code" ? [t("claudeConsentMore")] : []),
           ...consentReplies(model),
           t("consentRedacted"),
           t("consentNever"),
@@ -1072,8 +1082,14 @@ export function aiSection(shell: Shell): Section {
         ],
         confirmLabel,
         onConfirm: async () => {
-          if (!(await requestAccess([pattern]))) {
+          const hostless = requiredOrigins(definition)?.length === 0;
+          if (!(await requestAccess(hostless ? [] : [pattern]))) {
             throw new Error(t("permissionDeclined"));
+          }
+          if (hostless) {
+            consentedTo = shown;
+            await run(shown);
+            return true;
           }
           // Agreed to in this editor: nothing else gives it back while the editor is open, and it goes back when the
           // editor closes without saving, unless a service, another open editor or a running sign-in needs it.
@@ -1297,7 +1313,7 @@ export function aiSection(shell: Shell): Section {
       },
       h("h3", { id: titleId, text: existing === null ? t("editorAddTitle", presetName) : t("editorEditTitle", existing.name) }),
       field(t("fieldName"), name, errors.name, []),
-      type === "chatgpt" ? null : h("div", { class: "field" }, h("label", { for: endpoint.id, text: t("fieldEndpoint") }), endpoint, errors.endpoint.element, endpointHint),
+      bySignIn ? null : h("div", { class: "field" }, h("label", { for: endpoint.id, text: t("fieldEndpoint") }), endpoint, errors.endpoint.element, endpointHint),
       // The status of "Load models" stands on a line of its own under the row, so that nothing in the row moves when it appears.
       h(
         "div",
@@ -1309,7 +1325,7 @@ export function aiSection(shell: Shell): Section {
         errors.model.element,
         h("div", { class: "description", text: isChatModel(type) ? `${tCode("modelHint", type)} ${t("plainModelHint")}` : tCode("modelHint", type) }),
       ),
-      type === "chatgpt" ? null : field(t("fieldKey"), key, errors.key, [t("keyHint"), keyLocalHint, keyLink === null ? null : "\u00a0", keyLink]),
+      bySignIn ? null : field(t("fieldKey"), key, errors.key, [t("keyHint"), keyLocalHint, keyLink === null ? null : "\u00a0", keyLink]),
       localNote,
       // Signing in again and signing out of a ChatGPT plan service are done here, not in its row.
       existing !== null && type === "chatgpt" && signedIn(existing) ? signInGroup(existing, () => name.focus()) : null,
@@ -1345,7 +1361,7 @@ export function aiSection(shell: Shell): Section {
     editor = { id: existing?.id ?? null, serial, element, name: existing?.name ?? presetName, focus: () => name.focus(), dirty, release, held };
     drawList();
     element.scrollIntoView({ block: "nearest" });
-    if (focus === "key" && type !== "chatgpt") {
+    if (focus === "key" && !bySignIn) {
       // Opened from a warning about the key: the field the warning is about takes the focus.
       key.scrollIntoView({ block: "center" });
       key.focus();

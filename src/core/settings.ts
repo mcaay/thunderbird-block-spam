@@ -90,6 +90,7 @@ export const ACCESS_POINT_TYPES: readonly AccessPointType[] = [
   "openai-chat",
   "anthropic",
   "chatgpt",
+  "claude-code",
 ];
 
 /** What can happen to a wrapped forward whose original sender cannot be found. */

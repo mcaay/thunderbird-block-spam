@@ -154,7 +154,7 @@ export interface AccountSwitch {
   ai?: boolean;
 }
 
-export type AccessPointType = "systemone" | "openai-decisions" | "openai-chat" | "anthropic" | "chatgpt";
+export type AccessPointType = "systemone" | "openai-decisions" | "openai-chat" | "anthropic" | "chatgpt" | "claude-code";
 
 /**
  * The output cap of an OpenAI-compatible chat request: `max_completion_tokens` 16,000, `max_tokens` 16,000 or 8,192,

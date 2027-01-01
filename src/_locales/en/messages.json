@@ -2309,6 +2309,9 @@
   "preset_chatgpt": {
     "message": "ChatGPT"
   },
+  "preset_claude_code": {
+    "message": "Claude (subscription)"
+  },
   "presetHint_jev": {
     "message": "The decision model of TypeSafe. It can answer with nothing but a probability, and it is the cheapest and fastest choice."
   },
@@ -2347,6 +2350,9 @@
   },
   "presetHint_chatgpt": {
     "message": "ChatGPT Plus, Pro or Business. You sign in on the page of OpenAI. No API key is needed, and the use counts against your plan."
+  },
+  "presetHint_claude_code": {
+    "message": "Your Claude subscription, through the separate add-on “AI Subscription Bridge”, which starts the program Claude Code on this computer. You need both, and to be signed in to Claude Code. No API key is needed."
   },
   "getKey": {
     "message": "Get a key"
@@ -2522,6 +2528,9 @@
   "modelHint_chatgpt": {
     "message": "“Load models” lists the models of your ChatGPT account."
   },
+  "modelHint_claude_code": {
+    "message": "A Claude model id, for example claude-sonnet-5-6, or claude-haiku-5-5, which uses less of your limit."
+  },
   "keyPlaceholder": {
     "message": "Paste the key"
   },
@@ -2591,6 +2600,9 @@
   "type_chatgpt": {
     "message": "ChatGPT plan"
   },
+  "type_claude_code": {
+    "message": "Claude subscription"
+  },
   "consentTitle": {
     "message": "Send mail from unknown senders to this service?"
   },
@@ -2614,6 +2626,21 @@
   },
   "diag_all_spam": {
     "message": "A normal customer email scored above the cutoff, so real mail would go to Spam."
+  },
+  "diag_claude_addon": {
+    "message": "The add-on “AI Subscription Bridge” is not installed, too old or switched off. Install its newest version or switch it on in “Add-ons and Themes”."
+  },
+  "diag_claude_missing": {
+    "message": "The program Claude Code is not on this computer. Install it from claude.com/claude-code."
+  },
+  "diag_claude_failed": {
+    "message": "Claude Code does not work properly. Type “claude update” in a terminal."
+  },
+  "diag_claude_sign_in": {
+    "message": "Nobody is signed in to Claude Code with a subscription. Type “claude auth login” in a terminal."
+  },
+  "diag_claude_quota": {
+    "message": "The limit of your Claude subscription is used up for now."
   },
   "remedy_all_spam": {
     "message": "It scored a normal customer email above the cutoff, so real mail would go to Spam. Check its model and the prompt, then edit it and press “Save”."
@@ -2660,8 +2687,14 @@
   "remedy_edit": {
     "message": "Its requests fail whatever they carry, also with the built\u2011in sample email. Edit this service, check its settings and press “Save”."
   },
+  "remedy_claude": {
+    "message": "The Claude subscription cannot be asked. Do what the last problem in its row says, then press “Test”."
+  },
   "remedyMany_edit": {
     "message": "Their requests fail whatever they carry, also with the built\u2011in sample email. Edit each of them, check its settings and press “Save”."
+  },
+  "remedyMany_claude": {
+    "message": "The Claude subscription cannot be asked. Do what the last problem in the row of each of them says, then press “Test”."
   },
   "errorServiceChanged": {
     "message": "This service was changed meanwhile, in another window or by an import, so nothing was saved. Close the editor and open it again."
@@ -2761,6 +2794,12 @@
   },
   "chatgptConsentText": {
     "message": "Block Spam will send mail from unknown senders, those on neither list, to OpenAI at $1, in the background, to get a spam probability. These requests use your ChatGPT plan."
+  },
+  "claudeConsentText": {
+    "message": "Block Spam will send mail from unknown senders, those on neither list, to Claude at $1, in the background, to get a spam probability. It goes through the add-on “AI Subscription Bridge” and the program Claude Code on this computer, and counts against your Claude subscription."
+  },
+  "claudeConsentMore": {
+    "message": "Claude Code adds the date, the name and version of your system, the name of the shell and the path of its empty folder. On Windows this path usually holds the name you sign in to the computer with."
   },
   "chatgptConsentManage": {
     "message": "You sign in on the page of OpenAI, at $1. Block Spam never sees your password. You can review and limit the usage in ChatGPT settings at any time. Signing in on the tab keeps you logged in at OpenAI inside Thunderbird; “$2” does not."

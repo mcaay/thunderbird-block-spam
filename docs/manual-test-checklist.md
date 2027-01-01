@@ -91,6 +91,14 @@ Pending for every provider. One Test and one real message each:
 - [ ] A rate limit (HTTP 429) pauses the service ("Paused until ...") and the next one takes over.
 - [ ] The links under the menu of services ("Get a key", "Documentation") open the right pages in the default browser.
 
+### A8. Claude subscription
+
+Run on 2027-01-01 on macOS in a separate test Thunderbird with an empty profile, the real Claude Code and the add-on "AI Subscription Bridge": adding the service, its test, a spam message moved to Spam and an ordinary one left in the Inbox, and the row of the service with an outdated and with a missing add-on. Not tried: Windows, Linux, a used-up limit.
+
+1. Settings, AI, choose "Claude (subscription)" under "Subscriptions", Add, Save, agree.
+2. Expected: the row says "Works" with the score of the sample spam email.
+3. Switch the add-on "AI Subscription Bridge" off and press Test. Expected: after about three seconds the row says that the add-on is missing or switched off.
+
 ## B. Manual checklist in a real Thunderbird (specification section 13)
 
 ### B1. Installation and setup

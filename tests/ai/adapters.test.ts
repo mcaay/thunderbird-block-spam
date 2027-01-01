@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createAi } from "../../src/ai";
+import { createAi as createAiWith } from "../../src/ai";
 import { ANTHROPIC_MESSAGES_URL, scoreAnthropic } from "../../src/ai/anthropic";
 import { CHATGPT_RESPONSES_URL } from "../../src/ai/chatgpt";
 import { TOKEN_URL } from "../../src/ai/chatgptAuth";
@@ -48,6 +48,10 @@ import type { Handler } from "../helpers/http";
 const NOW = 5_000_000;
 const PROMPT = "Is this email spam for its recipient?";
 const PAYLOAD = "From: a@b.example\nTo: me@c.example\nSubject: Hi\nDate: \n\nBody";
+
+/** The add-on for the Claude subscription is not there, unless a test says so: see claudeCode.test.ts. */
+const createAi = (deps: Omit<Parameters<typeof createAiWith>[0], "askClaude">) =>
+  createAiWith({ askClaude: async () => Promise.reject(new Error("not asked here")), ...deps });
 
 function deps(handler: Handler) {
   const http = fakeFetch(handler);
@@ -772,7 +776,7 @@ describe("presets and definitions", () => {
       // The entry for a provider that is not listed stands last.
       ["api", ["openai", "anthropic", "gemini", "openrouter", "custom"]],
       // Only a subscription whose provider officially lets other programs sign in with it.
-      ["subscription", ["chatgpt"]],
+      ["subscription", ["chatgpt", "claude-code"]],
       ["local", ["local-systemone", "ollama", "lmstudio"]],
     ]);
   });
@@ -816,7 +820,7 @@ describe("presets and definitions", () => {
       endpoint: "https://api.anthropic.com/v1/messages",
       model: "claude-opus-5-5",
     });
-    expect(Object.keys(FIXED_ENDPOINTS).sort()).toEqual(["anthropic", "chatgpt", "openai-decisions"]);
+    expect(Object.keys(FIXED_ENDPOINTS).sort()).toEqual(["anthropic", "chatgpt", "claude-code", "openai-decisions"]);
     const point = newAccessPoint("id1", { type: "openai-chat", name: "X", enabled: true, endpoint: " https://a.example/v1 ", model: "m" }, "key");
     expect(point).toEqual({
       id: "id1",

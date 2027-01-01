@@ -23,6 +23,7 @@ import {
   SignInError,
 } from "./ai/chatgptAuth";
 import type { PendingSignIn } from "./ai/chatgptAuth";
+import { BRIDGE_ID } from "./ai/claudeCode";
 import { isLoopbackHost, isServicePattern, privateInit, validateEndpoint } from "./ai/http";
 import {
   checkImportedDefinition,
@@ -289,6 +290,7 @@ async function start(): Promise<void> {
     await useLanguage(state.settings.language);
     const ai = createAi({
       fetch: httpFetch,
+      askClaude: (question) => browser.runtime.sendMessage(BRIDGE_ID, question),
       now: Date.now,
       persist: () => state.saveAccessPoints(),
       hasHostPermission: (pattern) => browser.permissions.contains({ origins: [pattern] }),
@@ -3108,7 +3110,7 @@ const handlers: Handlers = {
           return (
             definition.type === "chatgpt" ||
             KEY_REQUIRED_TYPES.includes(definition.type) ||
-            !(endpoint.ok && isLoopbackHost(endpoint.url.hostname))
+            (definition.type !== "claude-code" && !(endpoint.ok && isLoopbackHost(endpoint.url.hostname)))
           );
         },
       });

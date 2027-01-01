@@ -187,9 +187,10 @@ export function scanStep(
  * Why a service needs attention, as the code of the sentence that says what to do about it. `tool-call`: its model
  * asked to use a tool, so a plain model is to be connected; `edit`: it failed in a way that does not depend on the
  * message, also with the built-in sample, so its settings are to be checked; `all-spam`: it scored the built-in sample
- * that is not spam above the cutoff, so its model and the prompt are to be checked.
+ * that is not spam above the cutoff, so its model and the prompt are to be checked; `claude`: something the Claude
+ * subscription needs on this computer is missing, and the last error names it.
  */
-export type Remedy = "sign-in" | "permission" | "consent" | "key-missing" | "key-rejected" | "plan-refused" | "tool-call" | "all-spam" | "edit";
+export type Remedy = "sign-in" | "permission" | "consent" | "key-missing" | "key-rejected" | "plan-refused" | "tool-call" | "all-spam" | "edit" | "claude";
 
 /** Whether a ChatGPT plan service holds a sign-in. */
 export function signedIn(point: Pick<AccessPoint, "type" | "auth">): boolean {
@@ -241,6 +242,9 @@ export function remedyFor(point: Pick<AccessPoint, "type" | "auth" | "apiKey" | 
   }
   if (point.type === "chatgpt") {
     return "plan-refused";
+  }
+  if (point.type === "claude-code") {
+    return "claude";
   }
   // An imported service arrives without its key and is marked until the key is entered.
   return point.apiKey === "" && point.lastError === "" ? "key-missing" : "key-rejected";

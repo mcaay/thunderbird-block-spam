@@ -5,6 +5,7 @@ import type { AccessPoint, AccessPointType } from "../core/types";
 import { ANTHROPIC_MESSAGES_URL } from "./anthropic";
 import { CHATGPT_RESPONSES_URL } from "./chatgpt";
 import { CHATGPT_ORIGINS } from "./chatgptAuth";
+import { CLAUDE_CODE_ADDRESS } from "./claudeCode";
 import { sha256Hex } from "./digest";
 import { isLoopbackHost, originPattern, validateEndpoint } from "./http";
 import { chatRoute } from "./openaiChat";
@@ -14,7 +15,8 @@ import { systemOneRoute } from "./systemOne";
 /**
  * How the settings page groups the presets, in the order it shows the groups. The groups say how the
  * service is paid for and reached: an API key, a subscription the user already has, or this computer.
- * A subscription is listed only when its provider officially lets other programs sign in with it.
+ * A subscription is listed when its provider officially lets other programs sign in with it, and for Claude, where the
+ * provider's own program on this computer is asked and Block Spam signs in nowhere.
  */
 export const PRESET_GROUPS = ["decision", "api", "subscription", "local"] as const;
 type PresetGroup = (typeof PRESET_GROUPS)[number];
@@ -155,6 +157,15 @@ export const PRESETS: readonly Preset[] = [
     group: "subscription",
     docsUrl: "https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites",
   },
+  {
+    id: "claude-code",
+    type: "claude-code",
+    endpoint: CLAUDE_CODE_ADDRESS,
+    model: "claude-sonnet-5-6",
+    keyRequired: false,
+    group: "subscription",
+    docsUrl: "https://claude.com/claude-code",
+  },
 ];
 
 /** Types whose endpoint is fixed by the provider and cannot be edited. */
@@ -162,16 +173,21 @@ export const FIXED_ENDPOINTS: Partial<Record<AccessPointType, string>> = {
   "openai-decisions": OPENAI_DECISIONS_URL,
   anthropic: ANTHROPIC_MESSAGES_URL,
   chatgpt: CHATGPT_RESPONSES_URL,
+  "claude-code": CLAUDE_CODE_ADDRESS,
 };
 
 /**
  * The host permissions the requests of an access point need: the host it really
  * contacts (the fixed endpoint of a provider-bound type), both OpenAI hosts for the
- * ChatGPT plan. Null when the address is not valid.
+ * ChatGPT plan, none for the Claude subscription, whose requests another add-on and Claude Code make. Null when the
+ * address is not valid.
  */
 export function requiredOrigins(point: Pick<AccessPoint, "type" | "endpoint">): string[] | null {
   if (point.type === "chatgpt") {
     return [...CHATGPT_ORIGINS];
+  }
+  if (point.type === "claude-code") {
+    return [];
   }
   const checked = validateEndpoint(FIXED_ENDPOINTS[point.type] ?? point.endpoint);
   return checked.ok ? [originPattern(checked.url)] : null;
@@ -198,10 +214,10 @@ export function routeOf(point: Pick<AccessPoint, "type" | "endpoint">): string |
  * another type at the same route needs its own agreement. A query, which only an older or an imported address can
  * hold, counts by its SHA-256 digest, so that no key that may stand in it is stored here. Null for a provider-bound
  * type, whose address is fixed (its host permission is then the whole record of consent), and for an address that is
- * not valid.
+ * not valid. The Claude subscription needs no host permission, so its agreement is recorded here.
  */
 export function destinationOf(point: Pick<AccessPoint, "type" | "endpoint">): string | null {
-  if (FIXED_ENDPOINTS[point.type] !== undefined) {
+  if (FIXED_ENDPOINTS[point.type] !== undefined && point.type !== "claude-code") {
     return null;
   }
   const route = routeOf(point);

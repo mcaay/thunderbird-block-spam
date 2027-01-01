@@ -25,6 +25,11 @@ const FIXED = {
   notSignedIn: ["not signed in", "not-signed-in"],
   endpointInvalid: ["the endpoint address is not valid", "endpoint-invalid"],
   consentWithdrawn: ["the permission to send mail to AI services was withdrawn in Thunderbird", "consent-withdrawn"],
+  claudeAddon: ["the add-on for the Claude subscription is not installed, too old or switched off", "claude-addon"],
+  claudeMissing: ["Claude Code is not on this computer", "claude-missing"],
+  claudeFailed: ["Claude Code does not work properly", "claude-failed"],
+  claudeSignIn: ["Claude Code is not signed in", "claude-sign-in"],
+  claudeQuota: ["the limit of the Claude subscription is reached", "claude-quota"],
   addressesUnreadable: ["Thunderbird could not read the headers or the addresses of a message", "addresses-unreadable"],
 } as const;
 
@@ -56,6 +61,11 @@ export const DIAGNOSTIC_CODES = [
   "not-signed-in",
   "endpoint-invalid",
   "consent-withdrawn",
+  "claude-addon",
+  "claude-missing",
+  "claude-failed",
+  "claude-sign-in",
+  "claude-quota",
   "addresses-unreadable",
 ] as const;
 type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[number];
