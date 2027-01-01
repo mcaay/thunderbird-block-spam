@@ -94,7 +94,7 @@ describe.each([
     expect(h.log()).toMatchObject([{ sender: "cold@outreach.example", outcome: "no-verdict", action: "none", reason: "unreadable" }]);
   });
 
-  it("with replies kept from AI services, says at the third check that a reply could not be checked", async () => {
+  it("with replies kept from AI services, says at the fifth check that a reply could not be checked", async () => {
     let h = await ready();
     h.state.settings.neverSendReplies = true;
     await h.state.saveSettings();
@@ -102,6 +102,8 @@ describe.each([
       throw new Error("lookup failed");
     };
     h.mail.put(INBOX1, { author: "eve@other.example", date: arrived(h), headers: { "in-reply-to": ["<unknown@mycompany.example>"] } });
+    h = await check(h, unload);
+    h = await check(h, unload);
     h = await check(h, unload);
     h = await check(h, unload);
     expect(h.log()).toEqual([]);
@@ -135,7 +137,7 @@ describe.each([
     expect(h.log()).toMatchObject([{ sender: "eve@other.example", outcome: "no-verdict", action: "none", reason: "reply-to-own" }]);
   });
 
-  it("records a sent message whose recipients cannot be read at the third watch, and lets the account's mail go", async () => {
+  it("records a sent message whose recipients cannot be read at the third watch, and the account's mail does not wait for it", async () => {
     let h = await ready();
     await h.engine.tick();
     const parse = h.mail.parseAddresses.bind(h.mail);
@@ -148,15 +150,12 @@ describe.each([
     const sent = h.mail.put(SENT1, { recipients: ["Anna <broken-anna@client.example>"], subject: "Offer", date: h.clock.now + MINUTE });
     h.mail.put(INBOX1, { author: "anna@client.example", date: h.clock.now + 2 * MINUTE });
     h = await check(h, unload);
+    // The mail of the account does not wait for it.
+    expect(h.log()).toMatchObject([{ sender: "anna@client.example", outcome: "passed" }]);
     h = await check(h, unload);
-    expect(h.ai.calls).toHaveLength(0);
-    expect(h.log()).toEqual([]);
     expect(stored(h)).toEqual([[await processedId(sent), h.clock.now, { sent: 2 }]]);
     h = await check(h, unload);
-    expect(h.log()).toMatchObject([
-      { outcome: "error", reason: REASON_SENT_UNREADABLE, subject: "Offer" },
-      { sender: "anna@client.example", outcome: "passed" },
-    ]);
+    expect(h.log().slice(1)).toMatchObject([{ outcome: "error", reason: REASON_SENT_UNREADABLE, subject: "Offer" }]);
     expect(stored(h)).toEqual([]);
   });
 });
@@ -282,6 +281,8 @@ describe("the stored record of tries", () => {
     expect(stored(h)).toHaveLength(2);
     const state = await reload(h.store, h.clock.now);
     expect(state.tries.changes(h.clock.now)).toBeNull();
+    h = await check(h, true);
+    h = await check(h, true);
     h = await check(h, true);
     h = await check(h, true);
     expect((h.log() as LogEntry[]).map((entry) => entry.reason)).toEqual(["reply-unchecked", "reply-unchecked"]);

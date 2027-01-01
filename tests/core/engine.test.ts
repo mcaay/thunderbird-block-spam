@@ -486,9 +486,10 @@ describe("fast path for new mail", () => {
     expect(h.state.entries.get(entryKey("domain", "customer.example", "all"))).toMatchObject({ list: "white", source: "sent" });
   });
 
-  it("keeps mail from unknown senders of an account waiting while its Sent folder cannot be read, and catches up when it can", async () => {
+  it("decides mail from unknown senders of an account at once while its Sent folder cannot be read, and brings it back from Spam when it can", async () => {
     const h = await ready();
     h.state.accessPoints = [accessPoint()];
+    h.ai.replies["*"] = 0.99;
     await h.engine.tick();
     h.clock.now += 3 * DAY;
     const read = h.mail.messagesSince.bind(h.mail);
@@ -507,18 +508,19 @@ describe("fast path for new mail", () => {
     h.clock.now += 2 * MINUTE;
     await h.engine.handleNewMail(INBOX1, await pages([reply, blocked]));
     await h.engine.handleNewMail(INBOX2, await pages([other]));
-    // Not sent, not moved, not recorded; the lists still decide, and another account is not held up.
-    expect(h.ai.calls.map((call) => call.payload.split("\n")[0])).toEqual(["From: stranger@unknown.example"]);
-    expect(h.log()).toMatchObject([{ outcome: "blocked", sender: "x@blocked.example" }, { outcome: "passed", accountId: "account2" }]);
-    expect(h.mail.ids(INBOX1)).toEqual([reply.id]);
+    // Obvious spam would stay in the Inbox otherwise.
+    expect(h.ai.calls).toHaveLength(2);
+    expect(h.mail.ids(INBOX1)).toEqual([]);
+    expect(h.mail.ids(JUNK1)).toContain(reply.id);
 
     // Readable again: the watch reads from the last one that read the folder, three days back, and learns Anna.
     broken = false;
     h.clock.now += 5 * MINUTE;
     await h.engine.tick();
     expect(h.state.entries.get(entryKey("domain", "customer.example", "all"))?.list).toBe("white");
-    expect(h.log().at(-1)).toMatchObject({ outcome: "trusted", sender: "anna@customer.example" });
-    expect(h.ai.calls).toHaveLength(1);
+    expect(h.log().at(-1)).toMatchObject({ outcome: "released", sender: "anna@customer.example", reason: "whitelisted" });
+    expect(h.mail.ids(INBOX1)).toEqual([reply.id]);
+    expect(h.ai.calls).toHaveLength(2);
   });
 
   it("does not hold mail back for a chosen Sent folder that no longer exists", async () => {
@@ -631,9 +633,9 @@ describe("fast path for new mail", () => {
       expect([h.postponed, h.decided]).toEqual([[id], [id]]);
     });
 
-    it("that nobody has to wait for it, when it cannot be read, nor for a reply, which is decided at once", async () => {
+    it("that the check in a few seconds decides it, when it cannot be read, and nobody waits for a reply, which is decided at once", async () => {
       const unread = await waiting((it) => (it.mail.failBody = true), { size: 2000 });
-      expect([unread.h.postponed, unread.h.decided]).toEqual([[], [unread.id]]);
+      expect([unread.h.postponed, unread.h.decided, unread.h.soon]).toEqual([[unread.id], [], [3000]]);
       const reply = await waiting(() => undefined, { headers: { "in-reply-to": ["<never-sent@prospect.example>"] } });
       expect([reply.h.postponed, reply.h.decided]).toEqual([[], [reply.id]]);
     });
@@ -1840,7 +1842,7 @@ describe("a sent message whose recipients cannot be read", () => {
     };
   }
 
-  it("holds the account's mail from unknown senders and its checkpoint for three watches, then records it, says so in the Log and lets the mail go", async () => {
+  it("holds the account's checkpoint for three watches, not its mail, then records it and says so in the Log", async () => {
     const h = await harness();
     h.protect();
     h.state.accessPoints = [accessPoint()];
@@ -1854,18 +1856,13 @@ describe("a sent message whose recipients cannot be read", () => {
     for (let watch = 1; watch < 3; watch += 1) {
       h.clock.now += 5 * MINUTE;
       await h.engine.tick();
-      // Nothing of the account is sent, its checkpoint stays, and another account is not held up.
-      expect(h.ai.calls.map((call) => call.payload.split("\n")[0])).toEqual(["From: cold@outreach.example"]);
       expect(h.state.sentWatched.get("account1")).toBe(checkpoint);
-      expect(h.log().map((entry) => entry.accountId)).toEqual(["account2"]);
+      expect(h.log().map((entry) => entry.accountId)).toEqual(["account1", "account2"]);
     }
     expect(h.mail.ids(INBOX2)).toEqual([other.id]);
     h.clock.now += 5 * MINUTE;
     await h.engine.tick();
-    expect(h.log().slice(1)).toMatchObject([
-      { outcome: "error", reason: REASON_SENT_UNREADABLE, sender: "me@mycompany.example", subject: "Offer", copy: await processedId(sent) },
-      { sender: "anna@client.example", outcome: "passed" },
-    ]);
+    expect(h.log().slice(2)).toMatchObject([{ outcome: "error", reason: REASON_SENT_UNREADABLE, sender: "me@mycompany.example", subject: "Offer", copy: await processedId(sent) }]);
     expect(h.state.sentWatched.get("account1")).toBe(h.clock.now);
     // Recorded: it is not read again.
     h.clock.now += 5 * MINUTE;
@@ -1891,16 +1888,16 @@ describe("a sent message whose recipients cannot be read", () => {
     expect(h.state.entries.get(entryKey("domain", "client.example", "all"))?.list).toBe("white");
   });
 
-  it("waits when a recipient of the user's message that a reply answers cannot be read, three times at most", async () => {
+  it("waits when a recipient of the user's message that a reply answers cannot be read, five times at most", async () => {
     const h = await harness();
     h.protect();
-    // With replies sent to AI services: kept from them, the reply would stay local after the third try.
+    // With replies sent to AI services: kept from them, the reply would stay local after the last try.
     h.state.settings.neverSendReplies = false;
     h.state.accessPoints = [accessPoint()];
     await failing(h);
     const mine = h.mail.put(SENT1, { recipients: ["broken@client.example"], date: h.clock.now - 30 * DAY });
     h.mail.put(INBOX1, { author: "anna@client.example", date: h.clock.now + MINUTE, headers: { "in-reply-to": [`<${mine.headerMessageId}>`] } });
-    for (let tick = 1; tick <= 2; tick += 1) {
+    for (let tick = 1; tick <= 4; tick += 1) {
       h.clock.now += 5 * MINUTE;
       await h.engine.tick();
       expect(h.ai.calls).toHaveLength(0);

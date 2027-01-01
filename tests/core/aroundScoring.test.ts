@@ -127,6 +127,7 @@ describe("a From that names several authors", () => {
       ai: h.ai,
       routeApproved: () => true,
       now: () => h.clock.now,
+      pause: async () => undefined,
       accountName: () => "Work",
       junkFolder: () => JUNK1,
       sentUnread: () => false,

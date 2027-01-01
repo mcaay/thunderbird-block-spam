@@ -255,3 +255,41 @@ it("the record of moved replies is read leniently and keeps its limit", () => {
   record.load({ not: "a list" }, 1);
   expect(record.all()).toEqual([]);
 });
+
+describe("a move that Thunderbird refuses", () => {
+  async function refusing(times: number, renumber = false): Promise<Harness> {
+    const h = await ready();
+    const move = h.mail.move.bind(h.mail);
+    let left = times;
+    h.mail.move = async (ids, target) => {
+      if (left > 0) {
+        left -= 1;
+        if (renumber) {
+          for (const message of h.mail.folders.get(`${INBOX1.accountId} ${INBOX1.path}`)?.messages ?? []) {
+            message.id += 10_000;
+          }
+        }
+        throw new Error("Message not found");
+      }
+      return move(ids, target);
+    };
+    h.mail.put(INBOX1, { author: "cold@outreach.example", date: h.clock.now - MINUTE });
+    await h.engine.tick();
+    return h;
+  }
+
+  it("is tried again within seconds, also when Thunderbird gave the message a new id", async () => {
+    for (const renumber of [false, true]) {
+      const h = await refusing(1, renumber);
+      expect(h.mail.ids(INBOX1)).toEqual([]);
+      expect(h.mail.ids(JUNK1)).toHaveLength(1);
+      expect(h.log()).toMatchObject([{ outcome: "spam", action: "junk" }]);
+    }
+  });
+
+  it("is given up after four tries, and the Log says so", async () => {
+    const h = await refusing(4);
+    expect(h.mail.ids(INBOX1)).toHaveLength(1);
+    expect(h.log()).toMatchObject([{ reason: "move-failed" }]);
+  });
+});

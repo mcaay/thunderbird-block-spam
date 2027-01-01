@@ -321,6 +321,12 @@ async function start(): Promise<void> {
           lock.release(messageId);
         }
       },
+      // The page stays awake for it: an alarm comes after half a minute at the earliest.
+      soon: (ms) =>
+        void withKeepAlive(async () => {
+          await new Promise((resolve) => setTimeout(resolve, ms));
+          requestTick();
+        }),
       left: (messageId) => lock.leave(messageId),
       warn: (message, error) => console.warn(`Block Spam: ${message}`, error ?? ""),
     });

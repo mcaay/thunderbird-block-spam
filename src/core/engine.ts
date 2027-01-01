@@ -23,7 +23,7 @@ import { NOT_SPAM_SAMPLE_PAYLOAD, SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort } from "./ports";
 import { folderKey, FolderNotFound, sameFolder } from "./ports";
 import { legacyProcessedId, PROCESSED_KEEP_DAYS, processedId } from "./processed";
-import { forwardResolution, reserveThenCheck, SENT_TRIES } from "./recent";
+import { forwardResolution, reserveThenCheck, SENT_TRIES, SOON_MS } from "./recent";
 import type { MovedReply } from "./recent";
 import { isSpam } from "./score";
 import type { AppState, ProcessedKind } from "./state";
@@ -72,6 +72,10 @@ interface EngineDeps {
   decided?: (messageId: number, moved: boolean) => void;
   /** Told instead when the next check is to decide the message: the others go on waiting. */
   postponed?: (messageId: number) => void;
+  /** Asks for a check so many milliseconds from now, for a message whose decision was put off. */
+  soon?: (ms: number) => void;
+  /** Waits so many milliseconds. */
+  pause?: (ms: number) => Promise<void>;
   /** Told of those of `deciding` that the check did not decide. One can wait for the next check since an earlier one. */
   left?: (messageId: number) => void;
   /** Non-fatal problems, for the console. */
@@ -464,7 +468,13 @@ export class Engine {
   /** Parsed recipient header values, to spare one parser call per repeated recipient. */
   private readonly parsedRecipients = new Map<string, string[]>();
 
-  constructor(private readonly deps: EngineDeps) {}
+  /** How often the decision of a message was put off since the page started, by identity, see SOON_MS. */
+  private readonly putOff = new Map<string, number>();
+  private readonly pause: (ms: number) => Promise<void>;
+
+  constructor(private readonly deps: EngineDeps) {
+    this.pause = deps.pause ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  }
 
   private warn(message: string, error?: unknown): void {
     this.deps.warn?.(message, error);
@@ -549,6 +559,7 @@ export class Engine {
       ai: this.notingAi(sent),
       routeApproved: this.deps.routeApproved,
       now: this.deps.now,
+      pause: this.pause,
       accountName: context.accountName,
       junkFolder: (accountId) => context.junk(accountId),
       sentUnread: (accountId) => this.deps.state.sentUnread.has(accountId),
@@ -1271,6 +1282,13 @@ export class Engine {
           // confirmed after a restart, which is no worse than the truth.
           await state.settleDispatches(id, false).catch((error: unknown) => this.warn("The note of a request could not be removed", error));
         }
+        // Spam would lie in the Inbox until the next periodic check: the first tries follow within seconds.
+        const times = this.putOff.get(id) ?? 0;
+        const wait = SOON_MS[times];
+        if (wait !== undefined) {
+          this.putOff.set(id, times + 1);
+          this.deps.soon?.(wait);
+        }
         return;
       }
       // The verdict had put the sender on the black list before the move was called off: that is logged as the
@@ -1295,6 +1313,7 @@ export class Engine {
         })
         .catch((error: unknown) => this.warn("A reply that was moved away could not be noted", error));
     }
+    this.putOff.delete(id);
     // Where the mail went, as noted while it was sent. The exact copy, so that the log's actions and "Show message"
     // act on this message and on no other.
     entry = { ...entry, ...sentFields(sent), ...copyOf(message, id) };

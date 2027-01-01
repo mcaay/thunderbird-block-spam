@@ -130,10 +130,13 @@ describe("mail moved to Junk by a decision", () => {
     await h.engine.tick();
     expect(h.mail.ids(INBOX1)).toEqual([msg.id]);
     expect(msg.read).toBe(false);
-    expect(h.mail.readChanges).toEqual([
-      { ids: [msg.id], read: true },
-      { ids: [msg.id], read: false },
-    ]);
+    // The move is tried four times.
+    expect(h.mail.readChanges).toEqual(
+      Array.from({ length: 4 }, () => [
+        { ids: [msg.id], read: true },
+        { ids: [msg.id], read: false },
+      ]).flat(),
+    );
     expect(h.log()[0]).toMatchObject({ action: "none", reason: "move-failed" });
     expect(h.log()[0]?.markedRead).toBeUndefined();
   });

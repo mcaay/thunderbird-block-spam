@@ -97,6 +97,8 @@ export interface Harness {
   /** Those it told that the next check decides, and those a check did not decide after all. */
   postponed: number[];
   left: number[];
+  /** The checks it asked for, in milliseconds from then. */
+  soon: number[];
   /** The messages a check said it is about to decide, page by page. */
   deciding: number[][];
   /** What the other add-ons say about sending mail to an AI service, and the addresses they were asked about, per request. */
@@ -123,6 +125,7 @@ export async function harness(raw: Record<string, unknown> = {}): Promise<Harnes
   const moved: number[] = [];
   const postponed: number[] = [];
   const left: number[] = [];
+  const soon: number[] = [];
   const deciding: number[][] = [];
   const others: Harness["others"] = { answer: null, there: false, asked: [] };
   const clock = { now: NOW };
@@ -148,6 +151,8 @@ export async function harness(raw: Record<string, unknown> = {}): Promise<Harnes
       }
     },
     postponed: (messageId) => postponed.push(messageId),
+    soon: (ms) => soon.push(ms),
+    pause: async () => undefined,
     left: (messageId) => left.push(messageId),
     warn: (message) => warnings.push(message),
   });
@@ -162,6 +167,7 @@ export async function harness(raw: Record<string, unknown> = {}): Promise<Harnes
     moved,
     postponed,
     left,
+    soon,
     deciding,
     others,
     clock,

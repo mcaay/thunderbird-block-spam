@@ -261,16 +261,17 @@ describe("an add-on that is installed and does not say", () => {
     expect(h.log()).toMatchObject([{ outcome: "passed" }]);
   });
 
-  it.each(["leave", "junk"] as const)("ends at the third check with a reason of its own, nothing sent, and the message where it is (%s)", async (noVerdictAction) => {
+  it.each(["leave", "junk"] as const)("ends at the fifth check with a reason of its own, nothing sent, and the message where it is (%s)", async (noVerdictAction) => {
     const h = await ready();
     h.state.settings.noVerdictAction = noVerdictAction;
     h.others.answer = SILENT;
     h.mail.put(INBOX1, { author: "eve@stranger.example", date: arrived(h) });
-    for (let round = 0; round < 5; round += 1) {
+    for (let round = 0; round < 7; round += 1) {
       await check(h);
     }
     expect(went).toEqual([]);
-    expect(h.others.asked).toHaveLength(3);
+    expect(h.others.asked).toHaveLength(5);
+    expect(h.soon).toEqual([3000, 15000]);
     expect(h.log()).toMatchObject([{ outcome: "no-verdict", action: "none", reason: "exclusion-unknown", detail: "AI Responder" }]);
   });
 });

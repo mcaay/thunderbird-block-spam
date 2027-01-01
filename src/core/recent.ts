@@ -130,15 +130,18 @@ export type TryKind = "unreadable" | "reply-incomplete" | "reply-check" | "exclu
  * whose lookup fails still knows it).
  */
 export type TryMark = "own";
+/** A decision that was put off is tried again so soon after its first and its second try, and then at the periodic checks. */
+export const SOON_MS: readonly number[] = [3_000, 15_000];
 /**
  * How long an incoming message that could not be read waits before a check tries it again, by the number of its tries
- * that failed: 5 minutes, 15 minutes, an hour, 4 hours and 18 hours. Thunderbird or the server usually give the message
- * later, and a read that does not come costs its time-out at every try, so the tries thin out over about a day.
+ * that failed: a few seconds twice (see SOON_MS), then 5 minutes, 15 minutes, an hour, 4 hours and 18 hours. Thunderbird
+ * or the server usually give the message a moment later, and a read that does not come costs its time-out at every try,
+ * so the tries thin out over about a day.
  */
-export const UNREADABLE_WAITS_MS: readonly number[] = [5, 15, 60, 240, 1080].map((minutes) => minutes * 60 * 1000);
+export const UNREADABLE_WAITS_MS: readonly number[] = [...SOON_MS, ...[5, 15, 60, 240, 1080].map((minutes) => minutes * 60 * 1000)];
 /** The tries of a message that cannot be read: the first and one after each wait. The last one that fails decides. */
 export const UNREADABLE_TRIES = UNREADABLE_WAITS_MS.length + 1;
-/** A check this much before the end of a wait tries already: the periodic check comes every 5 minutes, give or take. */
+/** A check this much before the end of a wait tries already: the periodic check comes every 5 minutes, give or take. The short waits are always over. */
 const WAIT_SLACK_MS = 60 * 1000;
 
 /** What the decision of an incoming message counts and remembers until the message is decided, */

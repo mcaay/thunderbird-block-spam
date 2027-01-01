@@ -499,13 +499,14 @@ type ShownText = { kind: "text"; text: string } | { kind: "large" } | { kind: "e
 
 /**
  * How often the decision waits for a reply whose lookup cannot be done or whose original message's recipients cannot be
- * read: the third time it decides. A reply whose original message is not found does not wait (see unfoundReplies). A message whose encryption, sender or text
- * cannot be read waits longer, over about a day (UNREADABLE_TRIES in core/recent.ts, the checks wait between its tries).
- * The tries are counted per message in the stored record of tries (see MessageTries in core/recent.ts), by the
- * identity of the message, so that a background page that is unloaded between the checks goes on counting where it
- * stopped.
+ * read, or for another add-on that does not say whom it excludes: the fifth time it decides, two of them within seconds
+ * (see SOON_MS). A reply whose original message is not found does not wait (see unfoundReplies). A message whose
+ * encryption, sender or text cannot be read waits longer, over about a day (UNREADABLE_TRIES in core/recent.ts, the
+ * checks wait between its tries). The tries are counted per message in the stored record of tries (see MessageTries in
+ * core/recent.ts), by the identity of the message, so that a background page that is unloaded between the checks goes on
+ * counting where it stopped.
  */
-const CHECK_TRIES = 3;
+const CHECK_TRIES = 5;
 
 /**
  * How many of the newest References of a reply are looked up, next to In-Reply-To. Older ones are not: counting them
@@ -543,6 +544,24 @@ function answersOwnMessage(state: AppState, copy: string, found: boolean, now: n
     state.tries.mark(copy, "own", now);
   }
   return found || state.tries.marked(copy, "own");
+}
+
+/** So long after each failed try to move a message it is tried again. */
+const MOVE_WAITS_MS: readonly number[] = [500, 3_000, 10_000];
+
+/** The message as Thunderbird holds it in its folder now, by its identity (`copy`), or null when it is not there any more. */
+async function sameMessage(mail: MailPort, message: MessageInfo, copy: string): Promise<MessageInfo | null> {
+  if (message.headerMessageId === "" || message.folder === null) {
+    return message; // It cannot be looked up.
+  }
+  for await (const page of mail.findByMessageId(message.accountId, message.headerMessageId, [message.folder])) {
+    for (const found of page) {
+      if (sameFolder(found.folder, message.folder) && (await processedId(found)) === copy) {
+        return found;
+      }
+    }
+  }
+  return null;
 }
 
 /** The longest Message-ID that is read: the longest line RFC 5322 allows, since an id is never folded. */
@@ -600,7 +619,7 @@ export function repliedIds(headers: Record<string, string[]>): string[] {
 
 /** Decisions that were not made: the message is left for the next check. See isDeferred. */
 const deferredEntries = new WeakSet<LogEntry>();
-/** Decisions about a reply none of whose original messages was found. See awaitsOriginal. */
+/** Decisions about a sender the user may have written to all the same: none of the messages a reply names was found, or a Sent folder could not be read. See awaitsOriginal. */
 const unfoundReplies = new WeakSet<LogEntry>();
 /** The key of the black list entry an AI verdict names in the detail of its decision, see listedByVerdict. */
 const verdictEntries = new WeakMap<LogEntry, string>();
@@ -1190,9 +1209,11 @@ export interface DecisionDeps {
   /** True while the user's agreement covers the route a request of this service takes, see reserveThenCheck. */
   routeApproved(point: AccessPoint): boolean;
   now: () => number;
+  /** Waits so many milliseconds. */
+  pause(ms: number): Promise<void>;
   accountName(accountId: string): string;
   junkFolder(accountId: string): FolderRef | null;
-  /** True when the last watch could not read every Sent folder of the account: its mail from unknown senders waits. */
+  /** True when the last watch could not read every Sent folder of the account: its mail from unknown senders may come back from Spam. */
   sentUnread(accountId: string): boolean;
   /**
    * The user's own addresses, normalized, as the engine read them for this check. Without them they are looked up;
@@ -1462,6 +1483,30 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   /** The folder a decision moves the message to, as the settings say now. */
   const targetOf = (action: Action): FolderRef | null =>
     action === "junk" ? deps.junkFolder(message.accountId) : (state.settings.screeningFolders.find((folder) => folder.accountId === message.accountId) ?? null);
+  /**
+   * Moves the message, and again after a moment when that fails (see MOVE_WAITS_MS): otherwise spam would stay in the
+   * Inbox for good. Thunderbird can hold the message under a new id by then ("Message not found"), so it is looked up by
+   * its identity. Rejects with the last failure, also when the message is no longer in its folder.
+   */
+  const moveAgain = async (target: FolderRef, read: boolean | null, proceed: () => boolean): Promise<Set<number>> => {
+    let current: MessageInfo = message;
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await moveMessages(mail, [current], target, read, proceed);
+      } catch (error) {
+        const wait = MOVE_WAITS_MS[attempt];
+        if (error instanceof MoveCancelled || wait === undefined) {
+          throw error;
+        }
+        await deps.pause(wait);
+        const found = await sameMessage(mail, message, copy).catch(() => current);
+        if (found === null) {
+          throw error;
+        }
+        current = found;
+      }
+    }
+  };
   const finish = async (outcome: Outcome, action: Action, reason: string, detail: string): Promise<LogEntry> => {
     if (failedTrusted !== null && outcome === "no-verdict") {
       // Whatever ended the decision of a From the white list holds and a check failed (the reply switches, encryption,
@@ -1522,7 +1567,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     };
     try {
       // Mail moved to Junk is marked read, when the user wants that.
-      const marked = await moveMessages(mail, [message], target, action === "junk" && state.settings.markJunkRead ? true : null, proceed);
+      const marked = await moveAgain(target, action === "junk" && state.settings.markJunkRead ? true : null, proceed);
       if (marked.size > 0) {
         entry.markedRead = true;
       }
@@ -1783,9 +1828,9 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   }
   unlisted = true;
   if (deps.sentUnread(message.accountId)) {
-    // A Sent folder of the account could not be read: someone the user wrote to from another device may not be on the
-    // white list yet. Mail from unknown senders waits, neither sent nor moved, until the Sent folders are read.
-    return defer();
+    // A Sent folder of the account could not be read: someone the user wrote to may not be on the white list yet. The
+    // message does not wait for that either: one that is moved comes back once its sender is on the white list.
+    unfoundReplies.add(entry);
   }
   /** The user may have written to the sender: a copy in a Sent folder that waits for the server of its account names it. */
   const heldBySentCopy = (): boolean => effective.sender !== null && state.pendingSent.holds(effective.sender);

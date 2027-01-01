@@ -712,7 +712,7 @@ describe("an AI verdict lists a sender only with the word of the account's serve
     };
     const other = h.mail.put(INBOX1, { author: "sales@vendor.example", date: arrived(h), headers: verifiedBy("vendor.example") });
     await decideMessage(
-      { state: h.state, mail: h.mail, ai: h.ai, routeApproved: () => true, exclusion: async () => null, now: () => h.clock.now, accountName: (id) => id, junkFolder: () => JUNK1, sentUnread: () => false, specialFolders: { sent: [], inbox: [INBOX1], junk: [JUNK1] } },
+      { state: h.state, mail: h.mail, ai: h.ai, routeApproved: () => true, exclusion: async () => null, now: () => h.clock.now, pause: async () => undefined, accountName: (id) => id, junkFolder: () => JUNK1, sentUnread: () => false, specialFolders: { sent: [], inbox: [INBOX1], junk: [JUNK1] } },
       other,
     );
     expect(h.state.entries.has(entryKey("domain", "vendor.example", "all"))).toBe(false);
@@ -1019,8 +1019,8 @@ describe("a reply from an unknown sender", () => {
     h.mail.parseAddresses = async (raw) => (raw.includes("broken") ? Promise.reject(new Error("parser failed")) : parse(raw));
     const mine = h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["broken <x"], date: h.clock.now - 30 * DAY });
     h.mail.put(INBOX1, { author: "eve@other.example", date: arrived(h), headers: { "in-reply-to": [`<${mine.headerMessageId}>`] } });
-    // The third try decides: the message answers the user's own all the same.
-    for (let tick = 0; tick < 3; tick += 1) {
+    // The fifth try decides: the message answers the user's own all the same.
+    for (let tick = 0; tick < 5; tick += 1) {
       await h.engine.tick();
     }
     expect(h.ai.calls).toHaveLength(0);
@@ -1037,15 +1037,16 @@ describe("a reply from an unknown sender", () => {
     expect(h.log().at(-1)).toMatchObject({ sender: "zed@third.example", reason: "reply-to-own" });
   });
 
-  it("with replies kept from AI services, keeps a reply local when the lookup of the message it answers fails, and says so on the third try", async () => {
+  it("with replies kept from AI services, keeps a reply local when the lookup of the message it answers fails, and says so on the fifth try", async () => {
     const h = await ready();
     (h.state.settings as unknown as Record<string, unknown>).neverSendReplies = true;
     h.mail.findByMessageId = () => {
       throw new Error("lookup failed");
     };
     h.mail.put(INBOX1, { author: "eve@other.example", date: arrived(h), headers: { "in-reply-to": ["<unknown@mycompany.example>"] } });
-    await h.engine.tick();
-    await h.engine.tick();
+    for (let tick = 0; tick < 4; tick += 1) {
+      await h.engine.tick();
+    }
     expect(h.log()).toEqual([]);
     await h.engine.tick();
     expect(h.ai.calls).toHaveLength(0);
