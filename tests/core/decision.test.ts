@@ -367,7 +367,7 @@ describe("decision for one message", () => {
       expect(h.ai.calls).toHaveLength(1);
       expect(h.mail.ids(JUNK1).sort()).toEqual([stranger.id, blocked.id].sort());
       expect(h.mail.ids(INBOX2)).toEqual([other.id]);
-      expect(h.log()).toMatchObject([
+      expect([...h.log()].sort((a, b) => a.sender.localeCompare(b.sender))).toMatchObject([
         { sender: "cold@outreach.example", outcome: "blocked", action: "junk" },
         { sender: "x@unknown.example", outcome: "no-verdict", action: "junk", reason: "ai-off-account" },
         { sender: "y@unknown.example", outcome: "passed" },

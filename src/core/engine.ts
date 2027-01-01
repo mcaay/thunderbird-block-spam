@@ -1008,11 +1008,11 @@ export class Engine {
     const sinceAll = Math.max(wholeSecond(state.settings.protectionOnAt ?? started), (state.lastTick ?? started) - WINDOW_MS);
     /** The messages this check decided, by identity: each is decided once in a check at most. */
     const tried = new Set<string>();
-    const each = async (read: (folder: FolderRef, since: number, protectedSince: number) => Promise<void>): Promise<void> => {
-      for (const folder of resolveProtectedFolders(context.inboxes, state.settings)) {
+    const each = async (read: (folder: FolderRef, since: number, protectedSince: number) => Promise<void>, together: boolean): Promise<void> => {
+      const one = async (folder: FolderRef): Promise<void> => {
         // A folder that stopped being monitored while the folders before it were handled is not read.
         if (!this.monitors(context, folder)) {
-          continue;
+          return;
         }
         // An account that was switched on again by hand, or a folder that became a monitored folder later: mail that
         // arrived there before that moment is never touched.
@@ -1022,15 +1022,24 @@ export class Engine {
         } catch (error) {
           this.warn(`Folder ${folder.path} could not be read`, error);
         }
+      };
+      const folders = resolveProtectedFolders(context.inboxes, state.settings);
+      if (together && this.deps.atOnce !== 1) {
+        await Promise.all(folders.map(one));
+        return;
+      }
+      for (const folder of folders) {
+        await one(folder);
       }
     };
+    // The folders side by side, as when Thunderbird starts and each holds new mail: one slow account holds up no other.
     await each(async (folder, since, protectedSince) => {
       for await (const page of mail.messagesSince(folder, since, started + FUTURE_MS)) {
         if (!(await this.handlePage(context, folder, page, protectedSince, started, false, since, tried))) {
           return;
         }
       }
-    });
+    }, true);
     if (!newest) {
       return;
     }
@@ -1045,7 +1054,7 @@ export class Engine {
         last.splice(0, Math.max(0, last.length - NEWEST_COUNT));
       }
       await this.handlePage(context, folder, last, protectedSince, started, true, since, tried);
-    });
+    }, false);
   }
 
   /**

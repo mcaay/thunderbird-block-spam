@@ -16,6 +16,14 @@ async function* pages(...list: MessageInfo[][]): AsyncIterable<MessageInfo[]> {
 /** Lets everything run that waits for nothing but promises. */
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 20));
 
+/** Waits until something is so, and a moment longer, in which nothing more may happen. */
+async function until(so: () => boolean): Promise<void> {
+  while (!so()) {
+    await settle();
+  }
+  await settle();
+}
+
 /** An AI service that answers only when it is told to. */
 async function slow(): Promise<{ h: Harness; asked: string[]; answer(score?: number): void }> {
   const h = await harness({}, 4);
@@ -43,11 +51,11 @@ describe("decisions side by side", () => {
     const mail = Array.from({ length: 6 }, (_, index) => mailIn(h, INBOX1, `s${index}@shop${index}.example`));
     const blocked = mailIn(h, INBOX1, "bad@blocked.example");
     const job = h.engine.handleNewMail(INBOX1, pages([...mail, blocked]));
-    await settle();
+    await until(() => asked.length >= 4);
     expect(h.mail.ids(JUNK1)).toEqual([blocked.id]);
     expect(asked).toHaveLength(4);
     answer();
-    await settle();
+    await until(() => asked.length >= 6);
     expect(asked).toHaveLength(6);
     answer();
     await job;
@@ -59,10 +67,10 @@ describe("decisions side by side", () => {
     const first = Array.from({ length: 3 }, (_, index) => mailIn(h, INBOX1, `a${index}@one${index}.example`));
     const second = Array.from({ length: 3 }, (_, index) => mailIn(h, INBOX2, `b${index}@two${index}.example`));
     const jobs = [h.engine.handleNewMail(INBOX1, pages(first)), h.engine.handleNewMail(INBOX2, pages(second))];
-    await settle();
+    await until(() => asked.length >= 4);
     expect(asked).toHaveLength(4);
     answer();
-    await settle();
+    await until(() => asked.length >= 6);
     answer();
     await Promise.all(jobs);
     expect(h.log()).toHaveLength(6);
@@ -73,7 +81,7 @@ describe("decisions side by side", () => {
     const verified = { "authentication-results": ["mx.mycompany.example; dkim=pass header.d=outreach.example; dmarc=pass header.from=outreach.example"], received: ["from a by mx.mycompany.example; Sat, 21 Nov 2026 13:59:00 +0000"] };
     const mail = [1, 2, 3].map(() => h.mail.put(INBOX1, { author: "cold@outreach.example", date: h.clock.now - MINUTE, headers: verified }));
     const job = h.engine.handleNewMail(INBOX1, pages(mail));
-    await settle();
+    await until(() => asked.length >= 1);
     answer(0.99);
     await job;
     expect(asked).toHaveLength(1);
@@ -84,7 +92,7 @@ describe("decisions side by side", () => {
     const { h, asked, answer } = await slow();
     const message = mailIn(h, INBOX1, "new@prospect.example");
     const job = h.engine.handleNewMail(INBOX1, pages([message]));
-    await settle();
+    await until(() => asked.length >= 1);
     expect(h.engine.decides(message.id)).toBe(true);
     const check = h.engine.tick();
     await settle();
@@ -122,7 +130,7 @@ describe("decisions side by side", () => {
           })();
     const reply = mailIn(h, INBOX1, "anna@client.example");
     const job = h.engine.handleNewMail(INBOX1, pages([reply]));
-    await new Promise((resolve) => setTimeout(resolve, 1300));
+    await until(() => h.mail.ids(JUNK1).length > 0);
     expect(h.mail.ids(JUNK1)).toEqual([reply.id]);
     load();
     await job;

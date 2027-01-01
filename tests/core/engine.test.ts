@@ -170,7 +170,7 @@ describe("tick", () => {
     await h.engine.tick();
     expect(h.mail.ids(JUNK1)).toEqual([spam.id]);
     expect(h.ai.calls).toHaveLength(1);
-    expect(h.log().map((entry) => entry.sender)).toEqual(["spam@blocked.example", "a@one.example"]);
+    expect(h.log().map((entry) => entry.sender).sort()).toEqual(["a@one.example", "spam@blocked.example"]);
   });
 
   it("handles a message again after an interrupted run, because only finished messages are recorded", async () => {
