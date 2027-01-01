@@ -2219,6 +2219,12 @@
   "aiSecretsHint": {
     "message": "API keys and sign\u2011ins are stored unencrypted in your Thunderbird profile. They are never written to the log and never exported."
   },
+  "support": {
+    "message": "Block Spam is free. If it helps you, you can $1."
+  },
+  "supportLink": {
+    "message": "buy me a coffee"
+  },
   "privacyTitle": {
     "message": "Privacy"
   },

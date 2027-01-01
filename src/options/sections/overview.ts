@@ -14,7 +14,7 @@ import type { DaySummary } from "../../core/stats";
 import { isolated, stringsLocale, t, tCode, thunderbirdStringsLocale, tn } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
 import { beforeScanText, noVerdictOutcomeText, scanFirstReason, scanWaitReason, servicesOutcomeText, wishOutcomeText } from "../../tb/stateText";
-import { addressed, announce, bar, button, byId, checkRow, closeButton, description, download, guard, h, learnMore, named, notice, paneLink, reconcile, replace, resetDialog, scanQuestion, setUnavailable, tNodes, whileBusy, withMore } from "../dom";
+import { addressed, announce, bar, button, byId, checkRow, closeButton, description, download, externalLink, guard, h, learnMore, named, notice, paneLink, reconcile, replace, resetDialog, scanQuestion, setUnavailable, tNodes, whileBusy, withMore } from "../dom";
 import type { Child, Keyed } from "../dom";
 import { formatDate, formatLogTime, formatScore, formatShortTime } from "../format";
 import { icon } from "../icons";
@@ -107,6 +107,10 @@ function settingDefault(name: string): string {
       return t("settingDefaultInternal");
   }
 }
+
+/** The owner's pages for a small thank you: Suppi takes BLIK, so the Polish strings lead there. Opened only by a click, in the default browser. */
+const SUPPORT_PL_URL = "https://suppi.pl/mcaay";
+const SUPPORT_URL = "https://ko-fi.com/mcaay";
 
 export function overviewSection(shell: Shell): Section {
   const root = byId("overview");
@@ -202,6 +206,8 @@ export function overviewSection(shell: Shell): Section {
       ...withMore(t("overviewPrivacy"), learnMore(t("privacyTitle"), t("aiHint"), t("privacyText"), t("privacyProvider"), t("aiSecretsHint"), t("privacyAccess"))),
     ),
     privacyNoAi,
+    // The last line of the pane, and the only place that asks for a thank you: a quiet sentence, no button and no reminder.
+    h("p", { class: "description support" }, ...tNodes("support", externalLink(t("supportLink"), stringsLocale() === "pl" ? SUPPORT_PL_URL : SUPPORT_URL))),
   );
   // What Block Spam does, as the owner wrote it: step by step, the cases of incoming mail lettered under their step.
   const how = h(

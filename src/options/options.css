@@ -329,6 +329,11 @@ h2 > .state {
   border: 1px solid var(--separator);
 }
 
+/* The last line of the Overview: it stands apart from the group above it, to which it does not belong. */
+.pane .support {
+  margin: 32px 0 0;
+}
+
 /* Setup steps. */
 
 /* One grid for all steps, so that their buttons share a column and are of one width. */

@@ -2219,6 +2219,12 @@
   "aiSecretsHint": {
     "message": "Klucze API i dane logowania są przechowywane w profilu programu Thunderbird bez szyfrowania. Nigdy nie trafiają do logu ani do eksportu."
   },
+  "support": {
+    "message": "Block Spam jest darmowy. Jeśli Ci pomaga, możesz $1."
+  },
+  "supportLink": {
+    "message": "postawić mi kawę"
+  },
   "privacyTitle": {
     "message": "Prywatność"
   },
