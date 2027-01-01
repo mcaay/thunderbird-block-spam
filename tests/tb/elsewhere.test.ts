@@ -162,17 +162,61 @@ describe("exclusions made on another computer", () => {
     expect((await ask()).value).toEqual(["client.example"]);
   });
 
-  it("are nobody in a folder that stays empty, which takes five minutes only once", async () => {
+  it("are nobody in a folder that stays empty, which takes four minutes only once", async () => {
     const started = Date.now();
     expect(await read()).toEqual([]);
-    expect(Date.now() - started).toBeLessThan(301_000);
-    expect(Date.now() - started).toBeGreaterThan(299_000);
+    expect(Date.now() - started).toBeLessThan(241_000);
+    expect(Date.now() - started).toBeGreaterThan(239_000);
     expect(kept).toEqual([{ [KEY]: [] }]);
     session = {};
     elsewhere = page();
     elsewhere.remember(readKnown(kept[0]));
     expect(await read()).toEqual([]);
-    expect(Date.now() - started).toBeLessThan(310_000);
+    expect(Date.now() - started).toBeLessThan(250_000);
+  });
+
+  it("are not nobody because the computer slept while the folder was looked at", async () => {
+    server = [record(["client.example"])];
+    const run = elsewhere.look(RESPONDER, "account1");
+    await later(10_000);
+    vi.setSystemTime(Date.now() + 8 * 60 * 60_000);
+    await later(30_000);
+    expect(kept).toEqual([]);
+    shown = server;
+    await later(15_000);
+    await run;
+    expect((await ask()).value).toEqual(["client.example"]);
+  });
+
+  it("are read as soon as it is possible for a message that waits, without another message or check", async () => {
+    server = shown = [record([], { body: undefined })];
+    expect((await ask()).value).toBeNull();
+    await later(60_000);
+    expect([ready, elsewhere.awaited()]).toEqual([0, true]);
+    server = shown = [record(["client.example"])];
+    await later(25_000);
+    expect([ready, elsewhere.awaited()]).toEqual([1, false]);
+    expect(await ask()).toEqual({ value: ["client.example"], ms: 0 });
+  });
+
+  it("are not tried without end for it", async () => {
+    server = shown = [record([], { body: undefined })];
+    expect((await ask()).value).toBeNull();
+    await later(6 * 60_000);
+    expect([ready, elsewhere.awaited()]).toEqual([0, false]);
+    reads = 0;
+    await later(10 * 60_000);
+    expect(reads).toBe(0);
+  });
+
+  it("hold nothing up any more when the folder goes while a message waits", async () => {
+    expect((await ask()).value).toBeNull();
+    server = shown = [record([], { body: undefined })];
+    await later(20_000);
+    folders = [];
+    await later(20_000);
+    expect(ready).toBe(1);
+    expect(await ask()).toEqual({ value: [], ms: 0 });
   });
 
   it("are read from the newest record", async () => {

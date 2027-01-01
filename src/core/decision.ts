@@ -1682,15 +1682,21 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   const exclusion: DecisionDeps["exclusion"] = async (mentioned, accountId) => {
     const barred = await deps.exclusion(mentioned, accountId);
     cleared = barred === null;
+    if (barred?.is !== "silent" || barred.elsewhere !== true) {
+      state.tries.waited(copy);
+    }
     return barred;
   };
   /**
    * An excluded message stays where it is, whatever the setting for mail without a verdict: an exclusion must never
    * hide the mail of a client. An add-on that did not say may only be busy: the message waits for its next checks, and
-   * stays as well at the last one.
+   * stays as well at the last one. A record of another computer that is not read yet is waited for by time, and not by
+   * checks: every new message brings one for all that wait.
    */
-  const leaveBarred = async (barred: Exclude<Barred, null>): Promise<LogEntry> =>
-    barred.is === "silent" && !lastTry("exclusion") ? defer() : finish("no-verdict", "none", barredReason(barred), barredDetail(barred));
+  const leaveBarred = async (barred: Exclude<Barred, null>): Promise<LogEntry> => {
+    const waits = barred.is === "silent" && (barred.elsewhere === true ? state.tries.waits(copy, now()) : !lastTry("exclusion"));
+    return waits ? defer() : finish("no-verdict", "none", barredReason(barred), barredDetail(barred));
+  };
 
   const noVerdict = async (reason: string, detail: string): Promise<LogEntry> => {
     // For a From the server failed although the white list holds it, finish leaves the message where it is whatever

@@ -489,6 +489,8 @@ export class Engine {
 
   /** How often the decision of a message was put off since the page started, by identity, see SOON_MS. */
   private readonly putOff = new Map<string, number>();
+  /** When the check comes that decides the first message whose wait for exclusions is over, see MessageTries.waits. */
+  private waitsEnd = 0;
   private readonly pause: (ms: number) => Promise<void>;
   /** The places of the messages that are decided at once, those of every folder and job together. */
   private readonly slots: Slots;
@@ -1406,6 +1408,15 @@ export class Engine {
           // A request reserved and then called off went nowhere: its note goes. One that stays is shown as not
           // confirmed after a restart, which is no worse than the truth.
           await state.settleDispatches(id, false).catch((error: unknown) => this.warn("The note of a request could not be removed", error));
+        }
+        const end = state.tries.waitEnds(id);
+        if (end !== null) {
+          // The next check comes as soon as the exclusions are read. This one is for when they never are.
+          if (this.waitsEnd <= now()) {
+            this.waitsEnd = end;
+            this.deps.soon?.(end - now());
+          }
+          return;
         }
         // Spam would lie in the Inbox until the next periodic check: the first tries follow within seconds.
         const times = this.putOff.get(id) ?? 0;

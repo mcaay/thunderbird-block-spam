@@ -3,6 +3,7 @@
 
 import { normalizeAddress, normalizeDomain } from "../core/address";
 import { recordFolder } from "../core/folders";
+import { UNREAD_MS } from "../core/recent";
 import type { MessageInfo } from "../core/types";
 import { withKeepAlive } from "./keepAlive";
 import { collect, headersOf } from "./mail";
@@ -43,9 +44,14 @@ const NUDGE_MS = 1000;
 const LONGEST_MS = 60_000;
 /**
  * One that nothing was ever read from counts as empty only after this: a new one looks so until Thunderbird loads it,
- * which it does by itself within a minute or two, and no add-on can hurry it.
+ * which it does by itself within a minute or two. Nothing tells an add-on sooner that it is empty (measured in
+ * Thunderbird 153): no question about the folder or its messages reaches the server, and when Thunderbird has asked
+ * the server itself and heard of no message, nothing an add-on can read changes. Only a tab that shows the folder
+ * loads it, before the eyes of the user. Less than UNREAD_MS in core/recent.ts, so that mail that waits is scored then.
  */
-const EMPTY_MS = 5 * 60_000;
+const EMPTY_MS = 4 * 60_000;
+/** A step that took longer than this was no waiting: the computer slept, and Thunderbird loaded nothing. */
+const LONG_STEP_MS = 1000;
 /** After a reading that failed the next one waits. */
 const AGAIN_MS = 10_000;
 
@@ -133,8 +139,8 @@ export class Elsewhere {
    */
   private readonly absent = new Set<string>();
   private session: Promise<void> | null = null;
-  /** What a message waited for in vain. */
-  private readonly missed = new Set<string>();
+  /** What a message waited for in vain, and when the last one did: it is read until that works, see follow. */
+  private readonly missed = new Map<string, number>();
   private readonly running = new Map<string, Promise<void>>();
   /** Until when one that failed is left alone. */
   private readonly failed = new Map<string, number>();
@@ -171,7 +177,7 @@ export class Elsewhere {
       await Promise.race([this.look(id, accountId), pause(WAIT_MS)]);
     }
     if (!this.read.has(key) && !this.absent.has(key)) {
-      this.missed.add(key);
+      this.follow(id, accountId);
       return null;
     }
     return this.known.get(key) ?? [];
@@ -180,6 +186,28 @@ export class Elsewhere {
   /** Whether a message waits for a record that is being read: `ready` follows. */
   awaited(): boolean {
     return this.missed.size > 0;
+  }
+
+  /** Reads what a message waited for in vain until it is known, and tells so. Not for longer than a message waits. */
+  private follow(id: string, accountId: string): void {
+    const key = keyOf(id, accountId);
+    const followed = this.missed.has(key);
+    this.missed.set(key, Date.now());
+    if (followed) {
+      return;
+    }
+    void withKeepAlive(async () => {
+      while (Date.now() - (this.missed.get(key) ?? 0) < UNREAD_MS) {
+        await this.look(id, accountId);
+        if (this.read.has(key) || this.absent.has(key)) {
+          this.missed.delete(key);
+          this.ready();
+          return;
+        }
+        await pause(AGAIN_MS);
+      }
+      this.missed.delete(key);
+    });
   }
 
   /** Looks for news of the add-ons with these ids in every account. */
@@ -212,9 +240,6 @@ export class Elsewhere {
         }
         read.set(key, Date.now());
         await this.store();
-        if (this.missed.delete(key)) {
-          this.ready();
-        }
       })
         .catch((error: unknown) => console.warn("Block Spam: exclusions made on another computer could not be kept", error))
         .finally(() => {
@@ -261,7 +286,9 @@ export class Elsewhere {
     let last = await count();
     let nudged = start;
     let same = 0;
-    while (last === 0 && !known ? Date.now() - start < EMPTY_MS : same < (first ? FIRST_SETTLE_MS : SETTLE_MS) && Date.now() - start < LONGEST_MS) {
+    let empty = 0;
+    while (last === 0 && !known ? empty < EMPTY_MS : same < (first ? FIRST_SETTLE_MS : SETTLE_MS) && Date.now() - start < LONGEST_MS) {
+      const before = Date.now();
       await pause(STEP_MS);
       same += STEP_MS;
       if (Date.now() - nudged >= NUDGE_MS) {
@@ -276,6 +303,7 @@ export class Elsewhere {
         last = now;
         same = 0;
       }
+      empty += Math.min(Date.now() - before, LONG_STEP_MS);
     }
   }
 

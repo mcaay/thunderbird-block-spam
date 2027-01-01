@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { entryKey } from "../../src/core/lists";
 import { PLACES_LIMIT } from "../../src/core/mentioned";
 import { MAX_BODY_MESSAGE_SIZE } from "../../src/core/payload";
+import { UNREAD_MS } from "../../src/core/recent";
 import { accessPoint, harness, HOUR, INBOX1, JUNK1, lastTry, SCREEN1, sendThrough, transient, triesBeforeLast } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
 
@@ -273,6 +274,76 @@ describe("an add-on that is installed and does not say", () => {
     expect(h.others.asked).toHaveLength(5);
     expect(h.soon).toEqual([3000, 15000]);
     expect(h.log()).toMatchObject([{ outcome: "no-verdict", action: "none", reason: "exclusion-unknown", detail: "AI Responder" }]);
+  });
+});
+
+describe("exclusions of another computer that cannot be read yet", () => {
+  const UNREAD = { ...SILENT, elsewhere: true as const };
+  const MANY = 20;
+
+  it("hold a message however many checks come meanwhile, and it is scored by the check that comes once they are read", async () => {
+    const h = await ready();
+    h.others.answer = UNREAD;
+    h.mail.put(INBOX1, { author: "eve@stranger.example", date: arrived(h) });
+    for (let round = 0; round < MANY; round += 1) {
+      h.clock.now += 12_000; // four minutes in all
+      await h.engine.tick();
+    }
+    expect([went, h.log()]).toEqual([[], []]);
+    expect(h.decided).toEqual([]);
+    // No check is asked for but the one that ends the wait: the others come when the exclusions are read.
+    expect(h.soon).toEqual([UNREAD_MS]);
+    h.others.answer = null;
+    await h.engine.tick();
+    expect(went).toEqual(["A"]);
+  });
+
+  it("decide it by the time its lock ends when nobody can read them, with a line in the Log, and it is not tried again", async () => {
+    const h = await ready();
+    h.others.answer = UNREAD;
+    const { id } = h.mail.put(INBOX1, { author: "eve@stranger.example", date: arrived(h) });
+    await h.engine.tick();
+    h.clock.now += UNREAD_MS - 1;
+    await h.engine.tick();
+    expect(h.log()).toEqual([]);
+    h.clock.now += 1;
+    await h.engine.tick();
+    expect(h.log()).toMatchObject([{ outcome: "no-verdict", action: "none", reason: "exclusion-unread", detail: "AI Responder" }]);
+    expect(h.decided).toEqual([id]);
+    const { length } = h.others.asked;
+    h.clock.now += 5 * MINUTE;
+    await h.engine.tick();
+    expect(h.others.asked).toHaveLength(length);
+    expect(went).toEqual([]);
+    expect(UNREAD_MS).toBeLessThan(5 * MINUTE);
+  });
+
+  it("give each message its own time, with one check for the end of each", async () => {
+    const h = await ready();
+    h.others.answer = UNREAD;
+    h.mail.put(INBOX1, { author: "eve@stranger.example", date: arrived(h) });
+    await h.engine.tick();
+    h.clock.now += MINUTE;
+    h.mail.put(INBOX1, { author: "adam@stranger.example", date: arrived(h) });
+    await h.engine.tick();
+    expect(h.soon).toEqual([UNREAD_MS]);
+    h.clock.now += UNREAD_MS - MINUTE;
+    await h.engine.tick();
+    expect(h.log()).toHaveLength(1);
+    expect(h.soon).toEqual([UNREAD_MS, MINUTE]);
+    h.clock.now += MINUTE;
+    await h.engine.tick();
+    expect(h.log()).toHaveLength(2);
+  });
+
+  it("count no more once they are read: an installed add-on that is silent then has its five checks", async () => {
+    const h = await ready();
+    h.others.answer = UNREAD;
+    h.mail.put(INBOX1, { author: "eve@stranger.example", date: arrived(h) });
+    await h.engine.tick();
+    h.others.answer = SILENT;
+    await h.engine.tick();
+    expect(h.soon).toEqual([UNREAD_MS, 3000]);
   });
 });
 

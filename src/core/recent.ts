@@ -144,6 +144,13 @@ export const UNREADABLE_TRIES = UNREADABLE_WAITS_MS.length + 1;
 /** A check this much before the end of a wait tries already: the periodic check comes every 5 minutes, give or take. The short waits are always over. */
 const WAIT_SLACK_MS = 60 * 1000;
 
+/**
+ * How long a message waits for the exclusions made on another computer while they cannot be read. Its checks are not
+ * counted meanwhile. A little less than the 5 minutes its lock lasts (see tb/lock.ts), so that it is decided before
+ * the other add-ons take it.
+ */
+export const UNREAD_MS = 285_000;
+
 /** What the decision of an incoming message counts and remembers until the message is decided, */
 export const INCOMING_TRIES: readonly (TryKind | TryMark)[] = ["unreadable", "reply-incomplete", "reply-check", "exclusion"];
 /** and what the Sent watch counts for a sent message until it is recorded. */
@@ -168,6 +175,8 @@ export type StoredTries = [id: string, time: number, counts: Record<string, numb
 export class MessageTries {
   /** Per message, in the order they were last touched. */
   private readonly records = new Map<string, { time: number; counts: Map<string, number> }>();
+  /** Since when a message waits for exclusions that cannot be read yet. Not stored: they are read anew after every start. */
+  private readonly unread = new Map<string, number>();
   /** True while memory holds a change that is not stored yet. */
   private changed = false;
 
@@ -265,6 +274,24 @@ export class MessageTries {
     return this.unreadableDue(id, now);
   }
 
+  /** Whether a message still waits for exclusions that cannot be read yet: for UNREAD_MS from the first time on. */
+  waits(id: string, now: number): boolean {
+    const since = this.unread.get(id) ?? now;
+    this.unread.set(id, since);
+    return now - since < UNREAD_MS;
+  }
+
+  /** The exclusions could be read. */
+  waited(id: string): void {
+    this.unread.delete(id);
+  }
+
+  /** When that wait is over, or null while the message does not wait. */
+  waitEnds(id: string): number | null {
+    const since = this.unread.get(id);
+    return since === undefined ? null : since + UNREAD_MS;
+  }
+
   /** Remembers something of a message, unless the full record cannot take the message in. */
   mark(id: string, mark: TryMark, now: number): void {
     if (!this.marked(id, mark)) {
@@ -278,6 +305,9 @@ export class MessageTries {
 
   /** Forgets what is counted or remembered of a message under these names. */
   forget(id: string, names: readonly (TryKind | TryMark)[]): void {
+    if (names.includes("exclusion")) {
+      this.waited(id);
+    }
     const counts = this.records.get(id)?.counts;
     if (counts === undefined) {
       return;
