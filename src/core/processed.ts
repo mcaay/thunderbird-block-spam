@@ -44,6 +44,28 @@ export async function processedId(message: MessageInfo): Promise<string> {
   return hashed(message.accountId, "=", text);
 }
 
+/** What Thunderbird adds to the size of a message whose last line has no line break, once it has loaded it. */
+const LINE_BREAK = 2;
+
+/**
+ * The identities a message can have been recorded under: the one it has now (see processedId), and the two with a size
+ * that differs by exactly one line break. Thunderbird lists a new message with the size the server names and replaces
+ * it by the bytes it counted once the message is loaded, and a moved message starts again with the server's. Any other
+ * difference is another message; one that a server makes by naming a wrong size is met where the message is at hand
+ * (see Engine.arrival and sameMessage in core/decision.ts).
+ */
+export async function processedIds(message: MessageInfo): Promise<string[]> {
+  return Promise.all([0, LINE_BREAK, -LINE_BREAK].map((more) => processedId({ ...message, size: message.size + more })));
+}
+
+/**
+ * Whether two listings agree in all that the sender wrote and loading the message does not change. Only for listings
+ * under one id of Thunderbird: another message can copy all of it.
+ */
+export function sameHeaders(a: MessageInfo, b: MessageInfo): boolean {
+  return a.accountId === b.accountId && a.headerMessageId === b.headerMessageId && a.author === b.author && a.date === b.date;
+}
+
 /**
  * The identity that versions before the size was part of it recorded. Such records stay
  * valid until they expire, so that an update never handles a message twice.

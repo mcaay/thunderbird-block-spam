@@ -467,6 +467,7 @@ describe("the sender a command would act on", () => {
       accountId: "account1",
       messageId: company.headerMessageId,
       copy: expect.stringMatching(/^account1 =[0-9a-f]{24}$/),
+      copies: Array.from({ length: 3 }, () => expect.stringMatching(/^account1 =[0-9a-f]{24}$/)),
       unchanged: [],
       effects: {
         "block-address": { target: { kind: "address", value: "mike@mail.outreach.example" }, change: "added", lifted: [], moves: true, kept: null },
@@ -497,6 +498,7 @@ describe("the sender a command would act on", () => {
       accountId: "account1",
       messageId: unknown.headerMessageId,
       copy: expect.stringMatching(/^account1 =[0-9a-f]{24}$/),
+      copies: Array.from({ length: 3 }, () => expect.stringMatching(/^account1 =[0-9a-f]{24}$/)),
       unchanged: [],
       effects: {},
     });

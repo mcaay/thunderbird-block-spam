@@ -18,6 +18,8 @@ export interface MailPort {
   messageCount(folder: FolderRef): Promise<number | null>;
   /** Addresses contained in one or more mailbox header values. */
   parseAddresses(raw: string): Promise<string[]>;
+  /** A message as Thunderbird lists it now: loading it can have changed its size. Rejects when it is gone. */
+  current(messageId: number): Promise<MessageInfo>;
   /**
    * All headers of a message, keyed by lowercase name. Rejects with ReadTimedOut when Thunderbird does not give them
    * within `within` milliseconds, by default the time any read of a message may take.

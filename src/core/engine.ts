@@ -22,7 +22,7 @@ import { MoveCancelled, moveMessages } from "./move";
 import { NOT_SPAM_SAMPLE_PAYLOAD, SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort } from "./ports";
 import { folderKey, FolderNotFound, sameFolder } from "./ports";
-import { legacyProcessedId, PROCESSED_KEEP_DAYS, processedId } from "./processed";
+import { legacyProcessedId, PROCESSED_KEEP_DAYS, processedId, processedIds, sameHeaders } from "./processed";
 import { Slots } from "./queue";
 import { forwardResolution, reserveThenCheck, SENT_TRIES, SOON_MS } from "./recent";
 import type { MovedReply } from "./recent";
@@ -222,6 +222,8 @@ export interface SenderInfo {
   accountId: string;
   messageId: string;
   copy: string;
+  /** That identity and those it can have been logged under, see processedIds. */
+  copies: string[];
   /**
    * Commands that would change nothing: the sender is already decided that way, and
    * the message is where the command would put it.
@@ -395,6 +397,16 @@ function copyOf(message: MessageInfo, id: string): Pick<LogEntry, "copy" | "fold
   return message.folder === null ? { copy: id } : { copy: id, folder: { ...message.folder } };
 }
 
+/** What a check knows of a message before it decides it. */
+interface Seen {
+  /** Its identity as it was listed then (see processedId). */
+  id: string;
+  /** Every identity it is recorded under once it is handled, see Engine.arrival. */
+  ids: string[];
+  /** It was handled already. */
+  done: boolean;
+}
+
 /** What moving the copy of a log entry did: where it came from, whether its read state changed, and which copy it was. */
 interface LoggedMove {
   move: MoveResult;
@@ -566,9 +578,14 @@ export class Engine {
     return this.deps.state.tries.unreadableDue(id, this.deps.now()) || this.blocks(message)?.source === "manual";
   }
 
+  /** Whether a job has the message in hand, also one that took it before loading it changed its size. */
+  private held(id: string, message: MessageInfo): boolean {
+    return this.inHand.has(id) || this.decides(message.id);
+  }
+
   /** Takes a message in hand, runs `decide` and lets it go. Nothing when another job holds it, or decided it meanwhile. */
   private async take(id: string, message: MessageInfo, decide: () => Promise<void>): Promise<void> {
-    if (this.inHand.has(id) || this.deps.state.isProcessed("in", id)) {
+    if (this.held(id, message) || this.deps.state.isProcessed("in", id)) {
       return;
     }
     this.inHand.set(id, message.id);
@@ -831,13 +848,13 @@ export class Engine {
    * Whether a message was handled already, by its identity or by the one versions before the size was part of it
    * recorded: such records stay valid until they expire, so that an update never handles a message twice.
    */
-  private async seen(kind: ProcessedKind, message: MessageInfo): Promise<{ id: string; done: boolean }> {
+  private async seen(kind: ProcessedKind, message: MessageInfo): Promise<Seen> {
     const { state } = this.deps;
     const id = await processedId(message);
-    if (state.isProcessed(kind, id)) {
-      return { id, done: true };
+    if (state.isProcessed(kind, id) || (await processedIds(message)).some((other) => state.isProcessed(kind, other))) {
+      return { id, ids: [id], done: true };
     }
-    return { id, done: state.holdsLegacyProcessed(kind) && state.isProcessed(kind, await legacyProcessedId(message)) };
+    return { id, ids: [id], done: state.holdsLegacyProcessed(kind) && state.isProcessed(kind, await legacyProcessedId(message)) };
   }
 
   /** The addresses of a header value by Thunderbird's parser. The same values appear again and again in a Sent folder. */
@@ -1096,26 +1113,26 @@ export class Engine {
         if (seen.done || tried.has(seen.id) || !this.due(seen.id, message)) {
           return;
         }
-        if (this.inHand.has(seen.id)) {
+        if (this.held(seen.id, message)) {
           open.delete(message.id); // The job that decides it takes its lock off.
           return;
         }
         await this.take(seen.id, message, async () => {
-          const { time: arrival, headers } = await this.arrival(message);
+          const { time: arrival, headers } = await this.arrival(message, seen);
           if (byArrival && arrival === 0) {
             // Nothing tells when it arrived: the date window decides about it. Only a message the window will never
             // see is recorded, so that it is not read again; one inside the window may have been left for the next
             // check (a decision that was not made) and must stay open.
             if (message.date < windowSince || message.date > started + FUTURE_MS) {
-              old.push(seen.id);
+              old.push(...seen.ids);
             }
             return;
           }
           if (arrival !== 0 && arrivedOutside(arrival, message.date, protectedSince, started, byArrival)) {
-            old.push(seen.id);
+            old.push(...seen.ids);
             return;
           }
-          tried.add(seen.id);
+          seen.ids.forEach((id) => tried.add(id));
           open.delete(message.id);
           await this.handleIncoming(context, message, seen, headers);
         });
@@ -1175,7 +1192,7 @@ export class Engine {
             return;
           }
           await this.take(seen.id, message, async () => {
-            const { time: arrival, headers } = await this.arrival(message);
+            const { time: arrival, headers } = await this.arrival(message, seen);
             if (arrival === 0) {
               // Nothing tells when it arrived: the Date does, as the date window of the periodic check takes it.
               if (message.date !== 0 && message.date < protectionOnAt) {
@@ -1183,11 +1200,11 @@ export class Engine {
                 return;
               }
             } else if (arrivedOutside(arrival, message.date, protectionOnAt, started, false)) {
-              old.push(seen.id);
+              old.push(...seen.ids);
               this.deps.decided?.(message.id, false);
               return;
             }
-            tried.add(seen.id);
+            seen.ids.forEach((id) => tried.add(id));
             await this.handleIncoming(context, message, seen, headers);
           });
         };
@@ -1328,12 +1345,19 @@ export class Engine {
 
   /**
    * When a message arrived, by its newest Received header (0 when that cannot be told), and the headers read for it,
-   * which its decision takes so that it does not read them again.
+   * which its decision takes so that it does not read them again. Reading them loads the message, and Thunderbird then
+   * lists it with the size it counted, whatever the server named before: its identity by that size joins `seen.ids`,
+   * so that no later check takes it for another message.
    */
-  private async arrival(message: MessageInfo): Promise<{ time: number; headers: Promise<Record<string, string[]>> }> {
-    const headers = this.deps.mail.headers(message.id);
+  private async arrival(message: MessageInfo, seen: Seen): Promise<{ time: number; headers: Promise<Record<string, string[]>> }> {
+    const { mail } = this.deps;
+    const headers = mail.headers(message.id);
     try {
       const received = (await headers)["received"]?.[0];
+      const loaded = await mail.current(message.id).catch(() => message);
+      if (loaded.size !== message.size && sameHeaders(loaded, message)) {
+        seen.ids.push(await processedId(loaded));
+      }
       return { time: received === undefined ? 0 : receivedTime(received), headers };
     } catch {
       return { time: 0, headers };
@@ -1341,15 +1365,11 @@ export class Engine {
   }
 
   /**
-   * `checked`: whether it was handled already, as the tick found right before, with nothing handled since. `headers`:
-   * the headers read already to tell when it arrived.
+   * `seen`: its identities, as the check found right before that it was not handled yet. `headers`: the headers read
+   * already to tell when it arrived.
    */
-  private async handleIncoming(context: Context, message: MessageInfo, checked?: { id: string; done: boolean }, headers?: Promise<Record<string, string[]>>): Promise<void> {
+  private async handleIncoming(context: Context, message: MessageInfo, { id, ids }: Seen, headers: Promise<Record<string, string[]>>): Promise<void> {
     const { state, now } = this.deps;
-    const { id, done } = checked ?? (await this.seen("in", message));
-    if (done) {
-      return;
-    }
     /** Every service the mail goes to while the message is decided. */
     const sent: Dispatch[] = [];
     let entry: LogEntry;
@@ -1423,7 +1443,7 @@ export class Engine {
     // act on this message and on no other.
     entry = { ...entry, ...sentFields(sent), ...copyOf(message, id) };
     // One write: the decision is logged and the message recorded as processed together.
-    await state.log(entry, { kind: "in", ids: [id], now: now() });
+    await state.log(entry, { kind: "in", ids, now: now() });
   }
 
   /** Runs the screening sweep when a white list entry was added since the last one, in `context` when given. */
@@ -1894,7 +1914,7 @@ export class Engine {
     const context = await this.context();
     const effective = await new MessageReader(mail, message, () => state.serverDomains).effectiveSender(state, true, context.own);
     const sender = effective.sender;
-    const where = { accountId: message.accountId, messageId: message.headerMessageId, copy: await processedId(message) };
+    const where = { accountId: message.accountId, messageId: message.headerMessageId, copy: await processedId(message), copies: await processedIds(message) };
     if (sender === null) {
       return { address: "", via: effective.forwarder ?? "", own: false, domainTarget: null, deciding: null, ...where, unchanged: [], effects: {} };
     }
@@ -1965,25 +1985,34 @@ export class Engine {
     places: readonly (FolderRef | null)[] = [],
   ): Promise<MessageInfo[] | "ambiguous"> {
     const matching: MessageInfo[] = [];
+    /** Those whose size differs from the record's by a line break (see processedIds): they count when no other matches. */
+    const near: MessageInfo[] = [];
     if (messageId === "") {
       return copy === undefined ? matching : this.copiesIn(accountId, places, copy, accepts, enough);
     }
-    /** The identities of the messages with the Message-ID, for a record that names no copy. */
-    const identities = new Set<string>();
+    /** The identities of the first message with the Message-ID, for a record that names no copy. */
+    let first: string[] | null = null;
     for await (const page of this.deps.mail.findByMessageId(accountId, messageId)) {
       for (const message of page) {
         if (message.folder === null) {
           continue;
         }
+        const ids = await processedIds(message);
         if (copy === undefined) {
-          identities.add(await processedId(message));
-          if (identities.size > 1) {
+          first ??= ids;
+          if (!first.includes(ids[0] as string)) {
             return "ambiguous";
           }
-        } else if ((await processedId(message)) !== copy) {
+        } else if (!ids.includes(copy)) {
           continue;
         }
         if (!accepts(message.folder)) {
+          continue;
+        }
+        if (copy !== undefined && ids[0] !== copy) {
+          if (near.length < enough) {
+            near.push(message);
+          }
           continue;
         }
         matching.push(message);
@@ -1992,7 +2021,7 @@ export class Engine {
         }
       }
     }
-    return matching;
+    return matching.length > 0 ? matching : near;
   }
 
   /**
@@ -2010,6 +2039,7 @@ export class Engine {
     enough: number,
   ): Promise<MessageInfo[]> {
     const matching: MessageInfo[] = [];
+    const near: MessageInfo[] = []; // As in matchingCopies.
     const folders = uniqueFolders(places.filter((folder): folder is FolderRef => folder !== null && folder.accountId === accountId && accepts(folder)));
     for (const folder of folders) {
       try {
@@ -2018,7 +2048,12 @@ export class Engine {
             if (!lies(message, folder) || (message.headerMessageId !== "" && message.headerMessageId.length <= LOG_MESSAGE_ID_LIMIT)) {
               continue;
             }
-            if ((await processedId(message)) === copy) {
+            const ids = await processedIds(message);
+            if (ids[0] !== copy) {
+              if (ids.includes(copy) && near.length < enough) {
+                near.push(message);
+              }
+            } else {
               matching.push(message);
               if (matching.length >= enough) {
                 return matching;
@@ -2032,7 +2067,7 @@ export class Engine {
         }
       }
     }
-    return matching;
+    return matching.length > 0 ? matching : near;
   }
 
   /**

@@ -39,6 +39,8 @@ export interface FakeMessage extends MessageInfo {
   sources?: Record<string, string>;
   /** The structure Thunderbird reports without decrypting; "unreadable" when reading it fails. */
   structure?: MimePart | "unreadable";
+  /** The bytes Thunderbird counts once it has loaded the message, when the server named another size (`size`). */
+  loadedSize?: number;
 }
 
 interface FakeFolder {
@@ -162,7 +164,8 @@ export class FakeMail implements MailPort {
 
   private async *pages(items: FakeMessage[]): AsyncIterable<MessageInfo[]> {
     for (let start = 0; start < items.length; start += this.pageSize) {
-      yield items.slice(start, start + this.pageSize);
+      // What Thunderbird lists is how the message was then: it does not follow a size that changes later.
+      yield items.slice(start, start + this.pageSize).map((item) => (item.loadedSize === undefined ? item : { ...item }));
     }
   }
 
@@ -192,10 +195,16 @@ export class FakeMail implements MailPort {
 
   async headers(messageId: number, _within?: number): Promise<Record<string, string[]>> {
     this.headerReads += 1;
-    const headers = this.find(messageId).headers ?? {};
+    const read = this.find(messageId);
+    read.size = read.loadedSize ?? read.size;
+    const headers = read.headers ?? {};
     // A message that carries a server's check was delivered by a server: unless a test gives its own hops, the server
     // of the tests received it (see RECEIVED_HOP).
     return headers["authentication-results"] !== undefined && headers["received"] === undefined ? { ...headers, received: [RECEIVED_HOP] } : headers;
+  }
+
+  async current(messageId: number): Promise<MessageInfo> {
+    return { ...this.find(messageId) };
   }
 
   async attachedMessageFrom(messageId: number, _subject: string): Promise<string | null> {

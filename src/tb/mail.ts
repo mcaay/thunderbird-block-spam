@@ -210,6 +210,14 @@ export class ThunderbirdMail implements MailPort {
     return emailsOf(await browser.messengerUtilities.parseMailboxString(raw));
   }
 
+  async current(messageId: number): Promise<MessageInfo> {
+    const message = toMessageInfo(await browser.messages.get(messageId));
+    if (message === null) {
+      throw new Error("The message is in no folder");
+    }
+    return message;
+  }
+
   async headers(messageId: number, within?: number): Promise<Record<string, string[]>> {
     // Not from messages.getHeaders: Thunderbird never answers it for a message it has to fetch from an IMAP server in
     // chunks (one larger than about 160 KB, or smaller once it shrinks its chunks on a slow connection), while it gives

@@ -15,7 +15,7 @@ import type { EntryMap, NewEntry } from "./lists";
 import { neverBlockedDomains } from "./commands";
 import { logEntry } from "./log";
 import { failedTrustedSender } from "./logAction";
-import { processedId } from "./processed";
+import { processedId, processedIds, sameHeaders } from "./processed";
 import { REASONS, UNREADABLE_TIMEOUT } from "./reasons";
 import { MoveCancelled, moveMessages } from "./move";
 import { buildPayload, MAX_BODY_MESSAGE_SIZE, NOT_SPAM_SAMPLE_PAYLOAD, SAMPLE_PAYLOAD } from "./payload";
@@ -563,19 +563,32 @@ function answersOwnMessage(state: AppState, copy: string, found: boolean, now: n
 /** So long after each failed try to move a message it is tried again. */
 const MOVE_WAITS_MS: readonly number[] = [500, 3_000, 10_000];
 
-/** The message as Thunderbird holds it in its folder now, by its identity (`copy`), or null when it is not there any more. */
-async function sameMessage(mail: MailPort, message: MessageInfo, copy: string): Promise<MessageInfo | null> {
+/**
+ * The message as Thunderbird holds it in its folder now, or null when it is not there any more: the one that still has
+ * its id, whatever its size became when it was loaded, else the one with its identity (see processedIds).
+ */
+async function sameMessage(mail: MailPort, message: MessageInfo): Promise<MessageInfo | null> {
   if (message.headerMessageId === "" || message.folder === null) {
     return message; // It cannot be looked up.
   }
+  const copies = await processedIds(message);
+  /** The best so far: its place among the identities, the one the message had first. */
+  let best: { found: MessageInfo; place: number } | null = null;
   for await (const page of mail.findByMessageId(message.accountId, message.headerMessageId, [message.folder])) {
     for (const found of page) {
-      if (sameFolder(found.folder, message.folder) && (await processedId(found)) === copy) {
+      if (!sameFolder(found.folder, message.folder)) {
+        continue;
+      }
+      if (found.id === message.id && sameHeaders(found, message)) {
         return found;
+      }
+      const place = copies.indexOf(await processedId(found));
+      if (place !== -1 && (best === null || place < best.place)) {
+        best = { found, place };
       }
     }
   }
-  return null;
+  return best?.found ?? null;
 }
 
 /** The longest Message-ID that is read: the longest line RFC 5322 allows, since an id is never folded. */
@@ -1520,7 +1533,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
           throw error;
         }
         await deps.pause(wait);
-        const found = await sameMessage(mail, message, copy).catch(() => current);
+        const found = await sameMessage(mail, message).catch(() => current);
         if (found === null) {
           throw error;
         }
@@ -2150,7 +2163,7 @@ export async function replyOf(deps: ReplyDeps, message: MessageInfo, headers: Pr
   if (ids.length === 0) {
     return "none";
   }
-  if (!learn && deps.state.tries.marked(await processedId(message), "own")) {
+  if (!learn && (await processedIds(message)).some((id) => deps.state.tries.marked(id, "own"))) {
     return "own";
   }
   const lookup = await learnRepliedTo(deps, message, ids, learn, true);
@@ -2263,7 +2276,7 @@ async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readon
     try {
       // Thunderbird's author of the copy keeps only the first mailbox of its From: it tells without a read that the copy
       // is somebody else's, and every author of the From header decides that it is the user's.
-      if (!ownAuthors(copy.author.trim() === "" ? [] : (await parse(copy.author)).map(parseSender)) || state.isProcessed("in", await processedId(copy))) {
+      if (!ownAuthors(copy.author.trim() === "" ? [] : (await parse(copy.author)).map(parseSender)) || (await processedIds(copy)).some((id) => state.isProcessed("in", id))) {
         return false;
       }
       const read = await headers();

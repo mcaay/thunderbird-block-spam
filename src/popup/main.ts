@@ -294,10 +294,12 @@ function decisionEntry(sender: SenderInfo, legacy: boolean): LogEntry | undefine
     return undefined;
   }
   // The sender writes the Message-ID: an entry that knows its copy must be about this very copy, and one that does
-  // not is taken only when no other message of the account carries that Message-ID.
-  const entries = log.filter(
-    (entry) => entry.messageId === sender.messageId && entry.accountId === sender.accountId && (entry.copy === undefined ? legacy : entry.copy === sender.copy),
-  );
+  // not is taken only when no other message of the account carries that Message-ID. An entry from before Thunderbird
+  // changed the size of the message (see processedIds) counts when there is none about the copy as it is now.
+  const about = (copies: readonly string[]): LogEntry[] =>
+    log.filter((entry) => entry.messageId === sender.messageId && entry.accountId === sender.accountId && (entry.copy === undefined ? legacy : copies.includes(entry.copy)));
+  const exact = about([sender.copy]);
+  const entries = exact.length > 0 ? exact : about(sender.copies);
   return entries.find((item) => !item.test) ?? entries[0];
 }
 
@@ -319,7 +321,7 @@ async function legacyEntryIsThis(sender: SenderInfo | null): Promise<boolean> {
   try {
     for await (const page of messagePages(await browser.messages.query({ accountId: sender.accountId, headerMessageId: sender.messageId, messagesPerPage: 100 }))) {
       for (const message of page) {
-        if ((await processedId(message)) !== sender.copy) {
+        if (!sender.copies.includes(await processedId(message))) {
           return false;
         }
       }
