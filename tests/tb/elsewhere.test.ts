@@ -162,25 +162,25 @@ describe("exclusions made on another computer", () => {
     expect((await ask()).value).toEqual(["client.example"]);
   });
 
-  it("are nobody in a folder that stays empty, which takes four minutes only once", async () => {
+  it("are nobody in a folder that stays empty, which takes 15 seconds only once", async () => {
     const started = Date.now();
     expect(await read()).toEqual([]);
-    expect(Date.now() - started).toBeLessThan(241_000);
-    expect(Date.now() - started).toBeGreaterThan(239_000);
+    expect(Date.now() - started).toBeLessThan(16_000);
+    expect(Date.now() - started).toBeGreaterThan(14_000);
     expect(kept).toEqual([{ [KEY]: [] }]);
     session = {};
     elsewhere = page();
     elsewhere.remember(readKnown(kept[0]));
     expect(await read()).toEqual([]);
-    expect(Date.now() - started).toBeLessThan(250_000);
+    expect(Date.now() - started).toBeLessThan(25_000);
   });
 
   it("are not nobody because the computer slept while the folder was looked at", async () => {
     server = [record(["client.example"])];
     const run = elsewhere.look(RESPONDER, "account1");
-    await later(10_000);
+    await later(5000);
     vi.setSystemTime(Date.now() + 8 * 60 * 60_000);
-    await later(30_000);
+    await later(5000);
     expect(kept).toEqual([]);
     shown = server;
     await later(15_000);

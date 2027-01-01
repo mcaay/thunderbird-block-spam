@@ -47,9 +47,10 @@ const LONGEST_MS = 60_000;
  * which it does by itself within a minute or two. Nothing tells an add-on sooner that it is empty (measured in
  * Thunderbird 153): no question about the folder or its messages reaches the server, and when Thunderbird has asked
  * the server itself and heard of no message, nothing an add-on can read changes. Only a tab that shows the folder
- * loads it, before the eyes of the user. Less than UNREAD_MS in core/recent.ts, so that mail that waits is scored then.
+ * loads it, before the eyes of the user. So 15 seconds are a decision of the owner (2027-01-01): mail must not wait for
+ * minutes, and exclusions in a folder that Thunderbird loads later than that count from the next look on, see FRESH_MS.
  */
-const EMPTY_MS = 4 * 60_000;
+const EMPTY_MS = 15_000;
 /** A step that took longer than this was no waiting: the computer slept, and Thunderbird loaded nothing. */
 const LONG_STEP_MS = 1000;
 /** After a reading that failed the next one waits. */
