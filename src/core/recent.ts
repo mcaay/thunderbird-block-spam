@@ -309,14 +309,14 @@ export class MessageTries {
 
 /** For so long the message that a reply answers is looked for after the reply was moved away, see MovedReplies. */
 export const REPLY_WATCH_MS = 10 * 60 * 1000;
-/** A moved reply is not looked at again before this: what the decision did not find just now is not there yet. */
+/** A moved reply is not looked at again before this after its move or the last look: each look costs several searches. */
 const REPLY_PAUSE_MS = 60 * 1000;
 /** A moved reply that could not be looked at for this long (protection was off) is forgotten. */
 const REPLY_KEEP_MS = 24 * 60 * 60 * 1000;
 /** How many moved replies are kept at most: the oldest goes first. */
 export const MOVED_REPLIES_LIMIT = 200;
 
-/** A reply that a decision moved away before the message it answers was found: what finds it again, and no sender or subject. */
+/** A reply that a decision moved away before the message it answers was found: what finds it again, and no subject. */
 export interface MovedReply {
   accountId: string;
   messageId: string;
@@ -326,6 +326,11 @@ export interface MovedReply {
   time: number;
   /** It was marked read when it was moved. */
   markedRead: boolean;
+  /**
+   * The black list entry that moved it, when the verdict on it or on an earlier reply that is still looked for made that
+   * entry: it goes when the reply comes back, and no other entry does. `addedAt` tells it from a later one with its key.
+   */
+  blocked?: { key: string; addedAt: number };
 }
 
 function isMovedReply(value: unknown): value is MovedReply {
@@ -337,8 +342,14 @@ function isMovedReply(value: unknown): value is MovedReply {
     ["accountId", "messageId", "copy"].every((field) => typeof item[field] === "string") &&
     typeof item.time === "number" &&
     Number.isFinite(item.time) &&
-    typeof item.markedRead === "boolean"
+    typeof item.markedRead === "boolean" &&
+    (item.blocked === undefined || isBlocked(item.blocked))
   );
+}
+
+function isBlocked(value: unknown): boolean {
+  const item = value as Record<string, unknown> | null;
+  return item !== null && typeof item === "object" && typeof item.key === "string" && typeof item.addedAt === "number";
 }
 
 /**
@@ -348,6 +359,8 @@ function isMovedReply(value: unknown): value is MovedReply {
  */
 export class MovedReplies {
   private items: MovedReply[] = [];
+  /** When each was last looked at, by its identity. In memory only: after an unload one look comes early. */
+  private readonly looked = new Map<string, number>();
 
   /** The stored record, read leniently. */
   load(value: unknown, now: number): void {
@@ -358,9 +371,19 @@ export class MovedReplies {
     return this.items;
   }
 
-  /** Those to look at now. A time ahead of the clock (the clock was set back) counts as due. */
+  /** Those to look at now, which count as looked at. A time ahead of the clock (the clock was set back) counts as due. */
   due(now: number): MovedReply[] {
-    return this.items.filter((item) => now < item.time || now - item.time >= REPLY_PAUSE_MS);
+    const due = this.items.filter((item) => {
+      const since = now - (this.looked.get(item.copy) ?? item.time);
+      return since < 0 || since >= REPLY_PAUSE_MS;
+    });
+    due.forEach((item) => this.looked.set(item.copy, now));
+    return due;
+  }
+
+  /** The entry with this key that the verdict on a reply made that is still looked for, see MovedReply.blocked. */
+  blockedBy(key: string, addedAt: number): MovedReply["blocked"] {
+    return this.items.find((item) => item.blocked?.key === key && item.blocked.addedAt === addedAt)?.blocked;
   }
 
   /** Whether this look at it is the last one. */
@@ -377,6 +400,7 @@ export class MovedReplies {
   /** The record without these copies, for the store. */
   remove(copies: readonly string[]): MovedReply[] {
     this.items = this.items.filter((item) => !copies.includes(item.copy));
+    copies.forEach((copy) => this.looked.delete(copy));
     return this.items;
   }
 }

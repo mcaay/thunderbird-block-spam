@@ -118,6 +118,13 @@ export function learnRecipients(ctx: LearnContext, rawAddresses: readonly string
 }
 
 /**
+ * How long the watch of the Sent folders waits for the headers of one new sent message before its author decides
+ * alone: on an IMAP account whose Sent folder Thunderbird does not keep offline the headers come from the server, and
+ * a fetch there can stay pending for ever.
+ */
+export const SENT_HEADERS_MS = 5000;
+
+/**
  * The headers a receiving server writes when it delivers a message to a mailbox: the address it was delivered to, the
  * checks of the sender (also SPF alone and ARC) and the marks of a spam filter. The copy a mail program keeps of a
  * message it sent carries none of them; a copy that holds one came in from outside. Received lines are not among

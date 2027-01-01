@@ -59,7 +59,6 @@ describe("a reply moved to Spam before the message it answers was found", () => 
     expect(reply.read).toBe(true);
     // The verdict blocked her address.
     expect(h.state.entries.get(entryKey("address", "anna@client.example", "all"))).toMatchObject({ list: "black", source: "ai" });
-    expect(JSON.stringify(stored(h))).not.toContain("client");
     await after(h, 5);
     expect(h.mail.ids(JUNK1)).toEqual([reply.id]);
     sentLoads(h);
@@ -158,6 +157,64 @@ describe("a reply moved to Spam before the message it answers was found", () => 
     h.mail.failMoves = false;
     await after(h, 5);
     expect(h.mail.ids(INBOX1)).toEqual([reply.id]);
+  });
+
+  it("comes back with the next reply of the same person, which the entry of its verdict moved", async () => {
+    const h = await ready();
+    const first = await moved(h, "anna@client.example", verifiedBy("client.example"));
+    const second = h.mail.put(INBOX1, { author: "anna@client.example", date: h.clock.now - MINUTE, headers: { ...verifiedBy("client.example"), "in-reply-to": [`<${PHONE}>`] } });
+    await h.engine.tick();
+    expect(h.log().at(-1)).toMatchObject({ outcome: "blocked", action: "junk" });
+    sentLoads(h);
+    await after(h, 5);
+    expect(h.mail.ids(JUNK1)).toEqual([]);
+    expect(h.mail.ids(INBOX1).sort()).toEqual([first.id, second.id].sort());
+  });
+
+  it("leaves the blocks that verdicts on other messages made, and stays in Spam behind them", async () => {
+    const h = await ready();
+    // Nobody verified the sender: the reply went to Spam, and nobody was listed.
+    const reply = await moved(h, "eve@other.example");
+    h.mail.put(INBOX1, { author: "eve@other.example", date: h.clock.now - MINUTE, headers: verifiedBy("other.example") });
+    await h.engine.tick();
+    const key = entryKey("address", "eve@other.example", "all");
+    expect(h.state.entries.get(key)).toMatchObject({ list: "black", source: "ai" });
+    sentLoads(h);
+    await after(h, 5);
+    expect(h.state.entries.get(key)).toMatchObject({ list: "black", source: "ai" });
+    expect(h.mail.ids(JUNK1)).toContain(reply.id);
+  });
+
+  it("keeps the entry of its verdict while the move back fails", async () => {
+    const h = await ready();
+    await moved(h, "eve@other.example", verifiedBy("other.example"));
+    sentLoads(h);
+    h.mail.failMoves = true;
+    await after(h, 5);
+    expect(h.state.entries.get(entryKey("address", "eve@other.example", "all"))).toMatchObject({ list: "black", source: "ai" });
+  });
+
+  it("is searched for a few times a minute at most, however many references it names", async () => {
+    const h = await ready();
+    const references = Array.from({ length: 30 }, (_item, index) => `<r${index}@other.example>`).join(" ");
+    await moved(h, "eve@other.example", { references: [references] });
+    // In-Reply-To and ten references, in both accounts.
+    expect(h.mail.idSearches).toBe(22);
+    h.clock.now += 2 * MINUTE;
+    await h.engine.tick();
+    const after = h.mail.idSearches;
+    h.clock.now += 2000;
+    await h.engine.tick();
+    expect(h.mail.idSearches).toBe(after);
+  });
+
+  it("is not kept from the AI service by ten copies of the Message-ID it names", async () => {
+    const h = await ready();
+    const TRASH = h.mail.addFolder({ accountId: "account1", path: "/Trash" });
+    for (let index = 0; index < 12; index += 1) {
+      h.mail.put(TRASH, { author: "eve@other.example", headerMessageId: PHONE, date: h.clock.now - DAY });
+    }
+    await moved(h, "eve@other.example");
   });
 
   it("comes back from the screening folder too", async () => {

@@ -52,9 +52,9 @@ export interface MailPort {
   structure(messageId: number): Promise<MimePart>;
   /**
    * Pages of the messages of an account with this Message-ID header (without angle brackets), in whatever folders
-   * they are. Stopping early stops the list.
+   * they are, or only in `folders` when given. Stopping early stops the list.
    */
-  findByMessageId(accountId: string, headerMessageId: string): AsyncIterable<MessageInfo[]>;
+  findByMessageId(accountId: string, headerMessageId: string, folders?: readonly FolderRef[]): AsyncIterable<MessageInfo[]>;
   /** Moves messages. Rejects when the move fails. */
   move(messageIds: number[], folder: FolderRef): Promise<void>;
   /** Marks messages read or unread. Returns the ids it could change; the others are left out. */

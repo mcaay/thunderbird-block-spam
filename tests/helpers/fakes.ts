@@ -2,7 +2,7 @@
 
 import { BUNDLED_PUBLIC_DOMAINS } from "../../src/data/publicDomains";
 import type { KeyValueStore, MailPort, MimePart, SpecialUse } from "../../src/core/ports";
-import { folderKey, FolderNotFound } from "../../src/core/ports";
+import { folderKey, FolderNotFound, sameFolder } from "../../src/core/ports";
 import { AppState } from "../../src/core/state";
 import type { AccountInfo, FolderRef, Identity, MessageInfo } from "../../src/core/types";
 
@@ -261,10 +261,14 @@ export class FakeMail implements MailPort {
   /** Pages of the Message-ID lookup that were read, see findByMessageId. */
   idPagesRead = 0;
 
-  findByMessageId(accountId: string, headerMessageId: string): AsyncIterable<MessageInfo[]> {
+  /** How often a Message-ID was searched for. */
+  idSearches = 0;
+
+  findByMessageId(accountId: string, headerMessageId: string, folders?: readonly FolderRef[]): AsyncIterable<MessageInfo[]> {
+    this.idSearches += 1;
     const found: FakeMessage[] = [];
     for (const folder of this.folders.values()) {
-      found.push(...folder.messages.filter((item) => item.accountId === accountId && item.headerMessageId === headerMessageId));
+      found.push(...folder.messages.filter((item) => item.accountId === accountId && item.headerMessageId === headerMessageId && (folders === undefined || folders.some((ref) => sameFolder(ref, item.folder)))));
     }
     const pages = this.pages(found);
     const counted = async function* (this: FakeMail): AsyncIterable<MessageInfo[]> {

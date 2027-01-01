@@ -2725,7 +2725,7 @@ describe("the lookup of the message a reply answers", () => {
     expect(g.log()).toMatchObject([{ sender: "bob@client.example", reason: "reply-to-own" }]);
   });
 
-  it("finds the user's message as the oldest of ten References, and looks up at most the newest 30", async () => {
+  it("finds the user's message as the oldest of ten References, and looks up at most the newest 10", async () => {
     const h = await ready();
     const old = h.clock.now - 30 * DAY;
     const first = h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["bob@thread.example"], date: old });
@@ -2735,7 +2735,7 @@ describe("the lookup of the message a reply answers", () => {
     expect(h.state.entries.get(entryKey("domain", "thread.example", "all"))).toMatchObject({ list: "white", source: "sent" });
     expect(h.ai.calls).toHaveLength(0);
     expect(h.log()).toMatchObject([{ sender: "carl@cc.example", reason: "reply-to-own" }]);
-    // The user's message older than the newest 30 References is not looked up: the reply is scored as before.
+    // The user's message older than the newest 10 References is not looked up: the reply is scored as other mail.
     const long = [first.headerMessageId, ...Array.from({ length: 30 }, (_, index) => `later${index}@thread.example`)];
     h.mail.put(INBOX1, { author: "dan@far.example", date: arrived(h), headers: { references: [long.map((id) => `<${id}>`).join(" ")] } });
     await h.engine.tick();

@@ -9,7 +9,7 @@ import type { ChainResult, Verdict } from "./chain";
 import { accountAsksAi, accountProtected, resolveProtectedFolders, resolveSentFolders } from "./folders";
 import { coAuthorsOf, forwardKeptAway, fromOfSeveral, resolveEffectiveSender } from "./forward";
 import type { EffectiveSender } from "./forward";
-import { automatic, deliveredBy, fromAuthors, learnRecipientsOf, recipientsOf, sentCopyByUser } from "./learning";
+import { authoredByUser, automatic, deliveredBy, fromAuthors, learnRecipientsOf, recipientsOf, SENT_HEADERS_MS, sentCopyByUser } from "./learning";
 import { aiListedAnotherAddress, entryKey, keyOf, matchSender } from "./lists";
 import type { EntryMap, NewEntry } from "./lists";
 import { neverBlockedDomains } from "./commands";
@@ -509,9 +509,10 @@ const CHECK_TRIES = 3;
 
 /**
  * How many of the newest References of a reply are looked up, next to In-Reply-To. Older ones are not: counting them
- * as not checked would let any message with many references skip the filter.
+ * as not checked would let any message with many references skip the filter. Few, because the sender writes them, each
+ * costs a search in every account, and the message waits in the Inbox meanwhile.
  */
-const REPLY_REFERENCES = 30;
+const REPLY_REFERENCES = 10;
 /**
  * How many copies of one id that may be the user's own (see learnRepliedTo) are looked at: more are not read, and the
  * lookup counts as not checked.
@@ -603,6 +604,8 @@ const deferredEntries = new WeakSet<LogEntry>();
 const unfoundReplies = new WeakSet<LogEntry>();
 /** The key of the black list entry an AI verdict names in the detail of its decision, see listedByVerdict. */
 const verdictEntries = new WeakMap<LogEntry, string>();
+/** The key of the black list entry that decided a blocked message, see blockingEntry. */
+const blockedEntries = new WeakMap<LogEntry, string>();
 
 /**
  * Whether a decision that was called off had already put its sender on the black list by an AI verdict: the entry
@@ -647,6 +650,13 @@ export function trustOnPass(entry: LogEntry, state: Pick<AppState, "entries" | "
  */
 export function isDeferred(entry: LogEntry): boolean {
   return deferredEntries.has(entry);
+}
+
+/** The black list entry that moved the message away: the one its verdict made, or the one that was there. Null when there is none. */
+export function blockingEntry(entry: LogEntry, entries: EntryMap): Entry | null {
+  const key = entry.action !== "junk" || entry.observed ? undefined : entry.outcome === "blocked" ? blockedEntries.get(entry) : entry.reason === REASONS.aiAbove ? verdictEntries.get(entry) : undefined;
+  const found = key === undefined ? undefined : entries.get(key);
+  return found?.list === "black" ? found : null;
 }
 
 /**
@@ -1580,6 +1590,9 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
       return finish("no-verdict", "none", REASONS.senderRecovered, entryDetail(match));
     }
     listedBy = match;
+    if (match.list === "black") {
+      blockedEntries.set(entry, keyOf(match));
+    }
     return match.list === "white"
       ? finish("trusted", "none", matchReason(match), entryDetail(match))
       : finish("blocked", "junk", matchReason(match), entryDetail(match));
@@ -2093,7 +2106,7 @@ function receivedBy(headers: Record<string, string[]>): boolean {
  * it was never received: not in a folder that receives mail (an Inbox, a monitored folder, Spam, a screening folder),
  * never handled as incoming mail, and with headers that can be read and carry nothing a receiving server writes (see
  * receivedBy): a forged message filed in an archive, in the trash or by a server rule, also one older than the
- * record of handled mail, arrived like any other. Each id costs one query per account it is looked up in. What it
+ * record of handled mail, arrived like any other. Each id costs one query in the reply's account and one per Sent folder of the others. What it
  * found: `found` when one of the user's own was found, `incomplete` when a recipient of it could not be read (it is
  * the user's own all the same), and `unchecked` when the lookup failed somewhere (the folders or the user's addresses
  * could not be read, the copies of an id could not all be read or were too many, or the authors or the headers of a
@@ -2149,7 +2162,15 @@ async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readon
    * receives no mail. Any other copy is no candidate, and nothing of it is read.
    */
   const candidate = (copy: MessageInfo): boolean =>
-    inSent(copy) || (copy.accountId === message.accountId && !receiving.some((folder) => sameFolder(folder, copy.folder)));
+    inSent(copy) || (copy.accountId === message.accountId && !receiving.some((folder) => sameFolder(folder, copy.folder)) && namesOwn(copy.author));
+  /**
+   * Whether an author as Thunderbird gives it can be one of the user's addresses. Anybody can send messages with one
+   * Message-ID that end in the trash or an archive: they are no candidates, so that they never fill up REPLY_COPIES.
+   */
+  const namesOwn = (author: string): boolean => {
+    const text = author.toLowerCase();
+    return text.trim() === "" || [...own].some((address) => text.includes(address));
+  };
   /**
    * Whether a copy is the user's own; "unknown" when its authors or the headers that decide cannot be read. `headers`
    * reads them once.
@@ -2160,10 +2181,13 @@ async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readon
       return false;
     }
     if (kept) {
-      return sentCopyByUser(state, own, copy.author, headers, parse).then(
-        (mine) => mine === true,
-        () => "unknown" as const,
-      );
+      // Headers that do not come in time leave it to the author alone, as for the watch of the Sent folders.
+      return sentCopyByUser(state, own, copy.author, headers, parse)
+        .catch(() => authoredByUser(state, own, copy.author, parse))
+        .then(
+          (mine) => mine === true,
+          () => "unknown" as const,
+        );
     }
     const ownAuthors = (authors: readonly (Sender | null)[]): boolean => authors.length > 0 && authors.every((author) => author !== null && own.has(author.address));
     try {
@@ -2195,7 +2219,7 @@ async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readon
       // The lookup pages; a handful of candidates is enough to find the user's own copy. Copies in folders that receive
       // mail, which anybody can fill with messages of that id, cost nothing and never make the lookup unchecked by their
       // number; while a trusted conversation is looked for, the first of them are read for it (see trustedCopy).
-      for await (const page of mail.findByMessageId(accountId, id)) {
+      for await (const page of mail.findByMessageId(accountId, id, accountId === message.accountId ? undefined : sent.filter((folder) => folder.accountId === accountId))) {
         copies.push(...page.filter(candidate));
         if (inThread) {
           thread.push(...page.filter((copy) => copy.id !== message.id && !candidate(copy)).slice(0, Math.max(0, REPLY_COPIES - thread.length)));
@@ -2220,7 +2244,7 @@ async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readon
     /** Reads the headers of a copy once. */
     const reader = (copy: MessageInfo): (() => Promise<Record<string, string[]>>) => {
       let read: Promise<Record<string, string[]>> | null = null;
-      return () => (read ??= mail.headers(copy.id));
+      return () => (read ??= mail.headers(copy.id, SENT_HEADERS_MS));
     };
     for (const copy of copies) {
       const headers = reader(copy);
@@ -2261,11 +2285,10 @@ async function learnRepliedTo(deps: ReplyDeps, message: MessageInfo, ids: readon
     return { found, incomplete };
   };
   for (const id of ids) {
-    for (const accountId of [message.accountId, ...others]) {
-      const { found, incomplete } = await lookUp(accountId, id);
-      if (found) {
-        return { found, incomplete, unchecked: false, trusted: false };
-      }
+    // All accounts at once: the message waits in the Inbox meanwhile.
+    const results = await Promise.all([message.accountId, ...others].map((accountId) => lookUp(accountId, id)));
+    if (results.some((result) => result.found)) {
+      return { found: true, incomplete: results.some((result) => result.incomplete), unchecked: false, trusted: false };
     }
   }
   return { found: false, incomplete: false, unchecked, trusted };

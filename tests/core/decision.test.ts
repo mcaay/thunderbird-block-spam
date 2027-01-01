@@ -724,11 +724,11 @@ describe("the ids a reply names", () => {
     expect(repliedIds({ "in-reply-to": [`Your message <parent@x.example> of Monday`], references: ["<a@x.example> <b@x.example>", `<${long}>`] })).toEqual(["parent@x.example", long, "b@x.example", "a@x.example"]);
     // Whitespace or a bracket inside, and an id longer than a line, are no ids; the rest is read around them.
     expect(repliedIds({ references: [`<ok@x.example> <a b@x.example> <c<d@x.example> <${"e".repeat(999)}@x.example>`] })).toEqual(["d@x.example", "ok@x.example"]);
-    // At most In-Reply-To and the newest 30 References, the newest first, each once.
+    // At most In-Reply-To and the newest 10 References, the newest first, each once.
     const many = Array.from({ length: 40 }, (_, index) => `<r${index}@x.example>`).join(" ");
     const ids = repliedIds({ "in-reply-to": ["<r39@x.example>"], references: [many] });
-    expect(ids).toHaveLength(30);
+    expect(ids).toHaveLength(10);
     expect(ids.slice(0, 3)).toEqual(["r39@x.example", "r38@x.example", "r37@x.example"]);
-    expect(ids.at(-1)).toBe("r10@x.example");
+    expect(ids.at(-1)).toBe("r30@x.example");
   });
 });

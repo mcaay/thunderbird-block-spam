@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AccessPointError, onToolHold } from "../../src/core/chain";
-import { monitoredSince, NEWEST_COUNT, receivedTime, SENT_HEADERS_MS, WINDOW_MS } from "../../src/core/engine";
+import { monitoredSince, NEWEST_COUNT, receivedTime, WINDOW_MS } from "../../src/core/engine";
+import { SENT_HEADERS_MS } from "../../src/core/learning";
 import { DIAGNOSTICS } from "../../src/core/diagnostics";
 import type { ScanProgress } from "../../src/core/engine";
 import { withAccountAi } from "../../src/core/folders";

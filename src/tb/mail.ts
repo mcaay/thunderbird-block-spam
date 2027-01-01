@@ -294,7 +294,13 @@ export class ThunderbirdMail implements MailPort {
       .join("\n\n");
   }
 
-  async *findByMessageId(accountId: string, headerMessageId: string): AsyncIterable<MessageInfo[]> {
+  async *findByMessageId(accountId: string, headerMessageId: string, folders?: readonly FolderRef[]): AsyncIterable<MessageInfo[]> {
+    if (folders !== undefined) {
+      for (const folder of folders) {
+        yield* messagePages(await browser.messages.query({ folderId: await this.folderId(folder), headerMessageId, messagesPerPage: PAGE_SIZE }));
+      }
+      return;
+    }
     // Every page: the sender writes the Message-ID, so any number of messages can carry it. The caller stops reading
     // once it knows enough, and the list is then stopped on the server.
     yield* messagePages(await browser.messages.query({ accountId, headerMessageId, messagesPerPage: PAGE_SIZE }));

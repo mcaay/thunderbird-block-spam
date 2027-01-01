@@ -7,13 +7,13 @@ import { COMMANDS } from "./commandNames";
 import type { CommandName } from "./commandNames";
 import { applyCommand, commandEffect, commandTarget, isOwnCopy, undoneEntries } from "./commands";
 import type { CommandMessage, CommandPlan, UndoneEntry } from "./commands";
-import { attemptsDetail, awaitsOriginal, barredDetail, barredReason, decideMessage, entryDetail, errorText, isDeferred, listedByVerdict, MessageReader, replyOf, scorePayload } from "./decision";
+import { attemptsDetail, awaitsOriginal, barredDetail, barredReason, blockingEntry, decideMessage, entryDetail, errorText, isDeferred, listedByVerdict, MessageReader, replyOf, scorePayload } from "./decision";
 import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtected, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders, uniqueFolders } from "./folders";
 import { coAuthorsOf, forwardKeptAway, fromOfSeveral } from "./forward";
-import { authoredByUser, learnRecipientsOf, recipientsOf, sentCopyByUser, syncIdentities } from "./learning";
-import { entryKey, keyOf, matchRead, matchSender, sameEntry, writtenAt } from "./lists";
+import { authoredByUser, learnRecipientsOf, recipientsOf, SENT_HEADERS_MS, sentCopyByUser, syncIdentities } from "./learning";
+import { entryKey, keyOf, matchRead, matchSender, sameEntry, senderEntries, writtenAt } from "./lists";
 import { LOG_MESSAGE_ID_LIMIT, logEntry } from "./log";
 import { REASON_SENT_UNREADABLE, REASON_UNDECIDED, REASONS } from "./reasons";
 import { applyLogAction, expectsMove } from "./logAction";
@@ -54,13 +54,6 @@ const SCAN_SAVE_MS = 5000;
 const RECIPIENT_CACHE_LIMIT = 5000;
 /** How many watches a sent message whose recipients cannot be read holds back its account's mail from unknown senders. */
 const SENT_UNREADABLE_WATCHES = 3;
-/**
- * How long the watch of the Sent folders waits for the headers of one new sent message before its author decides
- * alone: on an IMAP account whose Sent folder Thunderbird does not keep offline the headers come from the server, and
- * a fetch there can stay pending for ever.
- */
-export const SENT_HEADERS_MS = 5000;
-
 interface EngineDeps {
   state: AppState;
   mail: MailPort;
@@ -1135,8 +1128,8 @@ export class Engine {
   /**
    * Looks at one moved reply again. It comes back when the decision would leave it alone by now: its sender is on the
    * white list (also as a recipient of the message just found) and the server did not fail it, or the user keeps
-   * replies away from AI services and it answers a message of the user's own or of a sender on the white list. What the
-   * AI verdict put on the black list for its sender goes then. True when nothing is left to do for it.
+   * replies away from AI services and it answers a message of the user's own or of a sender on the white list. The black
+   * list entry that the verdict on it made goes then, and no other one. True when nothing is left to do for it.
    */
   private async restoreReply(context: Context, reply: MovedReply): Promise<boolean> {
     const { state, mail, now } = this.deps;
@@ -1157,29 +1150,47 @@ export class Engine {
     const answers = await replyOf({ state, mail, now, own: context.own, specialFolders }, message, reader.headers(), true);
     const effective = await reader.effectiveSender(state, false, context.own);
     const { sender } = effective;
-    const deciding = (): Entry | null => (sender === null ? null : matchSender(state.entries, sender, accountId));
-    /** Blocked by anybody but an AI verdict: the user wants it where it is. */
-    const blocked = (): boolean => {
-      const entry = deciding();
-      return entry?.list === "black" && entry.source !== "ai";
+    /** The entry the verdict on this reply made, while nothing changed it. */
+    const made = (): Entry | null => {
+      const entry = reply.blocked === undefined ? undefined : state.entries.get(reply.blocked.key);
+      return entry?.list === "black" && entry.source === "ai" && entry.addedAt === reply.blocked?.addedAt ? entry : null;
     };
-    if (blocked()) {
-      return true;
+    /** The entry that decides the sender without that one. */
+    const deciding = (): Entry | null => {
+      if (sender === null) {
+        return null;
+      }
+      const own = made();
+      const entries = senderEntries(state.entries, sender, accountId);
+      if (own !== null) {
+        entries.delete(keyOf(own));
+      }
+      return matchSender(entries, sender, accountId);
+    };
+    if (deciding()?.list === "black") {
+      // Blocked by the user, or by the verdict on another message: it stays where it is.
+      return deciding()?.source !== "ai";
     }
     const kept = state.settings.neverSendReplies && (answers === "own" || answers === "trusted");
     const white = deciding();
-    if (!kept && (white?.list !== "white" || effective.recovered === true || (await reader.failedVerification(effective, true)) !== null)) {
+    if (!kept && (white === null || effective.recovered === true || (await reader.failedVerification(effective, true)) !== null)) {
       return false;
     }
-    for (let entry = deciding(); entry !== null && entry.list === "black" && entry.source === "ai"; entry = deciding()) {
-      const held = state.entriesAt([keyOf(entry)]);
-      state.removeEntry(keyOf(entry));
+    const taken = made();
+    const held = state.entriesAt(taken === null ? [] : [keyOf(taken)]);
+    if (taken !== null) {
+      state.removeEntry(keyOf(taken));
       await state.saveEntriesOrPutBack(held);
     }
     try {
       // Mail that Block Spam marked read when it moved it is unread again.
-      await moveMessages(mail, [message], inbox, reply.markedRead ? false : null, () => this.restoresNow(accountId) && !blocked());
+      await moveMessages(mail, [message], inbox, reply.markedRead ? false : null, () => this.restoresNow(accountId) && deciding()?.list !== "black");
     } catch (error) {
+      if (taken !== null && !state.entries.has(keyOf(taken))) {
+        // The message is still in Spam, and the next look needs the entry to take it back.
+        state.restoreEntry(taken);
+        await state.saveEntries();
+      }
       if (error instanceof MoveCancelled) {
         return false;
       }
@@ -1192,7 +1203,7 @@ export class Engine {
         outcome: "released",
         action: "inbox",
         reason: answers === "own" || answers === "trusted" ? REASONS.replyFound : REASONS.whitelisted,
-        detail: white?.list === "white" ? entryDetail(white) : "",
+        detail: white === null ? "" : entryDetail(white),
         ...copyOf(message, reply.copy),
       }),
     );
@@ -1266,11 +1277,22 @@ export class Engine {
       // decision it is, with the message left where it is, so that the Log names the entry and Trust takes it back.
       entry = { ...entry, action: "none" };
     }
-    if (awaitsOriginal(entry)) {
-      // Asked before the copy below is made, which is no longer the entry of the decision. One that cannot be stored is
-      // still looked for until the background page is unloaded.
+    // Asked before the copy below is made, which is no longer the entry of the decision.
+    const blocking = blockingEntry(entry, state.entries);
+    // A message that the entry of such a verdict moved, as the next reply of the same person: it comes back with it.
+    const blockedBy = blocking === null || entry.outcome !== "blocked" ? undefined : state.movedReplies.blockedBy(keyOf(blocking), blocking.addedAt);
+    if (awaitsOriginal(entry) || blockedBy !== undefined) {
+      const blocked = blockedBy ?? (blocking === null ? undefined : { key: keyOf(blocking), addedAt: blocking.addedAt });
+      // One that cannot be stored is still looked for until the background page is unloaded.
       await state
-        .noteMovedReply({ accountId: message.accountId, messageId: message.headerMessageId, copy: id, time: now(), markedRead: entry.markedRead === true })
+        .noteMovedReply({
+          accountId: message.accountId,
+          messageId: message.headerMessageId,
+          copy: id,
+          time: now(),
+          markedRead: entry.markedRead === true,
+          ...(blocked === undefined ? {} : { blocked }),
+        })
         .catch((error: unknown) => this.warn("A reply that was moved away could not be noted", error));
     }
     // Where the mail went, as noted while it was sent. The exact copy, so that the log's actions and "Show message"
