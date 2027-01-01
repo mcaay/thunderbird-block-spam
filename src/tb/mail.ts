@@ -78,62 +78,69 @@ export async function* messagePages(first: tb.MessageList): AsyncIterable<Messag
   }
 }
 
+/** How long the change of a read state may take before the message is moved without it. */
+const SET_READ_MS = 2000;
+/** How many messages are kept as read: a few more than are decided at once. */
+const KEPT_READS = 8;
+
+/** The read of a message that is kept, or a new one, which is kept instead of the oldest. */
+function kept<T>(reads: Map<number, Promise<T>>, messageId: number, read: () => Promise<T>): Promise<T> {
+  const known = reads.get(messageId);
+  if (known !== undefined) {
+    return known;
+  }
+  const fresh = read();
+  reads.set(messageId, fresh);
+  for (const oldest of reads.keys()) {
+    if (reads.size <= KEPT_READS) {
+      break;
+    }
+    reads.delete(oldest);
+  }
+  fresh.catch(() => {
+    if (reads.get(messageId) === fresh) {
+      reads.delete(messageId);
+    }
+  });
+  return fresh;
+}
+
 export class ThunderbirdMail implements MailPort {
   /** Folder ids per account. Folder ids are only valid within a session, so they are never stored. */
   private folderIds = new Map<string, Promise<Map<string, string>>>();
-  /** The inline text parts of the message read last, so that its text and the text of a wrapped forward are one read. */
-  private inline: { messageId: number; parts: Promise<tb.InlineTextPart[]> } | null = null;
-  /** The message read last in full, so that its headers and its structure are one read. */
-  private full: { messageId: number; message: Promise<tb.MessagePart> } | null = null;
+  /** The inline text parts of the messages read last, so that the text of one and that of a wrapped forward are one read. */
+  private readonly inline = new Map<number, Promise<tb.InlineTextPart[]>>();
+  /** The messages read last in full, so that the headers and the structure of one are one read. */
+  private readonly full = new Map<number, Promise<tb.MessagePart>>();
 
-  /** Forgets cached folder ids, text parts and the message read in full. Called when a job starts. */
+  /** Forgets cached folder ids, text parts and the messages read in full. Called when a job starts. */
   resetCache(): void {
     this.folderIds.clear();
-    this.inline = null;
-    this.full = null;
+    this.inline.clear();
+    this.full.clear();
   }
 
   /**
-   * The message in full as Thunderbird gives it without decrypting, kept while it is the message read last; a read
+   * The message in full as Thunderbird gives it without decrypting, kept while it is among those read last; a read
    * that fails is not kept. Its headers and its structure come from this one read (see headersOf and toMimePart).
    * The headers are asked for as the message carries them (`decodeHeaders: false`, see rawHeaders below): by default
    * Thunderbird decodes the RFC 2047 encoded words of every header value, wherever they stand.
    */
   private fullMessage(messageId: number): Promise<tb.MessagePart> {
-    if (this.full !== null && this.full.messageId === messageId) {
-      return this.full.message;
-    }
-    const message = browser.messages.getFull(messageId, { decrypt: false, decodeHeaders: false }).then((part) => {
-      if (part.rawHeaders === undefined && part.headers !== undefined) {
-        // A Thunderbird that decoded the headers although it was asked not to: such values are never read.
-        throw new Error("Thunderbird gave the headers of the message decoded");
-      }
-      return part;
-    });
-    const kept = { messageId, message };
-    this.full = kept;
-    message.catch(() => {
-      if (this.full === kept) {
-        this.full = null;
-      }
-    });
-    return message;
+    return kept(this.full, messageId, () =>
+      browser.messages.getFull(messageId, { decrypt: false, decodeHeaders: false }).then((part) => {
+        if (part.rawHeaders === undefined && part.headers !== undefined) {
+          // A Thunderbird that decoded the headers although it was asked not to: such values are never read.
+          throw new Error("Thunderbird gave the headers of the message decoded");
+        }
+        return part;
+      }),
+    );
   }
 
-  /** The inline text parts of a message that hold text, kept while it is the message read last; a read that fails is not kept. */
+  /** The inline text parts of a message that hold text, kept while it is among those read last; a read that fails is not kept. */
   private inlineParts(messageId: number): Promise<tb.InlineTextPart[]> {
-    if (this.inline !== null && this.inline.messageId === messageId) {
-      return this.inline.parts;
-    }
-    const parts = browser.messages.listInlineTextParts(messageId).then((list) => list.filter((part) => part.content.trim() !== ""));
-    const kept = { messageId, parts };
-    this.inline = kept;
-    parts.catch(() => {
-      if (this.inline === kept) {
-        this.inline = null;
-      }
-    });
-    return parts;
+    return kept(this.inline, messageId, () => browser.messages.listInlineTextParts(messageId).then((list) => list.filter((part) => part.content.trim() !== "")));
   }
 
   async accounts(): Promise<AccountInfo[]> {
@@ -311,7 +318,8 @@ export class ThunderbirdMail implements MailPort {
   }
 
   async setRead(messageIds: number[], read: boolean): Promise<number[]> {
-    const results = await Promise.allSettled(messageIds.map((id) => browser.messages.update(id, { read })));
+    // In time or not at all: a message whose read state does not come is moved all the same.
+    const results = await Promise.allSettled(messageIds.map((id) => withTimeout(browser.messages.update(id, { read }), "the read state was not set in time", SET_READ_MS)));
     return messageIds.filter((_, index) => results[index]?.status === "fulfilled");
   }
 }

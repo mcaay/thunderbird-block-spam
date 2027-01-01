@@ -170,7 +170,7 @@ describe("tick", () => {
     await h.engine.tick();
     expect(h.mail.ids(JUNK1)).toEqual([spam.id]);
     expect(h.ai.calls).toHaveLength(1);
-    expect(h.log().map((entry) => entry.sender)).toEqual(["a@one.example", "spam@blocked.example"]);
+    expect(h.log().map((entry) => entry.sender)).toEqual(["spam@blocked.example", "a@one.example"]);
   });
 
   it("handles a message again after an interrupted run, because only finished messages are recorded", async () => {
@@ -564,8 +564,8 @@ describe("fast path for new mail", () => {
     expect(h.mail.ids(JUNK1)).toEqual([backdated.id]);
     expect(h.mail.ids(INBOX1)).toEqual([old.id, unknown.id]);
     expect(h.log()).toMatchObject([{ outcome: "blocked", sender: "a@blocked.example" }]);
-    // Add-ons that wait are told of the messages left alone too, each in its turn.
-    expect(h.decided).toEqual([backdated.id, old.id, unknown.id]);
+    // Add-ons that wait are told of the messages left alone too.
+    expect([...h.decided].sort()).toEqual([backdated.id, old.id, unknown.id].sort());
   });
 
   it("tells whether a decided message was moved: an add-on that waits must not see it without its lock before it is gone", async () => {

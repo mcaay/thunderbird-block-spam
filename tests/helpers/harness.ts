@@ -114,7 +114,8 @@ export interface Harness {
  * Two accounts: account1 "Work" (me@mycompany.example, a custom domain) and
  * account2 "Private" (me@gmail.com). Protection is off, as after installation.
  */
-export async function harness(raw: Record<string, unknown> = {}): Promise<Harness> {
+/** `atOnce`: how many messages are decided at once; one, so that the order is always the same, unless a test is about it. */
+export async function harness(raw: Record<string, unknown> = {}, atOnce = 1): Promise<Harness> {
   const mail = new FakeMail()
     .addAccount("account1", "me@mycompany.example", "Work")
     .addAccount("account2", "me@gmail.com", "Private");
@@ -151,6 +152,7 @@ export async function harness(raw: Record<string, unknown> = {}): Promise<Harnes
       }
     },
     postponed: (messageId) => postponed.push(messageId),
+    atOnce,
     soon: (ms) => soon.push(ms),
     pause: async () => undefined,
     left: (messageId) => left.push(messageId),

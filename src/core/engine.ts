@@ -23,6 +23,7 @@ import { NOT_SPAM_SAMPLE_PAYLOAD, SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort } from "./ports";
 import { folderKey, FolderNotFound, sameFolder } from "./ports";
 import { legacyProcessedId, PROCESSED_KEEP_DAYS, processedId } from "./processed";
+import { Slots } from "./queue";
 import { forwardResolution, reserveThenCheck, SENT_TRIES, SOON_MS } from "./recent";
 import type { MovedReply } from "./recent";
 import { isSpam } from "./score";
@@ -52,7 +53,11 @@ const MOVE_BATCH = 100;
 /** How often a scan stores the entries it learned, besides at the end of each folder and at its end. */
 const SCAN_SAVE_MS = 5000;
 const RECIPIENT_CACHE_LIMIT = 5000;
-/** How many watches a sent message whose recipients cannot be read holds back its account's mail from unknown senders. */
+/** How many messages are decided at once: most of the time goes by in waiting for an AI service. */
+const DECISIONS_AT_ONCE = 4;
+/** How long new mail waits for the watch of the Sent folders, which goes on beside it. */
+const WATCH_WAIT_MS = 1000;
+/** How many watches a sent message whose recipients cannot be read holds back the time its account was read to. */
 const SENT_UNREADABLE_WATCHES = 3;
 interface EngineDeps {
   state: AppState;
@@ -76,6 +81,8 @@ interface EngineDeps {
   soon?: (ms: number) => void;
   /** Waits so many milliseconds. */
   pause?: (ms: number) => Promise<void>;
+  /** How many messages are decided at once, DECISIONS_AT_ONCE unless given. */
+  atOnce?: number;
   /** Told of those of `deciding` that the check did not decide. One can wait for the next check since an earlier one. */
   left?: (messageId: number) => void;
   /** Non-fatal problems, for the console. */
@@ -471,8 +478,15 @@ export class Engine {
   /** How often the decision of a message was put off since the page started, by identity, see SOON_MS. */
   private readonly putOff = new Map<string, number>();
   private readonly pause: (ms: number) => Promise<void>;
+  /** The places of the messages that are decided at once, those of every folder and job together. */
+  private readonly slots: Slots;
+  /** The messages in the hands of a job, by identity, with Thunderbird's id: a check and new mail can meet at one. */
+  private readonly inHand = new Map<string, number>();
+  /** The watch of the Sent folders that runs: new mail of other accounts joins it. */
+  private watch: Promise<void> | null = null;
 
   constructor(private readonly deps: EngineDeps) {
+    this.slots = new Slots(deps.atOnce ?? DECISIONS_AT_ONCE);
     this.pause = deps.pause ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   }
 
@@ -520,6 +534,46 @@ export class Engine {
     return settings.protection && resolveProtectedFolders(context.inboxes, settings).some((candidate) => sameFolder(candidate, folder));
   }
 
+  /** Whether a job decides this message right now. */
+  decides(messageId: number): boolean {
+    return [...this.inHand.values()].includes(messageId);
+  }
+
+  /**
+   * Hands every message to `handle`, a few at once (see Slots), those of one author one after another: the verdict on the
+   * first can decide the next. Mail of a sender on the black list goes first, since nothing is asked for it. Rejects
+   * with the first failure once all are done.
+   */
+  private async spread(messages: readonly MessageInfo[], handle: (message: MessageInfo) => Promise<void>): Promise<void> {
+    const blocked = messages.filter((message) => this.blocks(message) !== null);
+    const rest = messages.filter((message) => !blocked.includes(message));
+    const runs = await Promise.allSettled([...blocked, ...rest].map((message) => this.slots.run(message.author.trim().toLowerCase(), () => handle(message))));
+    const failed = runs.find((run) => run.status === "rejected");
+    if (failed !== undefined) {
+      throw failed.reason;
+    }
+  }
+
+  /** The black list entry for the author as Thunderbird lists the message: the decision itself asks more. */
+  private blocks(message: MessageInfo): Entry | null {
+    const sender = parseSender(message.author);
+    const match = sender === null ? null : matchSender(this.deps.state.entries, sender, message.accountId);
+    return match?.list === "black" ? match : null;
+  }
+
+  /** Takes a message in hand, runs `decide` and lets it go. Nothing when another job holds it, or decided it meanwhile. */
+  private async take(id: string, message: MessageInfo, decide: () => Promise<void>): Promise<void> {
+    if (this.inHand.has(id) || this.deps.state.isProcessed("in", id)) {
+      return;
+    }
+    this.inHand.set(id, message.id);
+    try {
+      await decide();
+    } finally {
+      this.inHand.delete(id);
+    }
+  }
+
   /** Whether the last watch could read every Sent folder of the account, so that the people the user wrote to are known. */
   readsSent(accountId: string): boolean {
     return !this.deps.state.sentUnread.has(accountId);
@@ -562,7 +616,7 @@ export class Engine {
       pause: this.pause,
       accountName: context.accountName,
       junkFolder: (accountId) => context.junk(accountId),
-      sentUnread: (accountId) => this.deps.state.sentUnread.has(accountId),
+      sentUnread: (accountId) => this.watch !== null || this.deps.state.sentUnread.has(accountId),
       exclusion: this.deps.exclusion,
       own: context.own,
       specialFolders: { sent: context.sentDefaults, inbox: context.inboxes, junk: context.junkFolders },
@@ -628,13 +682,14 @@ export class Engine {
       await state.saveEntries();
     }
     await this.watchSentFolders(context);
-    await this.restoreReplies(context);
     if (state.settings.protection) {
       // Once a day, and at startup: reading the newest messages costs a read of each whole folder, which on a large
       // Inbox is too much to do at every check.
       const newest = options.sweep === true || state.lastTick === null || Math.floor(started / DAY_MS) !== Math.floor(state.lastTick / DAY_MS);
       await this.handleMonitoredFolders(context, started, newest);
     }
+    // After the mail, which is not to wait for it.
+    await this.restoreReplies(context);
     await this.sweepIfNeeded(context);
     await state.setLastTick(started);
     await state.pruneProcessed(started);
@@ -654,7 +709,14 @@ export class Engine {
    * cannot be read keeps its moment, so that the next watch catches up, also beyond 48 hours, and its mail from
    * unknown senders waits until then (AppState.sentUnread). A folder that no longer exists holds nothing to learn.
    */
-  private async watchSentFolders(context: Context): Promise<void> {
+  private watchSentFolders(context: Context): Promise<void> {
+    this.watch ??= this.readSentFolders(context).finally(() => {
+      this.watch = null;
+    });
+    return this.watch;
+  }
+
+  private async readSentFolders(context: Context): Promise<void> {
     const { state, mail, now } = this.deps;
     const started = now();
     const installedAt = state.settings.installedAt;
@@ -666,9 +728,9 @@ export class Engine {
     const base = (accountId: string): number => Math.min(state.sentWatched.get(accountId) ?? state.lastTick ?? installedAt, started);
     /** Still one of the Sent folders, as the settings are now: a folder taken off the list while it is read teaches no more. */
     const watched = (folder: FolderRef): boolean => resolveSentFolders(context.sentDefaults, state.settings).some((item) => sameFolder(item, folder));
-    for (const folder of folders) {
+    const readFolder = async (folder: FolderRef): Promise<void> => {
       if (!watched(folder)) {
-        continue;
+        return;
       }
       // A moment ahead of the clock (the clock was set back) counts as now.
       const since = Math.max(installedAt, base(folder.accountId) - WINDOW_MS);
@@ -725,7 +787,15 @@ export class Engine {
         }
         this.warn(`Sent folder ${folder.path} could not be read`, error);
       }
-    }
+    };
+    // The accounts side by side: each has a server of its own, and new mail waits for this.
+    await Promise.all(
+      [...new Set(folders.map((folder) => folder.accountId))].map(async (accountId) => {
+        for (const folder of folders.filter((item) => item.accountId === accountId)) {
+          await readFolder(folder);
+        }
+      }),
+    );
     // Not stored, it still holds until the page is closed, and every check watches again before it needs it.
     await state.setSentUnread([...unread, ...held]).catch((error: unknown) => this.warn("The accounts whose sent mail could not be read could not be stored", error));
     const accounts = [...new Set(folders.map((folder) => folder.accountId))];
@@ -933,44 +1003,44 @@ export class Engine {
     const sinceAll = Math.max(wholeSecond(state.settings.protectionOnAt ?? started), (state.lastTick ?? started) - WINDOW_MS);
     /** The messages this check decided, by identity: each is decided once in a check at most. */
     const tried = new Set<string>();
-    for (const folder of resolveProtectedFolders(context.inboxes, state.settings)) {
-      // A folder that stopped being monitored while the folders before it were handled is not read.
-      if (!this.monitors(context, folder)) {
-        continue;
-      }
-      // An account that was switched on again by hand, or a folder that became a monitored folder later: mail that
-      // arrived there before that moment is never touched.
-      const protectedSince = handledSince(state, folder, started);
-      const since = Math.max(sinceAll, protectedSince);
-      try {
-        let reading = true;
-        for await (const page of mail.messagesSince(folder, since, started + FUTURE_MS)) {
-          reading = await this.handlePage(context, folder, page, protectedSince, started, false, since, tried);
-          if (!reading) {
-            break;
-          }
+    const each = async (read: (folder: FolderRef, since: number, protectedSince: number) => Promise<void>): Promise<void> => {
+      for (const folder of resolveProtectedFolders(context.inboxes, state.settings)) {
+        // A folder that stopped being monitored while the folders before it were handled is not read.
+        if (!this.monitors(context, folder)) {
+          continue;
         }
-        if (newest && reading) {
-          const last: MessageInfo[] = [];
-          for await (const page of mail.allMessages(folder)) {
-            if (!this.monitors(context, folder)) {
-              reading = false;
-              break;
-            }
-            last.push(...page);
-            last.splice(0, Math.max(0, last.length - NEWEST_COUNT));
-          }
-          if (reading) {
-            await this.handlePage(context, folder, last, protectedSince, started, true, since, tried);
-          }
+        // An account that was switched on again by hand, or a folder that became a monitored folder later: mail that
+        // arrived there before that moment is never touched.
+        const protectedSince = handledSince(state, folder, started);
+        try {
+          await read(folder, Math.max(sinceAll, protectedSince), protectedSince);
+        } catch (error) {
+          this.warn(`Folder ${folder.path} could not be read`, error);
         }
-      } catch (error) {
-        this.warn(`Folder ${folder.path} could not be read`, error);
       }
-      if (!state.settings.protection) {
-        return;
+    };
+    await each(async (folder, since, protectedSince) => {
+      for await (const page of mail.messagesSince(folder, since, started + FUTURE_MS)) {
+        if (!(await this.handlePage(context, folder, page, protectedSince, started, false, since, tried))) {
+          return;
+        }
       }
+    });
+    if (!newest) {
+      return;
     }
+    // Once the dated mail of every account is handled: each of these reads a whole Inbox.
+    await each(async (folder, since, protectedSince) => {
+      const last: MessageInfo[] = [];
+      for await (const page of mail.allMessages(folder)) {
+        if (!this.monitors(context, folder)) {
+          return;
+        }
+        last.push(...page);
+        last.splice(0, Math.max(0, last.length - NEWEST_COUNT));
+      }
+      await this.handlePage(context, folder, last, protectedSince, started, true, since, tried);
+    });
   }
 
   /**
@@ -997,39 +1067,45 @@ export class Engine {
     // Mail can be found by a check before Thunderbird tells of it, as when it starts. Only by the Date, so that mail
     // from before protection, which is left alone, is not touched.
     const recent = page.filter((message) => message.date >= Math.max(protectedSince, started - DAY_MS));
-    const open = new Set(this.deps.deciding === undefined || recent.length === 0 ? [] : await this.willDecide(recent));
+    const open = new Set(this.deps.deciding === undefined || recent.length === 0 ? [] : (await this.willDecide(recent)).filter((id) => !this.decides(id)));
     this.deps.deciding?.([...open]);
     try {
-      for (const message of page) {
+      await this.spread(page, async (message) => {
         // Switched off, or the folder no longer monitored, while its mail was being handled: the rest is left alone.
         if (!this.monitors(context, folder)) {
-          return false;
+          return;
         }
         const seen = await this.seen("in", message);
         // One whose decision was not made waits for the next check, also when the newest messages or another
         // monitored folder hold it again: each try of it counts for one check. One that could not be read waits until
         // its next try is due (see UNREADABLE_WAITS_MS), and is not read before.
         if (seen.done || tried.has(seen.id) || !state.tries.unreadableDue(seen.id, now())) {
-          continue;
+          return;
         }
-        const { time: arrival, headers } = await this.arrival(message);
-        if (byArrival && arrival === 0) {
-          // Nothing tells when it arrived: the date window decides about it. Only a message the window will never
-          // see is recorded, so that it is not read again; one inside the window may have been left for the next
-          // check (a decision that was not made) and must stay open.
-          if (message.date < windowSince || message.date > started + FUTURE_MS) {
-            old.push(seen.id);
+        if (this.inHand.has(seen.id)) {
+          open.delete(message.id); // The job that decides it takes its lock off.
+          return;
+        }
+        await this.take(seen.id, message, async () => {
+          const { time: arrival, headers } = await this.arrival(message);
+          if (byArrival && arrival === 0) {
+            // Nothing tells when it arrived: the date window decides about it. Only a message the window will never
+            // see is recorded, so that it is not read again; one inside the window may have been left for the next
+            // check (a decision that was not made) and must stay open.
+            if (message.date < windowSince || message.date > started + FUTURE_MS) {
+              old.push(seen.id);
+            }
+            return;
           }
-          continue;
-        }
-        if (arrival !== 0 && arrivedOutside(arrival, message.date, protectedSince, started, byArrival)) {
-          old.push(seen.id);
-          continue;
-        }
-        tried.add(seen.id);
-        open.delete(message.id);
-        await this.handleIncoming(context, message, seen, headers);
-      }
+          if (arrival !== 0 && arrivedOutside(arrival, message.date, protectedSince, started, byArrival)) {
+            old.push(seen.id);
+            return;
+          }
+          tried.add(seen.id);
+          open.delete(message.id);
+          await this.handleIncoming(context, message, seen, headers);
+        });
+      });
       // The next page is read only while the folder is still monitored.
       return this.monitors(context, folder);
     } finally {
@@ -1061,7 +1137,11 @@ export class Engine {
     if (!this.monitors(context, folder)) {
       return;
     }
-    await this.watchSentFolders(context);
+    const watch = this.watchSentFolders(context);
+    watch.catch(() => undefined); // Met below, also when the mail fails first.
+    // What the user wrote on the phone is known after it, but new mail waits for it only so long: what goes to Spam
+    // meanwhile comes back when its sender turns out to be someone the user wrote to (see DecisionDeps.sentUnread).
+    const watched = Promise.race([watch, new Promise<void>((resolve) => setTimeout(resolve, WATCH_WAIT_MS))]);
     const started = now();
     // The latest of the moments: protection as a whole, this account when it was switched on again by hand, and this
     // folder when it became a monitored folder.
@@ -1071,30 +1151,40 @@ export class Engine {
     const old: string[] = [];
     try {
       for await (const page of pages) {
-        for (const message of page) {
-          // Switched off, or the folder no longer monitored: the rest of its pages is not read.
+        const handle = async (message: MessageInfo): Promise<void> => {
+          // Switched off, or the folder no longer monitored: the rest is left alone.
           if (!this.monitors(context, folder)) {
             return;
           }
           const seen = await this.seen("in", message);
           if (seen.done || tried.has(seen.id) || !state.tries.unreadableDue(seen.id, now())) {
-            continue;
+            return;
           }
-          const { time: arrival, headers } = await this.arrival(message);
-          if (arrival === 0) {
-            // Nothing tells when it arrived: the Date does, as the date window of the periodic check takes it.
-            if (message.date !== 0 && message.date < protectionOnAt) {
+          await this.take(seen.id, message, async () => {
+            const { time: arrival, headers } = await this.arrival(message);
+            if (arrival === 0) {
+              // Nothing tells when it arrived: the Date does, as the date window of the periodic check takes it.
+              if (message.date !== 0 && message.date < protectionOnAt) {
+                this.deps.decided?.(message.id, false);
+                return;
+              }
+            } else if (arrivedOutside(arrival, message.date, protectionOnAt, started, false)) {
+              old.push(seen.id);
               this.deps.decided?.(message.id, false);
-              continue;
+              return;
             }
-          } else if (arrivedOutside(arrival, message.date, protectionOnAt, started, false)) {
-            old.push(seen.id);
-            this.deps.decided?.(message.id, false);
-            continue;
-          }
-          tried.add(seen.id);
-          await this.handleIncoming(context, message, seen, headers);
-        }
+            tried.add(seen.id);
+            await this.handleIncoming(context, message, seen, headers);
+          });
+        };
+        // Whom the user blocked by hand, no Sent folder frees.
+        const byHand = page.filter((message) => this.blocks(message)?.source === "manual");
+        await this.spread(byHand, handle);
+        await watched;
+        await this.spread(
+          page.filter((message) => !byHand.includes(message)),
+          handle,
+        );
         if (!this.monitors(context, folder)) {
           return;
         }
@@ -1103,6 +1193,7 @@ export class Engine {
       await state.markProcessedMany("in", old, now());
     }
     // After the new mail, which is not to wait for it.
+    await watch;
     await this.restoreReplies(context);
   }
 

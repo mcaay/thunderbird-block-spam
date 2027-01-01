@@ -2182,7 +2182,7 @@ describe("text inside an attachment", () => {
     h.mail.put(INBOX1, { author: "b@unknown.example", date: arrived(h), body: "Hello", structure: part("multipart/mixed; boundary=a", { parts: [part("text/plain", { body: "Hello" }), part("text/plain", { filename: "notes.txt", body: "Notes" })] }) });
     h.mail.put(INBOX1, { author: "c@unknown.example", date: arrived(h), body: "Hi", structure: part("multipart/mixed; boundary=a", { parts: [part("text/plain", { body: "Hi" }), part("message/rfc822", { filename: "fwd.eml", parts: inside() })] }) });
     await h.engine.tick();
-    expect(h.ai.calls.map((call) => call.payload.split("\n\n").slice(1).join("\n\n"))).toEqual(["Visible body", "Hello", "Hi"]);
+    expect(h.ai.calls.map((call) => call.payload.split("\n\n").slice(1).join("\n\n")).sort()).toEqual(["Hello", "Hi", "Visible body"]);
     expect(h.mail.bodyReads).toBe(2);
   });
 

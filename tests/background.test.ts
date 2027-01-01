@@ -4497,7 +4497,7 @@ describe("the lock of new mail for other add-ons", () => {
     }
   });
 
-  it("is on new mail also while an earlier job still runs", async () => {
+  it("is on new mail also while earlier mail is being decided, and both are decided side by side", async () => {
     const { fake, http, answer, background, tags, arrive } = await setup();
     arrive();
     await settleUntil(() => http.requests.length > 0);
@@ -4505,9 +4505,11 @@ describe("the lock of new mail for other add-ons", () => {
     fake.folderMessages.set("f-inbox", [...(fake.folderMessages.get("f-inbox") ?? []), next]);
     background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, next.folder, { id: null, messages: [next] });
     await settleUntil(() => tags("f-inbox", 4).includes("lock1.0"));
-    expect(http.requests).toHaveLength(1);
-    answer();
     await settleUntil(() => http.requests.length === 2);
+    answer();
+    await settle();
+    await pass();
+    expect(tags("f-inbox", 4)).toEqual([]);
   });
 
   it.each([

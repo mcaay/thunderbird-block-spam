@@ -399,27 +399,24 @@ function need(): App {
 let sweepOnTick = false;
 
 /**
- * A job on mail, after the jobs before it: once the background is ready, while no reset runs and `wanted` says so, and
+ * A job on mail: once the background is ready, while no reset runs and `wanted` says so, and
  * only once the coverage of the scan was checked, because an account that came after the scan is not protected before
  * its own scan. The badge and the notification follow it.
  */
-function mailJob(run: (engine: Engine) => Promise<void>, key?: string, wanted: (state: AppState) => boolean = () => true): void {
-  queue.add(
-    () =>
-      withKeepAlive(async () => {
-        await ready;
-        if (app === null || resetting || !wanted(app.state)) {
-          return;
-        }
-        mail.resetCache();
-        if (!(await coverageChecked())) {
-          return;
-        }
-        await run(app.engine);
-        requestAttention("loud");
-      }),
-    key,
-  );
+function mailJob(run: (engine: Engine) => Promise<void>, wanted: (state: AppState) => boolean = () => true): () => Promise<void> {
+  return () =>
+    withKeepAlive(async () => {
+      await ready;
+      if (app === null || resetting || !wanted(app.state)) {
+        return;
+      }
+      mail.resetCache();
+      if (!(await coverageChecked())) {
+        return;
+      }
+      await run(app.engine);
+      requestAttention("loud");
+    });
 }
 
 function requestTick(startup = false, periodic = false): void {
@@ -427,15 +424,17 @@ function requestTick(startup = false, periodic = false): void {
     sweepOnTick = true;
   }
   // An alarm that was still set when the check every 5 minutes was switched off runs nothing.
-  mailJob(
-    async (engine) => {
-      // Read when the tick runs, so a tick that was already waiting picks it up too.
-      const sweep = sweepOnTick;
-      sweepOnTick = false;
-      await engine.tick({ sweep });
-    },
+  queue.add(
+    mailJob(
+      async (engine) => {
+        // Read when the tick runs, so a tick that was already waiting picks it up too.
+        const sweep = sweepOnTick;
+        sweepOnTick = false;
+        await engine.tick({ sweep });
+      },
+      (state) => !periodic || state.settings.periodicCheck,
+    ),
     "tick",
-    (state) => !periodic || state.settings.periodicCheck,
   );
 }
 
@@ -495,33 +494,47 @@ browser.messages.onNewMailReceived.addListener((folder, list) => {
     return;
   }
   const ref: FolderRef = { accountId, path: folder.path };
-  // Read now, and not when the jobs before this one are done: other add-ons wait only a second for the locks.
+  // Read now, and not when the mail before them is done: other add-ons wait only a second for the locks.
   const pages: MessageInfo[][] = [];
   const locks: Promise<number[]>[] = [];
+  let arrived: () => void = () => undefined;
+  let more = new Promise<void>((resolve) => (arrived = resolve));
   const read = (async () => {
     for await (const page of messagePages(list)) {
       pages.push(page);
       locks.push(lockNewMail(ref, page));
+      arrived();
     }
   })();
   read.catch(() => undefined); // The job below meets the error, after the pages before it.
-  mailJob((engine) =>
-    engine.handleNewMail(
-      ref,
-      (async function* () {
-        await read.catch(() => undefined);
-        yield* pages;
-        await read;
-      })(),
+  const handled = queue.addBeside(
+    mailJob((engine) =>
+      engine.handleNewMail(
+        ref,
+        // Each page as soon as Thunderbird gives it.
+        (async function* () {
+          const ended = read.then(() => true);
+          ended.catch(() => undefined);
+          for (let next = 0, last = false; ; ) {
+            while (next < pages.length) {
+              more = new Promise<void>((resolve) => (arrived = resolve));
+              yield pages[next++] ?? [];
+            }
+            if (last) {
+              return;
+            }
+            last = await Promise.race([ended, more.then(() => false)]);
+          }
+        })(),
+      ),
     ),
   );
   // A message that was left alone after all (protection was switched off, it arrived long ago) loses its lock here.
-  queue.add(async () => {
-    void read
-      .catch(() => undefined)
-      .then(() => Promise.all(locks))
-      .then((ids) => ids.flat().forEach((id) => lock.leave(id)));
-  });
+  void handled
+    .then(() => read)
+    .catch(() => undefined)
+    .then(() => Promise.all(locks))
+    .then((ids) => ids.flat().forEach((id) => app?.engine.decides(id) !== true && lock.leave(id)));
 });
 
 /** Whether new mail is locked until it is decided: for an add-on of the owner that is installed, or because the user wants it for others. */
@@ -1017,6 +1030,8 @@ async function coverAccounts(): Promise<void> {
   }
 }
 
+let covering: Promise<unknown> | null = null;
+
 /**
  * Runs coverAccounts before mail is handled. False when it failed: then no account can be shown to be covered (an
  * account or a Sent folder may have come since), so the job handles no mail and leaves it for the next check, which
@@ -1024,7 +1039,9 @@ async function coverAccounts(): Promise<void> {
  */
 async function coverageChecked(): Promise<boolean> {
   try {
-    await coverAccounts();
+    // One look for all the accounts whose mail comes at the same time.
+    covering ??= coverAccounts().finally(() => (covering = null));
+    await covering;
     return true;
   } catch (error) {
     console.warn("Block Spam: the scanned accounts could not be checked, so mail waits for the next check", error);

@@ -365,11 +365,11 @@ describe("decision for one message", () => {
       await h.engine.tick();
       // The lists still work there, and the other account still asks.
       expect(h.ai.calls).toHaveLength(1);
-      expect(h.mail.ids(JUNK1)).toEqual([stranger.id, blocked.id]);
+      expect(h.mail.ids(JUNK1).sort()).toEqual([stranger.id, blocked.id].sort());
       expect(h.mail.ids(INBOX2)).toEqual([other.id]);
       expect(h.log()).toMatchObject([
-        { sender: "x@unknown.example", outcome: "no-verdict", action: "junk", reason: "ai-off-account" },
         { sender: "cold@outreach.example", outcome: "blocked", action: "junk" },
+        { sender: "x@unknown.example", outcome: "no-verdict", action: "junk", reason: "ai-off-account" },
         { sender: "y@unknown.example", outcome: "passed" },
       ]);
       // The tick reads the headers of each message once to tell when it arrived; for the account kept away nothing more is read.
