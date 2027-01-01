@@ -39,6 +39,8 @@ export const KEY_TRUST_PASSES = "trustPasses";
 export const KEY_PENDING_DISPATCHES = "pendingDispatches";
 /** The tries and waits of messages that are not decided yet, by the identity of the message, see MessageTries. */
 export const KEY_TRIES = "messageTries";
+/** The replies that were moved away before the message they answer was found, see MovedReplies. */
+export const KEY_MOVED_REPLIES = "movedReplies";
 /**
  * Where a version before 2026-12-01 kept the server it learned for each account. Nothing is stored there any more:
  * the key is only removed from storage at the start (see AppState.load).

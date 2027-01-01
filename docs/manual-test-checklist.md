@@ -123,6 +123,7 @@ Pending for every provider. One Test and one real message each:
 
 ### B4. Mail sent from a phone
 
+- [ ] Receive spam that names an invented message in In-Reply-To. Expected: it goes to Spam as soon as the AI service answers, not after 10 minutes.
 - [ ] Send a message from the phone to a new address. Within 5 minutes of Thunderbird seeing it in the Sent folder, the recipient is on the white list (source "Sent mail").
 - [ ] Send from Thunderbird itself: the recipient is on the white list at once.
 - [ ] A company address is learned as its domain, a `gmail.com` address as the single address.

@@ -66,42 +66,6 @@ describe.each([
   ["with the background page kept between the checks", false],
   ["with the background page unloaded between the checks", true],
 ])("a message that waits, %s", (_name, unload) => {
-  it("scores a reply whose original message is not found at its third check, and not before", async () => {
-    let h = await ready();
-    const reply = h.mail.put(INBOX1, { author: "cold@outreach.example", date: arrived(h), headers: { "in-reply-to": ["<never-sent@outreach.example>"], references: ["<older@outreach.example>"] } });
-    h = await check(h, unload);
-    h = await check(h, unload);
-    expect(h.ai.calls).toHaveLength(0);
-    expect(h.log()).toEqual([]);
-    // The count is stored by the identity of the message: no sender and no subject.
-    expect(stored(h)).toEqual([[await processedId(reply), h.clock.now, { "reply-wait": 2 }]]);
-    expect(JSON.stringify(stored(h))).not.toContain("outreach");
-    h = await check(h, unload);
-    expect(h.ai.calls).toHaveLength(1);
-    expect(h.log()).toMatchObject([{ sender: "cold@outreach.example", outcome: "passed", reason: "ai-below" }]);
-    // Decided: what was counted for it went with its decision.
-    expect(stored(h)).toEqual([]);
-    // Recorded as handled: no later check asks again.
-    h = await check(h, unload);
-    expect(h.ai.calls).toHaveLength(1);
-  });
-
-  it("does not wait again when the decision of a reply is put off after its wait", async () => {
-    let h = await ready();
-    h.mail.put(INBOX1, { author: "cold@outreach.example", date: arrived(h), headers: { "in-reply-to": ["<never-sent@outreach.example>"] } });
-    h = await check(h, unload);
-    h = await check(h, unload);
-    // At the third check the text cannot be read: the decision waits for it, and no longer for the original message.
-    h.mail.failBody = true;
-    h = await check(h, unload);
-    expect(h.ai.calls).toHaveLength(0);
-    h.mail.failBody = false;
-    h = await check(h, unload);
-    expect(h.ai.calls).toHaveLength(1);
-    expect(h.log()).toMatchObject([{ sender: "cold@outreach.example", reason: "ai-below" }]);
-    expect(stored(h)).toEqual([]);
-  });
-
   it("scores a message whose text cannot be read at its last try, about a day later, without its text", async () => {
     let h = await ready();
     h.ai.replies["*"] = 0.97;
@@ -202,11 +166,11 @@ describe("the stored record of tries", () => {
     const tries = new MessageTries();
     expect(tries.changes(1)).toBeNull();
     expect(tries.last("a1 =aa", "unreadable", 3, 1)).toBe(false);
-    expect(tries.last("a1 =aa", "reply-wait", 3, 2)).toBe(false);
+    expect(tries.last("a1 =aa", "reply-check", 3, 2)).toBe(false);
     expect(tries.last("a1 =aa", "unreadable", 3, 3)).toBe(false);
     expect(tries.last("a1 =bb", "unreadable", 3, 4)).toBe(false);
     expect(tries.changes(5)).toEqual([
-      ["a1 =aa", 3, { unreadable: 2, "reply-wait": 1 }],
+      ["a1 =aa", 3, { unreadable: 2, "reply-check": 1 }],
       ["a1 =bb", 4, { unreadable: 1 }],
     ]);
     expect(tries.changes(5)).toBeNull();
@@ -217,18 +181,16 @@ describe("the stored record of tries", () => {
     tries.unsaved();
     expect(tries.changes(8)).toEqual([
       ["a1 =bb", 4, { unreadable: 1 }],
-      ["a1 =aa", 7, { "reply-wait": 1, unreadable: 1 }],
+      ["a1 =aa", 7, { "reply-check": 1, unreadable: 1 }],
     ]);
   });
 
   it("forgets what was counted for a decided message, and keeps that it answers the user's own", () => {
     const tries = new MessageTries();
-    tries.last("a1 =aa", "reply-wait", 3, 1);
-    tries.mark("a1 =aa", "awaited", 1);
+    tries.last("a1 =aa", "reply-check", 3, 1);
     tries.mark("a1 =aa", "own", 1);
     tries.last("a1 =aa", "sent", 3, 1);
-    tries.forget("a1 =aa", ["unreadable", "reply-incomplete", "reply-check", "reply-wait", "awaited"]);
-    expect(tries.marked("a1 =aa", "awaited")).toBe(false);
+    tries.forget("a1 =aa", ["unreadable", "reply-incomplete", "reply-check", "exclusion"]);
     expect(tries.marked("a1 =aa", "own")).toBe(true);
     expect(tries.changes(2)).toEqual([["a1 =aa", 1, { own: 1, sent: 1 }]]);
     tries.forget("a1 =aa", ["sent", "own"]);
@@ -270,9 +232,9 @@ describe("the stored record of tries", () => {
     for (let check = 1; check <= 6; check += 1) {
       const now = check * 5 * 60 * 1000;
       for (const id of ids.filter((item) => !decided.has(item))) {
-        if (tries.last(id, "reply-wait", 3, now)) {
+        if (tries.last(id, "reply-check", 3, now)) {
           decided.add(id);
-          tries.forget(id, ["reply-wait"]);
+          tries.forget(id, ["reply-check"]);
         }
       }
       if (check === 3) {
@@ -309,6 +271,11 @@ describe("the stored record of tries", () => {
 
   it("loads with the state, and a message another account holds is counted by itself", async () => {
     let h = await ready();
+    h.state.settings.neverSendReplies = true;
+    await h.state.saveSettings();
+    h.mail.findByMessageId = () => {
+      throw new Error("lookup failed");
+    };
     h.mail.put(INBOX1, { author: "cold@outreach.example", date: arrived(h), headers: { "in-reply-to": ["<a@outreach.example>"] } });
     h.mail.put(INBOX2, { author: "cold@outreach.example", date: arrived(h), headers: { "in-reply-to": ["<a@outreach.example>"] } });
     h = await check(h, true);
@@ -317,7 +284,7 @@ describe("the stored record of tries", () => {
     expect(state.tries.changes(h.clock.now)).toBeNull();
     h = await check(h, true);
     h = await check(h, true);
-    expect(h.ai.calls).toHaveLength(2);
+    expect((h.log() as LogEntry[]).map((entry) => entry.reason)).toEqual(["reply-unchecked", "reply-unchecked"]);
     expect((h.log() as LogEntry[]).map((entry) => entry.accountId).sort()).toEqual(["account1", "account2"]);
   });
 });

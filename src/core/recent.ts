@@ -122,16 +122,14 @@ export const TRIES_KEEP_DAYS = 30;
 /**
  * What is counted per message, check by check, up to a limit: "unreadable" (its sender, its encryption or its text
  * could not be read), "reply-incomplete" (a recipient of the user's message it answers could not be read),
- * "reply-check" (whether it answers one of the user's own could not be checked), "reply-wait" (the message it answers
- * was not found yet), "exclusion" (another add-on did not say whether it is excluded from AI), and for a sent message "sent" (its recipients could not be read by a watch).
+ * "reply-check" (whether it answers one of the user's own could not be checked), "exclusion" (another add-on did not say whether it is excluded from AI), and for a sent message "sent" (its recipients could not be read by a watch).
  */
-export type TryKind = "unreadable" | "reply-incomplete" | "reply-check" | "reply-wait" | "exclusion" | "sent";
+export type TryKind = "unreadable" | "reply-incomplete" | "reply-check" | "exclusion" | "sent";
 /**
- * What is remembered of a message: "awaited" (the message it answers was looked for at as many checks as intended,
- * so that a later try does not wait again) and "own" (it was found to answer one of the user's own messages, so that
- * a later try whose lookup fails still knows it).
+ * What is remembered of a message: "own" (it was found to answer one of the user's own messages, so that a later try
+ * whose lookup fails still knows it).
  */
-export type TryMark = "awaited" | "own";
+export type TryMark = "own";
 /**
  * How long an incoming message that could not be read waits before a check tries it again, by the number of its tries
  * that failed: 5 minutes, 15 minutes, an hour, 4 hours and 18 hours. Thunderbird or the server usually give the message
@@ -144,11 +142,11 @@ export const UNREADABLE_TRIES = UNREADABLE_WAITS_MS.length + 1;
 const WAIT_SLACK_MS = 60 * 1000;
 
 /** What the decision of an incoming message counts and remembers until the message is decided, */
-export const INCOMING_TRIES: readonly (TryKind | TryMark)[] = ["unreadable", "reply-incomplete", "reply-check", "reply-wait", "exclusion", "awaited"];
+export const INCOMING_TRIES: readonly (TryKind | TryMark)[] = ["unreadable", "reply-incomplete", "reply-check", "exclusion"];
 /** and what the Sent watch counts for a sent message until it is recorded. */
 export const SENT_TRIES: readonly (TryKind | TryMark)[] = ["sent"];
 
-const TRY_NAMES: ReadonlySet<string> = new Set<TryKind | TryMark>(["unreadable", "reply-incomplete", "reply-check", "reply-wait", "exclusion", "sent", "awaited", "own"]);
+const TRY_NAMES: ReadonlySet<string> = new Set<TryKind | TryMark>(["unreadable", "reply-incomplete", "reply-check", "exclusion", "sent", "own"]);
 
 /** A stored record of one message: its identity, when a check last touched it, and what is counted or remembered. */
 export type StoredTries = [id: string, time: number, counts: Record<string, number>];
@@ -258,10 +256,10 @@ export class MessageTries {
 
   /**
    * Whether the next check may decide a message that this one left open: not one that could not be read, which waits
-   * for its time, nor a reply that waits some checks for the message it answers.
+   * for its time.
    */
   nextDecides(id: string, now: number): boolean {
-    return this.unreadableDue(id, now) && this.records.get(id)?.counts.has("reply-wait") !== true;
+    return this.unreadableDue(id, now);
   }
 
   /** Remembers something of a message, unless the full record cannot take the message in. */
@@ -306,6 +304,80 @@ export class MessageTries {
   /** The record taken with `changes` could not be stored: the next write carries it. */
   unsaved(): void {
     this.changed = true;
+  }
+}
+
+/** For so long the message that a reply answers is looked for after the reply was moved away, see MovedReplies. */
+export const REPLY_WATCH_MS = 10 * 60 * 1000;
+/** A moved reply is not looked at again before this: what the decision did not find just now is not there yet. */
+const REPLY_PAUSE_MS = 60 * 1000;
+/** A moved reply that could not be looked at for this long (protection was off) is forgotten. */
+const REPLY_KEEP_MS = 24 * 60 * 60 * 1000;
+/** How many moved replies are kept at most: the oldest goes first. */
+export const MOVED_REPLIES_LIMIT = 200;
+
+/** A reply that a decision moved away before the message it answers was found: what finds it again, and no sender or subject. */
+export interface MovedReply {
+  accountId: string;
+  messageId: string;
+  /** Its identity (see processedId). */
+  copy: string;
+  /** When it was moved. */
+  time: number;
+  /** It was marked read when it was moved. */
+  markedRead: boolean;
+}
+
+function isMovedReply(value: unknown): value is MovedReply {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const item = value as Record<string, unknown>;
+  return (
+    ["accountId", "messageId", "copy"].every((field) => typeof item[field] === "string") &&
+    typeof item.time === "number" &&
+    Number.isFinite(item.time) &&
+    typeof item.markedRead === "boolean"
+  );
+}
+
+/**
+ * The replies that were moved away although the message they answer was not found (owner decision of 2027-01-01): it may
+ * be one the user sent from another device, which Thunderbird finds only once it has loaded its Sent folder. Each is
+ * looked at by the checks for REPLY_WATCH_MS, and once more after that, and comes back when the message turns up.
+ */
+export class MovedReplies {
+  private items: MovedReply[] = [];
+
+  /** The stored record, read leniently. */
+  load(value: unknown, now: number): void {
+    this.items = (Array.isArray(value) ? value.filter(isMovedReply) : []).filter((item) => now - item.time < REPLY_KEEP_MS).slice(-MOVED_REPLIES_LIMIT);
+  }
+
+  all(): readonly MovedReply[] {
+    return this.items;
+  }
+
+  /** Those to look at now. A time ahead of the clock (the clock was set back) counts as due. */
+  due(now: number): MovedReply[] {
+    return this.items.filter((item) => now < item.time || now - item.time >= REPLY_PAUSE_MS);
+  }
+
+  /** Whether this look at it is the last one. */
+  last(item: MovedReply, now: number): boolean {
+    return now < item.time || now - item.time >= REPLY_WATCH_MS;
+  }
+
+  /** The record with one more, for the store. */
+  add(item: MovedReply): MovedReply[] {
+    this.items = [...this.items.filter((known) => known.copy !== item.copy), item].slice(-MOVED_REPLIES_LIMIT);
+    return this.items;
+  }
+
+  /** The record without these copies, for the store. */
+  remove(copies: readonly string[]): MovedReply[] {
+    this.items = this.items.filter((item) => !copies.includes(item.copy));
+    return this.items;
   }
 }
 

@@ -1646,6 +1646,9 @@
   "reason_whitelisted": {
     "message": "The sender was added to the white list"
   },
+  "reason_reply_found": {
+    "message": "The message it answers was found in Thunderbird after it had been moved away, so it is back in the Inbox"
+  },
   "reason_failed": {
     "message": "The message could not be handled"
   },

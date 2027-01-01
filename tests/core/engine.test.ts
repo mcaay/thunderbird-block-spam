@@ -630,7 +630,7 @@ describe("fast path for new mail", () => {
       expect([h.postponed, h.decided]).toEqual([[id], [id]]);
     });
 
-    it("that nobody has to wait for it, when it cannot be read or waits some checks for the message it answers", async () => {
+    it("that nobody has to wait for it, when it cannot be read, nor for a reply, which is decided at once", async () => {
       const unread = await waiting((it) => (it.mail.failBody = true), { size: 2000 });
       expect([unread.h.postponed, unread.h.decided]).toEqual([[], [unread.id]]);
       const reply = await waiting(() => undefined, { headers: { "in-reply-to": ["<never-sent@prospect.example>"] } });

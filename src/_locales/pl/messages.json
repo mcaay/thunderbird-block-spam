@@ -1646,6 +1646,9 @@
   "reason_whitelisted": {
     "message": "Nadawca został dodany do białej listy"
   },
+  "reason_reply_found": {
+    "message": "Wiadomość, na którą odpowiada, znalazła się w Thunderbirdzie już po przeniesieniu tej odpowiedzi, więc wróciła ona do Odebranych"
+  },
   "reason_failed": {
     "message": "Nie udało się obsłużyć wiadomości"
   },

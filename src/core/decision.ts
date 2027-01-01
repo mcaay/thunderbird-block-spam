@@ -498,8 +498,8 @@ interface Layout {
 type ShownText = { kind: "text"; text: string } | { kind: "large" } | { kind: "encrypted" } | { kind: "unreadable" } | { kind: "unread" } | { kind: "untold" };
 
 /**
- * How often the decision waits for the message a reply answers, or for a reply whose lookup cannot be done or whose
- * original message's recipients cannot be read: the third time it decides. A message whose encryption, sender or text
+ * How often the decision waits for a reply whose lookup cannot be done or whose original message's recipients cannot be
+ * read: the third time it decides. A reply whose original message is not found does not wait (see unfoundReplies). A message whose encryption, sender or text
  * cannot be read waits longer, over about a day (UNREADABLE_TRIES in core/recent.ts, the checks wait between its tries).
  * The tries are counted per message in the stored record of tries (see MessageTries in core/recent.ts), by the
  * identity of the message, so that a background page that is unloaded between the checks goes on counting where it
@@ -542,23 +542,6 @@ function answersOwnMessage(state: AppState, copy: string, found: boolean, now: n
     state.tries.mark(copy, "own", now);
   }
   return found || state.tries.marked(copy, "own");
-}
-
-/**
- * Counts one more check of a reply whose original message is not found, and says whether it waited enough: true at
- * the third check, and at every later try of the same message, which a change
- * that defers its decision after the wait brings. Both are kept in the stored record of tries until the message is
- * decided.
- */
-function awaitedReply(state: AppState, copy: string, now: number): boolean {
-  if (state.tries.marked(copy, "awaited")) {
-    return true;
-  }
-  if (!state.tries.last(copy, "reply-wait", CHECK_TRIES, now)) {
-    return false;
-  }
-  state.tries.mark(copy, "awaited", now);
-  return true;
 }
 
 /** The longest Message-ID that is read: the longest line RFC 5322 allows, since an id is never folded. */
@@ -616,6 +599,8 @@ export function repliedIds(headers: Record<string, string[]>): string[] {
 
 /** Decisions that were not made: the message is left for the next check. See isDeferred. */
 const deferredEntries = new WeakSet<LogEntry>();
+/** Decisions about a reply none of whose original messages was found. See awaitsOriginal. */
+const unfoundReplies = new WeakSet<LogEntry>();
 /** The key of the black list entry an AI verdict names in the detail of its decision, see listedByVerdict. */
 const verdictEntries = new WeakMap<LogEntry, string>();
 
@@ -662,6 +647,15 @@ export function trustOnPass(entry: LogEntry, state: Pick<AppState, "entries" | "
  */
 export function isDeferred(entry: LogEntry): boolean {
   return deferredEntries.has(entry);
+}
+
+/**
+ * True for an entry of a decision that moved a reply away by an AI verdict or the setting for mail without one, although
+ * the message it answers was not found: it may be one of the user's own that Thunderbird has not loaded yet. The engine
+ * looks for it for a while and brings the reply back (see Engine.restoreReplies). Not for a move by the lists.
+ */
+export function awaitsOriginal(entry: LogEntry): boolean {
+  return unfoundReplies.has(entry) && (entry.outcome === "spam" || entry.outcome === "no-verdict") && (entry.action === "junk" || entry.action === "screening") && !entry.observed;
 }
 
 /** Reads the expensive parts of a message at most once. */
@@ -1737,11 +1731,12 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
       }
     }
     unfound = ids.length > 0 && !answersOwn;
-    if (unfound && listed() === null && !awaitedReply(state, copy, now())) {
-      // None of them is the user's own message yet: a message sent from another device is found only once Thunderbird
-      // has loaded its Sent folder. The decision waits, and the third time it goes on as before.
-      return defer();
+    if (unfound) {
+      unfoundReplies.add(entry);
     }
+    // A message of the user's own sent from another device is found only once Thunderbird has loaded its Sent folder. The
+    // decision does not wait for that (owner decision of 2027-01-01): spam that poses as a reply would lie in the Inbox
+    // meanwhile. When it moves the message, the engine goes on looking for the original (see awaitsOriginal).
     if (unfound && listed() === null && keepsUnfound()) {
       // The user keeps such replies away from AI services too: nothing is sent, and the message stays.
       return finish("no-verdict", "none", REASONS.replyNotFound, "");
@@ -2058,9 +2053,10 @@ type ReplyDeps = Pick<DecisionDeps, "state" | "mail" | "now" | "own" | "specialF
  * message of a sender on the white list in the reply's account. "none" when it names no other message, or when its
  * headers cannot be read (the text is then withheld anyway); "own" when it answers one of the user's (also one an
  * earlier decision found); "trusted" when it answers a message of a sender on the white list and none of the user's;
- * "unchecked" when the lookup failed; "missing" when none of the messages it names was found.
+ * "unchecked" when the lookup failed; "missing" when none of the messages it names was found. With `learn` the recipients of
+ * the user's own message are learned, as the decision learns them (see Engine.restoreReplies).
  */
-export async function replyOf(deps: ReplyDeps, message: MessageInfo, headers: Promise<Record<string, string[]>>): Promise<"none" | "own" | "trusted" | "unchecked" | "missing"> {
+export async function replyOf(deps: ReplyDeps, message: MessageInfo, headers: Promise<Record<string, string[]>>, learn = false): Promise<"none" | "own" | "trusted" | "unchecked" | "missing"> {
   let read: Record<string, string[]>;
   try {
     read = await headers;
@@ -2071,10 +2067,10 @@ export async function replyOf(deps: ReplyDeps, message: MessageInfo, headers: Pr
   if (ids.length === 0) {
     return "none";
   }
-  if (deps.state.tries.marked(await processedId(message), "own")) {
+  if (!learn && deps.state.tries.marked(await processedId(message), "own")) {
     return "own";
   }
-  const lookup = await learnRepliedTo(deps, message, ids, false, true);
+  const lookup = await learnRepliedTo(deps, message, ids, learn, true);
   return lookup.found ? "own" : lookup.trusted ? "trusted" : lookup.unchecked ? "unchecked" : "missing";
 }
 

@@ -18,6 +18,7 @@ import {
   KEY_LAST_COMMAND,
   KEY_LOG_META,
   KEY_META,
+  KEY_MOVED_REPLIES,
   KEY_PASSED,
   KEY_PENDING_DISPATCHES,
   KEY_PENDING_SENT,
@@ -38,8 +39,8 @@ import type { UnresolvedForwards } from "./problems";
 import type { KeyValueStore } from "./ports";
 import { ProcessedSet } from "./processed";
 import { REASONS } from "./reasons";
-import { INCOMING_TRIES, MessageTries, PassedIndex, PendingDispatches, ScoringCeiling, SENT_TRIES } from "./recent";
-import type { PendingDispatch } from "./recent";
+import { INCOMING_TRIES, MessageTries, MovedReplies, PassedIndex, PendingDispatches, ScoringCeiling, SENT_TRIES } from "./recent";
+import type { MovedReply, PendingDispatch } from "./recent";
 import {
   asArray,
   asRecord,
@@ -263,6 +264,8 @@ export class AppState {
   readonly ceiling = new ScoringCeiling();
   /** The tries and waits of messages that are not decided yet, kept under their own key, see MessageTries. */
   readonly tries = new MessageTries();
+  /** The replies moved away before the message they answer was found, kept under their own key, see MovedReplies. */
+  readonly movedReplies = new MovedReplies();
   /** The requests whose message is not logged yet, kept under their own key, see PendingDispatches. */
   private readonly pending = new PendingDispatches();
   /** Forwarded mail without its original sender that went to AI services, by the log. */
@@ -495,6 +498,7 @@ export class AppState {
     // The tries and waits of messages that are not decided yet: each check goes on where the one before it stopped,
     // also when the background page was unloaded in between.
     state.tries.load(raw[KEY_TRIES], now);
+    state.movedReplies.load(raw[KEY_MOVED_REPLIES], now);
     // What a version before 2026-12-01 learned about the server of each account: the server is read in each message
     // itself now (see receivingServer in core/authResults.ts), so the record goes. One that cannot be removed now
     // is tried again at the next start.
@@ -1015,6 +1019,18 @@ export class AppState {
       this.tries.unsaved();
       throw error;
     });
+  }
+
+  /** Notes a reply that was moved away before the message it answers was found. */
+  async noteMovedReply(reply: MovedReply): Promise<void> {
+    await this.put({ [KEY_MOVED_REPLIES]: this.movedReplies.add(reply) });
+  }
+
+  /** Forgets the moved replies that came back or are no longer looked for, by their identity. */
+  async forgetMovedReplies(copies: readonly string[]): Promise<void> {
+    if (copies.length > 0) {
+      await this.put({ [KEY_MOVED_REPLIES]: this.movedReplies.remove(copies) });
+    }
   }
 
   /** Removes the records older than 30 days; memory forgets them only once they are removed, so a failure is tried again. */

@@ -235,7 +235,7 @@ export type Outcome =
   | "spam" // AI score above the cutoff
   | "passed" // AI score at or below the cutoff
   | "no-verdict" // unknown sender, no AI verdict
-  | "released" // moved from a screening folder to the Inbox after whitelisting
+  | "released" // moved back to the Inbox: its sender was whitelisted, or the message it answers turned up
   | "error"; // the message could not be judged
 
 export type Action = "none" | "junk" | "screening" | "inbox";

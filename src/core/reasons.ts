@@ -110,7 +110,7 @@ export const REASONS = {
   replyToOwn: "reply-to-own",
   /** Whether the message answers one of the user's own could not be checked three times, and the user keeps such replies from AI services. */
   replyUnchecked: "reply-unchecked",
-  /** None of the messages a reply names was found at three checks, and the user keeps such replies from AI services. */
+  /** None of the messages a reply names was found, and the user keeps such replies from AI services. */
   replyNotFound: "reply-not-found",
   /** A reply to a message of a sender on the white list, from a sender on neither list, and the user keeps replies from AI services. */
   replyInTrustedThread: "reply-in-trusted-thread",
@@ -121,6 +121,8 @@ export const REASONS = {
   noScreeningFolder: "no-screening-folder",
   moveFailed: "move-failed",
   whitelisted: "whitelisted",
+  /** A reply was moved away before the message it answers was found, and that turned up: the reply is back in the Inbox. */
+  replyFound: "reply-found",
   /** The message could not be handled: the detail says why. */
   failed: "failed",
 } as const;

@@ -7,10 +7,10 @@ import { COMMANDS } from "./commandNames";
 import type { CommandName } from "./commandNames";
 import { applyCommand, commandEffect, commandTarget, isOwnCopy, undoneEntries } from "./commands";
 import type { CommandMessage, CommandPlan, UndoneEntry } from "./commands";
-import { attemptsDetail, barredDetail, barredReason, decideMessage, entryDetail, errorText, isDeferred, listedByVerdict, MessageReader, replyOf, scorePayload } from "./decision";
+import { attemptsDetail, awaitsOriginal, barredDetail, barredReason, decideMessage, entryDetail, errorText, isDeferred, listedByVerdict, MessageReader, replyOf, scorePayload } from "./decision";
 import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
-import { accountAsksAi, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders, uniqueFolders } from "./folders";
+import { accountAsksAi, accountProtected, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders, uniqueFolders } from "./folders";
 import { coAuthorsOf, forwardKeptAway, fromOfSeveral } from "./forward";
 import { authoredByUser, learnRecipientsOf, recipientsOf, sentCopyByUser, syncIdentities } from "./learning";
 import { entryKey, keyOf, matchRead, matchSender, sameEntry, writtenAt } from "./lists";
@@ -18,12 +18,13 @@ import { LOG_MESSAGE_ID_LIMIT, logEntry } from "./log";
 import { REASON_SENT_UNREADABLE, REASON_UNDECIDED, REASONS } from "./reasons";
 import { applyLogAction, expectsMove } from "./logAction";
 import type { LogAction, LogChange } from "./logAction";
-import { moveMessages } from "./move";
+import { MoveCancelled, moveMessages } from "./move";
 import { NOT_SPAM_SAMPLE_PAYLOAD, SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort } from "./ports";
 import { folderKey, FolderNotFound, sameFolder } from "./ports";
 import { legacyProcessedId, PROCESSED_KEEP_DAYS, processedId } from "./processed";
 import { forwardResolution, reserveThenCheck, SENT_TRIES } from "./recent";
+import type { MovedReply } from "./recent";
 import { isSpam } from "./score";
 import type { AppState, ProcessedKind } from "./state";
 import type { AccessPoint, Entry, FolderRef, ListName, LogEntry, MessageInfo, OutputCap, Scope, Sender, Settings, Target } from "./types";
@@ -623,6 +624,7 @@ export class Engine {
       await state.saveEntries();
     }
     await this.watchSentFolders(context);
+    await this.restoreReplies(context);
     if (state.settings.protection) {
       // Once a day, and at startup: reading the newest messages costs a read of each whole folder, which on a large
       // Inbox is too much to do at every check.
@@ -1096,6 +1098,105 @@ export class Engine {
     } finally {
       await state.markProcessedMany("in", old, now());
     }
+    // After the new mail, which is not to wait for it.
+    await this.restoreReplies(context);
+  }
+
+  /**
+   * Brings back the replies that a decision moved to Spam or a screening folder before the message they answer was found
+   * (owner decision of 2027-01-01, see MovedReplies), once it turns up: one the user sent from another device is found
+   * only when Thunderbird has loaded its Sent folder. Nothing while protection is off or in observation mode.
+   */
+  private async restoreReplies(context: Context): Promise<void> {
+    const { state, now } = this.deps;
+    const settled: string[] = [];
+    for (const reply of state.movedReplies.due(now())) {
+      if (!this.restoresNow(reply.accountId)) {
+        continue;
+      }
+      const last = state.movedReplies.last(reply, now());
+      const done = await this.restoreReply(context, reply).catch((error: unknown) => {
+        this.warn("A reply that was moved away could not be looked at again", error);
+        return false;
+      });
+      if (done || last) {
+        settled.push(reply.copy);
+      }
+    }
+    // Not stored, a reply that came back is only looked for once more after a restart, and no longer found in Spam.
+    await state.forgetMovedReplies(settled).catch((error: unknown) => this.warn("The record of moved replies could not be stored", error));
+  }
+
+  private restoresNow(accountId: string): boolean {
+    const { settings } = this.deps.state;
+    return settings.protection && !settings.observation && accountProtected(settings, accountId);
+  }
+
+  /**
+   * Looks at one moved reply again. It comes back when the decision would leave it alone by now: its sender is on the
+   * white list (also as a recipient of the message just found) and the server did not fail it, or the user keeps
+   * replies away from AI services and it answers a message of the user's own or of a sender on the white list. What the
+   * AI verdict put on the black list for its sender goes then. True when nothing is left to do for it.
+   */
+  private async restoreReply(context: Context, reply: MovedReply): Promise<boolean> {
+    const { state, mail, now } = this.deps;
+    const { accountId } = reply;
+    const inbox = context.inbox(accountId);
+    if (inbox === null) {
+      return true;
+    }
+    const screening = state.settings.screeningFolders.filter((folder) => folder.accountId === accountId);
+    const away = (folder: FolderRef): boolean => context.isJunk(folder) || screening.some((item) => sameFolder(item, folder));
+    const found = await this.matchingCopies(accountId, reply.messageId, reply.copy, away, 1, [context.junk(accountId), ...screening]);
+    const message = found === "ambiguous" ? undefined : found[0];
+    if (message === undefined) {
+      return false; // the user moved it, or Thunderbird does not show it in its new folder yet
+    }
+    const reader = new MessageReader(mail, message, () => state.serverDomains);
+    const specialFolders = { sent: context.sentDefaults, inbox: context.inboxes, junk: context.junkFolders };
+    const answers = await replyOf({ state, mail, now, own: context.own, specialFolders }, message, reader.headers(), true);
+    const effective = await reader.effectiveSender(state, false, context.own);
+    const { sender } = effective;
+    const deciding = (): Entry | null => (sender === null ? null : matchSender(state.entries, sender, accountId));
+    /** Blocked by anybody but an AI verdict: the user wants it where it is. */
+    const blocked = (): boolean => {
+      const entry = deciding();
+      return entry?.list === "black" && entry.source !== "ai";
+    };
+    if (blocked()) {
+      return true;
+    }
+    const kept = state.settings.neverSendReplies && (answers === "own" || answers === "trusted");
+    const white = deciding();
+    if (!kept && (white?.list !== "white" || effective.recovered === true || (await reader.failedVerification(effective, true)) !== null)) {
+      return false;
+    }
+    for (let entry = deciding(); entry !== null && entry.list === "black" && entry.source === "ai"; entry = deciding()) {
+      const held = state.entriesAt([keyOf(entry)]);
+      state.removeEntry(keyOf(entry));
+      await state.saveEntriesOrPutBack(held);
+    }
+    try {
+      // Mail that Block Spam marked read when it moved it is unread again.
+      await moveMessages(mail, [message], inbox, reply.markedRead ? false : null, () => this.restoresNow(accountId) && !blocked());
+    } catch (error) {
+      if (error instanceof MoveCancelled) {
+        return false;
+      }
+      throw error;
+    }
+    await state.log(
+      logEntry(message, now(), context.accountName(accountId), {
+        sender: sender?.address ?? "",
+        via: effective.forwarder ?? "",
+        outcome: "released",
+        action: "inbox",
+        reason: answers === "own" || answers === "trusted" ? REASONS.replyFound : REASONS.whitelisted,
+        detail: white?.list === "white" ? entryDetail(white) : "",
+        ...copyOf(message, reply.copy),
+      }),
+    );
+    return true;
   }
 
   /**
@@ -1164,6 +1265,13 @@ export class Engine {
       // The verdict had put the sender on the black list before the move was called off: that is logged as the
       // decision it is, with the message left where it is, so that the Log names the entry and Trust takes it back.
       entry = { ...entry, action: "none" };
+    }
+    if (awaitsOriginal(entry)) {
+      // Asked before the copy below is made, which is no longer the entry of the decision. One that cannot be stored is
+      // still looked for until the background page is unloaded.
+      await state
+        .noteMovedReply({ accountId: message.accountId, messageId: message.headerMessageId, copy: id, time: now(), markedRead: entry.markedRead === true })
+        .catch((error: unknown) => this.warn("A reply that was moved away could not be noted", error));
     }
     // Where the mail went, as noted while it was sent. The exact copy, so that the log's actions and "Show message"
     // act on this message and on no other.

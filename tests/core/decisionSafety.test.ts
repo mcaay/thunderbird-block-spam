@@ -823,9 +823,9 @@ describe("a reply from an unknown sender", () => {
     expect(h.state.entries.has(entryKey("domain", "evil.example", "all"))).toBe(false);
     expect(h.state.entries.has(entryKey("domain", "crook.example", "all"))).toBe(false);
     expect(h.log().map((entry) => [entry.sender, entry.reason])).toEqual([
-      ["anna@client.example", "white-domain"],
       ["eve@evil.example", "ai-below"],
       ["mallory@crook.example", "ai-below"],
+      ["anna@client.example", "white-domain"],
     ]);
   });
 
@@ -848,8 +848,8 @@ describe("a reply from an unknown sender", () => {
     await h.engine.tick();
     expect(h.state.entries.get(entryKey("domain", "evil.example", "all"))).toBeUndefined();
     expect(h.log().map((entry) => [entry.sender, entry.outcome, entry.reason])).toEqual([
-      ["anna@verified.example", "trusted", "white-domain"],
       ["attacker@evil.example", "passed", "ai-below"],
+      ["anna@verified.example", "trusted", "white-domain"],
     ]);
   });
 
@@ -963,7 +963,7 @@ describe("a reply from an unknown sender", () => {
     for (let tick = 0; tick < 3; tick += 1) {
       await h.engine.tick();
     }
-    // Not found: each waits for its three checks, and is then scored as before.
+    // Not found: each is scored as other mail.
     expect(h.ai.calls).toHaveLength(4);
     expect(h.log().filter((entry) => entry.sender.startsWith("eve@")).map((entry) => [entry.sender, entry.reason])).toEqual(replies.map(([author]) => [author, "ai-below"]));
   });
@@ -975,8 +975,6 @@ describe("a reply from an unknown sender", () => {
     h.state.addEntry({ list: "white", kind: "domain", value: "client.example", scope: "all", source: "sent" }, 1);
     const client = h.mail.put(INBOX1, { author: "anna@client.example", date: h.clock.now - 30 * DAY });
     const reply = h.mail.put(INBOX1, { author: "eve@other.example", date: arrived(h), headers: { "in-reply-to": [`<${client.headerMessageId}>`] } });
-    await h.engine.tick();
-    await h.engine.tick();
     // Switched on while the reply is read for its request, after the lookup left the client's message out.
     const body = h.mail.bodyText.bind(h.mail);
     h.mail.bodyText = async (id) => {
@@ -991,7 +989,7 @@ describe("a reply from an unknown sender", () => {
     await h.engine.tick();
     expect(h.ai.calls).toHaveLength(0);
     expect(h.log()).toMatchObject([{ sender: "eve@other.example", outcome: "no-verdict", reason: "reply-in-trusted-thread" }]);
-    // Off, such a reply is scored after its three checks, as before.
+    // Off, such a reply is scored as other mail.
     h.state.settings.neverSendReplies = false;
     h.mail.bodyText = body;
     h.mail.put(INBOX1, { author: "zed@third.example", date: arrived(h), headers: { "in-reply-to": [`<${client.headerMessageId}>`] } });
@@ -1055,12 +1053,9 @@ describe("a reply from an unknown sender", () => {
     expect(row).toMatchObject({ sender: "eve@other.example", outcome: "no-verdict", action: "none", reason: "reply-unchecked" });
     expect(fittingAction(row)).toBe("block");
     expect(secondAction(row)).toBe("trust");
-    // Off, a lookup that fails is a message not found, as before: it waits, and the third check scores it.
+    // Off, a lookup that fails is a message not found: it is scored at once.
     h.state.settings.neverSendReplies = false;
     h.mail.put(INBOX1, { author: "zed@third.example", date: arrived(h), headers: { "in-reply-to": ["<unknown@mycompany.example>"] } });
-    await h.engine.tick();
-    await h.engine.tick();
-    expect(h.ai.calls).toHaveLength(0);
     await h.engine.tick();
     expect(h.ai.calls).toHaveLength(1);
   });
@@ -1089,31 +1084,19 @@ describe("a reply from an unknown sender", () => {
     ]);
   });
 
-  it("waits while the message it answers is not found, and the third check scores it as before", async () => {
+  it("is scored at once when the message it answers is not found, so that spam posing as a reply does not stay in the Inbox", async () => {
     const h = await ready();
-    h.mail.put(INBOX1, { author: "cold@outreach.example", date: arrived(h), headers: { "in-reply-to": ["<never-sent@outreach.example>"] } });
-    await h.engine.tick();
-    await h.engine.tick();
-    expect(h.ai.calls).toHaveLength(0);
-    expect(h.log()).toEqual([]);
-    await h.engine.tick();
+    h.ai.replies["*"] = 0.99;
+    const spam = h.mail.put(INBOX1, { author: "cold@outreach.example", date: arrived(h), headers: { "in-reply-to": ["<never-sent@outreach.example>"] } });
+    await h.engine.handleNewMail(INBOX1, (async function* () {
+      yield [spam];
+    })());
     expect(h.ai.calls).toHaveLength(1);
-    expect(h.log()[0]).toMatchObject({ sender: "cold@outreach.example", reason: "ai-below" });
+    expect(h.mail.ids(JUNK1)).toEqual([spam.id]);
+    expect(h.log()).toMatchObject([{ sender: "cold@outreach.example", outcome: "spam", action: "junk" }]);
   });
 
-  it("finds the user's message sent from another device once its Sent folder is loaded, within the three checks", async () => {
-    const h = await ready();
-    h.mail.put(INBOX1, { author: "eve@other.example", date: arrived(h), headers: { "in-reply-to": ["<from-phone@mycompany.example>"] } });
-    await h.engine.tick();
-    await h.engine.tick();
-    // Thunderbird loads the Sent folder that holds the user's message only now.
-    h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["anna@client.example"], date: h.clock.now - DAY, headerMessageId: "from-phone@mycompany.example" });
-    await h.engine.tick();
-    expect(h.ai.calls).toHaveLength(0);
-    expect(h.log()).toMatchObject([{ sender: "eve@other.example", outcome: "no-verdict", reason: "reply-to-own" }]);
-  });
-
-  it("with replies whose original message is not found kept from AI services, leaves such a reply where it is after three checks and offers Block and Trust", async () => {
+  it("with replies whose original message is not found kept from AI services, leaves such a reply where it is and offers Block and Trust", async () => {
     const h = await ready();
     h.ai.replies["*"] = 0.97;
     h.state.settings.noVerdictAction = "junk";
@@ -1122,12 +1105,10 @@ describe("a reply from an unknown sender", () => {
     // A message that names no other one is scored as before.
     h.mail.put(INBOX1, { author: "new@prospect.example", date: arrived(h) });
     await h.engine.tick();
-    await h.engine.tick();
-    expect(h.log().map((entry) => entry.sender)).toEqual(["new@prospect.example"]);
-    await h.engine.tick();
+    expect(h.log().map((entry) => entry.sender)).toEqual(["cold@outreach.example", "new@prospect.example"]);
     expect(h.ai.calls).toHaveLength(1);
     expect(h.mail.ids(INBOX1)).toContain(msg.id);
-    const row = h.log().at(-1) as LogEntry;
+    const row = h.log()[0] as LogEntry;
     expect(row).toMatchObject({ sender: "cold@outreach.example", outcome: "no-verdict", action: "none", reason: "reply-not-found" });
     expect(row.sentTo).toBeUndefined();
     expect(fittingAction(row)).toBe("block");
@@ -1142,22 +1123,19 @@ describe("a reply from an unknown sender", () => {
       }
       return body(id);
     };
-    for (let tick = 0; tick < 4; tick += 1) {
+    for (let tick = 0; tick < 2; tick += 1) {
       await h.engine.tick();
     }
     expect(h.ai.calls).toHaveLength(1);
     expect(h.log().at(-1)).toMatchObject({ sender: "zed@third.example", reason: "reply-not-found" });
   });
 
-  it("scores a reply whose original message is not found after its three checks while the switch for replies is off, even with the option to keep such replies on", async () => {
+  it("scores a reply whose original message is not found while the switch for replies is off, even with the option to keep such replies on", async () => {
     const h = await ready();
     h.ai.replies["*"] = 0.97;
     h.state.settings.neverSendReplies = false;
     (h.state.settings as unknown as Record<string, unknown>).keepUnfoundReplies = true;
     const msg = h.mail.put(INBOX1, { author: "cold@outreach.example", date: arrived(h), headers: { references: ["<never-sent@outreach.example>"] } });
-    await h.engine.tick();
-    await h.engine.tick();
-    expect(h.ai.calls).toHaveLength(0);
     await h.engine.tick();
     expect(h.ai.calls).toHaveLength(1);
     expect(h.mail.ids(INBOX1)).not.toContain(msg.id);
