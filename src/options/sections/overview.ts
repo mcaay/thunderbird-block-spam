@@ -359,7 +359,7 @@ export function overviewSection(shell: Shell): Section {
             ? []
             : [scanning ? tn("warnScanWaitingRunning", waiting.length, waiting.join(", ")) : tn("warnScanWaiting", waiting.length, waiting.join(", "))]),
           ...(nothing.length === 0 ? [] : [tn("scanNothingFound", nothing.length, nothing.join(", "))]),
-          ...(noSentNames.length === 0 ? [] : [tn("scanNoSentFolder", noSentNames.length, noSentNames.join(", "), t("catLearning"), t("sentFoldersTitle"))]),
+          ...(noSentNames.length === 0 ? [] : [tn("scanNoSentWaits", noSentNames.length, noSentNames.join(", "), t("catLearning"), t("sentFoldersTitle"))]),
         ].join(" ");
         const scanButton: HTMLButtonElement = button(t(nothing.length > 0 || noSent.length > 0 ? "scanAgain" : "scanStart"), () => void whileBusy(scanButton, () => guard(startFullScan)));
         scanButton.dataset.focus = "scan-first";

@@ -920,6 +920,15 @@
   "scanNoSentFolder_many": {
     "message": "Thunderbird knows no Sent folder of $2, so the people you write to from them are not learned. If you send mail from them, choose their Sent folders under $3, $4, and scan again."
   },
+  "scanNoSentWaits_one": {
+    "message": "$2 is not protected yet: Thunderbird knows no Sent folder of it, so no scan can learn whom you write to from it. Its new mail is not checked, sent to an AI service or moved until you choose that folder under $3, $4, or protect the account without the scan."
+  },
+  "scanNoSentWaits_few": {
+    "message": "$2 are not protected yet: Thunderbird knows no Sent folder of them, so no scan can learn whom you write to from them. Their new mail is not checked, sent to an AI service or moved until you choose their Sent folders under $3, $4, or protect the accounts without the scan."
+  },
+  "scanNoSentWaits_many": {
+    "message": "$2 are not protected yet: Thunderbird knows no Sent folder of them, so no scan can learn whom you write to from them. Their new mail is not checked, sent to an AI service or moved until you choose their Sent folders under $3, $4, or protect the accounts without the scan."
+  },
   "newAccountsAiLabel": {
     "message": "Ask AI services about mail of accounts I add later"
   },

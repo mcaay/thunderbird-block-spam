@@ -920,6 +920,15 @@
   "scanNoSentFolder_many": {
     "message": "Thunderbird nie zna folderów wysłanej poczty kont $2, więc osoby, do których z nich piszesz, nie są poznane. Jeśli wysyłasz z nich pocztę, wybierz ich foldery w panelu $3, w części $4, i przeskanuj ponownie."
   },
+  "scanNoSentWaits_one": {
+    "message": "Konto $2 nie jest jeszcze chronione: Thunderbird nie zna jego folderu wysłanej poczty, więc żadne skanowanie nie dowie się, do kogo z niego piszesz. Jego nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona, dopóki nie wybierzesz tego folderu w panelu $3, w części $4, albo nie włączysz ochrony bez skanowania."
+  },
+  "scanNoSentWaits_few": {
+    "message": "Konta $2 nie są jeszcze chronione: Thunderbird nie zna ich folderów wysłanej poczty, więc żadne skanowanie nie dowie się, do kogo z nich piszesz. Ich nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona, dopóki nie wybierzesz tych folderów w panelu $3, w części $4, albo nie włączysz ochrony bez skanowania."
+  },
+  "scanNoSentWaits_many": {
+    "message": "Konta $2 nie są jeszcze chronione: Thunderbird nie zna ich folderów wysłanej poczty, więc żadne skanowanie nie dowie się, do kogo z nich piszesz. Ich nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona, dopóki nie wybierzesz tych folderów w panelu $3, w części $4, albo nie włączysz ochrony bez skanowania."
+  },
   "newAccountsAiLabel": {
     "message": "Pytaj usługi AI o pocztę kont, które dodam później"
   },

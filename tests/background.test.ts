@@ -3074,6 +3074,96 @@ describe("the scan of the sent mail, remembered", () => {
     expect(http.requests).toHaveLength(1);
   });
 
+  describe("with a second account that has an Inbox and no Sent folder", () => {
+    const folder = (path: string, specialUse: string[] = []) => ({ id: `s${path}`, accountId: "account2", name: path.slice(1), path, specialUse });
+    async function second(settings: Partial<Settings>, scanned: object[] = READ_SENT) {
+      const now = Date.now();
+      const point = accessPoint({ id: "ai", type: "openai-chat", endpoint: COLLECTOR });
+      const fake = new FakeBrowser({
+        [KEY_SETTINGS]: { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000, ...settings },
+        [KEY_ACCESS_POINTS]: [point],
+        [KEY_META]: { lastTick: now - 1000, hostId: "urn:uuid:host", scanned, scanFrom: null, mailConsentSeen: false },
+      });
+      fake.granted.add("https://collector.example/*");
+      fake.folderMessages.set("f-sent", [sent(1)]);
+      fake.extraFolders.push(...([folder("/INBOX", ["inbox"]), folder("/Copies")] as tb.MailFolder[]));
+      const list = fake.api.accounts.list;
+      fake.api.accounts.list = (async () => [...(await list()), { id: "account2", name: "Shop", type: "imap", identities: [] }]) as never;
+      const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.1" } }] }));
+      const background = await loadBackground(fake, http.fetch);
+      await settle();
+      let next = 40;
+      return {
+        fake,
+        background,
+        shop: () => (fake.storage[KEY_SETTINGS] as Settings).accountSwitches.find((item) => item.accountId === "account2"),
+        scan: async () => {
+          await background.send("startScan", { from: null, to: null });
+          await settle();
+        },
+        /** Whether its new mail goes to the AI service. */
+        handled: async () => {
+          const before = http.requests.length;
+          const message = { ...FakeBrowser.header((next += 1), `Pitch <pitch@vendor${next}.example>`), folder: folder("/INBOX", ["inbox"]), date: new Date(Date.now() + 1000) } as tb.MessageHeader;
+          fake.folderMessages.set("s/INBOX", [message]);
+          background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, message.folder, { id: null, messages: [message] });
+          await settle();
+          return http.requests.length > before;
+        },
+      };
+    }
+
+    it("lets it wait while complete scans read the other accounts, until a Sent folder of it is chosen and read", async () => {
+      const { fake, background, shop, scan, handled } = await second({});
+      expect(shop()).toMatchObject({ on: false, scan: "waiting" });
+      await scan();
+      expect(await scanComplete(background)).toBe(true);
+      expect(shop()).toMatchObject({ on: false, scan: "waiting" });
+      expect(await handled()).toBe(false);
+      fake.folderMessages.set("s/Copies", [{ ...sent(2), folder: folder("/Copies") } as never]);
+      expect(await background.send("updateSettings", { patch: { sentFoldersAdded: [{ accountId: "account2", path: "/Copies" }] } })).toMatchObject({ ok: true });
+      await settle();
+      expect(meta(fake).scanned).toContainEqual({ accountId: "account2", folders: ["/Copies"] });
+      expect(shop()).toEqual({ accountId: "account2", on: true, at: expect.any(Number) });
+      expect(await handled()).toBe(true);
+    });
+
+    it("protects it from the click that switches protection on for it, and keeps it so", async () => {
+      const { background, shop, scan, handled } = await second({});
+      await background.send("setAccountProtection", { accountId: "account2", on: true });
+      expect(await handled()).toBe(true);
+      // Switched off and on again: one click is enough.
+      await background.send("setAccountProtection", { accountId: "account2", on: false });
+      expect(await handled()).toBe(false);
+      await background.send("setAccountProtection", { accountId: "account2", on: true });
+      expect(await handled()).toBe(true);
+      await scan();
+      expect(shop()).toMatchObject({ on: true });
+      expect(await handled()).toBe(true);
+      expect(await scanComplete(background)).toBe(true);
+    });
+
+    it("lets it wait also after the first complete scan, when nothing was protected before", async () => {
+      const { background, shop, handled } = await second({ protection: false, protectionOnAt: null }, []);
+      expect(shop()).toBeUndefined();
+      await background.send("protectAfterScan", {});
+      await settle();
+      expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { scanComplete: true } });
+      expect(shop()).toMatchObject({ on: false, scan: "waiting" });
+      expect(await handled()).toBe(false);
+    });
+
+    it.each([
+      ["a complete scan recorded it before", [...READ_SENT, { accountId: "account2", folders: [] }]],
+      ["it was protected before the first complete scan", []],
+    ])("takes no protection away from it that it has: %s", async (_, scanned) => {
+      const { shop, scan, handled } = await second({}, scanned);
+      await scan();
+      expect(shop()).toBeUndefined();
+      expect(await handled()).toBe(true);
+    });
+  });
+
   it("announces an account whose earlier scan read only some of its Sent folders, when it becomes protected after its scan or when the unread folder goes", async () => {
     const now = Date.now();
     // An earlier scan read /Sent of the account; its second Sent folder gave nothing, so it waited and never sent.
