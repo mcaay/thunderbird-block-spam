@@ -11,6 +11,7 @@ import { REASON_SENT_UNREADABLE, REASON_UNCONFIRMED, REASON_UNDECIDED, REASONS }
 
 interface Box {
   id: string;
+  area: string;
   label: string;
   role: string;
   where: string;
@@ -20,11 +21,15 @@ interface Box {
   keys?: string[];
   api?: string[];
   reasons?: string[];
-  goto?: string[];
   src: [string, string][];
 }
-interface View {
-  id: string;
+interface Group {
+  title: string;
+  columns: string[][];
+}
+interface Flow {
+  layout: { above: Group[]; belt: [string, number][]; below: Group[]; main: string[][] };
+  areas: { id: string; title: string }[];
   boxes: Box[];
   links: [string, string, string?][];
 }
@@ -43,9 +48,19 @@ function script(id: string): string {
   return open === null ? "" : page.slice(start, page.indexOf("</script>", start));
 }
 
-const flow = JSON.parse(script("flow")) as { questions: [string, string][]; views: View[] };
-const boxes = flow.views.flatMap((view) => view.boxes.map((box) => ({ ...box, at: `${view.id}/${box.id}` })));
-const addresses = new Set([...flow.views.map((view) => view.id), ...boxes.map((box) => box.at)]);
+const flow = JSON.parse(script("flow")) as Flow;
+const { boxes, links } = flow;
+const ids = new Set(boxes.map((box) => box.id));
+
+/** Every box that the arrows lead to from these, also against their direction when `back` is true. */
+function reached(from: readonly string[], back: boolean): Set<string> {
+  const found = new Set(from);
+  for (const id of found) {
+    links.filter(([start]) => start === id).forEach(([, end]) => found.add(end));
+    links.filter(([, end]) => back && end === id).forEach(([start]) => found.add(start));
+  }
+  return found;
+}
 const onPage = (field: "hosts" | "permissions" | "keys" | "api" | "reasons"): string[] => [...new Set(boxes.flatMap((box) => box[field] ?? []))].sort();
 const sorted = (values: Iterable<string>): string[] => [...new Set(values)].sort();
 
@@ -56,15 +71,37 @@ const code = (readdirSync(path.join(root, "src"), { recursive: true }) as string
   .join("\n");
 
 describe("the page with the logic flow", () => {
-  it("has views and boxes that lead somewhere", () => {
-    expect(addresses.size).toBe(flow.views.length + boxes.length);
+  it("has boxes of a known kind, and arrows between boxes that exist", () => {
+    expect(ids.size).toBe(boxes.length);
     const broken = [
-      ...flow.questions.map(([, to]) => to).filter((to) => !addresses.has(to)),
-      ...boxes.flatMap((box) => (box.goto ?? []).filter((to) => !flow.views.some((view) => view.id === to)).map((to) => `${box.at} to ${to}`)),
-      ...flow.views.flatMap((view) => view.links.flatMap(([from, to]) => [from, to]).filter((id) => !view.boxes.some((box) => box.id === id)).map((id) => `${view.id}/${id}`)),
-      ...boxes.filter((box) => !/^[a-zA-Z]+$/.test(box.id) || !["local", "server", "third", "click"].includes(box.where) || !["start", "question", "step", "end", "store"].includes(box.role)).map((box) => box.at),
+      ...links.flatMap(([from, to]) => [from, to]).filter((id) => !ids.has(id)),
+      // "_" would split the names Pele gives to the arrows.
+      ...boxes.filter((box) => !/^[a-zA-Z0-9]+$/.test(box.id) || !["local", "server", "third", "click"].includes(box.where) || !["start", "question", "step", "end", "store"].includes(box.role)).map((box) => box.id),
+      ...boxes.filter((box) => !flow.areas.some((area) => area.id === box.area)).map((box) => `${box.id} in ${box.area}`),
     ];
     expect(broken).toEqual([]);
+    expect(new Set(links.map(([from, to]) => `${from} ${to}`)).size).toBe(links.length);
+  });
+
+  it("is one graph: no box stands alone, and each is reached from a start", () => {
+    expect([...ids].filter((id) => !links.some(([from, to]) => from === id || to === id))).toEqual([]);
+    expect([...ids].filter((id) => !reached(["incoming"], true).has(id))).toEqual([]);
+    const starts = boxes.filter((box) => box.role === "start").map((box) => box.id);
+    expect([...ids].filter((id) => !reached(starts, false).has(id))).toEqual([]);
+    // A question has more than one answer, and each answer says what it is.
+    expect(boxes.filter((box) => box.role === "question" && (links.filter(([from]) => from === box.id).length < 2 || links.some(([from, , word]) => from === box.id && word === undefined))).map((box) => box.id)).toEqual([]);
+  });
+
+  it("gives every area and every box one place, and a main path along arrows", () => {
+    const { above, belt, below, main } = flow.layout;
+    const placed = [...above, ...below].flatMap((group) => group.columns.flat());
+    expect([...placed].sort()).toEqual(flow.areas.filter((area) => area.title !== "").map((area) => area.id).sort());
+    const open = flow.areas.filter((area) => area.title === "").map((area) => area.id);
+    expect(boxes.filter((box) => open.includes(box.area)).map((box) => box.id).sort()).toEqual(belt.map(([id]) => id).sort());
+    expect(main.flatMap((path) => path.slice(1).map((id, index) => `${path[index]} ${id}`)).filter((step) => !links.some(([from, to]) => `${from} ${to}` === step))).toEqual([]);
+    // The steps of an incoming message are numbered without a gap, in the order they stand.
+    const steps = (above[0]?.columns.flat() ?? []).map((id) => flow.areas.find((area) => area.id === id)?.title.split(" ")[0]);
+    expect(steps).toEqual(steps.map((_, index) => String(index + 1)));
   });
 
   it("points every box to a file and a name that exist", () => {
@@ -77,7 +114,7 @@ describe("the page with the logic flow", () => {
           }
           return !new RegExp(`(?<![\\w$-])${name.replace(/[$.*+?()[\]{}|\\]/g, "\\$&")}(?![\\w$-])`).test(sources.get(file) ?? "");
         })
-        .map(([file, name]) => `${box.at}: ${name} in ${file}`),
+        .map(([file, name]) => `${box.id}: ${name} in ${file}`),
     );
     expect(gone).toEqual([]);
     expect(boxes.filter((box) => box.src.length === 0)).toEqual([]);
