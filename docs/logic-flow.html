@@ -1046,7 +1046,7 @@
       "note": "by patterns, and they miss things. Above 5 MB, or not readable in 8 tries: without the text",
       "role": "step",
       "where": "local",
-      "text": "Addresses, subject, date and the start of the text, with codes, passwords and the secret parts of links taken out as far as they are recognized. When the text turns out to be encrypted only now, the message stays and is not sent.",
+      "text": "Addresses, subject, date and the start of the text, with codes, passwords and the secret parts of links taken out as far as they are recognized. When it turns out only now that the text is encrypted, the message stays and is not sent.",
       "weak": "An encrypted part that the structure of the message does not show is noticed only here. When no AI service can be asked, such a message can move like other mail without a verdict. Above 5 MB it can go to a service, without its text.",
       "limit": "Above 5 MB (5 x 1024 x 1024 bytes), or when the message contradicts itself about its format, the text is left out. When only the text cannot be read, it is left out after the last try. When the message got a score, the Log says which of these it was.",
       "parts": [
@@ -1962,7 +1962,7 @@
       "parts": [
         { "title": "What the file says about scans", "text": "When it holds a finished scan, an account or Sent folder here that this scan did not read is not protected until its own scan is done. That scan starts by itself. An account you protected without a scan stays protected. When the file holds no finished scan for your accounts while protection is on, its services arrive switched off, and mail without a verdict that stayed where it was goes on staying. The report says so." }
       ],
-      "src": [["src/core/exportImport.ts", "applyImport"], ["src/background.ts", "endKeptSessions"]]
+      "src": [["src/core/exportImport.ts", "applyImport"], ["src/background.ts", "endKeptSessions"], ["src/background.ts", "coverAccounts"], ["src/core/engine.ts", "sweepIfNeeded"]]
     },
     {
       "id": "senderOf",
@@ -2575,7 +2575,7 @@
     ["find", "keepQ", "one of a trusted sender"],
     ["find", "unfoundQ", "nothing"],
     ["find", "inbox", "not clear, and replies are kept away from AI: 5 tries, then it stays"],
-    ["find", "forwardKept", "not clear, and they are not kept away"],
+    ["find", "forwardKept", "not clear, and replies may be sent"],
     ["keepQ", "inbox", "yes: stays, not sent"],
     ["keepQ", "forwardKept", "no"],
     ["unfoundQ", "inbox", "yes: stays, not sent"],
@@ -2592,7 +2592,7 @@
     ["ceilingQ", "noneGo", "no"],
     ["build", "never", "left out", "uses"],
     ["build", "nextQ"],
-    ["build", "inbox", "its text is encrypted after all: stays, not sent"],
+    ["build", "inbox", "encrypted after all: stays"],
     ["excludedQ", "inbox", "yes, or no answer: stays"],
     ["excludedQ", "againQ", "no"],
     ["againQ", "askAgain", "something else changed"],
