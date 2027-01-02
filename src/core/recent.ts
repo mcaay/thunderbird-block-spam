@@ -574,7 +574,8 @@ export interface ScoringPause {
  * When messages were sent for automatic scoring in the last 24 hours, oldest first: a ledger of times and nothing else
  * (no sender, subject or id). It is stored under its own key with every message it counts (see
  * AppState.reserveDispatch), so that neither an unload of the background page nor clearing the log starts the count
- * anew. Only the newest SCORING_PER_DAY times are kept: each pause ends when the oldest time it counts leaves its
+ * anew. Messages are decided several at a time, so each takes its place right before its first request and gives it
+ * back when that request does not go. Only the newest SCORING_PER_DAY times are kept: each pause ends when the oldest time it counts leaves its
  * window, as it would with all of them. A test of selected messages is not counted and never paused.
  */
 export class ScoringCeiling {
@@ -612,7 +613,16 @@ export class ScoringCeiling {
     return this.pause(now)?.until ?? null;
   }
 
-  /** Counts one message in memory, when the first service gets its mail, and returns the ledger to store. */
+  /** Takes back one place that `note(time)` took, and returns the ledger to store. */
+  giveBack(time: number): number[] {
+    const index = this.times.lastIndexOf(time);
+    if (index !== -1) {
+      this.times.splice(index, 1);
+    }
+    return [...this.times];
+  }
+
+  /** Counts one message in memory, right before its first request, and returns the ledger to store. */
   note(now: number): number[] {
     this.times.push(now);
     if (this.times.length > 1 && now < (this.times.at(-2) as number)) {
@@ -629,6 +639,14 @@ export class ScoringCeiling {
     const stored = Array.isArray(value) ? value.filter((time): time is number => typeof time === "number" && time > since && time <= now) : [];
     this.times = stored.sort((a, b) => a - b);
     this.prune(now);
+  }
+}
+
+/** A message that may not be sent now, because one of the ceilings is reached. */
+export class ScoringPaused extends Error {
+  constructor(readonly pause: ScoringPause) {
+    super("automatic scoring is paused");
+    this.name = "ScoringPaused";
   }
 }
 

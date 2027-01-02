@@ -21,11 +21,11 @@ import { MoveCancelled, moveMessages } from "./move";
 import { buildPayload, MAX_BODY_MESSAGE_SIZE, NOT_SPAM_SAMPLE_PAYLOAD, SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort, MimePart, SendGuard } from "./ports";
 import { ReadTimedOut, sameFolder } from "./ports";
-import { forwardResolution, reserveThenCheck, UNREADABLE_TRIES } from "./recent";
+import { forwardResolution, reserveThenCheck, ScoringPaused, UNREADABLE_TRIES } from "./recent";
 import { mentionedIn } from "./mentioned";
 import type { Mentioned } from "./mentioned";
 import { sourceTexts } from "./rawText";
-import type { TryKind } from "./recent";
+import type { ScoringPause, TryKind } from "./recent";
 import { isSpam } from "./score";
 import type { AppState } from "./state";
 import type { AccessPoint, Action, Entry, FolderRef, LogEntry, MessageInfo, Outcome, Sender, Target } from "./types";
@@ -1930,9 +1930,10 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     return unsafeStop;
   }
   const headers = await readHeaders();
+  const overLimit = (pause: ScoringPause): Promise<LogEntry> => noVerdict(pause.limit === "day" ? REASONS.aiLimitDay : REASONS.aiLimit, "");
   const pause = state.ceiling.pause(now());
   if (pause !== null) {
-    return noVerdict(pause.limit === "day" ? REASONS.aiLimitDay : REASONS.aiLimit, "");
+    return overLimit(pause);
   }
 
   let payload = await reader.payload(effective);
@@ -1971,17 +1972,26 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     !forwardKeptAway(effective, state.settings) &&
     forwardResolution(state.settings) === resolvedWith &&
     state.accessPoints.some((item) => item.id === point.id && item.enabled);
-  // The message counts against the ceilings once, when its first request is reserved: a failure before that
-  // costs nothing, and a request called off after it still counts, which errs on the side of sending less.
+  // The message counts against the ceilings once, when its first request is reserved: a failure before that costs
+  // nothing, and a request called off after it gives its place back. Messages decided at the same moment may have taken
+  // the last places since the ceilings were asked above: then nothing is sent, and the message is over the limit.
   let counted = false;
+  let full = null as ScoringPause | null;
   // Reserved first: the request is on the record, and the message counted at its first request, before anything goes.
   // Then consent and the grants, and then everything again: a change cancels, the note goes, and the message is decided
   // again by a later check.
   const reserve = async (point: AccessPoint): Promise<() => Promise<void>> => {
     const dispatch = { accountId: message.accountId, account: deps.accountName(message.accountId), copy, service: point.id, name: point.name, time: now(), test: false };
-    const release = await state.reserveDispatch(dispatch, !counted, now());
+    const first = !counted;
+    const release = await state.reserveDispatch(dispatch, first, now()).catch((error: unknown) => {
+      full = error instanceof ScoringPaused ? error.pause : null;
+      throw error;
+    });
     counted = true;
-    return release;
+    return async () => {
+      counted = !first;
+      await release();
+    };
   };
   const result = await scorePayload({ ...deps, exclusion }, message.accountId, payload, (point) => !wanted(point), (point, checks) => reserveThenCheck(point, checks, wanted, reserve, state, deps.routeApproved, now));
   if (result.verdict !== null) {
@@ -2006,6 +2016,9 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   }
   if (result.barred !== null && active() && accountAsksAi(state.settings, message.accountId)) {
     return leaveBarred(result.barred);
+  }
+  if (full !== null && active() && accountAsksAi(state.settings, message.accountId)) {
+    return overLimit(full);
   }
   if (result.cancelled || !active() || !accountAsksAi(state.settings, message.accountId)) {
     // The account kept away from AI services meanwhile: the next check takes the path without a verdict.

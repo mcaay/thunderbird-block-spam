@@ -40,7 +40,7 @@ import type { UnresolvedForwards } from "./problems";
 import type { KeyValueStore } from "./ports";
 import { ProcessedSet } from "./processed";
 import { REASONS } from "./reasons";
-import { INCOMING_TRIES, MessageTries, MovedReplies, PassedIndex, PendingDispatches, ScoringCeiling, SENT_TRIES } from "./recent";
+import { INCOMING_TRIES, MessageTries, MovedReplies, PassedIndex, PendingDispatches, ScoringCeiling, ScoringPaused, SENT_TRIES } from "./recent";
 import type { MovedReply, PendingDispatch } from "./recent";
 import {
   asArray,
@@ -580,10 +580,16 @@ export class AppState {
    * Notes a request before it carries the mail of a message (see PendingDispatches) and, with `count`, the message in
    * the hourly ledger, in one write. Rejects when that cannot be stored: the request is not to go then. A request to a
    * service whose earlier request with this mail is noted already (the resend after a renewed sign-in) keeps that note.
-   * Resolves to `release`, which takes the note back when the request does not go after all, so that nothing says it
-   * was sent; the earlier note of a request that went stays.
+   * Resolves to `release`, which takes the note and the count back when the request does not go after all, so that
+   * nothing says it was sent; the earlier note of a request that went stays. Rejects with ScoringPaused, and takes
+   * nothing, when the message would be one more than a ceiling allows: asked here, with nothing awaited before its
+   * place is taken, because other messages are decided at the same time.
    */
   async reserveDispatch(dispatch: PendingDispatch, count: boolean, now: number): Promise<() => Promise<void>> {
+    const pause = count ? this.ceiling.pause(now) : null;
+    if (pause !== null) {
+      throw new ScoringPaused(pause);
+    }
     const earlier = this.pending.has(dispatch);
     const items = earlier ? this.pending.all() : this.pending.with(dispatch);
     const added = earlier ? undefined : items.at(-1);
@@ -596,19 +602,26 @@ export class AppState {
       try {
         await this.put(writes);
       } catch (error) {
-        // Not stored, so not sent: the note goes again, unless another one changed the list meanwhile.
+        // Not stored, so not sent: the note and the count go again.
         this.pending.set(this.pending.all().filter((item) => item !== added));
+        if (count) {
+          this.ceiling.giveBack(now);
+        }
         throw error;
       }
     }
     return async () => {
+      const back: Record<string, unknown> = count ? { [KEY_SCORING_LEDGER]: this.ceiling.giveBack(now) } : {};
       const left = this.pending.all().filter((item) => item !== added);
       if (added === undefined || left.length === this.pending.all().length) {
+        // A count that cannot be stored as given back stays in storage until the next message is counted: that errs on
+        // the side of sending less.
+        await (count ? this.put(back).catch(() => undefined) : undefined);
         return;
       }
       this.pending.set(left);
       // When that cannot be stored, the note is kept in memory too, so that the entry of the message settles it.
-      await this.put({ [KEY_PENDING_DISPATCHES]: left }).catch(() => this.pending.set([...this.pending.all(), added]));
+      await this.put({ ...back, [KEY_PENDING_DISPATCHES]: left }).catch(() => this.pending.set([...this.pending.all(), added]));
     };
   }
 

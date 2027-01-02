@@ -7,7 +7,7 @@ import { withAccountAi } from "../../src/core/folders";
 import { KEY_ACCESS_POINTS, KEY_ENTRIES, KEY_PENDING_DISPATCHES, KEY_SCORING_LEDGER, logChunkKey } from "../../src/core/keys";
 import { entryKey } from "../../src/core/lists";
 import { deliveries, validateLogEntry } from "../../src/core/log";
-import { REASON_UNCONFIRMED, REASON_UNDECIDED } from "../../src/core/reasons";
+import { REASON_UNCONFIRMED, REASON_UNDECIDED, REASONS } from "../../src/core/reasons";
 import type { AiPort, SendGuard } from "../../src/core/ports";
 import { processedId } from "../../src/core/processed";
 import { SCORING_PER_DAY, SCORING_PER_HOUR } from "../../src/core/recent";
@@ -319,6 +319,99 @@ describe("the ceilings of an hour and of 24 hours", () => {
     await h.engine.tick();
     expect(h.log()).toMatchObject([{ outcome: "no-verdict", reason: "ai-failed" }]);
     expect(h.state.ceiling.pausedUntil(h.clock.now)).toBeNull();
+  });
+
+  it("never lets messages that are decided at the same moment exceed the ceiling: each takes its place before its request", async () => {
+    for (const [limit, reason] of [[SCORING_PER_HOUR, REASONS.aiLimit], [SCORING_PER_DAY, REASONS.aiLimitDay]] as const) {
+      const h = await harness({}, 4);
+      h.protect();
+      h.clock.now += HOUR;
+      h.state.accessPoints = [accessPoint({ id: "a", name: "A" }), accessPoint({ id: "b", name: "B" })];
+      h.clock.now -= limit === SCORING_PER_DAY ? 2 * HOUR : 0;
+      fill(h, limit - 2);
+      h.clock.now += limit === SCORING_PER_DAY ? 2 * HOUR : 0;
+      // No service answers before all four messages got as far as they can.
+      const sent: string[] = [];
+      const open: (() => void)[] = [];
+      h.ai.score = async (point: AccessPoint, _prompt: string, _payload: string, guard?: SendGuard) => {
+        await sendThrough(guard);
+        sent.push(point.id);
+        await new Promise<void>((resolve) => open.push(resolve));
+        return 0.2;
+      };
+      const mail = [0, 1, 2, 3].map((index) => h.mail.put(INBOX1, { author: `x${index}@unknown${index}.example`, date: arrived(h) }));
+      // All four are found below the ceiling before the first of them takes a place.
+      const body = h.mail.bodyText.bind(h.mail);
+      const reading: (() => void)[] = [];
+      h.mail.bodyText = async (id) => {
+        await new Promise<void>((resolve) => {
+          reading.push(resolve);
+          if (reading.length === 4) {
+            reading.forEach((go) => go());
+          }
+        });
+        return body(id);
+      };
+      const check = h.engine.handleNewMail(INBOX1, (async function* () {
+        yield mail;
+      })());
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(sent, reason).toEqual(["a", "a"]);
+      open.splice(0).forEach((resolve) => resolve());
+      await check;
+      expect(sent).toHaveLength(2);
+      const log = h.log();
+      expect(log.filter((entry) => entry.outcome === "passed")).toHaveLength(2);
+      // The others are over the limit, as when it was reached before: said so, and nothing of them went anywhere.
+      const over = log.filter((entry) => entry.outcome === "no-verdict");
+      expect(over.map((entry) => [entry.reason, entry.sentTo])).toEqual([[reason, undefined], [reason, undefined]]);
+      expect(h.store.data[KEY_SCORING_LEDGER]).toHaveLength(limit);
+      expect(h.store.data[KEY_PENDING_DISPATCHES]).toEqual([]);
+    }
+  });
+
+  it("gives the place back when the request does not go after all, in storage too, and takes one again for the next service", async () => {
+    const h = await ready();
+    const ledgers: number[] = [];
+    h.ai.score = async (point: AccessPoint, _prompt: string, _payload: string, guard?: SendGuard) => {
+      if (guard === undefined) {
+        return 0.2; // the built-in sample of a probe
+      }
+      ledgers.push((h.store.data[KEY_SCORING_LEDGER] as number[] | undefined)?.length ?? 0);
+      await guard.beforeSend(async () => {
+        ledgers.push((h.store.data[KEY_SCORING_LEDGER] as number[]).length);
+        if (point.id === "a") {
+          throw new AccessPointError("auth", "the host is not allowed");
+        }
+      });
+      return 0.2;
+    };
+    fill(h, SCORING_PER_HOUR - 1);
+    await h.state.reserveDispatch({ accountId: "account1", account: "Work", copy: "account1 =abc", service: "a", name: "A", time: h.clock.now, test: true }, false, h.clock.now);
+    h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+    await h.engine.tick();
+    // The last place: taken by the request to A, given back, and taken again by the one to B, which went.
+    expect(ledgers).toEqual([0, SCORING_PER_HOUR, SCORING_PER_HOUR - 1, SCORING_PER_HOUR]);
+    expect(h.log()).toMatchObject([{ outcome: "passed", sentToIds: ["b"] }]);
+    expect((await reload(h.store, h.clock.now)).ceiling.pausedUntil(h.clock.now)).not.toBeNull();
+  });
+
+  it("gives the place back when the reservation cannot be stored", async () => {
+    const h = await ready();
+    fill(h, SCORING_PER_HOUR - 1);
+    const dispatch = { accountId: "account1", account: "Work", copy: "account1 =abc", service: "a", name: "A", time: h.clock.now, test: false };
+    const set = h.store.set.bind(h.store);
+    h.store.set = async () => Promise.reject(new Error("disk full"));
+    await expect(h.state.reserveDispatch(dispatch, true, h.clock.now)).rejects.toThrow("disk full");
+    h.store.set = set;
+    expect(h.state.ceiling.pausedUntil(h.clock.now)).toBeNull();
+    await h.state.reserveDispatch(dispatch, true, h.clock.now);
+    // One more than the ceiling allows takes nothing and is not noted. A test of selected messages is never counted.
+    const next = { ...dispatch, copy: "account1 =def" };
+    await expect(h.state.reserveDispatch(next, true, h.clock.now)).rejects.toMatchObject({ name: "ScoringPaused", pause: { limit: "hour" } });
+    expect(h.store.data[KEY_PENDING_DISPATCHES]).toEqual([dispatch]);
+    await h.state.reserveDispatch({ ...next, test: true }, false, h.clock.now);
+    expect(h.store.data[KEY_SCORING_LEDGER]).toHaveLength(SCORING_PER_HOUR);
   });
 
   it("keeps its own ledger of times, so that neither an unload nor clearing the log starts the count anew", async () => {
