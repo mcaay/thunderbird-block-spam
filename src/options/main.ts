@@ -8,7 +8,7 @@ import { localizePage, t } from "../tb/i18n";
 import { isPageEvent, send } from "../tb/protocol";
 import type { SettingsTarget } from "../tb/protocol";
 import { refreshGrants } from "./aiState";
-import { byId, errorText, leadOutside, reportError } from "./dom";
+import { byId, errorText, reportError } from "./dom";
 import { loadModel } from "./model";
 import type { Model } from "./model";
 import { detectPermissionSupport } from "./permissions";
@@ -23,9 +23,9 @@ import { learningSection } from "./sections/learning";
 import { listsSection } from "./sections/lists";
 import { logSection } from "./sections/log";
 import { overviewSection } from "./sections/overview";
+import { supportSection } from "./sections/support";
 import { blockAndTrustSection } from "./sections/blockAndTrust";
 import { drawState } from "./state";
-import { supportUrl } from "./support";
 
 const POLL_MS = 1000;
 /** Storage changes arrive in bursts, for example during a scan. They are drawn at most this often. */
@@ -52,8 +52,6 @@ for (const link of nav.querySelectorAll<HTMLAnchorElement>("a.category")) {
     links.set(pane, link);
   }
 }
-/** The last entry of the list is no pane: it opens the owner's page in the default browser and leaves the pane as it is. */
-const supportLink = leadOutside(byId<HTMLAnchorElement>("support-link"), supportUrl());
 
 function paneOfAddress(): PaneId {
   return paneOf(location.hash.slice(1)) ?? "overview";
@@ -115,6 +113,7 @@ const sections: Record<PaneId, Section> = {
   "block-and-trust": blockAndTrustSection(shell),
   advanced: advancedSection(),
   backup: backupSection(),
+  support: supportSection(),
 };
 
 /** Shows the pane the address names, moves the focus to its title and hands over the intent. */
@@ -138,13 +137,12 @@ window.addEventListener("hashchange", openPane);
 // Up and Down walk the category list like the list of Thunderbird's Settings: the pane
 // follows and the focus stays in the list. Left and Right do the same, for the narrow window where the
 // categories are a row. Tab leaves the list (it is one tab stop, see showPane), Enter works as for any link.
-// The entry that leads outside is a row of the walk like the others, but it only takes the focus: no pane belongs to it.
 nav.addEventListener("keydown", (event) => {
   const current = event.target instanceof HTMLAnchorElement ? event.target : null;
   if (current === null || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
     return;
   }
-  const visible = [...links.values(), supportLink].filter((link) => link.offsetParent !== null);
+  const visible = [...links.values()].filter((link) => link.offsetParent !== null);
   const index = visible.indexOf(current);
   const target =
     event.key === "ArrowDown" || event.key === "ArrowRight"
@@ -161,7 +159,7 @@ nav.addEventListener("keydown", (event) => {
   }
   event.preventDefault();
   target.focus();
-  if (target !== supportLink && target.hash !== location.hash) {
+  if (target.hash !== location.hash) {
     keepFocus = true;
     location.hash = target.hash;
   }

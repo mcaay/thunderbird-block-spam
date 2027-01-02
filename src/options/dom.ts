@@ -236,12 +236,17 @@ function addressedPlain(text: string): Child[] {
   return text === "" ? [] : addressPieces(text).map((piece) => (piece.address ? address(piece.text, piece.tail) : piece.text));
 }
 
+/** Opens a page outside Thunderbird in the default browser. */
+export function openOutside(url: string): void {
+  void browser.windows.openDefaultBrowser(url).catch((error: unknown) => reportError(errorText(error)));
+}
+
 /** Makes a link lead to a page outside Thunderbird. It opens in the default browser, and this page stays as it is. */
 export function leadOutside(link: HTMLAnchorElement, url: string): HTMLAnchorElement {
   link.href = url;
   link.addEventListener("click", (event) => {
     event.preventDefault();
-    void browser.windows.openDefaultBrowser(url).catch((error: unknown) => reportError(errorText(error)));
+    openOutside(url);
   });
   return link;
 }

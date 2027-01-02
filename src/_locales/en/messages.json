@@ -206,8 +206,20 @@
   "catSupport": {
     "message": "Buy me a coffee"
   },
-  "catSupportLabel": {
+  "supportButtonLabel": {
     "message": "Buy me a coffee (opens in your browser)"
+  },
+  "supportText": {
+    "message": "This add-on is completely free. But if you feel that it has really made email more pleasant for you and made your work at the computer better, you can buy me a coffee. It would mean a lot to me."
+  },
+  "supportOthers": {
+    "message": "And if you like this add-on that much, there is a good chance that my other add-ons will be useful to you too. You can see them $1."
+  },
+  "supportOthersLink": {
+    "message": "here"
+  },
+  "supportOthersLabel": {
+    "message": "here: my other add-ons (opens in your browser)"
   },
   "backupLead": {
     "message": "Save the lists, the settings and the AI services to a file, or load them from one."
@@ -2214,7 +2226,7 @@
     "message": "Screening"
   },
   "aiLead": {
-    "message": "Only mail from unknown senders, those on neither list, is sent to an AI service."
+    "message": "An AI service gets new mail from unknown senders, those on neither list: addresses, subject, date and text. Attachments are never sent."
   },
   "aiLeadTopic": {
     "message": "what is sent"

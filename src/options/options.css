@@ -189,6 +189,11 @@ main {
   margin: 0 0 4px;
 }
 
+/* The last pane: its button stands between the two paragraphs, with room on both sides. */
+#support .row {
+  margin: 12px 0 20px;
+}
+
 /* Running text of several lines has the line height of Thunderbird's Settings: 1.8, for full-size text and for descriptions alike. */
 .pane p,
 .pane .description,

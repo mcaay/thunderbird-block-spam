@@ -206,8 +206,20 @@
   "catSupport": {
     "message": "Postaw kawę"
   },
-  "catSupportLabel": {
+  "supportButtonLabel": {
     "message": "Postaw kawę (otwiera się w przeglądarce)"
+  },
+  "supportText": {
+    "message": "Ten dodatek jest w pełni darmowy. Jeśli jednak czujesz, że naprawdę uprzyjemnił Ci korzystanie z maila i dobrze wpłynął na Twoją pracę z komputerem, możesz postawić mi kawę. Będzie mi bardzo miło."
+  },
+  "supportOthers": {
+    "message": "Skoro ten dodatek tak Ci się spodobał, to jest szansa, że przydadzą Ci się też inne moje dodatki. Możesz je zobaczyć $1."
+  },
+  "supportOthersLink": {
+    "message": "tutaj"
+  },
+  "supportOthersLabel": {
+    "message": "tutaj: inne moje dodatki (otwiera się w przeglądarce)"
   },
   "backupLead": {
     "message": "Zapisz listy, ustawienia i usługi AI do pliku albo wczytaj je z pliku."
@@ -2214,7 +2226,7 @@
     "message": "Do sprawdzenia"
   },
   "aiLead": {
-    "message": "Do usługi AI trafia wyłącznie poczta od nieznanych nadawców, czyli tych spoza obu list."
+    "message": "Do usługi AI trafia nowa poczta od nieznanych nadawców, czyli tych spoza obu list: adresy, temat, data i treść. Załączniki nigdy nie są wysyłane."
   },
   "aiLeadTopic": {
     "message": "wysyłane dane"
