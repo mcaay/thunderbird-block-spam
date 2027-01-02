@@ -18,10 +18,12 @@
          role: start, question, step, end, store, and jump: the box says where the way goes on, in another part
          parts: more that belongs to the box, each with its own title
          weak: what is worth knowing about the box or one of its parts. Such a box carries a small "!"
+         fan: a line over the boxes its arrows lead to, for what holds for all of them together
        links: from, to, the word on the arrow, and the kind. An answer of a question needs a word. Without a kind the
          arrow says what happens next. "uses": a quiet line to what a step only reads or refers to. "see": the same, but
          only in the details. "jump": what happens next, without an arrow, because it is far away: the box names it, or a
-         small sign at its edge. "away": what happens next, and the mail leaves this computer
+         small sign at its edge. "away": what happens next, and the mail leaves this computer.
+         { "also": true } in the fifth place of a link: this happens besides, and the message itself goes on with another link
        version: the version of Block Spam the page tells about
        areas: title, and dir, the direction Pele draws it in. wrap (width of the text in a box), gap and rank (space
          between boxes beside and below each other) and minWidth make an area wider or narrower
@@ -37,7 +39,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha384-2q0E5ksrL6qhwG8ByM0AFTz7A04Vbh1u826kCH8zG92Je6e+Y606cwl2LvI+Uzn6' 'sha384-vDPV1LDXGIwjU5/gMUtHbn/WAmwRmOgkQpiq+Rm4d/BPTsdfpIUpvi2xVET6z85W'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha384-BQXYbLBBiZPocydQVD4Dj+D8Zl8PDoDkhkj1JvK0CG1k6UekewUEXLC/JCDgkGqK' 'sha384-vDPV1LDXGIwjU5/gMUtHbn/WAmwRmOgkQpiq+Rm4d/BPTsdfpIUpvi2xVET6z85W'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>The complete logic of Block Spam</title>
@@ -82,6 +84,7 @@
     .pele-node.at-server :is(rect, polygon, path) { fill: var(--server); stroke: var(--server-line); stroke-dasharray: 7 4; stroke-width: 1.8px; }
     .pele-node.at-third :is(rect, polygon, path) { fill: var(--third); stroke: var(--third-line); stroke-width: 3px; }
     .pele-node.at-click :is(rect, polygon, path) { fill: var(--click); stroke: var(--click-line); stroke-dasharray: 2 4; stroke-width: 1.8px; }
+    .pele-node.is-jump :is(rect, polygon, path) { fill: var(--group); stroke: var(--text); stroke-width: 1.3px; }
     .pele-label { fill: var(--text); font-size: 14px; font-family: var(--pele-font); }
     .plain .pele-label { font-weight: 650; }
     .noted .pele-label tspan:not([font-weight], .big) { fill: var(--soft); }
@@ -112,7 +115,6 @@
     .origin text { fill: var(--soft); font-style: italic; }
     .uses .line, .pele-edge.uses path:not(.pele-marker, .hit, .gap) { stroke-width: 1.5px; stroke-dasharray: 1 6; stroke-linecap: round; }
     .label.uses text, .pele-edge-label.uses text { fill: var(--soft); }
-    .pele-node.is-jump :is(rect, polygon, path) { fill: var(--group); stroke: var(--text); stroke-width: 1.3px; }
     .title, .far .ground { cursor: pointer; }
     .title:hover { fill: var(--link); }
     /* is-lit: belongs to the chosen box, the rest steps back. is-near: belongs to what is under the pointer, nothing else changes. */
@@ -124,10 +126,11 @@
     .choosing :is(.label, .pele-edge-label, .sign).is-lit:not(.is-chosen) text { font-weight: 400; }
     :is(.label, .pele-edge-label, .sign).is-lit text { font-weight: 700; fill: var(--link); }
     :is(.label, .pele-edge-label, .sign).is-near text { fill: var(--link); }
-    .far :is(.label, .pele-edge-label, .sign, .weakness, .bar .note) { visibility: hidden; }
+    .far :is(.label, .pele-edge-label, .sign, .weakness, .fan, .bar .note) { visibility: hidden; }
     .bar text { transform: translateX(var(--shift, 0)); }
     .far .bar text { transform: translateY(38px); }
     /* A box with something worth knowing. */
+    .fan { fill: var(--soft); font-size: 13px; font-style: italic; font-family: var(--pele-font); }
     .weakness circle { fill: var(--ground); stroke: var(--soft); stroke-width: 1.2px; } .weakness text { fill: var(--text); font-size: 12px; font-weight: 700; font-family: var(--pele-font); }
     /* Where two arrows cross, the lower one is interrupted. */
     .gap { fill: none; stroke: var(--ground); stroke-width: 9px; }
@@ -2824,6 +2827,15 @@
 // 4. The rest moves the view (drag, wheel, pinch, keys) and opens the details of a box.
 // fill() writes a box as text, for the panel and for the version for screen readers, so they always say the same.
 const flow = JSON.parse(document.getElementById("flow").textContent);
+/** The links for what happens besides: a list is written, an entry taken off. The message itself goes on with another link. */
+const besides = new Set();
+flow.links = flow.links.map((link) => {
+    const plain = link.slice(0, 4).map((item) => item ?? undefined);
+    if (link[4]?.also === true) besides.add(plain);
+    return plain;
+});
+/** The words on an arrow. */
+const wordOf = (link) => (besides.has(link) && !/^also\b/i.test(link[2] ?? "") ? `also: ${link[2] ?? "changes"}` : link[2]);
 const byId = (id) => document.getElementById(id);
 const boxes = new Map(flow.boxes.map((box) => [box.id, box]));
 const WHERE = {
@@ -2888,6 +2900,8 @@ function boxText(box) {
 
 /** More space between the rows of boxes, where arrows have to cross: two arrows each from two boxes to the same two results cannot do without. */
 const ROOM = { server: 64 };
+/** So much more room at the left of these areas, for the words on the arrow that comes in there. */
+const LEFT = { lists: 50, move: 50 };
 /** Arrows that Pele gets before the others of their area. In this order none of them cross, and the side on which mail leaves stays free. */
 const FIRST = ["ask around", "againQ askAgain", "againQ listedNow", "againQ ask", "againQ held"];
 /** Has Pele draw one area. Its boxes get their place later, with the area. */
@@ -2896,11 +2910,11 @@ function area(item) {
     const links = drawn.filter(([from, to]) => ids.has(from) && ids.has(to));
     const turn = ([from, to]) => { const place = FIRST.indexOf(`${from} ${to}`); return place === -1 ? FIRST.length : place; };
     links.sort((a, b) => turn(a) - turn(b));
-    const source = [`flowchart ${item.dir}`, ...inside.map(boxText), ...links.map((link) => { const [from, to, word] = link, line = quiet(link) ? "-.->" : "-->"; return word ? `${from} ${line}|"${clean(word)}"| ${to}` : `${from} ${line} ${to}`; })].join("\n");
+    const source = [`flowchart ${item.dir}`, ...inside.map(boxText), ...links.map((link) => { const [from, to] = link, word = wordOf(link), line = quiet(link) ? "-.->" : "-->"; return word ? `${from} ${line}|"${clean(word)}"| ${to}` : `${from} ${line} ${to}`; })].join("\n");
     const result = pele.render(source, { limit: Infinity, outputLimit: Infinity, fontSize: 14, fontFamily: getComputedStyle(document.body).fontFamily, padding: 0, autoDirection: false, responsive: false, links: false, images: false, config: { flowchart: { wrappingWidth: item.wrap ?? 180, nodeSpacing: item.gap ?? 28, rankSpacing: item.rank ?? ROOM[item.id] ?? 36 } } });
     const holder = el("div");
     holder.innerHTML = result.svg;
-    return { item, svg: holder.firstElementChild, w: Math.max(result.width, item.minWidth ?? 380) + 2 * PAD, wide: result.width, tall: result.height };
+    return { item, svg: holder.firstElementChild, w: Math.max(result.width, item.minWidth ?? 380) + 2 * PAD + (LEFT[item.id] ?? 0), wide: result.width, tall: result.height };
 }
 /** Breaks a text into lines of this width. */
 function linesOf(text, width, measure) {
@@ -2936,7 +2950,7 @@ function put(part, x, y) {
     group.addEventListener("click", (event) => { if (k < 0.5 || event.target.closest(".title") !== null) showArea(part); });
     draw("rect", { class: "ground", x, y, width: part.w, height: part.h, rx: 18 }, group);
     part.title = draw("text", { class: "title" }, group);
-    const inner = draw("g", { transform: `translate(${x + (part.dx = Math.round(part.w - 2 * PAD - part.wide) / 2 + PAD)},${y + part.head})` }, byId("drawn"));
+    const inner = draw("g", { transform: `translate(${x + (part.dx = Math.round(part.w - 2 * PAD - part.wide + (LEFT[part.item.id] ?? 0)) / 2 + PAD)},${y + part.head})` }, byId("drawn"));
     inner.append(...part.svg.childNodes);
     for (const node of inner.querySelectorAll(".pele-node")) {
         const [, dx, dy] = /translate\(([-\d.]+),([-\d.]+)\)/.exec(node.getAttribute("transform")), size = node.querySelector("rect, polygon, path").getBBox();
@@ -2985,6 +2999,18 @@ function writeWeaknesses() {
         const mark = draw("g", { class: "weakness", transform: `translate(${x + free.dx},${y + free.dy})` }, node);
         draw("circle", { r: 8 }, mark);
         draw("text", { y: 4.3, "text-anchor": "middle" }, mark).textContent = "!";
+    }
+}
+
+/** A line of text over the boxes that the arrows of one box lead to. */
+function writeFans() {
+    for (const box of flow.boxes) if (box.fan) {
+        const ends = drawn.filter(([from, to]) => from === box.id && boxes.get(to).area === box.area).map(([, to]) => at.get(to)), low = Math.min(...ends.map(({ y }) => y)) - 14, middle = (Math.min(...ends.map(({ x }) => x)) + Math.max(...ends.map(({ x, w }) => x + w))) / 2;
+        wordPen.font = `italic 13px ${getComputedStyle(document.body).fontFamily}`;
+        const rows = linesOf(box.fan, 270, (text) => wordPen.measureText(text).width), text = draw("text", { class: "fan", "text-anchor": "middle" }, byId("words"));
+        rows.forEach((row, index) => { draw("tspan", { x: middle, y: low - (rows.length - 1 - index) * 17 }, text).textContent = row; });
+        const { x, y, width, height } = text.getBBox();
+        solid.push({ x, y, w: width, h: height });
     }
 }
 
@@ -3085,6 +3111,8 @@ function makeRouter(size) {
         if (Math.abs(bx - ax) > 1.5) along[0][y * W + x] = -2;
         if (Math.abs(by - ay) > 1.5) along[1][y * W + x] = -2;
     }
+    // A line that passes at the head of an arrow would seem to join it, or to enter the box.
+    for (const { inner, points } of edges) if (inner) { const [x, y] = points.at(-1); over({ x, y, w: 0, h: 0 }, 30, (cell) => { extra[cell] += 14; }); }
     const DX = [1, 0, -1, 0], DY = [0, 1, 0, -1];
     /** The places where an arrow can leave or reach a box: on every grid line that meets one of its sides. */
     const ports = (id) => {
@@ -3147,7 +3175,8 @@ function makeRouter(size) {
                 if (home[next] === inside) step += 1.5;
                 if (used !== -1 && !own) step += used === -2 ? 9 : 30;
                 const crossed = across[next] !== -1 ? across[next] : across[next - (axis === 0 ? W : 1)];
-                if (crossed !== -1 && crossed !== target) step += 3;
+                // Where words stand on it, another arrow does not cross it.
+                if (crossed !== -1 && crossed !== target) step += closed[1 - axis][across[next] !== -1 ? next : next - (axis === 0 ? W : 1)] === 1 ? 12 : 3;
                 // Close beside another arrow it is hard to follow.
                 if (!own) for (const beside of axis === 0 ? [piece - W, piece + W] : [piece - 1, piece + 1]) if (along[axis][beside] !== undefined && along[axis][beside] !== -1 && along[axis][beside] !== target) step += 0.8;
                 if (turn !== dir) step += (own ? 2 : 6) + (meets(cell, dir, turn) ? 60 : 0);
@@ -3191,15 +3220,20 @@ function pathOf(points) {
 }
 const hits = (a, b, room = 2) => a.x < b.x + b.w + room && b.x < a.x + a.w + room && a.y < b.y + b.h + room && b.y < a.y + a.h + room;
 
-/** The answer by which an arrow leaves its box, whole. A bare yes or no needs its question. Of mail that stays in the Inbox only that is said. */
-const answerOf = ([from, to, word]) => (to === "inbox" && /stays/.test(word ?? "") ? word.slice(word.indexOf("stays")) : word === undefined || word === "" ? (boxes.get(from).label.length <= 34 ? boxes.get(from).label : "") : /^(yes|no)$/i.test(word) ? `${boxes.get(from).label} ${word}` : word.replace(/^(yes|no): /i, ""));
+/** A question with its bare yes or no in fewer words: "Is it one of yours?" and no become "not one of yours". */
+function asStatement(question, word) {
+    const [, start, rest] = /^(Is it |Is the |Is there an? |)(.*?)\??$/.exec(question), yes = word.toLowerCase() === "yes";
+    return start === "" || (start === "Is the " && !yes) ? `${question} ${word}` : `${yes ? "" : start === "Is it " ? "not " : "no "}${rest}`;
+}
+/** The answer by which an arrow leaves its box, whole. Of mail that stays in the Inbox only that is said. */
+const answerOf = ([from, to, word]) => (to === "inbox" && /stays/.test(word ?? "") ? word.slice(word.indexOf("stays")) : word === undefined || word === "" ? (boxes.get(from).label.length <= 34 ? boxes.get(from).label : "") : /^(yes|no)$/i.test(word) ? asStatement(boxes.get(from).label, word) : word.replace(/^(yes|no): /i, ""));
 const listed = (words) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
 /** Where the arrows come from that end in one line: the number of each step and the answer there. Of many, only the numbers. */
 function originOf(links) {
     const places = Map.groupBy([...links].sort((a, b) => inOrder.indexOf(boxes.get(a[0])) - inOrder.indexOf(boxes.get(b[0]))), ([from]) => placeOf(from)), answers = [...new Set(links.map(answerOf))];
     if (links.length > 2 || answers.includes("")) return `from ${listed([...places.keys()])}`;
     if (answers.length === 1) return `from ${listed([...places.keys()])}: ${answers[0]}`;
-    return [...places].map(([place, group]) => `from ${place}: ${group.map(answerOf).join("; or: ")}`).join("; ");
+    return [...places].map(([place, group]) => `from ${place}: ${group.map(answerOf).join(", or ")}`).join("; ");
 }
 
 /** Where a long arrow leads: to a box of this name, or to an area when the name is long. */
@@ -3208,8 +3242,9 @@ const wordPen = document.createElement("canvas").getContext("2d");
 /** Where a step leads besides, without an arrow, because it is far away: a small sign at its lower edge, with the word that says when. */
 function writeSigns() {
     wordPen.font = `12.5px ${getComputedStyle(document.body).fontFamily}`;
-    for (const [from, to, word, kind] of flow.links) if (kind === "jump" && boxes.get(from).role !== "jump") {
-        const item = at.get(from), words = `${word ?? ""} \u2192 ${nameOf(to)}`.trim(), w = wordPen.measureText(words).width + 14, before = edges.filter((edge) => edge.sign && edge.from === from).length;
+    for (const link of flow.links) if (link[3] === "jump" && boxes.get(link[0]).role !== "jump") {
+        const [from, to] = link;
+        const item = at.get(from), words = `${wordOf(link) ?? ""} \u2192 ${nameOf(to)}`.trim(), w = wordPen.measureText(words).width + 14, before = edges.filter((edge) => edge.sign && edge.from === from).length;
         const sign = draw("g", { class: `sign to-${BELT.has(to) ? to : "box"}` }, byId("words")), places = [[item.x + item.w + 10 - w, item.y + item.h - 7 + before * 21], [item.x - 10, item.y + item.h - 7 + before * 21], [item.x + 6 - w, item.y + item.h - 26 - before * 21], [item.x + item.w - 6, item.y + item.h - 26 - before * 21]], ground = size.parts.get(boxes.get(from).area);
         const passed = ([left, top]) => (left < ground.x + 8 || left + w > ground.x + ground.w - 8 ? 3 : 0) + edges.filter((edge) => edge.inner && edge.points.some(([ex, ey]) => ex > left - 12 && ex < left + w + 12 && ey > top - 6 && ey < top + 25)).length + solid.filter((one) => hits(one, { x: left, y: top, w, h: 19 })).length + [...at].filter(([id, one]) => id !== from && hits(one, { x: left, y: top, w, h: 19 }, 6)).length;
         const [x, y] = places.reduce((best, one) => (passed(one) < passed(best) ? one : best));
@@ -3239,15 +3274,16 @@ function connect(size) {
     };
     const ways = [];
     for (const link of cross) {
-        const [from, to, word] = link, uses = quiet(link);
+        const [from, to] = link, word = wordOf(link), uses = quiet(link);
         let way = null, first = "", room = 0;
         // Its words stand on a part that is its own. When there is none, it goes on alone for longer.
-        for (const alone of [2, 6, 10, 14]) {
+        for (const alone of word ? [2, 6, 10, 14] : [1, 2, 6, 10, 14]) {
             way = find(from, to, uses, alone, link[3] === "away");
             if (way === null) break;
             // A long arrow says at its start where it goes. A green line with "stays" says enough, and so does the line on which mail leaves.
             first = `${word ?? ""}${lengthOf(way.points) > 1100 && link[3] !== "away" && !(to === "inbox" && /stays|left alone/.test(word ?? "")) ? ` \u2192 ${nameOf(to)}` : ""}`.trim();
-            room = first === "" ? 3 : roomFor(way.own, rowsOf(first));
+            // Words that only name the end are as true on a part it shares.
+            room = first === "" || first.startsWith("\u2192") ? 3 : roomFor(way.own, rowsOf(first));
             if (room !== Infinity) break;
         }
         if (way === null) { console.error(`no way from ${from} to ${to}`); continue; }
@@ -3279,13 +3315,13 @@ function connect(size) {
                 // The words may stand more to one side of their line, so that they leave its neighbours free.
                 for (const aside of flat ? [0, 5 - h / 2, h / 2 - 5] : [0, w / 2 - 9, 9 - w / 2]) {
                     const px = ax + ((cx - ax) * step) / length + (flat ? 0 : aside), py = ay + ((cy - ay) * step) / length + (flat ? aside : 0), spot = { x: px - w / 2, y: py - h / 2, w, h };
-                    let cost = (gone + step) * 0.04 + (flat && length < w + 16 ? 12 : 0) + (!flat && length < h + 12 ? 12 : 0) + (aside === 0 ? 0 : 3) + { 128: 0, 88: 4, 60: 8 }[width];
+                    let cost = (gone + step) * 0.04 + (flat && length < w + 16 ? 12 : 0) + (!flat && length < h + 12 ? 12 : 0) + (aside === 0 ? 0 : 3) + (i > 1 && step < (flat ? w : h) / 2 + 6 ? 4 : 0) + { 128: 0, 88: 4, 60: 8 }[width];
                     for (const item of taken) if (hits(spot, item)) cost += 60;
                     for (const edge of inside) if (hits(spot, edge, CLEAR)) {
                         const gap = Math.min(...edge.points.map(([ex, ey]) => Math.hypot(Math.max(spot.x - ex, 0, ex - spot.x - w), Math.max(spot.y - ey, 0, ey - spot.y - h))));
                         if (gap < CLEAR) cost += gap < 5 ? (must ? 24 : 40) : 16 * (1 - gap / CLEAR);
                     }
-                    for (const line of lines) if (hits(spot, { x: Math.min(line.a[0], line.b[0]), y: Math.min(line.a[1], line.b[1]), w: Math.abs(line.a[0] - line.b[0]), h: Math.abs(line.a[1] - line.b[1]) }, 0) && !(line.a[0] === ax && line.b[0] === cx) && !(line.a[1] === ay && line.b[1] === cy)) cost += 20;
+                    for (const line of lines) if (hits(spot, { x: Math.min(line.a[0], line.b[0]), y: Math.min(line.a[1], line.b[1]), w: Math.abs(line.a[0] - line.b[0]), h: Math.abs(line.a[1] - line.b[1]) }, 0) && !(line.a[0] === ax && line.b[0] === cx) && !(line.a[1] === ay && line.b[1] === cy)) cost += 36;
                     // Beside an arrow to another place, or beside its head, they would seem to belong to it.
                     const here = { x: ax + ((cx - ax) * step) / length, y: ay + ((cy - ay) * step) / length, w: 0, h: 0 };
                     for (const line of lines) if (line.way !== mine && gapTo(here, line) > 1) { const gap = gapTo(spot, line), side = line.a[1] === line.b[1] || !flat; if (gap < CLEAR) cost += side ? 24 * (1 - gap / CLEAR) + 6 : gap === 0 ? 0 : 12 * (1 - gap / CLEAR); }
@@ -3363,7 +3399,11 @@ function freeSpace() {
     return { x: 0, y, w: edge === null || narrow ? innerWidth : edge.left, h: Math.max(80, low - 4 - y) };
 }
 const NARROW = 760; // as in the styles
+let asked = false; // the reader opened or folded the legend: from then on it stays as it was left
+/** The legend is open over the whole graph, and folds when a part of it is shown for reading: it would cover the lower end. */
+function legend(shown) { if (!asked) byId("legend").open = shown && innerWidth > NARROW; }
 function fit() {
+    legend(true);
     const free = freeSpace();
     whole = Math.min(free.w / size.w, free.h / size.h);
     k = whole;
@@ -3383,6 +3423,7 @@ function begin(focus = true) {
 }
 /** Shows one area at the size for reading, from its title and its first box on. */
 function showArea(part) {
+    legend(false);
     const free = freeSpace(), first = entryOf(part);
     const head = part.y + part.head - 14 - SMALLEST * (0.3 + 1.13 * (titleLines(part, SMALLEST).length - 1) + 1);
     const fits = free.w / (part.w + 20), toK = fits > 0.85 ? Math.min(READ, fits) : READ; // a little smaller when all of its width is in view then
@@ -3414,6 +3455,7 @@ function glide(toK, toLeft, toTop) {
 }
 /** Brings a box into the free part of the window: to its middle when it was asked for by name. Of a long bar the end of the arrow counts that leads there, else the nearest part. */
 function reach(id, centre) {
+    if (centre || (goal?.[0] ?? k) >= 0.5) legend(false);
     const item = at.get(id), free = freeSpace(), [nowK, nowLeft, nowTop] = goal ?? [k, left, top0], wide = Math.min(item.w, 420), toK = centre ? Math.max(nowK, READ) : nowK;
     const end = trail.at(-1)?.to === id ? edges.find((edge) => edge.from === trail.at(-1).link[0] && edge.to === id)?.points.at(-1)?.[0] : undefined;
     const x = BELT.has(id) ? Math.min(item.x + item.w - wide / 2, Math.max(item.x + wide / 2, end ?? (free.x + free.w / 2 - nowLeft) / nowK)) : item.x + item.w / 2, y = item.y + item.h / 2, sx = x * nowK + nowLeft, sy = y * nowK + nowTop, rx = (wide / 2) * nowK + 20, ry = (item.h / 2) * nowK + 20;
@@ -3424,7 +3466,9 @@ function reach(id, centre) {
 /* ---------- Details ---------- */
 
 let selected = null, readNext = false;
-const nextOf = (id) => flow.links.filter((link) => link[0] === id && !quiet(link)), beforeOf = (id) => flow.links.filter((link) => link[1] === id && !quiet(link));
+/** What happens next, what happens besides, and what led here. */
+const nextOf = (id) => flow.links.filter((link) => link[0] === id && !quiet(link) && !besides.has(link)), alsoOf = (id) => flow.links.filter((link) => link[0] === id && besides.has(link));
+const beforeOf = (id) => flow.links.filter((link) => link[1] === id && !quiet(link)).sort((a, b) => besides.has(a) - besides.has(b));
 
 /** Everything the page knows of a box. `link` makes the name of another box something to follow. `heading`: of its parts. */
 function fill(target, box, link, heading = "h3") {
@@ -3432,6 +3476,7 @@ function fill(target, box, link, heading = "h3") {
     target.append(el("p", { class: "where" }, `${roleOf(box, heading === "h3")}.${box.role === "jump" ? "" : ` ${where.sign} ${where.name}${box.unless ? `, ${box.unless}` : ""}.`.replace("  ", " ")}`));
     if (box.note) target.append(el("p", { class: "note" }, noteOf(box)));
     target.append(el("p", {}, box.text));
+    if (box.fan) target.append(el("p", {}, box.fan));
     const facts = (item, to) => {
         if (item.limit) to.append(el("p", {}, el("b", {}, "Exactly: "), item.limit));
         if (item.weak) to.append(el("p", { class: "weak" }, el("b", {}, "Worth knowing: "), item.weak));
@@ -3443,8 +3488,8 @@ function fill(target, box, link, heading = "h3") {
     const words = { hosts: ["Host", "Hosts"], permissions: ["Permission in the manifest", "Permissions in the manifest"], keys: ["Name in the storage", "Names in the storage"], api: ["Call in the code", "Calls in the code"], reasons: ["Code of the reason in the Log", "Codes of the reasons in the Log"] };
     for (const [field, [one, many]] of Object.entries(words)) if (box[field]) add(box[field].length === 1 ? one : many, el("code", {}, box[field].join(", ")));
     const uses = (side) => flow.links.filter((item) => item[side] === box.id && quiet(item));
-    for (const [name, links, side] of [[box.role === "jump" ? "Goes on at" : "Leads to", nextOf(box.id), 1], ["Comes from", beforeOf(box.id), 0], ["Also uses", uses(0), 1], ["Used by", uses(1), 0]])
-        if (links.length > 0) add(name, el("ul", {}, ...links.map((item) => el("li", {}, item[2] ? `${item[2]}: ` : "", link(item[side], undefined, item)))));
+    for (const [name, links, side] of [[box.role === "jump" ? "Goes on at" : "Leads to", nextOf(box.id), 1], ["Also", alsoOf(box.id), 1], ["Comes from", beforeOf(box.id), 0], ["Also uses", uses(0), 1], ["Used by", uses(1), 0]])
+        if (links.length > 0) add(name, el("ul", {}, ...links.map((item) => el("li", {}, item[2] ? `${side === 1 ? item[2] : wordOf(item)}: ` : "", link(item[side], undefined, item)))));
     add("In the code", el("ul", {}, ...box.src.map(([file, name]) => el("li", {}, el("code", {}, name), " in ", link(null, file)))));
     target.append(list);
 }
@@ -3538,8 +3583,8 @@ function steer(id) {
     current = id;
 }
 const favourite = (links) => links.find(([from, to]) => main.has(`${from} ${to}`)) ?? links[0];
-/** What the keys go through from a box: what happens next. A box that only refers to others (what is stored, a permission) leads to those. */
-const choices = (id) => { const next = nextOf(id); return next.length > 0 ? next : flow.links.filter((link) => link[0] === id); };
+/** What the keys go through from a box: what happens next, never what only changes besides. A box that only refers to others (what is stored, a permission) leads to those. */
+const choices = (id) => { const next = nextOf(id); return next.length > 0 ? next : flow.links.filter((link) => link[0] === id && !besides.has(link)); };
 /** Right follows an arrow, left goes back the way the reader came, up and down change between the answers of the same box. The answers are lifted out, the chosen one most, and its word is read with the box. */
 function walk(key) {
     if (trail.at(-1)?.to !== current) trail = [favourite(beforeOf(current))].filter((link) => link !== undefined).map((link) => ({ box: link[0], link, to: current }));
@@ -3568,11 +3613,16 @@ function tellWay([from, to, word]) {
     if (BELT.has(from) || (x > free.x && x < free.x + free.w && y > free.y && y < free.y + free.h)) return;
     wordPen.font = `700 13px ${getComputedStyle(document.body).fontFamily}`;
     const measure = (text) => wordPen.measureText(text).width, wide = Math.min(300, free.w / toK - 40), same = boxes.get(from).area === boxes.get(to).area;
-    const title = BELT.has(to) ? null : size.parts.get(boxes.get(to).area).title.getBBox(), seen = title !== null && title.x * toK + toLeft >= free.x && (title.x + title.width) * toK + toLeft <= free.x + free.w && title.y * toK + toTop >= free.y;
+    // The part of the window in units of the surface, and the part of the title that is in it.
+    const inView = { x: free.x - toLeft, y: free.y - toTop, w: free.w, h: free.h };
+    for (const side in inView) inView[side] /= toK;
+    const around = BELT.has(to) ? null : size.parts.get(boxes.get(to).area).title.getBBox(), title = around && { x: around.x, y: around.y, w: around.width, h: around.height };
+    const bare = title !== null && hits(title, inView, 0), seen = bare && title.x >= inView.x && title.x + title.w <= inView.x + inView.w && title.y >= inView.y;
     const step = same || seen || title === null ? [] : linesOf(titleOf(to), wide, measure), rows = [...step, ...linesOf(`from ${same ? "" : `${placeOf(from)}: `}${boxes.get(from).label}${word ? ` \u2192 ${word}` : ""}`, wide, measure)];
-    const w = Math.max(...rows.map(measure)) + 20, h = rows.length * 18 + 10, above = item.y - h - 12, top = above * toK + toTop > free.y ? above : item.y + item.h + 14;
-    let middle = BELT.has(to) ? (free.x + free.w / 2 - toLeft) / toK : item.x + item.w / 2;
-    if (seen && hits({ x: middle - w / 2, y: top, w, h }, { x: title.x, y: title.y, w: title.width, h: title.height }, 10)) middle = title.x + title.width + 14 + w / 2;
+    const w = Math.max(...rows.map(measure)) + 20, h = rows.length * 18 + 10, mid = BELT.has(to) ? inView.x + inView.w / 2 : item.x + item.w / 2;
+    // Above the box, else beside or above the title, else below the box.
+    const spots = [[mid, item.y - h - 12], ...(bare ? [[title.x + title.w + 14 + w / 2, item.y - h - 12], [mid, title.y - h - 8]] : [])];
+    const [middle, top] = spots.find(([x0, y0]) => x0 - w / 2 >= inView.x && x0 + w / 2 <= inView.x + inView.w && y0 >= inView.y && !(bare && hits({ x: x0 - w / 2, y: y0, w, h }, title, 4))) ?? [mid, item.y + item.h + 14];
     const group = draw("g", { class: "came" }, byId("words"));
     draw("rect", { x: middle - w / 2, y: top, width: w, height: h, rx: 6 }, group);
     rows.forEach((text, index) => { draw("text", { x: middle, y: top + 19 + index * 18, "text-anchor": "middle", ...(index < step.length ? { class: "step" } : {}) }, group).textContent = text; });
@@ -3585,9 +3635,9 @@ function search(words) {
     const text = words.trim().toLowerCase().replace(/\s+/g, " "), pieces = text.split(" ");
     if (text === "") return [];
     const rate = (name, note, all) => name === text ? 0 : name.startsWith(text) ? 1 : name.includes(text) ? 2 : pieces.every((piece) => name.includes(piece)) ? 3 : note.includes(text) ? 4 : all.includes(text) ? 5 : pieces.every((piece) => all.includes(piece)) ? 6 : 7;
-    const answers = flow.links.filter(([, , word, kind]) => word && kind !== "see").map((link) => ({ link, rank: rate(link[2].toLowerCase(), "", "") + 0.5 })).filter(({ rank }) => rank < 4);
+    const answers = flow.links.filter(([, , word, kind]) => word && kind !== "see").map((link) => ({ link, rank: rate(wordOf(link).toLowerCase(), "", "") + 0.5 })).filter(({ rank }) => rank < 4);
     return [...answers, ...inOrder.map((box) => {
-        const whole = [box.note, box.text, box.limit, box.weak, ...(box.parts ?? []).flatMap((part) => [part.title, part.text, part.limit, part.weak]), ...(box.hosts ?? []), ...(box.permissions ?? []), ...(box.keys ?? []), ...(box.api ?? []), ...(box.reasons ?? []), ...box.src.flat(), AREAS.get(box.area).title].filter(Boolean).join(" \u00b7 ");
+        const whole = [box.note, box.text, box.fan, box.limit, box.weak, ...(box.parts ?? []).flatMap((part) => [part.title, part.text, part.limit, part.weak]), ...(box.hosts ?? []), ...(box.permissions ?? []), ...(box.keys ?? []), ...(box.api ?? []), ...(box.reasons ?? []), ...box.src.flat(), AREAS.get(box.area).title].filter(Boolean).join(" \u00b7 ");
         const rank = rate(box.label.toLowerCase(), (box.note ?? "").toLowerCase(), `${box.label} ${whole}`.toLowerCase()), found = whole.toLowerCase().indexOf(whole.toLowerCase().includes(text) ? text : pieces.find((piece) => whole.toLowerCase().includes(piece)) ?? text);
         return { box, rank, around: rank < 4 || found === -1 ? "" : excerpt(whole, found) };
     })].filter(({ rank }) => rank < 7).sort((a, b) => a.rank - b.rank);
@@ -3614,7 +3664,7 @@ function listenToSearch() {
         chosen = -1;
         if (field.value.trim() === "") { shut(); return; }
         list.replaceChildren(...hits.map(({ box, around, link }, index) => {
-            const [name, where] = link === undefined ? [box.label, `${AREAS.get(box.area).title || "In the middle"}${around === "" ? "" : `: ${around}`}`] : [`\u2192 ${link[2]}`, `Arrow from "${boxes.get(link[0]).label}" to "${boxes.get(link[1]).label}"`];
+            const [name, where] = link === undefined ? [box.label, `${AREAS.get(box.area).title || "In the middle"}${around === "" ? "" : `: ${around}`}`] : [`\u2192 ${wordOf(link)}`, `Arrow from "${boxes.get(link[0]).label}" to "${boxes.get(link[1]).label}"`];
             const item = el("li", { role: "option", id: `hit${index}`, "aria-selected": "false" }, name, el("small", {}, where));
             item.addEventListener("pointerdown", (event) => event.preventDefault()); // The field keeps the focus until the click.
             item.addEventListener("click", () => take(index));
@@ -3670,7 +3720,7 @@ function listen() {
         const box = boxes.get(id);
         node.setAttribute("tabindex", id === current ? "0" : "-1");
         node.setAttribute("role", "button");
-        spoken.set(id, `${box.label}. ${box.note ? noteOf(box).replace(/(?<![.?!])$/, ".") : ""} ${roleOf(box, true)}. ${isWeak(box) ? "Has a weak point. " : ""}${box.role === "jump" ? "" : `${WHERE[box.where].name}${box.unless ? `, ${box.unless}` : ""}. `}${nextOf(id).length === 0 ? "" : `Leads to: ${nextOf(id).map(([, to, word]) => `${word ? `${word}, ` : ""}${boxes.get(to).label}`).join("; ")}.`}`);
+        spoken.set(id, `${box.label}. ${box.note ? noteOf(box).replace(/(?<![.?!])$/, ".") : ""} ${roleOf(box, true)}. ${isWeak(box) ? "Has a weak point. " : ""}${box.role === "jump" ? "" : `${WHERE[box.where].name}${box.unless ? `, ${box.unless}` : ""}. `}${nextOf(id).length === 0 ? "" : `Leads to: ${nextOf(id).map(([, to, word]) => `${word ? `${word}, ` : ""}${boxes.get(to).label}`).join("; ")}.`}${alsoOf(id).length === 0 ? "" : ` Also: ${alsoOf(id).map(([, to, word]) => `${word ? `${word}, ` : ""}${boxes.get(to).label}`).join("; ")}.`}`);
         node.setAttribute("aria-label", spoken.get(id));
         node.addEventListener("blur", () => { node.setAttribute("aria-label", spoken.get(id)); light(); document.querySelector(".came")?.remove(); });
         node.addEventListener("click", () => open(id === selected ? null : id));
@@ -3681,13 +3731,9 @@ function listen() {
         });
         node.addEventListener("focus", () => { steer(id); if (node.matches(":focus-visible")) reach(id, k < 0.5); });
     }
-    // A click on an arrow goes to its end that is farther from the pointer.
-    for (const edge of edges) for (const part of edge.parts) part.addEventListener("click", (event) => {
-        const x = (event.clientX - left) / k, y = (event.clientY - top0) / k;
-        const away = (id) => { const item = at.get(id); return Math.hypot(Math.max(item.x - x, 0, x - item.x - item.w), Math.max(item.y - y, 0, y - item.y - item.h)); };
-        go(away(edge.from) > away(edge.to) ? edge.from : edge.to);
-    });
     const owner = new Map(edges.flatMap((edge) => edge.parts.map((part) => [part, edge])));
+    // A click on an arrow opens the box it leads to, wherever on the arrow. Left then goes back to where it starts.
+    for (const [part, { from, to }] of owner) part.addEventListener("click", () => { trail = [{ box: from, link: flow.links.find((link) => link[0] === from && link[1] === to), to }]; go(to); });
     // Only when the pointer itself moves, not when the surface glides under it.
     let spot = "";
     view.addEventListener("pointermove", (event) => {
@@ -3702,6 +3748,7 @@ function listen() {
     byId("in").addEventListener("click", () => zoom(1.4));
     byId("fit").addEventListener("click", () => { halt(); fit(); });
     byId("begin").addEventListener("click", () => begin());
+    byId("legend").querySelector("summary").addEventListener("click", () => { asked = true; });
     byId("legend").addEventListener("toggle", () => { if (!moved) fit(); });
     addEventListener("keydown", (event) => {
         if (event.key === "Escape" && selected !== null) { open(null); return; }
@@ -3761,7 +3808,6 @@ function writeLegend() {
         [line("stroke:var(--good)"), "To Inbox or white list"],
         [line("stroke:var(--bad)"), "To Spam or black list"],
     ].map((content) => el("li", {}, ...content)));
-    byId("legend").open = innerWidth > NARROW;
 }
 
 /** The boxes in the order they stand in the picture. */
@@ -3773,6 +3819,7 @@ function build() {
     writeLegend();
     size = place();
     writeWeaknesses();
+    writeFans();
     writeSigns();
     connect(size);
     for (const [id, node] of nodes) node.classList.add(`at-${boxes.get(id).where}`, `is-${boxes.get(id).role}`, boxes.get(id).note ? "noted" : "plain", ...(flow.layout.main.some(([start]) => start === id) ? ["begin"] : []));
