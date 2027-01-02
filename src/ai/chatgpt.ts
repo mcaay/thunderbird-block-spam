@@ -164,7 +164,8 @@ async function freshAccessToken(point: AccessPoint, deps: ChatGptDeps, renew = f
  * message of the server, which could quote the mail, nor a code the add-on does not know, which could too: another
  * code of the plan's sign-in family still needs attention, and is kept as the HTTP status alone.
  */
-function planError(rawCode: string, status: number, retryAfter: string | null, now: number): AccessPointError {
+function planError(body: unknown, status: number, retryAfter: string | null, now: number, effort?: string): AccessPointError {
+  const rawCode = errorCodeFromBody(body);
   const code = knownErrorCode(rawCode);
   if (code === "subscription_sharing_usage_limit_exceeded") {
     return new AccessPointError("quota", usageLimitDiagnostic(code), parseRetryAfter(retryAfter, now));
@@ -183,7 +184,7 @@ function planError(rawCode: string, status: number, retryAfter: string | null, n
   if (code === "" && rawCode.startsWith("chatpass_v2_")) {
     return new AccessPointError("auth", httpDiagnostic(status, ""));
   }
-  return statusError(status, { error: { code } }, retryAfter, now);
+  return statusError(status, body, retryAfter, now, effort);
 }
 
 /** A score is a few characters: a longer answer can never be valid. */
@@ -275,7 +276,7 @@ export async function scoreChatGpt(point: AccessPoint, prompt: string, payload: 
   // The model is read once, before anything is awaited; the sign-in is the service's own and is renewed in place.
   const model = exactModel(point);
   if (model === "") {
-    throw new AccessPointError("transient", DIAGNOSTICS.noModelSelected);
+    throw new AccessPointError("setup", DIAGNOSTICS.noModelSelected);
   }
   let text = await requestAnswer(point, model, prompt, payload, await freshAccessToken(point, deps), deps, true);
   if (text === null) {
@@ -331,7 +332,7 @@ async function requestAnswer(
       return null;
     }
     if (!response.ok) {
-      throw planError(errorCodeFromBody(await readBody(response)), response.status, response.headers.get("retry-after"), deps.now());
+      throw planError(await readBody(response), response.status, response.headers.get("retry-after"), deps.now(), effort);
     }
     if (response.body === null) {
       throw new AccessPointError("setup", DIAGNOSTICS.answerEmpty);
@@ -380,7 +381,7 @@ async function requestAnswer(
         const error = (event.type === "error" ? event : (event.response as { error?: unknown } | undefined)?.error) as
           | { code?: unknown }
           | undefined;
-        failure ??= planError(typeof error?.code === "string" ? error.code : "", 500, null, deps.now());
+        failure ??= planError({ error: { code: typeof error?.code === "string" ? error.code : "" } }, 500, null, deps.now());
         return true;
       }
       if (event.type === "response.incomplete") {
@@ -417,7 +418,7 @@ export async function listChatGptModels(point: AccessPoint, deps: ChatGptDeps): 
     headers: { authorization: `Bearer ${token}`, accept: "application/json" },
   });
   if (!response.ok) {
-    throw planError(errorCodeFromBody(response.body), response.status, response.retryAfter, deps.now());
+    throw planError(response.body, response.status, response.retryAfter, deps.now());
   }
   const body = response.body as { models?: unknown; data?: unknown } | null;
   if (Array.isArray(body?.models)) {

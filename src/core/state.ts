@@ -34,6 +34,7 @@ import {
 } from "./keys";
 import type { LogMeta } from "./keys";
 import { appendLog, unconfirmedEntries, validateLogEntry, validateLogMeta } from "./log";
+import { withoutOldDefault } from "./oldModels";
 import { UNRESOLVED_FORWARD_DAYS, UnresolvedForwardIndex } from "./problems";
 import type { UnresolvedForwards } from "./problems";
 import type { KeyValueStore } from "./ports";
@@ -91,6 +92,8 @@ export interface Meta {
   monitoredSince: Record<string, number>;
   /** See AppState.couldSend. Missing in meta stored before it: then taken from what the meta and the settings say, see couldSendBefore. */
   couldSend: string[];
+  /** The old default models of the services became the newest of their families, see oldModels.ts. Missing in meta stored before it. */
+  modelsConverted: true;
 }
 
 /**
@@ -382,9 +385,17 @@ export class AppState {
 
     const entries = entriesFromArray(raw[KEY_ENTRIES] === undefined ? [] : validateEntries(raw[KEY_ENTRIES]));
     const accessPoints = raw[KEY_ACCESS_POINTS] === undefined ? [] : validateAccessPoints(raw[KEY_ACCESS_POINTS]);
-    if (accessPoints.some((point, index) => point.model !== (raw[KEY_ACCESS_POINTS] as AccessPoint[])[index]?.model)) {
-      // A model that became the newest of its family, see validateAccessPoint: the settings page reads what is stored.
-      fresh[KEY_ACCESS_POINTS] = accessPoints;
+    // Once after the update: an exact id somebody chooses later stays.
+    const modelsConverted = isRecord(raw[KEY_META]) && raw[KEY_META].modelsConverted === true;
+    if (!modelsConverted) {
+      for (const point of accessPoints) {
+        const model = withoutOldDefault(point);
+        if (model !== point.model) {
+          point.model = model;
+          // The settings page reads what is stored.
+          fresh[KEY_ACCESS_POINTS] = accessPoints;
+        }
+      }
     }
 
     let meta: Meta;
@@ -406,6 +417,7 @@ export class AppState {
         screeningSince: {},
         monitoredSince: {},
         couldSend: [],
+        modelsConverted: true,
       };
       fresh[KEY_META] = meta;
     } else {
@@ -432,9 +444,10 @@ export class AppState {
         screeningSince: accountTimes(record.screeningSince),
         monitoredSince: accountTimes(record.monitoredSince),
         couldSend: record.couldSend === undefined ? couldSendBefore(scanned, settings, accountIdList(record.joinedAi)) : accountIdList(record.couldSend),
+        modelsConverted: true,
       };
       // Taken once from what is stored now and kept: the switches change, and with them what it would be taken as.
-      if (record.scanned === undefined || record.couldSend === undefined) {
+      if (record.scanned === undefined || record.couldSend === undefined || !modelsConverted) {
         fresh[KEY_META] = meta;
       }
     }
@@ -921,6 +934,7 @@ export class AppState {
       screeningSince: this.screeningSince,
       monitoredSince: this.monitoredSince,
       couldSend: this.couldSend,
+      modelsConverted: true,
       ...changes,
     };
   }

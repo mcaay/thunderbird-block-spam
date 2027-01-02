@@ -1227,7 +1227,7 @@
     "message": "Resetowanie"
   },
   "resetHint": {
-    "message": "Usuwa wszystko, co Block Spam przechowuje na tym komputerze, kończy logowania do ChatGPT i oddaje przyznane uprawnienia. Samo usunięcie dodatku nie kończy logowania do ChatGPT po stronie OpenAI, a resetowanie tak. Aby zachować listy i ustawienia, najpierw je wyeksportuj."
+    "message": "Usuwa wszystko, co Block Spam przechowuje na tym komputerze, kończy logowania do ChatGPT i oddaje przyznane uprawnienia. Aby zachować listy i ustawienia, najpierw je wyeksportuj."
   },
   "resetText": {
     "message": "Zostaną usunięte listy, ustawienia, usługi AI z kluczami oraz log, logowania do ChatGPT zostaną zakończone, a przyznane uprawnienia oddane. Tej czynności nie można cofnąć."
@@ -2256,7 +2256,7 @@
     "message": "Usługi AI"
   },
   "servicesHint": {
-    "message": "Usługi są odpytywane po kolei, od góry do dołu, a pierwsza prawidłowa ocena jest ostateczna. Gdy któraś zawiedzie albo wyczerpie limit, zastępuje ją następna."
+    "message": "Usługi są odpytywane po kolei, od góry do dołu, a pierwsza prawidłowa ocena jest ostateczna. Gdy któraś zawiedzie, wyczerpie limit albo nie odpowie w 10 sekund (dłużej, jeśli wybierzesz effort „Wysoki” lub większy), zastępuje ją następna."
   },
   "servicesNone": {
     "message": "Nie ma jeszcze żadnej usługi AI. Bez niej poczta od nieznanych nadawców podlega ustawieniu z kategorii $1."
@@ -2390,6 +2390,9 @@
   "apCoolingDown": {
     "message": "Wstrzymana do $1 po przekroczeniu limitu."
   },
+  "apCoolingSlow": {
+    "message": "Wstrzymana do $1, bo odpowiadała zbyt wolno."
+  },
   "apCoolingOthers": {
     "message": "W tym czasie odpowiadają pozostałe usługi."
   },
@@ -2465,6 +2468,12 @@
   "diag_no_model": {
     "message": "Nie ustawiono modelu."
   },
+  "diag_model_refused": {
+    "message": "Ten model nie jest dostępny dla Twojego klucza lub planu. Wybierz inny."
+  },
+  "diag_effort_refused": {
+    "message": "Ten model nie przyjmuje effortu „$1”. Wybierz niższy albo „$2”."
+  },
   "diag_not_signed_in": {
     "message": "Brak zalogowania."
   },
@@ -2534,6 +2543,12 @@
   "effortDefault": {
     "message": "Domyślny"
   },
+  "effortNone": {
+    "message": "Brak"
+  },
+  "effortMinimal": {
+    "message": "Minimalny"
+  },
   "effortLow": {
     "message": "Niski"
   },
@@ -2550,7 +2565,7 @@
     "message": "Maksymalny"
   },
   "effortHint": {
-    "message": "Wyższy effort działa wolniej i zużywa więcej limitu albo więcej kosztuje."
+    "message": "Wyższy effort działa wolniej i zużywa więcej limitu albo więcej kosztuje. Gdy wybierzesz „Wysoki”, Block Spam czeka na każdą odpowiedź do 1 minuty, a przy „Bardzo wysoki” i „Maksymalny” do 2 minut, nawet jeśli mogłaby odpowiedzieć inna usługa."
   },
   "fieldModel": {
     "message": "Model"
@@ -2574,19 +2589,10 @@
     "message": "Nazwa modelu. Pozostaw puste w przypadku usługi na tym komputerze, która oferuje jeden model."
   },
   "modelHint_openai_decisions": {
-    "message": "Model decyzyjny, na przykład gpt-6-luna."
+    "message": "OpenAI podejmuje decyzje tylko tym modelem."
   },
   "modelHint_openai_chat": {
     "message": "Nazwa modelu w zapisie usługi. Przycisk „Wczytaj modele” pokazuje modele, które usługa oferuje."
-  },
-  "modelHint_anthropic": {
-    "message": "Identyfikator modelu Claude, na przykład claude-sonnet-5-5, albo tańszy claude-haiku-5-5."
-  },
-  "modelHint_chatgpt": {
-    "message": "Przycisk „Wczytaj modele” pokazuje modele dostępne na koncie ChatGPT."
-  },
-  "modelHint_claude_code": {
-    "message": "Identyfikator modelu Claude, na przykład claude-sonnet-5-6, albo claude-haiku-5-5, który zużywa mniej limitu."
   },
   "keyPlaceholder": {
     "message": "Wklej klucz"
@@ -2833,9 +2839,6 @@
   },
   "endpointKeyHint": {
     "message": "Nie wpisuj klucza w adresie: eksport zachowuje adres tak, jak go wpisano, a na klucz jest pole „Klucz API”."
-  },
-  "chatgptRemoveFirst": {
-    "message": "Zanim usuniesz Block Spam, usuń tę usługę albo użyj „Zresetuj wszystko…”: wtedy OpenAI kończy logowanie, a samo usunięcie dodatku tego nie robi."
   },
   "remedy_tool_call": {
     "message": "Jej model zamiast odpowiedzieć poprosił o użycie narzędzia. Użyj zwykłego modelu, bez narzędzi i konektorów do poczty, plików czy internetu, bo trafia do niego treść poczty od nieznanych nadawców. Potem edytuj tę usługę i naciśnij „Zapisz”."
@@ -3252,7 +3255,7 @@
     "message": "Eksport"
   },
   "exportHint": {
-    "message": "Jeden plik z listami, ustawieniami i usługami AI, bez ich kluczy i danych logowania. Wpisy i foldery konta są zapisywane z adresem e\u2011mail tego konta. Zawiera wszystkich, do których piszesz, więc chroń go tak jak swoją pocztę."
+    "message": "Jeden plik z listami, ustawieniami i usługami AI, bez ich kluczy i danych logowania. Wpisy i foldery konta są zapisywane z adresem e\u2011mail tego konta. Zawiera wszystkich, do których piszesz, więc chroń go tak jak swoją pocztę. Nie ma w nim domen serwera pocztowego ani ochrony pojedynczych kont: na innym komputerze ustaw je ponownie."
   },
   "exportButton": {
     "message": "Eksportuj do pliku…"

@@ -1227,7 +1227,7 @@
     "message": "Reset"
   },
   "resetHint": {
-    "message": "Deletes everything Block Spam keeps on this computer, ends ChatGPT sign\u2011ins and gives back the permissions you granted. Removing the add\u2011on alone does not end a ChatGPT sign\u2011in at OpenAI; Reset does. To keep your lists and settings, export them first."
+    "message": "Deletes everything Block Spam keeps on this computer, ends ChatGPT sign\u2011ins and gives back the permissions you granted. To keep your lists and settings, export them first."
   },
   "resetText": {
     "message": "This deletes the lists, the settings, the AI services with their keys and the log, ends ChatGPT sign\u2011ins and gives back the permissions you granted. It cannot be undone."
@@ -2256,7 +2256,7 @@
     "message": "AI services"
   },
   "servicesHint": {
-    "message": "Services are tried from top to bottom and the first valid score is final. When one fails or runs out of quota, the next one takes over."
+    "message": "Services are tried from top to bottom and the first valid score is final. When one fails, runs out of quota or does not answer within 10 seconds (longer if you chose the effort High or more), the next one takes over."
   },
   "servicesNone": {
     "message": "No AI service yet. Without one, mail from unknown senders follows the setting under $1."
@@ -2390,6 +2390,9 @@
   "apCoolingDown": {
     "message": "Paused until $1: the service’s limit of requests was reached."
   },
+  "apCoolingSlow": {
+    "message": "Paused until $1, because it answered too slowly."
+  },
   "apCoolingOthers": {
     "message": "The other services answer meanwhile."
   },
@@ -2465,6 +2468,12 @@
   "diag_no_model": {
     "message": "No model is set."
   },
+  "diag_model_refused": {
+    "message": "This model is not available for your key or plan. Choose another one."
+  },
+  "diag_effort_refused": {
+    "message": "This model does not accept the effort “$1”. Choose a lower one or “$2”."
+  },
   "diag_not_signed_in": {
     "message": "There is no sign\u2011in."
   },
@@ -2534,6 +2543,12 @@
   "effortDefault": {
     "message": "Default"
   },
+  "effortNone": {
+    "message": "None"
+  },
+  "effortMinimal": {
+    "message": "Minimal"
+  },
   "effortLow": {
     "message": "Low"
   },
@@ -2550,7 +2565,7 @@
     "message": "Max"
   },
   "effortHint": {
-    "message": "Higher effort is slower and uses more of your limit or costs more."
+    "message": "Higher effort is slower and uses more of your limit or costs more. When you choose High, Block Spam waits up to 1 minute for each answer, and up to 2 minutes with Extra high or Max, even if another service could take over."
   },
   "fieldModel": {
     "message": "Model"
@@ -2574,19 +2589,10 @@
     "message": "The name of the model. Leave empty for a service on this computer that offers a single model."
   },
   "modelHint_openai_decisions": {
-    "message": "The decision model, for example gpt-6-luna."
+    "message": "OpenAI offers decisions only with this model."
   },
   "modelHint_openai_chat": {
     "message": "The model name as the service spells it. “Load models” lists the models it offers."
-  },
-  "modelHint_anthropic": {
-    "message": "A Claude model id, for example claude-sonnet-5-5, or claude-haiku-5-5 for lower cost."
-  },
-  "modelHint_chatgpt": {
-    "message": "“Load models” lists the models of your ChatGPT account."
-  },
-  "modelHint_claude_code": {
-    "message": "A Claude model id, for example claude-sonnet-5-6, or claude-haiku-5-5, which uses less of your limit."
   },
   "keyPlaceholder": {
     "message": "Paste the key"
@@ -2833,9 +2839,6 @@
   },
   "endpointKeyHint": {
     "message": "Never put a key in the address: an export keeps the address as entered, and the field “API key” is for the key."
-  },
-  "chatgptRemoveFirst": {
-    "message": "Before you remove Block Spam, remove this service or use Reset: that ends the sign\u2011in at OpenAI, removing the add\u2011on alone does not."
   },
   "remedy_tool_call": {
     "message": "Its model asked to use a tool instead of answering. Use a plain model, without tools or connectors to mail, files or the web, because the text of mail from unknown senders goes to it. Then edit this service and press “Save”."
@@ -3252,7 +3255,7 @@
     "message": "Export"
   },
   "exportHint": {
-    "message": "One file with the lists, the settings and the AI services, without their keys and sign\u2011ins. Entries and folders of an account are saved with the account’s email address. It lists everyone you write to: keep it as private as your mail."
+    "message": "One file with the lists, the settings and the AI services, without their keys and sign\u2011ins. Entries and folders of an account are saved with the account’s email address. It lists everyone you write to: keep it as private as your mail. The domains of your mail server and the protection of single accounts are not in it: set them again on another computer."
   },
   "exportButton": {
     "message": "Export to a file…"

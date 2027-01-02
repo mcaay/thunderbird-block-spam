@@ -103,7 +103,7 @@ export interface Requests {
       definition: AccessPointDefinition;
       apiKey: string | null;
       approved?: string | null;
-      base?: Pick<AccessPointDefinition, "type" | "name" | "endpoint" | "model"> | null;
+      base?: Pick<AccessPointDefinition, "type" | "name" | "endpoint" | "model" | "effort"> | null;
       keep?: string[];
       editor?: string;
     };

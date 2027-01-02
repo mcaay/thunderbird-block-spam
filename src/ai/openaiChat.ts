@@ -2,15 +2,18 @@
 // and any custom URL, including local bridges.
 
 import { DIAGNOSTICS } from "../core/diagnostics";
-import { AccessPointError, answerTimeout } from "../core/chain";
+import { AccessPointError, answerTimeout, outputRoom } from "../core/chain";
 import { llmInstructions, llmPayload, markerToken, parseLlmScore } from "../core/score";
-import type { AccessPoint, OutputCap } from "../core/types";
+import { EFFORTS } from "../core/types";
+import type { AccessPoint, Effort, OutputCap } from "../core/types";
 import { postMail, request, requestAddress, statusError, textOfParts } from "./http";
 import type { FetchLike } from "./http";
 
 export interface ModelOption {
   id: string;
   label: string;
+  /** The efforts the model takes, where the service says so (OpenRouter): none at all for an empty list. Missing when it does not say. */
+  efforts?: Effort[];
 }
 
 /** No model id or name of a real service comes near this length. */
@@ -36,7 +39,7 @@ export function boundedModels(options: readonly ModelOption[]): ModelOption[] {
     }
     seen.add(id);
     const label = option.label.trim();
-    kept.push({ id, label: label === "" || label.length > MODEL_TEXT_LIMIT || hasControl(label) ? id : label });
+    kept.push({ id, label: label === "" || label.length > MODEL_TEXT_LIMIT || hasControl(label) ? id : label, ...(option.efforts === undefined ? {} : { efforts: option.efforts }) });
   }
   return kept;
 }
@@ -65,25 +68,34 @@ function authHeaders(point: AccessPoint): Record<string, string> {
 
 /** The host of OpenAI's own API, whose requests carry the output cap below before the service learned its own. */
 const OPENAI_API_HOST = "api.openai.com";
+const GEMINI_API_HOST = "generativelanguage.googleapis.com";
+const OPENROUTER_HOST = "openrouter.ai";
 /**
  * A hard limit on billed output: room for a reasoning model's thinking plus the short answer, the value the Anthropic
- * requests use. A cut-off answer fails anyway.
+ * requests use. A cut-off answer fails anyway. A high effort gets more, see outputRoom in core/chain.ts.
  */
-export const OPENAI_MAX_COMPLETION_TOKENS = 16000;
+export const OPENAI_MAX_COMPLETION_TOKENS = outputRoom(undefined);
 /** The lower cap for servers whose models cannot give 16,000 tokens. */
 const LOWER_MAX_TOKENS = 8192;
 
 /**
  * The fields of the output cap of a request. A service learns its form with the built-in sample (see OUTPUT_CAPS in
  * core/chain.ts); until it did, a request to OpenAI's own API carries `max_completion_tokens` and any other none,
- * because some servers refuse a cap above the output limit of their model.
+ * because some servers refuse a cap above the output limit of their model. OpenAI and Gemini document more than the
+ * largest room, so there the learned form always has the room of the effort.
  */
-function capFields(cap: OutputCap | undefined, route: string): Record<string, number> {
-  switch (cap ?? (toOpenAiApi(route) ? "completion-16000" : "none")) {
+function capFields(cap: OutputCap | undefined, route: string, effort: Effort | undefined): Record<string, number> {
+  const room = outputRoom(effort);
+  const documented = goesTo(route, OPENAI_API_HOST) || goesTo(route, GEMINI_API_HOST);
+  switch (cap ?? (goesTo(route, OPENAI_API_HOST) ? "completion-16000" : "none")) {
+    case "completion-large":
+      return { max_completion_tokens: room };
+    case "tokens-large":
+      return { max_tokens: room };
     case "completion-16000":
-      return { max_completion_tokens: OPENAI_MAX_COMPLETION_TOKENS };
+      return { max_completion_tokens: documented ? room : OPENAI_MAX_COMPLETION_TOKENS };
     case "tokens-16000":
-      return { max_tokens: OPENAI_MAX_COMPLETION_TOKENS };
+      return { max_tokens: documented ? room : OPENAI_MAX_COMPLETION_TOKENS };
     case "tokens-8192":
       return { max_tokens: LOWER_MAX_TOKENS };
     case "none":
@@ -91,10 +103,10 @@ function capFields(cap: OutputCap | undefined, route: string): Record<string, nu
   }
 }
 
-/** True when a chat route goes to OpenAI's own API, the OpenAI preset or any other service at that host. */
-function toOpenAiApi(route: string): boolean {
+/** True when a chat route goes to this host, from its preset or any other service at that host. */
+function goesTo(route: string, host: string): boolean {
   try {
-    return new URL(route).hostname.replace(/\.$/, "") === OPENAI_API_HOST;
+    return new URL(route).hostname.replace(/\.$/, "") === host;
   } catch {
     return false;
   }
@@ -183,7 +195,7 @@ export async function scoreOpenAiChat(
   cap?: OutputCap,
 ): Promise<number> {
   if (point.model === "") {
-    throw new AccessPointError("transient", DIAGNOSTICS.noModelSet);
+    throw new AccessPointError("setup", DIAGNOSTICS.noModelSet);
   }
   // The address, the key and the model are read together, before anything is awaited.
   const url = chatRoute(point.endpoint);
@@ -198,11 +210,11 @@ export async function scoreOpenAiChat(
       { role: "system", content: llmInstructions(prompt, token) },
       { role: "user", content: llmPayload(payload, token) },
     ],
-    ...capFields(cap ?? point.outputCap, url),
-    // Only where one is set, see effortOf in newest.ts: a service whose models take no effort is asked as before.
-    ...(point.effort === undefined ? {} : { reasoning_effort: point.effort }),
+    ...capFields(cap ?? point.outputCap, url, point.effort),
+    // Only where one is set, see effortOf in newest.ts. OpenRouter has a form of its own, every other service takes OpenAI's.
+    ...(point.effort === undefined ? {} : goesTo(url, OPENROUTER_HOST) ? { reasoning: { effort: point.effort } } : { reasoning_effort: point.effort }),
   };
-  const choices = ((await postMail(deps, url, headers, body, answerTimeout(point.effort))) as { choices?: unknown } | null)?.choices;
+  const choices = ((await postMail(deps, url, headers, body, answerTimeout(point.effort), point.effort)) as { choices?: unknown } | null)?.choices;
   // No request offers tools. A model that asks for one anyway was steered by the email or runs as an agent with tools
   // of its own: its answer never counts, whatever else it says. Every choice is looked at first, before a refusal, a
   // cut-off or the score of the first one, so that nothing else can hide a tool.
@@ -255,10 +267,25 @@ export async function listOpenAiChatModels(
   if (!Array.isArray(data)) {
     return [];
   }
+  const says = goesTo(point.endpoint.trim(), OPENROUTER_HOST);
   return boundedModels(
-    data
-      .map((item) => (typeof item === "object" && item !== null ? (item as { id?: unknown }).id : null))
-      .filter((id): id is string => typeof id === "string" && id !== "")
-      .map((id) => ({ id: id.replace(/^models\//, ""), label: id.replace(/^models\//, "") })),
+    data.flatMap((item): ModelOption[] => {
+      const { id, reasoning } = (typeof item === "object" && item !== null ? item : {}) as { id?: unknown; reasoning?: unknown };
+      if (typeof id !== "string" || id === "") {
+        return [];
+      }
+      const plain = id.replace(/^models\//, "");
+      const efforts = says ? effortsIn(reasoning) : undefined;
+      return [{ id: plain, label: plain, ...(efforts === undefined ? {} : { efforts }) }];
+    }),
   );
+}
+
+/**
+ * The efforts OpenRouter's list names for a model (openrouter.ai/docs/use-cases/reasoning-tokens): all when
+ * `supported_efforts` is null (undefined here), none when the model has no such field.
+ */
+function effortsIn(reasoning: unknown): Effort[] | undefined {
+  const taken = typeof reasoning === "object" && reasoning !== null ? (reasoning as { supported_efforts?: unknown }).supported_efforts : undefined;
+  return taken === null ? undefined : Array.isArray(taken) ? EFFORTS.filter((effort) => taken.includes(effort)) : [];
 }

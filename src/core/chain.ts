@@ -1,24 +1,24 @@
 // The AI chain: access points are tried in order and the first valid score is final.
 
-import { DIAGNOSTICS, timeoutDiagnostic } from "./diagnostics";
+import { DIAGNOSTICS, isPlainRefusal, timeoutDiagnostic } from "./diagnostics";
 import { SendCancelled } from "./ports";
 import { isSpam } from "./score";
 import type { AccessPoint, Effort, HoldKind, OutputCap } from "./types";
 
 /**
- * The fields a request of a service is made of: its type, address, key and model. A request reads them once, before
+ * The fields a request of a service is made of: its type, address, key, model and effort. A request reads them once, before
  * anything is awaited, and is sent only while the service still holds them all (sameRequest), so that an edit saved
  * while the request was prepared (another address with another key) never pairs the key of one address with another
  * one.
  */
-export type RequestFields = Pick<AccessPoint, "type" | "endpoint" | "apiKey" | "model">;
+export type RequestFields = Pick<AccessPoint, "type" | "endpoint" | "apiKey" | "model" | "effort">;
 
 export function requestOf(point: AccessPoint): RequestFields {
-  return { type: point.type, endpoint: point.endpoint, apiKey: point.apiKey, model: point.model };
+  return { type: point.type, endpoint: point.endpoint, apiKey: point.apiKey, model: point.model, ...(point.effort === undefined ? {} : { effort: point.effort }) };
 }
 
 export function sameRequest(a: RequestFields, b: RequestFields): boolean {
-  return a.type === b.type && a.endpoint === b.endpoint && a.apiKey === b.apiKey && a.model === b.model;
+  return a.type === b.type && a.endpoint === b.endpoint && a.apiKey === b.apiKey && a.model === b.model && a.effort === b.effort;
 }
 
 export const DEFAULT_COOLDOWN_MS = 10 * 60 * 1000;
@@ -36,9 +36,20 @@ export function answerTimeout(effort: Effort | undefined): number {
   }
   return effort === "high" ? HIGH_EFFORT_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
 }
-/** New mail lies in the Inbox while it is scored: so long a service is waited for while another one can be asked. */
+
+/** The most tokens an answer may take, the thinking included: more where the model thinks longer. */
+export function outputRoom(effort: Effort | undefined): number {
+  return effort === "xhigh" || effort === "max" ? 64_000 : effort === "high" ? 32_000 : 16_000;
+}
+
+/** So long a service is waited for while another one can be asked: longer only for an effort the user chose, High or more. */
+function patience(point: AccessPoint, hurry: number): number {
+  return point.effort === "high" || point.effort === "xhigh" || point.effort === "max" ? Math.max(hurry, answerTimeout(point.effort)) : hurry;
+}
+
+/** New mail lies in the Inbox while it is scored: so long a service is waited for while another one can be asked, see patience. */
 export const HURRY_MS = 10 * 1000;
-/** So long a service that did not answer in HURRY_MS is skipped once another one gave the score. */
+/** So long a service that did not answer in time is skipped once another one gave the score. */
 export const SLOW_REST_MS = 2 * 60 * 1000;
 
 /**
@@ -64,7 +75,7 @@ export const SETUP_STATUSES: readonly number[] = [400, 404, 422];
 
 /**
  * The answers that hold no score, whatever the message: no answer at all (also an empty one), one whose text is not
- * where an answer carries it, or one that is not a number or a probability. One far too long to be a score is cut off
+ * where an answer carries it, or one that is not a number or a probability. A service without a model never gives one. One far too long to be a score is cut off
  * (CUT_OFF_DIAGNOSTICS).
  */
 export const SETUP_DIAGNOSTICS: readonly string[] = [
@@ -73,6 +84,8 @@ export const SETUP_DIAGNOSTICS: readonly string[] = [
   DIAGNOSTICS.malformed,
   DIAGNOSTICS.notNumber,
   DIAGNOSTICS.notProbability,
+  DIAGNOSTICS.noModelSet,
+  DIAGNOSTICS.noModelSelected,
 ];
 
 /**
@@ -100,6 +113,8 @@ export class AccessPointError extends Error {
   readonly retryAfterMs: number | null;
   /** The HTTP status of the answer that failed, null when the failure was not an HTTP error. */
   readonly status: number | null;
+  /** The service named something else of the request than its output cap as what is wrong. */
+  notTheCap = false;
 
   constructor(kind: FailureKind, message: string, retryAfterMs: number | null = null, status: number | null = null) {
     super(message);
@@ -116,17 +131,22 @@ export const HOLD_KINDS: readonly HoldKind[] = ["tool", "sample"];
 /**
  * The output caps an OpenAI-compatible chat service is tried with, in this order, by its Test and the test right
  * after Save: the first one the service accepts with the built-in sample is stored with it (`outputCap`), and
- * requests that carry mail send that one. Providers refuse a cap above the output limit of their model, which is why
+ * requests that carry mail send that one. "large" stands for the room of the effort, see outputRoom. Providers refuse a cap above the output limit of their model, which is why
  * the cap is learned and never guessed; a cut-off answer fails anyway.
  */
-export const OUTPUT_CAPS: readonly OutputCap[] = ["completion-16000", "tokens-16000", "tokens-8192", "none"];
+export const OUTPUT_CAPS: readonly OutputCap[] = ["completion-large", "tokens-large", "completion-16000", "tokens-16000", "tokens-8192", "none"];
+
+/** The caps to try for this effort: the large ones only where they are larger. */
+export function capsFor(effort: Effort | undefined): readonly OutputCap[] {
+  return outputRoom(effort) > outputRoom(undefined) ? OUTPUT_CAPS : OUTPUT_CAPS.filter((cap) => !cap.endsWith("-large"));
+}
 
 /** The HTTP statuses with which a service refuses the cap of a request: the test tries the next form. */
 const CAP_REFUSED: readonly number[] = [400, 422];
 
 /** True when a test of the sample failed in a way that may be the refusal of its output cap. */
 export function capRefused(error: unknown): boolean {
-  return error instanceof AccessPointError && error.status !== null && CAP_REFUSED.includes(error.status);
+  return error instanceof AccessPointError && error.status !== null && CAP_REFUSED.includes(error.status) && !error.notTheCap && !isPlainRefusal(error.message);
 }
 
 interface ChainAttempt {
@@ -136,13 +156,15 @@ interface ChainAttempt {
 
 /**
  * A score and the service that gave it: its name for the Log, its id, and the fields of the request that got the
- * answer (type, address, key and model), read when the request was made. Kept in memory only.
+ * answer (see requestOf), read when the request was made, and the exact model it named. Kept in memory only.
  */
 export interface Verdict {
   score: number;
   accessPoint: string;
   service: string;
   request: ReturnType<typeof requestOf>;
+  /** The exact model that gave the score. Missing for a service without one. */
+  model?: string;
 }
 
 /**
@@ -239,7 +261,8 @@ export interface ChainOptions {
   notSpam?: { cutoff: number; probe: (point: AccessPoint) => Promise<number> };
   /**
    * The next service is asked when one does not answer in so many milliseconds, see HURRY_MS. The last one that can be
-   * asked gets its full time. What the slow one answers later is dropped.
+   * asked gets its full time, and so does one with an effort of High or more that the user chose. What the slow one
+   * answers later is dropped.
    */
   hurry?: number;
   /**
@@ -366,7 +389,7 @@ export async function runChain(
     try {
       const { hurry } = options;
       const another = hurry !== undefined && points.slice(index + 1).some((next) => isAvailable(next, now()));
-      const value = await (another ? inTime(score(point, () => !slow.includes(point)), hurry, () => slow.push(point)) : score(point, () => true));
+      const value = await (another ? inTime(score(point, () => !slow.includes(point)), patience(point, hurry), () => slow.push(point)) : score(point, () => true));
       if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
         throw new AccessPointError("transient", DIAGNOSTICS.invalidScore);
       }

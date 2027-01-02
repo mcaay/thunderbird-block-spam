@@ -210,9 +210,9 @@ function failsWhateverTheMessage(point: Pick<AccessPoint, "type" | "lastError">)
   }
   const diagnostic = parseDiagnostic(point.lastError);
   return (
-    diagnostic?.code === "http" &&
-    SETUP_STATUSES.includes(Number(diagnostic.args[0])) &&
-    (point.type !== "chatgpt" || diagnostic.detail !== "")
+    diagnostic?.code === "model-refused" ||
+    diagnostic?.code === "effort-refused" ||
+    (diagnostic?.code === "http" && SETUP_STATUSES.includes(Number(diagnostic.args[0])) && (point.type !== "chatgpt" || diagnostic.detail !== ""))
   );
 }
 
@@ -247,7 +247,8 @@ export function remedyFor(point: Pick<AccessPoint, "type" | "auth" | "apiKey" | 
     return "claude";
   }
   // An imported service arrives without its key and is marked until the key is entered.
-  return point.apiKey === "" && point.lastError === "" ? "key-missing" : "key-rejected";
+  // A service that answers 401 to a request without a key says the same.
+  return point.apiKey === "" && (point.lastError === "" || parseDiagnostic(point.lastError)?.args[0] === "401") ? "key-missing" : "key-rejected";
 }
 
 /**

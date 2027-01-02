@@ -6,7 +6,7 @@
 
 import { AccessPointError, answerTimeout } from "../core/chain";
 import type { FailureKind } from "../core/chain";
-import { DIAGNOSTICS, httpDiagnostic, networkDiagnostic } from "../core/diagnostics";
+import { DIAGNOSTICS, modelDiagnostic, networkDiagnostic } from "../core/diagnostics";
 import { llmInstructions, llmPayload, markerToken, parseProbability } from "../core/score";
 import type { AccessPoint } from "../core/types";
 import { confirmSend, withTimeout } from "./http";
@@ -14,8 +14,6 @@ import { confirmSend, withTimeout } from "./http";
 export const BRIDGE_ID = "ai-translator-claude@mcaay.github.io";
 /** Where Claude Code sends what it is asked. Block Spam itself never connects to it for this service. */
 export const CLAUDE_CODE_ADDRESS = "https://api.anthropic.com";
-/** The owner's choice, as in AI Translator, until the user makes another. */
-const EFFORT = "medium";
 /** Right after Thunderbird starts, and while it is updated, the bridge is not there yet: it is looked for so often, so far apart. */
 const LOOKS = 4;
 const LOOK_AGAIN_MS = 1000;
@@ -43,7 +41,7 @@ const FAILURES: Readonly<Record<string, readonly [FailureKind, string]>> = {
   limit: ["quota", DIAGNOSTICS.claudeQuota],
   refused: ["transient", DIAGNOSTICS.refused],
   tooLong: ["cut-off", DIAGNOSTICS.cutOff],
-  model: ["setup", httpDiagnostic(404, "")],
+  model: ["setup", modelDiagnostic(404)],
   noAnswer: ["setup", DIAGNOSTICS.malformed],
   network: ["transient", networkDiagnostic("")],
   busy: ["transient", DIAGNOSTICS.answerError],
@@ -102,7 +100,7 @@ export async function scoreClaudeCode(
   deps: { askClaude: AskClaude; beforeSend?: () => Promise<boolean> },
 ): Promise<number> {
   const token = markerToken();
-  const question = { system: `${llmInstructions(prompt, token)}\n${ANSWER_LINE}`, input: llmPayload(payload, token), schema: ANSWER_SCHEMA, model: point.model, effort: point.effort ?? EFFORT };
+  const question = { system: `${llmInstructions(prompt, token)}\n${ANSWER_LINE}`, input: llmPayload(payload, token), schema: ANSWER_SCHEMA, model: point.model, ...(point.effort === undefined ? {} : { effort: point.effort }) };
   // Nothing of the mail leaves before this: a missing program or sign-in is known by then.
   await getReady(deps.askClaude);
   await confirmSend(deps.beforeSend);

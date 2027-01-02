@@ -15,17 +15,21 @@ export interface ModelMenuOptions {
   /** The id of the button, and of the label that names it. */
   id: string;
   labelId: string;
-  models: readonly Choice[];
-  /** Empty when the service takes no effort. */
-  efforts: readonly Choice[];
+  /** Asked for again whenever the menu is drawn: an address that is being typed can change them. */
+  models: () => readonly Choice[];
+  /** The efforts of a model. Empty when it takes none. */
+  efforts: (model: string | null) => readonly Choice[];
+  /** The effort that is used with a model when `picked` was chosen: another one where the model does not take it. */
+  effortFor: (model: string | null, picked: string) => string;
   /** The chosen model; null while an exact id is used. */
   model: string | null;
-  effort: string;
+  /** The effort the user chose, "" for none. */
+  picked: string;
   texts: { effort: string; custom: string };
   /** What the closed menu shows. */
   closedText: (model: string | null, effort: string) => string;
   /** Called after every choice. `custom` is true when the user chose the exact id just now. */
-  onChange: (model: string | null, effort: string, custom: boolean) => void;
+  onChange: (model: string | null, custom: boolean) => void;
 }
 
 export interface ModelMenu {
@@ -34,12 +38,17 @@ export interface ModelMenu {
   /** Draws the closed text again, for an exact id that is being typed. */
   draw(): void;
   model(): string | null;
+  /** The effort that is shown, and the one the user chose: "" until then. */
   effort(): string;
+  picked(): string;
+  /** Sets both from outside, without onChange. */
+  set(model: string | null, picked: string): void;
 }
 
 export function modelMenu(options: ModelMenuOptions): ModelMenu {
   let model = options.model;
-  let effort = options.effort;
+  let picked = options.picked;
+  const effort = (): string => options.effortFor(model, picked);
   let typed = "";
   let typedAt = 0;
 
@@ -56,7 +65,7 @@ export function modelMenu(options: ModelMenuOptions): ModelMenu {
   let effortRow: HTMLButtonElement | null = null;
 
   const draw = (): void => {
-    button.textContent = options.closedText(model, effort);
+    button.textContent = options.closedText(model, effort());
   };
 
   function row(label: string, checked: boolean | null, onclick: () => void, value = ""): HTMLButtonElement {
@@ -76,20 +85,22 @@ export function modelMenu(options: ModelMenuOptions): ModelMenu {
 
   const separator = (): HTMLElement => h("div", { class: "model-menu-line", attrs: { role: "separator" } });
 
-  function choose(nextModel: string | null, nextEffort: string, custom = false): void {
+  function choose(nextModel: string | null, nextPicked: string, custom = false): void {
     model = nextModel;
-    effort = nextEffort;
+    picked = nextPicked;
     draw();
     close(!custom);
-    options.onChange(model, effort, custom);
+    options.onChange(model, custom);
   }
 
   function build(): void {
     levels = null;
     effortRow = null;
-    const parts: HTMLElement[] = options.models.map((item) => row(item.label, item.value === model, () => choose(item.value, effort), item.note));
-    if (options.efforts.length > 0) {
-      const opener = row(options.texts.effort, null, () => (levels?.hidden === true ? openLevels() : closeLevels(true)), options.efforts.find((item) => item.value === effort)?.label ?? "");
+    const parts: HTMLElement[] = options.models().map((item) => row(item.label, item.value === model, () => choose(item.value, picked), item.note));
+    const efforts = options.efforts(model);
+    const shown = effort();
+    if (efforts.length > 0) {
+      const opener = row(options.texts.effort, null, () => (levels?.hidden === true ? openLevels() : closeLevels(true)), efforts.find((item) => item.value === shown)?.label ?? "");
       opener.classList.add("model-menu-opens");
       opener.setAttribute("aria-haspopup", "menu");
       opener.setAttribute("aria-expanded", "false");
@@ -97,11 +108,11 @@ export function modelMenu(options: ModelMenuOptions): ModelMenu {
       levels = h(
         "div",
         { class: "model-menu-levels", hidden: true, attrs: { role: "menu", "aria-label": options.texts.effort } },
-        ...options.efforts.map((item) => row(item.label, item.value === effort, () => choose(model, item.value), item.note)),
+        ...efforts.map((item) => row(item.label, item.value === shown, () => choose(model, item.value), item.note)),
       );
       parts.push(separator(), h("div", { class: "model-menu-effort", attrs: { role: "none" } }, opener, levels));
     }
-    parts.push(separator(), row(options.texts.custom, model === null, () => choose(null, effort, true)));
+    parts.push(separator(), row(options.texts.custom, model === null, () => choose(null, model === null ? picked : "", true)));
     replace(list, ...parts);
   }
 
@@ -225,5 +236,17 @@ export function modelMenu(options: ModelMenuOptions): ModelMenu {
     event.stopPropagation();
   });
   draw();
-  return { element, button, draw, model: () => model, effort: () => effort };
+  return {
+    element,
+    button,
+    draw,
+    model: () => model,
+    effort,
+    picked: () => picked,
+    set: (nextModel, nextPicked) => {
+      model = nextModel;
+      picked = nextPicked;
+      draw();
+    },
+  };
 }

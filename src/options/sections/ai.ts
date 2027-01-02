@@ -3,10 +3,11 @@
 
 import { AUTHORIZE_URL, CHATGPT_ORIGINS, USAGE_URL } from "../../ai/chatgptAuth";
 import { isLoopbackHost, originPattern, validateEndpoint } from "../../ai/http";
-import { effortOf, modelsPage, recommendedOf } from "../../ai/newest";
+import { exactModel, modelsPage } from "../../ai/newest";
 import { checkDefinition, destinationLabel, destinationOf, endpointOrigin, FIXED_ENDPOINTS, keyFor, normalizeDefinition, PRESET_GROUPS, PRESETS, requiredOrigins, saveProblems } from "../../ai/presets";
 import { onToolHold } from "../../core/chain";
 import type { AccessPointDefinition, DefinitionProblem, Preset } from "../../ai/presets";
+import type { ModelOption } from "../../ai/openaiChat";
 import { DIAGNOSTICS, parseDiagnostic } from "../../core/diagnostics";
 import { approvedDestinations, KEY_APPROVED_DESTINATIONS } from "../../core/keys";
 import { remedyFor, signedIn } from "../../core/problems";
@@ -18,7 +19,7 @@ import { send } from "../../tb/protocol";
 import { beforeScanText } from "../../tb/stateText";
 import { hostGranted } from "../aiState";
 import { diagnosticSentence } from "../diagnostic";
-import { choiceText, effortChoices, modelChoices, modelText } from "../modelChoice";
+import { choiceText, effortChoices, effortShown, modelChoices, modelText } from "../modelChoice";
 import { modelMenu as modelMenuOf } from "../modelMenu";
 import {
   address,
@@ -137,9 +138,9 @@ interface TestState {
   stamp: string | null;
 }
 
-/** What a later request can change about a service: a test result from before that no longer describes it. */
-function stateStamp(point: AccessPoint): string {
-  return JSON.stringify([point.needsAttention, point.cooldownUntil, point.lastError, point.endpoint, point.model, point.type]);
+/** What a later request or a change can make of a service and of its question: a test result from before no longer describes it. */
+function stateStamp(point: AccessPoint, prompt: string): string {
+  return JSON.stringify([point.needsAttention, point.cooldownUntil, point.lastError, point.endpoint, exactModel(point), point.effort ?? "", point.type, prompt]);
 }
 
 export function aiSection(shell: Shell): Section {
@@ -806,19 +807,22 @@ export function aiSection(shell: Shell): Section {
     });
     const modelInput = h("input", { type: "text", id: `${prefix}-model`, value: existing?.model ?? preset?.model ?? "", attrs: { spellcheck: "false", autocomplete: "off" } });
     const serviceType: AccessPoint["type"] = type;
-    let choices = modelChoices({ type, endpoint: endpoint.value });
-    // A new service starts with the recommended effort; a saved one without an effort keeps sending none.
-    const effortNow = existing === null ? (recommendedOf({ type, endpoint: endpoint.value })?.effort ?? "") : (effortOf(existing) ?? "");
+    const serviceNow = (): Pick<AccessPoint, "type" | "endpoint"> => ({ type: serviceType, endpoint: endpoint.value });
+    let choices = modelChoices(serviceNow());
+    // The only model OpenAI Decisions takes is fixed, like its address. Another one that is stored can be corrected.
+    modelInput.disabled = type === "openai-decisions" && modelInput.value === PRESETS.find((item) => item.type === type)?.model;
     const choice = modelMenuOf({
       id: `${prefix}-model-choice`,
       labelId: `${prefix}-model-label`,
-      models: choices ?? [],
-      efforts: effortChoices({ type, endpoint: endpoint.value }, effortNow),
+      models: () => choices ?? [],
+      efforts: (model) => effortChoices(serviceNow(), model ?? modelInput.value),
+      effortFor: (model, picked) => effortShown(serviceNow(), model ?? modelInput.value, picked),
       model: choices?.some((item) => item.value === modelInput.value) === true ? modelInput.value : null,
-      effort: effortNow,
+      // What the user chose. Without a choice the menu shows what is sent: the default of the family, or none for an exact id.
+      picked: existing?.effort ?? "",
       texts: { effort: t("effort"), custom: t("modelCustom") },
       closedText: (model, effort) => choiceText(choices?.find((item) => item.value === model)?.label ?? (modelInput.value.trim() || t("modelCustom")), effort),
-      onChange: (model, _effort, custom) => {
+      onChange: (model, custom) => {
         if (model !== null) {
           modelInput.value = model;
         } else if (choices?.some((item) => item.value === modelInput.value) === true) {
@@ -833,11 +837,29 @@ export function aiSection(shell: Shell): Section {
         }
       },
     });
-    modelInput.addEventListener("input", () => choice.draw());
-    const modelsLink = modelsPage({ type, endpoint: endpoint.value });
-    const customHint = h("div", { class: "description" }, t("modelCustomHint"), " ", modelsLink === null ? null : externalLink(t("modelCustomLink"), modelsLink));
+    modelInput.addEventListener("input", () => {
+      choice.draw();
+      drawEfforts();
+    });
+    const customHint = h("div", { class: "description" });
+    const drawCustomHint = (): void => {
+      const link = modelsPage(serviceNow());
+      replace(customHint, t("modelCustomHint"), " ", link === null ? null : externalLink(t("modelCustomLink"), link));
+    };
+    drawCustomHint();
+    /** The effort of a service without the menu: OpenRouter, a server of the user's own and every other provider. */
+    const effortSelect = h("select", {
+      id: `${prefix}-effort`,
+      onchange: () => {
+        choice.set(null, effortSelect.value);
+        drawEfforts();
+      },
+    });
+    const effortField = h("div", { class: "field", hidden: true }, h("label", { for: effortSelect.id, text: t("effort") }), effortSelect, h("div", { class: "description", text: t("effortHint") }));
     const effortHint = h("div", { class: "description", text: t("effortHint") });
-    const modelHint = h("div", { class: "description", text: isChatModel(type) ? `${tCode("modelHint", type)} ${t("plainModelHint")}` : tCode("modelHint", type) });
+    // The services with the menu say all this in it.
+    const modelHint = h("div", { class: "description", text: type === "systemone" || type === "openai-decisions" || type === "openai-chat" ? tCode("modelHint", type) : "" });
+    const plainHint = h("div", { class: "description", text: t("plainModelHint"), hidden: !isChatModel(type) });
     const modelLabel = h("label", { for: modelInput.id, id: `${prefix}-model-label`, text: t("fieldModel") });
     /** The loaded models as a menu. It takes the place of the text field until "Other…" is chosen. */
     const modelMenu = h("select", {
@@ -851,11 +873,30 @@ export function aiSection(shell: Shell): Section {
         modelInput.value = modelMenu.value;
         errors.model.set(null);
         modelMenu.removeAttribute("aria-invalid");
+        drawEfforts();
       },
     });
     const modelControl = (): HTMLElement => (choices !== null && choice.model() !== null ? choice.button : modelMenu.hidden ? modelInput : modelMenu);
     /** The models the service listed. The menu shows those that match the search, at most MODEL_MENU_LIMIT. */
-    let listedModels: readonly { id: string; label: string }[] = [];
+    let listedModels: readonly ModelOption[] = [];
+    /** The host that listed them: at another one they say nothing. */
+    let listedHost = "";
+    /** The efforts the chosen model takes, where the service said so with its list. */
+    const takenEfforts = (): readonly Effort[] | undefined => (listedHost === hostOf(endpoint.value) ? listedModels.find((item) => item.id === modelInput.value.trim())?.efforts : undefined);
+    /** The effort that is saved: what the user chose, as the model takes it. Undefined while nothing was chosen. */
+    const chosenEffort = (): Effort | undefined => {
+      if (choice.picked() === "") {
+        return undefined;
+      }
+      const shown = choices === null ? effortShown(serviceNow(), modelInput.value, choice.picked(), takenEfforts()) : choice.effort();
+      return shown === "" ? undefined : (shown as Effort);
+    };
+    function drawEfforts(): void {
+      const efforts = choices === null ? effortChoices(serviceNow(), modelInput.value, takenEfforts()) : [];
+      effortField.hidden = efforts.length === 0;
+      const shown = effortShown(serviceNow(), modelInput.value, choice.picked(), takenEfforts());
+      replace(effortSelect, ...efforts.map((item) => option(item.value, item.label, item.value === shown)));
+    }
     const modelSearch = h("input", {
       type: "search",
       id: `${prefix}-model-search`,
@@ -913,8 +954,8 @@ export function aiSection(shell: Shell): Section {
     const saveStatus = inlineStatus();
     /** "Unsaved changes", right after the button that saves them, while a field differs from what the editor opened with. */
     const unsavedNote = inlineStatus();
-    const opened = { name: name.value, endpoint: endpoint.value, model: modelInput.value, effort: choice.effort() };
-    const dirty = (): boolean => name.value !== opened.name || endpoint.value !== opened.endpoint || modelInput.value !== opened.model || choice.effort() !== opened.effort || key.value !== "";
+    const opened = { name: name.value, endpoint: endpoint.value, model: modelInput.value, effort: chosenEffort() };
+    const dirty = (): boolean => name.value !== opened.name || endpoint.value !== opened.endpoint || modelInput.value !== opened.model || chosenEffort() !== opened.effort || key.value !== "";
     const drawDirty = (): void => {
       if (dirty()) {
         if (unsavedNote.element.textContent !== t("unsavedChanges")) {
@@ -924,15 +965,31 @@ export function aiSection(shell: Shell): Section {
         unsavedNote.clear();
       }
     };
+    /** The family that was chosen before the address led away from its maker, and the exact id the field got for it. */
+    let left: { family: string; exact: string } | null = null;
     /** The families of the service, the effort and the exact id take the place of the plain field where the maker is known. */
     function drawModelChoice(): void {
-      const now = choices === null ? null : modelChoices({ type: serviceType, endpoint: endpoint.value });
-      const next = now?.[0]?.value === choices?.[0]?.value ? now : null;
-      if (next === null && choices !== null) {
-        // The address leads to another maker now: the field holds the exact model the family stood for.
-        modelInput.value = choices.find((item) => item.value === modelInput.value)?.builtIn ?? modelInput.value;
+      const next = modelChoices(serviceNow());
+      if (next?.[0]?.value !== choices?.[0]?.value) {
+        const family = choice.model();
+        if (family !== null) {
+          // The address leads somewhere else now, perhaps only while it is being typed: the field holds the exact model the
+          // family stood for, and the family comes back with the address.
+          const exact = existing?.model === family ? exactModel(existing) : (choices?.find((item) => item.value === family)?.builtIn ?? "");
+          left = { family, exact };
+          modelInput.value = exact;
+        }
+        choices = next;
+        const typed = modelInput.value.trim();
+        const has = (value: string | undefined): boolean => value !== undefined && next?.some((item) => item.value === value) === true;
+        const start = PRESETS.find((item) => item.type === serviceType && has(item.model))?.model;
+        const chosen = has(typed) ? typed : typed === "" ? start : typed === left?.exact ? (has(left.family) ? left.family : start) : undefined;
+        if (next !== null && chosen !== undefined) {
+          modelInput.value = chosen;
+        }
+        choice.set(next === null ? null : (chosen ?? null), choice.picked());
+        drawCustomHint();
       }
-      choices = next;
       const menu = choices !== null;
       const exact = !menu || choice.model() === null;
       choice.element.hidden = !menu;
@@ -940,6 +997,7 @@ export function aiSection(shell: Shell): Section {
       effortHint.hidden = !menu;
       modelHint.hidden = menu;
       loadButton.hidden = menu;
+      drawEfforts();
       modelInput.hidden = !exact || (!menu && !modelMenu.hidden);
       if (menu) {
         modelMenu.hidden = true;
@@ -1033,6 +1091,7 @@ export function aiSection(shell: Shell): Section {
     }
 
     function readDefinition(): { definition: AccessPointDefinition; newKey: string | null } {
+      const effort = chosenEffort();
       return {
         definition: normalizeDefinition({
           type: type as AccessPoint["type"],
@@ -1040,7 +1099,7 @@ export function aiSection(shell: Shell): Section {
           enabled: existing?.enabled ?? true,
           endpoint: endpoint.value,
           model: modelInput.value,
-          ...(choices === null || choice.effort() === "" ? {} : { effort: choice.effort() as Effort }),
+          ...(effort === undefined ? {} : { effort }),
         }),
         newKey: key.value.trim() === "" ? null : key.value.trim(),
       };
@@ -1176,7 +1235,7 @@ export function aiSection(shell: Shell): Section {
                   definition: saved,
                   apiKey: newKey,
                   approved: agreed,
-                  base: existing === null ? null : { type: existing.type, name: existing.name, endpoint: existing.endpoint, model: existing.model },
+                  base: existing === null ? null : { type: existing.type, name: existing.name, endpoint: existing.endpoint, model: existing.model, ...(existing.effort === undefined ? {} : { effort: existing.effort }) },
                   editor: editorId,
                 });
                 // The saved service needs its host; the others this editor agreed to went back with the save.
@@ -1277,13 +1336,15 @@ export function aiSection(shell: Shell): Section {
     }
 
     /** Shows the loaded models as a menu, with the model that is set selected and "Other…" as the way back to typing. */
-    function showModels(options: { id: string; label: string }[]): void {
+    function showModels(options: ModelOption[]): void {
       if (options.length === 0) {
         modelStatus.set(t("loadModelsNone"));
         modelControl().focus();
         return;
       }
       listedModels = options;
+      listedHost = hostOf(endpoint.value);
+      drawEfforts();
       modelSearch.value = "";
       // A long list is searched: the menu never holds more than a bounded number of models.
       modelSearch.hidden = options.length <= MODEL_MENU_LIMIT;
@@ -1365,7 +1426,9 @@ export function aiSection(shell: Shell): Section {
         customHint,
         effortHint,
         modelHint,
+        plainHint,
       ),
+      effortField,
       bySignIn ? null : field(t("fieldKey"), key, errors.key, [t("keyHint"), keyLocalHint, keyLink === null ? null : "\u00a0", keyLink]),
       localNote,
       // Signing in again and signing out of a ChatGPT plan service are done here, not in its row.
@@ -1434,9 +1497,9 @@ export function aiSection(shell: Shell): Section {
         tests.delete(id);
       } else if (result.kind === "ok" && result.score !== undefined && onToolHold(point)) {
         // An answer of the service asked to use a tool: a sample that passes changes nothing, and the line says so.
-        tests.set(id, { text: t("apTestHeld", formatScore(result.score, stringsLocale())), kind: "caution", stamp: stateStamp(point) });
+        tests.set(id, { text: t("apTestHeld", formatScore(result.score, stringsLocale())), kind: "caution", stamp: stateStamp(point, model?.settings?.prompt ?? "") });
       } else {
-        tests.set(id, { ...result, stamp: stateStamp(point) });
+        tests.set(id, { ...result, stamp: stateStamp(point, model?.settings?.prompt ?? "") });
       }
       drawList();
     })();
@@ -1461,7 +1524,7 @@ export function aiSection(shell: Shell): Section {
   function dropStaleTests(points: readonly AccessPoint[]): void {
     for (const [id, test] of tests) {
       const point = points.find((item) => item.id === id);
-      if (point === undefined || (test.stamp !== null && test.stamp !== stateStamp(point))) {
+      if (point === undefined || (test.stamp !== null && test.stamp !== stateStamp(point, model?.settings?.prompt ?? ""))) {
         tests.delete(id);
       }
     }
@@ -1516,7 +1579,9 @@ export function aiSection(shell: Shell): Section {
       // What happens meanwhile depends on the other services: it is said only where another one can answer.
       const others = model?.accessPoints.some((item) => item.id !== point.id && item.enabled && !item.needsAttention && item.cooldownUntil <= now) === true;
       const until = formatLogTime(point.cooldownUntil, now);
-      lines.push(h("div", { class: "service-state paused", text: others ? `${t("apCoolingDown", until)} ${t("apCoolingOthers")}` : t("apCoolingDown", until) }));
+      // Two things pause a service: its limit, and an answer that took too long while another one could be asked.
+      const why = t(parseDiagnostic(point.lastError)?.code === "timeout" ? "apCoolingSlow" : "apCoolingDown", until);
+      lines.push(h("div", { class: "service-state paused", text: others ? `${why} ${t("apCoolingOthers")}` : why }));
     }
     // A tool call, a withdrawn permission and a missing permission to connect are named by the line above, with what to
     // do: the last problem would say it twice.
@@ -1573,7 +1638,13 @@ export function aiSection(shell: Shell): Section {
             enabled.checked = true;
           }
           // Only the switch: what the service is and where it sends stay as stored, whatever this page last read.
-          await send("setAccessPointEnabled", { id: point.id, enabled: enabled.checked, keep: editor?.held() ?? [] });
+          try {
+            await send("setAccessPointEnabled", { id: point.id, enabled: enabled.checked, keep: editor?.held() ?? [] });
+          } catch (error) {
+            // Refused (a key is missing, for example): the box shows again what is stored.
+            enabled.checked = point.enabled;
+            throw error;
+          }
         }),
     });
     const withFocus = <T extends HTMLElement>(element: T, focus: string): T => {

@@ -1,7 +1,7 @@
 // HTTP helpers shared by the access point adapters: timeout, error classification,
 // diagnostics that never hold the words of a provider, and the text of an answer.
 
-import { DIAGNOSTICS, httpDiagnostic, networkDiagnostic, timeoutDiagnostic } from "../core/diagnostics";
+import { DIAGNOSTICS, effortDiagnostic, httpDiagnostic, modelDiagnostic, networkDiagnostic, timeoutDiagnostic } from "../core/diagnostics";
 import { AccessPointError, MAX_COOLDOWN_MS, REQUEST_TIMEOUT_MS, SETUP_STATUSES } from "../core/chain";
 import { SendCancelled } from "../core/ports";
 
@@ -69,6 +69,8 @@ const KNOWN_ERROR_CODES: ReadonlySet<string> = new Set([
   "insufficient_quota",
   "rate_limit_exceeded",
   "model_not_found",
+  "unsupported_value",
+  "unsupported_parameter",
   "context_length_exceeded",
   "billing_hard_limit_reached",
   "server_error",
@@ -109,13 +111,45 @@ export function knownErrorCode(code: string): string {
   return KNOWN_ERROR_CODES.has(code) ? code : "";
 }
 
+/** How the services say that they do not have the model. Their words are only looked at and never kept. */
+const NO_SUCH_MODEL = /\bnot a valid model\b|\bmodel\b.{0,120}\b(?:does not exist|not exist|not found|(?:is )?not (?:supported|available))\b/is;
+
+/** What the service wrote about the failure, only to tell which one it is: it can quote the mail, so it is never kept. */
+function errorWords(body: unknown): { message: string; param: string } {
+  // Gemini puts the error in a list, and the ChatGPT plan says some in "detail" alone.
+  const outer = (Array.isArray(body) ? body[0] : body) as { error?: unknown; detail?: unknown } | null | undefined;
+  const inner = typeof outer === "object" && outer !== null ? (outer.error ?? outer.detail) : null;
+  const record = typeof inner === "object" && inner !== null ? (inner as { message?: unknown; param?: unknown }) : {};
+  const text = (value: unknown): string => (typeof value === "string" ? value.slice(0, 1000) : "");
+  return { message: text(typeof inner === "string" ? inner : record.message), param: text(record.param) };
+}
+
+/** The refusal of the model or of the effort in the add-on's own words, or null for any other failure. */
+function plainRefusal(status: number, body: unknown, effort: string | undefined): AccessPointError | null {
+  if (!SETUP_STATUSES.includes(status) && status !== 403) {
+    return null;
+  }
+  const { message, param } = errorWords(body);
+  if (effort !== undefined && status !== 403 && (/effort/i.test(param) || /\beffort\b|reasoning_effort/i.test(message))) {
+    return new AccessPointError("setup", effortDiagnostic(effort), null, status);
+  }
+  // A parameter that "this model" does not take is no missing model: the test tries another form of the output cap then.
+  const aboutModel = (param === "" || param === "model") && !/token/i.test(message) && NO_SUCH_MODEL.test(message);
+  return errorCodeFromBody(body) === "model_not_found" || (status !== 422 && aboutModel) ? new AccessPointError("setup", modelDiagnostic(status), null, status) : null;
+}
+
 /**
  * Maps an HTTP error status to a chain failure (design section 8.2):
  * 401 and 403 need attention, 429 and 402 are quota errors, 400, 404 and 422 say that the request is wrong whatever it
  * carries (both kinds need attention when the built-in sample fails too), everything else moves on.
- * The diagnostic holds the status and a known error code of the provider, never its message.
+ * The diagnostic holds the status and a known error code of the provider, never its message. A refusal of the model or
+ * of the `effort` that was asked for is told apart, also with status 403: a key that works for other models is no wrong key.
  */
-export function statusError(status: number, body: unknown, retryAfter: string | null, now: number): AccessPointError {
+export function statusError(status: number, body: unknown, retryAfter: string | null, now: number, effort?: string): AccessPointError {
+  const refusal = plainRefusal(status, body, effort);
+  if (refusal !== null) {
+    return refusal;
+  }
   const message = httpDiagnostic(status, knownErrorCode(errorCodeFromBody(body)));
   if (status === 401 || status === 403) {
     return new AccessPointError("auth", message, null, status);
@@ -124,7 +158,10 @@ export function statusError(status: number, body: unknown, retryAfter: string | 
     return new AccessPointError("quota", message, parseRetryAfter(retryAfter, now), status);
   }
   if (SETUP_STATUSES.includes(status)) {
-    return new AccessPointError("setup", message, null, status);
+    const failure = new AccessPointError("setup", message, null, status);
+    const { param } = errorWords(body);
+    failure.notTheCap = param !== "" && !/token/i.test(param);
+    return failure;
   }
   return new AccessPointError("transient", message, null, status);
 }
@@ -269,7 +306,8 @@ export async function withTimeout<T>(timeoutMs: number, run: (signal: AbortSigna
 
 /**
  * Posts the mail to an AI service as JSON and returns the answer. `beforeSend` is asked right before, with nothing
- * awaited between its answer and the request; an HTTP error status fails as statusError says.
+ * awaited between its answer and the request; an HTTP error status fails as statusError says,
+ * which is told the `effort` the request asks for.
  */
 export async function postMail(
   deps: { fetch: FetchLike; now: () => number; beforeSend?: () => Promise<boolean> },
@@ -277,11 +315,12 @@ export async function postMail(
   headers: Record<string, string>,
   body: unknown,
   timeoutMs: number = REQUEST_TIMEOUT_MS,
+  effort?: string,
 ): Promise<unknown> {
   await confirmSend(deps.beforeSend);
   const response = await request(deps.fetch, url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) }, timeoutMs);
   if (!response.ok) {
-    throw statusError(response.status, response.body, response.retryAfter, deps.now());
+    throw statusError(response.status, response.body, response.retryAfter, deps.now(), effort);
   }
   return response.body;
 }

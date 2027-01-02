@@ -1,6 +1,6 @@
 // The adapter registry: one scoring operation per access point type.
 
-import { DIAGNOSTICS, permissionDiagnostic } from "../core/diagnostics";
+import { DIAGNOSTICS, isModelRefusal, permissionDiagnostic } from "../core/diagnostics";
 import { SendCancelled } from "../core/ports";
 import type { AiPort } from "../core/ports";
 import { AccessPointError, requestOf, sameRequest } from "../core/chain";
@@ -50,7 +50,7 @@ export interface Ai extends AiPort {
   scoreOnce: AiPort["score"];
 }
 
-/** The list of models is read at most once a day for a service set to the newest of a family, and an hour after it could not be read. */
+/** The list of models is read at most once a day for a service set to the newest of a family, and an hour after it could not be read or did not name the family. */
 const NEWEST_EVERY_MS = 24 * 60 * 60 * 1000;
 const NEWEST_AGAIN_MS = 60 * 60 * 1000;
 
@@ -84,6 +84,10 @@ export function createAi(deps: AiDeps): Ai {
             ? await listAnthropicModels(fixed, deps)
             : (await listOpenAiChatModels(fixed, deps)).map((model) => model.id);
       found = newestIn(point, point.model, ids);
+      if (found === null) {
+        // A list without the family says nothing about its newest model: it is read again as if it could not be read.
+        at -= NEWEST_EVERY_MS - NEWEST_AGAIN_MS;
+      }
     } catch {
       at -= NEWEST_EVERY_MS - NEWEST_AGAIN_MS;
     } finally {
@@ -148,6 +152,14 @@ export function createAi(deps: AiDeps): Ai {
         return score;
       } catch (error) {
         const last = point.newest?.last;
+        if (error instanceof AccessPointError && isModelRefusal(error.message) && wantsNewest(point) && exactModel(point) === used && point.newest?.id !== used) {
+          // The list of this service was never read, and the model Block Spam knows is not in it: an older one of the family may be.
+          await refreshNewest(point).catch(() => undefined);
+          if (exactModel(point) === used) {
+            throw error;
+          }
+          return await this.scoreOnce(point, prompt, payload, guard, cap);
+        }
         if (last === undefined || point.newest?.id !== used || !(error instanceof AccessPointError) || (error.kind !== "setup" && error.kind !== "auth")) {
           throw error;
         }
@@ -168,6 +180,9 @@ export function createAi(deps: AiDeps): Ai {
       const effort = effortOf(point);
       const fixed: AccessPoint = { ...point, ...fields, model: exactModel(point), ...(effort === undefined ? {} : { effort }) };
       const changed = (): boolean => !sameRequest(point, fields);
+      if (fixed.model !== "") {
+        guard?.names?.(fixed.model);
+      }
       // Asked first, so that nothing is prepared for a request that may not go, a renewed sign-in for example.
       await checkConsent();
       await checkAccess(fixed, true);

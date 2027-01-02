@@ -1285,7 +1285,10 @@ export async function scorePayload(
     return { verdict: null, available: state.accessPoints.some((point) => point.enabled), attempts: [], stateChanged: false, cancelled: false, cutOff: false, withheld: payload.withheld, barred: null };
   }
   let barred = null as Barred;
+  /** The exact model each service was asked with last. */
+  const models = new Map<string, string>();
   const asked = (point: AccessPoint, awaited: () => boolean): SendGuard => ({
+    names: (model) => models.set(point.id, model),
     beforeSend: async (checks) => {
       const answer = await deps.exclusion(payload.mentioned, accountId);
       if (!awaited()) {
@@ -1308,7 +1311,9 @@ export async function scorePayload(
   if (result.stateChanged) {
     await state.saveAccessPoints();
   }
-  return { ...result, withheld: null, barred };
+  const model = models.get(result.verdict?.service ?? "");
+  const verdict = result.verdict === null || model === undefined ? result.verdict : { ...result.verdict, model };
+  return { ...result, verdict, withheld: null, barred };
 }
 
 function matchReason(entry: Entry): string {
@@ -1982,6 +1987,9 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   if (result.verdict !== null) {
     entry.score = result.verdict.score;
     entry.accessPoint = result.verdict.accessPoint;
+    if (result.verdict.model !== undefined) {
+      entry.model = result.verdict.model;
+    }
   }
 
   // The lists may have changed while the body was read or the AI was working (a

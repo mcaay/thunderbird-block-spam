@@ -2,7 +2,7 @@
 // Everything here works against ports, so it runs unchanged under test.
 
 import { addressLike, normalizeAddress, parseSender } from "./address";
-import { AccessPointError, callsAllSpam, capRefused, clearFailure, onAllSpamHold, onToolHold, OUTPUT_CAPS, requestOf, SAMPLE_HOLDS, sameRequest } from "./chain";
+import { AccessPointError, callsAllSpam, capRefused, capsFor, clearFailure, onAllSpamHold, onToolHold, requestOf, SAMPLE_HOLDS, sameRequest } from "./chain";
 import { COMMANDS } from "./commandNames";
 import type { CommandName } from "./commandNames";
 import { applyCommand, commandEffect, commandTarget, isOwnCopy, undoneEntries } from "./commands";
@@ -677,6 +677,7 @@ export class Engine {
             note(point, true);
             guard.answered?.();
           },
+          names: (model) => guard.names?.(model),
         });
         // A score is an answer.
         note(point, true);
@@ -2487,6 +2488,9 @@ export class Engine {
         const spam = isSpam(result.verdict.score, state.settings.cutoff);
         entry.score = result.verdict.score;
         entry.accessPoint = result.verdict.accessPoint;
+        if (result.verdict.model !== undefined) {
+          entry.model = result.verdict.model;
+        }
         entry.outcome = spam ? "spam" : "passed";
         entry.reason = spam ? REASONS.aiAbove : REASONS.aiBelow;
         entry.detail = "";
@@ -2499,7 +2503,7 @@ export class Engine {
   /**
    * The Test button, and the test right after Save: scores the built-in sample spam email with one access point, then
    * the built-in sample that is not spam. An OpenAI-compatible chat service is tried with each output cap of
-   * OUTPUT_CAPS in turn, the next one after an HTTP 400 or 422, and keeps the first one it accepted (`outputCap`) for
+   * capsFor in turn, the next one after an HTTP 400 or 422, and keeps the first one it accepted (`outputCap`) for
    * the requests that carry mail, which never try one; the sample that is not spam goes with that one. A service edited
    * meanwhile keeps none, and its own test learns it. An answer that asks to use a tool holds the service, as it does
    * with real mail, and so does a failure of a sample that does not depend on the message (SAMPLE_HOLDS), except a
@@ -2514,7 +2518,7 @@ export class Engine {
     const { state, ai } = this.deps;
     // The fields of the request, read before anything is awaited: a cap is kept only for the service as it was tested.
     const request = requestOf(point);
-    const caps: readonly (OutputCap | undefined)[] = point.type === "openai-chat" ? OUTPUT_CAPS : [undefined];
+    const caps: readonly (OutputCap | undefined)[] = point.type === "openai-chat" ? capsFor(point.effort) : [undefined];
     /** True once the cap the service accepted is set on it: it is stored also when the second sample fails. */
     let capLearned = false;
     try {

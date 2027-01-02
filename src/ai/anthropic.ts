@@ -4,7 +4,7 @@
 // SDK. The request is the documented Messages API shape.
 
 import { DIAGNOSTICS } from "../core/diagnostics";
-import { AccessPointError, answerTimeout } from "../core/chain";
+import { AccessPointError, answerTimeout, outputRoom } from "../core/chain";
 import { llmInstructions, llmPayload, markerToken, parseLlmScore } from "../core/score";
 import type { AccessPoint } from "../core/types";
 import { postMail, request as httpRequest, statusError, textOfParts } from "./http";
@@ -13,28 +13,14 @@ import type { FetchLike } from "./http";
 export const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_MODELS_URL = "https://api.anthropic.com/v1/models?limit=1000";
 const ANTHROPIC_VERSION = "2026-10-21";
-/** Room for the model's thinking plus the short answer. A hard limit on total output. */
-const MAX_TOKENS = 16000;
-/**
- * Thinking cannot be switched off on current models, so its depth is set by the effort.
- * Medium is the owner's choice, until the user makes another.
- */
-const EFFORT = "medium";
 /**
  * Models whose safety classifiers can decline a request (stop reason "refusal") and that
  * accept the server-side fallback: the API then runs the same request on another model
  * inside the same call. Spam is often phishing or a malware lure, which is what such
- * classifiers look for. Other models are sent the plain request.
+ * classifiers look for. Sonnet, Opus and Fable take it from version 5 on, Haiku does not; other models are sent the
+ * plain request. By family and version, because "(newest)" goes on to models this version does not know.
  */
-const FALLBACK_MODELS: ReadonlySet<string> = new Set([
-  "claude-sonnet-5-6",
-  "claude-sonnet-5-5",
-  "claude-opus-5-6",
-  "claude-opus-5-5",
-  "claude-opus-5",
-  "claude-fable-5-2",
-  "claude-fable-5-1",
-]);
+const takesFallback = (model: string): boolean => Number(/^claude-(?:sonnet|opus|fable)-(\d{1,2})(?:-|$)/.exec(model)?.[1] ?? 0) >= 5;
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
 
 export async function scoreAnthropic(
@@ -43,8 +29,11 @@ export async function scoreAnthropic(
   payload: string,
   deps: { fetch: FetchLike; now: () => number; beforeSend?: () => Promise<boolean> },
 ): Promise<number> {
+  if (point.model === "") {
+    throw new AccessPointError("setup", DIAGNOSTICS.noModelSet);
+  }
   // The key and the model are read together, before anything is awaited.
-  const withFallback = FALLBACK_MODELS.has(point.model);
+  const withFallback = takesFallback(point.model);
   const token = markerToken();
   const headers = {
     "x-api-key": point.apiKey,
@@ -56,14 +45,16 @@ export async function scoreAnthropic(
   };
   const request = {
     model: point.model,
-    max_tokens: MAX_TOKENS,
+    // A hard limit on total output: the thinking, which current models always do, plus the short answer.
+    max_tokens: outputRoom(point.effort),
     system: llmInstructions(prompt, token),
     messages: [{ role: "user", content: llmPayload(payload, token) }],
-    output_config: { effort: point.effort ?? EFFORT },
+    // Only where one is set, see effortOf in newest.ts: older models take none.
+    ...(point.effort === undefined ? {} : { output_config: { effort: point.effort } }),
     // "default" lets the API choose the fallback model by the kind of refusal.
     ...(withFallback ? { fallbacks: "default" } : {}),
   };
-  const body = (await postMail(deps, ANTHROPIC_MESSAGES_URL, headers, request, answerTimeout(point.effort))) as { stop_reason?: unknown; content?: unknown; role?: unknown } | null;
+  const body = (await postMail(deps, ANTHROPIC_MESSAGES_URL, headers, request, answerTimeout(point.effort), point.effort)) as { stop_reason?: unknown; content?: unknown; role?: unknown } | null;
   const blocks = Array.isArray(body?.content) ? body.content : [];
   // No request offers tools. An answer that uses one (a client tool, a server tool or an MCP connector, or the result of
   // one) never counts, whatever else it says. Every block is looked at first, before a refusal or a cut-off.

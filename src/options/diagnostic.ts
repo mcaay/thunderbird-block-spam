@@ -2,7 +2,9 @@
 // add-on wrote is translated; the service's own message is quoted as it came.
 
 import { parseAttempts, parseDiagnostic } from "../core/diagnostics";
+import { EFFORTS } from "../core/types";
 import { isolated, t, tCode } from "../tb/i18n";
+import { effortName } from "./modelChoice";
 
 /** What went wrong with a request, as a sentence. Text that is not a diagnostic of the add-on is returned as it is. */
 export function diagnosticText(text: string): string {
@@ -10,7 +12,10 @@ export function diagnosticText(text: string): string {
   if (parsed === null) {
     return text;
   }
-  const said = tCode("diag", parsed.code, ...parsed.args);
+  const effort = EFFORTS.find((item) => item === parsed.args[0]);
+  // An effort is named as the menu names it, with the choice that sends none.
+  const args = parsed.code === "effort-refused" && effort !== undefined ? [effortName(effort), effortName("")] : parsed.args;
+  const said = tCode("diag", parsed.code, ...args);
   if (parsed.detail === "") {
     return said;
   }

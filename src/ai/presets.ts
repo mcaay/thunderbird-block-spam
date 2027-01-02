@@ -303,6 +303,18 @@ export function saveProblems(
 /** Types that cannot work without an API key. */
 export const KEY_REQUIRED_TYPES: readonly AccessPointType[] = ["openai-decisions", "anthropic"];
 
+/** The hosts whose presets need a key. */
+const KEY_HOSTS: ReadonlySet<string> = new Set(PRESETS.filter((preset) => preset.keyRequired).map((preset) => new URL(preset.endpoint.replace(/<.*?>/g, "account")).hostname));
+
+/** True for a service that cannot work without a key: of a type that needs one, or at the host of a preset that does. */
+function needsKey(service: Pick<AccessPoint, "type" | "endpoint">): boolean {
+  if (KEY_REQUIRED_TYPES.includes(service.type)) {
+    return true;
+  }
+  const checked = validateEndpoint(service.endpoint);
+  return (service.type === "openai-chat" || service.type === "systemone") && checked.ok && KEY_HOSTS.has(checked.url.hostname);
+}
+
 export type DefinitionProblem =
   | "name-missing"
   | "endpoint-invalid"
@@ -348,11 +360,11 @@ export function checkDefinition(definition: AccessPointDefinition, hasKey: boole
       problems.push(endpoint.reason === "insecure" ? "endpoint-insecure" : endpoint.reason === "secret" ? "endpoint-secret" : "endpoint-invalid");
     }
   }
-  const modelOptional = definition.type === "systemone" || definition.type === "chatgpt";
+  const modelOptional = definition.type === "systemone";
   if (!modelOptional && definition.model.trim() === "") {
     problems.push("model-missing");
   }
-  if (KEY_REQUIRED_TYPES.includes(definition.type) && !hasKey) {
+  if (needsKey(definition) && !hasKey) {
     problems.push("key-missing");
   }
   return problems;

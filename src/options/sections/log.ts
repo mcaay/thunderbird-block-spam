@@ -225,8 +225,12 @@ export function logSection(): Section {
     // The services the mail was sent to, also one that failed before the next answered, and apart from them those
     // whose delivery is not confirmed: their request got no answer, or Block Spam stopped before the entry was logged.
     const { sent, unconfirmed } = deliveries(entry);
+    // The service that scored was asked last. Its exact model stands here and not in the sentence of the reason, which
+    // would wrap with it: "(newest)" can be another model tomorrow.
+    const scorer = entry.model === undefined ? -1 : sent.lastIndexOf(entry.accessPoint);
+    const named = sent.map((name, index) => (index === scorer ? `${isolated(name)} (${isolated(entry.model ?? "")})` : isolated(name)));
     const where = [
-      ...(sent.length > 0 ? [t("logSentTo", sent.map(isolated).join(", "))] : []),
+      ...(sent.length > 0 ? [t("logSentTo", named.join(", "))] : []),
       ...(unconfirmed.length > 0 ? [t("logUnconfirmedTo", unconfirmed.map(isolated).join(", "))] : []),
     ];
     return [...(unread ? [...lines, tCode("reason", REASONS.senderUnparsed)] : lines), ...where];

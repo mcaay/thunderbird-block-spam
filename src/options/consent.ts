@@ -151,7 +151,7 @@ function routePart(service: ConsentService, destination: string, local: boolean,
       t(claude ? "consentClaudeWay" : local ? "consentRouteLocal" : "consentRoute", destination),
       ...(claude ? [t("claudeConsentMore"), t("consentClaudeLimit")] : []),
       ...(chatgpt
-        ? [t("consentChatgptLimit"), t("chatgptConsentManage", service.signInHost ?? "", t("signInOpenBrowser")), t("chatgptSignInHints"), t("chatgptRemoveFirst")]
+        ? [t("consentChatgptLimit"), t("chatgptConsentManage", service.signInHost ?? "", t("signInOpenBrowser")), t("chatgptSignInHints")]
         : []),
       ...(billed ? [t("consentKeyLimit")] : []),
       ...(local ? [] : [t("consentCeiling"), t("consentProvider")]),

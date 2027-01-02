@@ -18,6 +18,7 @@ import {
   asString,
   currentPrompt,
   FORWARD_UNRESOLVED,
+  LANGUAGE_CHOICES,
   NEW_ENTRY_SCOPES,
   NO_VERDICT_ACTIONS,
   normalizeDomainList,
@@ -29,8 +30,9 @@ import {
 import { onToolHold } from "./chain";
 import { applySettingsPatch, shownHidden, unmatchableAddress } from "./edit";
 import type { SettingsPatch } from "./edit";
+import { withoutOldDefault } from "./oldModels";
 import { EFFORTS, SCOPE_ALL } from "./types";
-import type { AccessPoint, AccessPointType, AccountInfo, Effort, Entry, FolderRef, ForwardUnresolved, NoVerdictAction, Settings } from "./types";
+import type { AccessPoint, AccessPointType, AccountInfo, Effort, Entry, FolderRef, ForwardUnresolved, LanguageChoice, NoVerdictAction, Settings } from "./types";
 
 export const EXPORT_FORMAT = "block-spam-export";
 const EXPORT_VERSION = 1;
@@ -82,6 +84,14 @@ interface ExportedSettings {
   trustPassedSenders?: boolean;
   /** Accounts added later ask AI services once their scan protects them. Missing in files of earlier versions. */
   newAccountsAi?: boolean;
+  /**
+   * Missing in files of earlier versions, like the three below. The domains of the mail server are never part of a file:
+   * they decide whom Block Spam trusts (decided by the owner on 2026-12-03).
+   */
+  markJunkRead?: boolean;
+  periodicCheck?: boolean;
+  lockNewMail?: boolean;
+  language?: LanguageChoice;
 }
 
 /** The Sent folders of one account that complete scans read, the account by its email address. */
@@ -97,6 +107,8 @@ export interface ExportFile {
   entries: ExportedEntry[];
   settings: ExportedSettings;
   accessPoints: ExportedAccessPoint[];
+  /** An exact model in this file is the user's choice. Missing in files of earlier versions, whose default was one. */
+  modelsConverted?: true;
   /** What complete scans of the sent mail read. Missing in files of earlier versions: nothing counts as scanned then. */
   scanned?: ExportedScan[];
 }
@@ -106,6 +118,11 @@ export interface ExportFile {
  * whole before anything is copied.
  */
 const IMPORT_LIMITS = { entries: 200_000, folders: 1_000, strings: 10_000, accessPoints: 100, scannedAccounts: 1_000, text: 100_000 } as const;
+
+/** The model of a service of a file as the import takes it: the old defaults of an earlier version became families, see oldModels.ts. */
+export function importedModel(file: { modelsConverted?: unknown }, point: Pick<AccessPoint, "type" | "endpoint" | "model">): string {
+  return file.modelsConverted === true && point.model.trim() !== "" ? point.model : withoutOldDefault(point);
+}
 
 /** How an account is named in an export: its email address, or its name when it has no identity. */
 export function accountReference(account: AccountInfo): string {
@@ -244,8 +261,13 @@ export function buildExport(
         keepUnfoundReplies: settings.keepUnfoundReplies,
         trustPassedSenders: settings.trustPassedSenders,
         newAccountsAi: settings.newAccountsAi,
+        markJunkRead: settings.markJunkRead,
+        periodicCheck: settings.periodicCheck,
+        lockNewMail: settings.lockNewMail,
+        language: settings.language,
       },
       accessPoints,
+      modelsConverted: true,
       // By email address, like everything of an account: another computer takes only what it has itself.
       scanned: (source.scanned ?? []).flatMap((item) => {
         const account = references.get(item.accountId);
@@ -872,6 +894,10 @@ function parseFile(value: unknown): ExportFile {
       ...(settings.keepUnfoundReplies === undefined ? {} : { keepUnfoundReplies: asBoolean(settings.keepUnfoundReplies, "file.settings.keepUnfoundReplies") }),
       ...(settings.trustPassedSenders === undefined ? {} : { trustPassedSenders: asBoolean(settings.trustPassedSenders, "file.settings.trustPassedSenders") }),
       ...(settings.newAccountsAi === undefined ? {} : { newAccountsAi: asBoolean(settings.newAccountsAi, "file.settings.newAccountsAi") }),
+      ...(settings.markJunkRead === undefined ? {} : { markJunkRead: asBoolean(settings.markJunkRead, "file.settings.markJunkRead") }),
+      ...(settings.periodicCheck === undefined ? {} : { periodicCheck: asBoolean(settings.periodicCheck, "file.settings.periodicCheck") }),
+      ...(settings.lockNewMail === undefined ? {} : { lockNewMail: asBoolean(settings.lockNewMail, "file.settings.lockNewMail") }),
+      ...(settings.language === undefined ? {} : { language: asOneOf<LanguageChoice>(settings.language, LANGUAGE_CHOICES, "file.settings.language") }),
     },
     scanned:
       record.scanned === undefined
@@ -885,12 +911,14 @@ function parseFile(value: unknown): ExportFile {
           }),
     accessPoints: fileArray(record.accessPoints, "file.accessPoints", IMPORT_LIMITS.accessPoints, (item, path) => {
       const point = asRecord(item, path);
+      const type = asOneOf(point.type, ACCESS_POINT_TYPES, `${path}.type`);
+      const endpoint = fileString(point.endpoint, `${path}.endpoint`);
       return {
-        type: asOneOf(point.type, ACCESS_POINT_TYPES, `${path}.type`),
+        type,
         name: fileString(point.name, `${path}.name`),
         enabled: asBoolean(point.enabled, `${path}.enabled`),
-        endpoint: fileString(point.endpoint, `${path}.endpoint`),
-        model: fileString(point.model, `${path}.model`),
+        endpoint,
+        model: importedModel(record, { type, endpoint, model: fileString(point.model, `${path}.model`) }),
         ...(point.effort === undefined ? {} : { effort: asOneOf(point.effort, EFFORTS, `${path}.effort`) }),
       };
     }),
@@ -942,6 +970,11 @@ export function applyImport(
     publicDomainsRemoved: file.settings.publicDomainsRemoved,
     forwardingMailboxes: file.settings.forwardingMailboxes,
     forwardLabels: file.settings.forwardLabels,
+    // Missing in a file of an earlier version: then what is set here stays.
+    ...(file.settings.markJunkRead === undefined ? {} : { markJunkRead: file.settings.markJunkRead }),
+    ...(file.settings.periodicCheck === undefined ? {} : { periodicCheck: file.settings.periodicCheck }),
+    ...(file.settings.lockNewMail === undefined ? {} : { lockNewMail: file.settings.lockNewMail }),
+    ...(file.settings.language === undefined ? {} : { language: file.settings.language }),
   } satisfies SettingsPatch);
   if (checked.invalid.length > 0) {
     throw new ValidationError(`file.settings: not valid: ${checked.invalid.join(", ")}`);

@@ -25,7 +25,7 @@ import {
 import type { PendingSignIn } from "./ai/chatgptAuth";
 import { BRIDGE_ID } from "./ai/claudeCode";
 import { isLoopbackHost, isServicePattern, privateInit, validateEndpoint } from "./ai/http";
-import { familyChoice, newestIn, recommendedOf } from "./ai/newest";
+import { familyChoice, newestIn, newestKnown, recommendedOf, wantsNewest } from "./ai/newest";
 import {
   checkImportedDefinition,
   destinationOf,
@@ -76,7 +76,7 @@ import {
 } from "./core/settings";
 import { AppState } from "./core/state";
 import { EFFORTS } from "./core/types";
-import type { AccessPoint, AccountSwitch, ChatGptAuth, Entry, FolderRef, MessageInfo } from "./core/types";
+import type { AccessPoint, AccountSwitch, ChatGptAuth, Entry, FolderRef, MessageInfo, Settings } from "./core/types";
 import { BUNDLED_PUBLIC_DOMAINS } from "./data/publicDomains";
 import { DATA_COLLECTION } from "./tb/dataCollection";
 import { stringsLocale, t, tCode, tn, useLanguage } from "./tb/i18n";
@@ -179,7 +179,7 @@ let resets = 0;
 /** How long the confirmation of "Test AI on selected messages" stays valid. */
 const SCORE_TOKEN_MS = 2 * 60 * 1000;
 /**
- * A service the question before the test names: its id, the fields of its request then (type, address, key and model,
+ * A service the question before the test names: its id, the fields of its request then (type, address, key, model and effort,
  * see requestOf) and the route that request takes (routeOf).
  */
 interface TestDestination {
@@ -208,7 +208,7 @@ function testDestinations(points: readonly AccessPoint[]): TestDestination[] {
 }
 
 /**
- * Of these services, those the question named that still make the same request (type, address, key and model) along
+ * Of these services, those the question named that still make the same request (type, address, key, model and effort) along
  * the same route, in the order the question named them, whatever their order is now.
  */
 function confirmedDestinations(destinations: readonly TestDestination[], points: readonly AccessPoint[]): AccessPoint[] {
@@ -1710,23 +1710,31 @@ async function completeAttempt(pending: StoredSignIn, callbackUrl: string): Prom
       await serviceAfterScan(state, need().engine, point);
     }
     await ended;
-    if (point.model === "") {
-      // The user picks the model later. Start with the first one the account offers.
+    // What was known of the newest model belongs to the sign-in before: this account can offer another one.
+    delete point.newest;
+    const before = point.model;
+    if (before === "" || wantsNewest(point)) {
+      let ids: string[] = [];
       try {
-        const models = await ai.listModels(point);
-        const first = models[0];
-        const recommended = recommendedOf(point);
-        if (recommended !== null && newestIn(point, recommended.model, models.map((item) => item.id)) !== null) {
-          point.model = recommended.model;
-          point.effort = recommended.effort;
-          await state.saveAccessPoints();
-        } else if (first !== undefined) {
-          point.model = familyChoice(point, first.id);
-          await state.saveAccessPoints();
-        }
+        ids = (await ai.listModels(point)).map((item) => item.id);
       } catch (error) {
         // The kind of the failure and its diagnostic, never the error itself: an error of a renewal could carry a token.
         console.warn("Block Spam: the model list could not be loaded", failureText(error));
+      }
+      // Edited by the user meanwhile: that stays.
+      if (point.model === before) {
+        const [first] = ids;
+        const recommended = recommendedOf(point);
+        if (before === "" && recommended !== null) {
+          // The user picks the model later. Start with the recommended one, also when the list cannot be read or is empty:
+          // a service without a model never works. Where the list does not have it, with the first one the account offers.
+          Object.assign(point, first === undefined || newestIn(point, recommended.model, ids) !== null ? recommended : { model: familyChoice(point, first) });
+        }
+        const found = newestIn(point, point.model, ids);
+        if (found !== null) {
+          point.newest = newestKnown(point.model, found, Date.now());
+        }
+        await state.saveAccessPoints();
       }
     }
   } catch (error) {
@@ -2226,6 +2234,26 @@ async function revokeAll(sessions: readonly { name: string; auth: Pick<ChatGptAu
 // ---------------------------------------------------------------------------
 // Requests from the settings page and the popup.
 
+/** What a change of the settings starts outside them, once they are stored: the language, the lock of new mail and the check every 5 minutes. */
+async function settingsTookEffect(before: Settings, settings: Settings): Promise<void> {
+  if (settings.language !== before.language) {
+    // The menu and the button speak the new language at once. Open pages draw themselves anew.
+    await useLanguage(settings.language);
+    await setupMenus().catch((error: unknown) => console.error("Block Spam: the context menu could not be created", error));
+    requestAttention("badge");
+  }
+  if (!settings.lockNewMail && before.lockNewMail) {
+    void unlockUnwanted();
+  }
+  if (settings.periodicCheck !== before.periodicCheck) {
+    await syncAlarm();
+    if (settings.periodicCheck) {
+      // Switched on again: what the time without it left unchecked is checked now, not in 5 minutes.
+      requestTick();
+    }
+  }
+}
+
 /** The definition of a service as a page sends it, checked field by field before anything happens. */
 function asDefinition(value: unknown): AccessPointDefinition {
   const record = asRecord(value, "definition");
@@ -2239,20 +2267,21 @@ function asDefinition(value: unknown): AccessPointDefinition {
   };
 }
 
-/** The stored service an edit started from, as a page sends it: what it is, its name, its address and its model. */
-function asBase(value: unknown): Pick<AccessPointDefinition, "type" | "name" | "endpoint" | "model"> {
+/** The stored service an edit started from, as a page sends it: what it is, its name, its address, its model and its effort. */
+function asBase(value: unknown): Pick<AccessPointDefinition, "type" | "name" | "endpoint" | "model" | "effort"> {
   const record = asRecord(value, "base");
   return {
     type: asOneOf(record.type, ACCESS_POINT_TYPES, "base.type"),
     name: asString(record.name, "base.name"),
     endpoint: asString(record.endpoint, "base.endpoint"),
     model: asString(record.model, "base.model"),
+    ...(record.effort === undefined ? {} : { effort: asOneOf(record.effort, EFFORTS, "base.effort") }),
   };
 }
 
 /** True while a service still holds what an edit started from. */
-function sameBase(point: AccessPoint, base: Pick<AccessPointDefinition, "type" | "name" | "endpoint" | "model">): boolean {
-  return point.type === base.type && point.name === base.name && point.endpoint === base.endpoint && point.model === base.model;
+function sameBase(point: AccessPoint, base: Pick<AccessPointDefinition, "type" | "name" | "endpoint" | "model" | "effort">): boolean {
+  return point.type === base.type && point.name === base.name && point.endpoint === base.endpoint && point.model === base.model && point.effort === base.effort;
 }
 
 function asId(value: unknown, path: string): string {
@@ -2573,8 +2602,6 @@ const handlers: Handlers = {
       }
     }
     const { settings, invalid } = next;
-    const periodicChanged = settings.periodicCheck !== state.settings.periodicCheck;
-    const languageChanged = settings.language !== state.settings.language;
     const sentChanged = JSON.stringify([settings.sentFoldersAdded, settings.sentFoldersRemoved]) !== JSON.stringify([state.settings.sentFoldersAdded, state.settings.sentFoldersRemoved]);
     const before = state.settings;
     state.settings = settings;
@@ -2593,22 +2620,7 @@ const handlers: Handlers = {
       // A Sent folder that no scan read is scanned before its account is protected again.
       await coverAccounts().catch((error: unknown) => console.warn("Block Spam: the scanned accounts could not be checked", error));
     }
-    if (languageChanged) {
-      // The menu and the button speak the new language at once. Open pages draw themselves anew.
-      await useLanguage(settings.language);
-      await setupMenus().catch((error: unknown) => console.error("Block Spam: the context menu could not be created", error));
-      requestAttention("badge");
-    }
-    if (!settings.lockNewMail && before.lockNewMail) {
-      void unlockUnwanted();
-    }
-    if (periodicChanged) {
-      await syncAlarm();
-      if (settings.periodicCheck) {
-        // Switched on again: what the time without it left unchecked is checked now, not in 5 minutes.
-        requestTick();
-      }
-    }
+    await settingsTookEffect(before, settings);
     if ("noVerdictAction" in asRecord(patch, "patch") && (wish.noVerdict !== null || wish.noVerdictOutcome !== null)) {
       // Chosen by hand: a choice that waited for the scan is settled by this, and what the last one came to is history.
       await saveWish({ ...wish, noVerdict: null, noVerdictOutcome: null });
@@ -2769,6 +2781,7 @@ const handlers: Handlers = {
         // right after this Save. The service in use is changed only once the write succeeded, in place, so that a
         // renewal of its sign-in that runs meanwhile keeps what it renewed.
         const capKept = existing.endpoint === definition.endpoint && existing.model === definition.model;
+        const keyKept = existing.apiKey === apiKey;
         const cleared = (point: AccessPoint): void => {
           Object.assign(point, definition, { enabled: existing.enabled, apiKey, needsAttention: false, cooldownUntil: 0, lastError: "" });
           delete point.hold;
@@ -2778,8 +2791,11 @@ const handlers: Handlers = {
           if (definition.effort === undefined) {
             delete point.effort;
           }
-          if (!capKept) {
+          if (!capKept || !keyKept) {
+            // Another key can have other models.
             delete point.newest;
+          }
+          if (!capKept) {
             delete point.outputCap;
           }
         };
@@ -3108,6 +3124,7 @@ const handlers: Handlers = {
     // Staged on a copy, taken as the live state only once everything is checked and written.
     const staged = { settings: state.settings, entries: new Map(state.entries), accessPoints: [...state.accessPoints] };
     const previous = [...state.accessPoints];
+    const settingsBefore = state.settings;
     const movedBefore = state.settings.noVerdictAction !== "leave";
     let report;
     try {
@@ -3230,6 +3247,7 @@ const handlers: Handlers = {
       await afterImport("forgetting the agreements", () => syncApprovals(state.accessPoints));
       await afterImport("giving back the permission to send mail", () => releaseMailConsent(state));
       await afterImport("checking the scanned accounts", () => coverAccounts());
+      await afterImport("putting the settings into effect", () => settingsTookEffect(settingsBefore, state.settings));
     }
     await afterImport("the sweep of the screening folders", () => engineJob(() => engine.sweepIfNeeded()));
     // Counts, and the first skipped items only: a file can skip many thousands.
