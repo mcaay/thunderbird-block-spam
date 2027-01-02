@@ -120,8 +120,16 @@ export interface ForwardSources {
    * header, joined, so that every author it names is seen; null when the message is none. Rejects when it cannot be read.
    */
   attachedMessageFrom(): Promise<string | null>;
-  /** The text a wrapped forward names its original sender in, see MessageReader.forwardText. */
-  bodyText(): Promise<string>;
+  /** The texts a wrapped forward can name its original sender in, see MessageReader.forwardTexts. */
+  bodyTexts(): Promise<ForwardTexts>;
+}
+
+/** The two versions of the text of a message, null for one it does not have. Thunderbird shows `html`, and an AI service gets it, when there is one. */
+export interface ForwardTexts {
+  /** The first plain part, where the header block of a forward stands as the forwarding mailbox wrote it. */
+  plain: string | null;
+  /** The HTML parts converted to plain text. */
+  html: string | null;
 }
 
 /**
@@ -161,7 +169,8 @@ export function isForwardWrapper(subject: string, attachments: readonly { messag
  * The body line comes before the attachment because the forwarding mailbox writes it,
  * while an attached message is whatever the original sender attached: an inline
  * forward carries those attachments along, so an attached message from a trusted
- * address must not decide whom the forward is from.
+ * address must not decide whom the forward is from. When the two versions of the text do not agree on the original
+ * sender (see forwardedAddresses), nobody is named, by the attachment neither.
  */
 export async function resolveEffectiveSender(
   rawFrom: string,
@@ -249,7 +258,11 @@ export async function resolveEffectiveSender(
     if (inHeaders !== null) {
       return inHeaders;
     }
-    const inBody = found(extractForwardedAddresses(await sources.bodyText(), labels), "body");
+    const inTexts = forwardedAddresses(await sources.bodyTexts(), labels);
+    if (inTexts === null) {
+      return { sender: null, forwarder: from.address, source: "none", ...outer };
+    }
+    const inBody = found(inTexts, "body");
     if (inBody !== null) {
       return inBody;
     }
@@ -309,6 +322,54 @@ const HEADER_LINE = /^[\p{L}][\p{L}\p{M} .-]{0,30}[*_]*\s*:\s*\S/u;
 const FORWARD_MARKER = /^(?:-{2,}\s*[^-\s][^-]{0,60}?\s*-{2,}|_{10,}|begin forwarded message\s*:|początek przekazanej wiadomości\s*:|anfang der weitergeleiteten nachricht\s*:|début du message réexpédié\s*:|inicio del mensaje reenviado\s*:|inizio messaggio inoltrato\s*:|begin doorgestuurd bericht\s*:|vidarebefordrat brev\s*:)\s*$/iu;
 
 /**
+ * The addresses of the original sender, from the version of the text that is shown and sent: a message can name a client
+ * in its plain version and show somebody else's text. Null when its two versions do not agree: they name different
+ * senders, or the plain one alone names one. The conversion of the HTML can quote the header block (Apple Mail puts it
+ * in a cited block) or show no line above it (Outlook writes none that is text), so for the HTML to agree with a block
+ * of the plain version it is enough that its first labelled line with an address names the same sender.
+ */
+export function forwardedAddresses({ plain, html }: ForwardTexts, labels: readonly string[]): string[] | null {
+  const inPlain = plain === null ? [] : extractForwardedAddresses(plain, labels);
+  if (html === null) {
+    return inPlain;
+  }
+  const inHtml = extractForwardedAddresses(html, labels);
+  if (inPlain.length === 0) {
+    return inHtml;
+  }
+  const shown = inHtml.length > 0 ? inHtml : firstLabelled(html, labels);
+  // The others that either version names beside the sender stay, so that one of them on a list is seen.
+  return shown[0] === inPlain[0] ? [...new Set([...shown, ...inPlain])] : null;
+}
+
+/** The addresses on the first labelled line that holds one, wherever it stands, also in quoted text. */
+function firstLabelled(body: string, labels: readonly string[]): string[] {
+  const wanted = labels.map(normalizeLabel).filter((label) => label !== "");
+  for (const rawLine of body.slice(0, FORWARD_BODY_LIMIT).split(/\r?\n/)) {
+    const rest = afterLabel(rawLine.slice(0, FORWARD_LINE_LIMIT).replace(/^[\s>*_]+/, ""), wanted);
+    const addresses = rest === null ? [] : addressesInText(rest);
+    if (addresses.length > 0) {
+      return addresses;
+    }
+  }
+  return [];
+}
+
+/** What follows one of the labels and its colon on a line, or null. */
+function afterLabel(line: string, wanted: readonly string[]): string | null {
+  const lower = line.toLowerCase();
+  for (const label of wanted) {
+    if (lower.startsWith(label)) {
+      const rest = line.slice(label.length).replace(/^[*_]*\s*:/, "");
+      if (rest !== line.slice(label.length)) {
+        return rest; // otherwise the label is not followed by a colon, for example "Fromage"
+      }
+    }
+  }
+  return null;
+}
+
+/**
  * Every address on the labelled line of the forwarded-header block, the one that names the sender first: a forwarded
  * message of several authors names them all there. That block is the header block at the top of the forwarded part,
  * or the one right after the first forward marker (see FORWARD_MARKER), below the forwarding mailbox's own note. A
@@ -353,15 +414,8 @@ export function extractForwardedAddresses(body: string, labels: readonly string[
     if (!HEADER_LINE.test(line)) {
       return []; // the block ended without a labelled line
     }
-    const lower = line.toLowerCase();
-    for (const label of wanted) {
-      if (!lower.startsWith(label)) {
-        continue;
-      }
-      const rest = line.slice(label.length).replace(/^[*_]*\s*:/, "");
-      if (rest === line.slice(label.length)) {
-        continue; // the label is not followed by a colon, for example "Fromage"
-      }
+    const rest = afterLabel(line, wanted);
+    if (rest !== null) {
       return addressesInText(rest);
     }
   }

@@ -5,6 +5,7 @@ import { normalizeAddress } from "../core/address";
 import { decodedWords } from "../core/encodedWords";
 import { physicalFolder } from "../core/folders";
 import { isForwardWrapper } from "../core/forward";
+import type { ForwardTexts } from "../core/forward";
 import type { MailPort, MimePart, SpecialUse } from "../core/ports";
 import { FolderNotFound, ReadTimedOut } from "../core/ports";
 import type { AccountInfo, FolderRef, Identity, MessageInfo } from "../core/types";
@@ -274,26 +275,29 @@ export class ThunderbirdMail implements MailPort {
     return withTimeout(this.shownText(messageId), "Timed out reading the text of the message");
   }
 
-  async forwardText(messageId: number): Promise<string> {
-    return withTimeout(this.forwarderText(messageId), "Timed out reading the text of the message");
+  async forwardTexts(messageId: number): Promise<ForwardTexts> {
+    return withTimeout(
+      Promise.all([this.partsOf(messageId, "text/plain"), this.htmlText(messageId)]).then(([plain, html]) => ({ plain: plain[0] ?? null, html })),
+      "Timed out reading the text of the message",
+    );
   }
 
   async plainText(html: string): Promise<string> {
     return withTimeout(browser.messengerUtilities.convertToPlainText(html), "Timed out reading the text of the message");
   }
 
-  /**
-   * The plain part the forwarding mailbox wrote, otherwise its HTML part converted. Its header block stands there as
-   * written, while the conversion of the HTML can quote it (Apple Mail puts it in a cited block).
-   */
-  private async forwarderText(messageId: number): Promise<string> {
-    const parts = await this.inlineParts(messageId);
-    const plain = parts.find((part) => part.contentType.toLowerCase().startsWith("text/plain"));
-    if (plain !== undefined) {
-      return plain.content;
+  private async partsOf(messageId: number, type: string): Promise<string[]> {
+    return (await this.inlineParts(messageId)).filter((part) => part.contentType.toLowerCase().startsWith(type)).map((part) => part.content);
+  }
+
+  /** The HTML parts converted to plain text, in order, or null when the message has none. */
+  private async htmlText(messageId: number): Promise<string | null> {
+    const parts = await this.partsOf(messageId, "text/html");
+    const texts: string[] = [];
+    for (const part of parts) {
+      texts.push(await browser.messengerUtilities.convertToPlainText(part));
     }
-    const html = parts.find((part) => part.contentType.toLowerCase().startsWith("text/html"));
-    return html === undefined ? "" : browser.messengerUtilities.convertToPlainText(html.content);
+    return parts.length === 0 ? null : texts.join("\n\n");
   }
 
   /**
@@ -302,19 +306,7 @@ export class ThunderbirdMail implements MailPort {
    * none. Remote content is never loaded: the conversion keeps the text alone.
    */
   private async shownText(messageId: number): Promise<string> {
-    const parts = await this.inlineParts(messageId);
-    const ofType = (type: string) => parts.filter((part) => part.contentType.toLowerCase().startsWith(type));
-    const html = ofType("text/html");
-    if (html.length > 0) {
-      const texts: string[] = [];
-      for (const part of html) {
-        texts.push(await browser.messengerUtilities.convertToPlainText(part.content));
-      }
-      return texts.join("\n\n");
-    }
-    return ofType("text/plain")
-      .map((part) => part.content)
-      .join("\n\n");
+    return (await this.htmlText(messageId)) ?? (await this.partsOf(messageId, "text/plain")).join("\n\n");
   }
 
   async *findByMessageId(accountId: string, headerMessageId: string, folders?: readonly FolderRef[]): AsyncIterable<MessageInfo[]> {

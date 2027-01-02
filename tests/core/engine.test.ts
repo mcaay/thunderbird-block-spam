@@ -2026,7 +2026,7 @@ describe("test tools", () => {
     h.state.settings.forwardingMailboxes = ["office@forwarder.example"];
     h.state.refreshDerived();
     const forward = h.mail.put(INBOX1, { author: "office@forwarder.example" });
-    h.mail.forwardText = async () => Promise.reject(new Error("offline"));
+    h.mail.forwardTexts = async () => Promise.reject(new Error("offline"));
     const other = h.mail.put(INBOX1, { author: "x@unknown.example" });
     expect(await h.engine.scoreSelected([broken, forward, other])).toEqual({ scored: 1, failed: 2 });
     expect(h.ai.calls).toHaveLength(1);

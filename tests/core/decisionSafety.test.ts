@@ -1786,21 +1786,25 @@ describe("a wrapped forward", () => {
     expect(h.log()[0]).toMatchObject({ outcome: "trusted", sender: "anna@customer.example", via: FORWARDER });
   });
 
-  it("finds its original sender in the forwarder's own text, while an AI service gets the text the reader sees", async () => {
+  it("finds its original sender in the forwarder's own text, which the text the reader sees and an AI service gets must name too", async () => {
     const h = await forwarding();
     const port: MailPort = h.mail;
     // The plain part the forwarding mailbox wrote names the client; the HTML version as converted quotes its block.
-    port.forwardText = async () => "From: anna@customer.example";
+    port.forwardTexts = async () => ({ plain: "From: anna@customer.example", html: "> From: anna@customer.example" });
     h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), body: "> From: anna@customer.example" });
     await h.engine.tick();
     expect(h.log()[0]).toMatchObject({ outcome: "trusted", sender: "anna@customer.example" });
     expect(h.ai.calls).toHaveLength(0);
 
-    port.forwardText = async () => "From: cold@outreach.example";
-    h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), body: "We sell SEO." });
-    await h.engine.tick();
-    expect(h.log()[1]).toMatchObject({ sender: "cold@outreach.example" });
-    expect(h.ai.calls[0]?.payload.endsWith("We sell SEO.")).toBe(true);
+    // The plain version names a client, and the reader sees somebody else's mail: nobody is named, so nobody is trusted.
+    for (const html of ["We sell SEO.", "From: cold@outreach.example\n\nWe sell SEO."]) {
+      port.forwardTexts = async () => ({ plain: "From: anna@customer.example", html });
+      h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), body: html });
+      await h.engine.tick();
+      expect(h.log().at(-1)).toMatchObject({ outcome: "passed", sender: "", via: FORWARDER });
+      expect(h.ai.calls.at(-1)?.payload.endsWith("We sell SEO.")).toBe(true);
+    }
+    expect(h.ai.calls).toHaveLength(2);
   });
 
   it("waits while a part that names the original sender cannot be read", async () => {

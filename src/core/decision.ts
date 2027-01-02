@@ -8,7 +8,7 @@ import { isAvailable, runChain, verdictHolds } from "./chain";
 import type { ChainResult, Verdict } from "./chain";
 import { accountAsksAi, accountProtected, resolveProtectedFolders, resolveSentFolders } from "./folders";
 import { coAuthorsOf, forwardKeptAway, fromOfSeveral, resolveEffectiveSender } from "./forward";
-import type { EffectiveSender } from "./forward";
+import type { EffectiveSender, ForwardTexts } from "./forward";
 import { authoredByUser, automatic, deliveredBy, fromAuthors, learnRecipientsOf, recipientsOf, SENT_HEADERS_MS, sentCopyByUser } from "./learning";
 import { aiListedAnotherAddress, entryKey, keyOf, matchSender } from "./lists";
 import type { EntryMap, NewEntry } from "./lists";
@@ -804,22 +804,26 @@ export class MessageReader {
   private readonly inlineText = once(() => this.mail.bodyText(this.message.id));
 
   /**
-   * The text a wrapped forward names its original sender in, whatever the size of the message (only the start of the
-   * text is searched): see MailPort.forwardText, or, for a message with a part that may be encrypted or a multipart
-   * attachment that holds text, the first text part outside them as the structure gives it. Rejects when it cannot be
-   * read, also when the structure cannot.
+   * The texts a wrapped forward can name its original sender in, whatever the size of the message (only their start is
+   * searched): see MailPort.forwardTexts, or, for a message with a part that may be encrypted or a multipart attachment
+   * that holds text, the text outside them as the structure gives it. Rejects when they cannot be read, also when the
+   * structure cannot.
    */
-  readonly forwardText = once(() => this.readForwardText());
+  readonly forwardTexts = once(() => this.readForwardTexts());
 
-  private async readForwardText(): Promise<string> {
+  private async readForwardTexts(): Promise<ForwardTexts> {
     const layout = await this.layout();
     if (layout === null) {
       throw new Error("The structure of the message could not be read");
     }
     if (layout.sealed || layout.filed === true) {
-      return layout.structure === null ? "" : this.textOutside(layout.structure, true);
+      if (layout.structure === null) {
+        return { plain: null, html: null };
+      }
+      const { plain, html } = await this.textsOutside(layout.structure);
+      return { plain: plain[0] ?? null, html };
     }
-    return this.mail.forwardText(this.message.id);
+    return this.mail.forwardTexts(this.message.id);
   }
 
   /**
@@ -862,12 +866,19 @@ export class MessageReader {
   }
 
   /**
-   * The text of the parts outside every part that may be encrypted, as Thunderbird shows them (see shownParts), each
-   * without its OpenPGP armor: the HTML parts converted to plain text when one of them gives text, otherwise the plain
-   * parts, joined with a blank line. `forward`: only the first plain part that gives text, otherwise the first HTML part
-   * that does, as MailPort.forwardText reads it. Rejects when a conversion fails.
+   * The text of the parts outside every part that may be encrypted, as Thunderbird shows them (see shownParts): the
+   * HTML parts when one of them gives text, otherwise the plain parts, joined with a blank line.
    */
-  private async textOutside(structure: MimePart, forward = false): Promise<string> {
+  private async textOutside(structure: MimePart): Promise<string> {
+    const { plain, html } = await this.textsOutside(structure);
+    return html ?? plain.join("\n\n");
+  }
+
+  /**
+   * The plain parts there that give text, and the HTML parts converted to plain text and joined, null when none gives
+   * text, each without its OpenPGP armor. Rejects when a conversion fails.
+   */
+  private async textsOutside(structure: MimePart): Promise<{ plain: string[]; html: string | null }> {
     const parts: MimePart[] = [];
     shownParts(structure, 0, parts);
     const plain: string[] = [];
@@ -879,17 +890,14 @@ export class MessageReader {
       }
       (mediaType(part.contentType) === "text/html" ? html : plain).push(text);
     }
-    if (forward && plain[0] !== undefined) {
-      return plain[0];
-    }
     const converted: string[] = [];
-    for (const text of forward ? html.slice(0, 1) : html) {
+    for (const text of html) {
       const shown = withoutArmor(await this.mail.plainText(text));
       if (shown.trim() !== "") {
         converted.push(shown);
       }
     }
-    return converted.length > 0 ? converted.join("\n\n") : forward ? "" : plain.join("\n\n");
+    return { plain, html: converted.length > 0 ? converted.join("\n\n") : null };
   }
 
   /** The text for an AI service, read once, see ShownText. */
@@ -957,7 +965,7 @@ export class MessageReader {
         parseAddresses: this.parse,
         headers: () => this.headers(),
         attachedMessageFrom: () => this.mail.attachedMessageFrom(this.message.id, this.message.subject),
-        bodyText: () => this.forwardText(),
+        bodyTexts: () => this.forwardTexts(),
       },
       own,
     );

@@ -259,13 +259,16 @@ describe("the text of a message", () => {
     expect(await mail.bodyText(1)).toBe("");
   });
 
-  it("of a wrapped forward is looked for in the plain part the forwarding mailbox wrote, and in its HTML part only without one", async () => {
-    let parts = [text("text/plain", "From: anna@customer.example"), text("text/html", "<blockquote>From: anna@customer.example</blockquote>")];
+  it("of a wrapped forward is given in both versions, the formatted one as it is shown", async () => {
+    let parts = [text("text/plain", "From: anna@customer.example"), text("text/plain", "Footer"), text("text/html", "<p>First</p>"), text("text/html", "<p>Second</p>")];
     const mail = await mailWith({ listInlineTextParts: async () => parts }, converted);
-    expect(await mail.forwardText(1)).toBe("From: anna@customer.example");
+    expect(await mail.forwardTexts(1)).toEqual({ plain: "From: anna@customer.example", html: "First\n\nSecond" });
     parts = [text("text/plain", " "), text("text/html", "<p>From: anna@customer.example</p>")];
     mail.resetCache();
-    expect(await mail.forwardText(1)).toBe("From: anna@customer.example");
+    expect(await mail.forwardTexts(1)).toEqual({ plain: null, html: "From: anna@customer.example" });
+    parts = [text("text/plain", "Hello")];
+    mail.resetCache();
+    expect(await mail.forwardTexts(1)).toEqual({ plain: "Hello", html: null });
   });
 
   it("reads the text parts of a message once for its text and for the text of a wrapped forward, and again after a failed read", async () => {
@@ -279,7 +282,7 @@ describe("the text of a message", () => {
       return [text("text/plain", "From: anna@customer.example"), text("text/html", "<p>Hello</p>")];
     };
     const mail = await mailWith({ listInlineTextParts }, converted);
-    expect(await mail.forwardText(1)).toBe("From: anna@customer.example");
+    expect(await mail.forwardTexts(1)).toEqual({ plain: "From: anna@customer.example", html: "Hello" });
     expect(await mail.bodyText(1)).toBe("Hello");
     expect(reads).toBe(1);
     fail = true;
@@ -300,7 +303,7 @@ describe("a read that Thunderbird does not answer", () => {
     const pending = () => new Promise<never>(() => undefined);
     const mail = await mailWith({ getFull: pending, listInlineTextParts: pending, listAttachments: pending }, { messengerUtilities: { convertToPlainText: pending } });
     const failed: string[] = [];
-    const reads = [mail.headers(1), mail.structure(1), mail.bodyText(1), mail.forwardText(1), mail.attachedMessageFrom(1, "Offer"), mail.plainText("<p>Hi</p>")];
+    const reads = [mail.headers(1), mail.structure(1), mail.bodyText(1), mail.forwardTexts(1), mail.attachedMessageFrom(1, "Offer"), mail.plainText("<p>Hi</p>")];
     for (const read of reads) {
       read.catch((error: unknown) => failed.push(error instanceof Error ? error.name : String(error)));
     }

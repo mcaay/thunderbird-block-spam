@@ -1,6 +1,7 @@
 // Interfaces the core logic needs from the outside world. The Thunderbird layer
 // implements them with real APIs, the tests with in-memory fakes.
 
+import type { ForwardTexts } from "./forward";
 import type { AccessPoint, AccountInfo, FolderRef, Identity, MessageInfo, OutputCap } from "./types";
 
 export type SpecialUse = "inbox" | "sent" | "junk";
@@ -48,11 +49,8 @@ export interface MailPort {
    * ReadTimedOut when Thunderbird does not give it in time.
    */
   bodyText(messageId: number): Promise<string>;
-  /**
-   * The text a wrapped forward names its original sender in: the plain part the forwarding mailbox wrote, where its
-   * header block stands as written, otherwise its HTML part converted. Rejects as bodyText.
-   */
-  forwardText(messageId: number): Promise<string>;
+  /** The two versions of the text, in which a wrapped forward can name its original sender. Rejects as bodyText. */
+  forwardTexts(messageId: number): Promise<ForwardTexts>;
   /** An HTML text as plain text, without loading anything, as bodyText converts it. Rejects as bodyText. */
   plainText(html: string): Promise<string>;
   /** The MIME structure of a message as Thunderbird reports it without decrypting anything. Rejects when it cannot be read. */
