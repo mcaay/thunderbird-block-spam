@@ -3566,6 +3566,19 @@ describe("the scan of the sent mail, remembered", () => {
       ok: true,
       result: { scan: { running: false, folderCount: 1, empty: ["account1"], emptyFolders: [{ accountId: "account1", path: "/Sent2" }] } },
     });
+    // Still empty at the next check: nothing is scanned again.
+    const tick = async () => {
+      server.background.fire(server.fake.api.alarms.onAlarm as unknown as FakeEvent, { name: "tick" });
+      await settle();
+      await settle();
+    };
+    await tick();
+    expect(meta(server.fake).scanned).toEqual(READ_SENT);
+    // Thunderbird has loaded it since: the next check reads it, and the account is protected, without a restart.
+    server.fake.folderMessages.set("f-sent2", [{ ...sent(3), folder: second }]);
+    await tick();
+    expect(meta(server.fake).scanned).toEqual([{ accountId: "account1", folders: ["/Sent", "/Sent2"] }]);
+    expect((server.fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toEqual([{ accountId: "account1", on: true, at: expect.any(Number) }]);
     // A folder of this computer holds what Thunderbird lists: one that holds no message is confirmed empty, and counts.
     const local = await start(true);
     expect(meta(local.fake).scanned).toEqual([{ accountId: "account1", folders: ["/Sent", "/Sent2"] }]);

@@ -989,16 +989,24 @@ let unscannedProtected: string[] = [];
  */
 const autoScanned = new Set<string>();
 const AUTO_SCANNED = "autoScanned";
+/**
+ * Those of them that gave nothing. Thunderbird may load such a Sent folder only later, so one that holds a message by
+ * the next check is scanned then (see retryLoaded).
+ */
+const gaveNothing = new Set<string>();
+const GAVE_NOTHING = "gaveNothing";
 
 async function loadAutoScanned(): Promise<void> {
-  autoScanned.clear();
-  const { [AUTO_SCANNED]: stored } = await browser.storage.session.get(AUTO_SCANNED).catch((): Record<string, unknown> => ({}));
-  (Array.isArray(stored) ? stored : []).forEach((key) => typeof key === "string" && autoScanned.add(key));
+  for (const [name, keys] of [[AUTO_SCANNED, autoScanned], [GAVE_NOTHING, gaveNothing]] as const) {
+    keys.clear();
+    const { [name]: stored } = await browser.storage.session.get(name).catch((): Record<string, unknown> => ({}));
+    (Array.isArray(stored) ? stored : []).forEach((key) => typeof key === "string" && keys.add(key));
+  }
 }
 
 async function noteAutoScanned(keys: readonly string[]): Promise<void> {
   keys.forEach((key) => autoScanned.add(key));
-  await browser.storage.session.set({ [AUTO_SCANNED]: [...autoScanned] }).catch((error: unknown) => console.warn("Block Spam: the automatic scans could not be noted", error));
+  await browser.storage.session.set({ [AUTO_SCANNED]: [...autoScanned], [GAVE_NOTHING]: [...gaveNothing] }).catch((error: unknown) => console.warn("Block Spam: the automatic scans could not be noted", error));
 }
 
 /** The Sent folders of an account that complete scans read. */
@@ -1097,6 +1105,7 @@ async function coverAccounts(): Promise<void> {
     await state.recordCouldSend(accountIds.filter((accountId) => accountProtected(state.settings, accountId)));
   }
   unscannedProtected = unscanned.filter((accountId) => accountProtected(state.settings, accountId) && !chosenWithoutSent(accountId));
+  await retryLoaded(sent.filter((folder) => accountWaitsForScan(state.settings, folder.accountId)));
   // A scan reads nothing of an account without a Sent folder: none is started for it. Of the others it reads only what no
   // scan read and none was started for yet.
   const untried = accountIds
@@ -1111,6 +1120,17 @@ async function coverAccounts(): Promise<void> {
     const only = (state.scanned ?? []).length === 0 ? null : { accountIds: untried.map((item) => item.accountId), folders: sent.filter((folder) => keys.includes(folderKey(folder))) };
     beginScan(engine, state.scanFrom, null, only);
     await noted;
+  }
+}
+
+/** Lets the automatic scan take up a Sent folder again that gave it nothing and that Thunderbird has loaded since. */
+async function retryLoaded(folders: readonly FolderRef[]): Promise<void> {
+  for (const folder of folders) {
+    const key = folderKey(folder);
+    if (gaveNothing.has(key) && (await holdsAnyMessage(folder))) {
+      gaveNothing.delete(key);
+      autoScanned.delete(key);
+    }
   }
 }
 
@@ -1412,6 +1432,7 @@ function beginScan(engine: Engine, from: number | null, to: number | null, only:
       // A folder that was not read, or failed, is not one that gave nothing.
       const missing = result.missing.filter((folder) => readNow.has(folderKey(folder)));
       const nothing = [...new Set(missing.map((folder) => folder.accountId))];
+      missing.forEach((folder) => gaveNothing.add(folderKey(folder)));
       await noteAutoScanned(missing.map(folderKey));
       // The start date of the record is about every account: a scan of a few folders leaves it as it is.
       const anew = only === null && result.read.every((item) => item.folders.every((path) => gave.has(folderKey({ accountId: item.accountId, path }))));
@@ -3508,6 +3529,7 @@ const handlers: Handlers = {
       signInsEnded = sessions.length > 0 || pending.length > 0 || unconfirmed.length > 0;
       await elsewhere.forget();
       autoScanned.clear();
+      gaveNothing.clear();
       await noteAutoScanned([]);
       await store.clear();
       await lock.stop();

@@ -161,8 +161,8 @@ describe("the page with the logic flow", () => {
 
   it("names everything that is stored", () => {
     const stored = Object.entries(keys).filter(([name]) => /^(KEY|PREFIX)_/.test(name)).map(([, value]) => String(value));
-    const session = [...code.matchAll(/(?:SESSION_[A-Z]+|AUTO_SCANNED|COMPARED|GREETED) = "([^"]+)"/g)].map(([, key]) => key ?? "");
-    expect(session).toHaveLength(6);
+    const session = [...code.matchAll(/(?:SESSION_[A-Z]+|AUTO_SCANNED|GAVE_NOTHING|COMPARED|GREETED) = "([^"]+)"/g)].map(([, key]) => key ?? "");
+    expect(session).toHaveLength(7);
     expect(onPage("keys")).toEqual(sorted([...stored, ...session]));
   });
 

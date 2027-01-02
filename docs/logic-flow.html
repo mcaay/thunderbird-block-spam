@@ -2257,7 +2257,7 @@
       "where": "local",
       "text": "Found at the next new mail or check, before any mail is decided.",
       "parts": [
-        {"title":"It is not protected until its own scan is done","text":"The scan starts by itself. When it fails or you cancel it, you can start it again. By itself it starts again only after the next start of Thunderbird, or when another Sent folder of the account turns up. Until it is done none of its mail is checked, sent or moved. An account without a Sent folder starts no scan. It waits until you choose such a folder, which is then scanned, or switch its protection on without the scan. A scan of other accounts does not end that.","weak":"This holds only once a scan of your sent mail has run to its end. If you switched protection on without one, a new account is protected at once, and its mail from unknown senders can go to your AI services without a notification, unless you switched \"Ask AI services about mail of accounts I add later\" off."}
+        {"title":"It is not protected until its own scan is done","text":"The scan starts by itself. When it fails or you cancel it, you can start it again. By itself it starts again only after the next start of Thunderbird, when another Sent folder of the account turns up, or when Thunderbird has loaded a Sent folder that was still empty. Until it is done none of its mail is checked, sent or moved. An account without a Sent folder starts no scan. It waits until you choose such a folder, which is then scanned, or switch its protection on without the scan. A scan of other accounts does not end that.","weak":"This holds only once a scan of your sent mail has run to its end. If you switched protection on without one, a new account is protected at once, and its mail from unknown senders can go to your AI services without a notification, unless you switched \"Ask AI services about mail of accounts I add later\" off."}
       ],
       "src": [["src/background.ts", "coverAccounts"], ["src/core/folders.ts", "unscannedAccounts"]]
     },
@@ -2451,8 +2451,8 @@
       "note": "which messages carry the tag",
       "role": "store",
       "where": "local",
-      "text": "Which messages carry the tag, when the exclusions were read last and which could not be read, for which folders a scan started by itself, which messages were compared with one decided before, and whether the other add-ons were greeted.",
-      "keys": ["lock", "elsewhereRead", "elsewhereUnread", "autoScanned", "compared", "greeted"],
+      "text": "Which messages carry the tag, when the exclusions were read last and which could not be read, for which folders a scan started by itself and which of them gave nothing, which messages were compared with one decided before, and whether the other add-ons were greeted.",
+      "keys": ["lock", "elsewhereRead", "elsewhereUnread", "autoScanned", "gaveNothing", "compared", "greeted"],
       "src": [["src/tb/lock.ts", "SESSION_KEY"], ["src/tb/elsewhere.ts", "SESSION_KEY"]]
     },
     {
