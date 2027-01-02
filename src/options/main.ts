@@ -105,8 +105,8 @@ const shell: Shell = {
 
 const sections: Record<PaneId, Section> = {
   overview: overviewSection(shell),
-  lists: listsSection(),
   log: logSection(),
+  lists: listsSection(),
   learning: learningSection(shell),
   incoming: incomingSection(shell),
   ai: aiSection(shell),

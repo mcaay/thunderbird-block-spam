@@ -1,7 +1,7 @@
 import type { Model } from "./model";
 
 /** The panes of the settings page. Each is one category of the list on the left. */
-export const PANES = ["overview", "lists", "log", "learning", "incoming", "ai", "block-and-trust", "advanced", "backup", "support"] as const;
+export const PANES = ["overview", "log", "lists", "learning", "incoming", "ai", "block-and-trust", "advanced", "backup", "support"] as const;
 export type PaneId = (typeof PANES)[number];
 
 function isPaneId(value: string): value is PaneId {
