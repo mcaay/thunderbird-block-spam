@@ -3,6 +3,7 @@
 // the same message: a refused move is tried again, and it is decided once.
 
 import { describe, expect, it } from "vitest";
+import { validateLogEntry } from "../../src/core/log";
 import { processedId } from "../../src/core/processed";
 import { reload } from "../helpers/fakes";
 import type { FakeMessage } from "../helpers/fakes";
@@ -129,6 +130,59 @@ describe("a message whose size changed", () => {
       await h.engine.tick();
       expect(h.mail.ids(INBOX1)).toEqual([reply.id]);
     }
+  });
+
+  it("is found by either size its server and Thunderbird gave it: when a moved reply comes back, from the Log, and by every Undo", async () => {
+    for (const later of [1000, 1742]) {
+      for (const headerMessageId of ["spam@test", ""]) {
+        const h = await ready();
+        const reply = spam(h, { author: "anna@client.example", loadedSize: 1742, headerMessageId, headers: { "in-reply-to": ["<phone@mycompany.example>"] } });
+        const msg = reply;
+        /** Thunderbird lists it in its new folder with the one size or the other. */
+        const listed = (): void => void Object.assign(msg, { size: later, loadedSize: later });
+        await h.engine.tick();
+        expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+        listed();
+        // As it is stored, and read again after a restart.
+        const state = await reload(h.store, h.clock.now);
+        expect(state.movedReplies.all()).toEqual(h.state.movedReplies.all());
+        const entry = validateLogEntry(structuredClone(h.log()[0]), "entry");
+        if (headerMessageId !== "") {
+          expect(await h.engine.findMessage(entry)).toMatchObject({ id: msg.id });
+        }
+        const trusted = await h.engine.runLogAction(entry, "trust");
+        expect(trusted.move).toBe("moved");
+        Object.assign(msg, { size: later === 1000 ? 1742 : 1000, loadedSize: undefined });
+        expect(await h.engine.undoLogAction(trusted.undo)).toMatchObject({ move: "moved" });
+        expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+        listed();
+        h.mail.put(SENT1, { author: "me@mycompany.example", recipients: ["anna@client.example"], date: h.clock.now - DAY, headerMessageId: "phone@mycompany.example" });
+        h.clock.now += MINUTE;
+        await h.engine.tick();
+        expect(h.mail.ids(INBOX1)).toEqual([msg.id]);
+      }
+    }
+  });
+
+  it("is found by Undo of a command that loaded it", async () => {
+    for (const later of [1000, 1742]) {
+      const h = await ready();
+      const msg = spam(h, { loadedSize: 1742 });
+      const { undo } = await h.engine.runCommand("block-address", [{ ...msg }]);
+      expect(h.mail.ids(JUNK1)).toEqual([msg.id]);
+      Object.assign(msg, { size: later });
+      expect(await h.engine.undoCommand(undo)).toMatchObject({ moved: 1 });
+    }
+  });
+
+  it("is not moved by its record when another message has its other size", async () => {
+    const h = await ready();
+    const msg = spam(h, { loadedSize: 1742 });
+    await h.engine.tick();
+    h.mail.put(JUNK1, { author: msg.author, headerMessageId: msg.headerMessageId, date: msg.date, size: 1000 });
+    const entry = h.log()[0];
+    expect(entry).toBeDefined();
+    expect(entry === undefined ? null : await h.engine.runLogAction(entry, "trust")).toMatchObject({ move: "ambiguous" });
   });
 
   it("does not hide the very copy of a record behind one that differs by a line break", async () => {

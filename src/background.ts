@@ -1504,6 +1504,7 @@ function asCommandUndo(value: unknown): CommandUndo {
         accountId: asString(move.accountId, `${path}.accountId`),
         messageId: asString(move.messageId, `${path}.messageId`),
         ...(move.copy === undefined ? {} : { copy: asString(move.copy, `${path}.copy`) }),
+        ...(move.also === undefined ? {} : { also: asString(move.also, `${path}.also`) }),
         from: asFolderRef(move.from, `${path}.from`),
         to: asFolderRef(move.to, `${path}.to`),
         // Missing when the command did not change the read state, and in commands stored before it was kept: Undo leaves it as it is.
@@ -2510,6 +2511,7 @@ function asLogActionUndo(value: unknown): LogActionUndo {
     accountId: asString(record.accountId, "undo.accountId"),
     messageId: asString(record.messageId, "undo.messageId"),
     ...(record.copy === undefined ? {} : { copy: asString(record.copy, "undo.copy") }),
+    ...(record.also === undefined ? {} : { also: asString(record.also, "undo.also") }),
     ...asListsUndo(record),
     move:
       move === null
@@ -3612,12 +3614,13 @@ const handlers: Handlers = {
     return null;
   },
 
-  async showMessage({ accountId, messageId, copy, folder }) {
+  async showMessage({ accountId, messageId, copy, also, folder }) {
     const { engine } = need();
     const found = await engine.findMessage({
       accountId: asString(accountId, "accountId"),
       messageId: asString(messageId, "messageId"),
       ...(copy === undefined ? {} : { copy: asString(copy, "copy") }),
+      ...(also === undefined ? {} : { also: asString(also, "also") }),
       ...(folder === undefined ? {} : { folder: asFolderRef(folder, "folder") }),
     });
     if (found === null || found === "ambiguous") {

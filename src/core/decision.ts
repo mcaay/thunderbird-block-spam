@@ -20,7 +20,7 @@ import { REASONS, UNREADABLE_TIMEOUT } from "./reasons";
 import { MoveCancelled, moveMessages } from "./move";
 import { buildPayload, MAX_BODY_MESSAGE_SIZE, NOT_SPAM_SAMPLE_PAYLOAD, SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort, MimePart, SendGuard } from "./ports";
-import { ReadTimedOut, sameFolder } from "./ports";
+import { FolderNotFound, ReadTimedOut, sameFolder } from "./ports";
 import { forwardResolution, reserveThenCheck, ScoringPaused, UNREADABLE_TRIES } from "./recent";
 import { mentionedIn } from "./mentioned";
 import type { Mentioned } from "./mentioned";
@@ -565,18 +565,22 @@ const MOVE_WAITS_MS: readonly number[] = [500, 3_000, 10_000];
 
 /**
  * The message as Thunderbird holds it in its folder now, or null when it is not there any more: the one that still has
- * its id, whatever its size became when it was loaded, else the one with its identity (see processedIds).
+ * its id, whatever its size became when it was loaded, else the one with its identity (see processedIds) or one of
+ * `also`, the identities it got when it was loaded. One without a Message-ID is looked for by its exact Date.
  */
-async function sameMessage(mail: MailPort, message: MessageInfo): Promise<MessageInfo | null> {
-  if (message.headerMessageId === "" || message.folder === null) {
+async function sameMessage(mail: MailPort, message: MessageInfo, also: readonly string[]): Promise<MessageInfo | null> {
+  const { folder } = message;
+  if (folder === null) {
     return message; // It cannot be looked up.
   }
-  const copies = await processedIds(message);
+  const copies = [...(await processedIds(message)), ...also];
+  const second = Math.floor(message.date / 1000) * 1000;
+  const pages = message.headerMessageId === "" ? mail.messagesSince(folder, second, second + 999) : mail.findByMessageId(message.accountId, message.headerMessageId, [folder]);
   /** The best so far: its place among the identities, the one the message had first. */
   let best: { found: MessageInfo; place: number } | null = null;
-  for await (const page of mail.findByMessageId(message.accountId, message.headerMessageId, [message.folder])) {
+  for await (const page of pages) {
     for (const found of page) {
-      if (!sameFolder(found.folder, message.folder)) {
+      if (!sameFolder(found.folder, folder)) {
         continue;
       }
       if (found.id === message.id && sameHeaders(found, message)) {
@@ -589,6 +593,53 @@ async function sameMessage(mail: MailPort, message: MessageInfo): Promise<Messag
     }
   }
   return best?.found ?? null;
+}
+
+/**
+ * Where a message is that left its folder while it was decided (the user filed or deleted it, or another program did):
+ * seen "elsewhere" in Thunderbird, or "gone", when it was not found in its folder nor anywhere else.
+ */
+type Left = "elsewhere" | "gone";
+
+/**
+ * The message as it lies in its folder now, or how it left it. Thunderbird's id tells at once; only when that is gone
+ * or another message's, or `byId` is false (a move by it just failed), is the message searched for. When Thunderbird
+ * cannot say where it is, it counts as still there: a failure to look must not leave spam in the Inbox.
+ */
+async function whereNow(mail: MailPort, message: MessageInfo, also: readonly string[], byId: boolean): Promise<MessageInfo | Left> {
+  if (message.folder === null) {
+    return message;
+  }
+  const known = byId ? await mail.current(message.id).catch(() => null) : null;
+  if (known !== null && sameHeaders({ ...known, accountId: message.accountId }, message)) {
+    return sameFolder(known.folder, message.folder) ? known : "elsewhere";
+  }
+  try {
+    const found = await sameMessage(mail, message, also);
+    if (found !== null) {
+      return found;
+    }
+  } catch (error) {
+    if (!(error instanceof FolderNotFound)) {
+      return message;
+    }
+  }
+  if (message.headerMessageId === "") {
+    return "gone"; // Nothing finds it in the other folders.
+  }
+  try {
+    const copies = [...(await processedIds(message)), ...also];
+    for await (const page of mail.findByMessageId(message.accountId, message.headerMessageId)) {
+      for (const found of page) {
+        if (copies.includes(await processedId(found))) {
+          return "elsewhere";
+        }
+      }
+    }
+  } catch {
+    // It is not in its folder, and where it is instead is not known.
+  }
+  return "gone";
 }
 
 /** The longest Message-ID that is read: the longest line RFC 5322 allows, since an id is never folded. */
@@ -686,6 +737,14 @@ export function trustOnPass(entry: LogEntry, state: Pick<AppState, "entries" | "
     return null;
   }
   return { list: "white", kind: "address", value: sender.address, scope: state.newEntryScope(entry.accountId), source: "ai" };
+}
+
+/** The deferred entries of messages that were no longer in their folder when their decision was to be carried out. */
+const leftEntries = new WeakMap<LogEntry, Left>();
+
+/** How the message of a deferred entry left its folder while it was decided: nothing was listed or moved for it. Undefined when it did not. */
+export function leftFolder(entry: LogEntry): Left | undefined {
+  return leftEntries.get(entry);
 }
 
 /**
@@ -1391,8 +1450,11 @@ function isRelay(sender: Sender): boolean {
  * the message is moved or a list entry written, the decision must still be wanted: protection on, the account still
  * protected, the sender on neither list, the service still switched on. When that changed, nothing more is sent,
  * moved or listed, and the decision is deferred (see isDeferred). `readAlready`: the headers, when they were read already.
+ * The message itself can leave its folder meanwhile, when the user files it for example: it is looked up at the same
+ * moments (see whereNow), and one that left is given up the same way (see leftFolder). `also`: the identities it got
+ * when it was loaded.
  */
-export async function decideMessage(deps: DecisionDeps, message: MessageInfo, readAlready?: Promise<Record<string, string[]>>): Promise<LogEntry> {
+export async function decideMessage(deps: DecisionDeps, message: MessageInfo, readAlready?: Promise<Record<string, string[]>>, also: readonly string[] = []): Promise<LogEntry> {
   const { state, mail, now } = deps;
   const reader = new MessageReader(mail, message, () => state.serverDomains, readAlready);
   // What tells who sent a forwarded message, as the sender is resolved: a request goes only while it holds.
@@ -1457,6 +1519,17 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   const defer = (): LogEntry => {
     deferredEntries.add(entry);
     return entry;
+  };
+  let left = null as Left | null;
+  /** The message as it lies in its folder now, or null when it left it, see whereNow. */
+  const look = async (byId = true): Promise<MessageInfo | null> => {
+    const place = await whereNow(mail, message, also, byId);
+    left = typeof place === "string" ? place : null;
+    return typeof place === "string" ? null : place;
+  };
+  const giveUp = (how: Left): LogEntry => {
+    leftEntries.set(entry, how);
+    return defer();
   };
 
   /** The headers, or null when they cannot be read. */
@@ -1543,26 +1616,31 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   const targetOf = (action: Action): FolderRef | null =>
     action === "junk" ? deps.junkFolder(message.accountId) : (state.settings.screeningFolders.find((folder) => folder.accountId === message.accountId) ?? null);
   /**
-   * Moves the message, and again after a moment when that fails (see MOVE_WAITS_MS): otherwise spam would stay in the
-   * Inbox for good. Thunderbird can hold the message under a new id by then ("Message not found"), so it is looked up by
-   * its identity. Rejects with the last failure, also when the message is no longer in its folder.
+   * Moves the message from where it lies now, and again after a moment when that fails (see MOVE_WAITS_MS): otherwise
+   * spam would stay in the Inbox for good. Thunderbird can hold the message under a new id by then ("Message not
+   * found"), so it is looked up by its identity. Rejects with the last failure, and with MoveCancelled when `proceed`
+   * says no or the message is no longer in its folder (`left`).
    */
   const moveAgain = async (target: FolderRef, read: boolean | null, proceed: () => boolean): Promise<Set<number>> => {
-    let current: MessageInfo = message;
     for (let attempt = 0; ; attempt += 1) {
+      const current = await look(attempt === 0);
+      if (current === null) {
+        throw new MoveCancelled();
+      }
+      let looked = true;
       try {
-        return await moveMessages(mail, [current], target, read, proceed);
+        return await moveMessages(mail, [current], target, read, async () => {
+          // Setting the read state took a moment: where the message is, is asked again before the move.
+          const there = looked || (await look()) !== null;
+          looked = false;
+          return there && proceed();
+        });
       } catch (error) {
         const wait = MOVE_WAITS_MS[attempt];
         if (error instanceof MoveCancelled || wait === undefined) {
           throw error;
         }
         await deps.pause(wait);
-        const found = await sameMessage(mail, message).catch(() => current);
-        if (found === null) {
-          throw error;
-        }
-        current = found;
       }
     }
   };
@@ -1632,6 +1710,9 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
       }
     } catch (error) {
       if (error instanceof MoveCancelled) {
+        if (left !== null) {
+          return giveUp(left);
+        }
         // Something changed right before the move: the decision as it stands then.
         if (active() && observing() && counts()) {
           entry.observed = true;
@@ -2014,7 +2095,10 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
       await release();
     };
   };
-  const result = await scorePayload({ ...deps, exclusion }, message.accountId, payload, (point) => !wanted(point), (point, checks) => reserveThenCheck(point, checks, wanted, reserve, state, deps.routeApproved, now));
+  const result = await scorePayload({ ...deps, exclusion }, message.accountId, payload, (point) => !wanted(point), async (point, checks) => (await look()) !== null && reserveThenCheck(point, checks, wanted, reserve, state, deps.routeApproved, now));
+  if (left !== null) {
+    return giveUp(left); // It left its folder before a request went.
+  }
   if (result.verdict !== null) {
     entry.score = result.verdict.score;
     entry.accessPoint = result.verdict.accessPoint;
@@ -2171,6 +2255,10 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   const detail = entryDetail({ value: target.value, scope });
   verdictEntries.set(entry, entryKey(target.kind, target.value, scope));
   if (!observing()) {
+    await look();
+    if (left !== null) {
+      return giveUp(left);
+    }
     if (!active()) {
       return defer();
     }
@@ -2185,8 +2273,20 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     unlisted = false;
     const held = state.entriesAt([entryKey(target.kind, target.value, scope)]);
     state.addEntry({ list: "black", kind: target.kind, value: target.value, scope, source: "ai" }, now());
-    listedBy = listed();
+    const written = listed();
+    listedBy = written;
     await state.saveEntriesOrPutBack(held);
+    const decided = await finish("spam", "junk", REASONS.aiAbove, detail);
+    if (left !== null && written !== null && state.entries.get(keyOf(written)) === written) {
+      // It left its folder while the entry was stored: nobody is listed for it either.
+      const before = held.get(keyOf(written));
+      state.removeEntry(keyOf(written));
+      if (before !== undefined) {
+        state.restoreEntry(before);
+      }
+      await state.saveEntries();
+    }
+    return decided;
   }
   return finish("spam", "junk", REASONS.aiAbove, detail);
 }

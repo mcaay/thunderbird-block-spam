@@ -671,10 +671,12 @@ describe("fast path for new mail", () => {
     expect(h.log()).toMatchObject([{ sender: "y@prospect.example" }]);
     // The decision used the headers read for the arrival: one read per message.
     expect(h.mail.headerReads).toBe(2);
-    // The message left alone is recorded: neither the next event nor the periodic check reads it again.
-    await h.engine.handleNewMail(INBOX1, await pages([early]));
+    // The message left alone is recorded: the periodic check does not read it again, and the next event only to see that
+    // it is the same message.
     await h.engine.tick();
     expect(h.mail.headerReads).toBe(2);
+    await h.engine.handleNewMail(INBOX1, await pages([early]));
+    expect(h.mail.headerReads).toBe(3);
     expect(h.ai.calls).toHaveLength(1);
     expect(h.mail.ids(INBOX1)).toEqual([early.id, fresh.id]);
   });

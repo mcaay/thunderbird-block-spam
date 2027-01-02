@@ -185,7 +185,7 @@ export interface Requests {
    * moved out of the account; ambiguous when an entry without that identity matches copies that differ.
    */
   showMessage: {
-    request: { accountId: string; messageId: string; copy?: string; folder?: FolderRef };
+    request: { accountId: string; messageId: string; copy?: string; also?: string; folder?: FolderRef };
     result: { found: boolean; ambiguous?: boolean };
   };
   /**

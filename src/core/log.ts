@@ -151,6 +151,7 @@ export function validateLogEntry(value: unknown, path: string): LogEntry {
     messageId: record.messageId === undefined ? "" : asString(record.messageId, `${path}.messageId`),
     // Entries logged before the copy was identified have neither: their actions accept only a single copy.
     ...(record.copy === undefined ? {} : { copy: asString(record.copy, `${path}.copy`) }),
+    ...(record.also === undefined ? {} : { also: asString(record.also, `${path}.also`) }),
     ...(record.folder === undefined ? {} : { folder: asFolderRef(record.folder, `${path}.folder`) }),
     ...(record.markedRead === undefined ? {} : { markedRead: asBoolean(record.markedRead, `${path}.markedRead`) }),
     ...(record.forged === undefined ? {} : { forged: asBoolean(record.forged, `${path}.forged`) }),

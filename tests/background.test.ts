@@ -199,6 +199,7 @@ describe("incoming mail with unavailable headers", () => {
     const large = { ...FakeBrowser.header(1, "sender@large.example"), date: new Date(now), size: 6 * 1024 * 1024 };
     const next = { ...FakeBrowser.header(2, "sender@blocked.example"), date: new Date(now) };
     const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.1" } }] }));
+    fake.folderMessages.set("f-inbox", [large, next]);
     const background = await loadBackground(fake, http.fetch);
     background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, large.folder, { id: null, messages: [large, next] });
     await settle();
