@@ -1088,14 +1088,19 @@ async function coverAccounts(): Promise<void> {
     await state.recordCouldSend(accountIds.filter((accountId) => accountProtected(state.settings, accountId)));
   }
   unscannedProtected = unscanned.filter((accountId) => accountProtected(state.settings, accountId) && !chosenWithoutSent(accountId));
-  // A scan reads nothing of an account without a Sent folder: none is started for it.
-  const waiting = accountIds
+  // A scan reads nothing of an account without a Sent folder: none is started for it. Of the others it reads only what no
+  // scan read and none was started for yet.
+  const untried = accountIds
     .filter((accountId) => accountWaitsForScan(state.settings, accountId) && !noSent.includes(accountId))
-    .flatMap((accountId) => scanKeys(state, accountId, sent));
-  if (waiting.some((key) => !autoScanned.has(key)) && scan?.progress.running !== true) {
-    const noted = noteAutoScanned(waiting);
-    // From the start date of the last complete scan: the user's choice of how far back the contacts go.
-    beginScan(engine, state.scanFrom, null);
+    .map((accountId) => ({ accountId, keys: scanKeys(state, accountId, sent).filter((key) => !autoScanned.has(key)) }))
+    .filter(({ keys }) => keys.length > 0);
+  if (untried.length > 0 && scan?.progress.running !== true) {
+    const keys = untried.flatMap((item) => item.keys);
+    const noted = noteAutoScanned(keys);
+    // From the start date of the last complete scan: the user's choice of how far back the contacts go. Without a
+    // complete scan everything is read: nothing is known of the other accounts either.
+    const only = (state.scanned ?? []).length === 0 ? null : { accountIds: untried.map((item) => item.accountId), folders: sent.filter((folder) => keys.includes(folderKey(folder))) };
+    beginScan(engine, state.scanFrom, null, only);
     await noted;
   }
 }
@@ -1332,13 +1337,18 @@ async function foldersThatGave(read: ReturnType<typeof coverageOf>, counted: Rea
   return gave;
 }
 
-function beginScan(engine: Engine, from: number | null, to: number | null): void {
+/**
+ * Starts a scan: of every Sent folder, or, for one that starts by itself, of the folders in `only`, which no scan read,
+ * for the accounts that wait for them. Such a scan protects each account whose folders it read, whatever became of the
+ * folders of another one, and says nothing about the accounts and folders it left out.
+ */
+function beginScan(engine: Engine, from: number | null, to: number | null, only: { accountIds: readonly string[]; folders: readonly FolderRef[] } | null = null): void {
   // An end date that has not passed yet reads everything up to now, like no end date.
   const untilEndDate = stopsBeforeNow({ from, to }, Date.now());
   const current: RunningScan = {
     cancelled: false,
     range: { from, to },
-    progress: { running: true, cancelled: false, folderIndex: 0, folderCount: 0, folder: null, scanned: 0, added: 0, skipped: 0, errors: [], total: null, untilEndDate },
+    progress: { running: true, cancelled: false, folderIndex: 0, folderCount: 0, folder: null, scanned: 0, added: 0, skipped: 0, errors: [], failed: [], total: null, untilEndDate },
     empty: [],
     emptyFolders: [],
   };
@@ -1351,16 +1361,18 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
     // How many messages each Sent folder gave (by folderKey): the progress names the folder that is being read.
     const counted = new Map<string, number>();
     let seen = 0;
+    /** The scan itself ended, whatever single folders gave it. */
+    let ended = false;
     try {
       if (app?.engine === engine) {
         // An account that came since the last check waits for this scan like any other added later, and joins after it.
         await coverAccounts();
         const facts = await sentFacts(app.state);
-        reads = coverageOf(facts.accountIds, facts.sent);
+        reads = coverageOf(only === null ? facts.accountIds : facts.accountIds.filter((accountId) => only.accountIds.includes(accountId)), facts.sent);
         noSent = facts.noSent;
       }
       current.progress = await engine.scan(
-        { from, to },
+        { from, to, ...(only === null ? {} : { folders: only.folders }) },
         (progress) => {
           if (progress.folder !== null && progress.scanned > seen) {
             const key = folderKey(progress.folder);
@@ -1371,31 +1383,40 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
         },
         () => current.cancelled,
       );
+      ended = !current.progress.cancelled;
     } catch (error) {
       current.progress = { ...current.progress, running: false, errors: [...current.progress.errors, errorText(error)] };
     }
     // Remembered only for a scan that read everything up to now: one with an end date that has passed leaves the
     // newest sent mail unread. A start date alone is the user's choice of how far back the contacts go.
-    if (scan === current && app?.engine === engine && !untilEndDate && scanIsComplete(current.progress) && reads !== null) {
+    // One that started by itself also counts for the folders it read when another one failed.
+    if (scan === current && app?.engine === engine && !untilEndDate && (only === null ? scanIsComplete(current.progress) : ended) && reads !== null) {
       const { state } = app;
+      const failed = new Set(current.progress.failed.map(folderKey));
+      const readNow = new Set((only?.folders ?? reads.flatMap(({ accountId, folders }) => folders.map((path) => ({ accountId, path })))).map(folderKey).filter((key) => !failed.has(key)));
       // Each Sent folder counts by itself: one that gave nothing is not taken as read, because Thunderbird may not have
       // loaded it yet, also when another folder of its account gave mail. Its account waits like one that came after the
       // scan, and the automatic scan is not started for it again now.
-      const gave = await foldersThatGave(reads, counted, from !== null || to !== null).catch(() => new Set<string>());
+      const gaveOf = reads.map((item) => ({ ...item, folders: item.folders.filter((path) => readNow.has(folderKey({ accountId: item.accountId, path }))) }));
+      const gave = await foldersThatGave(gaveOf, counted, from !== null || to !== null).catch(() => new Set<string>());
       const result = scanResult(reads, (folder) => gave.has(folderKey(folder)), state.scanned ?? [], noSent);
-      const nothing = [...new Set(result.missing.map((folder) => folder.accountId))];
-      await noteAutoScanned(result.missing.map(folderKey));
-      const anew = result.read.every((item) => item.folders.every((path) => gave.has(folderKey({ accountId: item.accountId, path }))));
-      await afterCompleteScan(state, result.read, from, result.whole, anew, noSent).catch((error: unknown) => console.error("Block Spam: the end of the scan could not be stored", error));
+      // A folder that was not read, or failed, is not one that gave nothing.
+      const missing = result.missing.filter((folder) => readNow.has(folderKey(folder)));
+      const nothing = [...new Set(missing.map((folder) => folder.accountId))];
+      await noteAutoScanned(missing.map(folderKey));
+      // The start date of the record is about every account: a scan of a few folders leaves it as it is.
+      const anew = only === null && result.read.every((item) => item.folders.every((path) => gave.has(folderKey({ accountId: item.accountId, path }))));
+      await afterCompleteScan(state, result.read, only === null ? from : null, result.whole, anew, noSent).catch((error: unknown) => console.error("Block Spam: the end of the scan could not be stored", error));
       // Named only while no scan read it, earlier or now.
       const facts = await sentFacts(state).catch(() => null);
       const unscanned = facts === null ? null : unscannedAccounts(facts.accountIds, facts.sent, state.scanned ?? []);
       current.empty = unscanned === null ? nothing : nothing.filter((accountId) => unscanned.includes(accountId));
-      current.emptyFolders = result.missing.filter((folder) => current.empty.includes(folder.accountId));
+      current.emptyFolders = missing.filter((folder) => current.empty.includes(folder.accountId));
     }
     const waits = wish.waiting !== null || wish.services !== null || wish.noVerdict !== null;
-    if (scan === current && waits && untilEndDate && scanIsComplete(current.progress) && app?.engine === engine && !scanCovers(app.state)) {
-      // What waits needs the sent mail read up to now: the scan goes on from the same start date, without the end date.
+    if (scan === current && waits && (untilEndDate || only !== null) && scanIsComplete(current.progress) && app?.engine === engine && !scanCovers(app.state)) {
+      // What waits needs the sent mail of every protected account read up to now: the scan goes on from the same start
+      // date, without the end date, and with every Sent folder.
       const open = <Range extends ScanRange>(range: Range | null): Range | null => (range === null ? null : { ...range, to: null });
       await saveWish({ ...wish, waiting: open(wish.waiting), services: open(wish.services), noVerdict: open(wish.noVerdict) }).catch((error: unknown) =>
         console.error("Block Spam: the wish could not be stored", error),

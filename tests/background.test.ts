@@ -3563,13 +3563,91 @@ describe("the scan of the sent mail, remembered", () => {
     expect((server.fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toMatchObject([{ accountId: "account1", on: false, scan: "waiting" }]);
     expect(await server.background.send("getStatus", {})).toMatchObject({
       ok: true,
-      result: { scan: { running: false, folderCount: 2, empty: ["account1"], emptyFolders: [{ accountId: "account1", path: "/Sent2" }] } },
+      result: { scan: { running: false, folderCount: 1, empty: ["account1"], emptyFolders: [{ accountId: "account1", path: "/Sent2" }] } },
     });
     // A folder of this computer holds what Thunderbird lists: one that holds no message is confirmed empty, and counts.
     const local = await start(true);
     expect(meta(local.fake).scanned).toEqual([{ accountId: "account1", folders: ["/Sent", "/Sent2"] }]);
     expect((local.fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toEqual([{ accountId: "account1", on: true, at: expect.any(Number) }]);
     expect(await local.background.send("getStatus", {})).toMatchObject({ ok: true, result: { scan: { empty: [], emptyFolders: [] } } });
+  });
+
+  it.each(["tried", "failing"])("reads by itself only the Sent folders that no scan read and that were not tried yet, and protects each account by its own (another one: %s)", async (other) => {
+    const now = Date.now();
+    const record = { lastTick: now - 1000, hostId: "urn:uuid:host", scanned: READ_SENT, scanFrom: null, scanFromUnknown: true, mailConsentSeen: false };
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000 }, [KEY_META]: record });
+    // A scan read it; the user took its recipient off the white list since.
+    fake.folderMessages.set("f-sent", [sent(1)]);
+    const accounts = fake.api.accounts.list;
+    fake.api.accounts.list = (async () => [...(await accounts()), { id: "account2", name: "Shop", type: "imap", identities: [] }, { id: "account3", name: "Club", type: "imap", identities: [] }]) as never;
+    for (const id of ["account2", "account3"]) {
+      const sentFolder = { id: `${id}-sent`, accountId: id, name: "Sent", path: "/Sent", specialUse: ["sent"] } as tb.MailFolder;
+      fake.extraFolders.push({ ...sentFolder, id: `${id}-inbox`, name: "Inbox", path: "/INBOX", specialUse: ["inbox"] }, sentFolder);
+      fake.folderMessages.set(sentFolder.id as string, [{ ...sent(id === "account2" ? 2 : 3), folder: sentFolder }]);
+    }
+    if (other === "tried") {
+      fake.session = { autoScanned: ["account2 /Sent"] };
+    }
+    const list = fake.api.messages.list;
+    const read: string[] = [];
+    fake.api.messages.list = (async (folderId: string) => {
+      if (folderId.endsWith("sent")) {
+        read.push(folderId);
+      }
+      if (folderId === "account2-sent") {
+        throw new Error("offline");
+      }
+      return list(folderId);
+    }) as typeof list;
+    const background = await loadBackground(fake, fakeFetch({}).fetch);
+    await settle();
+    await settle();
+    expect([...new Set(read)].sort()).toEqual(other === "tried" ? ["account3-sent"] : ["account2-sent", "account3-sent"]);
+    const switches = (fake.storage[KEY_SETTINGS] as Settings).accountSwitches;
+    expect(switches.find((item) => item.accountId === "account3")).toMatchObject({ on: true });
+    expect(switches.find((item) => item.accountId === "account2")).toMatchObject({ on: false, scan: "waiting" });
+    expect(switches.find((item) => item.accountId === "account1")).toBeUndefined();
+    // How far back the scan of the other accounts went is as little known as before.
+    expect(fake.storage[KEY_META]).toMatchObject({ scanned: [...READ_SENT, { accountId: "account3", folders: ["/Sent"] }], scanFrom: null, scanFromUnknown: true });
+    const values = (fake.storage[KEY_ENTRIES] as { value: string; source: string }[]).filter((entry) => entry.source === "scan").map((entry) => entry.value);
+    expect(values).toEqual(["customer3.example"]);
+    // The account that failed is not called one without sent mail.
+    expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { scan: { running: false, empty: [], emptyFolders: [] } } });
+    // The user's own scan reads everything.
+    read.length = 0;
+    await background.send("startScan", { from: null, to: null });
+    await settle();
+    expect([...new Set(read)].sort()).toEqual(["account2-sent", "account3-sent", "f-sent"]);
+  });
+
+  it("reads the rest too when something waits for a scan that started by itself for one account", async () => {
+    const now = Date.now();
+    // The first account is protected without its scan; the second one came later, and its scan starts by itself.
+    const settings = { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000, accountSwitches: [{ accountId: "account1", on: true, at: 1, scan: "skipped" as const }] };
+    const record = { lastTick: now - 1000, hostId: "urn:uuid:host", scanned: [{ accountId: "account9", folders: ["/Sent"] }], scanFrom: null, mailConsentSeen: false };
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: settings, [KEY_META]: record, [KEY_ACCESS_POINTS]: [accessPoint({ id: "jev", enabled: false })] });
+    fake.folderMessages.set("f-sent", [sent(1)]);
+    const accounts = fake.api.accounts.list;
+    fake.api.accounts.list = (async () => [...(await accounts()), { id: "account2", name: "Shop", type: "imap", identities: [] }]) as never;
+    const late = { id: "late-sent", accountId: "account2", name: "Sent", path: "/Sent", specialUse: ["sent"] } as tb.MailFolder;
+    fake.extraFolders.push(late);
+    fake.folderMessages.set("late-sent", [{ ...sent(2), folder: late }]);
+    const list = fake.api.messages.list;
+    const open = deferred<void>();
+    fake.api.messages.list = (async (folderId: string) => {
+      if (folderId === "late-sent") {
+        await open.promise;
+      }
+      return list(folderId);
+    }) as typeof list;
+    const background = await loadBackground(fake, fakeFetch({}).fetch);
+    await settle();
+    await background.send("enableAfterScan", { id: "jev" });
+    open.resolve();
+    await settle();
+    await settle();
+    expect(fake.storage[KEY_META]).toMatchObject({ scanned: expect.arrayContaining([...READ_SENT, { accountId: "account2", folders: ["/Sent"] }]) });
+    expect(stored(fake)[0]?.enabled).toBe(true);
   });
 
   it("keeps an account that waits for its scan unprotected until then, and the user can protect it without the scan", async () => {

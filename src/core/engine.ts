@@ -106,6 +106,8 @@ interface ScanOptions {
   from: number | null;
   /** End of the range, exclusive, epoch milliseconds. Null for no end. */
   to: number | null;
+  /** Read only these Sent folders. Without it every one. */
+  folders?: readonly FolderRef[];
 }
 
 /**
@@ -127,6 +129,8 @@ export interface ScanProgress {
   /** Messages read that the user did not write (see Engine.writtenByUser), so that nobody was learned from them. */
   skipped: number;
   errors: string[];
+  /** The folders that `errors` are about: a scan read them not at all or not to their end, or could not store what they gave. */
+  failed: FolderRef[];
   /**
    * How many messages the scan will read, when that is known: the Sent folders say how
    * many messages they hold, and the scan has no date limit. Null otherwise.
@@ -1827,8 +1831,9 @@ export class Engine {
   }
 
   /**
-   * Scan of the configured Sent folders, started by the user or for an account no scan read yet. Ignores the
-   * processed set, so running it again is harmless. Entries learned before a cancel are kept.
+   * Scan of the configured Sent folders, started by the user, or of `options.folders` alone, for an account or a Sent
+   * folder no scan read yet. Ignores the processed set, so running it again is harmless. Entries learned before a
+   * cancel are kept.
    */
   async scan(
     options: ScanOptions,
@@ -1837,7 +1842,7 @@ export class Engine {
   ): Promise<ScanProgress> {
     const { state, mail } = this.deps;
     const context = await this.context();
-    const folders = resolveSentFolders(context.sentDefaults, state.settings);
+    const folders = options.folders ?? resolveSentFolders(context.sentDefaults, state.settings);
     const progress: ScanProgress = {
       running: true,
       cancelled: false,
@@ -1848,6 +1853,7 @@ export class Engine {
       added: 0,
       skipped: 0,
       errors: [],
+      failed: [],
       total: null,
       untilEndDate: stopsBeforeNow(options, this.deps.now()),
     };
@@ -1899,6 +1905,7 @@ export class Engine {
               // Said in the language of the page; the platform's own words go to the console.
               this.warn(`The headers or the addresses of a message in ${folder.path} could not be read`, learned.unreadable.error);
               progress.errors.push(`${folder.path}: ${DIAGNOSTICS.addressesUnreadable}`);
+              progress.failed.push(folder);
             }
             progress.scanned += 1;
           }
@@ -1918,6 +1925,7 @@ export class Engine {
         await save();
       } catch (error) {
         progress.errors.push(`${folder.path}: ${errorText(error)}`);
+        progress.failed.push(folder);
         this.warn(`Sent folder ${folder.path} could not be scanned`, error);
       }
     }
@@ -1927,6 +1935,7 @@ export class Engine {
       await save();
     } catch (error) {
       progress.errors.push(errorText(error));
+      progress.failed = [...folders];
       this.warn("The entries the scan learned could not be stored", error);
     }
 
