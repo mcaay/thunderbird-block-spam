@@ -55,6 +55,8 @@ const SCAN_SAVE_MS = 5000;
 const RECIPIENT_CACHE_LIMIT = 5000;
 /** How many messages are decided at once: most of the time goes by in waiting for an AI service. */
 const DECISIONS_AT_ONCE = 4;
+/** And how many of blocked senders beside them: no service is asked about those, so they do not wait for one either. */
+const BLOCKED_AT_ONCE = 4;
 /** How long new mail waits for the watch of the Sent folders, which goes on beside it. */
 const WATCH_WAIT_MS = 1000;
 /** How many watches a sent message whose recipients cannot be read holds back the time its account was read to. */
@@ -81,7 +83,7 @@ interface EngineDeps {
   soon?: (ms: number) => void;
   /** Waits so many milliseconds. */
   pause?: (ms: number) => Promise<void>;
-  /** How many messages are decided at once, DECISIONS_AT_ONCE unless given. */
+  /** How many messages are decided at once, DECISIONS_AT_ONCE unless given; not more of blocked senders either. */
   atOnce?: number;
   /** Told of those of `deciding` that the check did not decide. One can wait for the next check since an earlier one. */
   left?: (messageId: number) => void;
@@ -395,6 +397,11 @@ function lies(message: MessageInfo, folder: FolderRef): boolean {
   return message.accountId === folder.accountId && sameFolder(message.folder, folder);
 }
 
+/** What the messages of one author share: they are decided one after another. */
+function authorKey(message: MessageInfo): string {
+  return message.author.trim().toLowerCase();
+}
+
 /** The fields of a log entry that identify the exact copy it is about. */
 function copyOf(message: MessageInfo, id: string): Pick<LogEntry, "copy" | "folder"> {
   return message.folder === null ? { copy: id } : { copy: id, folder: { ...message.folder } };
@@ -497,13 +504,20 @@ export class Engine {
   private readonly pause: (ms: number) => Promise<void>;
   /** The places of the messages that are decided at once, those of every folder and job together. */
   private readonly slots: Slots;
+  /** The places beside them for mail of blocked senders. */
+  private readonly blockedSlots: Slots;
+  /** What the checks hand over to the places at a time: the rest of their pages waits here, so that new mail never waits behind it. */
+  private readonly checked: Slots;
   /** The messages in the hands of a job, by identity, with Thunderbird's id: a check and new mail can meet at one. */
   private readonly inHand = new Map<string, number>();
   /** The watch of the Sent folders that runs: new mail of other accounts joins it. */
   private watch: Promise<void> | null = null;
 
   constructor(private readonly deps: EngineDeps) {
-    this.slots = new Slots(deps.atOnce ?? DECISIONS_AT_ONCE);
+    const atOnce = deps.atOnce ?? DECISIONS_AT_ONCE;
+    this.slots = new Slots(atOnce);
+    this.blockedSlots = new Slots(Math.min(atOnce, BLOCKED_AT_ONCE));
+    this.checked = new Slots(atOnce);
     this.pause = deps.pause ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   }
 
@@ -558,23 +572,31 @@ export class Engine {
 
   /**
    * Hands every message to `handle`, a few at once (see Slots), those of one author one after another: the verdict on the
-   * first can decide the next. Mail of a sender on the black list goes first, since nothing is asked for it. Rejects
-   * with the first failure once all are done.
+   * first can decide the next. Mail of a sender on the black list needs none of the places, since nothing is asked for
+   * it. New mail (`fresh`) goes before what a check found. Rejects with the first failure once all are done.
    */
-  private async spread(messages: readonly MessageInfo[], handle: (message: MessageInfo) => Promise<void>): Promise<void> {
+  private async spread(messages: readonly MessageInfo[], fresh: boolean, handle: (message: MessageInfo) => Promise<void>): Promise<void> {
     const blocked = messages.filter((message) => this.blocks(message) !== null);
     const rest = messages.filter((message) => !blocked.includes(message));
-    const runs = await Promise.allSettled([...blocked, ...rest].map((message) => this.slots.run(message.author.trim().toLowerCase(), () => handle(message))));
+    const place = (message: MessageInfo): Promise<void> =>
+      this.slots.run(authorKey(message), () => handle(message), { first: fresh, instead: () => (this.blocks(message) === null ? null : this.blockedSlots) });
+    const runs = await Promise.allSettled([
+      ...blocked.map(place),
+      ...rest.map((message) => (fresh ? place(message) : this.checked.run(authorKey(message), () => place(message)))),
+    ]);
     const failed = runs.find((run) => run.status === "rejected");
     if (failed !== undefined) {
       throw failed.reason;
     }
   }
 
-  /** The black list entry for the author as Thunderbird lists the message: the decision itself asks more. */
+  /**
+   * The black list entry for the author as Thunderbird lists the message: the decision itself asks more. None for a
+   * forwarding mailbox, whose own entry decides nothing.
+   */
   private blocks(message: MessageInfo): Entry | null {
     const sender = parseSender(message.author);
-    const match = sender === null ? null : matchSender(this.deps.state.entries, sender, message.accountId);
+    const match = sender === null || this.deps.state.forwardingMailboxes.has(sender.address) ? null : matchSender(this.deps.state.entries, sender, message.accountId);
     return match?.list === "black" ? match : null;
   }
 
@@ -1282,7 +1304,7 @@ export class Engine {
     const open = new Set(this.deps.deciding === undefined || recent.length === 0 ? [] : (await this.willDecide(recent)).filter((id) => !this.decides(id)));
     this.deps.deciding?.([...open]);
     try {
-      await this.spread(page, async (message) => {
+      await this.spread(page, false, async (message) => {
         // Switched off, or the folder no longer monitored, while its mail was being handled: the rest is left alone.
         if (!this.monitors(context, folder)) {
           return;
@@ -1402,10 +1424,11 @@ export class Engine {
         };
         // Whom the user blocked by hand, no Sent folder frees.
         const byHand = page.filter((message) => this.blocks(message)?.source === "manual");
-        await this.spread(byHand, handle);
+        await this.spread(byHand, true, handle);
         await watched;
         await this.spread(
           page.filter((message) => !byHand.includes(message)),
+          true,
           handle,
         );
         if (!this.monitors(context, folder)) {

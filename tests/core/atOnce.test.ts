@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { entryKey } from "../../src/core/lists";
 import { SerialQueue, Slots } from "../../src/core/queue";
 import type { FolderRef, MessageInfo } from "../../src/core/types";
-import { accessPoint, harness, HOUR, INBOX1, INBOX2, JUNK1, SENT1 } from "../helpers/harness";
+import { accessPoint, harness, HOUR, INBOX1, INBOX2, JUNK1, JUNK2, SENT1 } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
 
 const MINUTE = 60 * 1000;
@@ -141,6 +141,54 @@ describe("decisions side by side", () => {
   });
 });
 
+describe("mail of blocked senders and new mail", () => {
+  const block = (h: Harness, value = "bad@blocked.example"): void => void h.state.addEntry({ list: "black", kind: "address", value, scope: "all", source: "manual" }, 1);
+
+  it("moves the mail of a blocked sender in another account while every place waits for a service", async () => {
+    const { h, asked, answer } = await slow();
+    block(h);
+    const unknown = Array.from({ length: 5 }, (_, index) => mailIn(h, INBOX1, `s${index}@shop${index}.example`));
+    const first = h.engine.handleNewMail(INBOX1, pages(unknown));
+    await until(() => asked.length >= 4);
+    const blocked = mailIn(h, INBOX2, "bad@blocked.example");
+    await h.engine.handleNewMail(INBOX2, pages([blocked]));
+    expect(h.mail.ids(JUNK2)).toEqual([blocked.id]);
+    expect(asked).toHaveLength(4);
+    answer();
+    await until(() => asked.length >= 5);
+    answer();
+    await first;
+  });
+
+  it("decides new mail before what a check has queued, and everything once", async () => {
+    const { h, asked, answer } = await slow();
+    h.mail.pageSize = 100;
+    block(h);
+    Array.from({ length: 20 }, (_, index) => mailIn(h, INBOX1, `s${index}@shop${index}.example`));
+    // The newest message of the page is of an author whose first one waits at the end of it.
+    mailIn(h, INBOX1, "late@prospect.example");
+    const check = h.engine.tick();
+    await until(() => asked.length >= 4);
+    const blocked = mailIn(h, INBOX1, "bad@blocked.example");
+    const fresh = [mailIn(h, INBOX2, "new@prospect.example"), mailIn(h, INBOX2, "late@prospect.example")];
+    const job = h.engine.handleNewMail(INBOX2, pages(fresh));
+    await h.engine.handleNewMail(INBOX1, pages([blocked]));
+    expect(h.mail.ids(JUNK1)).toEqual([blocked.id]);
+    await settle();
+    answer();
+    await until(() => asked.length >= 8);
+    expect(asked.slice(4)).toEqual(expect.arrayContaining(["new@prospect.example", "late@prospect.example"]));
+    while (asked.length < 23) {
+      answer();
+      await settle();
+    }
+    answer();
+    await Promise.all([job, check]);
+    expect(asked).toHaveLength(23);
+    expect(h.log()).toHaveLength(24);
+  });
+});
+
 describe("Slots", () => {
   it("gives a place on when a job fails, and the failure to its caller", async () => {
     const slots = new Slots(1);
@@ -153,6 +201,30 @@ describe("Slots", () => {
     await expect(failing).rejects.toThrow("failed");
     await next;
     expect(order).toEqual(["a", "b"]);
+  });
+
+  it("gives a place that gets free to new mail first, and every fourth to what waits longer", async () => {
+    const slots = new Slots(1);
+    const order: string[] = [];
+    const run = (name: string, first: boolean): Promise<void> => slots.run(name, async () => void order.push(name), { first });
+    await Promise.all([run("old", false), ...["a", "b"].map((name) => run(name, false)), ...["1", "2", "3", "4", "5"].map((name) => run(name, true))]);
+    expect(order).toEqual(["old", "1", "2", "3", "a", "4", "5", "b"]);
+  });
+
+  it("runs a job in other places when it needs none of these, still after the one before it with its key", async () => {
+    const slots = new Slots(1);
+    const beside = new Slots(1);
+    const order: string[] = [];
+    let end: () => void = () => undefined;
+    const first = slots.run("x", async () => {
+      await new Promise<void>((resolve) => (end = resolve));
+      order.push("first");
+    });
+    const second = slots.run("x", async () => void order.push("second"), { instead: () => beside });
+    await slots.run("y", async () => void order.push("other"), { instead: () => beside });
+    end();
+    await Promise.all([first, second]);
+    expect(order).toEqual(["other", "first", "second"]);
   });
 });
 
