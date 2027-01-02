@@ -2442,6 +2442,45 @@ describe("import", () => {
     expect(openai.http.requests.some((request) => request.url === TOKEN_URL)).toBe(true);
   });
 
+  it("keeps the services of a replacing file when one it replaces answers while the file is stored", async () => {
+    const old = accessPoint({ id: "ai", type: "openai-chat", endpoint: COLLECTOR, lastError: "HTTP 500" });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [old] });
+    fake.granted.add("https://collector.example/*");
+    const answer = deferred<void>();
+    const http = fakeFetch(
+      workingModel(async () => {
+        await answer.promise;
+        return jsonResponse({ choices: [{ message: { content: "0.97" } }] });
+      }),
+    );
+    const background = await loadBackground(fake, http.fetch);
+    await settle();
+    const exported = await background.send("exportData", {});
+    if (!exported.ok) {
+      throw new Error(exported.error);
+    }
+    const local = fake.api.storage.local as { set: (items: Record<string, unknown>) => Promise<void> };
+    const set = local.set;
+    const written = deferred<void>();
+    local.set = async (items) => {
+      await set(items);
+      if (Array.isArray(items[KEY_ACCESS_POINTS]) && items[KEY_ACCESS_POINTS].length === 0) {
+        await written.promise;
+      }
+    };
+    const test = background.send("testAccessPoint", { id: "ai" });
+    await settleUntil(() => http.requests.length > 0);
+    const importing = background.send("importData", { file: { ...exported.result.file, accessPoints: [] }, mode: "replace" });
+    await settleUntil(() => stored(fake).length === 0);
+    // The answer clears the last error of the service, which is stored.
+    answer.resolve();
+    await settle();
+    written.resolve();
+    expect(await importing).toMatchObject({ ok: true });
+    expect(await test).toMatchObject({ ok: true, result: { ok: true } });
+    expect(stored(fake)).toEqual([]);
+  });
+
   it("stores the replaced sign-ins again after a failed import when something else stored the services meanwhile", async () => {
     const { fake, background, file } = await replacing(() => 200);
     const local = fake.api.storage.local as { set: (items: Record<string, unknown>) => Promise<void> };

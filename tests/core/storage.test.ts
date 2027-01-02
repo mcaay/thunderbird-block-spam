@@ -748,6 +748,36 @@ describe("settings and state", () => {
     expect((await reload(store)).accessPoints.map((point) => point.id)).toEqual(["b"]);
   });
 
+  it.each([true, false])("never stores the services before a replacing import over the new ones, whoever writes them meanwhile (stored: %s)", async (works) => {
+    const { state, store } = await makeState({ accessPoints: [accessPoint({ id: "old" })] });
+    const write = store.set.bind(store);
+    let release = (): void => undefined;
+    let held = true;
+    store.set = async (items) => {
+      if (held) {
+        held = false;
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        if (!works) {
+          throw new Error("disk full");
+        }
+      }
+      await write(items);
+    };
+    const committing = state.commit({ settings: state.settings, entries: new Map(state.entries), accessPoints: [accessPoint({ id: "new" })] }, NOW);
+    // Meanwhile a verdict changes the state of the old service, and a page saves an edit of it.
+    (state.accessPoints[0] as AccessPoint).spamStreak = 3;
+    const saving = state.saveAccessPoints({ other: 1 });
+    const editing = state.saveStagedAccessPoints([accessPoint({ id: "old", name: "Edited" })]);
+    release();
+    const [committed, saved, edited] = await Promise.allSettled([committing, saving, editing]);
+    expect([committed.status, saved.status, edited.status]).toEqual(works ? ["fulfilled", "fulfilled", "rejected"] : ["rejected", "fulfilled", "fulfilled"]);
+    expect(store.data.other).toBe(1);
+    expect(state.accessPoints.map((point) => point.id)).toEqual([works ? "new" : "old"]);
+    expect((await reload(store)).accessPoints.map((point) => [point.id, point.name])).toEqual([works ? ["new", "Primary"] : ["old", "Edited"]]);
+  });
+
   it("never undoes a trust by hand made while an import is written", async () => {
     const { state, store } = await makeState();
     const write = store.set.bind(store);

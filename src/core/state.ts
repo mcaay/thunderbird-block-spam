@@ -190,6 +190,17 @@ function holdsScanEntries(entries: EntryMap): boolean {
   return [...entries.values()].some((entry) => entry.source === "scan");
 }
 
+/** What AppState.commit makes the live state. */
+interface CommitNext {
+  settings: Settings;
+  entries: EntryMap;
+  accessPoints: AccessPoint[];
+  scanned?: readonly ScannedAccount[];
+}
+
+/** The services an edit was made from were replaced while it waited to be stored: nothing of it was stored. */
+export class ServicesReplaced extends Error {}
+
 export class AppState {
   settings: Settings;
   entries: EntryMap;
@@ -317,6 +328,8 @@ export class AppState {
   /** The unwritten decisions a writeUnwritten is writing, so that one running at the same time does not write them twice. */
   private readonly rewriting = new Set<{ entry: LogEntry; processed: ProcessedRecord }>();
   private entriesSave: Promise<void> | null = null;
+  /** The commit that replaces the services, while it is stored. Never rejects. */
+  private replacing: Promise<void> | null = null;
   /** Set by a reset: this state is gone, and nothing it still holds is written any more. */
   private retired = false;
 
@@ -782,13 +795,30 @@ export class AppState {
     return this.entriesSave;
   }
 
-  /** Stores the services; `extra` joins the same write (the destinations a Save agreed to). */
+  /**
+   * Stores the services; `extra` joins the same write (the destinations a Save agreed to). While a commit that replaces
+   * them is stored this waits for it, and then stores the ones in force: never the replaced ones over the new ones.
+   */
   async saveAccessPoints(extra: Record<string, unknown> = {}): Promise<void> {
+    // Without a wait the write is issued at once, so that a commit called right after it comes after it.
+    while (this.replacing !== null) {
+      await this.replacing;
+    }
     await this.put({ ...extra, [KEY_ACCESS_POINTS]: this.accessPoints });
   }
 
-  /** Stores `points` as the services, staged: the caller takes them as the live ones only once this succeeded. */
+  /**
+   * Stores `points` as the services, staged: the caller takes them as the live ones only once this succeeded. Rejects
+   * with ServicesReplaced, and stores nothing, when a commit that was being stored replaced the services they were made from.
+   */
   async saveStagedAccessPoints(points: readonly AccessPoint[], extra: Record<string, unknown> = {}): Promise<void> {
+    const from = this.accessPoints;
+    while (this.replacing !== null) {
+      await this.replacing;
+      if (this.accessPoints !== from) {
+        throw new ServicesReplaced();
+      }
+    }
     await this.put({ ...extra, [KEY_ACCESS_POINTS]: points });
   }
 
@@ -846,13 +876,27 @@ export class AppState {
    * `next` is made from the state as it is when this is called; a change made while the write runs (an account kept
    * away from AI services, protection switched off, a sender trusted by hand) is kept: what the commit changed is
    * applied to the settings of that moment, the entries changed meanwhile stay as they are then, and so do the
-   * services when the commit keeps them (a merge); what changed so is written again.
+   * services when the commit keeps them (a merge); what changed so is written again. What stores the services while
+   * they are replaced waits for the commit (see saveAccessPoints).
    */
-  async commit(
-    next: { settings: Settings; entries: EntryMap; accessPoints: AccessPoint[]; scanned?: readonly ScannedAccount[] },
-    now: number,
-    extra: Record<string, unknown> = {},
-  ): Promise<void> {
+  commit(next: CommitNext, now: number, extra: Record<string, unknown> = {}): Promise<void> {
+    // A merge keeps the services: `next` holds the very same ones.
+    const keepsPoints = next.accessPoints.length === this.accessPoints.length && next.accessPoints.every((point, index) => point === this.accessPoints[index]);
+    const committed = this.writeCommit(next, now, extra, keepsPoints);
+    if (!keepsPoints) {
+      const replacing: Promise<void> = committed
+        .catch(() => undefined)
+        .then(() => {
+          if (this.replacing === replacing) {
+            this.replacing = null;
+          }
+        });
+      this.replacing = replacing;
+    }
+    return committed;
+  }
+
+  private async writeCommit(next: CommitNext, now: number, extra: Record<string, unknown>, keepsPoints: boolean): Promise<void> {
     // Without a new record of scans (a merge), the record and its dates stay as they are.
     const scanned = next.scanned === undefined ? this.scanned : withCoverage([], next.scanned);
     const scanFrom = next.scanned === undefined || (scanned !== null && scanned.length > 0) ? this.scanFrom : null;
@@ -866,8 +910,6 @@ export class AppState {
     // Entries are replaced, never changed in place: a key that holds another entry after the write was changed meanwhile.
     const baseEntries = new Map(this.entries);
     const basePoints = [...this.accessPoints];
-    // A merge keeps the services: `next` holds the very same ones.
-    const keepsPoints = next.accessPoints.length === basePoints.length && next.accessPoints.every((point, index) => point === basePoints[index]);
     await this.put({
       ...extra,
       [KEY_SETTINGS]: next.settings,

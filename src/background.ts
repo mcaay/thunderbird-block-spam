@@ -74,7 +74,7 @@ import {
   ValidationError,
   withDefaults,
 } from "./core/settings";
-import { AppState } from "./core/state";
+import { AppState, ServicesReplaced } from "./core/state";
 import { EFFORTS } from "./core/types";
 import type { AccessPoint, AccountSwitch, ChatGptAuth, Entry, FolderRef, MessageInfo, Settings } from "./core/types";
 import { BUNDLED_PUBLIC_DOMAINS } from "./data/publicDomains";
@@ -2142,7 +2142,9 @@ function editServices<T>(edit: () => Promise<T>): Promise<T> {
  */
 async function saveStaged(state: AppState, next: readonly AccessPoint[], agreed: string | null, commit: () => void): Promise<void> {
   const nextApproved = approvalsWith(next, agreed);
-  await state.saveStagedAccessPoints(next, nextApproved === null ? {} : { [KEY_APPROVED_DESTINATIONS]: [...nextApproved] });
+  await state.saveStagedAccessPoints(next, nextApproved === null ? {} : { [KEY_APPROVED_DESTINATIONS]: [...nextApproved] }).catch((error: unknown) => {
+    throw error instanceof ServicesReplaced ? new Error(t("errorServiceChanged")) : error;
+  });
   if (resetting || app?.state !== state) {
     // A reset began while it was stored: nothing of the old state, its approvals included, comes back after it.
     throw new Error(t("errorNotReady"));
