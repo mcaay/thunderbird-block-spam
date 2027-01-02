@@ -1508,7 +1508,7 @@
       "role": "end",
       "where": "third",
       "text": "Block Spam makes no connection here. It hands your prompt, the fixed instructions, the text, the model and the effort to a second, optional add-on, which starts the program Claude Code on your computer. That program sends it to Anthropic with your own sign-in, which Block Spam never sees.",
-      "weak": "The second add-on asks for full access to your computer, because starting a program needs it. Claude Code adds things of its own to what it sends, such as the date, the name and version of your system, the name of the shell and the path of its empty folder. On Windows that path usually holds the name you sign in to the computer with. What it adds and which other addresses it contacts is decided by that program, not by Block Spam. When the time is up, Block Spam only stops waiting, and Claude Code may go on.",
+      "weak": "The second add-on asks for full access to your computer, because starting a program needs it. Claude Code adds things of its own to what it sends, such as the date, the name and version of your system, the name of the shell and the path of its empty folder. On Windows that path usually holds the name you sign in to the computer with. What it adds and which other addresses it contacts is decided by that program, not by Block Spam. When the time is up, Block Spam only stops waiting, and Claude Code may go on. The question whether it is ready comes first and holds no mail. The time you set does not cover it.",
       "hosts": ["api.anthropic.com"],
       "src": [["src/ai/claudeCode.ts", "scoreClaudeCode"], ["src/ai/claudeCode.ts", "BRIDGE_ID"], ["src/ai/claudeCode.ts", "CLAUDE_CODE_ADDRESS"]]
     },
