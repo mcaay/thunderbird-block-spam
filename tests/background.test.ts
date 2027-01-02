@@ -2963,6 +2963,70 @@ describe("the scan of the sent mail, remembered", () => {
     expect(http.requests).toHaveLength(0);
   });
 
+  it.each(["cancelled", "failed"])("does not start the automatic scan of an account again by itself after one was %s, also when the background page slept, but once more after Thunderbird started", async (how) => {
+    const now = Date.now();
+    const settings = { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000 };
+    const later = { lastTick: now - 1000, hostId: "urn:uuid:host", scanned: [{ accountId: "account9", folders: ["/Sent"] }], scanFrom: null, mailConsentSeen: false };
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: settings, [KEY_ACCESS_POINTS]: [], [KEY_META]: later });
+    fake.folderMessages.set("f-sent", [sent(1)]);
+    const list = fake.api.messages.list;
+    let scans = 0;
+    let end: ((background: Background) => Promise<void>) | null = null;
+    fake.api.messages.list = (async (folderId: string) => {
+      if (folderId === "f-sent") {
+        scans += 1;
+        if (end !== null && how === "failed") {
+          throw new Error("offline");
+        }
+      }
+      return list(folderId);
+    }) as typeof list;
+    const waits = () => (fake.storage[KEY_SETTINGS] as Settings).accountSwitches.some((item) => item.accountId === "account1" && !item.on && item.scan === "waiting");
+    const open = async (): Promise<Background> => {
+      const background = await loadBackground(fake, fakeFetch({}).fetch);
+      await end?.(background);
+      await settle();
+      return background;
+    };
+    end = async (background) => void (how === "cancelled" && (await background.send("cancelScan", {})));
+    const first = await open();
+    const tried = scans;
+    expect(waits()).toBe(true);
+    expect(await first.send("getStatus", {})).toMatchObject({ ok: true, result: { scan: { running: false, cancelled: how === "cancelled" } } });
+    end = null;
+    // The page slept and starts again, with the next mail or check.
+    for (let wake = 0; wake < 2; wake += 1) {
+      const background = await open();
+      background.fire(fake.api.alarms.onAlarm as unknown as FakeEvent, { name: "tick" });
+      await settle();
+    }
+    expect([scans, waits()]).toEqual([tried, true]);
+    // The session ends with Thunderbird.
+    fake.session = {};
+    await open();
+    expect(scans).toBeGreaterThan(tried);
+    expect(waits()).toBe(false);
+  });
+
+  it("scans an account by itself when its Sent folder comes later than the account", async () => {
+    const now = Date.now();
+    const settings = { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000 };
+    const later = { lastTick: now - 1000, hostId: "urn:uuid:host", scanned: [{ accountId: "account9", folders: ["/Sent"] }], scanFrom: null, mailConsentSeen: false };
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: settings, [KEY_ACCESS_POINTS]: [], [KEY_META]: later });
+    fake.folderMessages.set("f-sent", [sent(1)]);
+    const query = fake.api.folders.query;
+    // Just added: Thunderbird knows no folder of it until it is connected.
+    fake.api.folders.query = (async () => []) as typeof query;
+    await loadBackground(fake, fakeFetch({}).fetch);
+    await settle();
+    expect(meta(fake).scanned).not.toContainEqual(READ_SENT[0]);
+    fake.api.folders.query = query;
+    await loadBackground(fake, fakeFetch({}).fetch);
+    await settle();
+    expect(meta(fake).scanned).toContainEqual(READ_SENT[0]);
+    expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toMatchObject([{ accountId: "account1", on: true }]);
+  });
+
   it("announces once an account whose own scan protects it while an AI service is on: a notification and a notice on the Overview", async () => {
     const now = Date.now();
     const settings = { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000 };

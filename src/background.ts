@@ -346,7 +346,7 @@ async function start(): Promise<void> {
       void withKeepAlive(() => endKeptSessions(() => true)).catch((error: unknown) => console.warn("Block Spam: the sessions to end could not be ended", errorText(error)));
     }
     unscannedProtected = [];
-    autoScanned.clear();
+    await loadAutoScanned();
     wish = readWish(raw[KEY_PROTECTION_WISH]);
     if (wish.waiting !== null && state.settings.protection) {
       // Protection was switched on some other way since: there is nothing left to wait for.
@@ -965,8 +965,31 @@ function scanCovers(state: AppState): boolean {
 
 /** The protected accounts whose sent mail no complete scan read, as found by coverAccounts. */
 let unscannedProtected: string[] = [];
-/** Accounts whose automatic scan started in this session: one that failed or was cancelled is not repeated by itself. */
+/**
+ * What an automatic scan was started for, or gave nothing, since Thunderbird started, by scanKeys: a scan that failed or
+ * was cancelled is not repeated by itself. In the storage of the session, because the background page starts many times
+ * in it; the next start of Thunderbird tries once more.
+ */
 const autoScanned = new Set<string>();
+const AUTO_SCANNED = "autoScanned";
+
+async function loadAutoScanned(): Promise<void> {
+  autoScanned.clear();
+  const { [AUTO_SCANNED]: stored } = await browser.storage.session.get(AUTO_SCANNED).catch((): Record<string, unknown> => ({}));
+  (Array.isArray(stored) ? stored : []).forEach((key) => typeof key === "string" && autoScanned.add(key));
+}
+
+async function noteAutoScanned(keys: readonly string[]): Promise<void> {
+  keys.forEach((key) => autoScanned.add(key));
+  await browser.storage.session.set({ [AUTO_SCANNED]: [...autoScanned] }).catch((error: unknown) => console.warn("Block Spam: the automatic scans could not be noted", error));
+}
+
+/** What a scan of a waiting account is for: each Sent folder of it that no scan read, so that one that comes later is scanned too, or the account while Thunderbird knows no Sent folder of it. */
+function scanKeys(state: AppState, accountId: string, sent: readonly FolderRef[]): string[] {
+  const read = (state.scanned ?? []).find((item) => item.accountId === accountId)?.folders ?? [];
+  const unread = sent.filter((folder) => folder.accountId === accountId && !read.includes(folder.path));
+  return unread.length === 0 ? [accountId] : unread.map(folderKey);
+}
 
 /**
  * The accounts there are, the Sent folders a scan reads now, and the accounts with an Inbox and no Sent folder, of
@@ -1043,13 +1066,14 @@ async function coverAccounts(): Promise<void> {
     noSent.includes(accountId) && state.settings.accountSwitches.some((item) => item.accountId === accountId && item.scan === "skipped");
   unscannedProtected = unscanned.filter((accountId) => accountProtected(state.settings, accountId) && !skippedWithoutSent(accountId));
   // A scan reads nothing of an account without a Sent folder: none is started for it.
-  const waiting = accountIds.filter((accountId) => accountWaitsForScan(state.settings, accountId) && !autoScanned.has(accountId) && !noSent.includes(accountId));
-  if (waiting.length > 0 && scan?.progress.running !== true) {
-    for (const accountId of waiting) {
-      autoScanned.add(accountId);
-    }
+  const waiting = accountIds
+    .filter((accountId) => accountWaitsForScan(state.settings, accountId) && !noSent.includes(accountId))
+    .flatMap((accountId) => scanKeys(state, accountId, sent));
+  if (waiting.some((key) => !autoScanned.has(key)) && scan?.progress.running !== true) {
+    const noted = noteAutoScanned(waiting);
     // From the start date of the last complete scan: the user's choice of how far back the contacts go.
     beginScan(engine, state.scanFrom, null);
+    await noted;
   }
 }
 
@@ -1302,9 +1326,7 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
       const gave = await foldersThatGave(reads, counted, from !== null || to !== null).catch(() => new Set<string>());
       const result = scanResult(reads, (folder) => gave.has(folderKey(folder)), state.scanned ?? [], noSent);
       const nothing = [...new Set(result.missing.map((folder) => folder.accountId))];
-      for (const accountId of nothing) {
-        autoScanned.add(accountId);
-      }
+      await noteAutoScanned(result.missing.map(folderKey));
       const anew = result.read.every((item) => item.folders.every((path) => gave.has(folderKey({ accountId: item.accountId, path }))));
       await afterCompleteScan(state, result.read, from, result.whole, anew).catch((error: unknown) => console.error("Block Spam: the end of the scan could not be stored", error));
       // Named only while no scan read it, earlier or now.
@@ -3377,6 +3399,8 @@ const handlers: Handlers = {
       unconfirmed = [...new Set([...(await revokeAll([...sessions, ...pending])), ...late])];
       signInsEnded = sessions.length > 0 || pending.length > 0 || unconfirmed.length > 0;
       await elsewhere.forget();
+      autoScanned.clear();
+      await noteAutoScanned([]);
       await store.clear();
       await lock.stop();
       kept = await releaseEverything();
