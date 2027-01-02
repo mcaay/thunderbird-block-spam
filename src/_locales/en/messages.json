@@ -2516,6 +2516,9 @@
   "modelNewest": {
     "message": "$1 (newest)"
   },
+  "modelRecommended": {
+    "message": "recommended"
+  },
   "modelCustom": {
     "message": "Custom model ID…"
   },

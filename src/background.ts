@@ -25,7 +25,7 @@ import {
 import type { PendingSignIn } from "./ai/chatgptAuth";
 import { BRIDGE_ID } from "./ai/claudeCode";
 import { isLoopbackHost, isServicePattern, privateInit, validateEndpoint } from "./ai/http";
-import { familyChoice } from "./ai/newest";
+import { familyChoice, newestIn, recommendedOf } from "./ai/newest";
 import {
   checkImportedDefinition,
   destinationOf,
@@ -1713,8 +1713,14 @@ async function completeAttempt(pending: StoredSignIn, callbackUrl: string): Prom
     if (point.model === "") {
       // The user picks the model later. Start with the first one the account offers.
       try {
-        const first = (await ai.listModels(point))[0];
-        if (first !== undefined) {
+        const models = await ai.listModels(point);
+        const first = models[0];
+        const recommended = recommendedOf(point);
+        if (recommended !== null && newestIn(point, recommended.model, models.map((item) => item.id)) !== null) {
+          point.model = recommended.model;
+          point.effort = recommended.effort;
+          await state.saveAccessPoints();
+        } else if (first !== undefined) {
           point.model = familyChoice(point, first.id);
           await state.saveAccessPoints();
         }

@@ -3,7 +3,7 @@
 
 import { AUTHORIZE_URL, CHATGPT_ORIGINS, USAGE_URL } from "../../ai/chatgptAuth";
 import { isLoopbackHost, originPattern, validateEndpoint } from "../../ai/http";
-import { defaultEffort, modelsPage } from "../../ai/newest";
+import { defaultEffort, modelsPage, recommendedOf } from "../../ai/newest";
 import { checkDefinition, destinationLabel, destinationOf, endpointOrigin, FIXED_ENDPOINTS, keyFor, normalizeDefinition, PRESET_GROUPS, PRESETS, requiredOrigins, saveProblems } from "../../ai/presets";
 import { onToolHold } from "../../core/chain";
 import type { AccessPointDefinition, DefinitionProblem, Preset } from "../../ai/presets";
@@ -807,13 +807,15 @@ export function aiSection(shell: Shell): Section {
     const modelInput = h("input", { type: "text", id: `${prefix}-model`, value: existing?.model ?? preset?.model ?? "", attrs: { spellcheck: "false", autocomplete: "off" } });
     const serviceType: AccessPoint["type"] = type;
     let choices = modelChoices({ type, endpoint: endpoint.value });
+    // A new service starts with the recommended effort; a saved one without an effort keeps sending none.
+    const effortNow = existing === null ? (recommendedOf({ type, endpoint: endpoint.value })?.effort ?? defaultEffort(type)) : (existing.effort ?? defaultEffort(type));
     const choice = modelMenuOf({
       id: `${prefix}-model-choice`,
       labelId: `${prefix}-model-label`,
       models: choices ?? [],
-      efforts: effortChoices({ type, endpoint: endpoint.value }),
+      efforts: effortChoices({ type, endpoint: endpoint.value }, effortNow),
       model: choices?.some((item) => item.value === modelInput.value) === true ? modelInput.value : null,
-      effort: existing?.effort ?? defaultEffort(type),
+      effort: effortNow,
       texts: { effort: t("effort"), custom: t("modelCustom") },
       closedText: (model, effort) => choiceText(choices?.find((item) => item.value === model)?.label ?? (modelInput.value.trim() || t("modelCustom")), effort),
       onChange: (model, _effort, custom) => {

@@ -2516,6 +2516,9 @@
   "modelNewest": {
     "message": "$1 (najnowszy)"
   },
+  "modelRecommended": {
+    "message": "polecany"
+  },
   "modelCustom": {
     "message": "Własny identyfikator modelu…"
   },
