@@ -1801,7 +1801,14 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
    */
   const leaveBarred = async (barred: Exclude<Barred, null>): Promise<LogEntry> => {
     const waits = barred.is === "silent" && (barred.elsewhere === true ? state.tries.waits(copy, now()) : !lastTry("exclusion"));
-    return waits ? defer() : finish("no-verdict", "none", barredReason(barred), barredDetail(barred));
+    if (waits) {
+      return defer();
+    }
+    if (failedTrusted !== null) {
+      // The reason and the detail of the row are then what the server found, see finish.
+      entry.excluded = { reason: barredReason(barred), detail: barredDetail(barred) };
+    }
+    return finish("no-verdict", "none", barredReason(barred), barredDetail(barred));
   };
 
   const noVerdict = async (reason: string, detail: string): Promise<LogEntry> => {

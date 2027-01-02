@@ -286,6 +286,13 @@ export interface LogEntry {
    * Every other row of a failed move keeps the error in its detail. Missing otherwise.
    */
   moveError?: string;
+  /**
+   * What another add-on kept the message away from AI services for, for a row whose reason and detail are what a check
+   * found (a From of the white list that a check failed): the reason and the detail that any other row has by
+   * themselves, see barredReason. Shown beside the finding. Nothing the row offers goes by it, and the message for the
+   * sender's IT never holds it. Missing otherwise.
+   */
+  excluded?: { reason: string; detail: string };
   detail: string;
   observed: boolean;
   test: boolean;

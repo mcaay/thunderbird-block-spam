@@ -3,9 +3,13 @@
 
 import { describe, expect, it } from "vitest";
 import { entryKey } from "../../src/core/lists";
+import { validateLogEntry } from "../../src/core/log";
+import { fittingAction, secondAction } from "../../src/core/logAction";
 import { PLACES_LIMIT } from "../../src/core/mentioned";
 import { MAX_BODY_MESSAGE_SIZE } from "../../src/core/payload";
 import { UNREAD_MS } from "../../src/core/recent";
+import { offersReport, senderReport } from "../../src/core/senderReport";
+import type { LogEntry } from "../../src/core/types";
 import { accessPoint, harness, HOUR, INBOX1, JUNK1, lastTry, SCREEN1, sendThrough, transient, triesBeforeLast } from "../helpers/harness";
 import type { Harness } from "../helpers/harness";
 
@@ -227,6 +231,41 @@ describe("mail of an excluded company or person", () => {
     await check(h);
     expect(h.others.asked).toEqual([]);
     expect(h.log()).toMatchObject([{ outcome: "blocked" }]);
+  });
+
+  it("is named in the row of a contact whose From the server failed too, beside what the server found, and changes nothing the row offers", async () => {
+    const headers = { "authentication-results": ["mx.mycompany.example; dmarc=fail header.from=friend.example"] };
+    const rows: LogEntry[] = [];
+    for (const answer of [EXCLUDED, null]) {
+      const h = await ready();
+      h.others.answer = answer;
+      h.ai.score = async () => Promise.reject(transient());
+      if (answer !== null) {
+        h.ai.score = async (_point, _prompt, _payload, guard) => {
+          await sendThrough(guard);
+          return 0.2;
+        };
+      }
+      h.state.entries.set(entryKey("domain", "friend.example", "all"), { list: "white", kind: "domain", value: "friend.example", scope: "all", source: "manual", addedAt: 1 });
+      const message = h.mail.put(INBOX1, { author: "x@friend.example", date: arrived(h), headers });
+      await check(h);
+      expect(h.mail.ids(INBOX1)).toEqual([message.id]);
+      rows.push(...h.log());
+    }
+    const [kept, failed] = rows as [LogEntry, LogEntry];
+    expect(rows).toMatchObject([
+      { outcome: "no-verdict", action: "none", reason: "sender-failed", detail: "dmarc=fail header.from=friend.example", excluded: { reason: "excluded", detail: "client.example (AI Translator)" } },
+      { outcome: "no-verdict", action: "none", reason: "sender-failed" },
+    ]);
+    expect(failed.excluded).toBeUndefined();
+    expect(kept.sentTo).toBeUndefined();
+    expect([fittingAction(kept), secondAction(kept), offersReport(kept)]).toEqual([fittingAction(failed), secondAction(failed), offersReport(failed)]);
+    // The message for the sender's IT never says whom the user excludes.
+    const draft = senderReport(kept, "today", (name, ...args) => [name, ...args].join(" "), (name, code, ...args) => [name, code, ...args].join(" "));
+    expect(draft).not.toBeNull();
+    expect(JSON.stringify(draft)).not.toMatch(/client\.example|AI Translator/);
+    expect(validateLogEntry(structuredClone(kept), "entry")).toEqual(kept);
+    expect(() => validateLogEntry({ ...kept, excluded: { reason: 1, detail: "" } }, "entry")).toThrow();
   });
 
   it("does not go to the second service either when it was excluded while the first one failed", async () => {

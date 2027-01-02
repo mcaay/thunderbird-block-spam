@@ -30,6 +30,14 @@ import type { Intent, Section } from "../section";
 import { loadShortcutKeys } from "../shortcutKeys";
 
 const OUTCOMES: Outcome[] = ["trusted", "blocked", "spam", "passed", "no-verdict", "released", "error"];
+/** Why another add-on kept a message from the AI services, where the row says something else first (see LogEntry.excluded). */
+function excludedLines(excluded: LogEntry["excluded"]): string[] {
+  if (excluded === undefined) {
+    return [];
+  }
+  const named = excluded.detail === "" ? null : barredLine(excluded.reason, excluded.detail);
+  return [tCode("reason", excluded.reason), ...(named === null ? [] : [named])];
+}
 /** The detail of a message that another add-on kept from the AI services, see barredReason. Null for any other. */
 function barredLine(reason: string, detail: string): string | null {
   switch (reason) {
@@ -279,12 +287,12 @@ export function logSection(): Section {
       // The receiving server could not verify the sender: the detail is what it found, and nobody was listed.
       return [scored ? reason : tCode("reason", REASONS.aiAbove), t(entry.observed ? "logUnverifiedObserved" : "logUnverified", isolated(entry.detail))];
     }
-    if (failedTrustedSender(entry) && (entry.detail !== "" || entry.moveError !== undefined)) {
+    if (failedTrustedSender(entry) && (entry.detail !== "" || entry.moveError !== undefined || entry.excluded !== undefined)) {
       // A check failed the From of a sender on the white list: the detail is what the receiving server found, or what
       // a check that is not the server's own word says. It is empty for a header that cannot be read as its server
       // wrote it: nothing read in such a header is told. Why a move failed stands apart (see LogEntry.moveError).
       const found = entry.detail === "" ? [] : [t(decisionOf(entry) === REASONS.senderFailedUnsure ? "logCheckFound" : "logServerFound", isolated(entry.detail))];
-      return [reason, ...found, ...(entry.moveError === undefined ? [] : [isolated(entry.moveError)])];
+      return [reason, ...found, ...(entry.moveError === undefined ? [] : [isolated(entry.moveError)]), ...excludedLines(entry.excluded)];
     }
     if ((entry.reason === REASONS.unreadable || entry.reason === REASONS.arrivalUnread) && !entry.test && entry.detail !== "") {
       // Why Thunderbird did not give the message, at its last try. A test of it tries once, and its detail is the requests.

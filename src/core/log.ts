@@ -92,6 +92,7 @@ export function appendLog(meta: LogMeta, lastChunk: readonly LogEntry[], entry: 
     ...entry,
     subject: entry.subject.slice(0, LOG_SUBJECT_LIMIT),
     detail: entry.detail.slice(0, LOG_DETAIL_LIMIT),
+    ...(entry.excluded === undefined ? {} : { excluded: { ...entry.excluded, detail: entry.excluded.detail.slice(0, LOG_DETAIL_LIMIT) } }),
     ...(entry.model === undefined ? {} : { model: entry.model.slice(0, LOG_DETAIL_LIMIT) }),
     messageId: entry.messageId.length > LOG_MESSAGE_ID_LIMIT ? "" : entry.messageId,
   };
@@ -144,6 +145,7 @@ export function validateLogEntry(value: unknown, path: string): LogEntry {
     reason: asString(record.reason, `${path}.reason`),
     ...(record.decided === undefined ? {} : { decided: asString(record.decided, `${path}.decided`) }),
     ...(record.moveError === undefined ? {} : { moveError: asString(record.moveError, `${path}.moveError`) }),
+    ...(record.excluded === undefined ? {} : { excluded: asExcluded(record.excluded, `${path}.excluded`) }),
     detail: asString(record.detail, `${path}.detail`),
     observed: asBoolean(record.observed, `${path}.observed`),
     test: asBoolean(record.test, `${path}.test`),
@@ -162,6 +164,11 @@ export function validateLogEntry(value: unknown, path: string): LogEntry {
     ...(record.sentTo === undefined ? {} : { sentTo: asArray(record.sentTo, `${path}.sentTo`, asString) }),
     ...sentToIds(record, path),
   };
+}
+
+function asExcluded(value: unknown, path: string): NonNullable<LogEntry["excluded"]> {
+  const record = asRecord(value, path);
+  return { reason: asString(record.reason, `${path}.reason`), detail: asString(record.detail, `${path}.detail`) };
 }
 
 /**
