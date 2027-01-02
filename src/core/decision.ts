@@ -1901,15 +1901,16 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   const withoutVerdict = async (reason: string): Promise<LogEntry> =>
     state.settings.noVerdictAction === "leave" || failedTrusted !== null ? noVerdict(reason, "") : ((await unsafe()) ?? noVerdict(reason, ""));
 
+  if (forwardKeptAway(effective, state.settings)) {
+    // The user keeps forwarded mail whose original sender cannot be found away from AI services: it stays where it is. Asked
+    // before the switch of the account, so that switching AI services off for the account never moves such a forward.
+    return finish("no-verdict", "none", REASONS.forwardUnresolved, "");
+  }
+
   if (!accountAsksAi(state.settings, message.accountId)) {
     // The user keeps this account away from AI services: nothing of the message is sent, and mail the setting for
     // mail without a verdict would move is checked for encryption first, as on every other path without a verdict.
     return withoutVerdict(REASONS.aiOffAccount);
-  }
-
-  if (forwardKeptAway(effective, state.settings)) {
-    // The user keeps forwarded mail whose original sender cannot be found away from AI services.
-    return finish("no-verdict", "none", REASONS.forwardUnresolved, "");
   }
 
   if (!state.accessPoints.some((point) => point.enabled)) {
