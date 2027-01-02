@@ -16,10 +16,13 @@ export function dayKey(timestamp: number): string {
   return new Date(timestamp).toISOString().slice(0, 10);
 }
 
-async function hashed(accountId: string, marker: "#" | "=", text: string): Promise<string> {
+async function digestOf(text: string, bytes: number): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  const hex = Array.from(new Uint8Array(digest).slice(0, 12), (byte) => byte.toString(16).padStart(2, "0")).join("");
-  return `${accountId} ${marker}${hex}`;
+  return Array.from(new Uint8Array(digest).slice(0, bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function hashed(accountId: string, marker: "#" | "=", text: string): Promise<string> {
+  return `${accountId} ${marker}${await digestOf(text, 12)}`;
 }
 
 /** An id of the identity that versions before the size was part of it recorded: "<account> #<hex>". */
@@ -30,9 +33,9 @@ function isLegacy(id: string): boolean {
 /**
  * Identity of a message: the account id plus a hash of the Message-ID header, the
  * author, the date and the size. Copies of one message (in two folders, after a resync)
- * share all four; another message that reuses the Message-ID, the author and the date
- * differs in its content, and with it in its size, so it cannot hide behind one that was
- * already handled. A message without a Message-ID is identified by its date, author,
+ * share all four. Another message that reuses the Message-ID, the author and the date mostly
+ * differs in its size; one that has the same size too is told apart by the line the receiving
+ * server wrote when it took it in (see receivedId). A message without a Message-ID is identified by its date, author,
  * subject and size. The same value identifies the exact copy in the log and in Undo.
  * "=" sets it apart from the identity of earlier versions, which has "#".
  */
@@ -56,6 +59,55 @@ const LINE_BREAK = 2;
  */
 export async function processedIds(message: MessageInfo): Promise<string[]> {
   return Promise.all([0, LINE_BREAK, -LINE_BREAK].map((more) => processedId({ ...message, size: message.size + more })));
+}
+
+/** What sets an identity apart from the digest of a Received line behind it, see receivedId. */
+const LINE_MARK = "~";
+
+/**
+ * An identity with a digest of the newest Received line of the message, recorded beside the identity. The receiving
+ * server writes that line, with its own time and number, and it stays as it is when the message is moved: a second
+ * message with the same identity has another one.
+ */
+export async function receivedId(id: string, received: string): Promise<string> {
+  return `${id}${LINE_MARK}${await digestOf(received.replace(/\s+/g, " ").trim(), 8)}`;
+}
+
+/** Whether an id is such an id of this identity. */
+export function isReceivedId(other: string, id: string): boolean {
+  return other.startsWith(`${id}${LINE_MARK}`);
+}
+
+/** One listing of a folder, page by page: which of its messages can share one identity. */
+export class Listing {
+  private readonly byHeaders = new Map<string, MessageInfo[]>();
+  private readonly shared = new Set<number>();
+
+  /** Takes the next page, and returns the messages of earlier pages that a message of this one can share its identity with. */
+  add(page: readonly MessageInfo[]): MessageInfo[] {
+    const earlier: MessageInfo[] = [];
+    for (const message of page) {
+      const key = [message.headerMessageId || message.subject, message.author, message.date].join("\n");
+      const same = this.byHeaders.get(key) ?? [];
+      for (const other of same) {
+        if (other.id !== message.id && Math.abs(other.size - message.size) <= LINE_BREAK) {
+          this.shared.add(message.id);
+          if (!this.shared.has(other.id)) {
+            this.shared.add(other.id);
+            earlier.push(other);
+          }
+        }
+      }
+      same.push(message);
+      this.byHeaders.set(key, same);
+    }
+    return earlier.filter((message) => !page.includes(message));
+  }
+
+  /** Another message of the listing can have the identity of this one. */
+  shares(message: MessageInfo): boolean {
+    return this.shared.has(message.id);
+  }
 }
 
 /**
@@ -133,6 +185,11 @@ export class ProcessedSet {
       }
     }
     return false;
+  }
+
+  /** The ids of Received lines recorded for an identity, see receivedId. Reads every id: asked only for the few messages met again. */
+  receivedIds(id: string): string[] {
+    return [...this.byDay.values()].flatMap((entry) => [...entry.ids].filter((other) => isReceivedId(other, id)));
   }
 
   /**

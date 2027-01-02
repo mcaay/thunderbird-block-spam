@@ -38,7 +38,7 @@ import { withoutOldDefault } from "./oldModels";
 import { UNRESOLVED_FORWARD_DAYS, UnresolvedForwardIndex } from "./problems";
 import type { UnresolvedForwards } from "./problems";
 import type { KeyValueStore } from "./ports";
-import { ProcessedSet } from "./processed";
+import { isReceivedId, ProcessedSet } from "./processed";
 import { REASONS } from "./reasons";
 import { INCOMING_TRIES, MessageTries, MovedReplies, PassedIndex, PendingDispatches, ScoringCeiling, ScoringPaused, SENT_TRIES } from "./recent";
 import type { MovedReply, PendingDispatch } from "./recent";
@@ -1041,6 +1041,12 @@ export class AppState {
   /** Whether a message was handled: recorded as processed, or decided by a decision whose write failed (see log). */
   isProcessed(kind: ProcessedKind, id: string): boolean {
     return this.processed[kind].has(id) || this.unwritten.some((item) => item.processed.kind === kind && item.processed.ids.includes(id));
+  }
+
+  /** The ids of Received lines recorded for an identity (see receivedId), also by a decision whose write failed. */
+  receivedIds(kind: ProcessedKind, id: string): string[] {
+    const unwritten = this.unwritten.filter((item) => item.processed.kind === kind).flatMap((item) => item.processed.ids);
+    return [...this.processed[kind].receivedIds(id), ...unwritten.filter((other) => isReceivedId(other, id))];
   }
 
   /** Whether records of the identity used before the size was part of it are still held, see legacyProcessedId. */

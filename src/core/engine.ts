@@ -22,7 +22,7 @@ import { MoveCancelled, moveMessages } from "./move";
 import { NOT_SPAM_SAMPLE_PAYLOAD, SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort } from "./ports";
 import { folderKey, FolderNotFound, sameFolder } from "./ports";
-import { legacyProcessedId, PROCESSED_KEEP_DAYS, processedId, processedIds, sameHeaders } from "./processed";
+import { legacyProcessedId, Listing, PROCESSED_KEEP_DAYS, processedId, processedIds, receivedId, sameHeaders } from "./processed";
 import { Slots } from "./queue";
 import { forwardResolution, reserveThenCheck, SENT_TRIES, SOON_MS, UNREADABLE_TRIES } from "./recent";
 import type { MovedReply, Place } from "./recent";
@@ -413,8 +413,12 @@ interface Seen {
   id: string;
   /** Every identity it is recorded under once it is handled, see Engine.arrival. */
   ids: string[];
+  /** Those ids with its newest Received line, recorded beside them, see receivedId. None before its headers are read. */
+  lines: string[];
   /** It was handled already. */
   done: boolean;
+  /** One with its identity was handled, and it is another message all the same, see Engine.another. */
+  again?: true;
 }
 
 /** What moving the copy of a log entry did: where it came from, whether its read state changed, and which copy it was. */
@@ -611,8 +615,8 @@ export class Engine {
   }
 
   /** Takes a message in hand, runs `decide` and lets it go. Nothing when another job holds it, or decided it meanwhile. */
-  private async take(id: string, message: MessageInfo, decide: () => Promise<void>): Promise<void> {
-    if (this.held(id, message) || this.deps.state.isProcessed("in", id)) {
+  private async take({ id, again }: Seen, message: MessageInfo, decide: () => Promise<void>): Promise<void> {
+    if (this.held(id, message) || (again !== true && this.deps.state.isProcessed("in", id))) {
       return;
     }
     this.inHand.set(id, message.id);
@@ -641,14 +645,15 @@ export class Engine {
 
   /**
    * The ids of new messages of such a folder that will be decided, as handleNewMail asks before it reads one. When a
-   * message arrived is told only by its headers: one that is left alone for that is among them.
+   * message arrived is told only by its headers: one that is left alone for that is among them. `announced`: Thunderbird
+   * tells of them as new mail, see `another`.
    */
-  async willDecide(messages: readonly MessageInfo[]): Promise<number[]> {
+  async willDecide(messages: readonly MessageInfo[], announced = true): Promise<number[]> {
     const { state, now } = this.deps;
     const ids: number[] = [];
     for (const message of messages) {
-      const { id, done } = await this.seen("in", message);
-      if (!done && state.tries.unreadableDue(id, now())) {
+      const seen = await this.seen("in", message);
+      if (state.tries.unreadableDue(seen.id, now()) && (!seen.done || (announced && (await this.another(message, seen))))) {
         ids.push(message.id);
       }
     }
@@ -891,9 +896,35 @@ export class Engine {
     const { state } = this.deps;
     const id = await processedId(message);
     if (state.isProcessed(kind, id) || (await processedIds(message)).some((other) => state.isProcessed(kind, other))) {
-      return { id, ids: [id], done: true };
+      return { id, ids: [id], lines: [], done: true };
     }
-    return { id, ids: [id], done: state.holdsLegacyProcessed(kind) && state.isProcessed(kind, await legacyProcessedId(message)) };
+    return { id, ids: [id], lines: [], done: state.holdsLegacyProcessed(kind) && state.isProcessed(kind, await legacyProcessedId(message)) };
+  }
+
+  /**
+   * Whether a message whose identity is recorded is another message than the one recorded: the sender writes the
+   * Message-ID, the author and the date, and can give a second message the size of the first. Its newest Received line
+   * tells, which the receiving server wrote: a message that was moved and comes back keeps it. Asked only when new mail
+   * is announced, when a listing holds two messages that can share the identity, and for one that waits for its
+   * decision: its headers are read for it. A record without such a line counts for every message with its identity.
+   */
+  private async another(message: MessageInfo, seen: Seen): Promise<boolean> {
+    const { state, mail } = this.deps;
+    const recorded = (await processedIds(message)).map((id) => ({ id, lines: state.receivedIds("in", id) })).filter(({ lines }) => lines.length > 0);
+    if (recorded.length === 0) {
+      return false;
+    }
+    const received = await mail.headers(message.id).then((headers) => headers["received"]?.[0], () => undefined);
+    if (received === undefined) {
+      return false;
+    }
+    for (const { id, lines } of recorded) {
+      if (lines.includes(await receivedId(id, received))) {
+        return false;
+      }
+    }
+    seen.again = true;
+    return true;
   }
 
   /** The addresses of a header value by Thunderbird's parser. The same values appear again and again in a Sent folder. */
@@ -1096,14 +1127,15 @@ export class Engine {
     };
     // The folders side by side, as when Thunderbird starts and each holds new mail: one slow account holds up no other.
     const dated = each(async (folder, since, protectedSince) => {
+      const listing = new Listing();
       for await (const page of mail.messagesSince(folder, since, started + FUTURE_MS)) {
-        if (!(await this.handlePage(context, folder, page, protectedSince, started, false, since, tried))) {
+        if (!(await this.handlePage(context, folder, page, protectedSince, started, false, since, tried, listing))) {
           return;
         }
       }
       const marked = (await this.markedNew(folder)).filter((message) => message.date < since || message.date > started + FUTURE_MS);
       if (marked.length > 0) {
-        await this.handlePage(context, folder, marked, protectedSince, started, true, since, tried);
+        await this.handlePage(context, folder, marked, protectedSince, started, true, since, tried, listing);
       }
     }, true);
     await Promise.all([dated, this.handleWaiting(context, started, sinceAll, tried)]);
@@ -1123,7 +1155,7 @@ export class Engine {
         last.push(...page);
         last.splice(0, Math.max(0, last.length - NEWEST_COUNT));
       }
-      await this.handlePage(context, folder, last, protectedSince, started, true, since, tried);
+      await this.handlePage(context, folder, last, protectedSince, started, true, since, tried, new Listing());
     }, false);
     await this.noteUnread("monitored", failed, lastRead);
   }
@@ -1165,7 +1197,7 @@ export class Engine {
       }
       const folder = own.find((candidate) => sameFolder(candidate, message?.folder ?? null));
       // Gone from the monitored folders, decided under another identity, or from before protection was switched on again.
-      if (message === null || folder === undefined || place.since < handledSince(state, folder, started) || (await this.seen("in", message)).done) {
+      if (message === null || folder === undefined || place.since < handledSince(state, folder, started) || (await this.decided(message))) {
         state.tries.found(id);
         continue;
       }
@@ -1176,12 +1208,18 @@ export class Engine {
     }
     await Promise.all(
       [...found.values()].map(({ folder, byArrival, messages }) =>
-        this.handlePage(context, folder, messages, handledSince(state, folder, started), started, byArrival, since(folder), tried, true).catch((error: unknown) =>
+        this.handlePage(context, folder, messages, handledSince(state, folder, started), started, byArrival, since(folder), tried, new Listing(), true).catch((error: unknown) =>
           this.warn(`The messages that wait in ${folder.path} could not be handled`, error),
         ),
       ),
     );
     await state.saveTries(now()).catch((error: unknown) => this.warn("The tries of a message could not be stored", error));
+  }
+
+  /** Whether a message that waits for its decision was decided meanwhile. */
+  private async decided(message: MessageInfo): Promise<boolean> {
+    const seen = await this.seen("in", message);
+    return seen.done && !(await this.another(message, seen));
   }
 
   /**
@@ -1282,26 +1320,29 @@ export class Engine {
    * so long ago that its record may have expired, it is left alone and recorded, so that it is not read again. Found
    * among the newest messages, a message counts only when the server says when it arrived, and only when that was in
    * the last 28 days; the others are recorded too, unless their headers cannot be read yet (see waitForHeaders). A
-   * message the check decided already (`tried`) is not decided again. `waiting`: they are messages whose decision was
+   * message the check decided already (`tried`) is not decided again, unless it is another one with the same identity
+   * (see `another`), which `listing`, what was listed of the folder so far, gives a reason to ask. `waiting`: they are messages whose decision was
    * put off. False when the folder is not to be read on.
    */
   private async handlePage(
     context: Context,
     folder: FolderRef,
-    page: readonly MessageInfo[],
+    listed: readonly MessageInfo[],
     protectedSince: number,
     started: number,
     byArrival: boolean,
     windowSince: number,
     tried: Set<string>,
+    listing: Listing,
     waiting = false,
   ): Promise<boolean> {
     const { state, now } = this.deps;
+    const page = [...listed, ...listing.add(listed)];
     const old: string[] = [];
     // Mail can be found by a check before Thunderbird tells of it, as when it starts. Only by the Date, so that mail
     // from before protection, which is left alone, is not touched.
     const recent = page.filter((message) => waiting || message.date >= Math.max(protectedSince, started - DAY_MS));
-    const open = new Set(this.deps.deciding === undefined || recent.length === 0 ? [] : (await this.willDecide(recent)).filter((id) => !this.decides(id)));
+    const open = new Set(this.deps.deciding === undefined || recent.length === 0 ? [] : (await this.willDecide(recent, false)).filter((id) => !this.decides(id)));
     this.deps.deciding?.([...open]);
     try {
       await this.spread(page, false, async (message) => {
@@ -1313,14 +1354,17 @@ export class Engine {
         // One whose decision was not made waits for the next check, also when the newest messages or another
         // monitored folder hold it again: each try of it counts for one check. One that could not be read waits until
         // its next try is due (see UNREADABLE_WAITS_MS), and is not read before.
-        if (seen.done || tried.has(seen.id) || !this.due(seen.id, message)) {
+        if (!this.due(seen.id, message)) {
+          return;
+        }
+        if ((seen.done || tried.has(seen.id)) && !((listing.shares(message) || state.tries.placeOf(seen.id) !== undefined) && (await this.another(message, seen)))) {
           return;
         }
         if (this.held(seen.id, message)) {
           open.delete(message.id); // The job that decides it takes its lock off.
           return;
         }
-        await this.take(seen.id, message, async () => {
+        await this.take(seen, message, async () => {
           const { time: arrival, headers, unread } = await this.arrival(message, seen);
           // One that a check or the new mail event took for new mail already stays new mail.
           const byOrder = byArrival && state.tries.placeOf(seen.id)?.byArrival !== false;
@@ -1333,13 +1377,13 @@ export class Engine {
               if (unread) {
                 await this.waitForHeaders(context, message, seen, headers);
               } else {
-                old.push(...seen.ids);
+                old.push(...seen.ids, ...seen.lines);
               }
             }
             return;
           }
           if (arrival !== 0 && arrivedOutside(arrival, message.date, protectedSince, started, byOrder)) {
-            old.push(...seen.ids);
+            old.push(...seen.ids, ...seen.lines);
             return;
           }
           seen.ids.forEach((id) => tried.add(id));
@@ -1398,10 +1442,10 @@ export class Engine {
             return;
           }
           const seen = await this.seen("in", message);
-          if (seen.done || tried.has(seen.id) || !this.due(seen.id, message)) {
+          if (!this.due(seen.id, message) || ((seen.done || tried.has(seen.id)) && !(await this.another(message, seen)))) {
             return;
           }
-          await this.take(seen.id, message, async () => {
+          await this.take(seen, message, async () => {
             const { time: arrival, headers, unread } = await this.arrival(message, seen);
             if (arrival === 0) {
               // Nothing tells when it arrived: the Date does, as the date window of the periodic check takes it, unless
@@ -1414,7 +1458,7 @@ export class Engine {
                 return;
               }
             } else if (arrivedOutside(arrival, message.date, protectionOnAt, started, false)) {
-              old.push(...seen.ids);
+              old.push(...seen.ids, ...seen.lines);
               this.deps.decided?.(message.id, false);
               return;
             }
@@ -1573,6 +1617,7 @@ export class Engine {
       if (loaded.size !== message.size && sameHeaders(loaded, message)) {
         seen.ids.push(await processedId(loaded));
       }
+      seen.lines = received === undefined ? [] : await Promise.all(seen.ids.map((id) => receivedId(id, received)));
       return { time: received === undefined ? 0 : receivedTime(received), headers, unread: false };
     } catch {
       return { time: 0, headers, unread: true };
@@ -1583,8 +1628,10 @@ export class Engine {
    * `seen`: its identities, as the check found right before that it was not handled yet. `headers`: the headers read
    * already to tell when it arrived.
    */
-  private async handleIncoming(context: Context, message: MessageInfo, { id, ids }: Seen, headers: Promise<Record<string, string[]>>): Promise<void> {
+  private async handleIncoming(context: Context, message: MessageInfo, { id, ids, lines }: Seen, headers: Promise<Record<string, string[]>>): Promise<void> {
     const { state, now } = this.deps;
+    /** What is recorded once it is handled. */
+    const handled = [...ids, ...lines];
     /** Every service the mail goes to while the message is decided. */
     const sent: Dispatch[] = [];
     let entry: LogEntry;
@@ -1611,9 +1658,9 @@ export class Engine {
         // Somebody filed it while it was decided: it counts as handled, so that no later check takes it for new mail.
         this.putOff.delete(id);
         if (sent.length > 0) {
-          await state.log({ ...undecided(message, entry, sent), ...copyOf(message, id) }, { kind: "in", ids, now: now() });
+          await state.log({ ...undecided(message, entry, sent), ...copyOf(message, id) }, { kind: "in", ids: handled, now: now() });
         } else {
-          await state.markProcessedMany("in", ids, now());
+          await state.markProcessedMany("in", handled, now());
           await state.settleDispatches(id, false).catch((error: unknown) => this.warn("The note of a request could not be removed", error));
         }
         return;
@@ -1670,7 +1717,7 @@ export class Engine {
     // act on this message and on no other.
     entry = { ...entry, ...sentFields(sent), ...copyOf(message, id) };
     // One write: the decision is logged and the message recorded as processed together.
-    await state.log(entry, { kind: "in", ids, now: now() });
+    await state.log(entry, { kind: "in", ids: handled, now: now() });
   }
 
   /** Runs the screening sweep when a white list entry was added since the last one, in `context` when given. */
