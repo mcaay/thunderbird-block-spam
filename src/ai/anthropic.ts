@@ -4,7 +4,7 @@
 // SDK. The request is the documented Messages API shape.
 
 import { DIAGNOSTICS } from "../core/diagnostics";
-import { AccessPointError, answerTimeout, outputRoom } from "../core/chain";
+import { AccessPointError, outputRoom } from "../core/chain";
 import { llmInstructions, llmPayload, markerToken, parseLlmScore } from "../core/score";
 import type { AccessPoint } from "../core/types";
 import { postMail, request as httpRequest, statusError, textOfParts } from "./http";
@@ -27,7 +27,7 @@ export async function scoreAnthropic(
   point: AccessPoint,
   prompt: string,
   payload: string,
-  deps: { fetch: FetchLike; now: () => number; beforeSend?: () => Promise<boolean> },
+  deps: { fetch: FetchLike; now: () => number; answerMs?: number; beforeSend?: () => Promise<boolean> },
 ): Promise<number> {
   if (point.model === "") {
     throw new AccessPointError("setup", DIAGNOSTICS.noModelSet);
@@ -54,7 +54,7 @@ export async function scoreAnthropic(
     // "default" lets the API choose the fallback model by the kind of refusal.
     ...(withFallback ? { fallbacks: "default" } : {}),
   };
-  const body = (await postMail(deps, ANTHROPIC_MESSAGES_URL, headers, request, answerTimeout(point.effort), point.effort)) as { stop_reason?: unknown; content?: unknown; role?: unknown } | null;
+  const body = (await postMail(deps, ANTHROPIC_MESSAGES_URL, headers, request, point.effort)) as { stop_reason?: unknown; content?: unknown; role?: unknown } | null;
   const blocks = Array.isArray(body?.content) ? body.content : [];
   // No request offers tools. An answer that uses one (a client tool, a server tool or an MCP connector, or the result of
   // one) never counts, whatever else it says. Every block is looked at first, before a refusal or a cut-off.

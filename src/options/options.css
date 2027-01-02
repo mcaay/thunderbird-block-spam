@@ -844,6 +844,11 @@ input.number,
   font-variant-numeric: tabular-nums;
 }
 
+/* How long a service is waited for is about the whole list above, so it stands apart from the menu that adds one. */
+.answer-time {
+  margin-top: 16px;
+}
+
 textarea {
   display: block;
   width: 100%;

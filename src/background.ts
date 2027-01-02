@@ -295,6 +295,7 @@ async function start(): Promise<void> {
       fetch: httpFetch,
       askClaude: (question) => browser.runtime.sendMessage(BRIDGE_ID, question),
       now: Date.now,
+      answerSeconds: () => state.settings.answerSeconds,
       persist: () => state.saveAccessPoints(),
       hasHostPermission: (pattern) => browser.permissions.contains({ origins: [pattern] }),
       maySendMail: () => maySendMail(state),

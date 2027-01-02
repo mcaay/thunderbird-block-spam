@@ -71,6 +71,8 @@ export interface Settings {
    */
   lockNewMail: boolean;
   language: LanguageChoice;
+  /** So many seconds every AI service is waited for, whichever it is and whatever its effort. Whole, from 5 to 180. */
+  answerSeconds: number;
   cutoff: number;
   prompt: string;
   publicDomainsAdded: string[];
@@ -224,7 +226,7 @@ export interface AccessPoint {
    * Missing until then: a request to OpenAI's own API carries `max_completion_tokens` 16,000, any other none.
    */
   outputCap?: OutputCap;
-  /** How much the model thinks, as the user chose it. Missing until then, which also counts for the wait (see patience in core/chain.ts). See effortOf in ai/newest.ts. */
+  /** How much the model thinks, as the user chose it. Missing until then, see effortOf in ai/newest.ts. */
   effort?: Effort;
   /**
    * For a service set to the newest model of a family: the exact model that stands for it, when the list was last read,

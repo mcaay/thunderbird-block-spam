@@ -44,6 +44,7 @@ export const DIAGNOSTICS = Object.fromEntries(Object.entries(FIXED).map(([name, 
 export const DIAGNOSTIC_CODES = [
   "http",
   "timeout",
+  "slow",
   "network",
   "usage-limit",
   "renew-failed",
@@ -97,6 +98,12 @@ export function isPlainRefusal(text: string): boolean {
   return code === "model-refused" || code === "effort-refused";
 }
 
+/** True when a service did not answer in time. Versions before the time could be set stored "timeout" for that too. */
+export function isTimeout(text: string): boolean {
+  const code = parseDiagnostic(text)?.code;
+  return code === "slow" || code === "timeout";
+}
+
 /** True when a service refused the model. */
 export function isModelRefusal(text: string): boolean {
   return parseDiagnostic(text)?.code === "model-refused";
@@ -104,6 +111,11 @@ export function isModelRefusal(text: string): boolean {
 
 export function timeoutDiagnostic(seconds: number): string {
   return `no answer within ${seconds} seconds`;
+}
+
+/** The question about a message was not answered in the time the user set (Settings.answerSeconds), which can be raised. */
+export function slowDiagnostic(seconds: number): string {
+  return `no answer within the ${seconds} seconds set`;
 }
 
 /** The request never reached the service. The text is what the platform reported. */
@@ -142,6 +154,7 @@ const PATTERNS: readonly [RegExp, DiagnosticCode, "arg" | "detail" | "both", Dia
   [/^HTTP (\d{3})(?:: ([\s\S]+))?$/, "http", "both", "service"],
   [/^the effort (\S+) was refused$/, "effort-refused", "arg", "service"],
   [/^no answer within (\d+) seconds$/, "timeout", "arg", "service"],
+  [/^no answer within the (\d+) seconds set$/, "slow", "arg", "service"],
   [/^network error: ([\s\S]*)$/, "network", "detail", "platform"],
   [/^usage limit reached: ([\s\S]*)$/, "usage-limit", "detail", "service"],
   [/^sign-in could not be renewed: ([\s\S]*)$/, "renew-failed", "detail", "service"],

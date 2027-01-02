@@ -37,7 +37,7 @@ export async function scoreSystemOne(
   point: AccessPoint,
   prompt: string,
   payload: string,
-  deps: { fetch: FetchLike; now: () => number; beforeSend?: () => Promise<boolean> },
+  deps: { fetch: FetchLike; now: () => number; answerMs?: number; beforeSend?: () => Promise<boolean> },
 ): Promise<number> {
   // The address, the key and the model are read together, before anything is awaited.
   const url = systemOneRoute(point.endpoint);

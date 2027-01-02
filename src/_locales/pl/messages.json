@@ -134,6 +134,9 @@
   "invalid_cutoff_range": {
     "message": "Wpisz liczbę od 0,00 do 1,00."
   },
+  "invalid_answer_seconds_range": {
+    "message": "Wpisz liczbę całkowitą od 5 do 180."
+  },
   "invalid_prompt_empty": {
     "message": "Nie można zapisać pustego promptu."
   },
@@ -2403,7 +2406,7 @@
     "message": "Usługi AI"
   },
   "servicesHint": {
-    "message": "Usługi są odpytywane po kolei, od góry do dołu, a pierwsza prawidłowa ocena jest ostateczna. Gdy któraś zawiedzie, wyczerpie limit albo nie odpowie w 10 sekund (dłużej, jeśli wybierzesz effort „Wysoki” lub większy), zastępuje ją następna."
+    "message": "Usługi są odpytywane po kolei, od góry do dołu, a pierwsza prawidłowa ocena jest ostateczna. Gdy któraś zawiedzie, wyczerpie limit albo odpowiada zbyt wolno, zastępuje ją następna."
   },
   "servicesNone": {
     "message": "Nie ma jeszcze żadnej usługi AI. Bez niej poczta od nieznanych nadawców podlega ustawieniu z kategorii $1."
@@ -2579,6 +2582,9 @@
   "diag_timeout": {
     "message": "Usługa nie odpowiedziała w ciągu $1 s."
   },
+  "diag_slow": {
+    "message": "Usługa nie odpowiedziała w ciągu $1 s. Możesz wydłużyć ten czas: Ustawienia, AI, „Czekaj na odpowiedź”."
+  },
   "diag_network": {
     "message": "Nie udało się połączyć z usługą."
   },
@@ -2712,7 +2718,7 @@
     "message": "Maksymalny"
   },
   "effortHint": {
-    "message": "Wyższy effort działa wolniej i zużywa więcej limitu albo więcej kosztuje. Gdy wybierzesz „Wysoki”, Block Spam czeka na każdą odpowiedź do 1 minuty, a przy „Bardzo wysoki” i „Maksymalny” do 2 minut, nawet jeśli mogłaby odpowiedzieć inna usługa."
+    "message": "Wyższy effort działa wolniej i zużywa więcej limitu albo więcej kosztuje."
   },
   "fieldModel": {
     "message": "Model"
@@ -3058,6 +3064,15 @@
   },
   "cutoffLabel": {
     "message": "Wiadomość jest spamem, gdy jej ocena jest większa niż:"
+  },
+  "answerTimeTitle": {
+    "message": "Czekaj na odpowiedź"
+  },
+  "answerTimeUnit": {
+    "message": "sekund"
+  },
+  "answerTimeHint": {
+    "message": "Usługa, która nie odpowie w tym czasie, jest pomijana i odpytywana jest następna. Wyższy effort potrzebuje więcej czasu."
   },
   "cutoffHint": {
     "message": "Od 0,00 do 1,00. Domyślnie 0,85. Wyższy próg przepuszcza więcej spamu, niższy grozi zablokowaniem pożądanej poczty."

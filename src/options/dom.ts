@@ -384,6 +384,8 @@ export interface FieldError {
 /** The error line of a field. The field keeps the focus; screen readers hear the message at once. */
 export function fieldError(field: HTMLElement, id: string): FieldError {
   const element = h("div", { class: "field-error", id, hidden: true, attrs: { role: "alert" } });
+  /** The hint of the field, which describes it again once the error is gone. */
+  const hint = field.getAttribute("aria-describedby");
   return {
     element,
     set(message) {
@@ -391,7 +393,11 @@ export function fieldError(field: HTMLElement, id: string): FieldError {
       element.hidden = message === null;
       if (message === null) {
         field.removeAttribute("aria-invalid");
-        field.removeAttribute("aria-describedby");
+        if (hint === null) {
+          field.removeAttribute("aria-describedby");
+        } else {
+          field.setAttribute("aria-describedby", hint);
+        }
       } else {
         field.setAttribute("aria-invalid", "true");
         field.setAttribute("aria-describedby", id);
