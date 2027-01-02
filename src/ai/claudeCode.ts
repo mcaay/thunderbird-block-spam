@@ -1,5 +1,5 @@
 // The Claude subscription, through the separate add-on "AI Subscription Bridge" of the same owner: it takes one question,
-// puts it to the user's own Claude Code on this computer, without tools and without the user's settings, and hands back
+// puts it to the user's own Claude CLI on this computer, without tools and without the user's settings, and hands back
 // the answer. Block Spam starts no program, needs no further permission for it and never sees the sign-in.
 //
 // What the bridge takes and gives is in CONTRACT.md of github.com/mcaay/thunderbird-AI-subscription-bridge.
@@ -12,16 +12,16 @@ import type { AccessPoint } from "../core/types";
 import { answerTime, confirmSend, tooSlow, withAnswerTime } from "./http";
 
 export const BRIDGE_ID = "ai-subscription-bridge@mcaay.github.io";
-/** Where Claude Code sends what it is asked. Block Spam itself never connects to it for this service. */
+/** Where Claude CLI sends what it is asked. Block Spam itself never connects to it for this service. */
 export const CLAUDE_CODE_ADDRESS = "https://api.anthropic.com";
 /** Right after Thunderbird starts, and while it is updated, the bridge is not there yet: it is looked for so often, so far apart. */
 const LOOKS = 4;
 const LOOK_AGAIN_MS = 1000;
 
-/** With less of the user's time left the mail is not handed over: Claude Code would not answer in it. Never more than half of that time. */
+/** With less of the user's time left the mail is not handed over: Claude CLI would not answer in it. Never more than half of that time. */
 const LEAST_ANSWER_MS = 5000;
 
-/** Claude Code answers in the form of a schema, for which it uses a tool of its own: the fixed instructions forbid every tool. */
+/** Claude CLI answers in the form of a schema, for which it uses a tool of its own: the fixed instructions forbid every tool. */
 const ANSWER_LINE = 'Give that number as "probability" in the structured output. That is the only tool you may use.';
 const ANSWER_SCHEMA = {
   type: "object",

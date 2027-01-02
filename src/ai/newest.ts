@@ -1,7 +1,7 @@
 // "Sonnet (newest)", "Luna (newest)": a choice of a family of models instead of one model, so that nobody has to know
 // what the newest one is called, and no new version of Block Spam is needed when one comes out.
 //
-// The Claude subscription takes the name of a family itself ("sonnet"): Claude Code finds the newest. Every other service
+// The Claude subscription takes the name of a family itself ("sonnet"): Claude CLI finds the newest. Every other service
 // gets an exact id. It comes from the service's own list of models, read at most once a day (see refreshNewest in
 // index.ts), and from the ids below until the list was read.
 

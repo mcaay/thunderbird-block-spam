@@ -45,7 +45,7 @@ const NAME_ON_BUTTON = 20;
 
 /**
  * The three types whose model reads the text of the mail and answers in words: OpenAI-compatible chat, Claude and the
- * ChatGPT plan. Not the Claude subscription: the add-on it goes through starts Claude Code without tools by itself.
+ * ChatGPT plan. Not the Claude subscription: the add-on it goes through starts Claude CLI without tools by itself.
  */
 export function isChatModel(type: AccessPoint["type"]): boolean {
   return type === "openai-chat" || type === "anthropic" || type === "chatgpt";
@@ -156,7 +156,7 @@ function routePart(service: ConsentService, destination: string, local: boolean,
       ...(billed ? [t("consentKeyLimit")] : []),
       ...(local ? [] : [t("consentCeiling"), t("consentProvider")]),
       t("consentNext"),
-      // The Claude subscription is asked by another add-on and Claude Code: Block Spam makes no request for it.
+      // The Claude subscription is asked by another add-on and Claude CLI: Block Spam makes no request for it.
       ...(claude ? [] : [t("consentProfile")]),
       // A chat model reads the text of the mail: one sentence on what to connect.
       ...(isChatModel(service.type) ? [t("plainModelHint")] : []),

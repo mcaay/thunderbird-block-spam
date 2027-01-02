@@ -1269,7 +1269,7 @@
       "where": "third",
       "unless": "unless the service runs on this computer. Even then that program may send it on",
       "text": "Your IP address, as with any connection. That it comes from Thunderbird, and its main version. Your key or sign-in for the service, if it needs one. This is what Block Spam sets itself. Thunderbird can add more, such as the address of the add-on in this profile, which holds a random number. Whether every service gets that one cannot be seen in the code of Block Spam.",
-      "limit": "Block Spam adds no cookies, no referrer, no operating system and no list of your languages. Redirects are not followed. Two exceptions: OpenAI's sign-in page is a normal web page and sees what any page sees, and for the Claude subscription the program Claude Code makes the request and adds the date and the email address of your Claude account.",
+      "limit": "Block Spam adds no cookies, no referrer, no operating system and no list of your languages. Redirects are not followed. Two exceptions: OpenAI's sign-in page is a normal web page and sees what any page sees, and for the Claude subscription the program Claude CLI makes the request and adds the date and the email address of your Claude account.",
       "src": [["src/ai/http.ts", "privateInit"], ["src/ai/http.ts", "requestUserAgent"]]
     },
     {
@@ -1458,11 +1458,11 @@
       "id": "bridge",
       "area": "dest",
       "label": "Claude subscription",
-      "note": "AI Subscription Bridge, then Claude Code, then api.anthropic.com",
+      "note": "AI Subscription Bridge, then Claude CLI, then api.anthropic.com",
       "role": "end",
       "where": "third",
-      "text": "Block Spam makes no connection here. It hands your prompt, the fixed instructions, the text, the model and the effort to a second, optional add-on, which starts the program Claude Code on your computer. That program sends it to Anthropic with your own sign-in, which Block Spam never sees.",
-      "weak": "The second add-on asks for full access to your computer, because starting a program needs it. Claude Code adds the date and the email address of your Claude account to what it sends. Which other addresses it contacts is decided by that program, not by Block Spam. When the time is up, Block Spam only stops waiting, and Claude Code may go on. The time you set covers the answer and, before it, the question whether everything is ready, which holds no mail. When less than 5 seconds of it are left after that question, or less than half of a time below 10 seconds, no mail is handed over, and the service counts as too slow.",
+      "text": "Block Spam makes no connection here. It hands your prompt, the fixed instructions, the text, the model and the effort to a second, optional add-on, which starts the program Claude CLI on your computer. That program sends it to Anthropic with your own sign-in, which Block Spam never sees.",
+      "weak": "The second add-on asks for full access to your computer, because starting a program needs it. Claude CLI adds the date and the email address of your Claude account to what it sends. Which other addresses it contacts is decided by that program, not by Block Spam. When the time is up, Block Spam only stops waiting, and Claude CLI may go on. The time you set covers the answer and, before it, the question whether everything is ready, which holds no mail. When less than 5 seconds of it are left after that question, or less than half of a time below 10 seconds, no mail is handed over, and the service counts as too slow.",
       "hosts": ["api.anthropic.com"],
       "src": [["src/ai/claudeCode.ts", "scoreClaudeCode"], ["src/ai/claudeCode.ts", "BRIDGE_ID"], ["src/ai/claudeCode.ts", "CLAUDE_CODE_ADDRESS"]]
     },

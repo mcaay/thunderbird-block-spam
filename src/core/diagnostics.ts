@@ -27,9 +27,9 @@ const FIXED = {
   consentWithdrawn: ["the permission to send mail to AI services was withdrawn in Thunderbird", "consent-withdrawn"],
   permissionsUnread: ["Thunderbird could not say what Block Spam may send", "permissions-unread"],
   claudeAddon: ["the add-on for the Claude subscription is not installed, too old or switched off", "claude-addon"],
-  claudeMissing: ["Claude Code is not on this computer", "claude-missing"],
-  claudeFailed: ["Claude Code does not work properly", "claude-failed"],
-  claudeSignIn: ["Claude Code is not signed in", "claude-sign-in"],
+  claudeMissing: ["Claude CLI is not on this computer", "claude-missing"],
+  claudeFailed: ["Claude CLI does not work properly", "claude-failed"],
+  claudeSignIn: ["Claude CLI is not signed in", "claude-sign-in"],
   claudeQuota: ["the limit of the Claude subscription is reached", "claude-quota"],
   addressesUnreadable: ["Thunderbird could not read the headers or the addresses of a message", "addresses-unreadable"],
 } as const;

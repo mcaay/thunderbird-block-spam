@@ -179,7 +179,7 @@ export const FIXED_ENDPOINTS: Partial<Record<AccessPointType, string>> = {
 /**
  * The host permissions the requests of an access point need: the host it really
  * contacts (the fixed endpoint of a provider-bound type), both OpenAI hosts for the
- * ChatGPT plan, none for the Claude subscription, whose requests another add-on and Claude Code make. Null when the
+ * ChatGPT plan, none for the Claude subscription, whose requests another add-on and Claude CLI make. Null when the
  * address is not valid.
  */
 export function requiredOrigins(point: Pick<AccessPoint, "type" | "endpoint">): string[] | null {

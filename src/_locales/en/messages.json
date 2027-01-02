@@ -2544,7 +2544,7 @@
     "message": "ChatGPT Plus, Pro or Business. You sign in on the page of OpenAI. No API key is needed, and the use counts against your plan."
   },
   "presetHint_claude_code": {
-    "message": "Your Claude subscription, through the separate add-on “AI Subscription Bridge”, which starts the program Claude Code on this computer. You need both, and to be signed in to Claude Code. No API key is needed."
+    "message": "Your Claude subscription, through the separate add-on “AI Subscription Bridge”, which starts the program Claude CLI on this computer. You need both, and to be signed in to Claude CLI. No API key is needed."
   },
   "getKey": {
     "message": "Get a key"
@@ -2853,7 +2853,7 @@
     "message": "New mail from people on neither list goes to $1: addresses, subject, date and text. Attachments are never sent."
   },
   "consentLineClaude": {
-    "message": "It goes through Claude Code on this computer and counts against your Claude subscription."
+    "message": "It goes through Claude CLI on this computer and counts against your Claude subscription."
   },
   "consentLineChatgpt": {
     "message": "Block Spam does this in the background with your ChatGPT plan, after you sign in at OpenAI."
@@ -2922,7 +2922,7 @@
     "message": "When it comes through a forwarding mailbox, if you set one up, and its original sender is not found."
   },
   "consentClaudeWay": {
-    "message": "Block Spam hands the mail to the add\u2011on “AI Subscription Bridge”, and the program Claude Code on this computer sends it to $1."
+    "message": "Block Spam hands the mail to the add\u2011on “AI Subscription Bridge”, and the program Claude CLI on this computer sends it to $1."
   },
   "consentClaudeLimit": {
     "message": "Each message counts against the limit of your Claude subscription."
@@ -2976,13 +2976,13 @@
     "message": "The add-on “AI Subscription Bridge” is not installed, too old or switched off. Install its newest version or switch it on in “Add-ons and Themes”."
   },
   "diag_claude_missing": {
-    "message": "The program Claude Code is not on this computer. Install it from claude.com/claude-code."
+    "message": "The program Claude CLI is not on this computer. Install it from claude.com/claude-code."
   },
   "diag_claude_failed": {
-    "message": "Claude Code does not work properly. Type “claude update” in a terminal."
+    "message": "Claude CLI does not work properly. Type “claude update” in a terminal."
   },
   "diag_claude_sign_in": {
-    "message": "Nobody is signed in to Claude Code with a subscription. Type “claude auth login” in a terminal."
+    "message": "Nobody is signed in to Claude CLI with a subscription. Type “claude auth login” in a terminal."
   },
   "diag_claude_quota": {
     "message": "The limit of your Claude subscription is used up for now."
@@ -3138,7 +3138,7 @@
     "message": "To watch new mail without moving anything, tick “$1” on the $2."
   },
   "claudeConsentMore": {
-    "message": "Claude Code adds the date and the e\u2011mail address of your Claude account."
+    "message": "Claude CLI adds the date and the e\u2011mail address of your Claude account."
   },
   "chatgptConsentManage": {
     "message": "You sign in on the page of OpenAI, at $1. Block Spam never sees your password. Signing in on the tab keeps you logged in at OpenAI inside Thunderbird; “$2” does not."
