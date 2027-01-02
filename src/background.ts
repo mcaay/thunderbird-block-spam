@@ -301,6 +301,7 @@ async function start(): Promise<void> {
       maySendMail: () => maySendMail(state),
       destinationApproved: (destination) => approved.has(destination),
       endSession: endRenewedSession,
+      signInsKnown: () => signInsHeld,
     });
     const engine = new Engine({
       state,
@@ -2321,6 +2322,9 @@ function takeSignIns(state: AppState): Session[] {
   return taken;
 }
 
+/** Resolves once no replacing import holds the sign-ins it took out: they are back in their services, or gone for good. */
+let signInsHeld: Promise<void> = Promise.resolve();
+
 /**
  * The sign-ins a reset ends: those taken from memory, which are the newest, and those in storage of a service whose
  * sign-in memory did not hold (a state that did not load, a sign-out whose write failed). A stored token that memory
@@ -3297,9 +3301,14 @@ const handlers: Handlers = {
     const undoId = undo === null ? null : crypto.randomUUID();
     // Replace takes the sign-ins out of the services it replaces right before the file is stored, with nothing awaited
     // in between, as signing out and removing a service do: a request prepared with one never starts, and a renewal
-    // still running ends the session it gets. A file that is refused has changed nothing by then.
+    // still running ends the session it gets, once the file is stored. A file that is refused has changed nothing by then.
     const replaced = report.mode === "replace" ? state.accessPoints.map((point) => ({ point, auth: point.auth })) : [];
     const sessions = report.mode === "replace" ? takeSignIns(state) : [];
+    // A renewal that gets its answer meanwhile waits for what becomes of the file: its token is the only one that works.
+    let known: () => void = () => undefined;
+    if (sessions.length > 0) {
+      signInsHeld = new Promise((resolve) => (known = resolve));
+    }
     // Their sessions go into the private record in the same write, as when a service is removed, until OpenAI
     // confirms their end.
     for (const session of sessions) {
@@ -3319,6 +3328,7 @@ const handlers: Handlers = {
       }
       const taken = new Set(sessions.map((session) => session.auth.refreshToken));
       revocations = revocations.filter((item) => !taken.has(item.refreshToken));
+      known();
       if (sessions.length > 0) {
         // Something else may have stored the services meanwhile, without their sign-ins. When this write fails too, the
         // sign-ins are kept in memory and stored with the next change of a service.
@@ -3326,6 +3336,7 @@ const handlers: Handlers = {
       }
       throw error;
     }
+    known();
     // The import is stored: from here on a step that fails is in the console, and the page still gets the result and
     // its Undo, so that what was changed is said. Each step runs whatever became of the one before.
     const afterImport = async (what: string, step: () => Promise<unknown>): Promise<void> => {

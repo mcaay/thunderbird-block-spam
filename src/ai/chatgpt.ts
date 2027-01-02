@@ -44,6 +44,11 @@ interface ChatGptDeps {
    * revoked here, once.
    */
   endSession?: (point: AccessPoint, session: Pick<ChatGptAuth, "clientId" | "refreshToken">) => Promise<boolean>;
+  /**
+   * Resolves once it is known whether the sign-ins are gone: a replacing import takes them out while it is stored, and
+   * puts them back when that fails. Asked when a renewal has its answer, so that a token is never ended that is needed.
+   */
+  signInsKnown?: () => Promise<void>;
 }
 
 /** True when a sign-in names its scopes and plan use is not among them. A sign-in that names none keeps working. */
@@ -122,6 +127,7 @@ async function freshAccessToken(point: AccessPoint, deps: ChatGptDeps, renew = f
         try {
           refreshed = await refreshTokens(deps.fetch, current, deps.now());
         } catch (error) {
+          await deps.signInsKnown?.();
           if (error instanceof RenewalKept) {
             if (point.auth !== current) {
               // The sign-in ended while the renewal ran: the session the token holds is ended too.
@@ -140,6 +146,7 @@ async function freshAccessToken(point: AccessPoint, deps: ChatGptDeps, renew = f
           }
           throw error;
         }
+        await deps.signInsKnown?.();
         if (point.auth !== current) {
           // Signed out, signed in again, removed or reset while the refresh ran: the session it
           // renewed is over, so the new tokens are never used and their session is ended.

@@ -2392,6 +2392,38 @@ describe("import", () => {
     expect(openai.http.requests.filter((request) => request.url === CHATGPT_RESPONSES_URL)).toHaveLength(0);
   });
 
+  it.each([true, false])("keeps the newest token of a renewal that ends while the file is being stored when that fails, and ends its session when it is stored (stored: %s)", async (works) => {
+    const { fake, openai, background, file } = await replacing(() => 200);
+    openai.handlers[CHATGPT_RESPONSES_URL] = () => jsonResponse({ error: { message: "busy" } }, 500);
+    const local = fake.api.storage.local as { set: (items: Record<string, unknown>) => Promise<void> };
+    const set = local.set;
+    const written = deferred<void>();
+    local.set = async (items) => {
+      if (Array.isArray(items[KEY_ACCESS_POINTS]) && items[KEY_ACCESS_POINTS].length === 0) {
+        await written.promise;
+        if (!works) {
+          throw new Error("disk full");
+        }
+      }
+      await set(items);
+    };
+    const test = background.send("testAccessPoint", { id: "plan" });
+    await settleUntil(() => openai.http.requests.some((request) => request.url === TOKEN_URL));
+    const importing = background.send("importData", { file, mode: "replace" });
+    await settle();
+    // The renewal has its answer, with a token that replaces the one before, while the file is being stored.
+    openai.release();
+    await settle();
+    expect(openai.revoked()).toEqual([]);
+    written.resolve();
+    expect(await importing).toMatchObject({ ok: works });
+    await test;
+    await settle();
+    expect([...new Set(openai.revoked())].sort()).toEqual(works ? ["refresh-1", "refresh-2"] : []);
+    expect(chatgptPoints(fake).map((point) => point.auth?.refreshToken)).toEqual(works ? [] : ["refresh-2"]);
+    expect(fake.storage.pendingRevocations).toBeUndefined();
+  });
+
   it("says that a replaced sign-in ended also when OpenAI confirmed it, so that the report names the login on OpenAI's own page", async () => {
     const { openai, background, file } = await replacing(() => 200);
     openai.release();

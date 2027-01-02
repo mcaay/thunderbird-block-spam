@@ -46,6 +46,8 @@ interface AiDeps {
   destinationApproved: (destination: string) => boolean;
   /** Ends a session a renewal got after its sign-in had ended, see ChatGptDeps.endSession. */
   endSession?: (point: AccessPoint, session: Pick<ChatGptAuth, "clientId" | "refreshToken">) => Promise<boolean>;
+  /** Waits while a replacing import holds the sign-ins, see ChatGptDeps.signInsKnown. */
+  signInsKnown?: () => Promise<void>;
 }
 
 export interface Ai extends AiPort {
