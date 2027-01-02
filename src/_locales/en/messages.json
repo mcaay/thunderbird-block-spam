@@ -237,10 +237,10 @@
     "message": "the sender is on the white list, it stays in your inbox - Block Spam leaves it untouched."
   },
   "overviewHow3b": {
-    "message": "the sender is on the black list, it goes to the Spam folder and is marked as read."
+    "message": "the sender is on the black list, it goes to the Spam folder (and is marked as read, if that is switched on)."
   },
   "overviewHow3c": {
-    "message": "the sender is on neither list, it goes to the AI for assessment (only if an AI service is configured) - if the AI decides it’s spam, the sender is added to the black list and the message is moved to the Spam folder."
+    "message": "the sender is on neither list, it goes to the AI for assessment (only if an AI service is configured) - if the AI decides it’s spam, the message is moved to the Spam folder, and the sender is added to the black list if your mail server verified the sender."
   },
   "overviewHow4": {
     "message": "At any point in time, you can look at the $1 to see what Block Spam did with each email and easily change whatever was done."
@@ -348,7 +348,7 @@
     "message": "Today: $1, $2, $3."
   },
   "statusTodayNone": {
-    "message": "No new mail today yet."
+    "message": "No recorded decisions today yet."
   },
   "statusChecked_one": {
     "message": "$1 message checked"
@@ -971,6 +971,18 @@
   "logClearPassedHint": {
     "message": "A later AI verdict can then block them."
   },
+  "logForget": {
+    "message": "Forget passed senders…"
+  },
+  "logForgetTitle": {
+    "message": "Forget the senders whose mail passed?"
+  },
+  "logForgetText": {
+    "message": "Block Spam remembers them also without the log, so that an AI verdict on their later mail does not put them on the black list. Once they are forgotten, it can. The lists are not affected."
+  },
+  "logForgetConfirm": {
+    "message": "Forget"
+  },
   "keepUnfoundRepliesLabel": {
     "message": "Also keep replies whose original message is not found"
   },
@@ -1011,7 +1023,7 @@
     "message": "Trust senders whose mail an AI service let pass"
   },
   "trustPassedHint": {
-    "message": "When your mail server verified such a sender and its second message passed too, its address joins the white list, so its next messages stay on this computer and are no longer checked: a sender that got through stays in your Inbox until you block it."
+    "message": "When your mail server verified such a sender and its second message passed too, its address joins the white list, so its next messages stay on this computer and are no longer checked: a sender that got through stays in your Inbox until you block it. Passed messages are counted for all your accounts together, also when entries are kept per account."
   },
   "importTrustPassedOn": {
     "message": "As in the file, senders whose mail an AI service let pass twice join the white list when your mail server verified them."
@@ -1361,6 +1373,18 @@
   "listsListLabel": {
     "message": "List"
   },
+  "listsWillAddress": {
+    "message": "Will be listed: only the address $1."
+  },
+  "listsWillDomain": {
+    "message": "Will be listed: the whole company $1, so every address at this domain and its subdomains."
+  },
+  "listsWillSubdomain": {
+    "message": "Will be listed: the whole company $1, not only $2. A single subdomain cannot be listed. For one sender, enter the whole address."
+  },
+  "listsWillPublic": {
+    "message": "Will be listed: everyone at $1. This is a public mail provider: for one person, enter the whole address."
+  },
   "listsScopeLabel": {
     "message": "Applies to"
   },
@@ -1576,6 +1600,9 @@
   },
   "logAccountLabel": {
     "message": "Account of the decisions"
+  },
+  "logAccountGone": {
+    "message": "$1 (removed)"
   },
   "logSearch": {
     "message": "Search sender or subject"
@@ -3299,6 +3326,9 @@
   "publicIsPublic": {
     "message": "$1 is treated as a public provider: entries are made per address."
   },
+  "publicIsPublicUnder": {
+    "message": "$1 belongs to $2, which is treated as a public provider: entries are made per address. To change that, enter $2."
+  },
   "publicIsCustom": {
     "message": "$1 is treated as a company domain: entries are made for the whole domain."
   },
@@ -3587,6 +3617,9 @@
   "popupPublicNote": {
     "message": "This is a public mail provider, so only this address is blocked or trusted."
   },
+  "popupOwnDomainNote": {
+    "message": "This is your own domain, so it is never blocked as a whole."
+  },
   "popupOwnAddress": {
     "message": "This is one of your own addresses."
   },
@@ -3613,6 +3646,12 @@
   },
   "popupScoreTooMany": {
     "message": "Select at most $1 messages to score them in one run."
+  },
+  "popupScoreAllWithoutAi": {
+    "message": "Nothing can be tested: the selected mail is in accounts you keep away from AI services."
+  },
+  "popupScoreNoService": {
+    "message": "No AI service can be asked right now. The settings say why, under “$1”."
   },
   "popupScoreSend": {
     "message": "Send and score"

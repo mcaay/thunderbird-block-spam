@@ -237,10 +237,10 @@
     "message": "nadawca jest na białej liście, wiadomość zostaje w Odebranych - Block Spam jej nie rusza."
   },
   "overviewHow3b": {
-    "message": "nadawca jest na czarnej liście, wiadomość trafia do Spamu i zostaje oznaczona jako przeczytana."
+    "message": "nadawca jest na czarnej liście, wiadomość trafia do Spamu (i zostaje oznaczona jako przeczytana, jeśli to włączono)."
   },
   "overviewHow3c": {
-    "message": "nadawca nie jest na żadnej liście, wiadomość ocenia AI (tylko jeśli dodano usługę AI) - jeśli AI uzna ją za spam, nadawca trafia na czarną listę, a wiadomość do Spamu."
+    "message": "nadawca nie jest na żadnej liście, wiadomość ocenia AI (tylko jeśli dodano usługę AI) - jeśli AI uzna ją za spam, wiadomość trafia do Spamu, a nadawca na czarną listę, jeśli Twój serwer poczty go zweryfikował."
   },
   "overviewHow4": {
     "message": "W każdej chwili $1 pokazuje, co Block Spam zrobił z każdą wiadomością, i pozwala łatwo zmienić to, co zostało zrobione."
@@ -348,7 +348,7 @@
     "message": "Dzisiaj: $1, $2, $3."
   },
   "statusTodayNone": {
-    "message": "Dzisiaj nie było jeszcze nowej poczty."
+    "message": "Dzisiaj nie ma jeszcze zapisanych decyzji."
   },
   "statusChecked_one": {
     "message": "$1 sprawdzona wiadomość"
@@ -971,6 +971,18 @@
   "logClearPassedHint": {
     "message": "Późniejsza ocena AI może ich wtedy zablokować."
   },
+  "logForget": {
+    "message": "Zapomnij przepuszczonych nadawców…"
+  },
+  "logForgetTitle": {
+    "message": "Zapomnieć nadawców, których poczta przeszła ocenę?"
+  },
+  "logForgetText": {
+    "message": "Block Spam pamięta ich także bez logu, żeby późniejsza ocena AI nie umieściła ich na czarnej liście. Gdy zostaną zapomniani, będzie to możliwe. Listy pozostaną bez zmian."
+  },
+  "logForgetConfirm": {
+    "message": "Zapomnij"
+  },
   "keepUnfoundRepliesLabel": {
     "message": "Zatrzymuj też odpowiedzi, których oryginału nie znaleziono"
   },
@@ -1011,7 +1023,7 @@
     "message": "Ufaj nadawcom, których pocztę usługa AI przepuściła"
   },
   "trustPassedHint": {
-    "message": "Gdy Twój serwer poczty zweryfikował takiego nadawcę, a jego druga wiadomość też przeszła ocenę, jego adres trafia na białą listę, więc jego kolejne wiadomości zostają na tym komputerze i nie są już sprawdzane: nadawca, który się przedostał, zostaje w Odebranych, dopóki go nie zablokujesz."
+    "message": "Gdy Twój serwer poczty zweryfikował takiego nadawcę, a jego druga wiadomość też przeszła ocenę, jego adres trafia na białą listę, więc jego kolejne wiadomości zostają na tym komputerze i nie są już sprawdzane: nadawca, który się przedostał, zostaje w Odebranych, dopóki go nie zablokujesz. Wiadomości, które przeszły ocenę, liczą się wspólnie dla wszystkich kont, także gdy wpisy są osobne dla każdego konta."
   },
   "importTrustPassedOn": {
     "message": "Tak jak w pliku, nadawcy, których pocztę usługa AI przepuściła dwa razy, trafiają na białą listę, gdy Twój serwer poczty ich zweryfikował."
@@ -1361,6 +1373,18 @@
   "listsListLabel": {
     "message": "Lista"
   },
+  "listsWillAddress": {
+    "message": "Na listę trafi tylko adres $1."
+  },
+  "listsWillDomain": {
+    "message": "Na listę trafi cała firma $1, czyli każdy adres w tej domenie i jej subdomenach."
+  },
+  "listsWillSubdomain": {
+    "message": "Na listę trafi cała firma $1, nie tylko $2. Pojedynczej subdomeny nie można dodać. Aby dodać jednego nadawcę, wpisz cały adres."
+  },
+  "listsWillPublic": {
+    "message": "Na listę trafią wszyscy z $1. To publiczny dostawca poczty: aby dodać jedną osobę, wpisz cały adres."
+  },
   "listsScopeLabel": {
     "message": "Dotyczy"
   },
@@ -1576,6 +1600,9 @@
   },
   "logAccountLabel": {
     "message": "Konto, którego dotyczą decyzje"
+  },
+  "logAccountGone": {
+    "message": "$1 (usunięte)"
   },
   "logSearch": {
     "message": "Szukaj nadawcy lub tematu"
@@ -3299,6 +3326,9 @@
   "publicIsPublic": {
     "message": "Domena $1 jest traktowana jako publiczny dostawca: wpisy są tworzone dla adresów."
   },
+  "publicIsPublicUnder": {
+    "message": "Domena $1 należy do $2, traktowanej jako publiczny dostawca: wpisy są tworzone dla adresów. Aby to zmienić, wpisz $2."
+  },
   "publicIsCustom": {
     "message": "Domena $1 jest traktowana jako domena firmowa: wpisy są tworzone dla całej domeny."
   },
@@ -3587,6 +3617,9 @@
   "popupPublicNote": {
     "message": "To publiczny dostawca poczty, więc blokada lub zaufanie dotyczy tylko tego adresu."
   },
+  "popupOwnDomainNote": {
+    "message": "To Twoja własna domena, więc nigdy nie jest blokowana w całości."
+  },
   "popupOwnAddress": {
     "message": "To jeden z Twoich adresów."
   },
@@ -3613,6 +3646,12 @@
   },
   "popupScoreTooMany": {
     "message": "Aby ocenić wiadomości za jednym razem, zaznacz ich najwyżej $1."
+  },
+  "popupScoreAllWithoutAi": {
+    "message": "Nie ma czego przetestować: zaznaczona poczta jest na kontach, które trzymasz z dala od usług AI."
+  },
+  "popupScoreNoService": {
+    "message": "Żadnej usługi AI nie można teraz zapytać. Przyczynę podają ustawienia w kategorii „$1”."
   },
   "popupScoreSend": {
     "message": "Wyślij i oceń"

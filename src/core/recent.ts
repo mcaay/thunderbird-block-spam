@@ -81,6 +81,11 @@ export class PassedIndex {
     return (target.kind === "address" ? this.addresses : this.domains).has(passedDigest(target.value));
   }
 
+  /** True while it holds no sender. */
+  isEmpty(): boolean {
+    return this.addresses.size === 0 && this.domains.size === 0;
+  }
+
   /** What is stored. */
   stored(): { addresses: string[]; domains: string[] } {
     return { addresses: [...this.addresses], domains: [...this.domains] };

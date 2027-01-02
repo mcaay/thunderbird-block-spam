@@ -5,7 +5,7 @@
 import { createAi } from "./ai";
 import type { Ai } from "./ai";
 import { CHATGPT_RESPONSES_URL, settleRefreshes, settleRefreshOf } from "./ai/chatgpt";
-import { AccessPointError, clearFailure, onAllSpamHold, onHold, onToolHold, requestOf, sameRequest } from "./core/chain";
+import { AccessPointError, clearFailure, isAvailable, onAllSpamHold, onHold, onToolHold, requestOf, sameRequest } from "./core/chain";
 import type { RequestFields } from "./core/chain";
 import { DIAGNOSTICS } from "./core/diagnostics";
 import {
@@ -2455,6 +2455,7 @@ const handlers: Handlers = {
       others: others.names(),
       unresolvedForwards: app === null ? [] : app.state.unresolvedForwards(Date.now()),
       unreadFolders: app?.state.unreadFolders ?? [],
+      passedKnown: app !== null && !app.state.passed.isEmpty(),
       consentCarried: app === null ? false : await consentCarried(app.state),
       joinedAi: app?.state.joinedNotice ?? [],
       wish: {
@@ -3405,6 +3406,7 @@ const handlers: Handlers = {
         const local = isLoopbackHost(address.hostname);
         return { name: item.name, local, host: local ? "" : address.host };
       }),
+      ready: test && state.accessPoints.some((point) => isAvailable(point, Date.now()) && routeOf(point) !== null),
     };
   },
 

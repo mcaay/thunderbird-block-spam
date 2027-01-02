@@ -1,14 +1,17 @@
 // Lists: the white list and the black list with add and remove, and the table of all
 // entries: filters by list and by source, a search, and a sort by every column.
 
-import { hidesCharacter, shownHidden } from "../../core/edit";
+import { normalizeAddress, normalizeDomain, registrableDomain } from "../../core/address";
+import { hidesCharacter, inferKind, shownHidden } from "../../core/edit";
 import { keyOf } from "../../core/lists";
 import { SCOPE_ALL } from "../../core/types";
 import type { Entry, EntrySource } from "../../core/types";
-import { stringsLocale, t, tCode, tn } from "../../tb/i18n";
+import { BUNDLED_PUBLIC_DOMAINS } from "../../data/publicDomains";
+import { isolated, stringsLocale, t, tCode, tn } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
 import {
   address,
+  addressed,
   button,
   byId,
   errorText,
@@ -84,6 +87,7 @@ export function listsSection(): Section {
       untouched = false;
       // Nothing can be added before something is typed: the button says so by being unavailable.
       addButton.disabled = addValue.value.trim() === "";
+      drawPreview();
     },
     onkeydown: (event) => {
       // After an add the keyboard is back in this field, where the shortcut of Undo belongs to the typed text. Until
@@ -99,6 +103,38 @@ export function listsSection(): Section {
   /** True from an add until something is typed into the field again. */
   let untouched = false;
   const valueError = fieldError(addValue, "entry-value-error");
+  /**
+   * What Add would put on the list, said while it is typed: a domain is listed as the whole company, also when a
+   * subdomain was typed, and only an address stands for one sender.
+   */
+  const preview = h("div", { class: "description", id: "entry-preview", hidden: true });
+  function previewText(): string {
+    const typed = addValue.value;
+    if (inferKind(typed) === "address") {
+      const value = normalizeAddress(typed);
+      return value === null ? "" : t("listsWillAddress", isolated(value));
+    }
+    const domain = normalizeDomain(typed);
+    if (domain === null || !domain.includes(".")) {
+      return "";
+    }
+    const value = registrableDomain(domain);
+    const settings = model?.settings ?? null;
+    const isPublic =
+      settings !== null && (BUNDLED_PUBLIC_DOMAINS.includes(value) || settings.publicDomainsAdded.includes(value)) && !settings.publicDomainsRemoved.includes(value);
+    return isPublic ? t("listsWillPublic", isolated(value)) : value === domain ? t("listsWillDomain", isolated(value)) : t("listsWillSubdomain", isolated(value), isolated(domain));
+  }
+  function drawPreview(): void {
+    const text = previewText();
+    replace(preview, ...addressed(text));
+    preview.hidden = text === "";
+    // The field is described by this line until an error takes its place.
+    if (text !== "" && addValue.getAttribute("aria-invalid") === null) {
+      addValue.setAttribute("aria-describedby", "entry-preview");
+    } else if (addValue.getAttribute("aria-describedby") === "entry-preview") {
+      addValue.removeAttribute("aria-describedby");
+    }
+  }
   const addList = h("select", { id: "entry-list" }, option("white", t("listWhite")), option("black", t("listBlack")));
   const addScope = h("select", { id: "entry-scope" });
   /** What the last add did, with Undo. It stands under the form. Closed, the keyboard goes back to the field for the next entry. */
@@ -132,6 +168,7 @@ export function listsSection(): Section {
             addValue.value = "";
             untouched = true;
             addButton.disabled = true;
+            drawPreview();
             const white = reply.list === "white";
             const said =
               reply.result === "added"
@@ -228,6 +265,7 @@ export function listsSection(): Section {
     counts,
     h("h2", { text: t("listsAddTitle") }),
     addForm,
+    preview,
     valueError.element,
     addStatus.element,
     h("h2", { text: t("listsEntriesTitle") }),

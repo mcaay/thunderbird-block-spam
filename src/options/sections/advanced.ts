@@ -2,7 +2,7 @@
 // shared between accounts, the public mail providers, the forwarding mailboxes with the
 // labels their forwarded header blocks use, and the domains of the user's own mail server.
 
-import { buildPublicDomains, normalizeAddress, normalizeDomain } from "../../core/address";
+import { buildPublicDomains, normalizeAddress, normalizeDomain, registrableDomain } from "../../core/address";
 import { typedServerDomain } from "../../core/edit";
 import type { SettingsPatch } from "../../core/edit";
 import { whiteListTrusts } from "../../core/exportImport";
@@ -138,14 +138,17 @@ export function advancedSection(): Section {
   const added = plainList({ labelledBy: "public-added-title" }, redraw);
   const removed = plainList({ labelledBy: "public-removed-title" }, redraw);
 
-  function current(): { domain: string | null; isPublic: boolean } {
+  /** `parent`: the public provider the domain belongs to, when it is not on the list itself: whether it counts as public is decided there. */
+  function current(): { domain: string | null; isPublic: boolean; parent: string | null } {
     const value = normalizeDomain(domain.value);
     const settings = model?.settings;
     if (value === null || settings === null || settings === undefined) {
-      return { domain: null, isPublic: false };
+      return { domain: null, isPublic: false, parent: null };
     }
-    const isPublic = (BUNDLED.has(value) || settings.publicDomainsAdded.includes(value)) && !settings.publicDomainsRemoved.includes(value);
-    return { domain: value, isPublic };
+    const listed = (name: string): boolean => (BUNDLED.has(name) || settings.publicDomainsAdded.includes(name)) && !settings.publicDomainsRemoved.includes(name);
+    // As senders are matched (isPublic in core/address.ts): by the domain itself and by the registrable domain above it.
+    const above = registrableDomain(value);
+    return { domain: value, isPublic: listed(value), parent: above !== value && listed(above) ? above : null };
   }
 
   function describe(): void {
@@ -153,13 +156,14 @@ export function advancedSection(): Section {
     const state = current();
     domainError.set(null);
     // Both buttons are unavailable until the field holds a domain: the line under it says what is expected.
-    const said = typed === "" ? "" : state.domain === null ? t("publicInvalid") : state.isPublic ? t("publicIsPublic", state.domain) : t("publicIsCustom", state.domain);
+    const said = typed === "" ? "" : state.domain === null ? t("publicInvalid") : state.parent !== null ? t("publicIsPublicUnder", state.domain, state.parent) : state.isPublic ? t("publicIsPublic", state.domain) : t("publicIsCustom", state.domain);
     if (verdict.textContent !== said) {
       // The domain in the sentence breaks like a domain.
       replace(verdict, ...addressed(said));
     }
-    makePublic.disabled = state.domain === null || state.isPublic;
-    makeCustom.disabled = state.domain === null || !state.isPublic;
+    // Under a public provider neither would change anything.
+    makePublic.disabled = state.domain === null || state.isPublic || state.parent !== null;
+    makeCustom.disabled = state.domain === null || !state.isPublic || state.parent !== null;
     // The name of each button says which domain it acts on, once the field holds one.
     named(makePublic, state.domain ?? "");
     named(makeCustom, state.domain ?? "");

@@ -445,19 +445,23 @@ async function drawSelection(tabId: number | null, quiet = false): Promise<void>
       parts.push(listLine(sender.deciding));
     }
     parts.push(decisionOf(decided));
+    const trusted = sender.effects["trust-domain"]?.target;
     if (sender.address === "") {
       parts.push(h("p", { class: "description", text: t("popupUnknownSender") }));
-    } else if (sender.domainTarget?.kind === "domain") {
-      const domain = sender.domainTarget.value;
+    } else if (trusted?.kind === "domain") {
+      // What Trust would list decides whether there is a domain to act on: the user's own domain is never blocked as a whole, but it can be trusted.
+      const domain = trusted.value;
+      const blocks = sender.domainTarget?.kind === "domain";
       // When the entry of the domain is the one that decides this sender, the line says so: the buttons under it change that entry.
       domainLine =
         sender.deciding?.kind === "domain" && sender.deciding.value === domain
           ? h("div", { class: "description domain-line" }, ...tNodes("popupDomainDeciding", address(domain)))
           : h("div", { class: "description domain-line" }, t("popupDomain"), " ", address(domain), ":");
       domainButtons = [
-        commandButton(t("popupBlockShort"), t("popupBlockDomainNamed", domain), "block-domain", tabId, title("block-domain"), unchanged("block-domain")),
+        // Without Block its place stays empty, so that Trust stands under Trust.
+        blocks ? commandButton(t("popupBlockShort"), t("popupBlockDomainNamed", domain), "block-domain", tabId, title("block-domain"), unchanged("block-domain")) : h("span"),
         commandButton(t("popupTrustShort"), t("popupTrustDomainNamed", domain), "trust-domain", tabId, title("trust-domain"), unchanged("trust-domain")),
-        anywayLine("block-domain", sender.effects["block-domain"], tabId),
+        blocks ? anywayLine("block-domain", sender.effects["block-domain"], tabId) : h("p", { class: "description public-note", text: t("popupOwnDomainNote") }),
       ];
     } else {
       publicNote = h("p", { class: "description public-note", text: t("popupPublicNote") });
@@ -598,13 +602,18 @@ async function askToScore(): Promise<void> {
     }
     const [selection, stored] = await Promise.all([send("selection", { tabId, confirm: true }), browser.storage.local.get(KEY_SETTINGS)]);
     // The services the mail would go to, in the order they are tried.
-    const { count, limit, token, withoutAi, destinations } = selection;
+    const { count, limit, token, withoutAi, destinations, ready } = selection;
     // While replies to the user's own messages are kept from AI services, the test does not send them either.
     const repliesKept = storedSettings(stored[KEY_SETTINGS])?.neverSendReplies !== false;
     if (count === 0) {
       showScoreMessage(t("popupNothingSelected"), true);
     } else if (count > limit || token === null) {
       showScoreMessage(t("popupScoreTooMany", limit), true);
+    } else if (withoutAi === count) {
+      // Nothing of it would be sent: there is nothing to confirm.
+      showScoreMessage(t("popupScoreAllWithoutAi"), true);
+    } else if (!ready) {
+      showScoreMessage(t("popupScoreNoService", t("catAi")), true);
     } else {
       confirmScoring(tabId, count, token, withoutAi, destinations, repliesKept);
     }

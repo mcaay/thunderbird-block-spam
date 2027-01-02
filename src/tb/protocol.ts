@@ -161,11 +161,12 @@ export interface Requests {
    * AI services, which the test does not send. `destinations` names the services the test would send the mail to, in
    * the order they are tried, `local` for one at a loopback address, and `host` the host of its address with the port
    * when the address names one ("" for a local one); the token binds them, so that a service added or changed since
-   * gets nothing. Empty without `confirm`.
+   * gets nothing. Empty without `confirm`. `ready`: one of them would be asked now, none is paused or held. False
+   * without `confirm`.
    */
   selection: {
     request: { tabId: number; confirm?: boolean };
-    result: { count: number; limit: number; sender: SenderInfo | null; token: string | null; ids: number[]; withoutAi: number; destinations: { name: string; local: boolean; host: string }[] };
+    result: { count: number; limit: number; sender: SenderInfo | null; token: string | null; ids: number[]; withoutAi: number; destinations: { name: string; local: boolean; host: string }[]; ready: boolean };
   };
   /**
    * Runs one of the four shortcut commands on the selection of a tab. The lines say what was done. With `ids`, the
@@ -309,6 +310,8 @@ export interface Status {
   unresolvedForwards: UnresolvedForwards[];
   /** The monitored and the Sent folders the last check could not read, with when they were last read. */
   unreadFolders: readonly UnreadFolder[];
+  /** Senders whose mail passed are remembered, also while the log is empty (see PassedIndex). */
+  passedKnown: boolean;
   /** Mail goes to AI services on consent given before Thunderbird asked for it, and Thunderbird can record it now (the problem `consent-carried`). */
   consentCarried: boolean;
   /**

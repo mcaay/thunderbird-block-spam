@@ -108,6 +108,9 @@ export function logSection(): Section {
   /** Rows whose message was looked for and is gone, or that match more than one message. */
   const gone = new Map<string, "gone" | "ambiguous">();
 
+  /** The log holds mail of more than one account, or there is more than one now: its rows then name the account. */
+  let severalAccounts = false;
+
   const undoHint = h("span");
   /** Another filter, period, account or search: the first page of what matches, nothing marked. */
   const refilter = (): void => {
@@ -175,7 +178,27 @@ export function logSection(): Section {
     },
     "small",
   );
-  const countRow = h("div", { class: "count-row", hidden: true }, summary, clear);
+  /** In an empty log the senders whose mail passed can still be remembered, and this is then the way to forget them. */
+  const forget = button(
+    t("logForget"),
+    () =>
+      void dialog({
+        title: t("logForgetTitle"),
+        body: [t("logForgetText")],
+        confirmLabel: t("logForgetConfirm"),
+        danger: true,
+        onConfirm: async () => {
+          await send("clearLog", { passed: true });
+          // The button goes before the dialog closes: the focus then goes to the title of the pane.
+          forgotten = true;
+          draw();
+        },
+      }),
+    "small",
+  );
+  /** They were forgotten just now, and the status that is drawn is older than that. */
+  let forgotten = false;
+  const countRow = h("div", { class: "count-row", hidden: true }, summary, clear, forget);
   const header = (label: string, cls: string): HTMLElement => h("th", { text: label, class: cls, attrs: { role: "columnheader", scope: "col" } });
 
   replace(
@@ -269,7 +292,7 @@ export function logSection(): Section {
     if (listed === null) {
       return entry.detail === "" ? [reason] : [reason, ...attemptsLines(entry.detail)];
     }
-    const only = listed.scope === SCOPE_ALL || model === null ? null : t("scopeOnlyAccount", isolated(accountName(model, listed.scope)));
+    const only = listed.scope === SCOPE_ALL || model === null ? null : t("scopeOnlyAccount", isolated(scopeName(model, entry, listed.scope)));
     if (entry.reason === REASONS.aiAbove) {
       const added =
         only === null
@@ -281,6 +304,11 @@ export function logSection(): Section {
     const white = entry.reason === REASONS.senderRecovered || entry.outcome === "trusted" || entry.outcome === "released";
     // The line with the entry stands for the reason only where the entry is the whole reason.
     return [...(BY_ENTRY.includes(entry.reason) ? [] : [reason]), only === null ? t(white ? "logWhiteEntry" : "logBlackEntry", listed.value) : t(white ? "logWhiteEntryScoped" : "logBlackEntryScoped", listed.value, only)];
+  }
+
+  /** The account an entry is limited to, by its name of today, or as the log has it once the account is gone. */
+  function scopeName(current: Model, entry: LogEntry, scope: string): string {
+    return scope === entry.accountId && entry.account !== "" && !current.accounts.some((item) => item.id === scope) ? entry.account : accountName(current, scope);
   }
 
   function outcomeText(outcome: LogActionOutcome, forged = false, trusted = false, several = false): string {
@@ -537,7 +565,7 @@ export function logSection(): Section {
     // The decision in one word, with its badges, and under it what was done about the message. Two short lines that
     // fit their column in every language, instead of one long line that wraps where it happens to run out.
     const outcomeParts: Child[] = [h("span", { class: "keep outcome-head" }, outcomeLabel, ...badges)];
-    const showAccount = (model?.accounts.length ?? 0) > 1;
+    const showAccount = severalAccounts;
     const cell = (cls: string, ...children: Child[]): HTMLElement => h("td", { class: cls, attrs: { role: "cell" } }, ...children);
     const controls = rowControls(entry, key, current);
     const when = logTimeParts(entry.time, now);
@@ -601,7 +629,16 @@ export function logSection(): Section {
     const needle = search.value.trim();
     const when = period.value as Period;
     // The menu of accounts is there with more than one account. An account that is chosen stays chosen while it exists.
-    const accounts = model?.accounts ?? [];
+    // An account that was removed in Thunderbird is there too while the log has decisions about its mail.
+    const current = model?.accounts ?? [];
+    const removed = new Map<string, string>();
+    for (const entry of entries) {
+      if (entry.accountId !== "" && !removed.has(entry.accountId) && !current.some((item) => item.id === entry.accountId)) {
+        removed.set(entry.accountId, entry.account);
+      }
+    }
+    const accounts = [...current.map(({ id, name }) => ({ id, name })), ...[...removed].map(([id, name]) => ({ id, name: t("logAccountGone", name === "" ? id : name) }))];
+    severalAccounts = accounts.length > 1;
     const accountsSignature = JSON.stringify(accounts.map((item) => [item.id, item.name]));
     if (account.dataset.signature !== accountsSignature) {
       const chosen = account.value;
@@ -648,7 +685,10 @@ export function logSection(): Section {
       summary.textContent = count;
     }
     // An empty log has nothing to count and nothing to clear: the line is not there.
-    countRow.hidden = entries.length === 0;
+    // The senders whose mail passed can outlive it, and can then still be forgotten here.
+    clear.hidden = entries.length === 0;
+    forget.hidden = entries.length > 0 || forgotten || model?.status.passedKnown !== true;
+    countRow.hidden = clear.hidden && forget.hidden;
     reconcile(
       rows,
       matching.length === 0
@@ -664,7 +704,7 @@ export function logSection(): Section {
             const current = offer(entry);
             return {
               key,
-              signature: JSON.stringify([current, results.get(key) ?? null, busy.has(key), gone.has(key), key === highlighted, today, model?.accounts.length ?? 0]),
+              signature: JSON.stringify([current, results.get(key) ?? null, busy.has(key), gone.has(key), key === highlighted, today, severalAccounts]),
               build: () => row(entry, key, current, now),
             };
           }),
@@ -717,6 +757,7 @@ export function logSection(): Section {
   return {
     render(next: Model) {
       model = next;
+      forgotten = false;
       const settings = next.settings;
       // Stored data that failed validation is not read any further.
       if (next.status.fatal !== null || settings === null) {
