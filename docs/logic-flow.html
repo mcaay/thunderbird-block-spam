@@ -40,7 +40,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha384-mg5yCLYRwrxau+27M7hqzgbMAdQbUwqQGWlLGcZ53Cxp0Pl6nY9dRUrOki+t/rg3' 'sha384-vDPV1LDXGIwjU5/gMUtHbn/WAmwRmOgkQpiq+Rm4d/BPTsdfpIUpvi2xVET6z85W'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha384-uhSRdNDLsmRJKePFkCeyljDrqYdntppt3xlHkM/CK8M4UVc3QwxSzSMlLaJ19rNV' 'sha384-vDPV1LDXGIwjU5/gMUtHbn/WAmwRmOgkQpiq+Rm4d/BPTsdfpIUpvi2xVET6z85W'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>The complete logic of Block Spam</title>
@@ -210,6 +210,8 @@
         #tools button { padding: 4px 8px; }
         #begin span { display: none; }
         #openSigns { display: block; }
+        /* Here a title moves along, also over an arrow. */
+        .title { paint-order: stroke; stroke: var(--ground); stroke-width: 10px; stroke-linejoin: round; }
         #legend, body:has(#panel:not([hidden])) #legend { max-width: calc(100vw - 20px); }
     }
 </style>
@@ -227,7 +229,7 @@
     </div>
 </header>
 <svg id="view" tabindex="-1" role="group" aria-label="The complete logic of Block Spam as one graph. At a question, arrow right follows the main answer, then up and down change to its other answers. Arrow left goes back. Enter opens the details, Escape closes them. The same as text stands at the end of the page.">
-    <g id="world"><g id="areas" aria-hidden="true"></g><g id="halo" aria-hidden="true"></g><g id="between" aria-hidden="true"></g><g id="drawn"></g><g id="words" aria-hidden="true"></g></g>
+    <g id="world"><g id="areas" aria-hidden="true"></g><g id="halo" aria-hidden="true"></g><g id="between" aria-hidden="true"></g><g id="titles" aria-hidden="true"></g><g id="drawn"></g><g id="words" aria-hidden="true"></g></g>
 </svg>
 <details id="legend"><summary>What the signs mean</summary><ul id="signs" class="signs"></ul></details>
 <aside id="panel" role="dialog" aria-labelledby="panelTitle" hidden></aside>
@@ -3053,17 +3055,19 @@ function boxText(box) {
     return `${box.id}${open}\`**${sign === "" ? "" : sign + " "}${clean(box.label)}**${box.note ? "\n" + clean(box.note) : ""}\`${close}`;
 }
 
-/** More space between the rows of boxes, where arrows have to cross: two arrows each from two boxes to the same two results cannot do without. */
-const ROOM = { server: 64 };
+/** More space between the rows of boxes, where an arrow has to pass a corner, or arrows have to cross: two arrows each from two boxes to the same two results cannot do without. */
+const ROOM = { server: 64, may: 46 };
 /** So much more room at the left and at the right of these areas, for the words on the arrows that come in and go out there. */
-const SIDES = { arrive: [30, 40], lists: [50, 0], reply: [0, 50], may: [60, 0], verdict: [60, 80], move: [60, 0], send: [0, 40], back: [80, 0] };
+const SIDES = { arrive: [30, 40], lists: [50, 0], server: [0, 50], reply: [0, 50], may: [60, 0], verdict: [60, 80], move: [60, 0], send: [0, 40], back: [80, 0] };
 const sidesOf = (id) => SIDES[id] ?? [0, 0];
-/** Arrows that Pele gets before the others of their area. In this order none of them cross, and the side on which mail leaves stays free. */
-const FIRST = ["ask around", "againQ askAgain", "againQ listedNow", "againQ ask", "againQ held"];
+/** Arrows that Pele gets before the others of their area. In this order the fewest of them cross, and the side on which mail leaves stays free. */
+const FIRST = ["from waitRead", "install on", "ask around", "againQ askAgain", "againQ listedNow", "againQ ask", "againQ held"];
 /** So much earlier than its length says the main path is laid. */
 const EARLY = 700;
+/** Arrows that go the short way out of their area, not up through its steps. */
+const OUT = new Set(["answerQ noVerdict"]);
 /** A box that Pele gets right before another one, so that its arrows pass no box that is not theirs. */
-const ABOVE = { every: "added" };
+const ABOVE = { every: "added", ways: "swap" };
 /** Has Pele draw one area. Its boxes get their place later, with the area. */
 function area(item) {
     const inside = flow.boxes.filter((box) => box.area === item.id), ids = new Set(inside.map((box) => box.id));
@@ -3107,7 +3111,7 @@ function titlePlace(part, letters, atK = k, atLeft = left) {
     const start = part.x + PAD;
     if (!slides(atK)) return { rows: titleLines(part, letters), x: start };
     const measure = (text) => titleWidth(text, letters), rows = linesOf(part.item.title, Math.min(part.w - 1.5 * PAD, innerWidth / atK - 28), measure), w = Math.max(...rows.map(measure));
-    return { rows, x: Math.max(start, Math.min(part.x + part.w - PAD / 2 - w, 14 / atK - atLeft / atK)) };
+    return { rows, w, x: Math.max(start, Math.min(part.x + part.w - PAD / 2 - w, 14 / atK - atLeft / atK)) };
 }
 /** Writes the title for letters of this size, its last line right above the boxes. */
 function writeTitle(part, letters) {
@@ -3119,9 +3123,10 @@ function writeTitle(part, letters) {
 function put(part, x, y) {
     Object.assign(part, { x, y });
     const group = draw("g", { class: "area", "data-area": part.item.id }, byId("areas"));
-    group.addEventListener("click", (event) => { if (k < 0.5 || event.target.closest(".title") !== null) showArea(part); });
+    group.addEventListener("click", (event) => { if (k < 0.5) showArea(part); });
     draw("rect", { class: "ground", x, y, width: part.w, height: part.h, rx: 18 }, group);
-    part.title = draw("text", { class: "title" }, group);
+    part.title = draw("text", { class: "title", "data-area": part.item.id }, byId("titles"));
+    part.title.addEventListener("click", () => showArea(part));
     const inner = draw("g", { transform: `translate(${x + (part.dx = Math.round(part.w - 2 * PAD - part.wide + sidesOf(part.item.id)[0] - sidesOf(part.item.id)[1]) / 2 + PAD)},${y + part.head})` }, byId("drawn"));
     inner.append(...part.svg.childNodes);
     for (const node of inner.querySelectorAll(".pele-node")) {
@@ -3428,7 +3433,7 @@ function writeSigns() {
             for (let y = item.y + item.h - h - 7; y > item.y + 4; y -= 6) places.push([item.x + slant - w, y, busy(-1) ? 1.5 : 0.1], [item.x + item.w - slant, y, busy(1) ? 1.5 : 0.1]);
             for (const [x, y, more] of places) {
                 const spot = { x, y, w, h };
-                const cost = more + rows.length * 0.2 + (w > 190 ? 0.5 : 0) + (x < ground.x + 8 || x + w > ground.x + ground.w - 8 ? 3 : 0)
+                const cost = more + rows.length * 0.2 + (w > 190 ? 1.2 : 0) + (y + h > ground.y + ground.h - 8 ? 3 : 0) + (x < ground.x + 8 || x + w > ground.x + ground.w - 8 ? 3 : 0)
                     + edges.filter((edge) => edge.inner && edge.points.some(([ex, ey]) => ex > x - 12 && ex < x + w + 12 && ey > y - 6 && ey < y + h + 6)).length * 1.5
                     + solid.filter((one) => hits(one, spot, 1)).length * 2 + [...at].filter(([id, one]) => id !== from && hits(one, spot, 6)).length * 2;
                 if (best === null || cost < best.cost - 1e-6) best = { cost, spot, rows, low: y === low ? y + h : 0 };
@@ -3466,7 +3471,7 @@ function connect(size) {
         let way = null, first = "", room = 0;
         // Its words stand on a part that is its own. When there is none, it goes on alone for longer.
         for (const alone of word ? [2, 6, 10, 14] : [1, 2, 6, 10, 14]) {
-            way = find(from, to, uses, alone, link[3] === "away");
+            way = find(from, to, uses, alone, link[3] === "away" || OUT.has(`${from} ${to}`));
             if (way === null) break;
             // A long arrow says at its start where it goes. A green line with "stays" says enough, and so does the line on which mail leaves.
             first = `${word ?? ""}${lengthOf(way.points) > 1100 && link[3] !== "away" && !(to === "inbox" && /stays|left alone/.test(word ?? "")) ? ` \u2192 ${nameOf(to)}` : ""}`.trim();
@@ -3503,7 +3508,7 @@ function connect(size) {
                 // The words may stand more to one side of their line, so that they leave its neighbours free.
                 for (const aside of flat ? [0, 5 - h / 2, h / 2 - 5] : [0, w / 2 - 9, 9 - w / 2]) {
                     const px = ax + ((cx - ax) * step) / length + (flat ? 0 : aside), py = ay + ((cy - ay) * step) / length + (flat ? aside : 0), spot = { x: px - w / 2, y: py - h / 2, w, h };
-                    let cost = (gone + step) * 0.04 + (flat && length < w + 16 ? 12 : 0) + (!flat && length < h + 12 ? 12 : 0) + (aside === 0 ? 0 : 3) + (i > 1 && step < (flat ? w : h) / 2 + 6 ? 4 : 0) + { 128: 0, 88: 4, 60: 8 }[width];
+                    let cost = (gone + step) * 0.04 + (flat && length < w + 16 ? 12 : 0) + (!flat && length < h + 12 ? 12 : 0) + (aside === 0 ? 0 : 3) + (i > 1 && step < (flat ? w : h) / 2 + 6 ? 4 : 0) + { 128: 0, 88: 4, 60: 8 }[width] + Math.max(0, rows.length - 3) * 6;
                     for (const item of taken) if (hits(spot, item)) cost += 60;
                     for (const edge of inside) if (hits(spot, edge, CLEAR)) {
                         const gap = Math.min(...edge.points.map(([ex, ey]) => Math.hypot(Math.max(spot.x - ex, 0, ex - spot.x - w), Math.max(spot.y - ey, 0, ey - spot.y - h))));
@@ -3842,7 +3847,8 @@ function tellWay([from, to, word]) {
     // The part of the window in units of the surface, and the part of the title that is in it.
     const inView = { x: free.x - toLeft, y: free.y - toTop, w: free.w, h: free.h };
     for (const side in inView) inView[side] /= toK;
-    const ground = BELT.has(to) ? null : size.parts.get(boxes.get(to).area), around = ground?.title.getBBox(), title = ground && { x: slides(toK) ? titlePlace(ground, SMALLEST, toK, toLeft).x : around.x, y: around.y, w: around.width, h: around.height };
+    const ground = BELT.has(to) ? null : size.parts.get(boxes.get(to).area), around = ground?.title.getBBox(), moving = ground && slides(toK) ? titlePlace(ground, SMALLEST, toK, toLeft) : null, high = moving && moving.rows.length * 1.13 * SMALLEST;
+    const title = ground && (moving ? { x: moving.x, y: ground.y + ground.head - 14 - high, w: moving.w, h: high } : { x: around.x, y: around.y, w: around.width, h: around.height });
     const bare = title !== null && hits(title, inView, 0), seen = bare && title.x >= inView.x && title.x + title.w <= inView.x + inView.w && title.y >= inView.y;
     const step = same || seen || title === null ? [] : linesOf(titleOf(to), wide, measure), rows = [...step, ...linesOf(`from ${same ? "" : `${placeOf(from)}: `}${boxes.get(from).label}${word ? ` \u2192 ${word}` : ""}`, wide, measure)];
     const w = Math.max(...rows.map(measure)) + 20, h = rows.length * 18 + 10, mid = BELT.has(to) ? inView.x + inView.w / 2 : item.x + item.w / 2;
@@ -3863,16 +3869,16 @@ const plain = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function wanting(words) {
     const text = words.trim().toLowerCase().replace(/[\s\u00a0]+/g, " ").replace(/[?!.,]+$/, ""), all = text.split(" "), some = all.filter((word) => !SMALL.has(word)), tight = text.replace(/[\s-]+/g, "");
     const pieces = some.length > 0 ? some : all, alone = (word) => `(?<![\\p{L}\\d])${plain(word)}(?![\\p{L}\\d])`, stem = (word) => { const short = word.replace(/(?:ing|ed|es|s|e)$/, ""); return short.length >= 4 ? short : word; };
-    return { text, whole: new RegExp(tight.length < 3 ? alone(text) : tight.length < 4 ? plain(text) : [...tight].map(plain).join("[\\s\\-]*"), "giu"), pieces: pieces.map((piece) => new RegExp(piece.length < 3 ? alone(piece) : plain(piece), "giu")), forms: pieces.map((piece) => new RegExp(`(?<![\\p{L}\\d])${plain(stem(piece))}[\\p{L}\\d]*`, "giu")) };
+    return { text, tight, whole: new RegExp(tight.length < 3 ? alone(text) : tight.length < 4 ? plain(text) : [...tight].map(plain).join("[\\s\\-]*"), "giu"), pieces: pieces.map((piece) => new RegExp(piece.length < 3 ? alone(piece) : plain(piece), "giu")), forms: pieces.map((piece) => new RegExp(`(?<![\\p{L}\\d])${plain(stem(piece))}[\\p{L}\\d]*`, "giu")) };
 }
 const holds = (pattern, text) => { pattern.lastIndex = 0; return pattern.test(text); };
 /** The sentences of a box, in the order of its details. */
 const sentences = (box) => [box.note, box.unless ? `${placeWords(box)}.` : undefined, box.text, box.fan, box.limit, box.weak, ...(box.parts ?? []).flatMap((part) => [part.title, part.text, part.limit, part.weak])].filter(Boolean);
 /** All boxes and all answers on the arrows with these words, the best first: in the name, then on an arrow, then among the other words for it, then in the line below the name, then in the details, and last in names of the code. */
 function search(words) {
-    const sought = wanting(words), { text, whole, pieces, forms } = sought;
+    const sought = wanting(words), { text, tight, whole, pieces, forms } = sought;
     if (text === "") return [];
-    const inName = (name) => { const low = name.toLowerCase(); return low === text ? 0 : low.startsWith(text) && holds(whole, name) ? 1 : holds(whole, name) ? 2 : pieces.every((piece) => holds(piece, name)) ? 3 : 9; };
+    const inName = (name) => { const low = name.toLowerCase(); return low.replace(/[\s-]+/g, "") === tight ? 0 : low.startsWith(text) && holds(whole, name) ? 1 : holds(whole, name) ? 2 : pieces.every((piece) => holds(piece, name)) ? 3 : 9; };
     const answers = flow.links.filter(([, , word, kind]) => word && kind !== "see").map((link) => { const rank = inName(wordOf(link)); return { link, rank: rank === 3 ? 5.5 : rank + 0.5 }; });
     return [...answers, ...inOrder.map((box) => {
         const read = sentences(box), more = box.words ?? "", area = AREAS.get(box.area).title, all = [box.label, more, area, ...read].join(" \n "), code = [...Object.entries(IN_CODE).flatMap(([field, [name]]) => (box[field] ?? []).map((one) => [name, one])), ...box.src.flatMap(([file, name]) => [["Named in the code", name], ["File of the code", file]])];
