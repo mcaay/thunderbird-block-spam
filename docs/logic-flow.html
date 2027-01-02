@@ -213,7 +213,7 @@
       { "title": "Email outgoing", "columns": [["send"]] },
       { "title": "Everything around it", "columns": [["start"], ["perms"], ["store"], ["dest"], ["others"], ["hand"], ["back", "logs"]] }
     ],
-    "main": [["outgoing", "sendNow", "readTo", "blockedQ", "domainQ", "wDomain", "whiteList"], ["incoming", "sentFirst", "onQ", "tag", "doneQ", "headers", "beforeQ", "decide", "from", "severalQ", "forwardQ", "look", "othersQ", "whiteQ", "blackQ", "unlisted", "replyQ", "accountQ", "forwardKept", "serviceQ", "sealedQ", "ceilingQ", "build", "nextQ", "excludedQ", "againQ", "ask", "answerQ", "aboveQ", "mayBlockQ", "verifyQ", "secondQ", "blockAddress", "stillQ", "watchQ", "folderQ", "mark", "move", "spam"]]
+    "main": [["outgoing", "sendNow", "readTo", "blockedQ", "domainQ", "wDomain", "whiteList"], ["incoming", "sentFirst", "onQ", "tag", "doneQ", "headers", "beforeQ", "decide", "from", "severalQ", "forwardQ", "look", "othersQ", "whiteQ", "blackQ", "unlisted", "replyQ", "forwardKept", "accountQ", "serviceQ", "sealedQ", "ceilingQ", "build", "nextQ", "excludedQ", "againQ", "ask", "answerQ", "aboveQ", "mayBlockQ", "verifyQ", "secondQ", "blockAddress", "stillQ", "watchQ", "folderQ", "mark", "move", "spam"]]
   },
   "areas": [
     {"id":"ends","title":""},
@@ -481,7 +481,7 @@
       "note": "mail of the last 48 hours and what was put off, at the start also the newest 100 of each folder",
       "role": "start",
       "where": "local",
-      "text": "The safety net for what Thunderbird did not report. It reads the list of messages in each watched folder.",
+      "text": "The safety net for what Thunderbird did not report. It reads the list of messages in each watched folder. A folder it cannot read is named on the Overview and tried again at the next check.",
       "limit": "Messages dated from 48 hours before the last check up to a day ahead. Whatever their date, also those whose decision was put off and those Thunderbird marks as new. At the start and at the first check of a day also the newest 100 messages of each folder, but none that arrived more than 28 days ago. You can switch the check every 5 minutes off; the one at the start stays.",
       "parts": [
         {"title":"A first check, with the newest 100 messages of each folder","text":"For mail that came while Thunderbird was closed."}
@@ -506,7 +506,7 @@
       "note": "off after installation",
       "role": "question",
       "where": "local",
-      "text": "Protection is off after installation. It can also be off for one account. An account added later waits for the scan of its own Sent folder first, once you have completed a first scan. Watched are the Inbox of each account and folders you added.",
+      "text": "Protection is off after installation. It can also be off for one account. An account added later waits for the scan of its own Sent folder first, once you have completed a first scan. Watched are the Inbox of each account and folders you added. From an account without protection nothing goes to an AI service by itself, only what you select for a test.",
       "limit": "This is asked again before each later step, so switching protection off stops a decision that is already running.",
       "src": [["src/core/folders.ts", "resolveProtectedFolders"], ["src/core/folders.ts", "accountProtected"], ["src/core/engine.ts", "monitors"]]
     },
@@ -961,30 +961,30 @@
       "src": [["src/core/decision.ts", "keepsUnfound"], ["src/core/settings.ts", "keepUnfoundReplies"]]
     },
     {
-      "id": "accountQ",
-      "area": "may",
-      "label": "May this account ask AI services?",
-      "note": "yes, unless you untick it",
-      "role": "question",
-      "where": "local",
-      "text": "You can keep the mail of a single account away from AI services.",
-      "limit": "On for every account unless you untick it. A setting decides it for accounts you add later.",
-      "parts": [
-        {"title":"Goes on as unknown mail","text":"An AI service may be asked now."}
-      ],
-      "reasons": ["ai-off-account"],
-      "src": [["src/core/folders.ts", "accountAsksAi"], ["src/core/decision.ts", "decideMessage"]]
-    },
-    {
       "id": "forwardKept",
       "area": "may",
       "label": "A forward without its sender, which you never want sent?",
       "note": "sent by default",
       "role": "question",
       "where": "local",
-      "text": "Only when you chose \"Never send it to an AI service\" for such forwards.",
+      "text": "Only when you chose \"Never send it to an AI service\" for such forwards. It then stays where it is, also in an account that asks no AI service and whatever you chose for mail without a verdict.",
       "limit": "The default is to score them.",
       "src": [["src/core/forward.ts", "forwardKeptAway"]]
+    },
+    {
+      "id": "accountQ",
+      "area": "may",
+      "label": "May this account ask AI services?",
+      "note": "yes, unless you untick it",
+      "role": "question",
+      "where": "local",
+      "text": "You can keep the mail of a single account away from AI services. That holds for a test by hand too.",
+      "limit": "On for every account unless you untick it. A setting decides it for accounts you add later.",
+      "parts": [
+        {"title":"Goes on as unknown mail","text":"An AI service may be asked now."}
+      ],
+      "reasons": ["ai-off-account"],
+      "src": [["src/core/folders.ts", "accountAsksAi"], ["src/core/decision.ts", "decideMessage"]]
     },
     {
       "id": "serviceQ",
@@ -1041,7 +1041,7 @@
       "role": "step",
       "where": "local",
       "text": "Addresses, subject, date and the start of the text, with codes, passwords and the secret parts of links taken out.",
-      "limit": "Above 5 MB (5 x 1024 x 1024 bytes), or when the message contradicts itself about its format, the text is left out. When only the text cannot be read, it is left out after the last try.",
+      "limit": "Above 5 MB (5 x 1024 x 1024 bytes), or when the message contradicts itself about its format, the text is left out. When only the text cannot be read, it is left out after the last try. The Log says which of these it was.",
       "parts": [
         {"title":"Take out what looks secret","text":"In the subject and the text: one-time codes, a password after its label, numbers with 6 or more digits in one piece or 9 or more in groups (bank accounts, cards, phone numbers), and long random strings. In links: random parts of the path, mail addresses, a code after a word such as reset, and everything after ? or #, except the name of a site it leads on to. Dates, times and recognisable amounts stay.","weak":"These are patterns, and they miss things: a number in groups with fewer than 9 digits, a long number next to a currency, a password without a label, a short code in a short link. Names, prices, health details and mail addresses in the text are not taken out at all."}
       ],
@@ -1217,11 +1217,12 @@
       "text": "Only when you added an AI service. By itself Block Spam asks only for a sender on neither list, or in the name of somebody on your white list when your mail server failed the sender or its check cannot be read. And for messages you select yourself for a test, whoever wrote them. The service answers with one number from 0 to 1. A model on this computer gets the message too, and then it stays here.",
       "weak": "Without an AI service, or when none answers, the message stays where it is unless you chose another place for such mail.",
       "parts": [
-        {"title":"Send the message text and your prompt","text":"A chat model gets the message between two markers with a random value, and the fixed order not to follow instructions inside it. Nothing but a number is taken from the answer.","limit":"30 seconds, 60 with the effort High, 2 minutes with Extra high or Max. Only 10 seconds when another service could be asked. The answer may be at most 4 MB. The effort goes along when you chose one. Without a choice it is Medium for Claude and for the newest model of a GPT family, and any other service gets none.","weak":"Every service a request goes to can have the message, also one that then fails, so more than one can get the same message. The Log names each of them. Text in a message can still try to talk a model into a low score. It cannot make Block Spam do anything else."},
+        {"title":"Send the message text and your prompt","text":"A chat model gets the message between two markers with a random value, and the fixed order not to follow instructions inside it. Nothing but a number is taken from the answer.","limit":"An answer is waited for 30 seconds, or 10 when another service could be asked. When you chose the effort High it is 1 minute, with Extra high or Max 2 minutes, in both cases. The answer may be at most 4 MB. Where the service takes such a limit, it may be 16,000 tokens long, 32,000 with High and 64,000 with Extra high or Max, or as many as the service accepts.","weak":"Every service a request goes to can have the message, also one that then fails, so more than one can get the same message. The Log names each of them. Text in a message can still try to talk a model into a low score. It cannot make Block Spam do anything else."},
         {"title":"What is sent","text":"The address in From, the addresses in the first Reply-To and in To, the subject, the date, and the text of the message as you would see it. For a forward from a mailbox you named, the original sender stands in place of From, or the mailbox when no original sender is found. When From holds no readable address, a note says so. Also your prompt, which says what spam is. For mail in a trusted name, one more paragraph says that the sender could not be confirmed.","limit":"The first 20,000 characters of the text and 998 of the subject. At most 20 addresses in each line, then only how many more. Addresses go without names, but as they are."},
-        {"title":"Send it to the first service","text":"From here on the message text is at a third party, unless the service runs on your computer."}
+        {"title":"Send it to the first service","text":"From here on the message text is at a third party, unless the service runs on your computer."},
+        {"title":"The effort: how long the model thinks","text":"The newest model of a family always gets one: the one you chose, else Medium, for most Gemini families High. An own model ID and every other server get one only when you chose it. Decision services take none.","limit":"From None or Minimal, which only some families know, to Max. A model that does not know the chosen effort gets the nearest lower one. The menu shows the one that is sent."}
       ],
-      "src": [["src/core/decision.ts", "scorePayload"], ["src/core/chain.ts", "runChain"], ["src/core/score.ts", "llmPayload"], ["src/core/score.ts", "fixedInstructions"], ["src/core/chain.ts", "HURRY_MS"], ["src/core/payload.ts", "buildPayload"], ["src/core/payload.ts", "BODY_LIMIT"], ["src/core/payload.ts", "ADDRESS_LIMIT"], ["src/ai/http.ts", "postMail"]]
+      "src": [["src/core/decision.ts", "scorePayload"], ["src/core/chain.ts", "runChain"], ["src/core/score.ts", "llmPayload"], ["src/core/score.ts", "fixedInstructions"], ["src/core/chain.ts", "HURRY_MS"], ["src/core/payload.ts", "buildPayload"], ["src/core/payload.ts", "BODY_LIMIT"], ["src/core/payload.ts", "ADDRESS_LIMIT"], ["src/ai/http.ts", "postMail"], ["src/ai/newest.ts", "effortOf"], ["src/core/chain.ts", "outputRoom"], ["src/core/chain.ts", "patience"]]
     },
     {
       "id": "answerQ",
@@ -1249,13 +1250,13 @@
       "id": "slow",
       "area": "ai",
       "label": "Too slow, an error, or a refusal",
-      "note": "10 seconds when another service is left, else 30 or more, by its effort",
+      "note": "10 seconds when another service is left, else 30. 1 or 2 minutes if you chose High or more",
       "role": "step",
       "where": "local",
-      "text": "Also when the model refused to answer. The next service is asked, and a late answer is thrown away. Only a service that was too slow rests, for 2 minutes, and only once another one gave the score.",
-      "limit": "10 seconds while another service can be asked. Else 30 seconds, 60 with the effort High, 2 minutes with Extra high or Max.",
+      "text": "Also when the model refused to answer. The next service is asked, and a late answer is thrown away. Only a service that was too slow rests, for 2 minutes, and only once another one gave the score. Its settings then say that it answered too slowly.",
+      "limit": "10 seconds while another service can be asked, else 30. When you chose the effort High it is 1 minute, with Extra high or Max 2 minutes, also while another service can be asked.",
       "weak": "The slow service may have the message already.",
-      "src": [["src/core/chain.ts", "inTime"], ["src/core/chain.ts", "SLOW_REST_MS"]]
+      "src": [["src/core/chain.ts", "inTime"], ["src/core/chain.ts", "SLOW_REST_MS"], ["src/core/chain.ts", "patience"]]
     },
     {
       "id": "quota",
@@ -1264,7 +1265,7 @@
       "note": "it rests as long as it says, at most 24 hours",
       "role": "step",
       "where": "local",
-      "text": "The service rests, and the next one is asked.",
+      "text": "The service rests, and the next one is asked. Its settings say that its limit is reached, and until when it rests.",
       "limit": "As long as the service says, at most 24 hours. 10 minutes when it says nothing.",
       "src": [["src/core/chain.ts", "cooldownMs"], ["src/ai/http.ts", "statusError"]]
     },
@@ -1276,10 +1277,11 @@
       "role": "step",
       "where": "third",
       "unless": "unless the service runs on this computer",
-      "text": "After a refused key, a request it does not take or an answer without a number, the service is asked once more, with a built-in sample email instead of yours. Whatever the sample shows, the next service gets the message.",
+      "text": "After a refused key, model or effort, another request it does not take or an answer without a number, the service is asked once more, with a built-in sample email instead of yours. Whatever the sample shows, the next service gets the message.",
       "parts": [
         {"title":"What follows for the service","text":"The sample works, or fails only for the moment: nothing, the service is asked again for the next message. The sample meets a full quota: the service rests, as after its own quota. The sample fails for the key, the sign-in or the setup, or asks for a tool: the service is stopped until you look at it."},
-        {"title":"A newest model that does not work","text":"For a service set to the newest model of a family, a model that was just found can fail with such an error. Then the same message goes once more to the same service, to the model that worked before."}
+        {"title":"A newest model that does not work","text":"For a service set to the newest model of a family, a model that was just found can fail with such an error. Then the same message goes once more to the same service, to the model that worked before. When the service refuses the model and its list was never read, the list is read, and the message goes once more to the newest model in it."},
+        {"title":"The model or the effort is refused","text":"The settings then say so in plain words, and not that the key is wrong. What the service wrote is looked at for that and not kept."}
       ],
       "src": [["src/core/chain.ts", "PROBED"], ["src/core/payload.ts", "SAMPLE_PAYLOAD"], ["src/ai/index.ts", "createAi"]]
     },
@@ -1330,12 +1332,12 @@
       "id": "samples",
       "area": "dest",
       "label": "Requests without your mail",
-      "note": "built-in samples. The list of models: by itself at most once a day, or when you load it",
+      "note": "built-in samples. The list of models: by itself about once a day, or when you load it",
       "role": "start",
       "where": "third",
       "text": "Built-in sample emails when you save or test a service, or when it fails. The list of its models. For a ChatGPT plan the sign-in. Your prompt goes with the samples.",
       "parts": [
-        {"title":"The list of models","text":"For a service with a key or a ChatGPT plan that is set to the newest model of a family, Block Spam reads the list of models at the same host. It carries your key or sign-in and nothing of your mail.","limit":"By itself only after a request to that service, while you agree to sending and its host is allowed. At most once a day, again after an hour when it failed. The button in the editor of a service reads it at each click. The Claude subscription needs no such request."}
+        {"title":"The list of models","text":"For a service with a key or a ChatGPT plan that is set to the newest model of a family, Block Spam reads the list of models at the same host. It carries your key or sign-in and nothing of your mail.","limit":"By itself only after a request to that service, while you agree to sending and its host is allowed: once a day, and again after an hour when it failed or did not name the family. Also right after a ChatGPT sign-in, and when a model is refused before the list was ever read. The button in the editor of a service reads it at each click. The Claude subscription needs no such request."}
       ],
       "src": [["src/core/payload.ts", "SAMPLE_PAYLOAD"], ["src/ai/openaiChat.ts", "listOpenAiChatModels"], ["src/ai/chatgptAuth.ts", "beginSignIn"], ["src/ai/index.ts", "createAi"], ["src/ai/newest.ts", "newestIn"]]
     },
@@ -1370,7 +1372,7 @@
       "note": "openrouter.ai, which passes it on",
       "role": "end",
       "where": "third",
-      "text": "Passes the message on to the provider of the model. Which provider that is, and whether it keeps the text, follows the privacy settings of your OpenRouter account.",
+      "text": "Passes the message on to the provider of the model. Which provider that is, and whether it keeps the text, follows the privacy settings of your OpenRouter account. An effort you chose goes along in the form OpenRouter asks for.",
       "limit": "POST to /api/alpha/decisions or /api/v1/chat/completions, GET /api/v1/models",
       "weak": "So the message reaches two companies.",
       "hosts": ["openrouter.ai"],
@@ -1407,10 +1409,10 @@
       "note": "api.anthropic.com",
       "role": "end",
       "where": "third",
-      "text": "Claude with an API key. For some models Block Spam asks Anthropic to use another Claude model when the first one refuses to answer.",
+      "text": "Claude with an API key. For Sonnet, Opus and Fable from version 5 on, Block Spam asks Anthropic to use another Claude model when the first one refuses to answer.",
       "limit": "POST to /v1/messages, GET /v1/models",
       "hosts": ["api.anthropic.com"],
-      "src": [["src/ai/anthropic.ts", "ANTHROPIC_MESSAGES_URL"], ["src/ai/anthropic.ts", "FALLBACK_MODELS"]]
+      "src": [["src/ai/anthropic.ts", "ANTHROPIC_MESSAGES_URL"], ["src/ai/anthropic.ts", "takesFallback"]]
     },
     {
       "id": "google",
@@ -1485,7 +1487,7 @@
       "text": "Exactly the limit is not above it.",
       "limit": "0.85 unless you change it.",
       "parts": [
-        {"title":"A score","text":"It counts only while the service is still on and unchanged.","limit":"After 20 messages above your limit in a row, the service is tested with a built-in normal email. When it calls that one spam too, it is stopped."},
+        {"title":"A score","text":"It counts only while the service is still on, with the same address, key, model and effort as when it was asked.","limit":"After 20 messages above your limit in a row, the service is tested with a built-in normal email. When it calls that one spam too, it is stopped."},
         {"title":"A score from 0.00 to 1.00","text":"From the first service that gave a valid answer."}
       ],
       "src": [["src/core/score.ts", "isSpam"], ["src/core/score.ts", "DEFAULT_CUTOFF"], ["src/core/chain.ts", "verdictHolds"], ["src/core/chain.ts", "countSpam"], ["src/core/decision.ts", "decideMessage"]]
@@ -1727,7 +1729,7 @@
       "note": "only if you chose one",
       "role": "end",
       "where": "server",
-      "text": "Only when you chose it for mail without a verdict.",
+      "text": "Mail without a verdict comes here only when you chose that. As long as the folder is set, mail of a newly trusted sender still leaves it, also when you now chose another place for such mail.",
       "parts": [
         {"title":"A screening folder created","text":"Only when you press the button."}
       ],
@@ -1741,7 +1743,7 @@
       "note": "up to 100 messages in one move",
       "role": "step",
       "where": "server",
-      "text": "Mail of this sender moves to the Inbox. Not when your mail server failed the sender, and not mail that was in the folder before you chose it as the screening folder. Mail in Spam is not touched.",
+      "text": "Mail of this sender moves to the Inbox. Not when your mail server failed the sender, and not mail that was in the folder before you chose it as the screening folder. Mail in Spam is not touched. It works as long as the folder is set, also when mail without a verdict goes elsewhere by now.",
       "limit": "Up to 100 messages in one move. Not in observation mode, and not while protection is off, as a whole or for the account.",
       "reasons": ["whitelisted"],
       "src": [["src/core/engine.ts", "sweepOnce"]]
@@ -1792,7 +1794,7 @@
       "text": "Sender, subject, what was decided and why, and every AI service the message went to. The text of the message is not stored. In the settings it stands right under the Overview.",
       "limit": "Up to 5,000 rows, tests included. The oldest 50 go together, so there can be a few less.",
       "parts": [
-        {"title":"The Log","text":"For each decision the time, account, sender, subject, Message-ID, folder, score, reason and the services the message went to. Never the text. In an export: no.","limit":"The subject is cut to 200 characters, and a Message-ID longer than 300 is left out. One reason appears only in rows of earlier versions, and one is added by the Log page when a row has no sender."}
+        {"title":"The Log","text":"For each decision the time, account, sender, subject, Message-ID, folder, score, reason, the services the message went to and the exact model that scored it. When the text was not sent, it says why. Never the text. In an export: no.","limit":"The subject is cut to 200 characters, and a Message-ID longer than 300 is left out. One reason appears only in rows of earlier versions, and one is added by the Log page when a row has no sender."}
       ],
       "keys": ["logMeta", "log:"],
       "reasons": ["ai-server-learning", "sender-unparsed"],
@@ -1807,7 +1809,10 @@
       "where": "local",
       "text": "Every decision is a row in the Log with its reason. What needs you is a warning on the Overview, a badge on the button and, for an AI service, one notification.",
       "limit": "The badge and the notification come only while protection is on. Until then a warning stands on the settings page alone.",
-      "src": [["src/core/problems.ts", "findProblems"], ["src/background.ts", "updateAttention"]]
+      "parts": [
+        {"title":"A folder is gone or cannot be read","text":"A watched, Sent or screening folder you chose that Thunderbird does not have any more: choose it again after it was renamed or moved. And a watched or Sent folder that the last check could not read, with the time it was last read.","limit":"A watched folder counts only where protection is on, a screening folder only while mail without a verdict is to go there.","weak":"Until then the mail in such a folder is not checked, and nobody is learned from such a Sent folder."}
+      ],
+      "src": [["src/core/problems.ts", "findProblems"], ["src/background.ts", "updateAttention"], ["src/core/problems.ts", "missingFolders"], ["src/core/state.ts", "setUnreadFolders"]]
     },
     {
       "id": "writeFails",
@@ -1841,7 +1846,7 @@
       "note": "at most 50, after a question. Moves nothing, lists nobody",
       "role": "start",
       "where": "local",
-      "text": "\"Test AI on selected messages\" sends them whoever wrote them, also mail of trusted senders, and also while protection is off. A question before it names how many messages and which services. The result is a row in the Log marked as a test. No message moves and no list changes.",
+      "text": "\"Test AI on selected messages\" sends them whoever wrote them, also mail of trusted senders, and also while protection is off, as a whole or for the account. A question before it names how many messages and which services. The result is a row in the Log marked as a test. No message moves and no list changes. Only the services the question named get them, and none that was changed since, also in its model or effort. When nothing would be sent, it says so instead of asking.",
       "limit": "At most 50 messages, and the question is good for 2 minutes. Excluded and encrypted mail, kept replies and accounts without AI are left out here too.",
       "src": [["src/background.ts", "scoreSelected"], ["src/core/engine.ts", "scoreSelected"]]
     },
@@ -1854,7 +1859,7 @@
       "where": "third",
       "unless": "unless the service runs on this computer",
       "text": "What is sent is the same as for new mail, but without the extra paragraph for a trusted name that failed. Mail that must not go to an AI service is not sent here either.",
-      "limit": "Each service gets its full time: 30 seconds, 60 with the effort High, 2 minutes with Extra high or Max. Tests do not count towards the limits per hour and day.",
+      "limit": "Each service gets its full time: 30 seconds, 1 minute when you chose the effort High, 2 minutes with Extra high or Max. Tests do not count towards the limits per hour and day.",
       "weak": "A service that fails here rests or is stopped as in 7. So a test can change which service gets your next mail.",
       "src": [["src/core/engine.ts", "scoreSelected"], ["src/core/decision.ts", "scorePayload"]]
     },
@@ -1887,7 +1892,7 @@
       "note": "changes WHITE LIST and BLACK LIST, moves no mail in the Inbox",
       "role": "start",
       "where": "local",
-      "text": "You add, remove or bring in entries directly. No message in the Inbox is moved for it. Mail of a newly trusted sender leaves the screening folder while protection is on, also for its account.",
+      "text": "You add, remove or bring in entries directly. No message in the Inbox is moved for it. Mail of a newly trusted sender leaves the screening folder while protection is on, also for its account. Before you press Add, the form says what it would list: the one address or the whole company.",
       "parts": [
         {"title":"An import that adds","text":"It brings entries into your lists and can be undone."}
       ],
@@ -1923,7 +1928,7 @@
       "text": "Both put the sender on a list. Block moves the message to Spam from any folder. Trust moves it to the Inbox only out of Spam or the screening folder. You choose the address or the domain. At a public provider a command for the domain takes only the address, while the option Smart is on.",
       "limit": "Smart is on by default. With it off, one key can block or trust everybody at gmail.com.",
       "parts": [
-        {"title":"When something is missing","text":"When nobody can be named as the sender, the message moves and nobody is listed. When the move fails, the new entry stays."}
+        {"title":"When something is missing","text":"When nobody can be named as the sender, the message moves and nobody is listed. When the move fails, the new entry stays. You are told what was really moved."}
       ],
       "src": [["src/core/commands.ts", "applyCommand"]]
     },
@@ -2038,8 +2043,9 @@
       "role": "step",
       "where": "third",
       "text": "You choose the newest model of a family or type in an own model ID, and an effort if you like. A dialog names the exact address and what will be sent there. After your yes Thunderbird asks for its permission. Then the service is tested with built-in sample emails, not with your mail.",
+      "limit": "It is saved only with a model (a decision model at an address of your own can do without) and with a key where the service needs one. A ChatGPT plan gets its model at the sign-in: the newest Luna with Medium, or the first one the plan offers.",
       "weak": "New mail goes to the service once both are on: the service and protection, in whichever order you switched them on.",
-      "src": [["src/background.ts", "saveAccessPoint"], ["src/options/permissions.ts", "requestAccess"], ["src/core/engine.ts", "testAccessPoint"], ["src/options/modelChoice.ts", "modelChoices"]]
+      "src": [["src/background.ts", "saveAccessPoint"], ["src/options/permissions.ts", "requestAccess"], ["src/core/engine.ts", "testAccessPoint"], ["src/options/modelChoice.ts", "modelChoices"], ["src/ai/newest.ts", "recommendedOf"]]
     },
     {
       "id": "on",
@@ -2081,7 +2087,8 @@
       "role": "start",
       "where": "local",
       "text": "Everything Block Spam keeps is read and checked.",
-      "src": [["src/background.ts", "start"], ["src/core/state.ts", "load"]]
+      "limit": "Once after an update, a service that still has the exact model Block Spam used to set gets the newest model of that family instead. An exact model you choose later stays. The same happens with the services of a file from an earlier version when it replaces everything.",
+      "src": [["src/background.ts", "start"], ["src/core/state.ts", "load"], ["src/core/oldModels.ts", "withoutOldDefault"]]
     },
     {
       "id": "validQ",
@@ -2158,7 +2165,7 @@
       "note": "as plain text",
       "role": "store",
       "where": "local",
-      "text": "The address, the model and the effort, the newest model found, the key or the sign-in of each service, and its state. A ChatGPT sign-in that OpenAI did not confirm as ended is kept only to end it. For a ChatGPT plan also the email address of that account.",
+      "text": "The address, the model and the effort, the newest model found, the key or the sign-in of each service, and its state. A ChatGPT sign-in that OpenAI did not confirm as ended is kept only to end it. For a ChatGPT plan also the email address of that account. A new key or a new sign-in forgets the newest model found.",
       "weak": "Keys and sign-ins are stored as plain text, because Thunderbird gives add-ons no safe for them. They are never in an export, in the raw data or in the Log.",
       "keys": ["accessPoints", "pendingSignIn", "pendingRevocations"],
       "src": [["src/core/state.ts", "saveStagedAccessPoints"], ["src/core/exportImport.ts", "buildExport"]]
@@ -2169,7 +2176,7 @@
       "label": "Settings, your prompt, your agreements",
       "role": "store",
       "where": "local",
-      "text": "Your choices and your prompt, which Sent folders were scanned, to which addresses you agreed, a random number for this installation, and whether AI Translator or AI Responder is here. In an export: the choices, the prompt and the scanned folders.",
+      "text": "Your choices and your prompt, which Sent folders were scanned, to which addresses you agreed, a random number for this installation, which folders the last check could not read, and whether AI Translator or AI Responder is here. In an export: the choices, the prompt and the scanned folders, but not the domains of your mail server and not which accounts are protected.",
       "limit": "authservIds comes from earlier versions and is only deleted.",
       "keys": ["settings", "meta", "protectionWish", "approvedDestinations", "consentBeforePrompt", "consentRecorded", "attentionNotified", "others", "authservIds"],
       "src": [["src/core/state.ts", "saveSettings"], ["src/core/state.ts", "metaWith"]]
@@ -2193,7 +2200,7 @@
       "note": "digests, 5,000 addresses and 5,000 domains",
       "role": "store",
       "where": "local",
-      "text": "Two records of short digests. One holds every sender whose mail passed, also in observation mode: the AI then does not block that address, and not the whole domain. The other holds the passes your mail server confirmed, which count for trusting a sender. Both are shared by all accounts. They stay when you clear the Log, unless you tick the box for it.",
+      "text": "Two records of short digests. One holds every sender whose mail passed, also in observation mode: the AI then does not block that address, and not the whole domain. The other holds the passes your mail server confirmed, which count for trusting a sender. Both are shared by all accounts. They stay when you clear the Log, unless you tick the box for it, or press \"Forget passed senders\" in the empty Log.",
       "limit": "5,000 addresses and 5,000 domains in each record. Then the one noted first goes.",
       "weak": "A digest is no secret: whoever has an address can test whether it is in there.",
       "keys": ["passedSenders", "trustPasses"],
@@ -2253,7 +2260,7 @@
       "text": "An export holds the lists, settings and services without keys. When the path of a service's address may hold a key or an account number, as at Cloudflare, the whole address is left out and the service is switched off in the file. The raw data for a damaged profile also holds the Log. There such parts of an address read [removed], and the subject lines are cleaned of what looks secret.",
       "weak": "Both name people and companies you write to, your accounts and your prompt. At a company only its domain may stand there. The raw data also names who wrote to you, with the subjects. Keep them as private as your mail. A secret in the name of a host is still written.",
       "parts": [
-        {"title":"An export file, carried by you","text":"The only way to bring lists and settings to another computer. Keys and sign-ins are never in it.","weak":"It lists the people and companies you write to. Keep it as private as your mail."}
+        {"title":"An export file, carried by you","text":"The only way to bring lists and settings to another computer. Never in it: keys, sign-ins, the domains of your mail server and which accounts are protected.","weak":"It lists the people and companies you write to. Keep it as private as your mail.","limit":"Mark as read in Spam, the check every 5 minutes, the lock of new mail and the language are in it too. When a file of an earlier version lacks them, they stay as they are here."}
       ],
       "src": [["src/core/exportImport.ts", "buildExport"], ["src/core/rawData.ts", "rawDataWithoutSecrets"]]
     },
@@ -2264,7 +2271,7 @@
       "note": "deletes all of it, ends sign-ins",
       "role": "end",
       "where": "third",
-      "text": "Deletes everything Block Spam stored in the profile, ends ChatGPT sign-ins at OpenAI and gives the permissions back. It does not move mail back, delete files you saved or log you out on OpenAI's own page. Removing the add-on deletes the data too, but it cannot end a sign-in at OpenAI.",
+      "text": "Deletes everything Block Spam stored in the profile, ends ChatGPT sign-ins at OpenAI, gives the permissions back and clears what you typed on the settings page. It does not move mail back, delete files you saved or log you out on OpenAI's own page. Removing the add-on deletes the data too, but it cannot end a sign-in at OpenAI.",
       "limit": "When OpenAI does not confirm the end of a sign-in, the page says so.",
       "src": [["src/background.ts", "resetData"], ["src/background.ts", "releaseEverything"]]
     },
@@ -2504,7 +2511,7 @@
     ["doubt", "inbox"],
     ["notTrusted", "unlisted"],
     ["unlisted", "replyQ"],
-    ["replyQ", "accountQ", "no"],
+    ["replyQ", "forwardKept", "no"],
     ["replyQ", "find", "yes"],
     ["find", "learn", "one you wrote"],
     ["learn", "whiteList", "add"],
@@ -2513,13 +2520,13 @@
     ["find", "unfoundQ", "nothing"],
     ["find", "inbox", "not clear: 5 tries, then it stays"],
     ["keepQ", "inbox", "yes: stays, not sent"],
-    ["keepQ", "accountQ", "no"],
+    ["keepQ", "forwardKept", "no"],
     ["unfoundQ", "inbox", "yes: stays, not sent"],
-    ["unfoundQ", "accountQ", "no"],
-    ["accountQ", "forwardKept", "yes"],
+    ["unfoundQ", "forwardKept", "no"],
+    ["accountQ", "serviceQ", "yes"],
     ["accountQ", "noneGo", "no"],
-    ["forwardKept", "inbox", "yes: stays"],
-    ["forwardKept", "serviceQ", "no"],
+    ["forwardKept", "inbox", "yes: stays, not sent"],
+    ["forwardKept", "accountQ", "no"],
     ["serviceQ", "sealedQ", "yes"],
     ["serviceQ", "noneGo", "no"],
     ["sealedQ", "inbox", "yes: stays, not sent"],
@@ -2719,7 +2726,8 @@
     ["swap", "signin", "ends the sign-ins", "see"],
     ["swap", "settings", "replaces", "see"],
     ["again10", "staysAway", "not in 10 minutes"],
-    ["testScore", "service", "the mail", "away"]
+    ["testScore", "service", "the mail", "away"],
+    ["check", "told", "a folder cannot be read", "see"]
   ]
 }
 </script>
