@@ -93,7 +93,7 @@ describe("the page with the logic flow", () => {
     // The mail leaves this computer only for the service, and from there only for a third party.
     const where = new Map(boxes.map((box) => [box.id, box.where]));
     expect(links.filter(([from, to, , kind]) => (kind === "away") !== (kind !== "uses" && kind !== "see" && (to === "service" ? from !== "samples" : from === "service" && where.get(to) === "third")))).toEqual([]);
-    // Two boxes of one name could not be told apart in the details and in the search.
+    // Two boxes of one name could not be told apart in the details.
     expect(new Set(boxes.map((box) => box.label)).size).toBe(boxes.length);
     // A box that says where the way goes on leads to that one place.
     expect(boxes.filter((box) => box.role === "jump" && next.filter(([from]) => from === box.id).map(([, , , kind]) => kind).join() !== "jump").map((box) => box.id)).toEqual([]);

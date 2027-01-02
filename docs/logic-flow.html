@@ -17,7 +17,6 @@
          unless: when that place does not hold, added to it in the details
          role: start, question, step, end, store, and jump: the box says where the way goes on, in another part
          parts: more that belongs to the box, each with its own title
-         words: other words somebody may search for. They are never shown
          weak: what is worth knowing about the box or one of its parts. Such a box carries a small "!"
          fan: a line over the boxes its arrows lead to, for what holds for all of them together
        links: from, to, the word on the arrow, and the kind. An answer of a question needs a word. Without a kind the
@@ -40,7 +39,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha384-uhSRdNDLsmRJKePFkCeyljDrqYdntppt3xlHkM/CK8M4UVc3QwxSzSMlLaJ19rNV' 'sha384-vDPV1LDXGIwjU5/gMUtHbn/WAmwRmOgkQpiq+Rm4d/BPTsdfpIUpvi2xVET6z85W'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha384-e5gnEyIpcO5L+yl41z2duDnI7PQWhQnshX6kbvWX5DNwhqi89ly+mdR54NIY6bRo' 'sha384-vDPV1LDXGIwjU5/gMUtHbn/WAmwRmOgkQpiq+Rm4d/BPTsdfpIUpvi2xVET6z85W'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>The complete logic of Block Spam</title>
@@ -53,7 +52,7 @@
         --third: #fdebd3; --third-line: #b35a00;
         --click: #f0eef6; --click-line: #75669c;
         --good: #2c7a4b; --good-ground: #dff1e5; --bad: #b0413a; --bad-ground: #fae3e0;
-        --pale: #cdd2d9; --pale-text: #6f767e; --halo: #b9d0f6; --found: #ffe69a;
+        --pale: #cdd2d9; --pale-text: #6f767e; --halo: #b9d0f6;
         --_w: 650; --pele-font: -apple-system, "Segoe UI", system-ui, sans-serif;
     }
     @media (prefers-color-scheme: dark) {
@@ -64,15 +63,14 @@
             --third: #46300f; --third-line: #eda94e;
             --click: #2e2a3c; --click-line: #a99bd0;
             --good: #6cc68c; --good-ground: #1c3a28; --bad: #ec8d84; --bad-ground: #452321;
-            --pale: #3a4149; --pale-text: #979ea7; --halo: #2b4a7c; --found: #6a5212;
+            --pale: #3a4149; --pale-text: #979ea7; --halo: #2b4a7c;
         }
     }
     * { box-sizing: border-box; }
     html, body { margin: 0; height: 100%; overflow: hidden; }
     body { background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif; }
     a { color: var(--link); }
-    button, input { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 4px 10px; }
-    button { cursor: pointer; }
+    button { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
     :focus-visible { outline: 3px solid var(--link); outline-offset: 2px; }
 
     #view { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; outline: none; user-select: none; -webkit-user-select: none; }
@@ -148,23 +146,6 @@
     .gap { fill: none; stroke: var(--ground); stroke-width: 9px; }
     .came { pointer-events: none; } .came rect { fill: var(--panel); stroke: var(--link); stroke-width: 1.5px; } .came text { fill: var(--text); font-size: 13px; font-family: var(--pele-font); } .came .step { font-weight: 700; }
 
-    #top { position: fixed; top: 0; left: 0; right: 0; display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: center; justify-content: space-between; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--rule); z-index: 5; }
-    #top h1 { margin: 0; font-size: 16px; line-height: 1.3; }
-    #keys, body:has(#view :focus-visible) #how { display: none; }
-    body:has(#view :focus-visible) #keys { display: block; }
-    #top p { margin: 0; font-size: 13px; line-height: 1.35; color: var(--soft); }
-    #tools { display: flex; gap: 6px; }
-    #tools button { white-space: nowrap; }
-    #begin { font-weight: 600; }
-    #finder { position: relative; }
-    #search { width: 210px; }
-    #found { position: absolute; top: calc(100% + 6px); right: 0; width: min(400px, calc(100vw - 20px)); max-height: min(440px, calc(100vh - 130px)); overflow: auto; background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; box-shadow: 0 8px 30px rgb(0 0 0 / .25); }
-    #count { margin: 0; padding: 6px 12px; font-size: 12.5px; border-bottom: 1px solid var(--rule); }
-    #hits { margin: 0; padding: 4px; list-style: none; }
-    #hits li { padding: 5px 8px; border-radius: 6px; cursor: pointer; line-height: 1.35; }
-    #hits li:is(:hover, [aria-selected="true"]) { background: var(--group); }
-    #hits li[aria-selected="true"] { outline: 2px solid var(--link); outline-offset: -2px; }
-    #hits small { display: block; color: var(--soft); font-size: 12px; }
     #legend { position: fixed; left: 10px; bottom: 8px; max-width: calc(100vw - 20px); padding: 5px 10px; background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; font-size: 12px; color: var(--soft); z-index: 2; }
     body:has(#panel:not([hidden])) #legend { max-width: calc(100vw - 440px); }
     #legend summary { cursor: pointer; }
@@ -178,7 +159,7 @@
     i.at-local { background: var(--local); border: 1.5px solid var(--local-line); } i.at-server { background: var(--server); border: 1.5px dashed var(--server-line); }
     i.at-third { background: var(--third); border: 2.5px solid var(--third-line); } i.at-click { background: var(--click); border: 1.5px dotted var(--click-line); }
 
-    #panel { position: fixed; top: 66px; right: 10px; width: 400px; max-height: calc(100vh - 76px); overflow: auto; padding: 0 16px 12px; background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; box-shadow: 0 8px 30px rgb(0 0 0 / .25); user-select: text; z-index: 4; }
+    #panel { position: fixed; top: 10px; right: 10px; width: 400px; max-height: calc(100vh - 20px); overflow: auto; padding: 0 16px 12px; background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; box-shadow: 0 8px 30px rgb(0 0 0 / .25); user-select: text; z-index: 4; }
     #panel header { position: sticky; top: 0; z-index: 1; display: flex; gap: 10px; align-items: start; justify-content: space-between; margin: 0 -16px; padding: 10px 16px 4px; background: var(--panel); }
     #panel h2 { margin: 2px 0; font-size: 17px; line-height: 1.3; outline: none; }
     #panel header button { flex: none; }
@@ -192,23 +173,12 @@
     .box dd { margin: 0 0 7px; overflow-wrap: anywhere; }
     .box ul { margin: 0; padding-left: 18px; }
     .box code { font-size: 12.5px; }
-    .box mark { background: var(--found); color: inherit; border-radius: 3px; }
-    .box .found { background: var(--found); border-radius: 4px; box-shadow: 0 0 0 3px var(--found); }
     .weak { border-left: 3px solid var(--third-line); padding-left: 9px; }
     /* For screen readers only. */
     #text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: normal; }
     [hidden] { display: none !important; }
     @media (max-width: 760px) {
         #panel { top: auto; bottom: 0; left: 0; right: 0; width: auto; max-height: 55vh; border-radius: 12px 12px 0 0; }
-        #top h1 { font-size: 14px; }
-        #top p { font-size: 12px; }
-        #tools { width: 100%; }
-        #finder { flex: 1; }
-        #search { width: 100%; }
-        #finder { position: static; }
-        #found { left: 10px; right: 10px; width: auto; top: calc(100% + 4px); }
-        #tools button { padding: 4px 8px; }
-        #begin span { display: none; }
         #openSigns { display: block; }
         /* Here a title moves along, also over an arrow. */
         .title { paint-order: stroke; stroke: var(--ground); stroke-width: 10px; stroke-linejoin: round; }
@@ -217,18 +187,7 @@
 </style>
 </head>
 <body>
-<header id="top">
-    <div><h1>The complete logic of Block Spam <span id="version"></span></h1><p id="how">Start at "email incoming" and follow the thick line. Click an area to read it, click a box for details. Drag to move, scroll or pinch to zoom.</p><p id="keys" aria-hidden="true">Right: follow the main answer. Then up and down: its other answers. Left: back. Enter: details. Escape: close them.</p></div>
-    <div id="tools">
-        <button type="button" id="begin">Start<span>: email incoming</span></button>
-        <div id="finder">
-            <input id="search" type="search" role="combobox" aria-expanded="false" aria-controls="hits" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Find a box (press /)" aria-label="Find a box or the words on an arrow. Shortcut: slash">
-            <div id="found" hidden><p id="count" role="status"></p><ul id="hits" role="listbox" aria-label="Boxes and arrows found"></ul></div>
-        </div>
-        <button type="button" id="out" aria-label="Zoom out">−</button><button type="button" id="in" aria-label="Zoom in">+</button><button type="button" id="fit" aria-label="Fit: show the whole graph">Fit</button>
-    </div>
-</header>
-<svg id="view" tabindex="-1" role="group" aria-label="The complete logic of Block Spam as one graph. At a question, arrow right follows the main answer, then up and down change to its other answers. Arrow left goes back. Enter opens the details, Escape closes them. The same as text stands at the end of the page.">
+<svg id="view" tabindex="-1" role="group" aria-label="The complete logic of Block Spam as one graph. At a question, arrow right follows the main answer, then up and down change to its other answers. Arrow left goes back. Enter opens the details. Escape closes them, and then shows the whole graph. The same as text stands at the end of the page.">
     <g id="world"><g id="areas" aria-hidden="true"></g><g id="halo" aria-hidden="true"></g><g id="between" aria-hidden="true"></g><g id="titles" aria-hidden="true"></g><g id="drawn"></g><g id="words" aria-hidden="true"></g></g>
 </svg>
 <details id="legend"><summary>What the signs mean</summary><ul id="signs" class="signs"></ul></details>
@@ -286,7 +245,6 @@
         {"title":"A sender joins the white list","text":"Because you wrote to the sender, or trusted the sender by hand. Also after two confirmed passes, if you switched on \"Trust senders whose mail passes\"."}
       ],
       "keys": ["entries"],
-      "words": "whitelist, allowlist, allow, safe senders, contacts, address book, friends, trusted",
       "src": [["src/core/lists.ts", "addEntry"], ["src/core/state.ts", "saveEntries"], ["src/core/state.ts", "whiteAdded"]]
     },
     {
@@ -297,7 +255,6 @@
       "role": "store",
       "where": "local",
       "text": "People and companies you blocked, by hand or with a list you imported, and senders whose mail an AI service scored as spam while your mail server confirmed who they are. The second such sender at one company can put the whole company here.",
-      "words": "blacklist, blocklist, denylist, ban, banned, blocked senders, blocked",
       "src": [["src/core/lists.ts", "addEntry"]]
     },
     {
@@ -316,7 +273,6 @@
       ],
       "api": ["messages.move"],
       "reasons": ["forward-unresolved", "encrypted", "unreadable", "excluded", "excluded-elsewhere", "exclusion-unknown", "exclusion-unread"],
-      "words": "false positive, stays, left alone, not touched",
       "src": [["src/core/decision.ts", "decideMessage"], ["src/core/engine.ts", "handlePage"], ["src/core/decision.ts", "leaveBarred"], ["src/core/decision.ts", "barredReason"], ["src/core/decision.ts", "unsafe"], ["src/core/decision.ts", "noVerdict"], ["src/core/engine.ts", "restoreReply"], ["src/core/engine.ts", "moveLogged"], ["src/core/engine.ts", "runCommand"]]
     },
     {
@@ -332,7 +288,6 @@
         {"title":"Not found: it stays in Spam","text":"You can move it back in the Log or by hand."}
       ],
       "api": ["messages.move"],
-      "words": "junk folder, trash, bulk mail, delete my mail, lost mail, missing mail, where is my mail",
       "src": [["src/core/move.ts", "moveMessages"], ["src/core/engine.ts", "restoreReplies"], ["src/tb/mail.ts", "move"], ["src/core/engine.ts", "runCommand"]]
     },
     {
@@ -380,7 +335,6 @@
       "parts": [
         {"title":"Step 1: scan your sent mail","text":"You start it. Thunderbird reads the lists of your Sent folders, and the people you wrote to join the white list. Nothing is sent to an AI service.","limit":"You can set a first and a last date. What was learned is stored every 5 seconds, so a cancelled scan keeps it."}
       ],
-      "words": "contacts, import contacts, learn, sent folder, history",
       "src": [["src/core/engine.ts", "scan"], ["src/background.ts", "beginScan"]]
     },
     {
@@ -539,7 +493,6 @@
       "where": "local",
       "text": "Protection is off after installation. It can also be off for one account. An account added later waits for the scan of its own Sent folder first, once you have completed a first scan. One without a Sent folder waits until you choose one or protect it yourself. Watched are the Inbox of each account and folders you added. From an account without protection nothing goes to an AI service by itself, only what you select for a test.",
       "limit": "This is asked again before each later step, so switching protection off stops a decision that is already running.",
-      "words": "turn off, disable, pause, enable, activate, only one account",
       "src": [["src/core/folders.ts", "resolveProtectedFolders"], ["src/core/folders.ts", "accountProtected"], ["src/core/engine.ts", "monitors"]]
     },
     {
@@ -666,7 +619,6 @@
         {"title":"To Spam, nobody is listed, no AI","text":"This is decided by the shape of the message alone, also when one of the names is on your white list. It moves through the last steps in 9.","weak":"A real message with two authors, which is allowed but very rare, goes to Spam too. Its row in the Log moves it back."}
       ],
       "reasons": ["several-authors-spam"],
-      "words": "spoof, fake sender, two senders, more than one sender",
       "src": [["src/core/forward.ts", "fromOfSeveral"], ["src/core/decision.ts", "decideMessage"]]
     },
     {
@@ -688,7 +640,6 @@
       "where": "local",
       "text": "You can name mailboxes that only pass on mail of others. For their mail the original sender counts, never the trust of the mailbox.",
       "limit": "None is named unless you add one.",
-      "words": "forwarding, redirect, alias, forwarded mail",
       "src": [["src/core/forward.ts", "resolveEffectiveSender"], ["src/core/settings.ts", "defaultSettings"]]
     },
     {
@@ -731,7 +682,6 @@
         {"title":"A message cannot be read","text":"Its headers, its structure or its text do not come from Thunderbird.","limit":"Normally 8 tries in about a day when the checks run, each for at most 30 seconds.","weak":"When only the text is missing after the last try, the message can be sent without it: the addresses, the subject and the date. Then only a score above your limit moves it, and nobody is listed either way."}
       ],
       "reasons": ["unreadable", "arrival-unread", "ai-text-unread"],
-      "words": "offline, not loaded, download, error",
       "src": [["src/core/recent.ts", "UNREADABLE_WAITS_MS"], ["src/core/recent.ts", "unreadableDue"], ["src/core/decision.ts", "unreadableDetail"], ["src/core/recent.ts", "UNREADABLE_TRIES"], ["src/core/decision.ts", "payload"]]
     },
     {
@@ -821,7 +771,6 @@
         {"title":"A host and its company, by example","text":"When From ends in news.example.com, that is the host, and the company's domain is example.com. A DMARC failure for news.example.com says nothing about mail from example.com. A signature of example.com also confirms an address at news.example.com, but one of news.example.com does not confirm an address at example.com."},
         {"title":"Did a mail server say the sender failed its check?","text":"Anybody can write any address into From. So an address on your white list is compared with what your mail server wrote into the message about its sender."}
       ],
-      "words": "spoof, spoofing, phishing, fake sender, forged, impersonation, fraud, scam, authentication, Authentication-Results",
       "src": [["src/core/authResults.ts", "serverWord"], ["src/core/decision.ts", "failedVerification"], ["src/core/authResults.ts", "trustFailure"]]
     },
     {
@@ -879,7 +828,6 @@
       "where": "local",
       "text": "Failed means, in the newest check: DMARC failed for exactly the host in From, or without naming a host. A failure that names another host, also of the same company, does not count. Or, when there is no DMARC result about that host or only \"none\", SPF failed for the sender's company domain, and neither a valid signature of that domain nor a forwarder your server trusts spoke for it. In an older check that follows it directly in your server's name only a failed DMARC counts, and then the message is in doubt.",
       "limit": "Softer results such as softfail, neutral or none do not count as a failure.",
-      "words": "spoof, spoofing, fake sender, forged, phishing, not authenticated",
       "src": [["src/core/authResults.ts", "failedDmarc"], ["src/core/authResults.ts", "failedSpf"]]
     },
     {
@@ -966,7 +914,6 @@
         {"title":"A message of somebody you trust","text":"A copy in this account, in any folder, whose every author is on the white list for this account, is no forwarding mailbox of yours and does not fail the check of 4."}
       ],
       "reasons": ["reply-unchecked"],
-      "words": "reply, answer, conversation, thread",
       "src": [["src/core/decision.ts", "learnRepliedTo"], ["src/core/decision.ts", "CHECK_TRIES"], ["src/core/recent.ts", "MessageTries"], ["src/core/learning.ts", "sentCopyByUser"]]
     },
     {
@@ -1002,7 +949,6 @@
         {"title":"Stays, not sent","text":"The Log offers Block and Trust for the sender. For a trusted address that your server failed it only offers to move the message."}
       ],
       "reasons": ["reply-to-own", "reply-in-trusted-thread"],
-      "words": "reply, answer, conversation, thread, private conversation",
       "src": [["src/core/decision.ts", "keptAsReply"], ["src/core/settings.ts", "neverSendReplies"], ["src/core/decision.ts", "decideMessage"]]
     },
     {
@@ -1063,7 +1009,6 @@
       "where": "local",
       "text": "Block Spam looks at the structure of the message without decrypting anything. Encrypted parts are never sent. When readable text stands outside of them, only that text can go.",
       "limit": "When this cannot be told, the message waits: 8 tries within about a day. Then it stays and is not sent.",
-      "words": "PGP, OpenPGP, S/MIME, GPG, encryption, decrypt",
       "src": [["src/core/decision.ts", "encryption"], ["src/core/decision.ts", "typesEncryption"]]
     },
     {
@@ -1079,7 +1024,6 @@
         {"title":"A limit is reached","text":"300 messages an hour or 2,000 a day: there is no verdict, and the message does not wait for the limit to end. The quota of a service is another matter: when that service is back within 2 minutes and no other one answers, the message waits for it."}
       ],
       "reasons": ["ai-limit", "ai-limit-day"],
-      "words": "cost, price, bill, money, spending, rate limit, expensive",
       "src": [["src/core/recent.ts", "ScoringCeiling"]]
     },
     {
@@ -1105,7 +1049,6 @@
       "parts": [
         {"title":"Take out what looks secret","text":"In the subject and the text: one-time codes, a password after its label, numbers with 6 or more digits in one piece or 9 or more in groups (bank accounts, cards, phone numbers), and long random strings. In links: random parts of the path, mail addresses, a code after a word such as reset, and everything after ? or #, except the name of a site it leads on to. Dates, times and recognisable amounts stay.","weak":"These are patterns, and they miss things: a number in groups with fewer than 9 digits, a long number next to a currency, a password without a label, a short code in a short link. Names, prices, health details and mail addresses in the text are not taken out at all."}
       ],
-      "words": "privacy, redact, anonymize, mask, PIN, 2FA, one-time code, bank account, IBAN, credit card, personal data, attachment",
       "src": [["src/core/payload.ts", "buildPayload"], ["src/core/decision.ts", "payload"], ["src/core/payload.ts", "withoutSecrets"], ["src/core/payload.ts", "linkWithoutSecrets"]]
     },
     {
@@ -1117,7 +1060,6 @@
       "where": "local",
       "text": "Attachments and pictures, Cc and Bcc, other headers, other messages, your lists as such, your settings apart from the prompt, the model and the effort, the Log, the name of the account. Encrypted parts are never decrypted or sent.",
       "weak": "Cc, Bcc and the other headers are only searched for people excluded from AI, see 7. Text that quotes an earlier message is part of the text and goes with it. For mail with a trusted address that your server failed or could not check, the service is told that you want mail from that sender and that the server could not confirm it. So it learns that this one sender is on your white list.",
-      "words": "privacy, attachments, files, photos, pictures, documents, contacts, what stays private",
       "src": [["src/core/payload.ts", "buildPayload"], ["src/core/decision.ts", "holdsSealed"]]
     },
     {
@@ -1163,7 +1105,6 @@
       "where": "local",
       "text": "Each one decides for itself, with its own lists and its own AI services.",
       "weak": "Both can send the same new message to an AI service, when neither has moved it yet. Something you blocked on one computer is still unknown on the other.",
-      "words": "sync, two computers, laptop, phone, second device",
       "src": [["src/core/engine.ts", "handleNewMail"]]
     },
     {
@@ -1255,7 +1196,6 @@
         {"title":"Another add-on does not answer","text":"So it is not known whether somebody in the message is excluded from AI.","limit":"Normally 5 tries."}
       ],
       "reasons": ["exclusion-unknown"],
-      "words": "confidential, privacy, clients, never send this person, exclude, exception",
       "src": [["src/tb/others.ts", "exclusion"], ["src/core/mentioned.ts", "mentionedIn"], ["src/tb/others.ts", "ask"], ["src/core/decision.ts", "leaveBarred"]]
     },
     {
@@ -1308,7 +1248,6 @@
         {"title":"The effort: how long the model thinks","text":"The newest model of a family always gets one: the one you chose, else Medium, for most Gemini families High. An own model ID and every other server get one only when you chose it. One exception: a Claude service with a key from an earlier version keeps the Medium it always got. Decision services take none.","limit":"From None or Minimal, which only some families know, to Max. A model that does not know the chosen effort gets the nearest lower one, or its lowest. The menu shows the one that is sent.","weak":"A higher effort needs more time. Block Spam does not wait longer for it by itself: you set that time."},
         {"title":"What the default prompt asks for","text":"As spam counts every newsletter and mass mailing, also from a company where you signed up or buy, a notice a company sends to all its customers, such as new terms or a price list, cold offers, scams and phishing. Not as spam count messages about your own order, invoice, payment or booking, notices about your own account, somebody who asks about your products or for an offer, personal messages, and anything unclear that is no marketing.","weak":"This is an instruction and no guarantee. You can change it in the settings, and your own prompt then goes instead of it."}
       ],
-      "words": "what leaves my computer, what is sent, upload, privacy, cloud, prompt, prompt injection, newsletter, marketing, advertising, ads, unsubscribe, subscription mail, GPT, LLM",
       "src": [["src/core/decision.ts", "scorePayload"], ["src/core/chain.ts", "runChain"], ["src/core/score.ts", "llmPayload"], ["src/core/score.ts", "fixedInstructions"], ["src/core/payload.ts", "buildPayload"], ["src/core/payload.ts", "BODY_LIMIT"], ["src/core/payload.ts", "ADDRESS_LIMIT"], ["src/ai/http.ts", "postMail"], ["src/ai/newest.ts", "effortOf"], ["src/core/chain.ts", "outputRoom"], ["src/ai/http.ts", "withAnswerTime"], ["src/core/settings.ts", "DEFAULT_PROMPT"]]
     },
     {
@@ -1331,7 +1270,6 @@
       "unless": "unless the service runs on this computer. Even then that program may send it on",
       "text": "Your IP address, as with any connection. That it comes from Thunderbird, and its main version. Your key or sign-in for the service, if it needs one. This is what Block Spam sets itself. Thunderbird can add more, such as the address of the add-on in this profile, which holds a random number. Whether every service gets that one cannot be seen in the code of Block Spam.",
       "limit": "Block Spam adds no cookies, no referrer, no operating system and no list of your languages. Redirects are not followed. Two exceptions: OpenAI's sign-in page is a normal web page and sees what any page sees, and for the Claude subscription the program Claude Code makes the request and adds the date and the email address of your Claude account.",
-      "words": "IP address, tracking, fingerprint, headers, user agent, metadata",
       "src": [["src/ai/http.ts", "privateInit"], ["src/ai/http.ts", "requestUserAgent"]]
     },
     {
@@ -1344,7 +1282,6 @@
       "text": "Also when the model refused to answer. When the time is up, Block Spam ends the request and asks the next service. For the Claude subscription it only stops waiting. Only a service that was too slow rests, for 2 minutes, and only once another one gave the score. Its settings and the Log say that it answered too slowly, and after how many seconds.",
       "limit": "15 seconds unless you change it, from 5 to 180. For the Claude subscription that time also covers the question whether it is ready. The same for every service, every effort, every place in your order and for tests. Lists of models and sign-ins are waited for 30 seconds.",
       "weak": "The slow service may have the message already.",
-      "words": "timeout, offline, no internet, slow, waiting, how long, delay, server down",
       "src": [["src/core/chain.ts", "SLOW_REST_MS"], ["src/ai/http.ts", "withAnswerTime"], ["src/core/settings.ts", "ANSWER_SECONDS"]]
     },
     {
@@ -1356,7 +1293,6 @@
       "where": "local",
       "text": "The service rests, and the next one is asked. When no other one answers and it is back within 2 minutes, the message waits for it. Its settings say that its limit is reached, and until when it rests.",
       "limit": "As long as the service says, at most 24 hours. 10 minutes when it says nothing.",
-      "words": "cost, limit reached, out of credit, rate limit, too many requests",
       "src": [["src/core/chain.ts", "cooldownMs"], ["src/ai/http.ts", "statusError"]]
     },
     {
@@ -1402,7 +1338,6 @@
       "role": "step",
       "where": "local",
       "text": "It gets no more mail until you save it again, until its test passes, or, for a ChatGPT plan, until you sign in again. After a request for a tool only saving helps. After it scored a normal email as spam, signing in again does not help either. A notification tells you once when this happens in the background while protection is on. The Overview says it in any case. A service whose consent or permission you withdrew is stopped in the same way, and so is one that scores a normal email as spam too: after 20 scores above your limit in a row, or at a test when both samples get the same score above your limit.",
-      "words": "wrong key, invalid key, disabled, broken, does not work, error",
       "src": [["src/core/chain.ts", "onHold"], ["src/background.ts", "updateAttention"], ["src/core/chain.ts", "callsAllSpam"], ["src/core/chain.ts", "countSpam"]]
     },
     {
@@ -1418,7 +1353,6 @@
       "parts": [
         {"title":"Block Spam on this computer","text":"All requests of the add-on itself go through one function. The exception is the sign-in page of OpenAI: it opens as a normal web page, in a Thunderbird tab or in your browser, when you start a sign-in. Thunderbird talks to your mail server as always, also when Block Spam reads or moves a message."}
       ],
-      "words": "cost, price, free, paid, third party, GDPR, retention, training, privacy policy, who gets my mail, provider, cloud",
       "src": [["src/ai/presets.ts", "PRESETS"], ["src/background.ts", "httpFetch"]]
     },
     {
@@ -1555,7 +1489,6 @@
       "limit": "http is allowed only for localhost and 127.0.0.1. Ports 11434, 1234 and 8000 are suggested.",
       "weak": "Block Spam cannot see what that program does with it. A local bridge to a cloud service sends it on.",
       "hosts": ["localhost"],
-      "words": "offline, self hosted, local model, no cloud, privacy, free, without internet",
       "src": [["src/ai/presets.ts", "PRESETS"], ["src/ai/http.ts", "isLoopbackHost"]]
     },
     {
@@ -1569,7 +1502,6 @@
       "limit": "The answer comes back to http://127.0.0.1:1455 on your computer. An attempt ends after 15 minutes. A sign-in whose end OpenAI did not confirm is ended again at each start.",
       "weak": "After a sign-in in a Thunderbird tab you stay logged in at OpenAI inside Thunderbird until you remove its cookies. That page can load things from other addresses, as any web page can.",
       "hosts": ["auth.openai.com"],
-      "words": "login, log in, password, account, OAuth",
       "src": [["src/ai/chatgptAuth.ts", "beginSignIn"], ["src/ai/chatgptAuth.ts", "ISSUER"], ["src/ai/chatgptAuth.ts", "revokeSession"]]
     },
     {
@@ -1580,7 +1512,6 @@
       "role": "end",
       "where": "local",
       "text": "The code holds no telemetry, no analytics, no tracking and no report of errors, and no address of the author that it sends anything to. It has no update check of its own. Only pages that you open yourself, such as Buy me a coffee, lead to the author.",
-      "words": "telemetry, analytics, tracking, statistics, spying, data collection, phone home, developer, crash report",
       "src": [["src/background.ts", "httpFetch"]]
     },
     {
@@ -1629,7 +1560,6 @@
       "text": "The message stays where it is, whatever is asked below. Later mail of the same sender is scored again unless the sender is trusted or blocked by then. With \"Trust senders whose mail passes\" on, the second confirmed pass already puts the address on the white list. A digest of the sender is kept, also in observation mode, so that a later verdict does not block somebody whose mail once passed.",
       "limit": "At most 5,000 digests of addresses and 5,000 of domains.",
       "reasons": ["ai-below"],
-      "words": "newsletter, false negative, missed spam, not detected",
       "src": [["src/core/recent.ts", "PassedIndex"]]
     },
     {
@@ -1676,7 +1606,6 @@
       "text": "An AI verdict puts only a confirmed sender on the black list. Otherwise a forged message could block a real company.",
       "limit": "Confirmed means: a valid DKIM signature of the very host in From or of a domain above it in the same company, or SPF for it when DMARC passed. A signature of another host of the company, beside it or below it, is not enough, and neither is DMARC alone. The sender is not confirmed, also with a good signature, when the check gives any DMARC result other than pass, also \"none\", when its DMARC results are only about another host than the one in From, when a second check in the server's name follows directly below, or when the check cannot be read as your server wrote it (see 4). A check that names no server, or one of another server, confirms nobody.",
       "reasons": ["ai-unverified"],
-      "words": "spoof, authenticated, verified, genuine, real sender, signature",
       "src": [["src/core/authResults.ts", "checkSender"], ["src/core/authResults.ts", "coversHost"]]
     },
     {
@@ -1739,7 +1668,6 @@
         {"title":"The answer was cut off: no other service is asked","text":"It would most likely cost as much there. The message counts as mail without a verdict. The service is then asked with a built-in sample, and what follows for it is the same as at \"Is the service itself the problem?\" in 7: it can go on, rest or be stopped."}
       ],
       "reasons": ["no-ai", "ai-failed", "ai-off-account", "ai-limit", "ai-limit-day", "ai-cut-off"],
-      "words": "no AI, offline, no internet, without AI, unsure, undecided",
       "src": [["src/core/decision.ts", "noVerdict"], ["src/core/chain.ts", "CUT_OFF_DIAGNOSTICS"]]
     },
     {
@@ -1822,7 +1750,6 @@
       "parts": [
         {"title":"What the Log says","text":"What would have happened."}
       ],
-      "words": "dry run, try out, trial, test mode, simulate, preview",
       "src": [["src/core/decision.ts", "finish"], ["src/core/settings.ts", "observation"]]
     },
     {
@@ -1860,7 +1787,6 @@
       "role": "step",
       "where": "server",
       "text": "Thunderbird moves the message. With IMAP it moves on your mail server, so your phone sees it too.",
-      "words": "IMAP, phone, delete, delete my mail",
       "src": [["src/tb/mail.ts", "move"]]
     },
     {
@@ -1890,7 +1816,6 @@
         {"title":"A screening folder created","text":"Only when you press the button."}
       ],
       "api": ["messages.move", "folders.create"],
-      "words": "quarantine, review folder, hold, pending",
       "src": [["src/core/decision.ts", "targetOf"], ["src/background.ts", "createScreeningFolder"]]
     },
     {
@@ -1929,7 +1854,6 @@
       "text": "When it is a reply as in 5 and replies are kept away from AI services, or when the sender is on the white list by now and passes the check of 4. Only the block of an AI verdict that moved this message is removed. That can be the verdict on an earlier message of the same sender that is still looked at, and it must be the very entry that verdict made.",
       "limit": "The first copy of the message found in Spam or the screening folder is moved, and only when nothing else blocks the sender. A sender you blocked by hand stays blocked. When the message cannot be moved, the block is put back, and Block Spam looks again until the 10 minutes are over.",
       "reasons": ["reply-found", "whitelisted"],
-      "words": "restore, recover, false positive, not spam, wrongly moved",
       "src": [["src/core/engine.ts", "restoreReply"], ["src/core/engine.ts", "sweepOnce"]]
     },
     {
@@ -1957,7 +1881,6 @@
       ],
       "keys": ["logMeta", "log:"],
       "reasons": ["ai-server-learning", "sender-unparsed"],
-      "words": "history, record, audit, what happened, why was this moved, subject",
       "src": [["src/core/state.ts", "appendNow"], ["src/core/log.ts", "appendLog"], ["src/core/state.ts", "clearLog"]]
     },
     {
@@ -1973,7 +1896,6 @@
         { "title": "What the Overview warns about", "text": "An AI service that is on, or mail without a verdict that would be moved, before your sent mail was scanned, also while protection is off. An account that is not protected because it waits for its scan, a missing Spam or screening folder, a folder that is gone or could not be read, exclusions from another computer that could not be read, an AI service that is stopped, no service that works for more than the next 2 minutes, a limit that is reached, a consent from before Thunderbird asked for it, and forwards without their original sender that went to an AI service in the last 7 days." },
         {"title":"A folder is gone or cannot be read","text":"A watched, Sent or screening folder you chose that Thunderbird does not have any more: choose it again after it was renamed or moved. And a watched or Sent folder that the last check could not read, with the time it was last read.","limit":"A watched folder counts only where protection is on, a screening folder only while mail without a verdict is to go there.","weak":"Until then the mail in such a folder is not checked, and nobody is learned from such a Sent folder."}
       ],
-      "words": "alert, warning, notification, popup, message",
       "src": [["src/core/problems.ts", "findProblems"], ["src/background.ts", "updateAttention"], ["src/core/problems.ts", "missingFolders"], ["src/core/state.ts", "setUnreadFolders"], ["src/background.ts", "WISH_NOTIFICATION"], ["src/background.ts", "runCommand"]]
     },
     {
@@ -2059,7 +1981,6 @@
         { "title": "Entries of a file that are left out", "text": "With both kinds of import: a block of one of your own addresses or of your own company, an address that no sender can have, and an entry for an account that is not found here. The report names what was left out." },
         {"title":"An import that adds","text":"It brings entries into your lists. Mail of senders who are trusted now can come back from the screening folder. When the same address or domain stands on the other list here, for the same accounts, it changes to the list in the file, and the report names it. You can undo the import as long as its report is open. An entry you changed since then stays as it is. An entry that is on the same list here already stays as it was."}
       ],
-      "words": "import, upload a list, CSV, edit the list, remove an entry, unblock",
       "src": [["src/core/edit.ts", "manualEntry"], ["src/core/exportImport.ts", "applyImport"]]
     },
     {
@@ -2139,7 +2060,6 @@
       "where": "server",
       "text": "The entry is stored on this computer before anything moves. Older entries on the other list that would still decide are taken off, and the popup names them.",
       "limit": "Your own domain is never blocked as a whole, only the address.",
-      "words": "ban, shortcut, mark as spam, mark as junk, report spam",
       "src": [["src/core/commands.ts", "commandTarget"], ["src/core/state.ts", "saveEntriesOrPutBack"]]
     },
     {
@@ -2151,7 +2071,6 @@
       "where": "server",
       "text": "The entry is stored on this computer before anything moves. A message in any other folder stays there. From a row of the Log the message comes back only when that decision had really moved it, so not after observation mode and not when something else moved it.",
       "weak": "Trusting the sender of a forged message also lets later forgeries of that address through when your mail server does not check them.",
-      "words": "not spam, not junk, unblock, allow, false positive, restore",
       "src": [["src/core/commands.ts", "applyCommand"]]
     },
     {
@@ -2166,7 +2085,6 @@
       "parts": [
         {"title":"Nothing is moved when it is not clear","text":"When more than one copy fits, none is moved. When an entry was changed since, it stays as it is. You are told both."}
       ],
-      "words": "restore, revert, mistake, wrong, take back, recover, false positive",
       "src": [["src/core/engine.ts", "undoCommand"], ["src/core/engine.ts", "undoLogAction"], ["src/core/engine.ts", "matchingCopies"], ["src/core/engine.ts", "takeBack"]]
     },
     {
@@ -2191,7 +2109,6 @@
       "role": "start",
       "where": "local",
       "text": "The settings page opens. Protection is off and there is no AI service.",
-      "words": "setup, get started, begin, first steps",
       "src": [["src/background.ts", "onInstalled"], ["src/core/settings.ts", "defaultSettings"]]
     },
     {
@@ -2344,7 +2261,6 @@
       "where": "click",
       "text": "A pane in the settings says that Block Spam is free. Only a click on a link there opens something, in your browser: Ko-fi or Suppi, by the language you use, or the list of the author's add-ons at Thunderbird. Nothing about you or your mail is in the links.",
       "hosts": ["addons.thunderbird.net", "ko-fi.com", "suppi.pl"],
-      "words": "donate, donation, cost, price, free, paid",
       "src": [["src/options/support.ts", "supportUrl"], ["src/options/support.ts", "ADDONS_URL"]]
     },
     {
@@ -2359,7 +2275,6 @@
       "parts": [
         {"title":"Block Spam on this computer","text":"Lists, settings, keys and the Log stay in this Thunderbird profile."}
       ],
-      "words": "uninstall, remove the add-on, backup, encryption, where is my data, storage, database",
       "src": [["src/tb/store.ts", "BrowserStore"]]
     },
     {
@@ -2372,7 +2287,6 @@
       "text": "The address, the model and the effort, the newest model found, the key or the sign-in of each service, and its state. A ChatGPT sign-in that OpenAI did not confirm as ended is kept only to end it. For a ChatGPT plan also the email address of that account. A new key or a new sign-in forgets the newest model found.",
       "weak": "Keys and sign-ins are stored as plain text, because Thunderbird gives add-ons no safe for them. They are never in an export, in the raw data or in the Log.",
       "keys": ["accessPoints", "pendingSignIn", "pendingRevocations"],
-      "words": "password, API key, token, secret, credentials, login, stolen",
       "src": [["src/core/state.ts", "saveStagedAccessPoints"], ["src/core/exportImport.ts", "buildExport"]]
     },
     {
@@ -2467,7 +2381,6 @@
       "parts": [
         {"title":"An export file, carried by you","text":"The only way to bring lists and settings to another computer. Never in it: keys, sign-ins, the domains of your mail server and which accounts are protected.","weak":"It lists the people and companies you write to. Keep it as private as your mail.","limit":"Mark as read in Spam, the check every 5 minutes, the lock of new mail, how long an AI service is waited for and the language are in it too. When a file of an earlier version lacks them, they stay as they are here."}
       ],
-      "words": "backup, export, import, new computer, move to another computer, transfer, restore",
       "src": [["src/core/exportImport.ts", "buildExport"], ["src/core/rawData.ts", "rawDataWithoutSecrets"]]
     },
     {
@@ -2479,7 +2392,6 @@
       "where": "third",
       "text": "Deletes everything Block Spam stored in the profile, ends ChatGPT sign-ins at OpenAI, gives the permissions back and clears what you typed on the settings page. It does not move mail back, delete files you saved or log you out on OpenAI's own page. Removing the add-on deletes the data too, but it cannot end a sign-in at OpenAI.",
       "limit": "When OpenAI does not confirm the end of a sign-in, the page says so.",
-      "words": "uninstall, remove the add-on, delete my data, erase, wipe, start over, forget me, GDPR",
       "src": [["src/background.ts", "resetData"], ["src/background.ts", "releaseEverything"]]
     },
     {
@@ -2512,7 +2424,6 @@
       "text": "To read who sent a new message, and the recipients in Sent. Thunderbird hands over the whole message for that. Block Spam looks at the text when an AI service may be asked, to find the original sender of a forward, and before mail without a verdict is moved. Also the exclusions that AI Translator and AI Responder keep in their folders.",
       "weak": "This permission covers all mail in Thunderbird. What is really read is what this page shows.",
       "permissions": ["messagesRead"],
-      "words": "privacy, access, can it read my mail, spying",
       "src": [["src/tb/mail.ts", "fullMessage"], ["src/background.ts", "onNewMailReceived"]]
     },
     {
@@ -2646,7 +2557,6 @@
       "parts": [
         {"title":"Deleted, sent, forwarded or edited: never","text":"The code has no such call, and the add-on has no permission to delete or send."}
       ],
-      "words": "delete my mail, lose mail, send mail in my name, full access, hack, virus, passwords",
       "src": [["src/manifest.json", "permissions"], ["src/manifest.json", "optional_permissions"]]
     }
   ],
@@ -3140,10 +3050,8 @@ function writeTitle(part, letters) {
 function put(part, x, y) {
     Object.assign(part, { x, y });
     const group = draw("g", { class: "area", "data-area": part.item.id }, byId("areas"));
-    group.addEventListener("click", (event) => { if (k < 0.5) showArea(part); });
     draw("rect", { class: "ground", x, y, width: part.w, height: part.h, rx: 18 }, group);
     part.title = draw("text", { class: "title", "data-area": part.item.id }, byId("titles"));
-    part.title.addEventListener("click", () => showArea(part));
     const inner = draw("g", { transform: `translate(${x + (part.dx = Math.round(part.w - 2 * PAD - part.wide + sidesOf(part.item.id)[0] - sidesOf(part.item.id)[1]) / 2 + PAD)},${y + part.head})` }, byId("drawn"));
     inner.append(...part.svg.childNodes);
     for (const node of inner.querySelectorAll(".pele-node")) {
@@ -3603,9 +3511,9 @@ function show() {
     }
     moved = Math.abs(k - whole) > 1e-3;
 }
-/** The part of the window that the head of the page, the legend and the panel leave free: there the whole graph has to fit. */
+/** The part of the window that the legend and the panel leave free: there the whole graph has to fit. */
 function freeSpace() {
-    const y = byId("top").getBoundingClientRect().bottom + 4, edge = panel.hidden ? null : panel.getBoundingClientRect(), narrow = innerWidth <= NARROW;
+    const y = 4, edge = panel.hidden ? null : panel.getBoundingClientRect(), narrow = innerWidth <= NARROW;
     const low = narrow && edge !== null ? edge.top : byId("legend").getBoundingClientRect().top;
     return { x: 0, y, w: edge === null || narrow ? innerWidth : edge.left, h: Math.max(80, low - 4 - y) };
 }
@@ -3613,25 +3521,24 @@ const NARROW = 760; // as in the styles
 let asked = false; // the reader opened or folded the legend: from then on it stays as it was left
 /** The legend is open over the whole graph, and folds when a part of it is shown for reading: it would cover the lower end. */
 function legend(shown) { if (!asked) byId("legend").open = shown && innerWidth > NARROW; }
-function fit() {
+/** Shows the whole graph. `smooth`: the view moves there. */
+function fit(smooth = false) {
     legend(true);
     const free = freeSpace();
     whole = Math.min(free.w / size.w, free.h / size.h);
-    k = whole;
-    left = free.x + (free.w - size.w * k) / 2 - size.x * k;
-    top0 = free.y + (free.h - size.h * k) / 2 - size.y * k;
+    const toLeft = free.x + (free.w - size.w * whole) / 2 - size.x * whole, toTop = free.y + (free.h - size.h * whole) / 2 - size.y * whole;
+    if (smooth) { glide(whole, toLeft, toTop); return; }
+    [k, left, top0] = [whole, toLeft, toTop];
     show();
 }
-const READ = 1; // the scale for reading
-/** Goes to the first step of an incoming message, at a size that can be read. What was open or chosen before is left. `focus`: not when the page does it by itself, because the hint at the top would then be about keys. */
-function begin(focus = true) {
-    if (selected !== null) { history.pushState(null, "", "#"); route({ back: false }); }
+/** One step back: closes the details, and when none are open shows the whole graph. */
+function stepBack() {
+    if (selected !== null) { open(null); return; }
     light();
-    trail = [];
-    if (focus) nodes.get("incoming").focus({ preventScroll: true });
-    steer("incoming");
-    showArea(size.parts.get(boxes.get("incoming").area));
+    document.querySelector(".came")?.remove();
+    fit(true);
 }
+const READ = 1; // the scale for reading
 /** Shows one area at the size for reading, from its title and its first box on. */
 function showArea(part) {
     legend(false);
@@ -3668,19 +3575,15 @@ function glide(toK, toLeft, toTop) {
     };
     step(started);
 }
-/** Brings a box into the free part of the window: to its middle when it was asked for by name, and then not larger than all of it fits. `words`: those of an arrow, which have to be in view with it. Of a long bar the end of the arrow counts that leads there, else the nearest part. */
-function reach(id, centre, words = null) {
+/** Brings a box into the free part of the window: to its middle when it was asked for by name, and then not larger than all of it fits. Of a long bar the end of the arrow counts that leads there, else the nearest part. */
+function reach(id, centre) {
     if (centre || (goal?.[0] ?? k) >= 0.5) legend(false);
-    const item = at.get(id), free = freeSpace(), [nowK, nowLeft, nowTop] = goal ?? [k, left, top0], wide = Math.min(item.w, 420), room = (w, h) => Math.min(free.w / (w + 40), free.h / (h + 40));
-    const both = words === null ? null : { x: Math.min(item.x, words.x), y: Math.min(item.y, words.y), r: Math.max(item.x + item.w, words.x + words.w), b: Math.max(item.y + item.h, words.y + words.h) }, pair = both === null ? 0 : room(both.r - both.x, both.b - both.y);
-    const most = Math.max(0.5, pair >= 0.75 ? pair : room(BELT.has(id) ? names.get(id) : item.w, item.h)), toK = centre ? Math.min(most, Math.max(nowK, READ)) : nowK;
+    const item = at.get(id), free = freeSpace(), [nowK, nowLeft, nowTop] = goal ?? [k, left, top0], wide = Math.min(item.w, 420);
+    const most = Math.max(0.5, Math.min(free.w / ((BELT.has(id) ? names.get(id) : item.w) + 40), free.h / (item.h + 40))), toK = centre ? Math.min(most, Math.max(nowK, READ)) : nowK;
     const end = trail.at(-1)?.to === id ? edges.find((edge) => edge.from === trail.at(-1).link[0] && edge.to === id)?.points.at(-1)?.[0] : undefined;
     const x = BELT.has(id) ? Math.min(item.x + item.w - wide / 2, Math.max(item.x + wide / 2, end ?? (free.x + free.w / 2 - nowLeft) / nowK)) : item.x + item.w / 2, y = item.y + item.h / 2, sx = x * nowK + nowLeft, sy = y * nowK + nowTop, rx = (wide / 2) * nowK + 20, ry = (item.h / 2) * nowK + 20;
     if (!centre && sx - rx > free.x && sx + rx < free.x + free.w && sy - ry > free.y && sy + ry < free.y + free.h) return;
-    // With the words of an arrow: the middle of both, or all of the words and as much of the box as there is room for.
-    const into = (middle, low, high, half) => (high - low > 2 * half ? middle : Math.min(low + half, Math.max(high - half, middle)));
-    const mx = both === null ? x : pair >= 0.75 ? (both.x + both.r) / 2 : into(x, words.x - 12, words.x + words.w + 12, free.w / toK / 2), my = both === null ? y : pair >= 0.75 ? (both.y + both.b) / 2 : into(y, words.y - 12, words.y + words.h + 12, free.h / toK / 2);
-    glide(toK, free.x + free.w / 2 - mx * toK, free.y + free.h / 2 - my * toK);
+    glide(toK, free.x + free.w / 2 - x * toK, free.y + free.h / 2 - y * toK);
 }
 
 /* ---------- Details ---------- */
@@ -3711,7 +3614,7 @@ function fill(target, box, link, heading = "h3") {
     for (const [field, [one, many]] of Object.entries(IN_CODE)) if (box[field]) add(box[field].length === 1 ? one : many, el("code", {}, box[field].join(", ")));
     const uses = (side) => flow.links.filter((item) => item[side] === box.id && quiet(item));
     for (const [name, links, side] of [[box.role === "jump" ? "Goes on at" : "Leads to", nextOf(box.id), 1], ["Also", alsoOf(box.id), 1], ["Comes from", beforeOf(box.id), 0], ["Reads, stores or refers to", uses(0), 1], ["Read, filled or named by", uses(1), 0]])
-        if (links.length > 0) add(name, el("ul", {}, ...links.map((item) => el("li", { "data-way": `${item[0]} ${item[1]}` }, item[2] ? `${side === 1 ? item[2] : wordOf(item)}: ` : "", link(item[side], undefined, item)))));
+        if (links.length > 0) add(name, el("ul", {}, ...links.map((item) => el("li", {}, item[2] ? `${side === 1 ? item[2] : wordOf(item)}: ` : "", link(item[side], undefined, item)))));
     add("In the code", el("ul", {}, ...box.src.map(([file, name]) => el("li", {}, el("code", {}, name), " in ", link(null, file)))));
     target.append(list);
 }
@@ -3734,24 +3637,16 @@ function open(id) {
 }
 /** The open box was asked for again: its details begin at their top. */
 function readAgain() { panel.scrollTop = 0; if (readNext) byId("panelTitle").focus({ preventScroll: true }); readNext = false; }
-let wanted = null, answer = null, sought = null; // answer, sought: the arrow or the words a search found
-/** Where the words of an arrow stand on the surface. */
-function wordsAt([from, to]) {
-    const part = edges.find((edge) => edge.from === from && edge.to === to)?.parts.find((one) => one.matches(".label:not(.origin), .pele-edge-label, .sign"));
-    if (part === undefined || BELT.has(from)) return null;
-    const { x, y, width, height } = part.getBoundingClientRect();
-    return { x: (x - left) / k, y: (y - top0) / k, w: width / k, h: height / k };
-}
+let wanted = null; // the box that was asked for by name
 /** `by`: the link that was followed in the details, if it was one. */
 function go(id, by = null) {
     wanted = id;
     if (by !== null) { if (trail.at(-1)?.to !== selected) trail = []; trail.push({ box: selected, link: by, to: id }); }
     if (id !== selected) { open(id); return; }
-    reach(id, true, answer === null ? null : wordsAt(answer));
-    light(id, answer);
+    reach(id, true);
+    light(id);
     readAgain();
-    showFound(sought, answer);
-    wanted = answer = sought = null;
+    wanted = null;
 }
 
 const bands = { "is-lit": draw("g", {}), "is-near": draw("g", {}) };
@@ -3797,9 +3692,7 @@ function route({ back = true } = {}) {
     selected = boxes.has(id) ? id : null;
     panel.hidden = selected === null;
     for (const [name, node] of nodes) node.classList.toggle("is-selected", name === selected);
-    const found = answer, words = sought;
-    light(selected, found);
-    answer = sought = null;
+    light();
     if (selected === null) { if (before !== null && back) nodes.get(before).focus({ preventScroll: true }); return; }
     // The page before this one in the history is also one step back on the way.
     if (trail.at(-1)?.box === selected && trail.at(-1).to !== selected) trail.pop(); else if (trail.at(-1)?.to !== selected) trail = [];
@@ -3815,8 +3708,7 @@ function route({ back = true } = {}) {
     const { list, button } = signsHere();
     panel.replaceChildren(el("header", {}, el("h2", { id: "panelTitle", tabindex: "-1" }, box.label), button, close), list, body);
     panel.scrollTop = 0;
-    showFound(words, found);
-    reach(selected, wanted === selected || (goal?.[0] ?? k) < 0.5, found === null ? null : wordsAt(found));
+    reach(selected, wanted === selected || (goal?.[0] ?? k) < 0.5);
     steer(selected);
     wanted = null;
     if (readNext) byId("panelTitle").focus({ preventScroll: true });
@@ -3877,121 +3769,19 @@ function tellWay([from, to, word]) {
     rows.forEach((text, index) => { draw("text", { x: middle, y: top + 19 + index * 18, "text-anchor": "middle", ...(index < step.length ? { class: "step" } : {}) }, group).textContent = text; });
 }
 
-/* ---------- Search ---------- */
-
-/** Small words say nothing about what somebody looks for. */
-const SMALL = new Set("a about an and are at be by can do does for from has have how i if in is it its me my of on or our so that the their them then there they this to was what when where which who whose why will with you your".split(" "));
-const plain = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-/** What is looked for (two letters only as a word of their own): the words as they were typed, with or without a space or hyphen between them, and each of them alone, also in another form (delete, deleted). */
-function wanting(words) {
-    const text = words.trim().toLowerCase().replace(/[\s\u00a0]+/g, " ").replace(/[?!.,]+$/, ""), all = text.split(" "), some = all.filter((word) => !SMALL.has(word)), tight = text.replace(/[\s-]+/g, "");
-    const pieces = some.length > 0 ? some : all, alone = (word) => `(?<![\\p{L}\\d])${plain(word)}(?![\\p{L}\\d])`, stem = (word) => { const short = word.replace(/(?:ing|ed|es|s|e)$/, ""); return short.length >= 4 ? short : word; };
-    return { text, tight, whole: new RegExp(tight.length < 3 ? alone(text) : tight.length < 4 ? plain(text) : [...tight].map(plain).join("[\\s\\-]*"), "giu"), pieces: pieces.map((piece) => new RegExp(piece.length < 3 ? alone(piece) : plain(piece), "giu")), forms: pieces.map((piece) => new RegExp(`(?<![\\p{L}\\d])${plain(stem(piece))}[\\p{L}\\d]*`, "giu")) };
-}
-const holds = (pattern, text) => { pattern.lastIndex = 0; return pattern.test(text); };
-/** The sentences of a box, in the order of its details. */
-const sentences = (box) => [box.note, box.unless ? `${placeWords(box)}.` : undefined, box.text, box.fan, box.limit, box.weak, ...(box.parts ?? []).flatMap((part) => [part.title, part.text, part.limit, part.weak])].filter(Boolean);
-/** All boxes and all answers on the arrows with these words, the best first: in the name, then on an arrow, then among the other words for it, then in the line below the name, then in the details, and last in names of the code. */
-function search(words) {
-    const sought = wanting(words), { text, tight, whole, pieces, forms } = sought;
-    if (text === "") return [];
-    const inName = (name) => { const low = name.toLowerCase(); return low.replace(/[\s-]+/g, "") === tight ? 0 : low.startsWith(text) && holds(whole, name) ? 1 : holds(whole, name) ? 2 : pieces.every((piece) => holds(piece, name)) ? 3 : 9; };
-    const answers = flow.links.filter(([, , word, kind]) => word && kind !== "see").map((link) => { const rank = inName(wordOf(link)); return { link, rank: rank === 3 ? 5.5 : rank + 0.5 }; });
-    return [...answers, ...inOrder.map((box) => {
-        const read = sentences(box), more = box.words ?? "", area = AREAS.get(box.area).title, all = [box.label, more, area, ...read].join(" \n "), code = [...Object.entries(IN_CODE).flatMap(([field, [name]]) => (box[field] ?? []).map((one) => [name, one])), ...box.src.flatMap(([file, name]) => [["Named in the code", name], ["File of the code", file]])];
-        const named = inName(box.label), fact = code.find(([, one]) => holds(whole, one));
-        const rank = named < 9 ? named : more !== "" && (holds(whole, more) || pieces.every((piece) => holds(piece, more))) ? 3.7 : holds(whole, box.note ?? "") ? 4 : read.some((one) => holds(whole, one)) ? 5 : pieces.every((piece) => holds(piece, all)) ? 6 : forms.every((form) => holds(form, all)) ? 6.5 : fact !== undefined ? (fact[0].endsWith("the code") && box.src.flat().includes(fact[1]) ? 8 : 7) : 9;
-        if (rank < 3.5 || rank === 9) return { box, rank, around: "" };
-        if (rank >= 7) return { box, rank, around: `${fact[0]}: ${fact[1]}`, sought };
-        if (rank === 3.7) return { box, rank, around: read.length === 0 ? "" : excerpt(read[0], 0) };
-        // The sentence that has the words, or the most of them.
-        const marks = rank < 6 ? [whole] : rank === 6 ? pieces : forms, many = (one) => marks.filter((mark) => holds(mark, one)).length, best = read.reduce((first, one) => (many(one) > many(first) ? one : first), read[0] ?? "");
-        return { box, rank, around: many(best) === 0 ? excerpt(best, 0) : excerpt(best, best.search(marks.find((mark) => holds(mark, best)))), sought };
-    })].filter(({ rank }) => rank < 9).sort((one, two) => one.rank - two.rank);
-}
-/** Shows in the open details what a search found: the words, or the answer on an arrow. */
-function showFound(sought, link) {
-    for (const old of panel.querySelectorAll("mark")) old.replaceWith(...old.childNodes);
-    for (const old of panel.querySelectorAll(".found")) old.classList.remove("found");
-    let spot = null;
-    if (link !== null) { spot = panel.querySelector(`[data-way="${link[0]} ${link[1]}"]`); spot?.classList.add("found"); }
-    else if (sought !== null) {
-        const blocks = [...panel.querySelectorAll(".box :is(p, h3, li, dd > code)")], { whole, pieces, forms } = sought;
-        const exact = blocks.filter((block) => holds(whole, block.textContent)), marks = exact.length > 0 ? [whole] : blocks.some((block) => pieces.every((piece) => holds(piece, block.textContent))) ? pieces : forms, many = (block) => marks.filter((mark) => holds(mark, block.textContent)).length;
-        const best = blocks.reduce((first, block) => (many(block) > many(first) ? block : first), blocks[0]);
-        if (best === undefined || many(best) === 0) return;
-        spot = best;
-        const either = new RegExp(marks.map((mark) => mark.source).join("|"), "giu");
-        for (const block of exact.length > 0 ? exact : [best]) {
-            const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT), texts = [];
-            while (walker.nextNode()) texts.push(walker.currentNode);
-            for (const node of texts) {
-                const parts = [], text = node.data;
-                let done = 0;
-                for (const { 0: words, index } of text.matchAll(either)) if (words !== "") { parts.push(text.slice(done, index), el("mark", {}, words)); done = index + words.length; }
-                if (parts.length > 0) node.replaceWith(...parts, text.slice(done));
-            }
-        }
-    }
-    const words = spot?.querySelector("mark") ?? spot;
-    if (words !== null && words !== undefined) panel.scrollTop += words.getBoundingClientRect().top - panel.getBoundingClientRect().top - panel.querySelector("header").offsetHeight - 40;
-}
-/** The words around a place in a text. */
-function excerpt(text, place) {
-    const start = place < 30 ? 0 : text.indexOf(" ", place - 30) + 1, end = place + 60 >= text.length ? text.length : text.lastIndexOf(" ", place + 60);
-    return `${start > 0 ? "\u2026" : ""}${text.slice(start, Math.max(end, place + 1))}${end < text.length ? "\u2026" : ""}`;
-}
-function listenToSearch() {
-    const field = byId("search"), list = byId("hits"), found = byId("found");
-    let hits = [], chosen = -1;
-    const shut = () => { found.hidden = true; field.setAttribute("aria-expanded", "false"); field.removeAttribute("aria-activedescendant"); };
-    const choose = (index) => {
-        chosen = index;
-        [...list.children].forEach((item, place) => item.setAttribute("aria-selected", String(place === index)));
-        if (index < 0) { field.removeAttribute("aria-activedescendant"); return; }
-        field.setAttribute("aria-activedescendant", list.children[index].id);
-        list.children[index].scrollIntoView({ block: "nearest" });
-    };
-    const take = (index) => { const hit = hits[index]; if (hit === undefined) return; shut(); readNext = true; trail = []; answer = hit.link ?? null; sought = hit.sought ?? null; go(hit.link?.[0] ?? hit.box.id); };
-    const look = () => {
-        choose(-1);
-        hits = search(field.value);
-        if (field.value.trim() === "") { shut(); return; }
-        list.replaceChildren(...hits.map(({ box, around, link }, index) => {
-            const [name, where] = link === undefined ? [box.label, `${AREAS.get(box.area).title || "In the middle"}${around === "" ? "" : ` \u00b7 ${around}`}`] : [`\u2192 ${wordOf(link)}`, `Arrow from "${boxes.get(link[0]).label}" to "${boxes.get(link[1]).label}"`];
-            const item = el("li", { role: "option", id: `hit${index}`, "aria-selected": "false" }, name, el("small", {}, where));
-            item.addEventListener("pointerdown", (event) => event.preventDefault()); // The field keeps the focus until the click.
-            item.addEventListener("click", () => take(index));
-            return item;
-        }));
-        byId("count").textContent = hits.length === 0 ? "Nothing found" : `${hits.length} found. Enter opens the first, up and down choose.`;
-        found.hidden = false;
-        found.scrollTop = 0;
-        field.setAttribute("aria-expanded", String(hits.length > 0));
-    };
-    field.addEventListener("input", look);
-    field.addEventListener("focus", () => { if (field.value.trim() !== "") look(); });
-    field.addEventListener("blur", shut);
-    field.addEventListener("keydown", (event) => {
-        event.stopPropagation();
-        if (event.key === "Enter") { event.preventDefault(); if (found.hidden) look(); take(Math.max(0, chosen)); }
-        else if (event.key === "Escape") { event.preventDefault(); if (found.hidden) field.value = ""; shut(); }
-        else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && hits.length > 0) { event.preventDefault(); if (found.hidden) look(); choose(event.key === "ArrowDown" ? (chosen + 1) % hits.length : (chosen <= 0 ? hits.length : chosen) - 1); }
-    });
-}
-
 /* ---------- Start ---------- */
 
 function listen() {
     // Dragging moves the surface. Two fingers zoom. A press that did not move is a click.
     const fingers = new Map();
     let dragged = false, apart = 0;
-    view.addEventListener("pointerdown", (event) => { if (event.button !== 0) return; halt(); fingers.set(event.pointerId, [event.clientX, event.clientY]); if (fingers.size === 1) dragged = false; apart = 0; });
+    view.addEventListener("pointerdown", (event) => { if (event.button !== 0) return; fingers.set(event.pointerId, [event.clientX, event.clientY]); if (fingers.size === 1) dragged = false; apart = 0; });
     addEventListener("pointermove", (event) => {
         const last = fingers.get(event.pointerId);
         if (last === undefined) return;
         const dx = event.clientX - last[0], dy = event.clientY - last[1];
         if (!dragged && Math.hypot(dx, dy) < 4) return;
+        if (!dragged) halt(); // not before: the second press of a double click would stop the view on its way
         dragged = true;
         view.classList.add("dragging");
         fingers.set(event.pointerId, [event.clientX, event.clientY]);
@@ -4009,7 +3799,12 @@ function listen() {
         const rate = event.ctrlKey ? 0.01 : event.deltaMode === 1 ? 0.05 : 0.0022;
         zoom(Math.exp(-Math.max(-120, Math.min(120, event.deltaY)) * rate), event.clientX, event.clientY);
     }, { passive: false });
-    view.addEventListener("dblclick", (event) => { if (event.target.closest(".pele-node, .edge, .pele-edge") === null) zoom(1.8, event.clientX, event.clientY); });
+    // Seen from far a click on an area shows it for reading, and so does one on its title. Any other click on the empty ground is one step back. The second click of a double click does nothing.
+    view.addEventListener("click", ({ target, detail }) => {
+        const title = target.closest(".title"), area = title ?? (k < 0.5 ? target.closest(".area") : null);
+        if (detail > 1 || (title === null && target !== view && target.closest("#areas") === null)) return;
+        if (area === null) stepBack(); else showArea(size.parts.get(area.dataset.area));
+    });
     for (const [id, node] of nodes) {
         const box = boxes.get(id);
         node.setAttribute("tabindex", id === current ? "0" : "-1");
@@ -4038,32 +3833,26 @@ function listen() {
         point(node?.dataset.id ?? owner.get(part) ?? null);
     });
     view.addEventListener("pointerleave", () => point(null));
-    byId("out").addEventListener("click", () => zoom(1 / 1.4));
-    byId("in").addEventListener("click", () => zoom(1.4));
-    byId("fit").addEventListener("click", () => { halt(); fit(); });
-    byId("begin").addEventListener("click", () => begin());
     byId("legend").querySelector("summary").addEventListener("click", () => { asked = true; });
     byId("legend").addEventListener("toggle", () => { if (asked && !moved && goal === null) fit(); });
     addEventListener("keydown", (event) => {
-        if (event.key === "Escape" && selected !== null) { open(null); return; }
-        if (event.target.closest("input") !== null || event.metaKey || event.ctrlKey || event.altKey) return;
-        if (event.key === "/") { event.preventDefault(); byId("search").focus(); return; }
+        if (event.key === "Escape") { stepBack(); return; }
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
         if (event.target.closest("#panel") !== null) return;
         const move = { ArrowLeft: [90, 0], ArrowRight: [-90, 0], ArrowUp: [0, 90], ArrowDown: [0, -90] }[event.key];
         if (move !== undefined) { event.preventDefault(); left += move[0]; top0 += move[1]; show(); }
         else if (event.key === "+" || event.key === "=") zoom(1.25);
         else if (event.key === "-") zoom(0.8);
-        else if (event.key === "0") fit();
+        else if (event.key === "0") fit(true);
     });
-    listenToSearch();
     addEventListener("hashchange", route);
-    addEventListener("resize", () => { if (!moved) fit(); });
+    addEventListener("resize", () => { if (Math.abs((goal?.[0] ?? k) - whole) < 1e-3) { halt(); fit(); } });
 }
 
 /** The whole graph as text, for a screen reader, in the order of the picture. A link leads on inside the text. */
 function writeText() {
     const text = byId("text"), { above, below } = flow.layout;
-    text.append(el("h2", {}, "The same graph as text"), el("p", {}, flow.about));
+    text.append(el("h1", {}, document.title), el("h2", {}, "The same graph as text"), el("p", {}, flow.about));
     const write = (id) => {
         for (const box of flow.boxes.filter((one) => one.area === id)) {
             const title = el("h5", { id: `text-${box.id}`, tabindex: "-1" }, box.label), part = el("section", { "data-box": box.id }, title);
@@ -4109,7 +3898,7 @@ const places = [...flow.layout.above.flatMap(({ columns }) => columns.flat()), .
 const inOrder = places.flatMap((id) => flow.boxes.filter((box) => box.area === id));
 
 function build() {
-    byId("version").textContent = flow.version;
+    document.title += ` ${flow.version}`;
     writeLegend();
     size = place();
     writeWeaknesses();
@@ -4123,7 +3912,7 @@ function build() {
     document.documentElement.dataset.ready = "yes";
     route();
     // In a narrow window the whole graph is too small to recognise anything.
-    if (selected === null && innerWidth <= NARROW) begin(false);
+    if (selected === null && innerWidth <= NARROW) showArea(size.parts.get(boxes.get("incoming").area));
 }
 addEventListener("DOMContentLoaded", build);
 </script>
