@@ -2943,7 +2943,7 @@
     "message": "Co dostawca robi z pocztą, określa jego regulamin."
   },
   "consentNext": {
-    "message": "Gdy ta usługa zawiedzie, wiadomość dostaje następna z włączonych."
+    "message": "Gdy ta usługa zawiedzie, wiadomość może dostać inna dostępna usługa. Gdy jej odpowiedź została ucięta, nie dostaje jej żadna."
   },
   "consentProfile": {
     "message": "Każde zapytanie podaje też nazwę programu Thunderbird i losowy identyfikator tego profilu Thunderbirda, ten sam dla każdej usługi."

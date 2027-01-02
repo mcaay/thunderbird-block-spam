@@ -136,8 +136,17 @@ describe("the consent dialog of a service", () => {
     );
     // A chat model reads the text of the mail: what to connect is said for those alone.
     expect([claude, anthropic, openai, ollama, jev, decisions, chatgpt].map((service) => last(service).includes("plainModelHint"))).toEqual([false, true, true, true, false, false, true]);
-    // The next service gets the mail when this one fails, whatever this one is.
+    // Another service may get the mail when this one fails, whatever this one is.
     expect([claude, anthropic, openai, ollama, jev, decisions, chatgpt].every((service) => last(service).includes("consentNext"))).toBe(true);
+  });
+
+  it.each([
+    ["en", "another available service", "cut off"],
+    ["pl", "inna dostępna usługa", "ucięta"],
+  ])("does not promise the next service every message: one may be unavailable, and a cut-off answer ends the attempt (%s)", (locale, another, cutOff) => {
+    const messages = JSON.parse(readFileSync(path.resolve(import.meta.dirname, `../../src/_locales/${locale}/messages.json`), "utf8")) as Record<string, { message: string }>;
+    expect(messages.consentNext?.message).toContain(another);
+    expect(messages.consentNext?.message).toContain(cutOff);
   });
 
   it("puts replies and forwards where the switches put them", async () => {

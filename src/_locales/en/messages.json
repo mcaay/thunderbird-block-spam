@@ -2943,7 +2943,7 @@
     "message": "What the provider does with the mail is governed by its terms."
   },
   "consentNext": {
-    "message": "When this service fails, the next one that is switched on gets the message."
+    "message": "When this service fails, another available service may get the message. When its answer was cut off, none does."
   },
   "consentProfile": {
     "message": "Every request also names Thunderbird and carries a random identifier of this Thunderbird profile, the same for every service."
