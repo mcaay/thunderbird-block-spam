@@ -164,7 +164,7 @@ export const PRESETS: readonly Preset[] = [
     model: "sonnet",
     keyRequired: false,
     group: "subscription",
-    docsUrl: "https://claude.com/claude-code",
+    docsUrl: "https://github.com/mcaay/thunderbird-AI-subscription-bridge",
   },
 ];
 

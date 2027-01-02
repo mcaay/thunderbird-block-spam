@@ -2980,7 +2980,6 @@ describe("the scan of the sent mail, remembered", () => {
       scanned: [{ accountId: "account1", folders: ["/Sent"] }],
       scanFrom: null, scanFromUnknown: true, sentUnread: [],
       mailConsentSeen: false,
-      modelsConverted: true,
       forwardingChangedAt: null,
       // Protected as before, not newly: nothing is announced.
       joinedAi: [],

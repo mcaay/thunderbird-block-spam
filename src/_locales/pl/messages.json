@@ -3129,7 +3129,7 @@
     "message": "Aby obserwować nową pocztę bez przenoszenia, zaznacz opcję „$1” w kategorii $2."
   },
   "claudeConsentMore": {
-    "message": "Claude Code dodaje datę, nazwę i wersję systemu, nazwę powłoki i ścieżkę swojego pustego folderu. W systemie Windows jest w niej zwykle nazwa, którą logujesz się do komputera."
+    "message": "Claude Code dodaje datę i adres e\u2011mail Twojego konta Claude."
   },
   "chatgptConsentManage": {
     "message": "Logujesz się na stronie OpenAI pod adresem $1. Block Spam nigdy nie widzi hasła. Po zalogowaniu na karcie Twoje logowanie na stronie OpenAI zostaje w Thunderbirdzie; przy „$2” nie zostaje."

@@ -3129,7 +3129,7 @@
     "message": "To watch new mail without moving anything, tick “$1” on the $2."
   },
   "claudeConsentMore": {
-    "message": "Claude Code adds the date, the name and version of your system, the name of the shell and the path of its empty folder. On Windows this path usually holds the name you sign in to the computer with."
+    "message": "Claude Code adds the date and the e\u2011mail address of your Claude account."
   },
   "chatgptConsentManage": {
     "message": "You sign in on the page of OpenAI, at $1. Block Spam never sees your password. Signing in on the tab keeps you logged in at OpenAI inside Thunderbird; “$2” does not."
