@@ -1,6 +1,7 @@
 // The only text an AI access point ever receives about a message.
 
 import { parse } from "tldts";
+import { NUMBER, withoutAccounts, withoutLongNumbers } from "./longNumbers";
 
 export const BODY_LIMIT = 20000;
 export const MAX_BODY_MESSAGE_SIZE = 5 * 1024 * 1024;
@@ -45,9 +46,8 @@ export function buildPayload(input: PayloadInput): string {
 // links, and strings that look random. They are removed here, locally and always the same way, so that they never leave
 // this computer; what is left is what tells spam from mail.
 
-/** What stands in place of a removed secret, and of a removed number. */
+/** What stands in place of a removed secret. */
 const REMOVED = "[removed]";
-const NUMBER = "[number]";
 
 /**
  * The first characters of a text as written. When the limit falls inside a run of characters that a link, a code or a
@@ -100,23 +100,30 @@ const COPULA_NEXT = new RegExp(`^\\s+${COPULA}`, "iu");
 const LABEL_BEFORE = new RegExp(`([\\p{L}\\p{N}]+)(\\s*[:=]\\s*|\\s+(?:${COPULA}\\s+)?)$`, "iu");
 /**
  * A password after its label: password, Passwort, Kennwort, hasło, contraseña, senha or mot de passe, then ":" or "="
- * or "is" (or one of its words in those languages), then the next 4 to 64 characters that are no white space.
+ * or "is" (or one of its words in those languages), then the next 4 to 64 characters that are no white space. The short
+ * labels (see SHORT_PASSWORD) have a rule of their own.
  */
 const PASSWORD = new RegExp(
   `(?<![\\p{L}\\p{N}])((?:passwor[dt]s?|kennw[öo]rt(?:e[rs]?)?|has[łl]\\p{L}*|contrase[ñn]as?|senhas?|mot\\s+de\\s+passe)(?:\\s*[:=]|\\s+${COPULA}(?:\\s*[:=])?)\\s*)([^\\s\\ue000-\\ue01a]{4,64})(?![^\\s\\ue000-\\ue01a])`,
   "giu",
 );
+/**
+ * A password after a short label (passwd, passphrase, pwd, pw, mdp, pass) and ":" or "=". "pass" is also a ticket, so
+ * after it only what holds both a letter and a digit goes: "pass: Kot123", and not "Ski pass: from 20 EUR".
+ */
+const SHORT_PASSWORD = /(?<![\p{L}\p{N}])((?:passwd|passphrase|pwd|pw|mdp|(pass))\s{0,3}[:=]\s{0,3})([^\s\ue000-\ue01a]{4,64})(?![^\s\ue000-\ue01a])/giu;
 /** Words of letters and digits joined by one hyphen or one space, set apart from addresses, hosts, paths and tokens. */
 const PHRASE = /(?<![\p{L}\p{N}\p{M}_@.\/\\+=-])[A-Za-z0-9]+(?:[- ][A-Za-z0-9]+)*(?![\p{L}\p{N}\p{M}_@\/\\+=-]|\.[\p{L}\p{N}])/gu;
 
 /**
  * The subject or the text of a message without what can be a secret. Every link keeps its scheme, host and path; a
- * user name and password before its host, a path segment that looks random and everything from ? or # are removed, and
+ * user name and password before its host, a path segment that looks random, is a mail address or a code after a word such
+ * as "reset", and everything from ? or # are removed, and
  * the marker names the host of a link that the removed part leads on to (an open redirect). A password after its label
- * becomes [removed]. A run of 6 or more digits, or of 4 or 5 close to a word such as "code" or "kod", becomes
- * [number], unless it is part of a number written with separators (an amount, a date, a phone number in groups); close
- * to such a word, so do digits in groups and single digits set apart, and a code of letters and digits becomes
- * [removed] (see codesIn). A string of 20 or more letters, digits and -_.=+/ with a letter and a digit becomes
+ * becomes [removed]. A bank account, a card, a phone number and any other number of 9 or more digits in groups becomes
+ * [number] (see longNumbers.ts), and so does a run of 6 or more digits, or of 4 or 5 close to a word such as "code" or
+ * "kod", unless it is part of an amount or a date; close to such a word, so do fewer digits in groups and single digits
+ * set apart, and a code of letters and digits becomes [removed] (see codesIn). A string of 20 or more letters, digits and -_.=+/ with a letter and a digit becomes
  * [removed]. Deterministic: the same text always gives the same result.
  */
 export function withoutSecrets(text: string): string {
@@ -130,11 +137,14 @@ export function withoutSecrets(text: string): string {
     });
   // After ":" or "=" whatever follows goes; after "is" and the like an ordinary word in small letters stays, as in
   // "Your password is about to expire".
-  const passwordsOut = held.replace(PASSWORD, (match, label: string, token: string) =>
-    !/[:=]/u.test(label) && /^\p{Ll}+[.,;:!?]*$/u.test(token) ? match : `${label}${REMOVED}`,
-  );
+  const passwordsOut = withoutAccounts(held)
+    .replace(PASSWORD, (match, label: string, token: string) => (!/[:=]/u.test(label) && /^\p{Ll}+[.,;:!?]*$/u.test(token) ? match : `${label}${REMOVED}`))
+    .replace(SHORT_PASSWORD, (match, label: string, pass: string | undefined, token: string) =>
+      pass !== undefined && !(/\p{L}/u.test(token) && /\d/u.test(token)) ? match : `${label}${REMOVED}`,
+    );
   const tokensOut = passwordsOut.replace(TOKEN_RUN, (run) => (/[A-Za-z]/u.test(run) && /\d/u.test(run) ? REMOVED : run));
-  const codesOut = tokensOut.replace(PHRASE, (phrase, offset: number, whole: string) => codesIn(phrase, offset, whole));
+  // After the tokens, so that a number inside one never splits it into parts that pass.
+  const codesOut = withoutLongNumbers(tokensOut).replace(PHRASE, (phrase, offset: number, whole: string) => codesIn(phrase, offset, whole));
   const numbersOut = codesOut.replace(DIGITS, (digits, offset: number, whole: string) =>
     inGroupedNumber(whole, offset, digits.length) || (digits.length < 6 && !nearCodeWord(whole, offset, digits.length)) ? digits : NUMBER,
   );
@@ -321,7 +331,7 @@ function heldNumber(index: number): string {
   return text;
 }
 
-/** See withoutSecrets: scheme, host and path stay, with a random-looking segment removed. */
+/** See withoutSecrets: scheme, host and path stay, each segment of the path without what can be a secret (see segmentWithoutSecrets). */
 function linkWithoutSecrets(link: string): string {
   const scheme = /^[a-z][a-z0-9+.-]*:\/\//iu.exec(link)?.[0] ?? "";
   const rest = link.slice(scheme.length);
@@ -333,12 +343,56 @@ function linkWithoutSecrets(link: string): string {
   const at = authority.lastIndexOf("@");
   const host = at === -1 ? authority : `${REMOVED}@${authority.slice(at + 1)}`;
   const path = slash === -1 ? "" : before.slice(slash);
-  const segments = path.split("/").map((segment) => (looksRandom(segment) ? REMOVED : /^\d{6,}$/u.test(segment) ? NUMBER : segment));
+  let named = false;
+  const segments = path.split("/").map((segment) => {
+    const written = segmentWithoutSecrets(segment, named);
+    named ||= SECRET_STEP.test(segment);
+    return written;
+  });
   if (removed.length <= 1) {
     return `${scheme}${host}${segments.join("/")}${removed}`;
   }
   const target = linkedHost(removed.slice(1));
   return `${scheme}${host}${segments.join("/")}${removed[0] ?? "?"}${target === null ? REMOVED : `[removed, link to ${target}]`}`;
+}
+
+/** A path segment that names a step whose next segments can hold a code: reset, verify, confirm, activate, invite, sign in, unsubscribe. */
+const SECRET_STEP =
+  /reset|verif|confirm|activat|passw|token|invit|magic|recover|unsub|opt-?out|sign-?in|log-?in|potwierd|aktyw|weryfik|zapros|wypis|(?<![a-z])(?:auth|otp|codes?|kod|haslo)(?![a-z])/iu;
+
+/** A path segment without what can be a secret. `named`: a segment before it names a step such as "reset" (SECRET_STEP). */
+function segmentWithoutSecrets(segment: string, named: boolean): string {
+  if (looksRandom(segment) || holdsAddress(segment) || (named && looksLikeCode(segment))) {
+    return REMOVED;
+  }
+  if ((named ? /^\d{4,}$/u : /^\d{6,}$/u).test(segment)) {
+    return NUMBER;
+  }
+  const spaced = segment.replace(/%20/gu, " ");
+  const written = withoutLongNumbers(withoutAccounts(spaced));
+  return written === spaced ? segment : written.replace(/ /gu, "%20");
+}
+
+/** True for a path segment with a mail address in it, as in a link to unsubscribe: jan@example.com, jan%40example.com. */
+function holdsAddress(segment: string): boolean {
+  const at = /@|%40/u.exec(segment);
+  if (at === null || at.index === 0) {
+    return false;
+  }
+  const host = /^[\p{L}\p{N}.-]{1,253}/u.exec(segment.slice(at.index + at[0].length))?.[0] ?? "";
+  const parsed = parse(host);
+  return parsed.isIcann === true && parsed.domain !== null;
+}
+
+/**
+ * True for a path segment of 6 to 64 letters, digits, hyphens and underscores that can be a code: a part of it mixes
+ * letters and digits otherwise than a word with a number after it (step2, john1985), or all its letters are capitals.
+ */
+function looksLikeCode(segment: string): boolean {
+  if (!/^[A-Za-z0-9_-]{6,64}$/u.test(segment) || !/[A-Za-z]/u.test(segment)) {
+    return false;
+  }
+  return !/[a-z]/u.test(segment) || segment.split(/[_-]/u).some((part) => /\d/u.test(part) && /[A-Za-z]/u.test(part) && !/^[A-Z]?[a-z]+\d{1,4}$/u.test(part));
 }
 
 /**
@@ -389,8 +443,16 @@ function linkedHost(removed: string): string | null {
   return null;
 }
 
-/** True when the digits at `offset` are part of a number written with separators: 1.234,56, 1 250,00 or 29.11.2026. */
+/**
+ * True when the digits at `offset` are part of a number written with separators: 1.234,56, 1 250,00 or 29.11.2026. Six
+ * or more digits are one only with decimals after them (1250000,00) or after at most three digits and a mark
+ * (52.229676), and twelve or more never: two phone numbers with a comma between them, and a card before its date of
+ * expiry (4111…,12/28), are no amount.
+ */
 function inGroupedNumber(text: string, offset: number, length: number): boolean {
+  if (length >= 6) {
+    return length < 12 && (/(?<!\d)\d{1,3}[.,]$/u.test(text.slice(Math.max(0, offset - 5), offset)) || /^[.,]\d{1,2}(?![\d/])/u.test(text.slice(offset + length, offset + length + 4)));
+  }
   const before = text.slice(Math.max(0, offset - 2), offset);
   const after = text.slice(offset + length, offset + length + 2);
   return /\d[.,]$/u.test(before) || /^[.,]\d/u.test(after);

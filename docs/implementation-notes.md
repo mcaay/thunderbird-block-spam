@@ -798,6 +798,11 @@ The review looked at the whole project together with what the add-on did in the 
 - **Coverage.** `recordScan` keeps the start date of the record when a folder is only known from an earlier scan: a folder that gave nothing does not make a dated record complete.
 - **The lock** counts as registered only once Thunderbird took the tag.
 
+### Numbers in groups, and keys in the address of a service, 2027-01-02
+
+- **Numbers in groups.** `core/longNumbers.ts` reads the groups of digits of a text once, each with what joins it to the one before (`jointOf`). `withoutAccounts` finds accounts with their country letters (`IBAN_LENGTHS`, remainder 97) before the tokens; `withoutLongNumbers` runs after them, so that no token is split into parts that pass. It first takes cards and Polish accounts by their check digits (`exactEnd`), then runs of 9 or more digits (`runEnd`, `longNumbers`, `isLong`) without dates, times and postal codes (`NO_NUMBER`) and without amounts. Every step looks at a bounded piece, so the work grows with the length alone; a test holds it to that on hostile texts. `inGroupedNumber` in `core/payload.ts` takes 6 or more digits for an amount only with one or two decimals or after at most three digits and a mark, and 12 or more never, so a card before ",12/28" goes.
+- **Paths of links.** `segmentWithoutSecrets` adds to `looksRandom` a mail address (`holdsAddress`, a real domain by `tldts`) and, after a segment that `SECRET_STEP` names, a code (`looksLikeCode`). Short codes after other segments stay, as in the links of a shortener.
+
 ## Known limits
 
 - While a service is slow, a message can go to two services, and both may bill it.

@@ -215,7 +215,7 @@ describe("secrets in the subject and the text", () => {
     }
   });
 
-  it("replaces codes and long numbers, and keeps years, amounts and phone numbers in groups", () => {
+  it("replaces codes and long numbers, and keeps years, amounts and dates", () => {
     expect(withoutSecrets("Your verification code is 482913")).toBe("Your verification code is [number]");
     expect(withoutSecrets("Twój kod: 4821, ważny 10 minut.")).toBe("Twój kod: [number], ważny 10 minut.");
     expect(withoutSecrets("PIN do karty to 1234. Hasło jednorazowe: 90210")).toBe("PIN do karty to [number]. Hasło jednorazowe: [number]");
@@ -227,7 +227,7 @@ describe("secrets in the subject and the text", () => {
     expect(withoutSecrets("Your PIN:\n\n4821\n\nIt expires in 10 minutes.")).toBe("Your PIN:\n\n[number]\n\nIt expires in 10 minutes.");
     expect(withoutSecrets("Twój kod weryfikacyjny\n48213")).toBe("Twój kod weryfikacyjny\n[number]");
     expect(withoutSecrets("Your code is 4821.\n2026 was a good year.")).toBe("Your code is [number].\n2026 was a good year.");
-    const untouched = "In 2026 we paid 1 250,00 zł for order 12345 on 29.11.2026, 1250000,00 PLN in all. Call +48 600 123 456. Konstantynopolitańczykowianeczka, internationalization.";
+    const untouched = "In 2026 we paid 1 250,00 zł for order 12345 on 29.11.2026, 1250000,00 PLN in all. Konstantynopolitańczykowianeczka, internationalization.";
     expect(withoutSecrets(untouched)).toBe(untouched);
   });
 
@@ -253,11 +253,11 @@ describe("secrets in the subject and the text", () => {
     for (const kept of ["VERIFY YOUR PAYPAL ACCOUNT NOW", "ACCOUNT VERIFICATION REQUIRED: CLICK HERE", "Please verify your PAYPAL account", "Your PAYPAL verification code arrived"]) {
       expect(withoutSecrets(kept), kept).toBe(kept);
     }
-    // Without a code word in the sentence, phone numbers, amounts and order numbers stay, also in groups.
-    for (const kept of ["Call 600 123 456 or +48 600-123-456.", "Total 125 000 PLN, order A12345, model QXZ-4ML."]) {
+    // Without a code word in the sentence, amounts and order numbers stay, also in groups.
+    for (const kept of ["Call 555-2671.", "Total 125 000 PLN, order A12345, model QXZ-4ML."]) {
       expect(withoutSecrets(kept), kept).toBe(kept);
     }
-    expect(withoutSecrets("Your code is 4821. Call 600 123 456 for help.")).toBe("Your code is [number]. Call 600 123 456 for help.");
+    expect(withoutSecrets("Your code is 4821. Call 600 123 456 for help.")).toBe("Your code is [number]. Call [number] for help.");
     // A part of an address, a host or a file name is no code.
     expect(withoutSecrets("Your code went to support2026@example.com, see report2026.pdf")).toBe("Your code went to support2026@example.com, see report2026.pdf");
   });
@@ -312,7 +312,7 @@ describe("secrets in the subject and the text", () => {
     expect(shrunk).toBe("https://x.example/?[removed] ".repeat(9));
     expect(shrunk).not.toContain("b b");
     // A marker longer than what it replaces never makes it longer than the limit.
-    const grown = textOf(`${"123456 ".repeat(BODY_LIMIT / 7)}later`);
+    const grown = textOf(`${"123456;".repeat(BODY_LIMIT / 7)} later`);
     expect(grown.length).toBe(BODY_LIMIT);
     expect(grown).not.toMatch(/\d|later/);
     // The subject in the same way: the limit of 998 characters is set on the subject as written.
