@@ -933,7 +933,7 @@
     "message": "Pytaj usługi AI o pocztę kont, które dodam później"
   },
   "newAccountsAiHint": {
-    "message": "Wyłączone: konto dodane po pierwszym pełnym skanowaniu wysłanej poczty jest chronione tylko Twoimi listami, a Block Spam mówi, jak pytać usługi AI o jego pocztę. O pocztę konta dodanego wcześniej usługi AI są pytane jak o pozostałe."
+    "message": "Wyłączone: konto dodane później jest chronione tylko Twoimi listami, a Block Spam mówi, jak pytać usługi AI o jego pocztę. Dla kont, które masz teraz, nic się nie zmienia."
   },
   "joinedListsOnly_one": {
     "message": "Block Spam chroni teraz konto $2 tylko Twoimi listami. Aby pytać usługi AI o jego pocztę, zaznacz „$3” pod nazwą konta w panelu $4."

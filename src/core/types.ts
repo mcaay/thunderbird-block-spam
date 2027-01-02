@@ -110,7 +110,7 @@ export interface Settings {
    */
   trustPassedSenders: boolean;
   /**
-   * False: an account that joins after the scan of its own sent mail (see AppState.couldSend) gets its switch with AI
+   * False: an account that is added later and joins (see AppState.couldSend and knownAccounts) gets its switch with AI
    * services off (AccountSwitch.ai), so that it is protected with the lists only until the user asks AI services about
    * it. True by default, also for settings stored before it existed.
    */

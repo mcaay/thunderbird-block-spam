@@ -933,7 +933,7 @@
     "message": "Ask AI services about mail of accounts I add later"
   },
   "newAccountsAiHint": {
-    "message": "Off: an account you add after the first complete scan of your sent mail is protected with your lists only, and Block Spam says how to ask AI services about its mail. About the mail of an account added earlier they are asked as about the others."
+    "message": "Off: an account you add later is protected with your lists only, and Block Spam says how to ask AI services about its mail. Nothing changes for the accounts you have now."
   },
   "joinedListsOnly_one": {
     "message": "Block Spam now protects $2 with your lists only. To ask AI services about its mail, tick “$3” under its name on $4."

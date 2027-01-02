@@ -2884,6 +2884,7 @@ describe("the scan of the sent mail, remembered", () => {
       monitoredSince: {},
       // Its mail can go to AI services, as it could before the update.
       couldSend: ["account1"],
+      knownAccounts: ["account1"],
     });
     // The account was never switched: it is protected throughout.
     expect((fake.storage[KEY_SETTINGS] as Settings | undefined)?.accountSwitches ?? []).toEqual([]);
@@ -3151,6 +3152,28 @@ describe("the scan of the sent mail, remembered", () => {
       expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { scanComplete: true } });
       expect(shop()).toMatchObject({ on: false, scan: "waiting" });
       expect(await handled()).toBe(false);
+    });
+
+    it.each([false, true])("keeps its mail away from AI services when it is added before the first complete scan, unless they are asked about such accounts (%s)", async (newAccountsAi) => {
+      const { fake, background, shop, handled } = await second({ newAccountsAi }, []);
+      // There when the add-on came: not added later.
+      expect(shop()).toBeUndefined();
+      expect(meta(fake)).toMatchObject({ knownAccounts: ["account1", "account2"] });
+      expect(await handled()).toBe(true);
+      fake.extraFolders.push({ ...folder("/INBOX", ["inbox"]), id: "t/INBOX", accountId: "account3" } as tb.MailFolder);
+      const list = fake.api.accounts.list;
+      fake.api.accounts.list = (async () => [...(await list()), { id: "account3", name: "Club", type: "imap", identities: [] }]) as never;
+      background.fire(fake.api.alarms.onAlarm as unknown as FakeEvent, { name: "tick" });
+      await settle();
+      const club = (fake.storage[KEY_SETTINGS] as Settings).accountSwitches.find((item) => item.accountId === "account3");
+      expect(club).toEqual(newAccountsAi ? undefined : { accountId: "account3", on: true, at: 0, ai: false });
+      expect(fake.notifications.filter((text) => text.includes("joinedListsOnly_one(1, Club"))).toHaveLength(newAccountsAi ? 0 : 1);
+      // Asked about it by hand: that is not taken back.
+      await background.send("setAccountAi", { accountId: "account3", on: true });
+      background.fire(fake.api.alarms.onAlarm as unknown as FakeEvent, { name: "tick" });
+      await settle();
+      expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches.find((item) => item.accountId === "account3")?.ai).toBeUndefined();
+      expect(shop()).toBeUndefined();
     });
 
     it.each([

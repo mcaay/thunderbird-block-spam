@@ -831,6 +831,7 @@ None of this was tested when it was written, as the owner asked that day.
 ### Last repairs before the release, 2027-01-02
 
 - **An automatic scan is not repeated by itself.** What an automatic scan was started for, or gave nothing, is kept in `storage.session` (`autoScanned`), since the background page sleeps between checks: before, a scan the user had cancelled started again with the next mail. It is kept per Sent folder that no scan read (`scanKeys`), or per account while Thunderbird knows no Sent folder of it, so a Sent folder that comes later is still scanned. The storage ends with Thunderbird, so the next start tries once more.
+- **Accounts added later, before the first complete scan.** `AppState.knownAccounts` (meta) keeps the accounts there were at some check; the first check takes what there is. `noteAccounts` in `background.ts` switches AI services off for one that comes before the first complete scan while `newAccountsAi` is off, and announces it with `joinedListsOnly`. Afterwards `joinedSwitches` does so at the end of the wait, as before.
 
 ## Known limits
 

@@ -1030,6 +1030,7 @@ async function coverAccounts(): Promise<void> {
     // account, as before, such an installation counts as not scanned.
     await state.setScanned(coverageOf(accountIds, sent));
   }
+  await noteAccounts(state, accountIds);
   // An account with an Inbox and no Sent folder waits like one whose Sent folder gave nothing, until a Sent folder of it
   // is chosen and read, or the user protects it without the scan. A complete scan of the others recorded it without a
   // folder, which ends no wait.
@@ -1080,6 +1081,24 @@ async function coverAccounts(): Promise<void> {
     beginScan(engine, state.scanFrom, null);
     await noted;
   }
+}
+
+/**
+ * Before the first complete scan an account is protected as soon as it comes, without a wait that ends with
+ * joinedSwitches: while the user does not ask AI services about accounts added later, they are switched off for it here.
+ */
+async function noteAccounts(state: AppState, accountIds: readonly string[]): Promise<void> {
+  const known = state.knownAccounts ?? accountIds;
+  const added = accountIds.filter((accountId) => !known.includes(accountId));
+  if (added.length > 0 && (state.scanned ?? []).length === 0) {
+    const { switches, listsOnly } = joinedSwitches(state, state.settings.accountSwitches, added);
+    if (listsOnly.length > 0) {
+      state.settings = { ...state.settings, accountSwitches: switches };
+      await state.saveSettings();
+      await announceJoined(state, listsOnly, listsOnly).catch((error: unknown) => console.warn("Block Spam: the accounts that joined could not be announced", error));
+    }
+  }
+  await state.noteAccounts(accountIds);
 }
 
 let covering: Promise<unknown> | null = null;
