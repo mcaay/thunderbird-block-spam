@@ -60,21 +60,30 @@ const NEWEST_EVERY_MS = 24 * 60 * 60 * 1000;
 const NEWEST_AGAIN_MS = 60 * 60 * 1000;
 
 export function createAi(deps: AiDeps): Ai {
-  /** The services whose list is being read. */
-  const reading = new Set<string>();
+  /** The look-ups of the newest model that run, by the id of the service. */
+  const reading = new Map<string, Promise<void>>();
 
   /**
    * Looks up the newest model of the family a service is set to, in the service's own list. It runs after a request with
    * mail, at a host the user agreed to for this service, and carries nothing of the mail. A failure changes nothing. A
    * service without its sign-in has no list, and nothing is stored for it: it may be taken out only for a moment.
+   * One look-up runs at a time per service: another one waits for it, and then reads the list only when it is due still.
    */
   async function refreshNewest(point: AccessPoint): Promise<void> {
+    for (let running = reading.get(point.id); running !== undefined; running = reading.get(point.id)) {
+      await running.catch(() => undefined);
+    }
     const family = point.model.slice(point.model.indexOf(":") + 1);
     const known = point.newest?.family === family ? point.newest : undefined;
-    if (!wantsNewest(point) || (point.type === "chatgpt" && point.auth === null) || reading.has(point.id) || (known !== undefined && deps.now() - known.at < NEWEST_EVERY_MS)) {
+    if (!wantsNewest(point) || (point.type === "chatgpt" && point.auth === null) || (known !== undefined && deps.now() - known.at < NEWEST_EVERY_MS)) {
       return;
     }
-    reading.add(point.id);
+    const running = readNewest(point, family, known).finally(() => reading.delete(point.id));
+    reading.set(point.id, running);
+    await running;
+  }
+
+  async function readNewest(point: AccessPoint, family: string, known: AccessPoint["newest"]): Promise<void> {
     const fields = requestOf(point);
     const fixed: AccessPoint = { ...point, ...fields };
     const current = exactModel(point);
@@ -96,8 +105,6 @@ export function createAi(deps: AiDeps): Ai {
       }
     } catch {
       at -= NEWEST_EVERY_MS - NEWEST_AGAIN_MS;
-    } finally {
-      reading.delete(point.id);
     }
     if (!sameRequest(point, fields)) {
       return;
@@ -157,6 +164,7 @@ export function createAi(deps: AiDeps): Ai {
   return {
     async score(point, prompt, payload, guard, cap) {
       const used = exactModel(point);
+      const fields = requestOf(point);
       try {
         const score = await this.scoreOnce(point, prompt, payload, guard, cap);
         if (point.newest?.id === used) {
@@ -165,22 +173,26 @@ export function createAi(deps: AiDeps): Ai {
         }
         return score;
       } catch (error) {
-        const last = point.newest?.last;
-        if (error instanceof AccessPointError && isModelRefusal(error.message) && wantsNewest(point) && exactModel(point) === used && point.newest?.id !== used) {
-          // The list of this service was never read, and the model Block Spam knows is not in it: an older one of the family may be.
-          await refreshNewest(point).catch(() => undefined);
-          if (exactModel(point) === used) {
-            throw error;
-          }
-          return await this.scoreOnce(point, prompt, payload, guard, cap);
-        }
-        if (last === undefined || point.newest?.id !== used || !(error instanceof AccessPointError) || (error.kind !== "setup" && error.kind !== "auth")) {
+        const refused = error instanceof AccessPointError && isModelRefusal(error.message);
+        if (!wantsNewest(point) || !(refused || (error instanceof AccessPointError && (error.kind === "setup" || error.kind === "auth")))) {
           throw error;
         }
-        // A model that was just found does not answer (it is unknown here, not in the plan, or takes the request in
-        // another form): the last one that worked goes on, and the list is read again after a day.
-        point.newest = { family: point.newest.family, id: last, at: deps.now() };
-        await deps.persist();
+        const last = point.newest?.last;
+        if (exactModel(point) === used && point.newest?.id !== used && refused) {
+          // The list of this service was never read, and the model Block Spam knows is not in it: an older one of the
+          // family may be. A look-up that another message started is waited for.
+          await refreshNewest(point).catch(() => undefined);
+        } else if (last !== undefined && point.newest?.id === used) {
+          // A model that was just found does not answer (it is unknown here, not in the plan, or takes the request in
+          // another form): the last one that worked goes on, and the list is read again after a day.
+          point.newest = { family: point.newest.family, id: last, at: deps.now() };
+          await deps.persist();
+        }
+        // Another message, asked about at the same time, may have found the model that works meanwhile. A service that
+        // was edited since is not asked with it.
+        if (exactModel(point) === used || !sameRequest(point, fields)) {
+          throw error;
+        }
         return await this.scoreOnce(point, prompt, payload, guard, cap);
       } finally {
         void refreshNewest(point).catch(() => undefined);

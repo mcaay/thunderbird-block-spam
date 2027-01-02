@@ -7,7 +7,7 @@ import { CHATGPT_MODELS_URL, CHATGPT_RESPONSES_URL } from "../../src/ai/chatgpt"
 import { statusError } from "../../src/ai/http";
 import { effortOf, effortsOf, exactModel, familiesOf, familyChoice, isFamily, nearestEffort, newestIn, newestKnown, recommendedOf } from "../../src/ai/newest";
 import { listOpenAiChatModels, scoreOpenAiChat } from "../../src/ai/openaiChat";
-import { AccessPointError, isAvailable } from "../../src/core/chain";
+import { AccessPointError, isAvailable, runChain } from "../../src/core/chain";
 import { effortDiagnostic, modelDiagnostic } from "../../src/core/diagnostics";
 import { withoutOldDefault } from "../../src/core/oldModels";
 import type { AccessPoint, Effort } from "../../src/core/types";
@@ -119,6 +119,58 @@ describe("the newest model of a family", () => {
     expect(await ai(http.fetch, { count: 0 }).score(point, "p", "m")).toBe(0.3);
     expect(exactModel(point)).toBe("gpt-5-luna");
     expect(isAvailable(point, NOW)).toBe(true);
+  });
+
+  /** A service whose list answers once the test lets it, and that knows only `known`. */
+  function listedLater(known: string, listed: readonly string[]) {
+    let open: () => void = () => undefined;
+    const opened = new Promise<void>((resolve) => (open = resolve));
+    const http = fakeFetch(async (request) => {
+      if (request.url.endsWith("/models")) {
+        await opened;
+        return jsonResponse({ data: listed.map((id) => ({ id })) });
+      }
+      return (request.json as { model: string }).model === known ? jsonResponse({ choices: [{ message: { content: "0.3" } }] }) : jsonResponse({ error: { code: "model_not_found" } }, 404);
+    });
+    return { http, open: () => open(), count: (model: string) => http.requests.filter((request) => (request.json as { model?: string } | null)?.model === model).length };
+  }
+
+  it("is looked up once for messages that are asked about at the same time, and each goes on with what was found", async () => {
+    const { http, open, count } = listedLater("gpt-5-luna", ["gpt-5-luna"]);
+    const service = ai(http.fetch, { count: 0 });
+    const point = accessPoint({ ...OPENAI, model: "newest:luna" });
+    const decide = () => runChain([point], (item) => service.score(item, "p", "m"), () => NOW, { probe: (item) => service.score(item, "p", "sample") });
+    const both = [decide(), decide()];
+    await settled();
+    // Both were refused, and nothing is decided about the service while its list is read.
+    expect([count("gpt-6-luna"), point.needsAttention]).toEqual([2, false]);
+    open();
+    expect((await Promise.all(both)).map((result) => result.verdict?.score)).toEqual([0.3, 0.3]);
+    expect(point).toMatchObject({ needsAttention: false, lastError: "" });
+    expect(point.hold).toBeUndefined();
+    expect(http.requests.filter((request) => request.url.endsWith("/models"))).toHaveLength(1);
+    expect(count("gpt-5-luna")).toBe(2);
+  });
+
+  it("that does not answer gives way to the last one that worked for every message asked about at the same time", async () => {
+    const { http, open, count } = listedLater("gpt-6-luna", ["gpt-6-luna"]);
+    open();
+    const service = ai(http.fetch, { count: 0 });
+    const point = accessPoint({ ...OPENAI, model: "newest:luna", newest: { family: "luna", id: "gpt-7-luna", at: NOW, last: "gpt-6-luna" } });
+    expect(await Promise.all([service.score(point, "p", "m"), service.score(point, "p", "m")])).toEqual([0.3, 0.3]);
+    expect([count("gpt-7-luna"), count("gpt-6-luna")]).toEqual([2, 2]);
+  });
+
+  it("is not asked with what was found when the service was edited meanwhile", async () => {
+    const { http, open, count } = listedLater("gpt-5-luna", ["gpt-5-luna"]);
+    const point = accessPoint({ ...OPENAI, model: "newest:luna" });
+    const scoring = ai(http.fetch, { count: 0 }).score(point, "p", "m");
+    scoring.catch(() => undefined);
+    await settled();
+    point.model = "gpt-5-luna";
+    open();
+    await expect(scoring).rejects.toBeInstanceOf(AccessPointError);
+    expect(count("gpt-5-luna")).toBe(0);
   });
 });
 

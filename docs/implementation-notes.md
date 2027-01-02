@@ -840,6 +840,7 @@ None of this was tested when it was written, as the owner asked that day; the te
 ### After the review before the release, 2027-01-02
 
 - **An Inbox that is not given ends no wait.** `sentFacts` in `background.ts` counts an account without a Sent folder among `noSent` also while Thunderbird gives no Inbox of it: always for an account of a mail server, and for the types that can have no Inbox of their own (`TYPES_WITHOUT_INBOX`) when it waits with a record without a folder. Before, a moment without its folders let `coverAccounts` or the end of a scan switch such an account on, although nobody had been learned from it. Feeds and local folders are still read as whole by their scan, so nothing is asked about them.
+- **One look-up of the newest model for all.** `refreshNewest` in `ai/index.ts` keeps the look-up that runs per service (`reading`), and another message whose model was refused waits for it. `score` then asks once more whenever the service names another model than the one that was refused, whoever found it, and the service was not edited since. Before, a second message asked about at the same moment was refused again, its sample too, and the working service was put on hold. The same holds for a newest model that does not answer: the message that did not put the last one back goes on with it as well.
 
 ## Known limits
 
