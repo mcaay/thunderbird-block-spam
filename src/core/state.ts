@@ -34,7 +34,7 @@ import {
 } from "./keys";
 import type { LogMeta } from "./keys";
 import { appendLog, unconfirmedEntries, validateLogEntry, validateLogMeta } from "./log";
-import { withoutOldDefault } from "./oldModels";
+import { effortBefore, withoutOldDefault } from "./oldModels";
 import { UNRESOLVED_FORWARD_DAYS, UnresolvedForwardIndex } from "./problems";
 import type { UnresolvedForwards } from "./problems";
 import type { KeyValueStore } from "./ports";
@@ -430,6 +430,11 @@ export class AppState {
         if (model !== point.model) {
           point.model = model;
           // The settings page reads what is stored.
+          fresh[KEY_ACCESS_POINTS] = accessPoints;
+        }
+        const effort = effortBefore(point);
+        if (effort !== undefined) {
+          point.effort = effort;
           fresh[KEY_ACCESS_POINTS] = accessPoints;
         }
       }

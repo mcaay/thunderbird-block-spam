@@ -632,6 +632,28 @@ describe("settings and state", () => {
     expect((await reload(store, NOW)).accessPoints[0]?.model).toBe("claude-sonnet-5-5");
   });
 
+  it("keeps the effort that version 1.0.6 sent for a Claude service with a model of the user's, once, and gives no other service one", async () => {
+    const store = new MemoryStore();
+    store.data[KEY_ACCESS_POINTS] = [
+      accessPoint({ id: "exact", type: "anthropic", model: "claude-opus-5-5" }),
+      accessPoint({ id: "chosen", type: "anthropic", model: "claude-opus-5-5", effort: "low" }),
+      accessPoint({ id: "family", type: "anthropic", model: "claude-sonnet-5-5" }),
+      accessPoint({ id: "none", type: "anthropic", model: "" }),
+      accessPoint({ id: "chat", model: "gpt-5" }),
+      accessPoint({ id: "bridge", type: "claude-code", endpoint: "", model: "claude-opus-5-5" }),
+    ];
+    store.data[KEY_META] = { lastTick: 1, hostId: "urn:uuid:host" };
+    const first = await reload(store, NOW);
+    const efforts = (points: readonly AccessPoint[]) => points.map((point) => [point.id, point.effort]);
+    const kept = [["exact", "medium"], ["chosen", "low"], ["family", undefined], ["none", undefined], ["chat", undefined], ["bridge", undefined]];
+    expect(efforts(first.accessPoints)).toEqual(kept);
+    expect(efforts(store.data[KEY_ACCESS_POINTS] as AccessPoint[])).toEqual(kept);
+    // Only once: a service that is saved without an effort later has none.
+    delete (first.accessPoints[0] as AccessPoint).effort;
+    await first.saveAccessPoints();
+    expect((await reload(store, NOW)).accessPoints[0]?.effort).toBeUndefined();
+  });
+
   it("reads settings that were stored before the lock could be asked for: it is off", () => {
     const { lockNewMail, ...older } = defaultSettings(NOW);
     expect(lockNewMail).toBe(false);

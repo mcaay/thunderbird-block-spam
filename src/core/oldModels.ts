@@ -1,7 +1,7 @@
 // Services saved before "(newest)" existed hold the exact id that was the default then. It looks like an id somebody typed,
 // so only the known defaults are taken for the choice they stand for, and only once (see AppState.load and the import).
 
-import type { AccessPoint } from "./types";
+import type { AccessPoint, Effort } from "./types";
 
 /** In front of the key of a family, where a service is set to the newest model of it: "newest:sonnet". */
 export const NEWEST_PREFIX = "newest:";
@@ -14,6 +14,15 @@ function hostOf(endpoint: string): string {
   } catch {
     return "";
   }
+}
+
+/**
+ * The effort to store for a service of an earlier version that has none, or undefined. Version 1.0.6 asked every Claude
+ * model for "medium" with an API key, and no other service for any. The newest of a family gets it without being
+ * stored; an exact id would now get the default of the API, which can think longer and cost more.
+ */
+export function effortBefore(service: Pick<AccessPoint, "type" | "model" | "effort">): Effort | undefined {
+  return service.type === "anthropic" && service.effort === undefined && service.model.trim() !== "" && !service.model.startsWith(NEWEST_PREFIX) ? "medium" : undefined;
 }
 
 /** The model of a service as it is stored now: the newest of a family in place of an old default, any other id as it is. */
