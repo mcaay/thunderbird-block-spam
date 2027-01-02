@@ -79,7 +79,8 @@ import { EFFORTS } from "./core/types";
 import type { AccessPoint, AccountSwitch, ChatGptAuth, Entry, FolderRef, MessageInfo, Settings } from "./core/types";
 import { BUNDLED_PUBLIC_DOMAINS } from "./data/publicDomains";
 import { DATA_COLLECTION } from "./tb/dataCollection";
-import { stringsLocale, t, tCode, tn, useLanguage } from "./tb/i18n";
+import { t, tCode, tn, useLanguage } from "./tb/i18n";
+import { formatZonedTime } from "./options/format";
 import { hold, withKeepAlive } from "./tb/keepAlive";
 import { LOCK, LOCK_ALARM, MailLock } from "./tb/lock";
 import { collect, messagePages, messagesOfTab, ThunderbirdMail } from "./tb/mail";
@@ -3481,7 +3482,7 @@ const handlers: Handlers = {
     need();
     const entry = validateLogEntry(raw, "entry");
     // With the time zone: the reader looks the message up in the logs of another server.
-    const when = new Intl.DateTimeFormat(stringsLocale(), { dateStyle: "long", timeStyle: "long" }).format(entry.time);
+    const when = formatZonedTime(entry.time);
     const draft = senderReport(entry, when, t, tCode);
     if (draft === null) {
       throw new ValidationError("entry: this decision offers no message for the sender");

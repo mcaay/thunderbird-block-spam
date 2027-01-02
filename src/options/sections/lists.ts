@@ -357,9 +357,9 @@ export function listsSection(): Section {
       "tr",
       { tabIndex: -1 },
       h("td", { class: "value" }, address(hidden ? shownHidden(entry.value) : entry.value), hidden ? h("div", { class: "field-error", text: t("listsHiddenCharacter") }) : null),
-      h("td", { class: "nowrap", text: listLabel(entry) }),
+      h("td", { class: "nowrap ellipsis", text: listLabel(entry), title: listLabel(entry) }),
       showScope ? h("td", { class: "nowrap ellipsis", text: scopeLabel(entry), title: scopeLabel(entry) }) : null,
-      h("td", { class: "nowrap", text: tCode("source", entry.source) }),
+      h("td", { class: "nowrap ellipsis", text: tCode("source", entry.source), title: tCode("source", entry.source) }),
       h("td", { class: "nowrap ellipsis", text: formatDate(entry.addedAt), title: formatFullTime(entry.addedAt) }),
       h("td", { class: "action" }),
     );
