@@ -218,7 +218,7 @@ details.more > summary {
 
 /* The marker is not part of the underlined words. */
 details.more > summary::before {
-  margin-inline-end: 1px;
+  margin-inline: 1px 5px;
 }
 
 details.more > .more-body {
@@ -819,10 +819,13 @@ thead th button.sort:hover {
 thead th button.sort::after {
   content: "";
   flex: none;
-  width: 10px;
-  height: 10px;
-  background-color: currentColor;
-  mask: var(--chevron-mask) center / 10px no-repeat;
+  box-sizing: border-box;
+  width: 6px;
+  height: 6px;
+  margin: 0 2px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-1px) rotate(45deg);
   visibility: hidden;
 }
 
@@ -835,7 +838,7 @@ thead th[aria-sort] button.sort::after {
 }
 
 thead th[aria-sort="ascending"] button.sort::after {
-  transform: rotate(180deg);
+  transform: translateY(1px) rotate(-135deg);
 }
 
 tbody tr:hover {
@@ -1446,9 +1449,18 @@ dialog.modal > .field-error {
   border-top: 1px solid var(--separator);
 }
 
+/* The whole row opens the section. */
 .dialog-part > summary {
   padding: 7px 4px;
   border-radius: 4px;
+}
+
+.dialog-part > summary:hover {
+  background-color: var(--hover);
+}
+
+.dialog-part > summary:focus-visible {
+  outline-offset: -2px;
 }
 
 .dialog-part > ul {
