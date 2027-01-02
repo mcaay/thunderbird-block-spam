@@ -816,7 +816,7 @@ The review looked at the whole project together with what the add-on did in the 
 
 ### Oversights around lists, folders and the Log, 2027-01-02
 
-None of this was tested when it was written, as the owner asked that day.
+None of this was tested when it was written, as the owner asked that day; the tests came with the last repairs below.
 
 - **A change of one item of a list is sent as that change.** `SettingsPatch.changes` (`ListChange` in `core/edit.ts`) names one folder, mailbox or domain to add, to remove or, for a screening folder, to set for its account. `withChanges` makes the whole list from the settings as they are when the patch is applied. Before, a page sent the list as it had drawn it, so a second quick change took back the first. A list given whole and as a change in one patch is refused.
 - **Folders that are gone or cannot be read are problems.** `missingFolders` in `core/problems.ts` compares the monitored, Sent and screening folders of the settings with the real ones (`folder-missing`). `AppState.unreadFolders` holds what the last check could not read, with the time it was last read (`folder-unread`), and is stored in the meta because the background page is unloaded between checks. An account whose folders Thunderbird does not give (`AccountView.foldersUnread`) has no missing folder and keeps no other account from being shown.

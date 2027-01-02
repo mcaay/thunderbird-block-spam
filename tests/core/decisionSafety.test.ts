@@ -1820,6 +1820,20 @@ describe("a wrapped forward", () => {
     expect(h.log()[0]).toMatchObject({ outcome: "trusted", sender: "anna@customer.example" });
   });
 
+  it("stays where it is when the user keeps such forwards away from AI services, also while AI services are off for its account", async () => {
+    const h = await forwarding();
+    h.state.settings.noVerdictAction = "junk";
+    h.state.settings.forwardUnresolved = "never";
+    h.state.settings.accountSwitches = [{ accountId: "account1", on: true, at: 0, ai: false }];
+    const kept = h.mail.put(INBOX1, { author: FORWARDER, date: arrived(h), body: "No header block here." });
+    const other = h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+    await h.engine.tick();
+    expect(h.mail.ids(INBOX1)).toContain(kept.id);
+    expect(h.mail.ids(JUNK1)).toEqual([other.id]);
+    expect(h.log().find((entry) => entry.via === FORWARDER)).toMatchObject({ outcome: "no-verdict", action: "none", reason: "forward-unresolved" });
+    expect(h.log().find((entry) => entry.via === "")).toMatchObject({ action: "junk", reason: "ai-off-account" });
+  });
+
   it("is kept from AI services when its original sender cannot be found and the user chose so", async () => {
     const h = await forwarding();
     h.state.settings.noVerdictAction = "junk";
@@ -1832,6 +1846,47 @@ describe("a wrapped forward", () => {
     expect(h.ai.calls).toHaveLength(1);
     expect(h.mail.ids(INBOX1)).toContain(kept.id);
     expect(h.log().at(-1)).toMatchObject({ outcome: "no-verdict", action: "none", reason: "forward-unresolved", via: FORWARDER });
+  });
+});
+
+describe("a message that was scored on its headers alone", () => {
+  it("says so in its row, and why, for a decision and for a test", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.1;
+    const large = { size: 6 * 1024 * 1024 };
+    const untold = { headers: { "content-type": ["text/plain", "text/html"] } };
+    for (const [author, more] of [["large@unknown.example", large], ["untold@unknown.example", untold], ["whole@unknown.example", {}]] as const) {
+      h.mail.put(INBOX1, { author, date: arrived(h), ...more });
+    }
+    await h.engine.tick();
+    const why = () => Object.fromEntries(h.log().map((entry) => [`${entry.test === true ? "test " : ""}${entry.sender}`, entry.withoutText]));
+    expect(why()).toEqual({ "large@unknown.example": "large", "untold@unknown.example": "untold", "whole@unknown.example": undefined });
+    const tested = h.mail.put(INBOX1, { author: "large@unknown.example", date: arrived(h), ...large });
+    await h.engine.scoreSelected([tested]);
+    expect(why()["test large@unknown.example"]).toBe("large");
+    for (const entry of h.log()) {
+      expect(validateLogEntryForTest(entry).withoutText).toBe(entry.withoutText);
+    }
+    expect(() => validateLogEntryForTest({ ...(h.log()[0] as LogEntry), withoutText: "other" as never })).toThrow();
+  });
+
+  it("says so when Thunderbird gave no text until the last try, and nothing without a verdict", async () => {
+    const h = await ready();
+    h.ai.replies["*"] = 0.1;
+    h.mail.put(INBOX1, { author: "x@unknown.example", date: arrived(h) });
+    h.mail.failBody = true;
+    await h.engine.tick();
+    for (const wait of UNREADABLE_WAITS_MS) {
+      h.clock.now += wait;
+      await h.engine.tick();
+    }
+    expect(h.log()).toMatchObject([{ outcome: "passed", withoutText: "unread" }]);
+    h.mail.failBody = false;
+    h.ai.score = async () => Promise.reject(new Error("down"));
+    h.mail.put(INBOX1, { author: "y@unknown.example", date: arrived(h), size: 6 * 1024 * 1024 });
+    await h.engine.tick();
+    expect(h.log().at(-1)).toMatchObject({ outcome: "no-verdict" });
+    expect(h.log().at(-1)?.withoutText).toBeUndefined();
   });
 });
 

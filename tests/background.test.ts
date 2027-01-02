@@ -455,6 +455,26 @@ describe("scoring selected messages", () => {
     expect(http.requests).toHaveLength(3);
   });
 
+  it.each([
+    ["it works", {}, true],
+    ["it needs attention", { needsAttention: true }, false],
+    ["it is paused", { cooldownUntil: Date.now() + 600_000 }, false],
+  ])("says with the question whether a service would be asked now: %s", async (_, state, ready) => {
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [accessPoint({ id: "ai", type: "openai-chat", endpoint: "https://api.example.com/v1", ...state })] });
+    fake.granted.add("https://api.example.com/*");
+    fake.selected = [FakeBrowser.header(1, "Sender <s@customer.example>")];
+    const background = await loadBackground(fake, fakeFetch({}).fetch);
+    expect(await background.send("selection", { tabId: 1, confirm: true })).toMatchObject({ ok: true, result: { count: 1, ready } });
+  });
+
+  it("remembers that senders passed while the log is empty", async () => {
+    const { background } = await setup(1);
+    expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { passedKnown: false } });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [], passedSenders: { addresses: ["0123456789abcdef"], domains: [] } });
+    const again = await loadBackground(fake, fakeFetch({}).fetch);
+    expect(await again.send("getStatus", {})).toMatchObject({ ok: true, result: { passedKnown: true } });
+  });
+
   it("refuses a selection that changed since it was confirmed, and two runs of one confirmation at once", async () => {
     const { http, fake, background } = await setup(2);
     const token = await confirmed(background);
@@ -1005,6 +1025,19 @@ describe("problems on the toolbar button", () => {
     await observing.background.send("updateSettings", { patch: { observation: false } });
     await settle();
     expect(observing.fake.badge).toMatchObject({ text: "", title: "tooltip_on" });
+  });
+
+  it("says that observation mode is on together with the problems", async () => {
+    const { fake } = await setup({ protection: true, protectionOnAt: 1, observation: true }, [rejected()]);
+    expect(fake.badge).toMatchObject({ text: "!", title: "badgeProblemsObserving_one(1, cause_attention(OpenAI))" });
+  });
+
+  it("names a folder that is gone and one that could not be read, also to the pages", async () => {
+    const gone = { accountId: "account1", path: "/Gone" };
+    const unread = { accountId: "account1", path: "/INBOX", list: "monitored", last: 5 };
+    const { fake, background } = await setup({ protection: true, protectionOnAt: 1, monitoredFoldersAdded: [gone] }, [], { [KEY_META]: { ...SCANNED_META, unreadFolders: [unread] } });
+    expect(fake.badge).toMatchObject({ text: "!", title: "badgeProblems_many(2, cause_folder_missing; cause_folder_unread)" });
+    expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { unreadFolders: [unread], passedKnown: false } });
   });
 
   it("counts one problem for several services that need the same thing, and announces them together", async () => {

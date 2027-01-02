@@ -33,6 +33,13 @@ describe("what happens to mail from existing contacts while the sent mail is not
     expect(beforeScanText({ sent: true, moved: "screening" }, false)).toBe("warnAiBeforeScan warnBeforeScanAlsoMoved(whereScreening)");
   });
 
+  it("says that mail is sent, and would be moved, while observation mode is on", async () => {
+    const { beforeScanText } = await texts();
+    expect(beforeScanText({ sent: true, moved: "junk" }, true, true)).toBe("warnAiBeforeScanOn warnBeforeScanAlsoMoved(whereJunk)");
+    expect(beforeScanText({ sent: false, moved: "junk" }, true, true)).toBe("warnBeforeScanMoved(whereJunk)");
+    expect(beforeScanText({ sent: true, moved: null }, true, true)).toBe("warnAiBeforeScanOn");
+  });
+
   it("gives the question before protection is switched on the same variants, also while a scan runs", async () => {
     const { scanFirstReason, scanWaitReason } = await texts();
     expect(scanFirstReason({ sent: true, moved: null })).toBe("warnAiBeforeScan");
@@ -54,6 +61,13 @@ describe("what became of the choice to move mail without a verdict after the sca
     expect(noVerdictOutcomeText({ kind: "errors", at: 1, scanned: 5 }, "junk")).toBe("noVerdictWishErrors");
   });
 
+  it("adds that nothing is moved yet while observation mode is on, and only when the choice took effect", async () => {
+    const { noVerdictOutcomeText } = await texts();
+    expect(noVerdictOutcomeText({ kind: "on", at: 1, scanned: 5 }, "junk", false, true)).toBe("noVerdictWishOn(whereJunk) observationMovesNothing");
+    expect(noVerdictOutcomeText({ kind: "on", at: 1, scanned: 5 }, "junk", true, true)).toBe("noVerdictAlsoOn(whereJunk) observationMovesNothing");
+    expect(noVerdictOutcomeText({ kind: "errors", at: 1, scanned: 5 }, "junk", false, true)).toBe("noVerdictWishErrors");
+  });
+
   it("does not announce the scan a second time after a sentence about protection or a service", async () => {
     const { noVerdictOutcomeText } = await texts();
     expect(noVerdictOutcomeText({ kind: "on", at: 1, scanned: 0 }, "junk", true)).toBe("noVerdictAlsoOn(whereJunk)");
@@ -69,5 +83,17 @@ describe("the short names of the problems", () => {
     const paused = { kind: "ai-limit" as const, until, limit: "day" as const };
     expect(problemNames([paused, { kind: "ai-down" }], [])).toBe(`cause_ai_limit(${formatLogTime(until, Date.now())}); cause_ai_down`);
     expect(problemLines([paused], [], "en")).toEqual([`Cause_ai_limit(${formatLogTime(until, Date.now())})`]);
+  });
+});
+
+describe("the reason of a decision in words", () => {
+  it("does not say of an observed decision that the message was moved", async () => {
+    const { reasonText } = await texts();
+    for (const reason of ["ai-passed-before", "ai-relay", "ai-forward"]) {
+      const code = reason.replace(/-/g, "_");
+      expect(reasonText({ reason, observed: true })).toBe(`reasonObserved_${code}`);
+      expect(reasonText({ reason, observed: false })).toBe(`reason_${code}`);
+    }
+    expect(reasonText({ reason: "ai-above", observed: true })).toBe("reason_ai_above");
   });
 });

@@ -5,7 +5,7 @@ import { SENT_HEADERS_MS } from "../../src/core/learning";
 import { DIAGNOSTICS } from "../../src/core/diagnostics";
 import type { ScanProgress } from "../../src/core/engine";
 import { withAccountAi } from "../../src/core/folders";
-import { KEY_ENTRIES } from "../../src/core/keys";
+import { KEY_ENTRIES, KEY_META } from "../../src/core/keys";
 import { parseSender } from "../../src/core/address";
 import { targetDigest } from "../../src/core/learning";
 import { logEntry } from "../../src/core/log";
@@ -849,6 +849,50 @@ describe("a monitored folder that is removed", () => {
     expect(h.ai.calls).toHaveLength(1);
     expect(pagesRead).toBe(1);
     expect(h.log()).toMatchObject([{ outcome: "no-verdict", reason: "undecided" }]);
+  });
+});
+
+describe("folders a check cannot read", () => {
+  it("are kept with the time they were last read until a check reads them, one that is gone is not among them", async () => {
+    const h = await harness();
+    h.protect();
+    await h.engine.tick();
+    const last = h.clock.now;
+    h.state.settings.monitoredFoldersAdded = [{ accountId: "account1", path: "/Gone" }];
+    const since = h.mail.messagesSince.bind(h.mail);
+    let offline = true;
+    h.mail.messagesSince = (folder, from, until) => {
+      if (offline && folder.accountId === "account1" && [INBOX1.path, SENT1.path].includes(folder.path)) {
+        throw new Error("offline");
+      }
+      return since(folder, from, until);
+    };
+    for (let check = 0; check < 2; check += 1) {
+      h.clock.now += 5 * MINUTE;
+      await h.engine.tick();
+      expect(h.state.unreadFolders).toHaveLength(2);
+      // The Sent folder was last read by the check before it failed, and so was the Inbox: the time does not move.
+      expect(h.state.unreadFolders).toContainEqual({ ...INBOX1, list: "monitored", last });
+      expect(h.state.unreadFolders).toContainEqual({ ...SENT1, list: "sent", last });
+    }
+    // Stored: the background page is unloaded between checks.
+    expect((await reload(h.store, h.clock.now)).unreadFolders).toEqual(h.state.unreadFolders);
+    // Nothing of the Inbox is checked while protection is off; the Sent folders are.
+    h.state.settings.protection = false;
+    await h.engine.tick();
+    expect(h.state.unreadFolders.map((folder) => folder.list)).toEqual(["sent"]);
+    offline = false;
+    h.state.settings.protection = true;
+    await h.engine.tick();
+    expect(h.state.unreadFolders).toEqual([]);
+    expect(h.state.meta.unreadFolders).toBeUndefined();
+  });
+
+  it("are read leniently from the storage, as the warning they are", async () => {
+    const h = await harness();
+    await h.engine.tick();
+    h.store.data[KEY_META] = { ...(h.store.data[KEY_META] as object), unreadFolders: [{ ...INBOX1, list: "monitored", last: "x" }, { path: "/x" }, 5, { ...SENT1, list: "other" }] };
+    expect((await reload(h.store, h.clock.now)).unreadFolders).toEqual([{ ...INBOX1, list: "monitored", last: null }]);
   });
 });
 
