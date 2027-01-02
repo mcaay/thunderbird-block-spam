@@ -444,6 +444,28 @@ describe("export", () => {
     expect(buildExport(source(), ACCOUNTS, NOW).shortened).toBe(0);
   });
 
+  it("leaves out an address whose path can hold a key, switches its service off, and the import asks for the address", () => {
+    const stored = source();
+    stored.accessPoints = [
+      accessPoint({ id: "g", name: "Gateway", type: "openai-chat", endpoint: "https://gw.example.com/sk-abc123SECRET/v1" }),
+      accessPoint({ id: "f", name: "Clef", type: "systemone", endpoint: "https://api.cloudflare.com/client/v4/accounts/0123456789abcdef0123456789abcdef/ai/run/@cf/cloudflare/clef" }),
+      accessPoint({ id: "c", name: "Clean", type: "openai-chat", endpoint: "https://api.example.com/v1" }),
+    ];
+    const { file, invalid, shortened } = buildExport(stored, ACCOUNTS, NOW);
+    expect({ invalid, shortened }).toEqual({ invalid: ["Gateway", "Clef"], shortened: 0 });
+    expect(file.accessPoints.map((point) => [point.endpoint, point.enabled])).toEqual([["", false], ["", false], ["https://api.example.com/v1", true]]);
+    expect(JSON.stringify(file)).not.toMatch(/SECRET|0123456789abcdef/);
+    const local = target();
+    expect(applyImport(local, structuredClone(file), "replace", context()).addressMissing).toEqual(["Gateway", "Clef"]);
+    expect(local.accessPoints.map((point) => point.enabled)).toEqual([false, false, true]);
+    // A file of an earlier version, with the whole address in it, still imports as it is.
+    const old = structuredClone(file) as { accessPoints: { endpoint: string; enabled: boolean }[] };
+    Object.assign(old.accessPoints[0] ?? {}, { endpoint: "https://gw.example.com/sk-abc123SECRET/v1", enabled: true });
+    const fromOld = target();
+    expect(applyImport(fromOld, old, "replace", context()).addressMissing).toEqual(["Clef"]);
+    expect(fromOld.accessPoints[0]).toMatchObject({ endpoint: "https://gw.example.com/sk-abc123SECRET/v1", enabled: true });
+  });
+
   it("tells before Replace which accounts here the file counts as scanned", () => {
     const here = { settings: defaultSettings(NOW), accounts: ACCOUNTS };
     const file = { scanned: [{ account: "me@mycompany.example", folders: ["/Sent"] }, { account: "name:Local Folders", folders: [] }, { account: "other@elsewhere.example", folders: ["/Sent"] }, { account: "me@mycompany.example", folders: [] }, "not a record"] };

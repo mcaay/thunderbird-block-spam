@@ -138,8 +138,8 @@ export interface ExportResult {
   /** Services whose address was written without its user name, password, query or fragment, and switched off. */
   shortened: number;
   /**
-   * The names of the services whose stored address is no address a request can go to (see downloadedEndpoint): it is
-   * left out, and they are written switched off.
+   * The names of the services whose stored address is no address a request can go to, or can hold a key in its path
+   * (see downloadedEndpoint): it is left out, and they are written switched off.
    */
   invalid: string[];
 }
@@ -149,11 +149,13 @@ export interface ExportResult {
  * without what can carry a credential (the user name and password, the query and the fragment), `shortened` when it
  * held one of them. A stored value that is then no address a request can go to (https to one server, or http to this
  * computer) cannot be told apart from a secret, so it is left out (`invalid`, written as ""), and its address is to be
- * entered again. So every address of a backup is one its import takes.
+ * entered again. So is an address with a part of its path that can be a key: without that part it would look complete
+ * and fail, while an import names every service whose address is missing and asks for it. So every address of a backup
+ * is one its import takes.
  */
 function exportedEndpoint(endpoint: string): { endpoint: string; change: "none" | "shortened" | "invalid" } {
   const written = downloadedEndpoint(endpoint);
-  return written === null ? { endpoint: "", change: "invalid" } : { endpoint: written.endpoint, change: written.shortened ? "shortened" : "none" };
+  return written === null || written.masked ? { endpoint: "", change: "invalid" } : { endpoint: written.endpoint, change: written.shortened ? "shortened" : "none" };
 }
 
 export function buildExport(
@@ -912,7 +914,7 @@ export function applyImport(
   const file = parseFile(rawFile);
   // Everything is checked before anything changes, in both modes, also what Merge
   // does not apply: a file with an invalid item is rejected as a whole.
-  // A service whose address a backup left out (it was no address) comes switched off, and its address is entered again.
+  // A service whose address a backup left out (it was no address, or could hold a key) comes switched off, and its address is entered again.
   const addressMissing: string[] = [];
   const definitions = file.accessPoints.map((definition, index) => {
     const left = definition.endpoint.trim() === "";

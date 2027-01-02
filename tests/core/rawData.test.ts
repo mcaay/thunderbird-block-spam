@@ -121,10 +121,10 @@ describe("the raw data offered for download", () => {
   });
 
   it("writes the address of a service through the sanitizer of the export, and leaves out one that is no address a request can go to", () => {
-    const endpoints = ["Authorization: Bearer sk-header", "http://remote.example/v1", "https://*.example.com/v1", "http://localhost:11434/v1?key=sk-query", "https://api.example.com/v1"];
+    const endpoints = ["Authorization: Bearer sk-header", "http://remote.example/v1", "https://*.example.com/v1", "http://localhost:11434/v1?key=sk-query", "https://api.example.com/v1", "https://gw.example.com/sk-abc123SECRET/v1"];
     const cleaned = rawDataWithoutSecrets({ accessPoints: endpoints.map((endpoint, index) => ({ id: `p${index}`, endpoint })) });
     expect(cleaned).toEqual({
-      accessPoints: [{ id: "p0" }, { id: "p1" }, { id: "p2" }, { id: "p3", endpoint: "http://localhost:11434/v1" }, { id: "p4", endpoint: "https://api.example.com/v1" }],
+      accessPoints: [{ id: "p0" }, { id: "p1" }, { id: "p2" }, { id: "p3", endpoint: "http://localhost:11434/v1" }, { id: "p4", endpoint: "https://api.example.com/v1" }, { id: "p5", endpoint: "https://gw.example.com/[removed]/v1" }],
     });
     expect(JSON.stringify(cleaned)).not.toMatch(/sk-/);
   });

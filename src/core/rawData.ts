@@ -55,8 +55,8 @@ function pick(record: Record<string, unknown>, fields: Record<string, string>, s
 
 /**
  * One service from an allowlist of safe fields. Read leniently: the data may be malformed. Its address passes the
- * sanitizer of the export (downloadedEndpoint): without the user name and password, the query and the fragment, and
- * left out when it is then no address a request can go to.
+ * sanitizer of the export (downloadedEndpoint): without the user name and password, the query and the fragment, with
+ * [removed] for a part of its path that can be a key, and left out when it is then no address a request can go to.
  */
 function safePoint(point: Record<string, unknown>): Record<string, unknown> {
   const copy = pick(point, POINT_FIELDS, POINT_SECRETS);
