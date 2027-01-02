@@ -58,6 +58,8 @@ export const DIAGNOSTIC_CODES = [
   "cut-off",
   "too-large",
   "no-model",
+  "model-refused",
+  "effort-refused",
   "not-signed-in",
   "endpoint-invalid",
   "consent-withdrawn",
@@ -73,6 +75,31 @@ type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[number];
 /** The service answered with an HTTP error status. The text is the service's own message, or empty. */
 export function httpDiagnostic(status: number, text: string): string {
   return text === "" ? `HTTP ${status}` : `HTTP ${status}: ${text}`;
+}
+
+/** The codes of a service that does not know the model or does not give it to this key or plan. */
+const MODEL_REFUSED = "model_not_found";
+const MODEL_REFUSED_TEXTS: readonly string[] = [MODEL_REFUSED, "not_found_error"];
+
+/** The model is not there for this key or plan. */
+export function modelDiagnostic(status: number): string {
+  return httpDiagnostic(status, MODEL_REFUSED);
+}
+
+/** The model does not take the effort that was asked for. */
+export function effortDiagnostic(effort: string): string {
+  return `the effort ${effort} was refused`;
+}
+
+/** True when a service refused the model or the effort: the same request in another form would be refused too. */
+export function isPlainRefusal(text: string): boolean {
+  const code = parseDiagnostic(text)?.code;
+  return code === "model-refused" || code === "effort-refused";
+}
+
+/** True when a service refused the model. */
+export function isModelRefusal(text: string): boolean {
+  return parseDiagnostic(text)?.code === "model-refused";
 }
 
 export function timeoutDiagnostic(seconds: number): string {
@@ -113,6 +140,7 @@ interface Diagnostic {
 
 const PATTERNS: readonly [RegExp, DiagnosticCode, "arg" | "detail" | "both", Diagnostic["from"]][] = [
   [/^HTTP (\d{3})(?:: ([\s\S]+))?$/, "http", "both", "service"],
+  [/^the effort (\S+) was refused$/, "effort-refused", "arg", "service"],
   [/^no answer within (\d+) seconds$/, "timeout", "arg", "service"],
   [/^network error: ([\s\S]*)$/, "network", "detail", "platform"],
   [/^usage limit reached: ([\s\S]*)$/, "usage-limit", "detail", "service"],
@@ -143,6 +171,9 @@ export function parseDiagnostic(text: string): Diagnostic | null {
     if (shape === "detail") {
       // A nested diagnostic of the add-on's own, such as "HTTP 500" for a renewal, is not quoted as the service's words.
       return { code, args: [], detail: parseDiagnostic(first) === null && first !== "unexpected answer" ? first : "", from };
+    }
+    if (code === "http" && MODEL_REFUSED_TEXTS.includes(match[2] ?? "")) {
+      return { code: "model-refused", args: [], detail: "", from };
     }
     return { code, args: [first], detail: match[2] ?? "", from };
   }

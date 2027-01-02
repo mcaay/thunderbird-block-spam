@@ -19,6 +19,7 @@ const POINT_FIELDS: Record<string, "string" | "boolean" | "number"> = {
   name: "string",
   enabled: "boolean",
   model: "string",
+  effort: "string",
   cooldownUntil: "number",
   needsAttention: "boolean",
   lastError: "string",

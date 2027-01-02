@@ -48,6 +48,13 @@ export function formatFullTime(time: number): string {
   return `${isoDay(date)} ${clock(date)}:${pad(date.getSeconds())}`;
 }
 
+/** The same with the zone of this computer, "2026-11-20 20:35:07 UTC+01:00", for a reader who is somewhere else. */
+export function formatZonedTime(time: number): string {
+  const offset = -new Date(time).getTimezoneOffset();
+  const minutes = Math.abs(offset);
+  return `${formatFullTime(time)} UTC${offset < 0 ? "-" : "+"}${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
+}
+
 export function formatDate(time: number): string {
   return isoDay(new Date(time));
 }

@@ -4,7 +4,9 @@
 
 import { CUT_OFF_DIAGNOSTICS, SETUP_DIAGNOSTICS, SETUP_STATUSES } from "./chain";
 import { DIAGNOSTICS, parseDiagnostic } from "./diagnostics";
-import { accountWaitsForScan, resolveProtectedFolders } from "./folders";
+import { accountProtected, accountWaitsForScan, resolveProtectedFolders } from "./folders";
+import type { UnreadFolder } from "./folders";
+import { sameFolder } from "./ports";
 import type { ScoringLimit } from "./recent";
 import { aiHealth } from "./stats";
 import type { AccessPoint, FolderRef, LogEntry, Settings } from "./types";
@@ -15,6 +17,38 @@ export interface AccountFacts {
   /** The Inbox folders of the account. */
   inboxes: FolderRef[];
   hasJunk: boolean;
+  /** The paths of the real folders there are. Missing or null when they were not read: then no folder is said to be missing. */
+  folders?: readonly { path: string }[] | null;
+  /** True when Thunderbird did not give the folders of the account: then `folders` says nothing. */
+  foldersUnread?: boolean;
+}
+
+/** A folder a setting names that Thunderbird does not have (any more), and the list it is on. */
+export interface MissingFolder extends FolderRef {
+  list: "monitored" | "sent" | "screening";
+}
+
+/** True for a folder of this account that Thunderbird does not have. False while the folders of the account are not known. */
+export function folderMissing(account: Pick<AccountFacts, "folders" | "foldersUnread">, folder: FolderRef): boolean {
+  return account.foldersUnread !== true && account.folders !== undefined && account.folders !== null && !account.folders.some((item) => item.path === folder.path);
+}
+
+/**
+ * The folders the settings name that are gone (renamed, moved or deleted in Thunderbird), where that changes what
+ * Block Spam does: a monitored folder of a protected account, a Sent folder, and the screening folder of a protected
+ * account while mail is to go there.
+ */
+export function missingFolders(settings: Settings, accounts: readonly AccountFacts[]): MissingFolder[] {
+  return accounts.flatMap((account) => {
+    const gone = (list: MissingFolder["list"], folders: readonly FolderRef[]): MissingFolder[] =>
+      folders.filter((folder) => folder.accountId === account.id && folderMissing(account, folder)).map(({ accountId, path }) => ({ accountId, path, list }));
+    const handled = accountProtected(settings, account.id);
+    return [
+      ...(handled ? gone("monitored", settings.monitoredFoldersAdded) : []),
+      ...(handled && settings.noVerdictAction === "screening" ? gone("screening", settings.screeningFolders) : []),
+      ...gone("sent", settings.sentFoldersAdded.filter((folder) => !settings.sentFoldersRemoved.some((item) => sameFolder(item, folder)))),
+    ];
+  });
 }
 
 export type Problem =
@@ -26,6 +60,10 @@ export type Problem =
   | ({ kind: "before-scan"; acting: boolean; accountIds: string[] } & UnknownSenderEffects)
   /** Monitored accounts without a Junk folder, so nothing can be moved there. */
   | { kind: "no-junk"; accountIds: string[] }
+  /** Folders a setting names that Thunderbird does not have any more, see missingFolders. */
+  | { kind: "folder-missing"; folders: MissingFolder[] }
+  /** Folders the last check could not read, so that what is in them was not handled, or not learned from. The next check tries again. */
+  | { kind: "folder-unread"; folders: UnreadFolder[] }
   /** AI services that are switched on and need the user for the same reason: a rejected key, a missing sign-in. */
   | { kind: "attention"; remedy: Remedy; accessPointIds: string[] }
   /** AI services are switched on, none of them would be asked now, and waiting can change that. */
@@ -69,7 +107,7 @@ export function actsOnUnknownSenders(effects: UnknownSenderEffects): boolean {
 }
 
 /** The kinds of problems, as the codes of their short names. */
-export const PROBLEM_KINDS = ["before-scan", "no-junk", "attention", "ai-down", "ai-limit", "no-screening", "forward-unresolved", "consent-carried"] as const;
+export const PROBLEM_KINDS = ["before-scan", "no-junk", "folder-missing", "folder-unread", "attention", "ai-down", "ai-limit", "no-screening", "forward-unresolved", "consent-carried"] as const;
 
 /** How far back the Log is read for forwarded mail whose original sender was not found. */
 export const UNRESOLVED_FORWARD_DAYS = 7;
@@ -133,6 +171,8 @@ export interface ProblemInput {
   unresolvedForwards?: readonly UnresolvedForwards[];
   /** False only for a service whose host this computer is known not to allow. Without it every host counts as allowed. */
   hostGranted?: (point: AccessPoint) => boolean;
+  /** The folders the last check could not read, see AppState.unreadFolders. */
+  unreadFolders?: readonly UnreadFolder[];
   /**
    * True while mail goes to AI services on consent given before Thunderbird asked for the permissions to send it, and
    * Thunderbird has those permissions now without both granted (see the problem `consent-carried`).
@@ -210,9 +250,9 @@ function failsWhateverTheMessage(point: Pick<AccessPoint, "type" | "lastError">)
   }
   const diagnostic = parseDiagnostic(point.lastError);
   return (
-    diagnostic?.code === "http" &&
-    SETUP_STATUSES.includes(Number(diagnostic.args[0])) &&
-    (point.type !== "chatgpt" || diagnostic.detail !== "")
+    diagnostic?.code === "model-refused" ||
+    diagnostic?.code === "effort-refused" ||
+    (diagnostic?.code === "http" && SETUP_STATUSES.includes(Number(diagnostic.args[0])) && (point.type !== "chatgpt" || diagnostic.detail !== ""))
   );
 }
 
@@ -247,7 +287,8 @@ export function remedyFor(point: Pick<AccessPoint, "type" | "auth" | "apiKey" | 
     return "claude";
   }
   // An imported service arrives without its key and is marked until the key is entered.
-  return point.apiKey === "" && point.lastError === "" ? "key-missing" : "key-rejected";
+  // A service that answers 401 to a request without a key says the same.
+  return point.apiKey === "" && (point.lastError === "" || parseDiagnostic(point.lastError)?.args[0] === "401") ? "key-missing" : "key-rejected";
 }
 
 /**
@@ -271,6 +312,24 @@ export function findProblems(input: ProblemInput): Problem[] {
   const withoutJunk = monitored.filter((item) => !item.hasJunk).map((account) => account.id);
   if (withoutJunk.length > 0) {
     problems.push({ kind: "no-junk", accountIds: withoutJunk });
+  }
+  const missing = missingFolders(settings, accounts);
+  if (missing.length > 0) {
+    problems.push({ kind: "folder-missing", folders: missing });
+  }
+  // Only folders that are still to be read: one taken off its list since, or one that is gone, is not named here.
+  const unread = (input.unreadFolders ?? []).filter((folder) => {
+    const account = accounts.find((item) => item.id === folder.accountId);
+    return (
+      account !== undefined &&
+      !folderMissing(account, folder) &&
+      (folder.list === "sent"
+        ? !settings.sentFoldersRemoved.some((item) => sameFolder(item, folder))
+        : settings.protection && resolveProtectedFolders(account.inboxes, settings).some((item) => sameFolder(item, folder)))
+    );
+  });
+  if (unread.length > 0) {
+    problems.push({ kind: "folder-unread", folders: unread });
   }
   const byRemedy = new Map<Remedy, string[]>();
   for (const point of accessPoints.filter((item) => item.enabled && item.needsAttention)) {

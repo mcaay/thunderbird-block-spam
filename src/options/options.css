@@ -780,8 +780,8 @@ h2 > .state {
  * Where it has to move to a line of its own, it fills that line.
  */
 .filters input[type="search"] {
-  flex: 1 1 200px;
-  min-width: 200px;
+  flex: 1 1 16em;
+  min-width: min(16em, 100%);
   /* Controls of one row have one height: next to menus the search field takes theirs. Thunderbird's taller one stands alone on its page. */
   height: 2.2em;
 }
@@ -1089,16 +1089,17 @@ table.entries td.removed {
   flex: none;
 }
 
+/* Counted in characters, like the date: the longest word of both languages, and the padding of the cell. */
 table.entries .col-list {
-  width: 96px;
+  width: calc(12ch + 16px);
 }
 
 table.entries .col-scope {
-  width: 132px;
+  width: calc(17ch + 16px);
 }
 
 table.entries .col-source {
-  width: 112px;
+  width: calc(14ch + 16px);
 }
 
 table.entries .col-date {
@@ -1149,8 +1150,11 @@ table.log td {
 
 table.log tr {
   display: grid;
-  /* The time: the ten characters of "2027-01-01" in the font of the page with a little room, and the padding of the cell. */
-  grid-template-columns: calc(11ch + 16px) minmax(0, 1fr) 290px 128px;
+  /*
+   * The time: the ten characters of "2027-01-01" in the font of the page with a little room, and the padding of the cell.
+   * The decision and the action grow with the font too: "Odblokuj domenę" and the padding of its button stay on one line.
+   */
+  grid-template-columns: calc(11ch + 16px) minmax(0, 1fr) 20.5em calc(15ch + 28px);
   border-bottom: 1px solid var(--separator);
 }
 
@@ -1383,7 +1387,8 @@ table.log tr:focus-visible {
 
 .service-main {
   display: grid;
-  grid-template-columns: 14px 16px minmax(0, 1fr) auto;
+  /* The number of a service has room for two digits. */
+  grid-template-columns: 2.2ch 16px minmax(0, 1fr) auto;
   gap: 0 8px;
   align-items: start;
 }
@@ -1753,7 +1758,7 @@ dialog.modal p {
   }
 
   .service-main {
-    grid-template-columns: 14px 16px minmax(0, 1fr);
+    grid-template-columns: 2.2ch 16px minmax(0, 1fr);
   }
 
   .service-actions {
@@ -1805,7 +1810,7 @@ dialog.modal p {
    * of the wide layout.
    */
   table.log tr {
-    grid-template-columns: 11ch minmax(0, 1fr) 120px;
+    grid-template-columns: 11ch minmax(0, 1fr) calc(15ch + 24px);
     grid-template-areas:
       "time message action"
       ". outcome outcome"

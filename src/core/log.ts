@@ -4,6 +4,7 @@ import type { LogMeta } from "./keys";
 import { REASON_UNCONFIRMED } from "./reasons";
 import type { PendingDispatch } from "./recent";
 import { asArray, asBoolean, asFolderRef, asNumber, asOneOf, asRecord, asString, ValidationError } from "./settings";
+import { TEXT_LEFT_OUT } from "./types";
 import type { Action, LogEntry, MessageInfo, Outcome } from "./types";
 
 /** Each logged decision rewrites the newest chunk, so chunks are kept small. */
@@ -91,6 +92,7 @@ export function appendLog(meta: LogMeta, lastChunk: readonly LogEntry[], entry: 
     ...entry,
     subject: entry.subject.slice(0, LOG_SUBJECT_LIMIT),
     detail: entry.detail.slice(0, LOG_DETAIL_LIMIT),
+    ...(entry.model === undefined ? {} : { model: entry.model.slice(0, LOG_DETAIL_LIMIT) }),
     messageId: entry.messageId.length > LOG_MESSAGE_ID_LIMIT ? "" : entry.messageId,
   };
   if (lastChunk.length < LOG_CHUNK_SIZE) {
@@ -138,6 +140,7 @@ export function validateLogEntry(value: unknown, path: string): LogEntry {
     action: asOneOf(record.action, ACTIONS, `${path}.action`),
     score: record.score === null ? null : asNumber(record.score, `${path}.score`),
     accessPoint: asString(record.accessPoint, `${path}.accessPoint`),
+    ...(record.model === undefined ? {} : { model: asString(record.model, `${path}.model`) }),
     reason: asString(record.reason, `${path}.reason`),
     ...(record.decided === undefined ? {} : { decided: asString(record.decided, `${path}.decided`) }),
     ...(record.moveError === undefined ? {} : { moveError: asString(record.moveError, `${path}.moveError`) }),
@@ -151,6 +154,7 @@ export function validateLogEntry(value: unknown, path: string): LogEntry {
     ...(record.folder === undefined ? {} : { folder: asFolderRef(record.folder, `${path}.folder`) }),
     ...(record.markedRead === undefined ? {} : { markedRead: asBoolean(record.markedRead, `${path}.markedRead`) }),
     ...(record.forged === undefined ? {} : { forged: asBoolean(record.forged, `${path}.forged`) }),
+    ...(record.withoutText === undefined ? {} : { withoutText: asOneOf(record.withoutText, TEXT_LEFT_OUT, `${path}.withoutText`) }),
     ...(record.unread === undefined ? {} : { unread: asBoolean(record.unread, `${path}.unread`) }),
     ...(record.recovered === undefined ? {} : { recovered: asBoolean(record.recovered, `${path}.recovered`) }),
     ...(record.verifiedPass === undefined ? {} : { verifiedPass: asBoolean(record.verifiedPass, `${path}.verifiedPass`) }),

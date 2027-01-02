@@ -4,10 +4,10 @@
 import { buildPublicDomains } from "./address";
 import { serverDomainsOf } from "./authResults";
 import { isDeferred, trustOnPass } from "./decision";
-import { accountProtected, monitoredSinceAfter, screeningSinceAfter, withCoverage } from "./folders";
+import { accountProtected, monitoredSinceAfter, screeningSinceAfter, unreadAfter, withCoverage } from "./folders";
 import { DEFAULT_FORWARD_LABELS, EARLIER_FORWARD_LABELS } from "./forward";
 import { PendingSentCopies } from "./learning";
-import type { ScannedAccount } from "./folders";
+import type { ScannedAccount, UnreadFolder } from "./folders";
 import { addEntry, entriesFromArray, keyOf, removeEntry } from "./lists";
 import type { AddResult, EntryMap, NewEntry } from "./lists";
 import {
@@ -34,6 +34,7 @@ import {
 } from "./keys";
 import type { LogMeta } from "./keys";
 import { appendLog, unconfirmedEntries, validateLogEntry, validateLogMeta } from "./log";
+import { withoutOldDefault } from "./oldModels";
 import { UNRESOLVED_FORWARD_DAYS, UnresolvedForwardIndex } from "./problems";
 import type { UnresolvedForwards } from "./problems";
 import type { KeyValueStore } from "./ports";
@@ -53,7 +54,7 @@ import {
   validateSettings,
   ValidationError,
 } from "./settings";
-import type { AccessPoint, Entry, LogEntry, Settings } from "./types";
+import type { AccessPoint, Entry, FolderRef, LogEntry, Settings } from "./types";
 
 export type ProcessedKind = "in" | "sent";
 
@@ -91,6 +92,21 @@ export interface Meta {
   monitoredSince: Record<string, number>;
   /** See AppState.couldSend. Missing in meta stored before it: then taken from what the meta and the settings say, see couldSendBefore. */
   couldSend: string[];
+  /** The old default models of the services became the newest of their families, see oldModels.ts. Missing in meta stored before it. */
+  modelsConverted: true;
+  /** See AppState.unreadFolders. Missing while every folder could be read. */
+  unreadFolders?: readonly UnreadFolder[];
+}
+
+/** The folders a check could not read, read leniently: what is none is left out. They only make a warning, and the next check finds them anew. */
+function unreadFoldersFrom(value: unknown): UnreadFolder[] {
+  return !Array.isArray(value)
+    ? []
+    : value.flatMap((item): UnreadFolder[] =>
+        isRecord(item) && typeof item.accountId === "string" && typeof item.path === "string" && (item.list === "monitored" || item.list === "sent")
+          ? [{ accountId: item.accountId, path: item.path, list: item.list, last: typeof item.last === "number" && Number.isFinite(item.last) ? item.last : null }]
+          : [],
+      );
 }
 
 /**
@@ -199,6 +215,8 @@ export class AppState {
    * Stored, so that it is known also right after the background page was closed.
    */
   sentUnread: ReadonlySet<string>;
+  /** The monitored and the Sent folders the last check of them could not read, with when they were last read: the Overview names them. */
+  unreadFolders: readonly UnreadFolder[];
   /**
    * Thunderbird was seen to grant one of the permissions to send mail (personal communications, personally
    * identifying information). Where it has data collection permissions, both are needed after this: one missing
@@ -324,6 +342,7 @@ export class AppState {
     this.scanFrom = parts.meta.scanFrom;
     this.scanFromUnknown = parts.meta.scanFromUnknown;
     this.sentUnread = new Set(parts.meta.sentUnread);
+    this.unreadFolders = parts.meta.unreadFolders ?? [];
     this.mailConsentSeen = parts.meta.mailConsentSeen;
     this.forwardingChangedAt = parts.meta.forwardingChangedAt;
     this.joinedAi = parts.meta.joinedAi;
@@ -382,9 +401,17 @@ export class AppState {
 
     const entries = entriesFromArray(raw[KEY_ENTRIES] === undefined ? [] : validateEntries(raw[KEY_ENTRIES]));
     const accessPoints = raw[KEY_ACCESS_POINTS] === undefined ? [] : validateAccessPoints(raw[KEY_ACCESS_POINTS]);
-    if (accessPoints.some((point, index) => point.model !== (raw[KEY_ACCESS_POINTS] as AccessPoint[])[index]?.model)) {
-      // A model that became the newest of its family, see validateAccessPoint: the settings page reads what is stored.
-      fresh[KEY_ACCESS_POINTS] = accessPoints;
+    // Once after the update: an exact id somebody chooses later stays.
+    const modelsConverted = isRecord(raw[KEY_META]) && raw[KEY_META].modelsConverted === true;
+    if (!modelsConverted) {
+      for (const point of accessPoints) {
+        const model = withoutOldDefault(point);
+        if (model !== point.model) {
+          point.model = model;
+          // The settings page reads what is stored.
+          fresh[KEY_ACCESS_POINTS] = accessPoints;
+        }
+      }
     }
 
     let meta: Meta;
@@ -406,6 +433,7 @@ export class AppState {
         screeningSince: {},
         monitoredSince: {},
         couldSend: [],
+        modelsConverted: true,
       };
       fresh[KEY_META] = meta;
     } else {
@@ -432,9 +460,11 @@ export class AppState {
         screeningSince: accountTimes(record.screeningSince),
         monitoredSince: accountTimes(record.monitoredSince),
         couldSend: record.couldSend === undefined ? couldSendBefore(scanned, settings, accountIdList(record.joinedAi)) : accountIdList(record.couldSend),
+        modelsConverted: true,
+        unreadFolders: unreadFoldersFrom(record.unreadFolders),
       };
       // Taken once from what is stored now and kept: the switches change, and with them what it would be taken as.
-      if (record.scanned === undefined || record.couldSend === undefined) {
+      if (record.scanned === undefined || record.couldSend === undefined || !modelsConverted) {
         fresh[KEY_META] = meta;
       }
     }
@@ -765,6 +795,15 @@ export class AppState {
     }
   }
 
+  /** Remembers which folders of a list a check could not read, see unreadFolders. Written only when that changed. */
+  async setUnreadFolders(list: UnreadFolder["list"], failed: readonly FolderRef[], lastRead: (folder: FolderRef) => number | null): Promise<void> {
+    const next = unreadAfter(this.unreadFolders, list, failed, lastRead);
+    if (JSON.stringify(next) !== JSON.stringify(this.unreadFolders)) {
+      this.unreadFolders = next;
+      await this.saveMeta();
+    }
+  }
+
   /**
    * Remembers a scan of the sent mail that ran to its end, see scanned: what it read joins the record. `anew`: every
    * folder of it gave its mail now. Otherwise one is only known from an earlier scan, whose start date then still holds:
@@ -921,6 +960,8 @@ export class AppState {
       screeningSince: this.screeningSince,
       monitoredSince: this.monitoredSince,
       couldSend: this.couldSend,
+      modelsConverted: true,
+      ...(this.unreadFolders.length === 0 ? {} : { unreadFolders: this.unreadFolders }),
       ...changes,
     };
   }

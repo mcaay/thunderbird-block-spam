@@ -130,6 +130,8 @@ export interface SendGuard {
   sending?(): void;
   /** Told when that request got an HTTP answer, a success or an HTTP error: the service got the mail. */
   answered?(): void;
+  /** Told the exact model before a request names it; the last one is that of the answer. Not for a service without a model. */
+  names?(model: string): void;
 }
 
 export interface AiPort {

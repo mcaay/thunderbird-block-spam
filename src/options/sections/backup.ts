@@ -2,10 +2,12 @@
 // without their secrets.
 
 import { buildPublicDomains } from "../../core/address";
-import { ADDED_SHOWN, importCountProblem, replacePreview } from "../../core/exportImport";
+import { ADDED_SHOWN, importCountProblem, importedModel, replacePreview } from "../../core/exportImport";
 import type { AddedEntry, ForwardingAdded, ImportMode, PublicChanges } from "../../core/exportImport";
 import { folderKey } from "../../core/ports";
 import { ACCESS_POINT_TYPES } from "../../core/settings";
+import { EFFORTS } from "../../core/types";
+import { effortOf } from "../../ai/newest";
 import { checkImportedDefinition, routeOf } from "../../ai/presets";
 import { BUNDLED_PUBLIC_DOMAINS } from "../../data/publicDomains";
 import { t, tCode, tn } from "../../tb/i18n";
@@ -14,9 +16,9 @@ import type { ImportReply } from "../../tb/protocol";
 import { addressed, bar, button, byId, closeButton, description, dialog, download, errorText, guard, h, inlineStatus, learnMore, named, option, paneLink, replace, tNodes, whileBusy } from "../dom";
 import type { Child } from "../dom";
 import { firstFew } from "../format";
-import type { AccessPoint, AccessPointType, FolderRef, Settings } from "../../core/types";
+import type { AccessPoint, AccessPointType, Effort, FolderRef, Settings } from "../../core/types";
 import type { AccountView, Model } from "../model";
-import { modelChoices } from "../modelChoice";
+import { choiceText, modelChoices } from "../modelChoice";
 import type { Section } from "../section";
 
 /** The largest file the import reads: far above any backup of Block Spam, far below what would strain the computer. */
@@ -108,7 +110,7 @@ function replaceSummary(
         >)
     | null,
   accounts: readonly AccountView[] = [],
-  here: readonly Pick<AccessPoint, "type" | "endpoint" | "model">[] = [],
+  here: readonly Pick<AccessPoint, "type" | "endpoint" | "model" | "effort">[] = [],
 ): string[] {
   if (typeof file !== "object" || file === null) {
     return [];
@@ -117,12 +119,13 @@ function replaceSummary(
   const entries = Array.isArray(record.entries) ? (record.entries as unknown[]) : [];
   const count = (list: string): number => entries.filter((entry) => typeof entry === "object" && entry !== null && (entry as { list?: unknown }).list === list).length;
   const services = (Array.isArray(record.accessPoints) ? (record.accessPoints as unknown[]) : []).map((item) => {
-    const point = (typeof item === "object" && item !== null ? item : {}) as { name?: unknown; type?: unknown; endpoint?: unknown; model?: unknown };
+    const point = (typeof item === "object" && item !== null ? item : {}) as { name?: unknown; type?: unknown; endpoint?: unknown; model?: unknown; effort?: unknown };
     // The service as the import installs it: the fixed address of a provider-bound type, whatever the file says, and the
     // fields trimmed. Its host is where its scoring requests go.
     const type = typeof point.type === "string" && (ACCESS_POINT_TYPES as readonly string[]).includes(point.type) ? (point.type as AccessPointType) : null;
     const read = { name: typeof point.name === "string" ? point.name : "", endpoint: typeof point.endpoint === "string" ? point.endpoint : "", model: typeof point.model === "string" ? point.model : "" };
-    const definition = type === null ? { type: null, ...read } : checkImportedDefinition({ type, enabled: false, ...read }).definition;
+    const chosen = EFFORTS.find((item) => item === point.effort);
+    const definition = type === null ? { type: null, ...read } : checkImportedDefinition({ type, enabled: false, ...read, model: importedModel(record, { type, ...read }) }).definition;
     const route = definition.type === null ? null : routeOf({ type: definition.type, endpoint: definition.endpoint });
     let host = "";
     try {
@@ -132,14 +135,21 @@ function replaceSummary(
     }
     const { name, model } = definition;
     // The service here that the file's service takes the place of: one of the same type at the same route, which the
-    // user agreed to. A model that differs from it is named with the one it replaces.
+    // user agreed to. A model or an effort that differs from it is named with the one it replaces.
     const replaced = route === null ? [] : here.filter((other) => other.type === definition.type && routeOf(other) === route);
-    const before = replaced.length > 0 && !replaced.some((other) => other.model === model) ? (replaced[0]?.model ?? "") : null;
-    // "Luna (newest)" for a family, the id as it is for an exact model.
-    const modelSaid = (id: string): string => (definition.type === null ? undefined : modelChoices({ type: definition.type, endpoint: definition.endpoint })?.find((item) => item.value === id)?.label) ?? id;
+    /** "Luna (newest), Medium" for a family, the id as it is for an exact model, with the effort where one is sent. */
+    const modelSaid = (id: string, effort: Effort | undefined): string => {
+      if (definition.type === null || id === "") {
+        return id;
+      }
+      const service = { type: definition.type, endpoint: definition.endpoint };
+      return choiceText(modelChoices(service)?.find((item) => item.value === id)?.label ?? id, effortOf({ ...service, model: id, ...(effort === undefined ? {} : { effort }) }) ?? "");
+    };
+    const now = modelSaid(model, chosen);
+    const before = replaced.length > 0 && !replaced.some((other) => modelSaid(other.model, other.effort) === now) ? modelSaid(replaced[0]?.model ?? "", replaced[0]?.effort) : null;
     const said = [
       host,
-      model === "" ? "" : before === null || before === "" ? t("importReplaceModel", modelSaid(model)) : t("importReplaceModelChanged", modelSaid(model), modelSaid(before)),
+      model === "" ? "" : before === null || before === "" ? t("importReplaceModel", now) : t("importReplaceModelChanged", now, before),
     ].filter((part) => part !== "");
     return said.length === 0 ? name : `${name} (${said.join(", ")})`;
   });

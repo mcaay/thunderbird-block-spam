@@ -430,8 +430,7 @@ function validateAccessPoint(value: unknown, path: string): AccessPoint {
     name: asString(record.name, `${path}.name`),
     enabled: asBoolean(record.enabled, `${path}.enabled`),
     endpoint: asString(record.endpoint, `${path}.endpoint`),
-    // The Claude subscription was saved with an exact model before it took the newest of a family.
-    model: record.type === "claude-code" && record.model === "claude-sonnet-5-6" ? "sonnet" : asString(record.model, `${path}.model`),
+    model: asString(record.model, `${path}.model`),
     apiKey: asString(record.apiKey, `${path}.apiKey`),
     auth: record.auth === null ? null : validateAuth(record.auth, `${path}.auth`),
     cooldownUntil: asNumber(record.cooldownUntil, `${path}.cooldownUntil`),

@@ -29,7 +29,7 @@ import { commandTitle, forgedBlockTitle } from "../tb/commandText";
 import { confirmText } from "./destinations";
 import type { Destination } from "./destinations";
 import { messagePages } from "../tb/mail";
-import { problemLines } from "../tb/stateText";
+import { problemLines, reasonText } from "../tb/stateText";
 import { RequestError, send } from "../tb/protocol";
 import type { CommandRecord, SettingsTarget, Status } from "../tb/protocol";
 
@@ -80,15 +80,22 @@ async function openSettings(target: SettingsTarget | null = null): Promise<void>
   window.close();
 }
 
-/** What the check for problems needs to know about the accounts: their Inbox folders, and whether they have a Junk folder. */
+/** What the check for problems needs to know about the accounts: their folders, which are Inboxes, and whether they have a Junk folder. */
 async function accountFacts(): Promise<AccountFacts[]> {
   const [accounts, inboxes, junk] = await Promise.all([
     browser.accounts.list(false),
     browser.folders.query({ specialUse: ["inbox"] }),
     browser.folders.query({ specialUse: ["junk"] }),
   ]);
+  // Every folder of each account, to tell a folder of the settings that is gone. Not known for an account whose folders cannot be read.
+  const folders = new Map(
+    await Promise.all(
+      accounts.map(async (account) => [account.id, await browser.folders.query({ accountId: account.id }).then((found) => found.filter(physicalFolder).map(({ path }) => ({ path })), () => null)] as const),
+    ),
+  );
   return accounts.map((account) => ({
     id: account.id,
+    folders: folders.get(account.id) ?? null,
     inboxes: inboxes.filter((folder) => folder.accountId === account.id && physicalFolder(folder)).map((folder) => ({ accountId: account.id, path: folder.path })),
     hasJunk: junk.some((folder) => folder.accountId === account.id && physicalFolder(folder)),
   }));
@@ -348,12 +355,12 @@ function decisionOf(entry: LogEntry | undefined): HTMLElement | null {
       type: "button",
       class: "decision own",
       // The tooltip has all of what the row shows, for when it is too long for its line, and the reason.
-      title: `${outcome}\n${tCode("reason", entry.reason)}\n${formatFullTime(entry.time)}`,
+      title: `${outcome}\n${reasonText(entry)}\n${formatFullTime(entry.time)}`,
       // The tooltip repeats what the row shows, for when it is cut. A screen reader hears the name and, as the description, only what the name does not say: the reason.
-      attrs: { "aria-label": t("popupDecisionLabel", outcome, time), "aria-description": tCode("reason", entry.reason) },
+      attrs: { "aria-label": t("popupDecisionLabel", outcome, time), "aria-description": reasonText(entry) },
     },
     h("span", { class: `dot outcome-${entry.outcome}${entry.test || entry.observed ? " hollow" : ""}`, attrs: { "aria-hidden": "true" } }),
-    h("span", { class: "what" }, outcome, ...(said ? [h("br", {}), h("span", { class: "description", text: tCode("reason", entry.reason) })] : [])),
+    h("span", { class: "what" }, outcome, ...(said ? [h("br", {}), h("span", { class: "description", text: reasonText(entry) })] : [])),
     h("span", { class: "when", text: time }),
   );
   row.addEventListener("click", () => void openSettings({ pane: "log", logKey: logEntryKey(entry) }).catch(() => undefined));
@@ -438,19 +445,23 @@ async function drawSelection(tabId: number | null, quiet = false): Promise<void>
       parts.push(listLine(sender.deciding));
     }
     parts.push(decisionOf(decided));
+    const trusted = sender.effects["trust-domain"]?.target;
     if (sender.address === "") {
       parts.push(h("p", { class: "description", text: t("popupUnknownSender") }));
-    } else if (sender.domainTarget?.kind === "domain") {
-      const domain = sender.domainTarget.value;
+    } else if (trusted?.kind === "domain") {
+      // What Trust would list decides whether there is a domain to act on: the user's own domain is never blocked as a whole, but it can be trusted.
+      const domain = trusted.value;
+      const blocks = sender.domainTarget?.kind === "domain";
       // When the entry of the domain is the one that decides this sender, the line says so: the buttons under it change that entry.
       domainLine =
         sender.deciding?.kind === "domain" && sender.deciding.value === domain
           ? h("div", { class: "description domain-line" }, ...tNodes("popupDomainDeciding", address(domain)))
           : h("div", { class: "description domain-line" }, t("popupDomain"), " ", address(domain), ":");
       domainButtons = [
-        commandButton(t("popupBlockShort"), t("popupBlockDomainNamed", domain), "block-domain", tabId, title("block-domain"), unchanged("block-domain")),
+        // Without Block its place stays empty, so that Trust stands under Trust.
+        blocks ? commandButton(t("popupBlockShort"), t("popupBlockDomainNamed", domain), "block-domain", tabId, title("block-domain"), unchanged("block-domain")) : h("span"),
         commandButton(t("popupTrustShort"), t("popupTrustDomainNamed", domain), "trust-domain", tabId, title("trust-domain"), unchanged("trust-domain")),
-        anywayLine("block-domain", sender.effects["block-domain"], tabId),
+        blocks ? anywayLine("block-domain", sender.effects["block-domain"], tabId) : h("p", { class: "description public-note", text: t("popupOwnDomainNote") }),
       ];
     } else {
       publicNote = h("p", { class: "description public-note", text: t("popupPublicNote") });
@@ -490,9 +501,9 @@ function decisionRow(entry: LogEntry, now: number): HTMLElement {
       type: "button",
       class: "decision",
       // The tooltip has all of what the row shows, for an address that is too long for its line, and the subject and the reason.
-      title: `${sender}\n${entry.subject}\n${outcome}\n${tCode("reason", entry.reason)}\n${formatFullTime(entry.time)}`,
+      title: `${sender}\n${entry.subject}\n${outcome}\n${reasonText(entry)}\n${formatFullTime(entry.time)}`,
       // A screen reader hears the name and, as the description, only what the name does not say: the subject and the reason.
-      attrs: { "aria-label": t("popupRowLabel", sender, outcome, time), "aria-description": [entry.subject, tCode("reason", entry.reason)].filter((part) => part !== "").join(". ") },
+      attrs: { "aria-label": t("popupRowLabel", sender, outcome, time), "aria-description": [entry.subject, reasonText(entry)].filter((part) => part !== "").join(". ") },
     },
     h("span", { class: `dot outcome-${entry.outcome}${entry.test || entry.observed ? " hollow" : ""}`, attrs: { "aria-hidden": "true" } }),
     h("span", { class: "who", text: sender }),
@@ -591,13 +602,18 @@ async function askToScore(): Promise<void> {
     }
     const [selection, stored] = await Promise.all([send("selection", { tabId, confirm: true }), browser.storage.local.get(KEY_SETTINGS)]);
     // The services the mail would go to, in the order they are tried.
-    const { count, limit, token, withoutAi, destinations } = selection;
+    const { count, limit, token, withoutAi, destinations, ready } = selection;
     // While replies to the user's own messages are kept from AI services, the test does not send them either.
     const repliesKept = storedSettings(stored[KEY_SETTINGS])?.neverSendReplies !== false;
     if (count === 0) {
       showScoreMessage(t("popupNothingSelected"), true);
     } else if (count > limit || token === null) {
       showScoreMessage(t("popupScoreTooMany", limit), true);
+    } else if (withoutAi === count) {
+      // Nothing of it would be sent: there is nothing to confirm.
+      showScoreMessage(t("popupScoreAllWithoutAi"), true);
+    } else if (!ready) {
+      showScoreMessage(t("popupScoreNoService", t("catAi")), true);
     } else {
       confirmScoring(tabId, count, token, withoutAi, destinations, repliesKept);
     }
@@ -728,7 +744,7 @@ async function draw(): Promise<void> {
     problems: problems.length,
     waiting: status.wish.waiting,
   });
-  drawState(stateBox, shown, problems.length, true);
+  drawState(stateBox, shown, problems.length, true, settings.observation);
   if (shown === "no-account") {
     // Without a mail account there is nothing to select, to scan or to protect. Setup is not pointed at: its first step cannot be done.
     replace(content, h("section", {}, h("p", { text: t("noAccounts") })));

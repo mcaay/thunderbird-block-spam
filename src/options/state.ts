@@ -22,18 +22,19 @@ const STATE_ICONS: Record<ProtectionState, IconName> = {
 /**
  * The state in words. Problems are counted: "On, 2 problems". `named` is for the places that have no heading
  * "Protection" above them (under the name of the add-on in the category list, the header of the popup): there
- * the state names what it is the state of, "Protection on, 2 problems".
+ * the state names what it is the state of, "Protection on, 2 problems". `observing`: observation mode is on, which
+ * is said with the problems too, since nothing is moved then whatever they are.
  */
-export function stateText(kind: ProtectionState, problems: number, named = false): string {
-  if (named) {
-    return kind === "problems" ? tn("stateNamedProblems", problems) : tCode("stateNamed", kind);
+export function stateText(kind: ProtectionState, problems: number, named = false, observing = false): string {
+  if (kind === "problems") {
+    return tn(`state${named ? "Named" : ""}Problems${observing ? "Observing" : ""}`, problems);
   }
-  return kind === "problems" ? tn("stateProblems", problems) : tCode("state", kind);
+  return tCode(named ? "stateNamed" : "state", kind);
 }
 
 /** Fills the element with the icon and the words of the state, only when they changed. Returns the words. */
-export function drawState(element: HTMLElement, kind: ProtectionState, problems: number, named = false): string {
-  const text = stateText(kind, problems, named);
+export function drawState(element: HTMLElement, kind: ProtectionState, problems: number, named = false, observing = false): string {
+  const text = stateText(kind, problems, named, observing);
   const signature = `${kind}|${text}`;
   if (element.dataset.state !== signature) {
     element.dataset.state = signature;

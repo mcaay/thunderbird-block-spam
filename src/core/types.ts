@@ -158,9 +158,9 @@ export type AccessPointType = "systemone" | "openai-decisions" | "openai-chat" |
 
 /**
  * The output cap of an OpenAI-compatible chat request: `max_completion_tokens` 16,000, `max_tokens` 16,000 or 8,192,
- * or none. See OUTPUT_CAPS in core/chain.ts.
+ * or none. The large ones have the room of the effort. See OUTPUT_CAPS in core/chain.ts.
  */
-export type OutputCap = "completion-16000" | "tokens-16000" | "tokens-8192" | "none";
+export type OutputCap = "completion-large" | "tokens-large" | "completion-16000" | "tokens-16000" | "tokens-8192" | "none";
 
 /**
  * Why a service that needs attention is held: "tool" after an answer that asked to use a tool, "sample" after a
@@ -188,7 +188,7 @@ export interface ChatGptAuth {
   hostId?: string;
 }
 
-export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export type Effort = (typeof EFFORTS)[number];
 
 export interface AccessPoint {
@@ -224,7 +224,7 @@ export interface AccessPoint {
    * Missing until then: a request to OpenAI's own API carries `max_completion_tokens` 16,000, any other none.
    */
   outputCap?: OutputCap;
-  /** How much the model thinks, as the user chose it. Missing until then, see effortOf in ai/newest.ts. */
+  /** How much the model thinks, as the user chose it. Missing until then, which also counts for the wait (see patience in core/chain.ts). See effortOf in ai/newest.ts. */
   effort?: Effort;
   /**
    * For a service set to the newest model of a family: the exact model that stands for it, when the list was last read,
@@ -250,6 +250,10 @@ export type Outcome =
 
 export type Action = "none" | "junk" | "screening" | "inbox";
 
+/** Why the text of a scored message was not sent, see LogEntry.withoutText. */
+export const TEXT_LEFT_OUT = ["large", "untold", "unread"] as const;
+export type TextLeftOut = (typeof TEXT_LEFT_OUT)[number];
+
 export interface LogEntry {
   time: number;
   accountId: string;
@@ -264,6 +268,8 @@ export interface LogEntry {
   action: Action;
   score: number | null;
   accessPoint: string;
+  /** The exact model that scored, as the request named it. Missing without a score, and in entries logged before it existed. */
+  model?: string;
   /** Machine-readable reason code, see core/reasons.ts. */
   reason: string;
   /**
@@ -312,6 +318,11 @@ export interface LogEntry {
    * or replaces an entry. Missing otherwise.
    */
   recovered?: boolean;
+  /**
+   * The message was scored on its headers alone, and why its text was not sent: it is larger than 5 MB (`large`), its
+   * headers name different types (`untold`), or Thunderbird did not give it (`unread`). Missing otherwise.
+   */
+  withoutText?: TextLeftOut;
   /**
    * A real decision that passed a direct sender (the From itself, one author, no wrapped forward, no relay service, not
    * carried for others) whose message the account's server verified, with its text read and not forged, outside

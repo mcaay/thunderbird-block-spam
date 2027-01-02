@@ -2,12 +2,12 @@
 // Everything here works against ports, so it runs unchanged under test.
 
 import { addressLike, normalizeAddress, parseSender } from "./address";
-import { AccessPointError, callsAllSpam, capRefused, clearFailure, onAllSpamHold, onToolHold, OUTPUT_CAPS, requestOf, SAMPLE_HOLDS, sameRequest } from "./chain";
+import { AccessPointError, callsAllSpam, capRefused, capsFor, clearFailure, onAllSpamHold, onToolHold, requestOf, SAMPLE_HOLDS, sameRequest } from "./chain";
 import { COMMANDS } from "./commandNames";
 import type { CommandName } from "./commandNames";
 import { applyCommand, commandEffect, commandTarget, isOwnCopy, undoneEntries } from "./commands";
 import type { CommandMessage, CommandPlan, UndoneEntry } from "./commands";
-import { attemptsDetail, awaitsOriginal, barredDetail, barredReason, blockingEntry, decideMessage, entryDetail, errorText, isDeferred, listedByVerdict, MessageReader, replyOf, scorePayload } from "./decision";
+import { attemptsDetail, awaitsOriginal, barredDetail, barredReason, blockingEntry, decideMessage, entryDetail, errorText, isDeferred, listedByVerdict, MessageReader, replyOf, scorePayload, textLeftOut } from "./decision";
 import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtected, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders, uniqueFolders } from "./folders";
@@ -172,6 +172,8 @@ export interface CommandUndo {
 export interface CommandOutcome {
   plan: CommandPlan;
   moved: number;
+  /** The messages that were moved, by the ids they had before. What a command says it moved is read from here, not from the plan. */
+  movedIds: number[];
   failures: string[];
   undo: CommandUndo;
 }
@@ -677,6 +679,7 @@ export class Engine {
             note(point, true);
             guard.answered?.();
           },
+          names: (model) => guard.names?.(model),
         });
         // A score is an answer.
         note(point, true);
@@ -712,12 +715,19 @@ export class Engine {
       // Inbox is too much to do at every check.
       const newest = options.sweep === true || state.lastTick === null || Math.floor(started / DAY_MS) !== Math.floor(state.lastTick / DAY_MS);
       await this.handleMonitoredFolders(context, started, newest);
+    } else {
+      await this.noteUnread("monitored", [], () => null);
     }
     // After the mail, which is not to wait for it.
     await this.restoreReplies(context);
     await this.sweepIfNeeded(context);
     await state.setLastTick(started);
     await state.pruneProcessed(started);
+  }
+
+  /** Keeps which folders of a list this check could not read, so that the Overview can say so. Not stored, the next check says it again. */
+  private async noteUnread(list: "monitored" | "sent", failed: readonly FolderRef[], lastRead: (folder: FolderRef) => number | null): Promise<void> {
+    await this.deps.state.setUnreadFolders(list, failed, lastRead).catch((error: unknown) => this.warn("The folders that could not be read could not be stored", error));
   }
 
   /**
@@ -747,6 +757,7 @@ export class Engine {
     const installedAt = state.settings.installedAt;
     const folders = resolveSentFolders(context.sentDefaults, state.settings);
     const unread = new Set<string>();
+    const unreadFolders: FolderRef[] = [];
     /** Accounts with a sent message whose recipients could not be read: their mail from unknown senders waits. */
     const held = new Set<string>();
     /** The moment each account was read from, plus the window: what the account keeps when it was not read in full. */
@@ -809,6 +820,7 @@ export class Engine {
       } catch (error) {
         if (!(error instanceof FolderNotFound)) {
           unread.add(folder.accountId);
+          unreadFolders.push(folder);
         }
         this.warn(`Sent folder ${folder.path} could not be read`, error);
       }
@@ -821,6 +833,8 @@ export class Engine {
         }
       }),
     );
+    // Before the moments below move: when the Sent folders of the account were last all read.
+    await this.noteUnread("sent", unreadFolders, (folder) => state.sentWatched.get(folder.accountId) ?? state.lastTick);
     // Not stored, it still holds until the page is closed, and every check watches again before it needs it.
     await state.setSentUnread([...unread, ...held]).catch((error: unknown) => this.warn("The accounts whose sent mail could not be read could not be stored", error));
     const accounts = [...new Set(folders.map((folder) => folder.accountId))];
@@ -1029,6 +1043,8 @@ export class Engine {
     const sinceAll = Math.max(wholeSecond(state.settings.protectionOnAt ?? started), (state.lastTick ?? started) - WINDOW_MS);
     /** The messages this check decided, by identity: each is decided once in a check at most. */
     const tried = new Set<string>();
+    /** The folders this check could not read. One that is gone is not among them: it is named as missing (see findProblems). */
+    const failed: FolderRef[] = [];
     const each = async (read: (folder: FolderRef, since: number, protectedSince: number) => Promise<void>, together: boolean): Promise<void> => {
       const one = async (folder: FolderRef): Promise<void> => {
         // A folder that stopped being monitored while the folders before it were handled is not read.
@@ -1041,6 +1057,9 @@ export class Engine {
         try {
           await read(folder, Math.max(sinceAll, protectedSince), protectedSince);
         } catch (error) {
+          if (!(error instanceof FolderNotFound)) {
+            failed.push(folder);
+          }
           this.warn(`Folder ${folder.path} could not be read`, error);
         }
       };
@@ -1066,7 +1085,10 @@ export class Engine {
       }
     }, true);
     await Promise.all([dated, this.handleWaiting(context, started, sinceAll, tried)]);
+    // The check before this one read it, unless it was not a folder to check then.
+    const lastRead = (folder: FolderRef): number | null => (state.lastTick !== null && state.lastTick >= handledSince(state, folder, started) ? state.lastTick : null);
     if (!newest) {
+      await this.noteUnread("monitored", failed, lastRead);
       return;
     }
     // Once the dated mail of every account is handled: each of these reads a whole Inbox.
@@ -1081,6 +1103,7 @@ export class Engine {
       }
       await this.handlePage(context, folder, last, protectedSince, started, true, since, tried);
     }, false);
+    await this.noteUnread("monitored", failed, lastRead);
   }
 
   /**
@@ -1918,7 +1941,7 @@ export class Engine {
     // The plan holds what the command changed on the lists, read in the same turn as the change: a change made while
     // the entries are stored or the messages moved is never taken for the command's own.
     const plan = applyCommand(state, command, selected, context.own, now(), anyway);
-    const outcome: CommandOutcome = { plan, moved: 0, failures: [], undo: { ...plan.undo, moves: [] } };
+    const outcome: CommandOutcome = { plan, moved: 0, movedIds: [], failures: [], undo: { ...plan.undo, moves: [] } };
     if (plan.entriesChanged) {
       // Entries that cannot be stored are put back, and nothing is moved: the command did not happen.
       await state.saveEntriesOrPutBack(heldBefore(plan.undo));
@@ -1951,6 +1974,7 @@ export class Engine {
         try {
           const changed = await moveMessages(mail, batch, target, read);
           outcome.moved += batch.length;
+          outcome.movedIds.push(...batch.map((message) => message.id));
           for (const origin of origins) {
             if (origin.from !== null) {
               const readBefore = read !== null && changed.has(origin.id) ? { readBefore: !read } : {};
@@ -2487,9 +2511,13 @@ export class Engine {
         const spam = isSpam(result.verdict.score, state.settings.cutoff);
         entry.score = result.verdict.score;
         entry.accessPoint = result.verdict.accessPoint;
+        if (result.verdict.model !== undefined) {
+          entry.model = result.verdict.model;
+        }
         entry.outcome = spam ? "spam" : "passed";
         entry.reason = spam ? REASONS.aiAbove : REASONS.aiBelow;
         entry.detail = "";
+        Object.assign(entry, textLeftOut(payload));
       }
       await state.log(entry);
     }
@@ -2499,7 +2527,7 @@ export class Engine {
   /**
    * The Test button, and the test right after Save: scores the built-in sample spam email with one access point, then
    * the built-in sample that is not spam. An OpenAI-compatible chat service is tried with each output cap of
-   * OUTPUT_CAPS in turn, the next one after an HTTP 400 or 422, and keeps the first one it accepted (`outputCap`) for
+   * capsFor in turn, the next one after an HTTP 400 or 422, and keeps the first one it accepted (`outputCap`) for
    * the requests that carry mail, which never try one; the sample that is not spam goes with that one. A service edited
    * meanwhile keeps none, and its own test learns it. An answer that asks to use a tool holds the service, as it does
    * with real mail, and so does a failure of a sample that does not depend on the message (SAMPLE_HOLDS), except a
@@ -2514,7 +2542,7 @@ export class Engine {
     const { state, ai } = this.deps;
     // The fields of the request, read before anything is awaited: a cap is kept only for the service as it was tested.
     const request = requestOf(point);
-    const caps: readonly (OutputCap | undefined)[] = point.type === "openai-chat" ? OUTPUT_CAPS : [undefined];
+    const caps: readonly (OutputCap | undefined)[] = point.type === "openai-chat" ? capsFor(point.effort) : [undefined];
     /** True once the cap the service accepted is set on it: it is stored also when the second sample fails. */
     let capLearned = false;
     try {

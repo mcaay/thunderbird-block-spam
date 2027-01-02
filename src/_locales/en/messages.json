@@ -237,10 +237,10 @@
     "message": "the sender is on the white list, it stays in your inbox - Block Spam leaves it untouched."
   },
   "overviewHow3b": {
-    "message": "the sender is on the black list, it goes to the Spam folder and is marked as read."
+    "message": "the sender is on the black list, it goes to the Spam folder (and is marked as read, if that is switched on)."
   },
   "overviewHow3c": {
-    "message": "the sender is on neither list, it goes to the AI for assessment (only if an AI service is configured) - if the AI decides it’s spam, the sender is added to the black list and the message is moved to the Spam folder."
+    "message": "the sender is on neither list, it goes to the AI for assessment (only if an AI service is configured) - if the AI decides it’s spam, the message is moved to the Spam folder, and the sender is added to the black list if your mail server verified the sender."
   },
   "overviewHow4": {
     "message": "At any point in time, you can look at the $1 to see what Block Spam did with each email and easily change whatever was done."
@@ -308,6 +308,15 @@
   "stateProblems_many": {
     "message": "On, $1 problems"
   },
+  "stateProblemsObserving_one": {
+    "message": "On, observing only, $1 problem"
+  },
+  "stateProblemsObserving_few": {
+    "message": "On, observing only, $1 problems"
+  },
+  "stateProblemsObserving_many": {
+    "message": "On, observing only, $1 problems"
+  },
   "stateNamedProblems_one": {
     "message": "Protection on, $1 problem"
   },
@@ -316,6 +325,15 @@
   },
   "stateNamedProblems_many": {
     "message": "Protection on, $1 problems"
+  },
+  "stateNamedProblemsObserving_one": {
+    "message": "Protection on, observing only, $1 problem"
+  },
+  "stateNamedProblemsObserving_few": {
+    "message": "Protection on, observing only, $1 problems"
+  },
+  "stateNamedProblemsObserving_many": {
+    "message": "Protection on, observing only, $1 problems"
   },
   "stateLinkLabel": {
     "message": "$1. Opens the Overview."
@@ -330,7 +348,7 @@
     "message": "Today: $1, $2, $3."
   },
   "statusTodayNone": {
-    "message": "No new mail today yet."
+    "message": "No recorded decisions today yet."
   },
   "statusChecked_one": {
     "message": "$1 message checked"
@@ -370,6 +388,12 @@
   },
   "statusAiOffThen_screening": {
     "message": "All AI services are switched off: mail from unknown senders goes to a screening folder."
+  },
+  "statusAiOffThenObserving_junk": {
+    "message": "All AI services are switched off: mail from unknown senders would go to the Spam folder."
+  },
+  "statusAiOffThenObserving_screening": {
+    "message": "All AI services are switched off: mail from unknown senders would go to a screening folder."
   },
   "statusAiOffThen_leave": {
     "message": "All AI services are switched off: mail from unknown senders stays where it is."
@@ -437,6 +461,36 @@
   "warnNoScreeningMany": {
     "message": "Mail without an AI verdict goes to a screening folder, but these accounts have none: $1. Their mail stays where it is."
   },
+  "warnMissingMonitored": {
+    "message": "Monitored folders that Thunderbird does not have any more: $1. Their mail is not checked."
+  },
+  "warnMissingScreening": {
+    "message": "Screening folders that Thunderbird does not have any more: $1. Mail that was to go there stays where it is."
+  },
+  "warnMissingSent": {
+    "message": "Sent folders that Thunderbird does not have any more: $1. Nobody is learned from them."
+  },
+  "warnMissingFix": {
+    "message": "A folder that was renamed or moved has to be chosen again."
+  },
+  "warnFolderUnread": {
+    "message": "The last check could not read: $1."
+  },
+  "folderLastRead": {
+    "message": "$1, last read $2"
+  },
+  "folderNeverRead": {
+    "message": "$1, not read before"
+  },
+  "warnUnreadPeriodic": {
+    "message": "It is tried again every 5 minutes."
+  },
+  "warnUnreadStart": {
+    "message": "It is tried again when Thunderbird starts, because the check every 5 minutes is switched off."
+  },
+  "openPane": {
+    "message": "Open $1"
+  },
   "warnAiDown_leave": {
     "message": "No AI service is available at the moment, so mail from unknown senders, those on neither list, gets no AI verdict and stays where it is."
   },
@@ -445,6 +499,12 @@
   },
   "warnAiDown_screening": {
     "message": "No AI service is available at the moment, so mail from unknown senders, those on neither list, gets no AI verdict and goes to a screening folder."
+  },
+  "warnAiDownObserving_junk": {
+    "message": "No AI service is available at the moment, so mail from unknown senders, those on neither list, gets no AI verdict. It would go to the Spam folder, but in observation mode nothing is moved."
+  },
+  "warnAiDownObserving_screening": {
+    "message": "No AI service is available at the moment, so mail from unknown senders, those on neither list, gets no AI verdict. It would go to a screening folder, but in observation mode nothing is moved."
   },
   "remedy_key_rejected": {
     "message": "The key was rejected. Edit this service and enter a valid key."
@@ -499,6 +559,12 @@
   },
   "cause_no_screening": {
     "message": "no screening folder"
+  },
+  "cause_folder_missing": {
+    "message": "a chosen folder is gone"
+  },
+  "cause_folder_unread": {
+    "message": "a folder could not be read"
   },
   "chooseScreening": {
     "message": "Set up the folder"
@@ -692,6 +758,9 @@
   "observationOff": {
     "message": "Protection is off, so nothing is observed yet."
   },
+  "observationMovesNothing": {
+    "message": "Observation mode is on, so nothing is moved yet."
+  },
   "byHandTitle": {
     "message": "Block and trust by hand"
   },
@@ -852,7 +921,7 @@
     "message": "Ask AI services about mail of accounts I add later"
   },
   "newAccountsAiHint": {
-    "message": "Off: an account you add later is protected with your lists only, and Block Spam says how to ask AI services about its mail."
+    "message": "Off: an account you add after the first complete scan of your sent mail is protected with your lists only, and Block Spam says how to ask AI services about its mail. About the mail of an account added earlier they are asked as about the others."
   },
   "joinedListsOnly_one": {
     "message": "Block Spam now protects $2 with your lists only. To ask AI services about its mail, tick “$3” under its name on $4."
@@ -864,7 +933,7 @@
     "message": "Block Spam now protects $2 with your lists only. To ask AI services about the mail of one of them, tick “$3” under its name on $4."
   },
   "importNewAccountsOff": {
-    "message": "As in the file, the mail of accounts you add later goes to no AI service until you tick “$1” under the account’s name on $2."
+    "message": "As in the file, the mail of accounts you add after the first complete scan of your sent mail goes to no AI service until you tick “$1” under the account’s name on $2."
   },
   "importPublicRemoved": {
     "message": "The file treats $1 as company domains: every sender there is then trusted or blocked as one domain, and your own address there makes the whole provider trusted."
@@ -901,6 +970,18 @@
   },
   "logClearPassedHint": {
     "message": "A later AI verdict can then block them."
+  },
+  "logForget": {
+    "message": "Forget passed senders…"
+  },
+  "logForgetTitle": {
+    "message": "Forget the senders whose mail passed?"
+  },
+  "logForgetText": {
+    "message": "Block Spam remembers them also without the log, so that an AI verdict on their later mail does not put them on the black list. Once they are forgotten, it can. The lists are not affected."
+  },
+  "logForgetConfirm": {
+    "message": "Forget"
   },
   "keepUnfoundRepliesLabel": {
     "message": "Also keep replies whose original message is not found"
@@ -942,7 +1023,7 @@
     "message": "Trust senders whose mail an AI service let pass"
   },
   "trustPassedHint": {
-    "message": "When your mail server verified such a sender and its second message passed too, its address joins the white list, so its next messages stay on this computer and are no longer checked: a sender that got through stays in your Inbox until you block it."
+    "message": "When your mail server verified such a sender and its second message passed too, its address joins the white list, so its next messages stay on this computer and are no longer checked: a sender that got through stays in your Inbox until you block it. Passed messages are counted for all your accounts together, also when entries are kept per account."
   },
   "importTrustPassedOn": {
     "message": "As in the file, senders whose mail an AI service let pass twice join the white list when your mail server verified them."
@@ -1112,6 +1193,12 @@
   "accountAiOff": {
     "message": "Mail from unknown senders in this account is handled as mail without an AI verdict: Block Spam never sends it to an AI service."
   },
+  "accountAiByHand": {
+    "message": "While this account is not protected, only messages you select and test by hand are sent to your AI services."
+  },
+  "accountAiNever": {
+    "message": "Mail of this account is never sent to an AI service, also when you test messages by hand."
+  },
   "privacyNoAi": {
     "message": "Block Spam never sends mail of these accounts to an AI service: $1."
   },
@@ -1164,7 +1251,7 @@
     "message": "Protect without the scan"
   },
   "accountWaitsForScan": {
-    "message": "Protected once a scan has read the sent mail of this account. Until then its new mail is not checked, sent to an AI service or moved. Tick the box to protect it without the scan."
+    "message": "Protected once a scan has read the sent mail of this account. Until then its new mail is not checked or moved, and not sent to an AI service by itself. Tick the box to protect it without the scan."
   },
   "importScanned": {
     "message": "The sent mail now counts as scanned for: $1."
@@ -1227,7 +1314,7 @@
     "message": "Reset"
   },
   "resetHint": {
-    "message": "Deletes everything Block Spam keeps on this computer, ends ChatGPT sign\u2011ins and gives back the permissions you granted. Removing the add\u2011on alone does not end a ChatGPT sign\u2011in at OpenAI; Reset does. To keep your lists and settings, export them first."
+    "message": "Deletes everything Block Spam keeps on this computer, ends ChatGPT sign\u2011ins and gives back the permissions you granted. To keep your lists and settings, export them first."
   },
   "resetText": {
     "message": "This deletes the lists, the settings, the AI services with their keys and the log, ends ChatGPT sign\u2011ins and gives back the permissions you granted. It cannot be undone."
@@ -1285,6 +1372,18 @@
   },
   "listsListLabel": {
     "message": "List"
+  },
+  "listsWillAddress": {
+    "message": "Will be listed: only the address $1."
+  },
+  "listsWillDomain": {
+    "message": "Will be listed: the whole company $1, so every address at this domain and its subdomains."
+  },
+  "listsWillSubdomain": {
+    "message": "Will be listed: the whole company $1, not only $2. A single subdomain cannot be listed. For one sender, enter the whole address."
+  },
+  "listsWillPublic": {
+    "message": "Will be listed: everyone at $1. This is a public mail provider: for one person, enter the whole address."
   },
   "listsScopeLabel": {
     "message": "Applies to"
@@ -1501,6 +1600,9 @@
   },
   "logAccountLabel": {
     "message": "Account of the decisions"
+  },
+  "logAccountGone": {
+    "message": "$1 (removed)"
   },
   "logSearch": {
     "message": "Search sender or subject"
@@ -1727,6 +1829,9 @@
   "notifyUnreadSender": {
     "message": "The headers of this message could not be read: it was moved to Spam, and $1 stays on the white list."
   },
+  "notifyUnreadSenderKept": {
+    "message": "The headers of this message could not be read. $1 stays on the white list."
+  },
   "logTitleForgedTrustDomain": {
     "message": "The receiving server says this message was not sent by $1: trusting the domain also keeps forged mail from it out of Spam."
   },
@@ -1769,6 +1874,9 @@
   "notifyFailedSender": {
     "message": "The receiving server did not confirm that $1 sent this message: it was moved to Spam, and $1 stays on the white list."
   },
+  "notifyFailedSenderKept": {
+    "message": "The receiving server did not confirm that $1 sent this message. $1 stays on the white list."
+  },
   "logTitle_move_junk_failed": {
     "message": "The receiving server did not confirm that $1 sent this message: only the message is moved to the Spam folder, and $1 stays on the white list."
   },
@@ -1787,11 +1895,20 @@
   "reason_ai_passed_before": {
     "message": "Earlier mail of this sender passed, so only this message was moved"
   },
+  "reasonObserved_ai_passed_before": {
+    "message": "Earlier mail of this sender passed, so only this message would be moved"
+  },
   "reason_ai_relay": {
     "message": "The sender is a service that carries messages of other people, so only this message was moved"
   },
+  "reasonObserved_ai_relay": {
+    "message": "The sender is a service that carries messages of other people, so only this message would be moved"
+  },
   "reason_ai_forward": {
     "message": "The original sender of a forwarded message cannot be verified, so only this message was moved"
+  },
+  "reasonObserved_ai_forward": {
+    "message": "The original sender of a forwarded message cannot be verified, so only this message would be moved"
   },
   "reason_ai_limit": {
     "message": "Automatic scoring was paused, since at most 300 messages an hour are sent for it; “Test AI on selected messages” still sends the messages you confirm"
@@ -1834,6 +1951,15 @@
   },
   "logSentTo": {
     "message": "Sent to: $1"
+  },
+  "logWithoutText_large": {
+    "message": "The text was not sent because the message is larger than 5 MB: only its headers were scored"
+  },
+  "logWithoutText_untold": {
+    "message": "The text was not sent because the headers of the message give different formats: only its headers were scored"
+  },
+  "logWithoutText_unread": {
+    "message": "The text was not sent because Thunderbird could not read it: only the headers were scored"
   },
   "logExcluded": {
     "message": "Excluded: $1"
@@ -2102,6 +2228,15 @@
   "noFolderUsable": {
     "message": "No folder of this account can be used here."
   },
+  "foldersUnreadable": {
+    "message": "Thunderbird did not give the folders of this account. They are read again in a moment."
+  },
+  "folderMissing": {
+    "message": "not found in Thunderbird"
+  },
+  "folderMissingNamed": {
+    "message": "$1 (not found)"
+  },
   "noAccounts": {
     "message": "Thunderbird has no mail account yet. Add one first: in Thunderbird’s menu (≡) choose “Add Account”, then “Email”."
   },
@@ -2148,7 +2283,7 @@
     "message": "Protect this account"
   },
   "accountUnprotected": {
-    "message": "Block Spam leaves the new mail of this account alone: it is never checked, sent to an AI service or moved. Blocking and trusting by hand still work here."
+    "message": "Block Spam leaves the new mail of this account alone: it is never checked or moved, and never sent to an AI service by itself. Blocking and trusting by hand still work here."
   },
   "statusAccounts": {
     "message": "Protected accounts: $1 of $2."
@@ -2198,11 +2333,23 @@
   "noVerdictNowOff_screening": {
     "message": "No AI service is available now, so once protection is on every message from an unknown sender goes to the screening folder of its account."
   },
+  "noVerdictNowObserving_junk": {
+    "message": "No AI service is available now. Every message from an unknown sender would go to the Spam folder, but in observation mode nothing is moved."
+  },
+  "noVerdictNowObserving_screening": {
+    "message": "No AI service is available now. Every message from an unknown sender would go to the screening folder of its account, but in observation mode nothing is moved."
+  },
   "screeningTitle": {
     "message": "Screening folders"
   },
   "screeningHint": {
     "message": "A screening folder holds such mail until you decide. When a sender is added to the white list, their messages move from there to the Inbox."
+  },
+  "screeningKept": {
+    "message": "No mail is moved here now. When a sender is added to the white list, their messages that were moved here still go to the Inbox. To end that, choose “None”."
+  },
+  "screeningMissing": {
+    "message": "Thunderbird does not have this folder any more. Choose another one."
   },
   "screeningNone": {
     "message": "None"
@@ -2256,7 +2403,7 @@
     "message": "AI services"
   },
   "servicesHint": {
-    "message": "Services are tried from top to bottom and the first valid score is final. When one fails or runs out of quota, the next one takes over."
+    "message": "Services are tried from top to bottom and the first valid score is final. When one fails, runs out of quota or does not answer within 10 seconds (longer if you chose the effort High or more), the next one takes over."
   },
   "servicesNone": {
     "message": "No AI service yet. Without one, mail from unknown senders follows the setting under $1."
@@ -2390,6 +2537,9 @@
   "apCoolingDown": {
     "message": "Paused until $1: the service’s limit of requests was reached."
   },
+  "apCoolingSlow": {
+    "message": "Paused until $1, because it answered too slowly."
+  },
   "apCoolingOthers": {
     "message": "The other services answer meanwhile."
   },
@@ -2465,6 +2615,12 @@
   "diag_no_model": {
     "message": "No model is set."
   },
+  "diag_model_refused": {
+    "message": "This model is not available for your key or plan. Choose another one."
+  },
+  "diag_effort_refused": {
+    "message": "This model does not accept the effort “$1”. Choose a lower one or “$2”."
+  },
   "diag_not_signed_in": {
     "message": "There is no sign\u2011in."
   },
@@ -2534,6 +2690,12 @@
   "effortDefault": {
     "message": "Default"
   },
+  "effortNone": {
+    "message": "None"
+  },
+  "effortMinimal": {
+    "message": "Minimal"
+  },
   "effortLow": {
     "message": "Low"
   },
@@ -2550,7 +2712,7 @@
     "message": "Max"
   },
   "effortHint": {
-    "message": "Higher effort is slower and uses more of your limit or costs more."
+    "message": "Higher effort is slower and uses more of your limit or costs more. When you choose High, Block Spam waits up to 1 minute for each answer, and up to 2 minutes with Extra high or Max, even if another service could take over."
   },
   "fieldModel": {
     "message": "Model"
@@ -2574,19 +2736,10 @@
     "message": "The name of the model. Leave empty for a service on this computer that offers a single model."
   },
   "modelHint_openai_decisions": {
-    "message": "The decision model, for example gpt-6-luna."
+    "message": "OpenAI offers decisions only with this model."
   },
   "modelHint_openai_chat": {
     "message": "The model name as the service spells it. “Load models” lists the models it offers."
-  },
-  "modelHint_anthropic": {
-    "message": "A Claude model id, for example claude-sonnet-5-5, or claude-haiku-5-5 for lower cost."
-  },
-  "modelHint_chatgpt": {
-    "message": "“Load models” lists the models of your ChatGPT account."
-  },
-  "modelHint_claude_code": {
-    "message": "A Claude model id, for example claude-sonnet-5-6, or claude-haiku-5-5, which uses less of your limit."
   },
   "keyPlaceholder": {
     "message": "Paste the key"
@@ -2833,9 +2986,6 @@
   },
   "endpointKeyHint": {
     "message": "Never put a key in the address: an export keeps the address as entered, and the field “API key” is for the key."
-  },
-  "chatgptRemoveFirst": {
-    "message": "Before you remove Block Spam, remove this service or use Reset: that ends the sign\u2011in at OpenAI, removing the add\u2011on alone does not."
   },
   "remedy_tool_call": {
     "message": "Its model asked to use a tool instead of answering. Use a plain model, without tools or connectors to mail, files or the web, because the text of mail from unknown senders goes to it. Then edit this service and press “Save”."
@@ -3179,6 +3329,9 @@
   "publicIsPublic": {
     "message": "$1 is treated as a public provider: entries are made per address."
   },
+  "publicIsPublicUnder": {
+    "message": "$1 belongs to $2, which is treated as a public provider: entries are made per address. To change that, enter $2."
+  },
   "publicIsCustom": {
     "message": "$1 is treated as a company domain: entries are made for the whole domain."
   },
@@ -3252,7 +3405,7 @@
     "message": "Export"
   },
   "exportHint": {
-    "message": "One file with the lists, the settings and the AI services, without their keys and sign\u2011ins. Entries and folders of an account are saved with the account’s email address. It lists everyone you write to: keep it as private as your mail."
+    "message": "One file with the lists, the settings and the AI services, without their keys and sign\u2011ins. Entries and folders of an account are saved with the account’s email address. It lists everyone you write to: keep it as private as your mail. The domains of your mail server and the protection of single accounts are not in it: set them again on another computer."
   },
   "exportButton": {
     "message": "Export to a file…"
@@ -3467,6 +3620,9 @@
   "popupPublicNote": {
     "message": "This is a public mail provider, so only this address is blocked or trusted."
   },
+  "popupOwnDomainNote": {
+    "message": "This is your own domain, so it is never blocked as a whole."
+  },
   "popupOwnAddress": {
     "message": "This is one of your own addresses."
   },
@@ -3493,6 +3649,12 @@
   },
   "popupScoreTooMany": {
     "message": "Select at most $1 messages to score them in one run."
+  },
+  "popupScoreAllWithoutAi": {
+    "message": "Nothing can be tested: the selected mail is in accounts you keep away from AI services."
+  },
+  "popupScoreNoService": {
+    "message": "No AI service can be asked right now. The settings say why, under “$1”."
   },
   "popupScoreSend": {
     "message": "Send and score"
@@ -3580,6 +3742,15 @@
   },
   "badgeProblems_many": {
     "message": "Block Spam: $1 problems ($2)"
+  },
+  "badgeProblemsObserving_one": {
+    "message": "Block Spam: observing only, $1 problem ($2)"
+  },
+  "badgeProblemsObserving_few": {
+    "message": "Block Spam: observing only, $1 problems ($2)"
+  },
+  "badgeProblemsObserving_many": {
+    "message": "Block Spam: observing only, $1 problems ($2)"
   },
   "tooltip_on": {
     "message": "Block Spam: protection is on"

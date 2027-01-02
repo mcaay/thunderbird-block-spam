@@ -979,10 +979,15 @@ export function openAiLoginStays(unconfirmed: string | null): Promise<DialogResu
   });
 }
 
+let erased = false;
+/** True once everything was erased: what is still typed on the page is no longer asked about. */
+export const wasErased = (): boolean => erased;
+
 /**
  * Asks before everything is erased, and erases it: `body` says what goes, `after` is what the page does next. The
  * services whose end of session OpenAI did not confirm are named afterwards, as when one service is removed, and once
- * a sign-in ended, that the login on OpenAI's own page stays in Thunderbird.
+ * a sign-in ended, that the login on OpenAI's own page stays in Thunderbird. Then the page is built again, so that
+ * nothing typed into it outlives the reset, a key in an open editor included.
  */
 export function resetDialog(body: string, after: () => unknown): void {
   void dialog({
@@ -992,6 +997,7 @@ export function resetDialog(body: string, after: () => unknown): void {
     danger: true,
     onConfirm: async () => {
       const { unconfirmed, kept, signInsEnded } = await send("resetData", {});
+      erased = true;
       await after();
       if (unconfirmed.length > 0 || signInsEnded) {
         await openAiLoginStays(unconfirmed.length > 0 ? t("revocationUnconfirmedOf", unconfirmed.join(", ")) : null);
@@ -1005,6 +1011,7 @@ export function resetDialog(body: string, after: () => unknown): void {
           hideCancel: true,
         });
       }
+      window.location.reload();
     },
   });
 }

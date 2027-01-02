@@ -8,7 +8,7 @@ import { localizePage, t } from "../tb/i18n";
 import { isPageEvent, send } from "../tb/protocol";
 import type { SettingsTarget } from "../tb/protocol";
 import { refreshGrants } from "./aiState";
-import { byId, errorText, reportError } from "./dom";
+import { byId, errorText, reportError, wasErased } from "./dom";
 import { loadModel } from "./model";
 import type { Model } from "./model";
 import { detectPermissionSupport } from "./permissions";
@@ -177,7 +177,7 @@ stateLink.addEventListener("click", (event) => {
 
 function renderState(current: Model): void {
   const shown = stateOf(current);
-  const text = drawState(stateLink, shown.kind, shown.problems, true);
+  const text = drawState(stateLink, shown.kind, shown.problems, true, shown.observing);
   // The name starts with the words that are seen, then says what they are and where the link leads.
   stateLink.setAttribute("aria-label", t("stateLinkLabel", text));
 }
@@ -295,7 +295,7 @@ browser.runtime.onMessage.addListener((message) => {
 
 // Text that was typed but not saved is lost with the page: ask before leaving.
 window.addEventListener("beforeunload", (event) => {
-  if (Object.values(sections).some((section) => section.unsaved?.() === true)) {
+  if (!wasErased() && Object.values(sections).some((section) => section.unsaved?.() === true)) {
     event.preventDefault();
   }
 });

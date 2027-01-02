@@ -221,15 +221,17 @@ section > p:last-child {
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
-  padding: 0 10px;
+  height: auto;
+  padding: 2px 10px;
   text-align: start;
 }
 
+/* With a larger font the label takes a second line: what a button does is never cut. */
 .commands > button > .label {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 /* The key of a button: smaller than its label, in the color of the label, which keeps it readable on the button fill in both themes. */
