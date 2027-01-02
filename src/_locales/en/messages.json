@@ -491,6 +491,9 @@
   "warnUnreadStart": {
     "message": "It is tried again when Thunderbird starts, because the check every 5 minutes is switched off."
   },
+  "warnExclusionsUnread": {
+    "message": "The exclusions from AI made on another computer could not be read: $1. Until they can, mail from unknown senders in such an account goes to no AI service and stays where it is. Block Spam tries again by itself. If this does not go away, change an exclusion in that add-on on the other computer, so that it writes its list anew."
+  },
   "openPane": {
     "message": "Open $1"
   },
@@ -568,6 +571,9 @@
   },
   "cause_folder_unread": {
     "message": "a folder could not be read"
+  },
+  "cause_exclusions_unread": {
+    "message": "exclusions from another computer could not be read"
   },
   "chooseScreening": {
     "message": "Set up the folder"

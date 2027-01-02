@@ -52,6 +52,7 @@ export function problemsOf(
     unresolvedForwards: model.status.unresolvedForwards,
     consentCarried: model.status.consentCarried,
     unreadFolders: model.status.unreadFolders,
+    exclusionsUnread: model.status.exclusionsUnread,
   });
 }
 

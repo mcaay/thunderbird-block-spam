@@ -491,6 +491,9 @@
   "warnUnreadStart": {
     "message": "Block Spam spróbuje ponownie przy starcie Thunderbirda, bo sprawdzanie co 5 minut jest wyłączone."
   },
+  "warnExclusionsUnread": {
+    "message": "Nie udało się odczytać wykluczeń z AI zrobionych na innym komputerze: $1. Do tego czasu poczta od nieznanych nadawców na takim koncie nie trafia do żadnej usługi AI i zostaje na miejscu. Block Spam sam próbuje ponownie. Jeśli to nie minie, zmień jakieś wykluczenie w tym dodatku na tamtym komputerze, żeby zapisał swoją listę od nowa."
+  },
   "openPane": {
     "message": "Otwórz: $1"
   },
@@ -568,6 +571,9 @@
   },
   "cause_folder_unread": {
     "message": "nie udało się odczytać folderu"
+  },
+  "cause_exclusions_unread": {
+    "message": "nie odczytano wykluczeń z innego komputera"
   },
   "chooseScreening": {
     "message": "Ustaw folder"

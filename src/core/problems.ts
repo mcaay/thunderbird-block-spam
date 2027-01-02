@@ -51,6 +51,12 @@ export function missingFolders(settings: Settings, accounts: readonly AccountFac
   });
 }
 
+/** Another add-on whose exclusions, made on another computer, cannot be read in an account, see tb/elsewhere.ts. */
+export interface UnreadExclusions {
+  by: string;
+  accountId: string;
+}
+
 export type Problem =
   /**
    * No scan of the sent mail has run to its end while something acts on unknown senders: until then, the people the
@@ -64,6 +70,8 @@ export type Problem =
   | { kind: "folder-missing"; folders: MissingFolder[] }
   /** Folders the last check could not read, so that what is in them was not handled, or not learned from. The next check tries again. */
   | { kind: "folder-unread"; folders: UnreadFolder[] }
+  /** Exclusions made on another computer that cannot be read, so that mail of unknown senders goes to no AI service and stays. */
+  | { kind: "exclusions-unread"; items: UnreadExclusions[] }
   /** AI services that are switched on and need the user for the same reason: a rejected key, a missing sign-in. */
   | { kind: "attention"; remedy: Remedy; accessPointIds: string[] }
   /** AI services are switched on, none of them would be asked now, and waiting can change that. */
@@ -107,7 +115,7 @@ export function actsOnUnknownSenders(effects: UnknownSenderEffects): boolean {
 }
 
 /** The kinds of problems, as the codes of their short names. */
-export const PROBLEM_KINDS = ["before-scan", "no-junk", "folder-missing", "folder-unread", "attention", "ai-down", "ai-limit", "no-screening", "forward-unresolved", "consent-carried"] as const;
+export const PROBLEM_KINDS = ["before-scan", "no-junk", "folder-missing", "folder-unread", "exclusions-unread", "attention", "ai-down", "ai-limit", "no-screening", "forward-unresolved", "consent-carried"] as const;
 
 /** How far back the Log is read for forwarded mail whose original sender was not found. */
 export const UNRESOLVED_FORWARD_DAYS = 7;
@@ -173,6 +181,8 @@ export interface ProblemInput {
   hostGranted?: (point: AccessPoint) => boolean;
   /** The folders the last check could not read, see AppState.unreadFolders. */
   unreadFolders?: readonly UnreadFolder[];
+  /** The exclusions made on another computer that the last look could not read. */
+  exclusionsUnread?: readonly UnreadExclusions[];
   /**
    * True while mail goes to AI services on consent given before Thunderbird asked for the permissions to send it, and
    * Thunderbird has those permissions now without both granted (see the problem `consent-carried`).
@@ -330,6 +340,11 @@ export function findProblems(input: ProblemInput): Problem[] {
   });
   if (unread.length > 0) {
     problems.push({ kind: "folder-unread", folders: unread });
+  }
+  // Only where it holds mail back: nobody is asked about exclusions while nothing acts on unknown senders.
+  const exclusions = (input.exclusionsUnread ?? []).filter((item) => actsOnUnknownSenders(effects) && monitored.some((account) => account.id === item.accountId));
+  if (exclusions.length > 0) {
+    problems.push({ kind: "exclusions-unread", items: exclusions });
   }
   const byRemedy = new Map<Remedy, string[]>();
   for (const point of accessPoints.filter((item) => item.enabled && item.needsAttention)) {

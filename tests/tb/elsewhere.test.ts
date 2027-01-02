@@ -303,6 +303,41 @@ describe("exclusions made on another computer", () => {
     expect(await read()).toEqual(["client.example"]);
   });
 
+  it.each([["broken"], ['{"type":"exclusions","entries":{}}'], [""]])("are not nobody while the folder holds records none of which can be understood (%s): a message waits, and it is said", async (body) => {
+    server = shown = [record([], { body }), record([], { body })];
+    expect(await read()).toBeNull();
+    expect(kept).toEqual([]);
+    expect(await elsewhere.notRead()).toEqual([{ id: RESPONDER, by: "AI Responder", accountId: "account1" }]);
+    // Known also to the next background page, until a record can be read.
+    elsewhere = page();
+    expect(await elsewhere.notRead()).toHaveLength(1);
+    server = shown = [...shown, record(["client.example"])];
+    expect(await read()).toEqual(["client.example"]);
+    expect(await elsewhere.notRead()).toEqual([]);
+  });
+
+  it("are nobody in a folder that holds only messages of somebody else, and nothing is said of one that was read before", async () => {
+    server = shown = [record(["client.example"], { author: "Eve <eve@evil.example>" }), record([], { more: { received: ["from mx.evil.example"] } })];
+    expect(await read()).toEqual([]);
+    expect(await elsewhere.notRead()).toEqual([]);
+    session = {};
+    elsewhere = page();
+    elsewhere.remember(readKnown({ [KEY]: ["client.example"] }));
+    server = shown = [record([], { body: "broken" })];
+    expect(await read()).toEqual(["client.example"]);
+    expect(await elsewhere.notRead()).toEqual([]);
+  });
+
+  it("are no longer missing once the folder is gone", async () => {
+    server = shown = [record([], { body: undefined })];
+    expect(await read()).toBeNull();
+    expect(await elsewhere.notRead()).toHaveLength(1);
+    folders = [];
+    await later(11_000);
+    expect(await read()).toEqual([]);
+    expect(await elsewhere.notRead()).toEqual([]);
+  });
+
   it("are gone when the add-on took them all back", async () => {
     elsewhere.remember(readKnown({ [KEY]: ["client.example"] }));
     server = shown = [record([])];
@@ -387,7 +422,7 @@ describe("exclusions made on another computer", () => {
     await later(10_000);
     await running;
     expect(kept).toEqual([]);
-    expect(session).toEqual({ elsewhereRead: {} });
+    expect(session).toEqual({ elsewhereRead: {}, elsewhereUnread: [] });
     expect(await read()).toEqual(["client.example"]);
   });
 });

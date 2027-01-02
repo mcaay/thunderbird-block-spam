@@ -2755,6 +2755,31 @@ describe("forwarded mail sent without its original sender", () => {
   });
 });
 
+describe("exclusions of another computer that cannot be read", () => {
+  const unread = { elsewhereUnread: ["ai-responder@thunderbird-ai-responder account1"] };
+  const opened = async (installed: boolean) => {
+    const settings = { ...defaultSettings(Date.now() - 1000), protection: true, protectionOnAt: Date.now() - 1000 };
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: settings, [KEY_ACCESS_POINTS]: [accessPoint({ id: "ai", type: "openai-chat", endpoint: COLLECTOR })] });
+    fake.granted.add("https://collector.example/*");
+    fake.session = structuredClone(unread);
+    fake.extraFolders.push(FakeBrowser.folder("/AI Responder"));
+    if (installed) {
+      fake.addons.set("ai-responder@thunderbird-ai-responder", () => ({ name: "AI Responder" }));
+    }
+    const background = await loadBackground(fake, fakeFetch({}).fetch);
+    await settle();
+    return { fake, background };
+  };
+
+  it("are named to the pages and by the toolbar button, unless the add-on is installed here", async () => {
+    const { fake, background } = await opened(false);
+    expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { exclusionsUnread: [{ by: "AI Responder", accountId: "account1" }] } });
+    expect(fake.badge.title).toContain("cause_exclusions_unread");
+    const here = await opened(true);
+    expect(await here.background.send("getStatus", {})).toMatchObject({ ok: true, result: { exclusionsUnread: [] } });
+  });
+});
+
 describe("the scan of the sent mail, remembered", () => {
   type Settings = ReturnType<typeof defaultSettings>;
   const sent = (id: number): tb.MessageHeader => ({ ...FakeBrowser.header(id, "Me <me@mycompany.example>", "f-sent"), recipients: [`person${id}@customer${id}.example`] });

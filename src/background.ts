@@ -55,7 +55,7 @@ import { senderReport } from "./core/senderReport";
 import { isLogAction, offersAction } from "./core/logAction";
 import { folderKey } from "./core/ports";
 import { findProblems, protectionState, remedyFor, scanIsComplete } from "./core/problems";
-import type { Remedy } from "./core/problems";
+import type { Remedy, UnreadExclusions } from "./core/problems";
 import { isNoWish, NO_WISH, outcomeOfScan, readWish, withoutService } from "./core/protectionWish";
 import type { MovingAction, ProtectionWish, ScanRange } from "./core/protectionWish";
 import { SerialQueue } from "./core/queue";
@@ -590,6 +590,12 @@ void (async () => {
   }
 })().catch((error: unknown) => console.warn("Block Spam: the other add-ons could not be greeted", error));
 
+/** The exclusions of an add-on that is not installed here that cannot be read, see Elsewhere. */
+async function exclusionsUnread(): Promise<UnreadExclusions[]> {
+  const missing = others.missing();
+  return (await elsewhere.notRead()).filter(({ id }) => missing.includes(id)).map(({ by, accountId }) => ({ by, accountId }));
+}
+
 /** Looks for exclusions that were made on another computer meanwhile. No mail waits for it. */
 function lookElsewhere(): void {
   void loaded.then(() => elsewhere.lookAll(others.missing())).catch((error: unknown) => console.warn("Block Spam: exclusions made on another computer could not be read", error));
@@ -756,6 +762,7 @@ async function updateAttention(mode: AttentionMode): Promise<void> {
         unresolvedForwards: state.unresolvedForwards(Date.now()),
         consentCarried: await consentCarried(state),
         unreadFolders: state.unreadFolders,
+        exclusionsUnread: await exclusionsUnread(),
       })
     : [];
   const shown = protectionState({
@@ -2555,6 +2562,7 @@ const handlers: Handlers = {
       others: others.names(),
       unresolvedForwards: app === null ? [] : app.state.unresolvedForwards(Date.now()),
       unreadFolders: app?.state.unreadFolders ?? [],
+      exclusionsUnread: await exclusionsUnread(),
       passedKnown: app !== null && !app.state.passed.isEmpty(),
       consentCarried: app === null ? false : await consentCarried(app.state),
       joinedAi: app?.state.joinedNotice ?? [],

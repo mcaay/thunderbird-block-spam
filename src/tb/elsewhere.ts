@@ -56,8 +56,9 @@ const LONG_STEP_MS = 1000;
 /** After a reading that failed the next one waits. */
 const AGAIN_MS = 10_000;
 
-/** In the storage of the session, because the background page starts many times in it: when each record was read last. */
+/** In the storage of the session, because the background page starts many times in it: when each record was read last, and those that could not be. */
 const SESSION_KEY = "elsewhereRead";
+const SESSION_UNREAD = "elsewhereUnread";
 
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 const keyOf = (id: string, accountId: string): string => `${id} ${accountId}`;
@@ -89,8 +90,8 @@ export function entryOf(addresses: readonly string[], entries: readonly string[]
   return null;
 }
 
-/** The entries of a record, or null when the message is none: one from outside, of another author, or broken. */
-async function recordIn(source: Source, message: { id: number }): Promise<string[] | null> {
+/** The entries of a record, null when the message is none (from outside, or of another author), "broken" when the add-on wrote it and it cannot be understood. */
+async function recordIn(source: Source, message: { id: number }): Promise<string[] | null | "broken"> {
   // As written: decoded, Thunderbird shows the author of AI Translator, a group without members, as nobody.
   const full = await browser.messages.getFull(message.id, { decrypt: false, decodeHeaders: false });
   const headers = headersOf(full);
@@ -104,9 +105,9 @@ async function recordIn(source: Source, message: { id: number }): Promise<string
   }
   try {
     const record = JSON.parse(body.trimEnd().split("\n").at(-1) ?? "") as { type?: unknown; entries?: unknown } | null;
-    return record?.type === SUBJECT && Array.isArray(record.entries) && record.entries.length <= MAX_ENTRIES ? record.entries.filter(isEntry) : null;
+    return record?.type === SUBJECT && Array.isArray(record.entries) && record.entries.length <= MAX_ENTRIES ? record.entries.filter(isEntry) : "broken";
   } catch {
-    return null;
+    return "broken";
   }
 }
 
@@ -143,6 +144,8 @@ export class Elsewhere {
   /** What a message waited for in vain, and when the last one did: it is read until that works, see follow. */
   private readonly missed = new Map<string, number>();
   private readonly running = new Map<string, Promise<void>>();
+  /** Those that could not be read, with nothing known from before: nobody can tell who is excluded there. */
+  private unread = new Set<string>();
   /** Until when one that failed is left alone. */
   private readonly failed = new Map<string, number>();
 
@@ -161,6 +164,7 @@ export class Elsewhere {
     await this.load();
     this.known = new Map();
     this.read = new Map();
+    this.unread = new Set();
     this.running.clear();
     await this.store();
   }
@@ -182,6 +186,12 @@ export class Elsewhere {
       return null;
     }
     return this.known.get(key) ?? [];
+  }
+
+  /** The add-ons and accounts whose exclusions could not be read at the last look, with nothing known from before. */
+  async notRead(): Promise<{ id: string; by: string; accountId: string }[]> {
+    await this.load();
+    return [...this.unread].flatMap((key) => SOURCES.filter(({ id }) => key.startsWith(keyOf(id, ""))).map(({ id, name }) => ({ id, by: name, accountId: key.slice(keyOf(id, "").length) })));
   }
 
   /** Whether a message waits for a record that is being read: `ready` follows. */
@@ -230,7 +240,19 @@ export class Elsewhere {
           this.failed.set(key, Date.now() + AGAIN_MS);
           return known.has(key) ? null : undefined; // The last known state counts.
         });
-        if (entries === "absent" || entries === undefined || this.known !== known || this.read !== read) {
+        if (this.known !== known || this.read !== read) {
+          return;
+        }
+        if (entries === "absent" || entries === undefined) {
+          const before = this.unread.size;
+          if (entries === undefined) {
+            this.unread.add(key);
+          } else {
+            this.unread.delete(key);
+          }
+          if (this.unread.size !== before) {
+            await this.store();
+          }
           return;
         }
         // Without a record nobody is excluded, unless one was read before.
@@ -240,6 +262,7 @@ export class Elsewhere {
           await this.keep(Object.fromEntries(known));
         }
         read.set(key, Date.now());
+        this.unread.delete(key);
         await this.store();
       })
         .catch((error: unknown) => console.warn("Block Spam: exclusions made on another computer could not be kept", error))
@@ -253,7 +276,10 @@ export class Elsewhere {
     return run;
   }
 
-  /** The entries of the last record, or null when there is none in the folder. `first`: since Thunderbird started. */
+  /**
+   * The entries of the last record, or null when there is none in the folder. `first`: since Thunderbird started. Rejects
+   * when there are records, none of which can be understood, and nothing is known from before: somebody may be excluded.
+   */
   private async reading(id: string, accountId: string, first: boolean, known: boolean): Promise<string[] | null | "absent"> {
     const source = SOURCES.find((one) => one.id === id);
     const isImap = (await browser.accounts.get(accountId, false))?.type === "imap";
@@ -271,11 +297,17 @@ export class Elsewhere {
     await nudge();
     await this.settled(folder, first, known, nudge);
     // In the order of the server, the newest last.
+    let broken = false;
     for (const message of (await records()).slice(-MAX_READ).reverse()) {
       const entries = await recordIn(source, message);
-      if (entries !== null) {
+      if (entries === "broken") {
+        broken = true;
+      } else if (entries !== null) {
         return entries;
       }
+    }
+    if (broken && !known) {
+      throw new Error("no record in the folder can be understood");
     }
     return null;
   }
@@ -309,14 +341,17 @@ export class Elsewhere {
   }
 
   private load(): Promise<void> {
-    this.session ??= browser.storage.session.get(SESSION_KEY).then(
-      ({ [SESSION_KEY]: times }) => Object.entries(times ?? {}).forEach(([key, at]) => typeof at === "number" && this.read.set(key, at)),
+    this.session ??= Promise.all([browser.storage.session.get(SESSION_KEY), browser.storage.session.get(SESSION_UNREAD)]).then(
+      ([{ [SESSION_KEY]: times }, { [SESSION_UNREAD]: unread }]) => {
+        Object.entries(times ?? {}).forEach(([key, at]) => typeof at === "number" && this.read.set(key, at));
+        (Array.isArray(unread) ? unread : []).forEach((key) => typeof key === "string" && this.unread.add(key));
+      },
       () => undefined,
     );
     return this.session;
   }
 
   private store(): Promise<void> {
-    return browser.storage.session.set({ [SESSION_KEY]: Object.fromEntries(this.read) }).catch(() => undefined);
+    return browser.storage.session.set({ [SESSION_KEY]: Object.fromEntries(this.read), [SESSION_UNREAD]: [...this.unread] }).catch(() => undefined);
   }
 }
