@@ -2603,9 +2603,12 @@ export class Engine {
        * the lookup was left out, so that whether the message is such a reply is not known.
        */
       const keptAsReply = (): boolean => kept() || (state.settings.neverSendReplies && !looked);
-      const payload = await reader.payload(effective);
+      // Scored with the question a decision would ask: mail in the name of a contact that the server did not confirm.
+      const match = effective.sender === null ? null : matchSender(state.entries, effective.sender, message.accountId);
+      const unconfirmed = (await reader.trustFailed(effective, match))?.kind === "failed";
+      const payload = { ...(await reader.payload(effective)), ...(unconfirmed ? { wanted: true as const } : {}) };
       /**
-       * The lists do not count for a test; the account, the choice for forwards, the switch for replies to the user's
+       * The lists do not count for a test, except for that question; the account, the choice for forwards, the switch for replies to the user's
        * own messages, the service (still switched on, and one the user confirmed as it was then) and a reset do.
        */
       const mayGo = (point: AccessPoint): boolean =>

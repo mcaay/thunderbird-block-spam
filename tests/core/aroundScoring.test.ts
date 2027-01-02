@@ -288,6 +288,24 @@ describe("a From of a sender on the white list whose SPF failed while DMARC did 
     expect(offersReport(rows[0] as LogEntry)).toBe(false);
   });
 
+  it("is scored in a test by hand with the same question as by itself", async () => {
+    const failed = `${SERVER}; dmarc=fail header.from=customer.example`;
+    const passed = `${SERVER}; spf=pass smtp.mailfrom=customer.example; dkim=pass header.d=customer.example; dmarc=pass header.from=customer.example`;
+    const h = await ready();
+    h.ai.replies["*"] = 0.2;
+    const msg = h.mail.put(INBOX1, { author: "ceo@customer.example", date: arrived(h), headers: results(failed) });
+    await h.engine.tick();
+    await h.engine.scoreSelected([msg]);
+    expect(h.ai.calls).toHaveLength(2);
+    expect(h.ai.calls[0]?.prompt).toContain("One exception for this email");
+    expect(h.ai.calls[1]).toEqual(h.ai.calls[0]);
+    // A contact the server confirmed, and a failed sender on no list, are asked about with the user's prompt alone.
+    const real = h.mail.put(INBOX1, { author: "ceo@customer.example", date: arrived(h), headers: results(passed) });
+    const stranger = h.mail.put(INBOX1, { author: "x@stranger.example", date: arrived(h), headers: results(`${SERVER}; dmarc=fail header.from=stranger.example`) });
+    await h.engine.scoreSelected([real, stranger]);
+    expect(h.ai.calls.slice(2).map((call) => call.prompt)).toEqual([h.state.settings.prompt, h.state.settings.prompt]);
+  });
+
   it("only withholds trust for a failure in a header below the server's own, which anybody on the way can write", async () => {
     const h = await ready();
     h.ai.replies["*"] = 0.97;

@@ -1098,6 +1098,16 @@ export class MessageReader {
   }
 
   /**
+   * The failure for which the white list does not decide this message (see failedVerification), when `match` is the
+   * entry of its sender there. Null for any other entry and for a From that was recovered from an unreadable value,
+   * which is never trusted anyway. Asked for a decision and for a test by hand: both tell the service then that mail of
+   * this sender is wanted (Payload.wanted).
+   */
+  async trustFailed(effective: EffectiveSender, match: Entry | null): ReturnType<MessageReader["failedVerification"]> {
+    return match === null || match.list !== "white" || effective.recovered === true ? null : this.failedVerification(effective, true);
+  }
+
+  /**
    * True when the headers show that the message was carried for somebody else: a mailing list (List-Id or List-Post),
    * a Sender of another registrable domain than the From, or a Reply-To of another registrable domain: a booking site,
    * a contact form or a help desk sends in its own name and has the answer go to the person it carries. Every value
@@ -1861,7 +1871,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     if (match === null || match.list !== "white" || effective.recovered === true || failedTrusted !== null || trustAsked) {
       return;
     }
-    const failure = await reader.failedVerification(effective, true);
+    const failure = await reader.trustFailed(effective, match);
     if (failure?.kind === "failed") {
       failedTrusted = failure.summary;
       failedByServer = failure.byServer;
