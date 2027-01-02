@@ -14,7 +14,7 @@ import type { DaySummary } from "../../core/stats";
 import { isolated, stringsLocale, t, tCode, thunderbirdStringsLocale, tn } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
 import { beforeScanText, noVerdictOutcomeText, scanFirstReason, scanWaitReason, servicesOutcomeText, wishOutcomeText } from "../../tb/stateText";
-import { addressed, announce, bar, button, byId, checkRow, closeButton, description, download, externalLink, guard, h, learnMore, named, notice, paneLink, reconcile, replace, resetDialog, scanQuestion, setUnavailable, tNodes, whileBusy, withMore } from "../dom";
+import { addressed, announce, bar, button, byId, checkRow, closeButton, description, download, guard, h, learnMore, named, notice, paneLink, reconcile, replace, resetDialog, scanQuestion, setUnavailable, tNodes, whileBusy, withMore } from "../dom";
 import type { Child, Keyed } from "../dom";
 import { formatDate, formatLogTime, formatScore, formatShortTime } from "../format";
 import { icon } from "../icons";
@@ -27,7 +27,6 @@ import { beforeScan, effectsOf, learned, problemsOf, stateOf } from "../problems
 import type { Section, Shell } from "../section";
 import { loadShortcutKeys } from "../shortcutKeys";
 import { drawState } from "../state";
-import { supportUrl } from "../support";
 import { emptyAccountName, scanStatusView } from "./scanStatus";
 
 function startOfToday(): number {
@@ -203,8 +202,6 @@ export function overviewSection(shell: Shell): Section {
       ...withMore(t("overviewPrivacy"), learnMore(t("privacyTitle"), t("aiHint"), t("privacyText"), t("privacyProvider"), t("aiSecretsHint"), t("privacyAccess"))),
     ),
     privacyNoAi,
-    // The last line of the pane: a quiet sentence that leads where the last entry of the category list leads, no button and no reminder.
-    h("p", { class: "description support" }, ...tNodes("support", externalLink(t("supportLink"), supportUrl()))),
   );
   // What Block Spam does, as the owner wrote it: step by step, the cases of incoming mail lettered under their step.
   const how = h(
