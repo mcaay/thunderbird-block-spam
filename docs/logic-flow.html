@@ -39,7 +39,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha384-6LN62FWX5eWY0cdQx0ZT8cpyMGVC0XKf4ivxLeEN9V026xIpibxZbYzLk1qRkM5B' 'sha384-vDPV1LDXGIwjU5/gMUtHbn/WAmwRmOgkQpiq+Rm4d/BPTsdfpIUpvi2xVET6z85W'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha384-6LYJcbr07XUDyktmxYlDMht2ovpgBWjxmgBvNMvY0YHDAoV+N6xjQoGz9YMAZQrf' 'sha384-vDPV1LDXGIwjU5/gMUtHbn/WAmwRmOgkQpiq+Rm4d/BPTsdfpIUpvi2xVET6z85W'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>The complete logic of Block Spam</title>
@@ -2733,9 +2733,9 @@
     ["release", "inbox", "all of it holds"],
     ["spam", "again10", "its message was not found, a Sent folder not read, or the same AI block moved it"],
     ["again10", "back", "yes"],
-    ["back", "staysAway", "cannot be moved"],
-    ["back", "blackList", "take off the AI's block", "jump", { "also": true }],
     ["back", "inbox", "moved"],
+    ["back", "blackList", "take off the AI's block", "jump", { "also": true }],
+    ["back", "staysAway", "cannot be moved"],
     ["inbox", "log", "every decision is a row", "uses"],
     ["spam", "log", "every decision is a row", "uses"],
     ["log", "told", "what needs you"],
@@ -3796,7 +3796,7 @@ function listen() {
         const box = boxes.get(id);
         node.setAttribute("tabindex", id === current ? "0" : "-1");
         node.setAttribute("role", "button");
-        spoken.set(id, `${box.label}. ${box.note ? noteOf(box).replace(/(?<![.?!])$/, ".") : ""} ${roleOf(box, true)}. ${isWeak(box) ? "Has a weak point. " : ""}${box.role === "jump" ? "" : `${WHERE[box.where].name}${box.unless ? `, ${box.unless}` : ""}. `}${nextOf(id).length === 0 ? "" : `Leads to: ${nextOf(id).map(([, to, word]) => `${word ? `${word}, ` : ""}${boxes.get(to).label}`).join("; ")}.`}${alsoOf(id).length === 0 ? "" : ` Also: ${alsoOf(id).map(([, to, word]) => `${word ? `${word}, ` : ""}${boxes.get(to).label}`).join("; ")}.`}`);
+        spoken.set(id, `${box.label}. ${box.note ? noteOf(box).replace(/(?<![.?!])$/, ".") : ""} ${roleOf(box, true)}. ${isWeak(box) ? "Has a weak point. " : ""}${box.role === "jump" ? "" : `${WHERE[box.where].name}${box.unless ? `, ${box.unless}` : ""}. `}${nextOf(id).length === 0 ? "" : `Leads to: ${nextOf(id).map(([, to, word]) => `${word ? `${word}, ` : ""}${boxes.get(to).label}`).join("; ")}.`}${alsoOf(id).length === 0 ? "" : ` Also: ${alsoOf(id).map(([, to, word]) => `${word ? `${word}, ` : ""}${boxes.get(to).label}`).join("; ")}.`}`.replaceAll("?.", "?"));
         node.setAttribute("aria-label", spoken.get(id));
         node.addEventListener("blur", () => { node.setAttribute("aria-label", spoken.get(id)); light(); document.querySelector(".came")?.remove(); });
         node.addEventListener("click", () => open(id === selected ? null : id));
@@ -3809,7 +3809,7 @@ function listen() {
     }
     const owner = new Map(edges.flatMap((edge) => edge.parts.map((part) => [part, edge])));
     // A click on an arrow opens the box it leads to, wherever on the arrow. Left then goes back to where it starts.
-    for (const [part, { from, to }] of owner) part.addEventListener("click", () => { trail = [{ box: from, link: flow.links.find((link) => link[0] === from && link[1] === to), to }]; go(to); });
+    for (const [part, { from, to }] of owner) part.addEventListener("click", () => { trail = [{ box: from, link: flow.links.find((link) => link[0] === from && link[1] === to), to }]; nodes.get(to).focus({ preventScroll: true }); go(to); });
     // Only when the pointer itself moves, not when the surface glides under it.
     let spot = "";
     view.addEventListener("pointermove", (event) => {
@@ -3825,7 +3825,7 @@ function listen() {
     byId("fit").addEventListener("click", () => { halt(); fit(); });
     byId("begin").addEventListener("click", () => begin());
     byId("legend").querySelector("summary").addEventListener("click", () => { asked = true; });
-    byId("legend").addEventListener("toggle", () => { if (!moved) fit(); });
+    byId("legend").addEventListener("toggle", () => { if (asked && !moved && goal === null) fit(); });
     addEventListener("keydown", (event) => {
         if (event.key === "Escape" && selected !== null) { open(null); return; }
         if (event.target.closest("input") !== null || event.metaKey || event.ctrlKey || event.altKey) return;
