@@ -814,6 +814,20 @@ The review looked at the whole project together with what the add-on did in the 
 - **What Mozilla's policy asks for** (read on 2027-01-02, section 6.2): what is sent and where, in plain sight and not hidden, the choice on the same page, and a yes before anything is sent. The intro names the kinds of data (addresses, subject, date, text) and the host; the sections add detail and the exceptions, and their headings say so. Cancel has the focus.
 - **The line before Replace.** `replaceSummary` gives a list: its first line (entries and services with their hosts) stands in the intro, the others in the section `importReplacePart`, which counts them.
 
+### Oversights around lists, folders and the Log, 2027-01-02
+
+None of this was tested when it was written, as the owner asked that day.
+
+- **A change of one item of a list is sent as that change.** `SettingsPatch.changes` (`ListChange` in `core/edit.ts`) names one folder, mailbox or domain to add, to remove or, for a screening folder, to set for its account. `withChanges` makes the whole list from the settings as they are when the patch is applied. Before, a page sent the list as it had drawn it, so a second quick change took back the first. A list given whole and as a change in one patch is refused.
+- **Folders that are gone or cannot be read are problems.** `missingFolders` in `core/problems.ts` compares the monitored, Sent and screening folders of the settings with the real ones (`folder-missing`). `AppState.unreadFolders` holds what the last check could not read, with the time it was last read (`folder-unread`), and is stored in the meta because the background page is unloaded between checks. An account whose folders Thunderbird does not give (`AccountView.foldersUnread`) has no missing folder and keeps no other account from being shown.
+- **Accounts without mail to check** (local folders, feeds) count neither as protected nor as left out (`holdsMail` in `options/model.ts`).
+- **A screening folder that is set is always shown,** whatever the option for mail without a verdict, since the sweep still releases mail from it.
+- **A command says what it did.** `CommandPlan.unlisted` names the messages that were only to be moved, and the line counts those in `CommandOutcome.movedIds`.
+- **A forward kept away from AI services stays** also where the account does not ask them: the check stands before that of the account.
+- **Observation mode is said with problems too,** and texts about moves are conditional then (`beforeScanText`, `noVerdictOutcomeText`, `reasonText` in `tb/stateText.ts`).
+- **`LogEntry.withoutText`** says why only the headers were scored, for a test and for every automatic score.
+- **Passed messages are counted for all accounts together,** also with entries per account; the option says so.
+
 ## Known limits
 
 - While a service is slow, a message can go to two services, and both may bill it.
@@ -836,7 +850,6 @@ The review looked at the whole project together with what the add-on did in the 
 - A real message whose From names two addresses goes to Spam without a look at the lists (owner decision of 2026-12-02); its Log row moves it back. For the source that names the original sender of a wrapped forward the older rule holds: the first author decides, and where the server gives no DMARC verdict a forged first author on the white list is trusted.
 - A server in scope often writes no header for mail its signed-in users submit. Somebody with a mailbox on the same server can then send a header in the server's name, which is read as its own (decision 3 of 2026-12-01 covers it).
 - The first pass of a redirected message is read only under a seal of the receiving server's own registrable domain or of a domain the user named under Settings, Advanced, "Domains of your mail server" (since 2026-12-03). Until the user names it, a server that seals with another domain (the domain of the mailbox it delivered to) leaves such mail unverified, and nothing on the page of the Log points to the setting. A server that cannot confirm its own seal at the second pass (`arc=reject`, as for a signing domain whose key is not in DNS) leaves such mail unverified whatever is named.
-- Two domains added to "Domains of your mail server" within the moment the page needs to show the first one (under a second in the browser harness) keep only the second: the page adds to the list as it last drew it, as it does for the forwarding mailboxes.
 - The domains of the mail server are not part of an export: after a restore on another computer they are named again.
 - A server whose header names no server (as Microsoft 365 writes it) verifies nobody (`ai-unnamed`), and neither does a server that writes one header per check, since only the newest header verifies and a second one in the server's name leaves the sender unverified: on such servers an AI verdict moves the message and lists nobody.
 - Moments are compared by whole seconds, the precision of mail Date and Received headers. A message from the very second protection was switched on is handled, which can include one that arrived a fraction of a second before the switch. The practical test had shown that with millisecond precision such a message was skipped by both the event and the tick.
