@@ -199,7 +199,7 @@ export async function scoreOpenAiChat(
       { role: "user", content: llmPayload(payload, token) },
     ],
     ...capFields(cap ?? point.outputCap, url),
-    // Only as the user chose it: a service whose models take no effort is asked as before.
+    // Only where one is set, see effortOf in newest.ts: a service whose models take no effort is asked as before.
     ...(point.effort === undefined ? {} : { reasoning_effort: point.effort }),
   };
   const choices = ((await postMail(deps, url, headers, body, answerTimeout(point.effort))) as { choices?: unknown } | null)?.choices;

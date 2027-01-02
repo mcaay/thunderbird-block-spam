@@ -210,10 +210,10 @@
     "message": "Buy me a coffee (opens in your browser)"
   },
   "supportText": {
-    "message": "This add-on is completely free. But if you feel that it has really made email more pleasant for you and made your work at the computer better, you can buy me a coffee. It would mean a lot to me."
+    "message": "This add-on is completely free. If you feel that it has made your life a little bit more enjoyable, you can buy me a coffee. I like coffee :P"
   },
   "supportOthers": {
-    "message": "And if you like this add-on that much, there is a good chance that my other add-ons will be useful to you too. You can see them $1."
+    "message": "And if you like this add-on quite a lot, chances are you might also like one of my other add-ons - you can see them $1."
   },
   "supportOthersLink": {
     "message": "here"
@@ -2516,6 +2516,9 @@
   "modelNewest": {
     "message": "$1 (newest)"
   },
+  "modelRecommended": {
+    "message": "recommended"
+  },
   "modelCustom": {
     "message": "Custom model ID…"
   },
@@ -2539,6 +2542,12 @@
   },
   "effortHigh": {
     "message": "High"
+  },
+  "effortXhigh": {
+    "message": "Extra high"
+  },
+  "effortMax": {
+    "message": "Max"
   },
   "effortHint": {
     "message": "Higher effort is slower and uses more of your limit or costs more."

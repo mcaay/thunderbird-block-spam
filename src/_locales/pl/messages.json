@@ -210,10 +210,10 @@
     "message": "Postaw kawę (otwiera się w przeglądarce)"
   },
   "supportText": {
-    "message": "Ten dodatek jest w pełni darmowy. Jeśli jednak czujesz, że naprawdę uprzyjemnił Ci korzystanie z maila i dobrze wpłynął na Twoją pracę z komputerem, możesz postawić mi kawę. Będzie mi bardzo miło."
+    "message": "Ten dodatek jest w pełni darmowy. Jeśli dzięki niemu Twoje życie stało się trochę przyjemniejsze, możesz postawić mi kawę. Lubię kawę :P"
   },
   "supportOthers": {
-    "message": "Skoro ten dodatek tak Ci się spodobał, to jest szansa, że przydadzą Ci się też inne moje dodatki. Możesz je zobaczyć $1."
+    "message": "A jeśli ten dodatek naprawdę Ci się podoba, może też spodobać Ci się któryś inny z moich dodatków do Thunderbirda - możesz je zobaczyć $1."
   },
   "supportOthersLink": {
     "message": "tutaj"
@@ -2516,6 +2516,9 @@
   "modelNewest": {
     "message": "$1 (najnowszy)"
   },
+  "modelRecommended": {
+    "message": "polecany"
+  },
   "modelCustom": {
     "message": "Własny identyfikator modelu…"
   },
@@ -2539,6 +2542,12 @@
   },
   "effortHigh": {
     "message": "Wysoki"
+  },
+  "effortXhigh": {
+    "message": "Bardzo wysoki"
+  },
+  "effortMax": {
+    "message": "Maksymalny"
   },
   "effortHint": {
     "message": "Wyższy effort działa wolniej i zużywa więcej limitu albo więcej kosztuje."

@@ -27,9 +27,13 @@ export const MAX_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 export const REQUEST_TIMEOUT_MS = 30 * 1000;
 /** A model that thinks longer gets more time. Chosen with care, not measured. */
 const HIGH_EFFORT_TIMEOUT_MS = 60 * 1000;
+const HIGHEST_EFFORT_TIMEOUT_MS = 2 * 60 * 1000;
 
 /** So long an answer with this effort is waited for. */
 export function answerTimeout(effort: Effort | undefined): number {
+  if (effort === "xhigh" || effort === "max") {
+    return HIGHEST_EFFORT_TIMEOUT_MS;
+  }
   return effort === "high" ? HIGH_EFFORT_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
 }
 /** New mail lies in the Inbox while it is scored: so long a service is waited for while another one can be asked. */

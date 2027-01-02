@@ -5,6 +5,7 @@
 // gets an exact id. It comes from the service's own list of models, read at most once a day (see refreshNewest in
 // index.ts), and from the ids below until the list was read.
 
+import { EFFORTS } from "../core/types";
 import type { AccessPoint, Effort } from "../core/types";
 
 interface Family {
@@ -16,6 +17,8 @@ interface Family {
 
 interface Maker {
   families: readonly Family[];
+  /** The family the owner recommends for spam, together with the effort Medium. */
+  recommended?: string;
   /** The version of an id of this family, or null for another model: a preview, a dated snapshot and a special variant are others. */
   version: (id: string, family: string) => readonly number[] | null;
   modelsUrl: string;
@@ -33,16 +36,19 @@ const CLAUDE: Maker = {
     { key: "haiku", name: "Haiku", builtIn: "claude-haiku-5-5" },
   ],
   version: (id, family) => numbers(new RegExp(`^claude-${family}-(\\d{1,2})(?:-(\\d{1,2}))?$`).exec(id)),
+  recommended: "sonnet",
   modelsUrl: "https://platform.claude.com/docs/en/about-claude/models/overview",
 };
 
 const OPENAI: Maker = {
   families: [
-    { key: "astra", name: "Astra", builtIn: "gpt-6-astra" },
-    { key: "sol", name: "Sol", builtIn: "gpt-6-sol" },
+    { key: "astra", name: "Astra", builtIn: "gpt-6.3-astra" },
+    { key: "sol", name: "Sol", builtIn: "gpt-6.2-sol" },
+    { key: "terra", name: "Terra", builtIn: "gpt-6.1-terra" },
     { key: "luna", name: "Luna", builtIn: "gpt-6-luna" },
   ],
   version: (id, family) => numbers(new RegExp(`^gpt-(\\d+)(?:\\.(\\d+))?-${family}$`).exec(id)),
+  recommended: "luna",
   modelsUrl: "https://developers.openai.com/api/docs/models",
 };
 
@@ -95,12 +101,25 @@ export function modelsPage(service: Service): string | null {
   return makerOf(service)?.modelsUrl ?? null;
 }
 
+/** The choice the owner recommends for spam: a family, as a service stores it, and an effort. Null where there is none. */
+export function recommendedOf(service: Service): { model: string; effort: Effort } | null {
+  const key = makerOf(service)?.recommended;
+  const family = key === undefined ? undefined : familiesOf(service)?.find((item) => item.name.toLowerCase() === key);
+  return family === undefined ? null : { model: family.value, effort: "medium" };
+}
+
+/** The efforts the models of a service take. Gemini knows no more than three at its OpenAI-compatible address. */
+export function effortsOf(service: Service): readonly Effort[] {
+  return makerOf(service) === GEMINI ? EFFORTS.slice(0, 3) : EFFORTS;
+}
+
 /**
- * The effort a request carries when the user chose none: what was sent before there was a choice. "" where nothing is
- * sent, so that the service uses its own.
+ * The effort a request carries: the chosen one, else Medium for Claude and for the newest of a GPT family. Undefined where
+ * nothing is sent, so that the service uses its own: for an exact GPT model, which may take none, and for the others.
  */
-export function defaultEffort(type: AccessPoint["type"]): Effort | "" {
-  return type === "anthropic" || type === "claude-code" ? "medium" : "";
+export function effortOf(point: Pick<AccessPoint, "type" | "endpoint" | "model" | "effort">): Effort | undefined {
+  const maker = makerOf(point);
+  return point.effort ?? (maker === CLAUDE || (maker === OPENAI && wantsNewest(point)) ? "medium" : undefined);
 }
 
 function familyKey(model: string): string | null {

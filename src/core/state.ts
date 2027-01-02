@@ -382,6 +382,10 @@ export class AppState {
 
     const entries = entriesFromArray(raw[KEY_ENTRIES] === undefined ? [] : validateEntries(raw[KEY_ENTRIES]));
     const accessPoints = raw[KEY_ACCESS_POINTS] === undefined ? [] : validateAccessPoints(raw[KEY_ACCESS_POINTS]);
+    if (accessPoints.some((point, index) => point.model !== (raw[KEY_ACCESS_POINTS] as AccessPoint[])[index]?.model)) {
+      // A model that became the newest of its family, see validateAccessPoint: the settings page reads what is stored.
+      fresh[KEY_ACCESS_POINTS] = accessPoints;
+    }
 
     let meta: Meta;
     // Stored before the scan was remembered: a scan that wrote entries is taken as complete (null, see scanned), so

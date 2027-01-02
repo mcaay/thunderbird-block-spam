@@ -7,6 +7,8 @@ import { h, replace } from "./dom";
 interface Choice {
   value: string;
   label: string;
+  /** A word at the end of the row, such as "recommended". */
+  note?: string;
 }
 
 export interface ModelMenuOptions {
@@ -88,7 +90,7 @@ export function modelMenu(options: ModelMenuOptions): ModelMenu {
   function build(): void {
     levels = null;
     effortRow = null;
-    const parts: HTMLElement[] = options.models.map((item) => row(item.label, item.value === model, () => choose(item.value, effort)));
+    const parts: HTMLElement[] = options.models.map((item) => row(item.label, item.value === model, () => choose(item.value, effort), item.note));
     if (options.efforts.length > 0) {
       const opener = row(options.texts.effort, null, () => (levels?.hidden === true ? openLevels() : closeLevels(true)), options.efforts.find((item) => item.value === effort)?.label ?? "");
       opener.classList.add("model-menu-opens");
@@ -98,7 +100,7 @@ export function modelMenu(options: ModelMenuOptions): ModelMenu {
       levels = h(
         "div",
         { class: "model-menu-levels", hidden: true, attrs: { role: "menu", "aria-label": options.texts.effort } },
-        ...options.efforts.map((item) => row(item.label, item.value === effort, () => choose(model, item.value))),
+        ...options.efforts.map((item) => row(item.label, item.value === effort, () => choose(model, item.value), item.note)),
       );
       parts.push(separator(), h("div", { class: "model-menu-effort", attrs: { role: "none" } }, opener, levels));
     }
