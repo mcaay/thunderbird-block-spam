@@ -290,19 +290,21 @@ function reportLines(report: ImportReply, accounts: readonly AccountView[]): (st
   }
   for (const item of report.skipped) {
     lines.push(
-      item.ownDomain === true
-        ? t("importSkippedOwnDomain", item.item)
-        : item.ownAddress === true
-          ? t("importSkippedOwnAddress", item.item)
-          : item.unmatchable !== undefined
-            ? t(item.unmatchable === "hidden" ? "importSkippedHidden" : "importSkippedTooLong", item.item)
-            : item.refused === true
-            ? t("importSkippedRefused", item.item)
-            : item.account === ""
-              ? t("importSkippedFolder", item.item)
-              : item.ambiguous === true
-                ? t("importSkippedAmbiguous", item.item, item.account)
-                : t("importSkippedAccount", item.item, item.account),
+      item.kind === "scan"
+        ? t(item.ambiguous === true ? "importSkippedScanAmbiguous" : "importSkippedScan", item.account)
+        : item.ownDomain === true
+          ? t("importSkippedOwnDomain", item.item)
+          : item.ownAddress === true
+            ? t("importSkippedOwnAddress", item.item)
+            : item.unmatchable !== undefined
+              ? t(item.unmatchable === "hidden" ? "importSkippedHidden" : "importSkippedTooLong", item.item)
+              : item.refused === true
+              ? t("importSkippedRefused", item.item)
+              : item.account === ""
+                ? t("importSkippedFolder", item.item)
+                : item.ambiguous === true
+                  ? t("importSkippedAmbiguous", item.item, item.account)
+                  : t("importSkippedAccount", item.item, item.account),
     );
   }
   // The background names the first skipped items and counts the rest.

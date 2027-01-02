@@ -691,6 +691,25 @@ describe("export", () => {
     expect(local.settings.monitoredFoldersAdded).toEqual([]);
   });
 
+  it("reports a scan record that no single account here can take, as it reports entries and folders", () => {
+    const twins: AccountInfo[] = [
+      { id: "a1", name: "Work", email: "me@mycompany.example" },
+      { id: "a2", name: "Work (IMAP)", email: "me@mycompany.example" },
+      { id: "a3", name: "Private", email: "me@gmail.com" },
+    ];
+    const exported = buildExport(source(), ACCOUNTS, NOW).file;
+    const scanned = ["me@mycompany.example", "me@mycompany.example", "gone@elsewhere.example", "me@gmail.com"].map((account) => ({ account, folders: ["/Sent"] }));
+    const here = context({ accounts: twins, folders: new Set([folderKey({ accountId: "a3", path: "/Sent" })]) });
+    const report = applyImport(target(), { ...exported, scanned }, "replace", here);
+    expect(report.scannedAccounts).toEqual(["me@gmail.com"]);
+    expect(report.skipped.filter((item) => item.kind === "scan")).toEqual([
+      { kind: "scan", item: "", account: "me@mycompany.example", ambiguous: true },
+      { kind: "scan", item: "", account: "gone@elsewhere.example" },
+    ]);
+    // A merge takes no scan record of a file, so it skips none.
+    expect(applyImport(target(), { ...exported, scanned }, "merge", here).skipped.filter((item) => item.kind === "scan")).toEqual([]);
+  });
+
   it("names an account by its email address, or by its name when it has none", () => {
     expect(accountReference(ACCOUNTS[0] as AccountInfo)).toBe("me@mycompany.example");
     expect(accountReference(ACCOUNTS[2] as AccountInfo)).toBe("name:Local Folders");

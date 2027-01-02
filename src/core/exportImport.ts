@@ -661,9 +661,9 @@ export function replacePreview(
 export type ImportMode = "merge" | "replace";
 
 interface SkippedItem {
-  /** What was skipped: "entry", "sentFolder", "monitoredFolder" or "screeningFolder". */
+  /** What was skipped: "entry", "sentFolder", "monitoredFolder", "screeningFolder" or "scan". */
   kind: string;
-  /** The entry value or folder path. */
+  /** The entry value or folder path, "" for the record of a scan: its account says all. */
   item: string;
   /** The account reference that was not found, or "" when the folder is missing or not possible in its list. */
   account: string;
@@ -1195,8 +1195,15 @@ export function applyImport(
   // An account here with an Inbox and no Sent folder is read by no record (see unscannedAccounts): not named as scanned.
   const noSent = withoutSentFolder(context.accounts.map((account) => account.id), resolveSentFolders(context.sentDefaults, patched), context.inboxes);
   for (const item of file.scanned ?? []) {
-    const accountId = resolve.one(item.account);
-    if (accountId === undefined || report.scanned.some((known) => known.accountId === accountId)) {
+    const accountId = accountOf(item.account, "scan", "");
+    if (typeof accountId !== "string") {
+      // Two accounts of the file can have one reference: it is named once.
+      if (!report.skipped.some((known) => known.kind === "scan" && known.account === item.account)) {
+        report.skipped.push(accountId);
+      }
+      continue;
+    }
+    if (report.scanned.some((known) => known.accountId === accountId)) {
       continue;
     }
     const folders = item.folders.filter((path) => context.folders.has(folderKey({ accountId, path })));

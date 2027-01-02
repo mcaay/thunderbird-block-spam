@@ -1241,6 +1241,12 @@
   "importReplaceScannedNone": {
     "message": "The file counts no account here as scanned: scan your sent mail afterwards, because until then the people you write to count as unknown senders."
   },
+  "importSkippedScanAmbiguous": {
+    "message": "Skipped the record of a scan: more than one account here has the address $1. Scan their sent mail on the Overview."
+  },
+  "importSkippedScan": {
+    "message": "Skipped the record of a scan: no account with the address $1."
+  },
   "importSkippedOwnDomain": {
     "message": "Skipped $1 on the black list: it is your own domain, and blocking it would cut off your colleagues."
   },

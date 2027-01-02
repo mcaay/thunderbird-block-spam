@@ -1241,6 +1241,12 @@
   "importReplaceScannedNone": {
     "message": "Plik nie uznaje żadnego konta na tym komputerze za zeskanowane: zeskanuj potem wysłaną pocztę, bo do tego czasu osoby, do których piszesz, są nieznanymi nadawcami."
   },
+  "importSkippedScanAmbiguous": {
+    "message": "Pominięto zapis skanowania: na tym komputerze więcej niż jedno konto ma adres $1. Zeskanuj ich wysłaną pocztę w Przeglądzie."
+  },
+  "importSkippedScan": {
+    "message": "Pominięto zapis skanowania: brak konta o adresie $1."
+  },
   "importSkippedOwnDomain": {
     "message": "Pominięto $1 na czarnej liście: to Twoja własna domena, a jej zablokowanie odcięłoby Twoich współpracowników."
   },
