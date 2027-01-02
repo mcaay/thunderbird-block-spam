@@ -1877,7 +1877,7 @@
       "label": "Only moves it, the lists stay",
       "role": "step",
       "where": "server",
-      "text": "Offered when From named several senders, when your mail server failed the sender, or when the address was only guessed from a broken From. To Spam when the message stayed, back to the Inbox when it was moved. For a sender on neither list whose name was forged a second button still blocks or trusts the sender.",
+      "text": "Offered when From named several senders, when your mail server failed the sender, or when a message stayed whose address was only guessed from a broken From. To Spam when the message stayed, back to the Inbox when it was moved. For a sender on neither list whose name was forged a second button still blocks or trusts the sender.",
       "src": [["src/core/logAction.ts", "fittingAction"], ["src/core/logAction.ts", "secondAction"], ["src/core/engine.ts", "moveLogged"]]
     },
     {
@@ -1900,6 +1900,7 @@
       "note": "ends the ChatGPT sign-ins it replaces, at OpenAI",
       "role": "step",
       "where": "third",
+      "unless": "only when it replaces a ChatGPT sign-in",
       "text": "It also takes the settings and services of the file, without keys. The old services go, their ChatGPT sign-ins are ended at OpenAI, and permissions nobody needs are given back. It cannot be undone. It never switches protection on.",
       "src": [["src/core/exportImport.ts", "applyImport"], ["src/background.ts", "endKeptSessions"]]
     },
@@ -2037,7 +2038,7 @@
       "role": "step",
       "where": "third",
       "text": "You choose the newest model of a family or type in an own model ID, and an effort if you like. A dialog names the exact address and what will be sent there. After your yes Thunderbird asks for its permission. Then the service is tested with built-in sample emails, not with your mail.",
-      "weak": "Mail goes to the service once both are on: the service and protection, in whichever order you switched them on.",
+      "weak": "New mail goes to the service once both are on: the service and protection, in whichever order you switched them on.",
       "src": [["src/background.ts", "saveAccessPoint"], ["src/options/permissions.ts", "requestAccess"], ["src/core/engine.ts", "testAccessPoint"], ["src/options/modelChoice.ts", "modelChoices"]]
     },
     {
