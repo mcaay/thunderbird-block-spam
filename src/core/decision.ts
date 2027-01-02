@@ -1323,6 +1323,11 @@ export function entryDetail(entry: Pick<Entry, "value" | "scope">): string {
   return `${entry.value} [${entry.scope}]`;
 }
 
+/** What the entry of a score says when the service got no text of the message, and why. */
+export function textLeftOut(payload: Pick<Payload, "textUnread" | "untold" | "large">): Pick<LogEntry, "withoutText"> {
+  return payload.textUnread !== true ? {} : { withoutText: payload.untold === true ? "untold" : payload.large === true ? "large" : "unread" };
+}
+
 /** The detail of a log entry without a verdict: what each service that was asked failed with. */
 export function attemptsDetail(result: Pick<ChainResult, "attempts">): string {
   return result.attempts.map((attempt) => `${attempt.accessPoint}: ${attempt.error}`).join("; ");
@@ -1983,6 +1988,9 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   if (result.verdict !== null) {
     entry.score = result.verdict.score;
     entry.accessPoint = result.verdict.accessPoint;
+  }
+  if (result.verdict !== null) {
+    Object.assign(entry, textLeftOut(payload));
   }
 
   // The lists may have changed while the body was read or the AI was working (a

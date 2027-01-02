@@ -308,6 +308,15 @@
   "stateProblems_many": {
     "message": "On, $1 problems"
   },
+  "stateProblemsObserving_one": {
+    "message": "On, observing only, $1 problem"
+  },
+  "stateProblemsObserving_few": {
+    "message": "On, observing only, $1 problems"
+  },
+  "stateProblemsObserving_many": {
+    "message": "On, observing only, $1 problems"
+  },
   "stateNamedProblems_one": {
     "message": "Protection on, $1 problem"
   },
@@ -316,6 +325,15 @@
   },
   "stateNamedProblems_many": {
     "message": "Protection on, $1 problems"
+  },
+  "stateNamedProblemsObserving_one": {
+    "message": "Protection on, observing only, $1 problem"
+  },
+  "stateNamedProblemsObserving_few": {
+    "message": "Protection on, observing only, $1 problems"
+  },
+  "stateNamedProblemsObserving_many": {
+    "message": "Protection on, observing only, $1 problems"
   },
   "stateLinkLabel": {
     "message": "$1. Opens the Overview."
@@ -370,6 +388,12 @@
   },
   "statusAiOffThen_screening": {
     "message": "All AI services are switched off: mail from unknown senders goes to a screening folder."
+  },
+  "statusAiOffThenObserving_junk": {
+    "message": "All AI services are switched off: mail from unknown senders would go to the Spam folder."
+  },
+  "statusAiOffThenObserving_screening": {
+    "message": "All AI services are switched off: mail from unknown senders would go to a screening folder."
   },
   "statusAiOffThen_leave": {
     "message": "All AI services are switched off: mail from unknown senders stays where it is."
@@ -475,6 +499,12 @@
   },
   "warnAiDown_screening": {
     "message": "No AI service is available at the moment, so mail from unknown senders, those on neither list, gets no AI verdict and goes to a screening folder."
+  },
+  "warnAiDownObserving_junk": {
+    "message": "No AI service is available at the moment, so mail from unknown senders, those on neither list, gets no AI verdict. It would go to the Spam folder, but in observation mode nothing is moved."
+  },
+  "warnAiDownObserving_screening": {
+    "message": "No AI service is available at the moment, so mail from unknown senders, those on neither list, gets no AI verdict. It would go to a screening folder, but in observation mode nothing is moved."
   },
   "remedy_key_rejected": {
     "message": "The key was rejected. Edit this service and enter a valid key."
@@ -727,6 +757,9 @@
   },
   "observationOff": {
     "message": "Protection is off, so nothing is observed yet."
+  },
+  "observationMovesNothing": {
+    "message": "Observation mode is on, so nothing is moved yet."
   },
   "byHandTitle": {
     "message": "Block and trust by hand"
@@ -1835,11 +1868,20 @@
   "reason_ai_passed_before": {
     "message": "Earlier mail of this sender passed, so only this message was moved"
   },
+  "reasonObserved_ai_passed_before": {
+    "message": "Earlier mail of this sender passed, so only this message would be moved"
+  },
   "reason_ai_relay": {
     "message": "The sender is a service that carries messages of other people, so only this message was moved"
   },
+  "reasonObserved_ai_relay": {
+    "message": "The sender is a service that carries messages of other people, so only this message would be moved"
+  },
   "reason_ai_forward": {
     "message": "The original sender of a forwarded message cannot be verified, so only this message was moved"
+  },
+  "reasonObserved_ai_forward": {
+    "message": "The original sender of a forwarded message cannot be verified, so only this message would be moved"
   },
   "reason_ai_limit": {
     "message": "Automatic scoring was paused, since at most 300 messages an hour are sent for it; “Test AI on selected messages” still sends the messages you confirm"
@@ -1882,6 +1924,15 @@
   },
   "logSentTo": {
     "message": "Sent to: $1"
+  },
+  "logWithoutText_large": {
+    "message": "The text was not sent because the message is larger than 5 MB: only its headers were scored"
+  },
+  "logWithoutText_untold": {
+    "message": "The text was not sent because the headers of the message give different formats: only its headers were scored"
+  },
+  "logWithoutText_unread": {
+    "message": "The text was not sent because Thunderbird could not read it: only the headers were scored"
   },
   "logExcluded": {
     "message": "Excluded: $1"
@@ -2254,6 +2305,12 @@
   },
   "noVerdictNowOff_screening": {
     "message": "No AI service is available now, so once protection is on every message from an unknown sender goes to the screening folder of its account."
+  },
+  "noVerdictNowObserving_junk": {
+    "message": "No AI service is available now. Every message from an unknown sender would go to the Spam folder, but in observation mode nothing is moved."
+  },
+  "noVerdictNowObserving_screening": {
+    "message": "No AI service is available now. Every message from an unknown sender would go to the screening folder of its account, but in observation mode nothing is moved."
   },
   "screeningTitle": {
     "message": "Screening folders"
@@ -3643,6 +3700,15 @@
   },
   "badgeProblems_many": {
     "message": "Block Spam: $1 problems ($2)"
+  },
+  "badgeProblemsObserving_one": {
+    "message": "Block Spam: observing only, $1 problem ($2)"
+  },
+  "badgeProblemsObserving_few": {
+    "message": "Block Spam: observing only, $1 problems ($2)"
+  },
+  "badgeProblemsObserving_many": {
+    "message": "Block Spam: observing only, $1 problems ($2)"
   },
   "tooltip_on": {
     "message": "Block Spam: protection is on"

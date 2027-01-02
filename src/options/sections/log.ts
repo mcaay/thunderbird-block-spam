@@ -17,6 +17,7 @@ import type { LogEntry, Outcome, Settings } from "../../core/types";
 import { BUNDLED_PUBLIC_DOMAINS } from "../../data/publicDomains";
 import { isolated, stringsLocale, t, tCode } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
+import { reasonText } from "../../tb/stateText";
 import { attemptsLines } from "../diagnostic";
 import { address, addressed, button, byId, dialog, errorText, guard, h, named, oneTabStop, option, reconcile, replace, setUnavailable, tNodes } from "../dom";
 import type { Child } from "../dom";
@@ -43,6 +44,10 @@ function barredLine(reason: string, detail: string): string | null {
       return null;
   }
 }
+/** The reasons that say by themselves that the text was not scored, by why it was left out (see LogEntry.withoutText). */
+const BARE_REASONS = { large: REASONS.aiTooLarge, untold: REASONS.aiTypeUntold, unread: REASONS.aiTextUnread } as const;
+/** The reasons that say no more than that the sender is on a list: the line that names the entry says it better. */
+const BY_ENTRY: readonly string[] = [REASONS.whiteAddress, REASONS.whiteDomain, REASONS.blackAddress, REASONS.blackDomain, REASONS.whitelisted];
 const LOG_PAGE = 100;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** The times a log is looked through by. */
@@ -229,14 +234,16 @@ export function logSection(): Section {
       ...(sent.length > 0 ? [t("logSentTo", sent.map(isolated).join(", "))] : []),
       ...(unconfirmed.length > 0 ? [t("logUnconfirmedTo", unconfirmed.map(isolated).join(", "))] : []),
     ];
-    return [...(unread ? [...lines, tCode("reason", REASONS.senderUnparsed)] : lines), ...where];
+    // A score of the headers alone says so, unless the reason of the decision says it already.
+    const partial = entry.withoutText === undefined || entry.reason === BARE_REASONS[entry.withoutText] ? [] : [tCode("logWithoutText", entry.withoutText)];
+    return [...(unread ? [...lines, tCode("reason", REASONS.senderUnparsed)] : lines), ...partial, ...where];
   }
 
   function decisionLines(entry: LogEntry): string[] {
     // A score names the service that gave it, in the sentence that says why: no column depends on the length of that name.
     const above = entry.reason === REASONS.aiAbove || entry.reason === REASONS.aiUnverified;
     const scored = entry.accessPoint !== "" && (above || entry.reason === REASONS.aiBelow);
-    const reason = scored ? t(above ? "logScoredAbove" : "logScoredNotAbove", isolated(entry.accessPoint)) : tCode("reason", entry.reason);
+    const reason = scored ? t(above ? "logScoredAbove" : "logScoredNotAbove", isolated(entry.accessPoint)) : reasonText(entry);
     if (entry.reason === REASONS.aiUnverified) {
       // The receiving server could not verify the sender: the detail is what it found, and nobody was listed.
       return [scored ? reason : tCode("reason", REASONS.aiAbove), t(entry.observed ? "logUnverifiedObserved" : "logUnverified", isolated(entry.detail))];
@@ -270,8 +277,10 @@ export function logSection(): Section {
           : t(entry.observed ? "logWouldAddScoped" : "logAddedScoped", listed.value, only);
       return [reason, added];
     }
-    const white = entry.outcome === "trusted" || entry.outcome === "released";
-    return [only === null ? t(white ? "logWhiteEntry" : "logBlackEntry", listed.value) : t(white ? "logWhiteEntryScoped" : "logBlackEntryScoped", listed.value, only)];
+    // A "From" without a plain address that shows one of the white list decides nothing, and names that entry all the same.
+    const white = entry.reason === REASONS.senderRecovered || entry.outcome === "trusted" || entry.outcome === "released";
+    // The line with the entry stands for the reason only where the entry is the whole reason.
+    return [...(BY_ENTRY.includes(entry.reason) ? [] : [reason]), only === null ? t(white ? "logWhiteEntry" : "logBlackEntry", listed.value) : t(white ? "logWhiteEntryScoped" : "logBlackEntryScoped", listed.value, only)];
   }
 
   function outcomeText(outcome: LogActionOutcome, forged = false, trusted = false, several = false): string {

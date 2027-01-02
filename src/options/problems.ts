@@ -55,8 +55,8 @@ export function problemsOf(
   });
 }
 
-/** The state of protection and the number of problems behind it. */
-export function stateOf(model: Model): { kind: ProtectionState; problems: number } {
+/** The state of protection, the number of problems behind it, and whether observation mode is on, which moves nothing. */
+export function stateOf(model: Model): { kind: ProtectionState; problems: number; observing: boolean } {
   const settings = model.settings;
   const problems = problemsOf(model).length;
   const kind = protectionState({
@@ -67,5 +67,5 @@ export function stateOf(model: Model): { kind: ProtectionState; problems: number
     problems,
     waiting: model.status.wish.waiting,
   });
-  return { kind, problems };
+  return { kind, problems, observing: settings?.observation === true };
 }

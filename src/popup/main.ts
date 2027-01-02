@@ -29,7 +29,7 @@ import { commandTitle, forgedBlockTitle } from "../tb/commandText";
 import { confirmText } from "./destinations";
 import type { Destination } from "./destinations";
 import { messagePages } from "../tb/mail";
-import { problemLines } from "../tb/stateText";
+import { problemLines, reasonText } from "../tb/stateText";
 import { RequestError, send } from "../tb/protocol";
 import type { CommandRecord, SettingsTarget, Status } from "../tb/protocol";
 
@@ -355,12 +355,12 @@ function decisionOf(entry: LogEntry | undefined): HTMLElement | null {
       type: "button",
       class: "decision own",
       // The tooltip has all of what the row shows, for when it is too long for its line, and the reason.
-      title: `${outcome}\n${tCode("reason", entry.reason)}\n${formatFullTime(entry.time)}`,
+      title: `${outcome}\n${reasonText(entry)}\n${formatFullTime(entry.time)}`,
       // The tooltip repeats what the row shows, for when it is cut. A screen reader hears the name and, as the description, only what the name does not say: the reason.
-      attrs: { "aria-label": t("popupDecisionLabel", outcome, time), "aria-description": tCode("reason", entry.reason) },
+      attrs: { "aria-label": t("popupDecisionLabel", outcome, time), "aria-description": reasonText(entry) },
     },
     h("span", { class: `dot outcome-${entry.outcome}${entry.test || entry.observed ? " hollow" : ""}`, attrs: { "aria-hidden": "true" } }),
-    h("span", { class: "what" }, outcome, ...(said ? [h("br", {}), h("span", { class: "description", text: tCode("reason", entry.reason) })] : [])),
+    h("span", { class: "what" }, outcome, ...(said ? [h("br", {}), h("span", { class: "description", text: reasonText(entry) })] : [])),
     h("span", { class: "when", text: time }),
   );
   row.addEventListener("click", () => void openSettings({ pane: "log", logKey: logEntryKey(entry) }).catch(() => undefined));
@@ -497,9 +497,9 @@ function decisionRow(entry: LogEntry, now: number): HTMLElement {
       type: "button",
       class: "decision",
       // The tooltip has all of what the row shows, for an address that is too long for its line, and the subject and the reason.
-      title: `${sender}\n${entry.subject}\n${outcome}\n${tCode("reason", entry.reason)}\n${formatFullTime(entry.time)}`,
+      title: `${sender}\n${entry.subject}\n${outcome}\n${reasonText(entry)}\n${formatFullTime(entry.time)}`,
       // A screen reader hears the name and, as the description, only what the name does not say: the subject and the reason.
-      attrs: { "aria-label": t("popupRowLabel", sender, outcome, time), "aria-description": [entry.subject, tCode("reason", entry.reason)].filter((part) => part !== "").join(". ") },
+      attrs: { "aria-label": t("popupRowLabel", sender, outcome, time), "aria-description": [entry.subject, reasonText(entry)].filter((part) => part !== "").join(". ") },
     },
     h("span", { class: `dot outcome-${entry.outcome}${entry.test || entry.observed ? " hollow" : ""}`, attrs: { "aria-hidden": "true" } }),
     h("span", { class: "who", text: sender }),
@@ -735,7 +735,7 @@ async function draw(): Promise<void> {
     problems: problems.length,
     waiting: status.wish.waiting,
   });
-  drawState(stateBox, shown, problems.length, true);
+  drawState(stateBox, shown, problems.length, true, settings.observation);
   if (shown === "no-account") {
     // Without a mail account there is nothing to select, to scan or to protect. Setup is not pointed at: its first step cannot be done.
     replace(content, h("section", {}, h("p", { text: t("noAccounts") })));

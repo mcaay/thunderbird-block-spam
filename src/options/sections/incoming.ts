@@ -317,9 +317,11 @@ export function incomingSection(shell: Shell): Section {
     const now =
       aiHealth(current.accessPoints, Date.now()).working > 0
         ? ""
-        : settings.protection || action === "leave"
-          ? tCode("noVerdictNow", action)
-          : tCode("noVerdictNowOff", action);
+        : settings.observation && action !== "leave"
+          ? tCode("noVerdictNowObserving", action)
+          : settings.protection || action === "leave"
+            ? tCode("noVerdictNow", action)
+            : tCode("noVerdictNowOff", action);
     if (nowLine.textContent !== now) {
       nowLine.textContent = now;
     }
@@ -338,14 +340,14 @@ export function incomingSection(shell: Shell): Section {
     choiceNote.hidden = waiting === "";
 
     const outcome = wish.noVerdictOutcome;
-    const outcomeSignature = outcome === null ? "" : JSON.stringify(outcome);
+    const outcomeSignature = outcome === null ? "" : JSON.stringify([outcome, settings.observation]);
     if (choiceOutcome.dataset.signature !== outcomeSignature) {
       choiceOutcome.dataset.signature = outcomeSignature;
       if (outcome === null) {
         choiceOutcome.removeAttribute("aria-label");
         replace(choiceOutcome);
       } else {
-        const text = noVerdictOutcomeText(outcome, outcome.action);
+        const text = noVerdictOutcomeText(outcome, outcome.action, false, settings.observation);
         const box = bar(outcome.kind === "on" ? "success" : "warning", [text], [
           closeButton(() =>
             void guard(async () => {
@@ -365,7 +367,7 @@ export function incomingSection(shell: Shell): Section {
     // The warning of the Overview stands here too while the choice moves mail: one cause, the same sentence.
     const effects = beforeScan(current);
     const scanning = current.status.scan?.running === true;
-    const warning = effects === null || effects.moved === null ? "" : beforeScanText(effects, settings.protection);
+    const warning = effects === null || effects.moved === null ? "" : beforeScanText(effects, settings.protection, settings.observation);
     const warningSignature = warning === "" ? "" : JSON.stringify([warning, scanning]);
     scanStatus.update(current);
     if (unscanned.dataset.signature !== warningSignature) {

@@ -766,7 +766,7 @@ async function updateAttention(mode: AttentionMode): Promise<void> {
   });
   await showButton(
     shown === "problems",
-    shown === "problems" ? tn("badgeProblems", problems.length, problemNames(problems, state.accessPoints)) : tCode("tooltip", shown),
+    shown === "problems" ? tn(settings.observation ? "badgeProblemsObserving" : "badgeProblems", problems.length, problemNames(problems, state.accessPoints)) : tCode("tooltip", shown),
   );
   if (mode === "badge") {
     return;
@@ -1206,7 +1206,7 @@ async function settleWish(ended: RunningScan): Promise<void> {
           ]
         : []),
       // After another sentence the scan is not announced again either.
-      ...(choice !== null ? [noVerdictOutcomeText(outcome, choice, protectionWaited || waited.length > 0)] : []),
+      ...(choice !== null ? [noVerdictOutcomeText(outcome, choice, protectionWaited || waited.length > 0, state.settings.observation)] : []),
     ];
     await notify(WISH_NOTIFICATION, lines.join(" "));
   }

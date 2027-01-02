@@ -350,7 +350,7 @@ export function overviewSection(shell: Shell): Section {
         const nothing = problem.accountIds.filter((id) => found.includes(id) && !noSent.includes(id)).map((id) => emptyAccountName(current, id));
         const noSentNames = noSent.map((id) => isolated(accountName(current, id)));
         const text = [
-          ...(problem.acting ? [beforeScanText(problem, on)] : []),
+          ...(problem.acting ? [beforeScanText(problem, on, current.settings.observation)] : []),
           ...(waiting.length === 0
             ? []
             : [scanning ? tn("warnScanWaitingRunning", waiting.length, waiting.join(", ")) : tn("warnScanWaiting", waiting.length, waiting.join(", "))]),
@@ -462,7 +462,8 @@ export function overviewSection(shell: Shell): Section {
       } else if (problem.kind === "ai-down") {
         // The sentence also says what then happens to such mail: where the choice of Incoming mail sends it.
         const action = current.settings.noVerdictAction;
-        bars.push(warning("ai-down", action, [tCode("warnAiDown", action)], fix(t("openAi"), "ai", () => shell.go("ai"))));
+        const text = tCode(current.settings.observation && action !== "leave" ? "warnAiDownObserving" : "warnAiDown", action);
+        bars.push(warning("ai-down", text, [text], fix(t("openAi"), "ai", () => shell.go("ai"))));
       } else if (problem.kind === "ai-limit") {
         // Says until when: scoring comes back by itself, so there is nothing to fix.
         const until = formatLogTime(problem.until, Date.now());
@@ -574,12 +575,13 @@ export function overviewSection(shell: Shell): Section {
   /** The choice to move mail without an AI verdict that waited for the scan: what became of it, with the way to the menu. */
   function renderChoiceOutcome(current: Model): void {
     const outcome = current.status.wish.noVerdictOutcome;
+    const observing = current.settings?.observation === true;
     renderOutcome(
       choiceOutcome,
       outcome,
-      JSON.stringify(outcome),
+      JSON.stringify([outcome, observing]),
       // The button says what it shows: the menu of this choice, on the pane it is set on.
-      (done) => ({ text: noVerdictOutcomeText(done, done.action), buttons: [button(t("showSetting"), () => shell.go("incoming", { kind: "no-verdict" }))] }),
+      (done) => ({ text: noVerdictOutcomeText(done, done.action, false, observing), buttons: [button(t("showSetting"), () => shell.go("incoming", { kind: "no-verdict" }))] }),
       () => send("clearNoVerdictWish", {}),
     );
   }
@@ -630,7 +632,7 @@ export function overviewSection(shell: Shell): Section {
     }
     const on = settings.protection;
     const shown = stateOf(current);
-    drawState(state, shown.kind, shown.problems);
+    drawState(state, shown.kind, shown.problems, false, shown.observing);
 
     const parts: string[] = [];
     if (on) {
@@ -660,7 +662,7 @@ export function overviewSection(shell: Shell): Section {
       parts.push(t("statusAi", health.working, health.enabled));
     } else if (current.accessPoints.length > 0 && waitingServices === 0) {
       // While protection is on, the sentence also says what then happens to mail from unknown senders.
-      parts.push(on ? tCode("statusAiOffThen", settings.noVerdictAction) : t("statusAiOff"));
+      parts.push(on ? tCode(settings.observation && settings.noVerdictAction !== "leave" ? "statusAiOffThenObserving" : "statusAiOffThen", settings.noVerdictAction) : t("statusAiOff"));
     }
     if (waitingServices > 0) {
       parts.push(tn("statusAiWaiting", waitingServices));

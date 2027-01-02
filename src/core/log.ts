@@ -4,6 +4,7 @@ import type { LogMeta } from "./keys";
 import { REASON_UNCONFIRMED } from "./reasons";
 import type { PendingDispatch } from "./recent";
 import { asArray, asBoolean, asFolderRef, asNumber, asOneOf, asRecord, asString, ValidationError } from "./settings";
+import { TEXT_LEFT_OUT } from "./types";
 import type { Action, LogEntry, MessageInfo, Outcome } from "./types";
 
 /** Each logged decision rewrites the newest chunk, so chunks are kept small. */
@@ -151,6 +152,7 @@ export function validateLogEntry(value: unknown, path: string): LogEntry {
     ...(record.folder === undefined ? {} : { folder: asFolderRef(record.folder, `${path}.folder`) }),
     ...(record.markedRead === undefined ? {} : { markedRead: asBoolean(record.markedRead, `${path}.markedRead`) }),
     ...(record.forged === undefined ? {} : { forged: asBoolean(record.forged, `${path}.forged`) }),
+    ...(record.withoutText === undefined ? {} : { withoutText: asOneOf(record.withoutText, TEXT_LEFT_OUT, `${path}.withoutText`) }),
     ...(record.unread === undefined ? {} : { unread: asBoolean(record.unread, `${path}.unread`) }),
     ...(record.recovered === undefined ? {} : { recovered: asBoolean(record.recovered, `${path}.recovered`) }),
     ...(record.verifiedPass === undefined ? {} : { verifiedPass: asBoolean(record.verifiedPass, `${path}.verifiedPass`) }),
