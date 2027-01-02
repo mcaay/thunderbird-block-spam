@@ -306,7 +306,7 @@ function decisionEntry(sender: SenderInfo, legacy: boolean): LogEntry | undefine
   // not is taken only when no other message of the account carries that Message-ID. An entry from before Thunderbird
   // changed the size of the message (see processedIds) counts when there is none about the copy as it is now.
   const about = (copies: readonly string[]): LogEntry[] =>
-    log.filter((entry) => entry.messageId === sender.messageId && entry.accountId === sender.accountId && (entry.copy === undefined ? legacy : copies.includes(entry.copy)));
+    log.filter((entry) => entry.messageId === sender.messageId && entry.accountId === sender.accountId && (entry.copy === undefined ? legacy : copies.includes(entry.copy) || (entry.also !== undefined && copies.includes(entry.also))));
   const exact = about([sender.copy]);
   const entries = exact.length > 0 ? exact : about(sender.copies);
   return entries.find((item) => !item.test) ?? entries[0];

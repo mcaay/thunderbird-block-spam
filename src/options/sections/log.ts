@@ -522,7 +522,7 @@ export function logSection(): Section {
   function showMessage(entry: LogEntry, key: string): void {
     void guard(async () => {
       // The exact copy of the entry, where it has one: the sender writes the Message-ID.
-      const identity = { ...(entry.copy === undefined ? {} : { copy: entry.copy }), ...(entry.folder === undefined ? {} : { folder: entry.folder }) };
+      const identity = { ...(entry.copy === undefined ? {} : { copy: entry.copy }), ...(entry.also === undefined ? {} : { also: entry.also }), ...(entry.folder === undefined ? {} : { folder: entry.folder }) };
       const { found, ambiguous } = await send("showMessage", { accountId: entry.accountId, messageId: entry.messageId, ...identity });
       if (!found) {
         gone.set(key, ambiguous === true ? "ambiguous" : "gone");

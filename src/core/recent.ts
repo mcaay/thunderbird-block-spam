@@ -471,6 +471,8 @@ export interface MovedReply {
   messageId: string;
   /** Its identity (see processedId). */
   copy: string;
+  /** Its other identity, when loading it changed its size, see LogEntry.also. */
+  also?: string;
   /** When it was moved. */
   time: number;
   /** It was marked read when it was moved. */
@@ -492,6 +494,7 @@ function isMovedReply(value: unknown): value is MovedReply {
     typeof item.time === "number" &&
     Number.isFinite(item.time) &&
     typeof item.markedRead === "boolean" &&
+    (item.also === undefined || typeof item.also === "string") &&
     (item.blocked === undefined || isBlocked(item.blocked))
   );
 }

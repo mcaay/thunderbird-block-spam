@@ -151,6 +151,8 @@ interface CommandMove {
    * only a copy that has it, because the sender writes the Message-ID. Missing in commands stored before it was kept.
    */
   copy?: string;
+  /** Its other identity, when loading it changed its size, see LogEntry.also. */
+  also?: string;
   from: FolderRef;
   to: FolderRef;
   /** The read state the message had before the command changed it. Missing when the command left it as it was. */
@@ -270,6 +272,8 @@ export interface LogActionUndo {
   messageId: string;
   /** The exact copy the action moved, see CommandMove.copy. Missing when it moved nothing. */
   copy?: string;
+  /** Another identity of it, see LogEntry.also. */
+  also?: string;
   /** Keys of entries to remove. */
   remove: string[];
   /** Entries to put back exactly as they were. */
@@ -403,8 +407,13 @@ function authorKey(message: MessageInfo): string {
 }
 
 /** The fields of a log entry that identify the exact copy it is about. */
-function copyOf(message: MessageInfo, id: string): Pick<LogEntry, "copy" | "folder"> {
-  return message.folder === null ? { copy: id } : { copy: id, folder: { ...message.folder } };
+function copyOf(message: MessageInfo, id: string, also?: string): Pick<LogEntry, "copy" | "also" | "folder"> {
+  return { copy: id, ...(also === undefined ? {} : { also }), ...(message.folder === null ? {} : { folder: { ...message.folder } }) };
+}
+
+/** The identities a record keeps of its copy, the one it was listed with first. None when it was stored before they were kept. */
+function copiesOf({ copy, also }: { copy?: string; also?: string }): string[] {
+  return [copy, also].filter((id) => id !== undefined);
 }
 
 /** What a check knows of a message before it decides it. */
@@ -1027,7 +1036,7 @@ export class Engine {
         // A copy without a usable Message-ID is found by its identity, in the folder it was kept in and the Sent folders
         // of its account.
         const places = [item.folder, ...sent.filter((folder) => folder.accountId === item.accountId)];
-        const found = await this.matchingCopies(item.accountId, item.messageId, item.copy, (folder) => sent.some((candidate) => sameFolder(candidate, folder)), 1, places);
+        const found = await this.matchingCopies(item.accountId, item.messageId, [item.copy], (folder) => sent.some((candidate) => sameFolder(candidate, folder)), 1, places);
         const message = found === "ambiguous" ? undefined : (found.find((copy) => sameFolder(copy.folder, item.folder)) ?? found[0]);
         const written = message === undefined ? false : await this.writtenByUser(message, context.own, "strict");
         if (written === true && message !== undefined) {
@@ -1532,7 +1541,7 @@ export class Engine {
     }
     const screening = state.settings.screeningFolders.filter((folder) => folder.accountId === accountId);
     const away = (folder: FolderRef): boolean => context.isJunk(folder) || screening.some((item) => sameFolder(item, folder));
-    const found = await this.matchingCopies(accountId, reply.messageId, reply.copy, away, 1, [context.junk(accountId), ...screening]);
+    const found = await this.matchingCopies(accountId, reply.messageId, copiesOf(reply), away, 1, [context.junk(accountId), ...screening]);
     const message = found === "ambiguous" ? undefined : found[0];
     if (message === undefined) {
       return false; // the user moved it, or Thunderbird does not show it in its new folder yet
@@ -1596,7 +1605,7 @@ export class Engine {
         action: "inbox",
         reason: answers === "own" || answers === "trusted" ? REASONS.replyFound : REASONS.whitelisted,
         detail: white === null ? "" : entryDetail(white),
-        ...copyOf(message, reply.copy),
+        ...copyOf(message, reply.copy, reply.also),
       }),
     );
     return true;
@@ -1613,15 +1622,21 @@ export class Engine {
     const headers = mail.headers(message.id);
     try {
       const received = (await headers)["received"]?.[0];
-      const loaded = await mail.current(message.id).catch(() => message);
-      if (loaded.size !== message.size && sameHeaders(loaded, message)) {
-        seen.ids.push(await processedId(loaded));
+      const loaded = await this.loadedId(message);
+      if (loaded !== undefined) {
+        seen.ids.push(loaded);
       }
       seen.lines = received === undefined ? [] : await Promise.all(seen.ids.map((id) => receivedId(id, received)));
       return { time: received === undefined ? 0 : receivedTime(received), headers, unread: false };
     } catch {
       return { time: 0, headers, unread: true };
     }
+  }
+
+  /** The identity of a message by the size Thunderbird counted once it had loaded it, when it was listed with another one. */
+  private async loadedId(message: MessageInfo): Promise<string | undefined> {
+    const loaded = await this.deps.mail.current(message.id).catch(() => message);
+    return loaded.size !== message.size && sameHeaders(loaded, message) ? processedId(loaded) : undefined;
   }
 
   /**
@@ -1658,7 +1673,7 @@ export class Engine {
         // Somebody filed it while it was decided: it counts as handled, so that no later check takes it for new mail.
         this.putOff.delete(id);
         if (sent.length > 0) {
-          await state.log({ ...undecided(message, entry, sent), ...copyOf(message, id) }, { kind: "in", ids: handled, now: now() });
+          await state.log({ ...undecided(message, entry, sent), ...copyOf(message, id, ids[1]) }, { kind: "in", ids: handled, now: now() });
         } else {
           await state.markProcessedMany("in", handled, now());
           await state.settleDispatches(id, false).catch((error: unknown) => this.warn("The note of a request could not be removed", error));
@@ -1672,7 +1687,7 @@ export class Engine {
         // longer the deferred one. Mail that went to a service before that stays on the record: an entry says where
         // it went, and decides nothing.
         if (sent.length > 0) {
-          await state.log({ ...undecided(message, entry, sent), ...copyOf(message, id) });
+          await state.log({ ...undecided(message, entry, sent), ...copyOf(message, id, ids[1]) });
         } else {
           // A request reserved and then called off went nowhere: its note goes. One that stays is shown as not
           // confirmed after a restart, which is no worse than the truth.
@@ -1706,6 +1721,7 @@ export class Engine {
           accountId: message.accountId,
           messageId: message.headerMessageId,
           copy: id,
+          ...(ids[1] === undefined ? {} : { also: ids[1] }),
           time: now(),
           markedRead: entry.markedRead === true,
           ...(blocked === undefined ? {} : { blocked }),
@@ -1715,7 +1731,7 @@ export class Engine {
     this.putOff.delete(id);
     // Where the mail went, as noted while it was sent. The exact copy, so that the log's actions and "Show message"
     // act on this message and on no other.
-    entry = { ...entry, ...sentFields(sent), ...copyOf(message, id) };
+    entry = { ...entry, ...sentFields(sent), ...copyOf(message, id, ids[1]) };
     // One write: the decision is logged and the message recorded as processed together.
     await state.log(entry, { kind: "in", ids: handled, now: now() });
   }
@@ -2071,7 +2087,7 @@ export class Engine {
         const batch = moving.slice(start, start + MOVE_BATCH);
         // Noted before the move: which copy each message is, and where it is now.
         const origins = await Promise.all(
-          batch.map(async (message) => ({ id: message.id, messageId: message.headerMessageId, copy: await processedId(message), from: message.folder })),
+          batch.map(async (message) => ({ id: message.id, messageId: message.headerMessageId, copy: await processedId(message), also: await this.loadedId(message), from: message.folder })),
         );
         try {
           const changed = await moveMessages(mail, batch, target, read);
@@ -2080,7 +2096,7 @@ export class Engine {
           for (const origin of origins) {
             if (origin.from !== null) {
               const readBefore = read !== null && changed.has(origin.id) ? { readBefore: !read } : {};
-              outcome.undo.moves.push({ accountId, messageId: origin.messageId, copy: origin.copy, from: { ...origin.from }, to: target, ...readBefore });
+              outcome.undo.moves.push({ accountId, messageId: origin.messageId, copy: origin.copy, ...(origin.also === undefined ? {} : { also: origin.also }), from: { ...origin.from }, to: target, ...readBefore });
             }
           }
         } catch (error) {
@@ -2170,7 +2186,7 @@ export class Engine {
     const lists = await this.takeBackStored(undo);
     const outcome: CommandUndoOutcome = { moved: 0, notFound: 0, ambiguous: 0, failures: [], back: [], entries: lists.entries, kept: lists.kept };
     for (const move of undo.moves) {
-      const result = await this.moveLogged(move.accountId, move.messageId, move.copy, (folder) => sameFolder(folder, move.to), move.from, move.readBefore ?? null, [move.to]);
+      const result = await this.moveLogged(move.accountId, move.messageId, copiesOf(move), (folder) => sameFolder(folder, move.to), move.from, move.readBefore ?? null, [move.to]);
       if (result.move === "moved") {
         outcome.moved += 1;
         outcome.back.push({ place: context.isJunk(move.from) ? "junk" : context.inboxes.some((inbox) => sameFolder(inbox, move.from)) ? "inbox" : "folder", folder: move.from });
@@ -2246,7 +2262,7 @@ export class Engine {
 
   /**
    * The copies of a message in an account that a click may act on: with the Message-ID, in a folder the caller
-   * accepts and, when the copy is known, with its identity (Message-ID, author, date and size), because the sender
+   * accepts and, when the copy is known, with one of its identities (see copiesOf), because the sender
    * writes the Message-ID. They are picked while the pages are read, every page until `enough` are found: any number of
    * other messages can carry the Message-ID, and a copy that matches is never missed behind them. Without a known copy
    * (an entry or a command stored before it was kept) only the Message-ID can be compared, so every message of the
@@ -2257,7 +2273,7 @@ export class Engine {
   private async matchingCopies(
     accountId: string,
     messageId: string,
-    copy: string | undefined,
+    copies: readonly string[],
     accepts: (folder: FolderRef) => boolean,
     enough = Number.POSITIVE_INFINITY,
     places: readonly (FolderRef | null)[] = [],
@@ -2266,7 +2282,7 @@ export class Engine {
     /** Those whose size differs from the record's by a line break (see processedIds): they count when no other matches. */
     const near: MessageInfo[] = [];
     if (messageId === "") {
-      return copy === undefined ? matching : this.copiesIn(accountId, places, copy, accepts, enough);
+      return copies.length === 0 ? matching : this.copiesIn(accountId, places, copies, accepts, enough);
     }
     /** The identities of the first message with the Message-ID, for a record that names no copy. */
     let first: string[] | null = null;
@@ -2276,25 +2292,25 @@ export class Engine {
           continue;
         }
         const ids = await processedIds(message);
-        if (copy === undefined) {
+        if (copies.length === 0) {
           first ??= ids;
           if (!first.includes(ids[0] as string)) {
             return "ambiguous";
           }
-        } else if (!ids.includes(copy)) {
+        } else if (!ids.some((id) => copies.includes(id))) {
           continue;
         }
         if (!accepts(message.folder)) {
           continue;
         }
-        if (copy !== undefined && ids[0] !== copy) {
+        if (copies.length > 0 && !copies.includes(ids[0] as string)) {
           if (near.length < enough) {
             near.push(message);
           }
           continue;
         }
         matching.push(message);
-        if (copy !== undefined && matching.length >= enough) {
+        if (copies.length > 0 && matching.length >= enough) {
           return matching;
         }
       }
@@ -2312,7 +2328,7 @@ export class Engine {
   private async copiesIn(
     accountId: string,
     places: readonly (FolderRef | null)[],
-    copy: string,
+    copies: readonly string[],
     accepts: (folder: FolderRef) => boolean,
     enough: number,
   ): Promise<MessageInfo[]> {
@@ -2327,8 +2343,8 @@ export class Engine {
               continue;
             }
             const ids = await processedIds(message);
-            if (ids[0] !== copy) {
-              if (ids.includes(copy) && near.length < enough) {
+            if (!copies.includes(ids[0] as string)) {
+              if (ids.some((id) => copies.includes(id)) && near.length < enough) {
                 near.push(message);
               }
             } else {
@@ -2374,8 +2390,8 @@ export class Engine {
    * the copies found differ in author, date or size, which one is meant is unclear, and none is opened. Null when
    * there is none.
    */
-  async findMessage(entry: { accountId: string; messageId: string; copy?: string; folder?: FolderRef }): Promise<MessageInfo | "ambiguous" | null> {
-    const found = await this.matchingCopies(entry.accountId, entry.messageId, entry.copy, () => true);
+  async findMessage(entry: { accountId: string; messageId: string; copy?: string; also?: string; folder?: FolderRef }): Promise<MessageInfo | "ambiguous" | null> {
+    const found = await this.matchingCopies(entry.accountId, entry.messageId, copiesOf(entry), () => true);
     if (found === "ambiguous") {
       return "ambiguous";
     }
@@ -2393,7 +2409,7 @@ export class Engine {
   private async moveLogged(
     accountId: string,
     messageId: string,
-    copy: string | undefined,
+    copies: readonly string[],
     isSource: (folder: FolderRef) => boolean,
     target: FolderRef | null,
     read: boolean | null,
@@ -2408,7 +2424,7 @@ export class Engine {
     try {
       // The second copy that matches makes the move ambiguous: nothing further needs to be read. Only reading to the
       // end shows that one is unique.
-      sources = await this.matchingCopies(accountId, messageId, copy, (folder) => isSource(folder) && !sameFolder(folder, target), 2, places);
+      sources = await this.matchingCopies(accountId, messageId, copies, (folder) => isSource(folder) && !sameFolder(folder, target), 2, places);
     } catch (error) {
       return { ...none, move: "failed", failure: errorText(error) };
     }
@@ -2464,9 +2480,10 @@ export class Engine {
       // Mail that Block Spam marked read when it moved it to Junk is unread again.
       read = toInbox ? (entry.markedRead === true ? false : null) : state.settings.markJunkRead ? true : null;
       const from = (folder: FolderRef): boolean => screening.has(folderKey(folder)) || (monitored === null ? context.isJunk(folder) : monitored.has(folderKey(folder)));
-      moved = await this.moveLogged(entry.accountId, entry.messageId, entry.copy, from, target, read, [this.placeOf(context, entry)]);
+      moved = await this.moveLogged(entry.accountId, entry.messageId, copiesOf(entry), from, target, read, [this.placeOf(context, entry)]);
     }
     const readBefore = read !== null && moved.changed ? { readBefore: !read } : {};
+    const also = copiesOf(entry).find((id) => id !== moved.copy);
 
     await this.sweepIfNeeded(context);
     return {
@@ -2480,7 +2497,7 @@ export class Engine {
       undo: {
         accountId: entry.accountId,
         messageId: entry.messageId,
-        ...(moved.copy === "" ? {} : { copy: moved.copy }),
+        ...(moved.copy === "" ? {} : { copy: moved.copy, ...(also === undefined ? {} : { also }) }),
         ...lists,
         move: moved.move === "moved" && moved.from !== null && target !== null ? { from: moved.from, to: target, ...readBefore } : null,
       },
@@ -2497,7 +2514,7 @@ export class Engine {
     let moved: { move: MoveResult; failure: string } = { move: "none", failure: "" };
     const move = undo.move;
     if (move !== null) {
-      moved = await this.moveLogged(undo.accountId, undo.messageId, undo.copy, (folder) => sameFolder(folder, move.to), move.from, move.readBefore ?? null, [move.to]);
+      moved = await this.moveLogged(undo.accountId, undo.messageId, copiesOf(undo), (folder) => sameFolder(folder, move.to), move.from, move.readBefore ?? null, [move.to]);
     }
     await this.sweepIfNeeded(context);
     return { move: moved.move, failure: moved.failure, kept: lists.kept };

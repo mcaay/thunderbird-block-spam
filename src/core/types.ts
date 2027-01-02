@@ -299,6 +299,8 @@ export interface LogEntry {
    * The log's actions and "Show message" act only on a copy that has it. Missing in entries logged before it existed.
    */
   copy?: string;
+  /** Its identity with the size Thunderbird counted once it had loaded the message, when the server had named another one. */
+  also?: string;
   /** The folder the message was in when it was decided. Missing in entries logged before it existed. */
   folder?: FolderRef;
   /** Block Spam marked the message read when it moved it to Junk. Trust from the log marks it unread again. */
