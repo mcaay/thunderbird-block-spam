@@ -254,7 +254,7 @@
     {"id":"arrive","title":"1 It arrives","dir":"TB","wrap":150,"gap":20},
     {"id":"who","title":"2 Who sent it?","dir":"TB","wrap":150,"gap":20},
     {"id":"lists","title":"3 Is it on a list?","dir":"TB","wrap":150,"gap":20},
-    {"id":"server","title":"4 Is a trusted name forged?","dir":"TB","wrap":145,"gap":20},
+    {"id":"server","title":"4 Is a trusted address forged?","dir":"TB","wrap":145,"gap":20},
     {"id":"reply","title":"5 Is it a reply to you?","dir":"TB","wrap":150,"gap":20},
     {"id":"may","title":"6 May it go to an AI service?","dir":"TB","wrap":150,"gap":20},
     {"id":"ai","title":"7 Ask AI: is it spam?","dir":"TB","wrap":165,"gap":16,"rank":26},
@@ -278,12 +278,13 @@
       "note": "people and companies you write to or trust",
       "role": "store",
       "where": "local",
-      "text": "People and companies you write to, those you trusted by hand or brought in with a list, and your own addresses. It is stored in your Thunderbird profile. Mail of a trusted sender is still checked for a forged name.",
+      "text": "People and companies you write to, those you trusted by hand or brought in with a list, and your own addresses. It is stored in your Thunderbird profile. Mail of a trusted sender is still checked for a forged address.",
       "parts": [
         {"title":"The two lists","text":"Addresses and domains, where each entry came from and when it was added. In an export: yes."},
         {"title":"A sender joins the white list","text":"Because you wrote to the sender, or trusted the sender by hand. Also after two confirmed passes, if you switched on \"Trust senders whose mail passes\"."}
       ],
       "keys": ["entries"],
+      "words": "whitelist, allowlist, allow, safe senders, contacts, address book, friends, trusted",
       "src": [["src/core/lists.ts", "addEntry"], ["src/core/state.ts", "saveEntries"], ["src/core/state.ts", "whiteAdded"]]
     },
     {
@@ -294,6 +295,7 @@
       "role": "store",
       "where": "local",
       "text": "People and companies you blocked, by hand or with a list you imported, and senders whose mail an AI service scored as spam while your mail server confirmed who they are. The second such sender at one company can put the whole company here.",
+      "words": "blacklist, blocklist, denylist, ban, banned, blocked senders, blocked",
       "src": [["src/core/lists.ts", "addEntry"]]
     },
     {
@@ -306,12 +308,13 @@
       "text": "The message stays where it arrived. This is also the result of nearly every failure: when Block Spam cannot tell, it leaves the message alone. On a mail server with IMAP the tag lock1.0, or a read mark that is set and taken back, can show for a moment.",
       "parts": [
         {"title":"Left alone: not decided, not sent, not moved","text":"Mail from before protection was on, mail of an account or folder that is not protected, and mail that was decided before. Nothing is written to the Log for it."},
-        {"title":"Stays, whatever you chose for mail without a verdict","text":"When the way comes to these checks: encrypted mail, mail that names somebody excluded from AI, mail that could not be read, and replies that are kept. Mail in a trusted name that failed stays too, unless an AI service gives it a score above your limit. What is decided earlier comes first: mail of a blocked sender, or with several senders in From, goes to Spam also when it is encrypted."},
+        {"title":"Stays, whatever you chose for mail without a verdict","text":"When the way comes to these checks: encrypted mail, mail that names somebody excluded from AI, mail that could not be read, and replies that are kept. Mail with a trusted address that failed stays too, unless an AI service gives it a score above your limit. What is decided earlier comes first: mail of a blocked sender, or with several senders in From, goes to Spam also when it is encrypted."},
         {"title":"Stays, and nobody is listed","text":"Mail the AI scored at or below your limit, and mail without a verdict when you left the setting as it is. In observation mode all mail stays. One case lists somebody: with \"Trust senders whose mail passes\" on, the second confirmed pass puts the address on the white list."},
         {"title":"Moved to the Inbox","text":"From the screening folder when its sender joins the white list. From Spam or the screening folder when a reply turns out to be real, when you trust the sender of that message, or with Undo. Undo brings a message back to the folder it came from."}
       ],
       "api": ["messages.move"],
       "reasons": ["forward-unresolved", "encrypted", "unreadable", "excluded", "excluded-elsewhere", "exclusion-unknown", "exclusion-unread"],
+      "words": "false positive, stays, left alone, not touched",
       "src": [["src/core/decision.ts", "decideMessage"], ["src/core/engine.ts", "handlePage"], ["src/core/decision.ts", "leaveBarred"], ["src/core/decision.ts", "barredReason"], ["src/core/decision.ts", "unsafe"], ["src/core/decision.ts", "noVerdict"], ["src/core/engine.ts", "restoreReply"], ["src/core/engine.ts", "moveLogged"], ["src/core/engine.ts", "runCommand"]]
     },
     {
@@ -327,6 +330,7 @@
         {"title":"Not found: it stays in Spam","text":"You can move it back in the Log or by hand."}
       ],
       "api": ["messages.move"],
+      "words": "junk folder, trash, bulk mail, delete my mail, lost mail, missing mail, where is my mail",
       "src": [["src/core/move.ts", "moveMessages"], ["src/core/engine.ts", "restoreReplies"], ["src/tb/mail.ts", "move"], ["src/core/engine.ts", "runCommand"]]
     },
     {
@@ -374,6 +378,7 @@
       "parts": [
         {"title":"Step 1: scan your sent mail","text":"You start it. Thunderbird reads the lists of your Sent folders, and the people you wrote to join the white list. Nothing is sent to an AI service.","limit":"You can set a first and a last date. What was learned is stored every 5 seconds, so a cancelled scan keeps it."}
       ],
+      "words": "contacts, import contacts, learn, sent folder, history",
       "src": [["src/core/engine.ts", "scan"], ["src/background.ts", "beginScan"]]
     },
     {
@@ -532,6 +537,7 @@
       "where": "local",
       "text": "Protection is off after installation. It can also be off for one account. An account added later waits for the scan of its own Sent folder first, once you have completed a first scan. Watched are the Inbox of each account and folders you added. From an account without protection nothing goes to an AI service by itself, only what you select for a test.",
       "limit": "This is asked again before each later step, so switching protection off stops a decision that is already running.",
+      "words": "turn off, disable, pause, enable, activate, only one account",
       "src": [["src/core/folders.ts", "resolveProtectedFolders"], ["src/core/folders.ts", "accountProtected"], ["src/core/engine.ts", "monitors"]]
     },
     {
@@ -559,6 +565,7 @@
       "where": "server",
       "text": "Whoever you wrote to a moment ago, also from your phone, should already be on the white list. This runs beside the tag, and only where protection is on. Mail of a sender you blocked by hand does not wait for it.",
       "limit": "New mail waits at most 1 second, and the Sent folders are read to the end beside it.",
+      "weak": "When the look takes longer, somebody you just wrote to can still count as unknown. That mail can go to your AI service and be moved. If it was moved, it is looked at again for 10 minutes, see The way back.",
       "src": [["src/core/engine.ts", "watchSentFolders"], ["src/core/engine.ts", "handleNewMail"]]
     },
     {
@@ -591,7 +598,7 @@
       "role": "question",
       "where": "local",
       "text": "The time comes from the newest Received line, which your mail server wrote, not from the date the sender wrote. The same holds for an account or a folder you switched on later.",
-      "limit": "Mail that arrived more than 28 days ago is left alone too, when it is found among the newest 100 messages or only because Thunderbird marks it as new, and in any case when its date lies more than a day after its arrival. When a message has no Received line, its date decides. When its headers cannot be read yet and its date lies outside the dates a check reads, it waits like any unreadable message.",
+      "limit": "Mail that arrived more than 28 days ago is left alone too, when it is found among the newest 100 messages or only because Thunderbird marks it as new, and in any case when its date lies more than a day after its arrival. When no Received line tells the time, the date decides. But a message that a check finds only among the newest 100, or because Thunderbird marks it as new, is then left alone without a row in the Log. When its headers cannot be read yet, it waits first, like any unreadable message.",
       "src": [["src/core/engine.ts", "arrivedOutside"], ["src/core/engine.ts", "handledSince"], ["src/core/engine.ts", "receivedTime"]]
     },
     {
@@ -642,7 +649,7 @@
       "role": "step",
       "where": "local",
       "text": "When the headers cannot be read or hold no From, the author in Thunderbird's own list stands for it. So a sender you blocked is still moved, and a trusted one is still trusted.",
-      "weak": "Then it is not seen when From holds several senders, and a forged name is not noticed while the headers cannot be read. Mail of anybody else is not sent before its headers can be read.",
+      "weak": "Then it is not seen when From holds several senders, and a forged address is not noticed while the headers cannot be read. Mail of anybody else is not sent before its headers can be read.",
       "src": [["src/core/decision.ts", "fromValue"]]
     },
     {
@@ -657,6 +664,7 @@
         {"title":"To Spam, nobody is listed, no AI","text":"This is decided by the shape of the message alone, also when one of the names is on your white list. It moves through the last steps in 9.","weak":"A real message with two authors, which is allowed but very rare, goes to Spam too. Its row in the Log moves it back."}
       ],
       "reasons": ["several-authors-spam"],
+      "words": "spoof, fake sender, two senders, more than one sender",
       "src": [["src/core/forward.ts", "fromOfSeveral"], ["src/core/decision.ts", "decideMessage"]]
     },
     {
@@ -678,6 +686,7 @@
       "where": "local",
       "text": "You can name mailboxes that only pass on mail of others. For their mail the original sender counts, never the trust of the mailbox.",
       "limit": "None is named unless you add one.",
+      "words": "forwarding, redirect, alias, forwarded mail",
       "src": [["src/core/forward.ts", "resolveEffectiveSender"], ["src/core/settings.ts", "defaultSettings"]]
     },
     {
@@ -716,10 +725,11 @@
       "text": "Thunderbird could not take the sender apart, or did not give the part of the message that names the original sender. Until then the message stays where it is and goes nowhere. Later steps wait in the same way for headers, structure and text.",
       "limit": "Planned waits: 3 seconds, 15 seconds, 5 minutes, 15 minutes, 1 hour, 4 hours and 18 hours. From the third on a check has to come, a minute early at most. So it takes longer when Thunderbird is closed or the regular check is off. Mail of a sender you blocked by hand is tried at every check.",
       "parts": [
-        {"title":"Stays where it is, not sent","text":"After the last try. The Log says what Thunderbird reported."},
+        {"title":"Stays where it is, not sent","text":"After the last try. The Log says what Thunderbird reported. Only a message whose arrival never became known is left alone without a row in the Log."},
         {"title":"A message cannot be read","text":"Its headers, its structure or its text do not come from Thunderbird.","limit":"Normally 8 tries in about a day when the checks run, each for at most 30 seconds.","weak":"When only the text is missing after the last try, the message can be sent without it: the addresses, the subject and the date. Then only a score above your limit moves it, and nobody is listed either way."}
       ],
       "reasons": ["unreadable", "ai-text-unread"],
+      "words": "offline, not loaded, download, error",
       "src": [["src/core/recent.ts", "UNREADABLE_WAITS_MS"], ["src/core/recent.ts", "unreadableDue"], ["src/core/decision.ts", "unreadableDetail"], ["src/core/recent.ts", "UNREADABLE_TRIES"], ["src/core/decision.ts", "payload"]]
     },
     {
@@ -742,7 +752,7 @@
       "label": "Does a forward name a second sender with another answer on the lists?",
       "role": "question",
       "where": "local",
-      "text": "The sender is the first original author who is neither you nor a forwarding mailbox of yours, or you when nobody else is named. When another author is on a list and this one is not, or one is trusted and the other blocked, it is not clear whom the message is from. When 4 then finds that your server failed the forwarding mailbox, this is asked once more. A blocked first author next to one on no list is no such case: the message counts as blocked.",
+      "text": "The sender is the first original author who is neither you nor a forwarding mailbox of yours, or you when nobody else is named. When another author is on a list and this one is not, or one is trusted and the other blocked, it is not clear whom the message is from. Your own addresses and the mailbox that forwarded it do not count as another author. When 4 then finds that your server failed the forwarding mailbox, this is asked once more. A blocked first author next to one on no list is no such case: the message counts as blocked.",
       "parts": [
         {"title":"Stays, not sent","text":"Nobody is listed for it."}
       ],
@@ -805,8 +815,11 @@
       "text": "The newest Authentication-Results header counts. Those that follow it directly in the same server's name are only looked at for a failure. What stands further down may have come with the message, and anybody can write that. For a forward from a mailbox you named, the check is about that mailbox, because your server never saw the original sender.",
       "weak": "All of this relies on your server: that it checks senders, and that it removes checks in its own name that a message arrives with.",
       "parts": [
-        {"title":"Did a mail server say the sender failed its check?","text":"Anybody can write any name into From. So a name on your white list is compared with what your mail server wrote into the message about its sender."}
+        {"title":"SPF, DKIM, DMARC and ARC in everyday words","text":"SPF: a domain names the servers that may send its mail, and your server looks whether this one is among them. DKIM: the sending side signs the message for a domain, and your server looks whether the signature is real and the message unchanged. DMARC: one of the two passed, and for the company that stands in From. ARC: a server that passes mail on writes down what it found and seals it."},
+        {"title":"A host and its company, by example","text":"When From ends in news.example.com, that is the host, and the company's domain is example.com. A DMARC failure for news.example.com says nothing about mail from example.com. A signature of example.com also confirms an address at news.example.com, but one of news.example.com does not confirm an address at example.com."},
+        {"title":"Did a mail server say the sender failed its check?","text":"Anybody can write any address into From. So an address on your white list is compared with what your mail server wrote into the message about its sender."}
       ],
+      "words": "spoof, spoofing, phishing, fake sender, forged, impersonation, fraud, scam, authentication, Authentication-Results",
       "src": [["src/core/authResults.ts", "serverWord"], ["src/core/decision.ts", "failedVerification"], ["src/core/authResults.ts", "trustFailure"]]
     },
     {
@@ -864,6 +877,7 @@
       "where": "local",
       "text": "Failed means, in the newest check: DMARC failed for exactly the host in From, or without naming a host. A failure that names another host, also of the same company, does not count. Or, when there is no DMARC result or only \"none\", SPF failed for the sender's company domain, and neither a valid signature of that domain nor a forwarder your server trusts spoke for it. In an older check that follows it directly in your server's name only a failed DMARC counts, and then the message is in doubt.",
       "limit": "Softer results such as softfail, neutral or none do not count as a failure.",
+      "words": "spoof, spoofing, fake sender, forged, phishing, not authenticated",
       "src": [["src/core/authResults.ts", "failedDmarc"], ["src/core/authResults.ts", "failedSpf"]]
     },
     {
@@ -873,7 +887,7 @@
       "role": "end",
       "where": "local",
       "text": "Nothing more is done with the message.",
-      "weak": "When your mail server writes no check, or one that finds nothing certain, or Thunderbird cannot read the headers, a forged message in the name of somebody on your white list is trusted too.",
+      "weak": "When your mail server writes no check, or one that finds nothing certain, or Thunderbird cannot read the headers, a forged message with the address of somebody on your white list is trusted too.",
       "reasons": ["white-address", "white-domain"],
       "src": [["src/core/decision.ts", "matchReason"], ["src/core/authResults.ts", "trustFailure"]]
     },
@@ -900,9 +914,9 @@
       "text": "The white list does not count for this one message. It goes on like mail from a sender on neither list, and an AI service may score it. Nobody is listed for it, whatever the result.",
       "weak": "A real message of somebody you write to can fail this check when their mail server is set up badly. Its text can then go to your AI service.",
       "parts": [
-        {"title":"A trusted name that your server failed","text":"The AI service is told to call it spam only when it looks like a scam or a forgery. Passed: it stays. Spam: it moves, and nobody is blocked. No verdict: it always stays, whatever your setting says."},
-        {"title":"New mail in a trusted name that your mail server failed or could not check","text":"The white list does not count for it."},
-        {"title":"A forward that names several authors","text":"For a forward the check is about the forwarding mailbox. When it failed and another original author is on one of your lists, it is not clear whom the message is from: it stays, is not sent, and nobody is listed."}
+        {"title":"A trusted address that your server failed","text":"The AI service is told to call it spam only when it looks like a scam or a forgery. Passed: it stays. Spam: it moves, and nobody is blocked. No verdict: it always stays, whatever your setting says."},
+        {"title":"New mail with a trusted address that your mail server failed or could not check","text":"The white list does not count for it."},
+        {"title":"A forward that names several authors","text":"For a forward the check is about the forwarding mailbox. When it failed and another original author, who is neither you nor that mailbox, is on one of your lists, it is not clear whom the message is from: it stays, is not sent, and nobody is listed."}
       ],
       "reasons": ["sender-failed", "sender-failed-passed", "sender-failed-spam", "sender-unchecked", "sender-unchecked-passed", "sender-unchecked-spam"],
       "src": [["src/core/decision.ts", "checkTrusted"], ["src/core/decision.ts", "WANTED_SENDER"], ["src/core/decision.ts", "finish"], ["src/core/authResults.ts", "trustFailure"]]
@@ -911,10 +925,10 @@
       "id": "unlisted",
       "area": "reply",
       "label": "An unknown sender",
-      "note": "on neither list, or a trusted name that 4 did not accept",
+      "note": "on neither list, or a trusted address that 4 did not accept",
       "role": "start",
       "where": "local",
-      "text": "Also a message in the name of a trusted sender that your mail server failed, or whose check cannot be read.",
+      "text": "Also a message with the address of a trusted sender that your mail server failed, or whose check cannot be read.",
       "limit": "After an update, mail may be left alone here because of a sent message that an earlier version had not finished reading. New ones are not added.",
       "parts": [
         {"title":"On neither list: is it a reply to you?","text":"An unknown sender. One more thing is looked at before an AI service may be asked."},
@@ -943,13 +957,14 @@
       "role": "question",
       "where": "server",
       "text": "In all folders of the same account, and in the Sent folders of your other accounts. Thunderbird answers from what it has loaded. A message of a trusted sender counts only while replies are kept away from AI services.",
-      "limit": "For each name and account the search ends at 10 copies or at about 1,000 messages. Headers of a sent copy are waited for 5 seconds.",
+      "limit": "For each name and account no more are asked for once 10 copies were found or about 1,000 messages were looked through. Up to 100 come at once, and each of them that may be your own is looked at. Headers of a sent copy are waited for 5 seconds.",
       "parts": [
         {"title":"Could not be looked up: 5 tries, then it stays","text":"It is not sent while this is not known. Only while replies are kept away from AI services.","limit":"Normally 5 tries: now, after 3 and 15 seconds, then at the next checks."},
         {"title":"A message of your own","text":"A copy in a Sent folder counts as in \"Whoever you write to is trusted\". A copy in another folder of this account counts only when every author is one of your addresses, its headers can be read and show no delivery by a server, it is no automatic answer, and it was never handled as incoming mail. A copy in a folder that receives mail (Inbox, Spam, a watched or a screening folder) never counts."},
         {"title":"A message of somebody you trust","text":"A copy in this account, in any folder, whose every author is on the white list for this account, is no forwarding mailbox of yours and does not fail the check of 4."}
       ],
       "reasons": ["reply-unchecked"],
+      "words": "reply, answer, conversation, thread",
       "src": [["src/core/decision.ts", "learnRepliedTo"], ["src/core/decision.ts", "CHECK_TRIES"], ["src/core/recent.ts", "MessageTries"], ["src/core/learning.ts", "sentCopyByUser"]]
     },
     {
@@ -958,7 +973,7 @@
       "label": "Your own message: its recipients are known",
       "role": "step",
       "where": "local",
-      "text": "You wrote to them, so they are known from now on, in case this was missed before. At a company's own domain that is the whole domain, so the sender can be a colleague of the one you wrote to. A name that failed in 4 stays failed, also when it is on the white list now. They are learned for the account in which the copy lies. When you keep the lists per account, the sender can still be unknown in the account of the reply.",
+      "text": "You wrote to them, so they are known from now on, in case this was missed before. At a company's own domain that is the whole domain, so the sender can be a colleague of the one you wrote to. An address that failed in 4 stays failed, also when it is on the white list now. They are learned for the account in which the copy lies. When you keep the lists per account, the sender can still be unknown in the account of the reply.",
       "limit": "When its recipients cannot be read, the message waits: 5 tries, then it goes on without them.",
       "src": [["src/core/learning.ts", "learnRecipientsOf"]]
     },
@@ -969,7 +984,7 @@
       "note": "asked once, never back to 4",
       "role": "question",
       "where": "local",
-      "text": "The sender is on the white list now, so the white list decides, after the same check for a forged name as in 4. When the check fails, the message goes on here like mail of an unknown sender, and nobody is listed for it.",
+      "text": "The sender is on the white list now, so the white list decides, after the same check for a forged address as in 4. When the check fails, the message goes on here like mail of an unknown sender, and nobody is listed for it.",
       "src": [["src/core/decision.ts", "checkTrusted"], ["src/core/authResults.ts", "trustFailure"]]
     },
     {
@@ -982,9 +997,10 @@
       "text": "The setting \"Never send replies in conversations with me or with people I trust to AI services\".",
       "limit": "On by default.",
       "parts": [
-        {"title":"Stays, not sent","text":"The Log offers Block and Trust for the sender. For a trusted name that your server failed it only offers to move the message."}
+        {"title":"Stays, not sent","text":"The Log offers Block and Trust for the sender. For a trusted address that your server failed it only offers to move the message."}
       ],
       "reasons": ["reply-to-own", "reply-in-trusted-thread"],
+      "words": "reply, answer, conversation, thread, private conversation",
       "src": [["src/core/decision.ts", "keptAsReply"], ["src/core/settings.ts", "neverSendReplies"], ["src/core/decision.ts", "decideMessage"]]
     },
     {
@@ -1018,7 +1034,7 @@
       "role": "question",
       "where": "local",
       "text": "You can keep the mail of a single account away from AI services. That holds for a test by hand too.",
-      "limit": "On for every account unless you untick it. A setting decides it for accounts you add later.",
+      "limit": "On for every account unless you untick it. For accounts you add later a setting decides, but only once a scan of your sent mail has run to its end. One added before that may ask AI services, whatever this setting says.",
       "parts": [
         {"title":"Goes on as unknown mail","text":"An AI service may be asked now."}
       ],
@@ -1045,6 +1061,7 @@
       "where": "local",
       "text": "Block Spam looks at the structure of the message without decrypting anything. Encrypted parts are never sent. When readable text stands outside of them, only that text can go.",
       "limit": "When this cannot be told, the message waits: 8 tries within about a day. Then it stays and is not sent.",
+      "words": "PGP, OpenPGP, S/MIME, GPG, encryption, decrypt",
       "src": [["src/core/decision.ts", "encryption"], ["src/core/decision.ts", "typesEncryption"]]
     },
     {
@@ -1060,6 +1077,7 @@
         {"title":"A limit is reached","text":"300 messages an hour, 2,000 a day, or the quota of a service."}
       ],
       "reasons": ["ai-limit", "ai-limit-day"],
+      "words": "cost, price, bill, money, spending, rate limit, expensive",
       "src": [["src/core/recent.ts", "ScoringCeiling"]]
     },
     {
@@ -1079,12 +1097,13 @@
       "note": "by patterns, and they miss things. Above 5 MB, or not readable in 8 tries: without the text",
       "role": "step",
       "where": "local",
-      "text": "Addresses, subject, date and the start of the text, taken from its formatted version when there is one, with codes, passwords and the secret parts of links taken out as far as they are recognized. When it turns out only now that the text is encrypted, the message stays and is not sent.",
+      "text": "Addresses, subject, date and the start of the text, normally taken from its formatted version when there is one, with codes, passwords and the secret parts of links taken out as far as they are recognized. When it turns out only now that the text is encrypted, the message stays and is not sent.",
       "weak": "An encrypted part that the structure of the message does not show is noticed only here. When no AI service can be asked, such a message can move like other mail without a verdict. Above 5 MB it can go to a service, without its text.",
       "limit": "Above 5 MB (5 x 1024 x 1024 bytes), or when the message contradicts itself about its format, the text is left out. When only the text cannot be read, it is left out after the last try. When the message got a score, the Log says which of these it was.",
       "parts": [
         {"title":"Take out what looks secret","text":"In the subject and the text: one-time codes, a password after its label, numbers with 6 or more digits in one piece or 9 or more in groups (bank accounts, cards, phone numbers), and long random strings. In links: random parts of the path, mail addresses, a code after a word such as reset, and everything after ? or #, except the name of a site it leads on to. Dates, times and recognisable amounts stay.","weak":"These are patterns, and they miss things: a number in groups with fewer than 9 digits, a long number next to a currency, a password without a label, a short code in a short link. Names, prices, health details and mail addresses in the text are not taken out at all."}
       ],
+      "words": "privacy, redact, anonymize, mask, PIN, 2FA, one-time code, bank account, IBAN, credit card, personal data, attachment",
       "src": [["src/core/payload.ts", "buildPayload"], ["src/core/decision.ts", "payload"], ["src/core/payload.ts", "withoutSecrets"], ["src/core/payload.ts", "linkWithoutSecrets"]]
     },
     {
@@ -1095,7 +1114,8 @@
       "role": "end",
       "where": "local",
       "text": "Attachments and pictures, Cc and Bcc, other headers, other messages, your lists as such, your settings apart from the prompt, the model and the effort, the Log, the name of the account. Encrypted parts are never decrypted or sent.",
-      "weak": "Cc, Bcc and the other headers are only searched for people excluded from AI, see 7. Text that quotes an earlier message is part of the text and goes with it. For mail in a trusted name that your server failed or could not check, the service is told that you want mail from that sender and that the server could not confirm it. So it learns that this one sender is on your white list.",
+      "weak": "Cc, Bcc and the other headers are only searched for people excluded from AI, see 7. Text that quotes an earlier message is part of the text and goes with it. For mail with a trusted address that your server failed or could not check, the service is told that you want mail from that sender and that the server could not confirm it. So it learns that this one sender is on your white list.",
+      "words": "privacy, attachments, files, photos, pictures, documents, contacts, what stays private",
       "src": [["src/core/payload.ts", "buildPayload"], ["src/core/decision.ts", "holdsSealed"]]
     },
     {
@@ -1141,6 +1161,7 @@
       "where": "local",
       "text": "Each one decides for itself, with its own lists and its own AI services.",
       "weak": "Both can send the same new message to an AI service, when neither has moved it yet. Something you blocked on one computer is still unknown on the other.",
+      "words": "sync, two computers, laptop, phone, second device",
       "src": [["src/core/engine.ts", "handleNewMail"]]
     },
     {
@@ -1203,7 +1224,7 @@
       "role": "question",
       "where": "local",
       "text": "Asked first for each service, before a sign-in is renewed and before the other add-ons are asked. All of it is asked once more right before the request.",
-      "limit": "When something is missing, this service gets nothing and is stopped until you look at it, and the next one is asked. When Thunderbird cannot say what is allowed, nothing is sent and the message waits.",
+      "limit": "When something is missing, this service gets nothing and is stopped until you look at it, and the next one is asked. When Thunderbird cannot say whether mail may be shared at all, nothing is sent and the message waits. When only its permission for the host cannot be asked, that counts as an error of this service, and the next one is asked.",
       "src": [["src/ai/index.ts", "checkConsent"], ["src/ai/index.ts", "checkAccess"], ["src/core/chain.ts", "runChain"]]
     },
     {
@@ -1226,12 +1247,13 @@
       "role": "question",
       "where": "local",
       "text": "AI Translator and AI Responder keep a list of people and companies whose mail must not go to any AI. The addresses found in the headers, the text, quoted text, links, attached text files and attached messages are compared with it. Pictures and files such as PDF are not searched for addresses, and that alone does not stop the message. When one of the searched parts cannot be read, or there is too much of it, and somebody is excluded, it stays as well.",
-      "limit": "An add-on that is there and does not answer: 5 tries, then the message stays. One that is not installed, or too old to know the question, is passed over. Searched are at most 50 attached messages, 10 million characters and 10,000 possible addresses. What is larger counts as not searched.",
+      "limit": "An add-on that is there and does not answer: 5 tries, then the message stays. One that is not installed is passed over, and so is one that gives an empty answer twice, because it is too old to know the question. A message that was searched in full and holds no address at all names nobody and goes on, whatever the other add-ons or their folder said. Searched are at most 50 attached messages, 10 million characters and 10,000 possible addresses. What is larger counts as not searched.",
       "parts": [
         {"title":"What the two other add-ons are asked","text":"First, without any address, whether somebody is excluded at all in this account. When both say no, the message is not searched. When one says yes, or gives no clear answer, the addresses found in the message, also in Cc, Bcc and other headers, go with the number of the account to those of the two that are installed here, inside Thunderbird. This is asked right before each request to an AI service. It is also asked before mail without a verdict is moved, unless a no for this message came already.","limit":"The answer is waited for 3 seconds. No answer means: the message is not sent now."},
         {"title":"Another add-on does not answer","text":"So it is not known whether somebody in the message is excluded from AI.","limit":"Normally 5 tries."}
       ],
       "reasons": ["exclusion-unknown"],
+      "words": "confidential, privacy, clients, never send this person, exclude, exception",
       "src": [["src/tb/others.ts", "exclusion"], ["src/core/mentioned.ts", "mentionedIn"], ["src/tb/others.ts", "ask"], ["src/core/decision.ts", "leaveBarred"]]
     },
     {
@@ -1241,11 +1263,11 @@
       "note": "lists, settings, your consent, the permission",
       "role": "question",
       "where": "local",
-      "text": "Protection, the lists, your settings, your consent, Thunderbird's permission for this host and the exact address you agreed to are checked once more, because time has passed. Then the request goes without another pause.",
-      "limit": "That a request is about to go is stored first. When that cannot be stored, nothing is sent.",
+      "text": "Checked once more, because time has passed: protection for this account and folder, whether the account may ask AI, the lists for every author, your settings for replies and forwards, the service itself, your consent, Thunderbird's permission for this host and the exact address you agreed to. Then the request goes without another pause.",
+      "limit": "That a request is about to go is stored first. When that cannot be stored, nothing is sent. A change of your prompt does not stop a request that is already prepared: it goes with the earlier prompt.",
       "parts": [
         {"title":"All of this must be true at that moment","text":"The service is switched on. You agreed to its address in a dialog: for an address you can edit it must be exactly that one, and where the maker's host is fixed Thunderbird's permission for it is the record. The Claude subscription needs no such permission, because another program connects. Where Thunderbird has a permission to share mail, that is there too. Nobody in the message is excluded from AI.","weak":"Profiles from version 1.0.5 keep their earlier agreement until you answer Thunderbird's own question."},
-        {"title":"Not sent","text":"When you withdrew your consent or a permission, this service is stopped and the next one is asked. When the sender came onto a list meanwhile, the list decides at once. When something else changed, the message is decided again. When the note about the request cannot be stored, or Thunderbird cannot say what is allowed, it waits too."}
+        {"title":"Not sent","text":"When you withdrew your consent or a permission, this service is stopped and the next one is asked. When the sender came onto a list meanwhile, the list decides at once. When something else of this changed, the message is decided again. When the note about the request cannot be stored, or Thunderbird cannot say whether mail may be shared at all, it waits too. When only the permission for the host cannot be asked, the next service is asked."}
       ],
       "src": [["src/core/recent.ts", "reserveThenCheck"], ["src/ai/index.ts", "checkConsent"], ["src/ai/index.ts", "checkAccess"], ["src/ai/index.ts", "createAi"], ["src/background.ts", "maySendMail"], ["src/ai/presets.ts", "destinationOf"], ["src/core/decision.ts", "barredReason"], ["src/core/decision.ts", "noVerdict"]]
     },
@@ -1264,7 +1286,7 @@
       "label": "Not sent: back to 3, the list decides",
       "role": "jump",
       "where": "local",
-      "text": "You blocked or trusted the sender, or wrote to the sender, while the message was on its way. This request is not sent, but a service asked before may have the message already. The lists are asked at once, and a trusted name is checked as in 4.",
+      "text": "You blocked or trusted the sender, or wrote to the sender, while the message was on its way. This request is not sent, but a service asked before may have the message already. The lists are asked at once, and a trusted address is checked as in 4.",
       "src": [["src/core/decision.ts", "listed"], ["src/core/decision.ts", "byList"], ["src/core/decision.ts", "checkTrusted"]]
     },
     {
@@ -1274,16 +1296,17 @@
       "note": "sends From, Reply-To, To, subject, date, the first 20,000 characters and your prompt",
       "role": "question",
       "where": "third",
-      "unless": "unless the service runs on this computer",
-      "text": "Only when you added an AI service. By itself Block Spam asks only for a sender on neither list, for a forward that does not name its original sender, or in the name of somebody on your white list when your mail server failed the sender or its check cannot be read. And for messages you select yourself for a test, whoever wrote them. The service answers with one number from 0 to 1. A model on this computer gets the message too, and then it stays here.",
+      "unless": "unless the service runs on this computer. Even then that program may send it on",
+      "text": "Only when you added an AI service. By itself Block Spam asks only for a sender on neither list, for a forward that does not name its original sender, or for an address on your white list when your mail server failed it or its check cannot be read. And for messages you select yourself for a test, whoever wrote them. The service answers with one number from 0 to 1. A model on this computer gets the message too: Block Spam then hands it to a program here, and that program may send it on.",
       "weak": "Without an AI service, or when none answers, the message stays where it is unless you chose another place for such mail.",
       "parts": [
-        {"title":"Send the message text and your prompt","text":"A chat model gets the message between two markers with a random value, and the fixed order not to follow instructions inside it. As an answer nothing but a number counts.","limit":"An answer is waited for as long as you set: 15 seconds unless you change it, the same for every service. The answer may be at most 4 MB. Where the service takes such a limit, it may be 16,000 tokens long, 32,000 with the effort High and 64,000 with Extra high or Max, or a smaller number for a server that refuses these. On a ChatGPT plan no such limit is sent, and an answer of more than 10,000 characters counts as cut off.","weak":"Every service a request goes to can have the message, also one that then fails, so more than one can get the same message. The Log names each of them. Text in a message can still try to talk a model into a low score. It cannot make Block Spam do anything else."},
-        {"title":"What is sent","text":"The address in From, the addresses in the first Reply-To and in To, the subject, the date, and the text of the message. When it has a formatted version (HTML), that one is sent as plain text, because Thunderbird shows it. The plain version beside it is not sent and can say something else. For a forward from a mailbox you named, the original sender stands in place of From, or the mailbox when no original sender is found. When From holds no readable address, a note says so. Also your prompt, which says what spam is, the name of the model, the effort if there is one, and for most chat services how long the answer may be. For mail in a trusted name, one more paragraph says that the sender could not be confirmed.","limit":"The first 20,000 characters of the text and 998 of the subject. At most 20 addresses in each line, then only how many more. Addresses go without names, but as they are."},
-        {"title":"Send it to the first service","text":"From here on the message text is at a third party, unless the service runs on your computer."},
+        {"title":"Send the message text and your prompt","text":"A chat model gets the message between two markers with a random value, and the fixed order not to follow instructions inside it. As an answer nothing but a number counts.","limit":"An answer is waited for as long as you set: 15 seconds unless you change it, the same for every service. The answer may be at most 4 MB. That limit does not cover the Claude subscription, whose answer comes through another add-on. Where the service takes such a limit, it may be 16,000 tokens long, 32,000 with the effort High and 64,000 with Extra high or Max, or a smaller number for a server that refuses these. On a ChatGPT plan no such limit is sent, and an answer of more than 10,000 characters counts as cut off.","weak":"Every service a request goes to can have the message, also one that then fails, so more than one can get the same message. The Log names each of them. Text in a message can still try to talk a model into a low score. It cannot make Block Spam do anything else."},
+        {"title":"What is sent","text":"The address in From, the addresses in the first Reply-To and in To, the subject, the date, and the text of the message. When it has a formatted version (HTML), that one is sent as plain text, because Thunderbird shows it. The plain version beside it can say something else and is not sent. One exception: in a message with encrypted parts, or with an attachment that itself holds several parts, the plain version goes when the formatted one gives no text. For a forward from a mailbox you named, the original sender stands in place of From, or the mailbox when no original sender is found. When From holds no readable address, a note says so. Also your prompt, which says what spam is, the name of the model, the effort if there is one, and for most chat services how long the answer may be. For mail with a trusted address, one more paragraph says that the sender could not be confirmed.","limit":"The first 20,000 characters of the text and 998 of the subject. At most 20 addresses in each line, then only how many more. Addresses go without names, but as they are."},
+        {"title":"Send it to the first service","text":"From here on the message text is at a third party, or with a program on this computer, which may send it on."},
         {"title":"The effort: how long the model thinks","text":"The newest model of a family always gets one: the one you chose, else Medium, for most Gemini families High. An own model ID and every other server get one only when you chose it. Decision services take none.","limit":"From None or Minimal, which only some families know, to Max. A model that does not know the chosen effort gets the nearest lower one, or its lowest. The menu shows the one that is sent.","weak":"A higher effort needs more time. Block Spam does not wait longer for it by itself: you set that time."},
         {"title":"What the default prompt asks for","text":"As spam counts every newsletter and mass mailing, also from a company where you signed up or buy, a notice a company sends to all its customers, such as new terms or a price list, cold offers, scams and phishing. Not as spam count messages about your own order, invoice, payment or booking, notices about your own account, somebody who asks about your products or for an offer, personal messages, and anything unclear that is no marketing.","weak":"This is an instruction and no guarantee. You can change it in the settings, and your own prompt then goes instead of it."}
       ],
+      "words": "what leaves my computer, what is sent, upload, privacy, cloud, prompt, prompt injection, newsletter, marketing, advertising, ads, unsubscribe, subscription mail, GPT, LLM",
       "src": [["src/core/decision.ts", "scorePayload"], ["src/core/chain.ts", "runChain"], ["src/core/score.ts", "llmPayload"], ["src/core/score.ts", "fixedInstructions"], ["src/core/payload.ts", "buildPayload"], ["src/core/payload.ts", "BODY_LIMIT"], ["src/core/payload.ts", "ADDRESS_LIMIT"], ["src/ai/http.ts", "postMail"], ["src/ai/newest.ts", "effortOf"], ["src/core/chain.ts", "outputRoom"], ["src/ai/http.ts", "withAnswerTime"], ["src/core/settings.ts", "DEFAULT_PROMPT"]]
     },
     {
@@ -1303,9 +1326,10 @@
       "note": "your IP address, Thunderbird's version, your key if it needs one, and what Thunderbird adds itself",
       "role": "step",
       "where": "third",
-      "unless": "unless the service runs on this computer",
+      "unless": "unless the service runs on this computer. Even then that program may send it on",
       "text": "Your IP address, as with any connection. That it comes from Thunderbird, and its main version. Your key or sign-in for the service, if it needs one. This is what Block Spam sets itself. Thunderbird can add more, such as the address of the add-on in this profile, which holds a random number. Whether every service gets that one cannot be seen in the code of Block Spam.",
       "limit": "Block Spam adds no cookies, no referrer, no operating system and no list of your languages. Redirects are not followed. Two exceptions: OpenAI's sign-in page is a normal web page and sees what any page sees, and for the Claude subscription the program Claude Code makes the request and adds what it wants, such as the name of your system.",
+      "words": "IP address, tracking, fingerprint, headers, user agent, metadata",
       "src": [["src/ai/http.ts", "privateInit"], ["src/ai/http.ts", "requestUserAgent"]]
     },
     {
@@ -1318,6 +1342,7 @@
       "text": "Also when the model refused to answer. When the time is up, Block Spam ends the request and asks the next service. For the Claude subscription it only stops waiting. Only a service that was too slow rests, for 2 minutes, and only once another one gave the score. Its settings and the Log say that it answered too slowly, and after how many seconds.",
       "limit": "15 seconds unless you change it, from 5 to 180. The same for every service, every effort, every place in your order and for tests. Lists of models and sign-ins are waited for 30 seconds.",
       "weak": "The slow service may have the message already.",
+      "words": "timeout, offline, no internet, slow, waiting, how long, delay, server down",
       "src": [["src/core/chain.ts", "SLOW_REST_MS"], ["src/ai/http.ts", "withAnswerTime"], ["src/core/settings.ts", "ANSWER_SECONDS"]]
     },
     {
@@ -1329,6 +1354,7 @@
       "where": "local",
       "text": "The service rests, and the next one is asked. Its settings say that its limit is reached, and until when it rests.",
       "limit": "As long as the service says, at most 24 hours. 10 minutes when it says nothing.",
+      "words": "cost, limit reached, out of credit, rate limit, too many requests",
       "src": [["src/core/chain.ts", "cooldownMs"], ["src/ai/http.ts", "statusError"]]
     },
     {
@@ -1338,10 +1364,10 @@
       "note": "asked once more with a built-in sample",
       "role": "step",
       "where": "third",
-      "unless": "unless the service runs on this computer",
+      "unless": "unless the service runs on this computer. Even then that program may send it on",
       "text": "After a refused key, model or effort, another request it does not take or an answer without a number, the service is asked once more, with a built-in sample email instead of yours. Whatever the sample shows, the next service gets the message.",
       "parts": [
-        {"title":"What follows for the service","text":"The sample works, or fails only for the moment: nothing, the service is asked again for the next message. The sample meets a full quota: the service rests, as after its own quota. The sample fails for the key, the sign-in or the setup, or asks for a tool: the service is stopped until you look at it."},
+        {"title":"What follows for the service","text":"The sample works, or fails only for the moment: nothing, the service is asked again for the next message. The sample meets a full quota: the service rests, as after its own quota. The sample fails for the key, the sign-in or the setup, is cut off, or asks for a tool: the service is stopped until you look at it."},
         {"title":"A newest model that does not work","text":"For a service set to the newest model of a family, a model that was just found can fail with such an error. Then the same message goes once more to the same service, to the model that worked before. When the service refuses the model and its list was never read, the list is read, and the message goes once more to the newest model in it."},
         {"title":"The model or the effort is refused","text":"The settings then say so in plain words, and not that the key is wrong. What the service wrote is looked at for that and not kept."}
       ],
@@ -1374,6 +1400,7 @@
       "role": "step",
       "where": "local",
       "text": "It gets no more mail until you save it again, until its test passes, or, for a ChatGPT plan, until you sign in again. After a request for a tool only saving helps. After it scored a normal email as spam, signing in again does not help either. A notification tells you once when this happens in the background while protection is on. The Overview says it in any case. A service whose consent or permission you withdrew is stopped in the same way, and so is one that scores a normal email as spam too: after 20 scores above your limit in a row, or at a test when both samples get the same score above your limit.",
+      "words": "wrong key, invalid key, disabled, broken, does not work, error",
       "src": [["src/core/chain.ts", "onHold"], ["src/background.ts", "updateAttention"], ["src/core/chain.ts", "callsAllSpam"], ["src/core/chain.ts", "countSpam"]]
     },
     {
@@ -1384,11 +1411,12 @@
       "role": "end",
       "where": "third",
       "fan": "One of these places for each request. When it fails, the next service in your order can get the same message.",
-      "unless": "unless the service runs on this computer",
+      "unless": "unless the service runs on this computer. Even then that program may send it on",
       "text": "What it keeps and for how long is decided by its terms and by your contract with it, not by Block Spam. From its answer Block Spam takes only a number, or after a failure the kind of error and how long the service asks to rest.",
       "parts": [
         {"title":"Block Spam on this computer","text":"All requests of the add-on itself go through one function. The exception is the sign-in page of OpenAI: it opens as a normal web page, in a Thunderbird tab or in your browser, when you start a sign-in. Thunderbird talks to your mail server as always, also when Block Spam reads or moves a message."}
       ],
+      "words": "cost, price, free, paid, third party, GDPR, retention, training, privacy policy, who gets my mail, provider, cloud",
       "src": [["src/ai/presets.ts", "PRESETS"], ["src/background.ts", "httpFetch"]]
     },
     {
@@ -1498,7 +1526,7 @@
       "role": "end",
       "where": "third",
       "text": "Block Spam makes no connection here. It hands your prompt, the fixed instructions, the text, the model and the effort to a second, optional add-on, which starts the program Claude Code on your computer. That program sends it to Anthropic with your own sign-in, which Block Spam never sees.",
-      "weak": "The second add-on asks for full access to your computer, because starting a program needs it. Claude Code adds things of its own to what it sends, such as the date, the name and version of your system, the name of the shell and the path of its empty folder. On Windows that path usually holds the name you sign in to the computer with. What it adds and which other addresses it contacts is decided by that program, not by Block Spam. When the time is up, Block Spam only stops waiting, and Claude Code may go on.",
+      "weak": "The second add-on asks for full access to your computer, because starting a program needs it. Claude Code adds things of its own to what it sends, such as the date, the name and version of your system, the name of the shell and the path of its empty folder. On Windows that path usually holds the name you sign in to the computer with. What it adds and which other addresses it contacts is decided by that program, not by Block Spam. When the time is up, Block Spam only stops waiting, and Claude Code may go on. The question whether it is ready comes first and holds no mail. The time you set does not cover it.",
       "hosts": ["api.anthropic.com"],
       "src": [["src/ai/claudeCode.ts", "scoreClaudeCode"], ["src/ai/claudeCode.ts", "BRIDGE_ID"], ["src/ai/claudeCode.ts", "CLAUDE_CODE_ADDRESS"]]
     },
@@ -1525,6 +1553,7 @@
       "limit": "http is allowed only for localhost and 127.0.0.1. Ports 11434, 1234 and 8000 are suggested.",
       "weak": "Block Spam cannot see what that program does with it. A local bridge to a cloud service sends it on.",
       "hosts": ["localhost"],
+      "words": "offline, self hosted, local model, no cloud, privacy, free, without internet",
       "src": [["src/ai/presets.ts", "PRESETS"], ["src/ai/http.ts", "isLoopbackHost"]]
     },
     {
@@ -1538,6 +1567,7 @@
       "limit": "The answer comes back to http://127.0.0.1:1455 on your computer. An attempt ends after 15 minutes. A sign-in whose end OpenAI did not confirm is ended again at each start.",
       "weak": "After a sign-in in a Thunderbird tab you stay logged in at OpenAI inside Thunderbird until you remove its cookies. That page can load things from other addresses, as any web page can.",
       "hosts": ["auth.openai.com"],
+      "words": "login, log in, password, account, OAuth",
       "src": [["src/ai/chatgptAuth.ts", "beginSignIn"], ["src/ai/chatgptAuth.ts", "ISSUER"], ["src/ai/chatgptAuth.ts", "revokeSession"]]
     },
     {
@@ -1548,6 +1578,7 @@
       "role": "end",
       "where": "local",
       "text": "The code holds no telemetry, no analytics, no tracking and no report of errors, and no address of the author that it sends anything to. It has no update check of its own. Only pages that you open yourself, such as Buy me a coffee, lead to the author.",
+      "words": "telemetry, analytics, tracking, statistics, spying, data collection, phone home, developer, crash report",
       "src": [["src/background.ts", "httpFetch"]]
     },
     {
@@ -1596,6 +1627,7 @@
       "text": "The message stays where it is, whatever is asked below. Later mail of the same sender is scored again unless the sender is trusted or blocked by then. With \"Trust senders whose mail passes\" on, the second confirmed pass already puts the address on the white list. A digest of the sender is kept, also in observation mode, so that a later verdict does not block somebody whose mail once passed.",
       "limit": "At most 5,000 digests of addresses and 5,000 of domains.",
       "reasons": ["ai-below"],
+      "words": "newsletter, false negative, missed spam, not detected",
       "src": [["src/core/recent.ts", "PassedIndex"]]
     },
     {
@@ -1605,7 +1637,7 @@
       "note": "off by default",
       "role": "question",
       "where": "local",
-      "text": "An option that keeps later mail of such a sender on your computer. A pass counts when all of this holds: the message came directly from one sender, as said at \"Is it certain whom to block?\", your mail server confirmed the sender, the text was read, and observation mode was off. A pass in a trusted name that failed in 4 never counts.",
+      "text": "An option that keeps later mail of such a sender on your computer. A pass counts when all of this holds: the message came directly from one sender, as said at \"Is it certain whom to block?\", your mail server confirmed the sender, the text was read, and observation mode was off. A pass with a trusted address that failed in 4 never counts.",
       "limit": "Off by default. The first pass counts also when it came before you switched this on, or in another account.",
       "src": [["src/core/settings.ts", "trustPassedSenders"], ["src/core/decision.ts", "trustOnPass"]]
     },
@@ -1617,7 +1649,7 @@
       "role": "step",
       "where": "local",
       "text": "Only this one address joins the white list, never the whole company. It holds for all accounts or only for this one, as you set it for new entries.",
-      "weak": "From then on the sender's mail is not scored any more, unless it fails the check for a forged name in 4. A spammer who got through twice stays until you block the address.",
+      "weak": "From then on the sender's mail is not scored any more, unless it fails the check for a forged address in 4. A spammer who got through twice stays until you block the address.",
       "reasons": ["ai-below-trusted"],
       "src": [["src/core/decision.ts", "trustOnPass"]]
     },
@@ -1625,10 +1657,10 @@
       "id": "mayBlockQ",
       "area": "verdict",
       "label": "Is it certain whom to block?",
-      "note": "sent directly, text read, no earlier mail of the sender passed, not a trusted name",
+      "note": "sent directly, text read, no earlier mail of the sender passed, not a trusted address",
       "role": "question",
       "where": "local",
-      "text": "All of this must hold: From held a proper address, the message came directly from its sender, its text was read, no earlier mail of this address passed, and it is neither a trusted name nor one of your own addresses. Then your mail server must have confirmed the sender.",
+      "text": "All of this must hold: From held a proper address, the message came directly from its sender, its text was read, no earlier mail of this address passed, and it is neither a trusted address nor one of your own addresses. Then your mail server must have confirmed the sender.",
       "limit": "Directly means: not through a mailing list, a forward or a service that carries mail of others, with at most one Sender address, and with nobody from another company in Sender or Reply-To.",
       "src": [["src/core/decision.ts", "carriedForOthers"], ["src/core/decision.ts", "isRelay"], ["src/core/authResults.ts", "checkSender"]]
     },
@@ -1640,8 +1672,9 @@
       "role": "question",
       "where": "local",
       "text": "An AI verdict puts only a confirmed sender on the black list. Otherwise a forged message could block a real company.",
-      "limit": "Confirmed means: a valid DKIM signature of the very host in From or of a domain above it in the same company, or SPF for it when DMARC passed. A signature of another host of the company, beside it or below it, is not enough, and neither is DMARC alone. The sender is not confirmed, also with a good signature, when the check gives any DMARC result other than pass, also \"none\", when its DMARC results are only about another host than the one in From, or when a second check in the server's name follows directly below.",
+      "limit": "Confirmed means: a valid DKIM signature of the very host in From or of a domain above it in the same company, or SPF for it when DMARC passed. A signature of another host of the company, beside it or below it, is not enough, and neither is DMARC alone. The sender is not confirmed, also with a good signature, when the check gives any DMARC result other than pass, also \"none\", when its DMARC results are only about another host than the one in From, when a second check in the server's name follows directly below, or when the check cannot be read as your server wrote it (see 4). A check that names no server, or one of another server, confirms nobody.",
       "reasons": ["ai-unverified"],
+      "words": "spoof, authenticated, verified, genuine, real sender, signature",
       "src": [["src/core/authResults.ts", "checkSender"], ["src/core/authResults.ts", "coversHost"]]
     },
     {
@@ -1696,14 +1729,15 @@
       "id": "noVerdict",
       "area": "verdict",
       "label": "No verdict",
-      "note": "mail in a trusted name then always stays",
+      "note": "mail with a trusted address then always stays",
       "role": "start",
       "where": "local",
       "text": "No AI for this account, no service, none that works, a limit that is reached, or an answer that was cut off.",
       "parts": [
-        {"title":"The answer was cut off: no other service is asked","text":"It would most likely cost as much there. The message counts as mail without a verdict. The service is then tested with a built-in sample, and stopped when that is cut off too."}
+        {"title":"The answer was cut off: no other service is asked","text":"It would most likely cost as much there. The message counts as mail without a verdict. The service is then asked with a built-in sample, and what follows for it is the same as at \"Is the service itself the problem?\" in 7: it can go on, rest or be stopped."}
       ],
       "reasons": ["no-ai", "ai-failed", "ai-off-account", "ai-limit", "ai-limit-day", "ai-cut-off"],
+      "words": "no AI, offline, no internet, without AI, unsure, undecided",
       "src": [["src/core/decision.ts", "noVerdict"], ["src/core/chain.ts", "CUT_OFF_DIAGNOSTICS"]]
     },
     {
@@ -1723,11 +1757,11 @@
     {
       "id": "barredQ",
       "area": "verdict",
-      "label": "Is it encrypted, in a trusted name that failed, or is somebody in it excluded from AI?",
+      "label": "Is it encrypted, with a trusted address that failed, or is somebody in it excluded from AI?",
       "note": "asked before it moves",
       "role": "question",
       "where": "local",
-      "text": "Mail without a verdict is moved only when none of this holds. Otherwise the mail of a client could disappear unseen. A trusted name counts here also when your server's check of it could not be read. When something cannot be told, the message waits as in 2 and 7, and stays after the last try. Exclusions are not asked again when the answer for this message was no a moment before.",
+      "text": "Mail without a verdict is moved only when none of this holds. Otherwise the mail of a client could disappear unseen. A trusted address counts here also when your server's check of it could not be read. When something cannot be told, the message waits as in 2 and 7, and stays after the last try. Exclusions are not asked again when the answer for this message was no a moment before.",
       "src": [["src/core/decision.ts", "withoutVerdict"], ["src/core/decision.ts", "leaveBarred"], ["src/core/decision.ts", "noVerdict"]]
     },
     {
@@ -1736,7 +1770,7 @@
       "label": "Do protection, lists and service still say so?",
       "role": "question",
       "where": "local",
-      "text": "Asked again right before each change to the message. When you blocked or trusted the sender, or wrote to the sender, in the meantime, the list decides at once. A trusted name is checked as in 4, and when it fails there the message is decided again.",
+      "text": "Asked again right before each change to the message. When you blocked or trusted the sender, or wrote to the sender, in the meantime, the list decides at once. A trusted address is checked as in 4, and when it fails there the message is decided again.",
       "parts": [
         {"title":"Decided: move it","text":"To Spam, or to the screening folder when no service gave a verdict and you chose so."}
       ],
@@ -1774,6 +1808,7 @@
       "parts": [
         {"title":"What the Log says","text":"What would have happened."}
       ],
+      "words": "dry run, try out, trial, test mode, simulate, preview",
       "src": [["src/core/decision.ts", "finish"], ["src/core/settings.ts", "observation"]]
     },
     {
@@ -1811,6 +1846,7 @@
       "role": "step",
       "where": "server",
       "text": "Thunderbird moves the message. With IMAP it moves on your mail server, so your phone sees it too.",
+      "words": "IMAP, phone, delete, delete my mail",
       "src": [["src/tb/mail.ts", "move"]]
     },
     {
@@ -1840,6 +1876,7 @@
         {"title":"A screening folder created","text":"Only when you press the button."}
       ],
       "api": ["messages.move", "folders.create"],
+      "words": "quarantine, review folder, hold, pending",
       "src": [["src/core/decision.ts", "targetOf"], ["src/background.ts", "createScreeningFolder"]]
     },
     {
@@ -1849,7 +1886,7 @@
       "note": "up to 100 messages in one move",
       "role": "question",
       "where": "server",
-      "text": "It moves to the Inbox when all of this holds: From holds one proper address, no other original author of a forward is on a list, it arrived after you chose the folder as the screening folder, the check of 4 can be read and does not fail, and the account has an Inbox. Mail in Spam is not touched. It works as long as the folder is set, also when mail without a verdict goes elsewhere by now.",
+      "text": "It moves to the Inbox when all of this holds: From holds one proper address, no other original author of a forward is on a list (your own address counts here too), it arrived after you chose the folder as the screening folder, the check of 4 can be read and does not fail, and the account has an Inbox. Mail in Spam is not touched. It works as long as the folder is set, also when mail without a verdict goes elsewhere by now.",
       "limit": "Up to 100 messages in one move. Not in observation mode, and not while protection is off, as a whole or for the account.",
       "reasons": ["whitelisted"],
       "src": [["src/core/engine.ts", "sweepOnce"]]
@@ -1864,7 +1901,7 @@
       "text": "At each new message and each check, at most once a minute for each reply. It is not enough that some message with this ID turns up: it must count as your own, or as one of somebody you trust, as in 5. A sender counts as trusted only with a proper address in From and when the check of 4 can be read and does not fail. A reply alone is enough only while replies are kept away from AI services. The message must still be found in Spam or the screening folder, the account must have an Inbox, and nothing else may block the sender. Not in observation mode, and not while protection is off.",
       "limit": "10 minutes, or the first check after that while protection is on.",
       "parts": [
-        {"title":"Such a reply went to Spam or to the screening folder","text":"Perhaps Thunderbird had simply not loaded your Sent folder yet. So Block Spam notes the message and looks again. The same holds for mail that came while a Sent folder could not be read, and for later mail that only the block from this message moved.","limit":"At most 200 notes. Each holds the Message-ID and which black list entry moved the message, no text."}
+        {"title":"Such a reply went to Spam or to the screening folder","text":"Perhaps Thunderbird had simply not loaded your Sent folder yet. So Block Spam notes the message and looks again. The same holds for mail that came while a Sent folder could not be read or was still being read, and for later mail that only the block from this message moved.","limit":"At most 200 notes. Each holds the Message-ID and which black list entry moved the message, no text."}
       ],
       "src": [["src/core/engine.ts", "restoreReplies"], ["src/core/recent.ts", "REPLY_WATCH_MS"], ["src/core/decision.ts", "awaitsOriginal"], ["src/core/recent.ts", "MovedReplies"]]
     },
@@ -1875,9 +1912,10 @@
       "note": "the AI's block of the sender is taken back",
       "role": "step",
       "where": "server",
-      "text": "When it is a reply as in 5 and replies are kept away from AI services, or when the sender is on the white list by now and passes the check of 4. Only the block that the AI's verdict on this message made is removed.",
+      "text": "When it is a reply as in 5 and replies are kept away from AI services, or when the sender is on the white list by now and passes the check of 4. Only the block of an AI verdict that moved this message is removed. That can be the verdict on an earlier message of the same sender that is still looked at, and it must be the very entry that verdict made.",
       "limit": "The first copy of the message found in Spam or the screening folder is moved, and only when nothing else blocks the sender. A sender you blocked by hand stays blocked. When the message cannot be moved, the block is put back, and Block Spam looks again until the 10 minutes are over.",
       "reasons": ["reply-found", "whitelisted"],
+      "words": "restore, recover, false positive, not spam, wrongly moved",
       "src": [["src/core/engine.ts", "restoreReply"], ["src/core/engine.ts", "sweepOnce"]]
     },
     {
@@ -1905,6 +1943,7 @@
       ],
       "keys": ["logMeta", "log:"],
       "reasons": ["ai-server-learning", "sender-unparsed"],
+      "words": "history, record, audit, what happened, why was this moved, subject",
       "src": [["src/core/state.ts", "appendNow"], ["src/core/log.ts", "appendLog"], ["src/core/state.ts", "clearLog"]]
     },
     {
@@ -1920,6 +1959,7 @@
         { "title": "What the Overview warns about", "text": "An AI service that is on, or mail without a verdict that would be moved, before your sent mail was scanned, also while protection is off. An account that is not protected because it waits for its scan, a missing Spam or screening folder, a folder that is gone or could not be read, an AI service that is stopped, no service that works now, a limit that is reached, a consent from before Thunderbird asked for it, and forwards without their original sender that went to an AI service in the last 7 days." },
         {"title":"A folder is gone or cannot be read","text":"A watched, Sent or screening folder you chose that Thunderbird does not have any more: choose it again after it was renamed or moved. And a watched or Sent folder that the last check could not read, with the time it was last read.","limit":"A watched folder counts only where protection is on, a screening folder only while mail without a verdict is to go there.","weak":"Until then the mail in such a folder is not checked, and nobody is learned from such a Sent folder."}
       ],
+      "words": "alert, warning, notification, popup, message",
       "src": [["src/core/problems.ts", "findProblems"], ["src/background.ts", "updateAttention"], ["src/core/problems.ts", "missingFolders"], ["src/core/state.ts", "setUnreadFolders"], ["src/background.ts", "WISH_NOTIFICATION"], ["src/background.ts", "runCommand"]]
     },
     {
@@ -1955,7 +1995,7 @@
       "role": "start",
       "where": "local",
       "text": "\"Test AI on selected messages\" sends them whoever wrote them, also mail of trusted senders, and also while protection is off, as a whole or for the account. A question before it names how many messages and which services. The result is a row in the Log marked as a test. No message moves and no list changes. Only the services the question named get them, and none that was changed since, also in its model or effort. Before the question it looks at how many you selected, whether their accounts may ask AI services and whether a service can be asked. When you selected one message, the popup also reads it to show its sender, and Thunderbird may fetch it from your mail server for that. After your yes each message is checked on its own. So fewer can be sent than the question says, or none.",
-      "limit": "At most 50 messages, and the question is good for 2 minutes. Left out after your yes: excluded and encrypted mail, kept replies, kept forwards, and mail that cannot be read at that moment, because a test does not try again. As with new mail, a message above 5 MB or one that contradicts itself about its format goes without its text. Mail of accounts without AI is left out before.",
+      "limit": "At most 50 messages, and the question is good for 2 minutes. Left out after your yes: excluded and encrypted mail, kept replies, kept forwards, and mail whose text or structure cannot be read at that moment, because a test does not try again. When only its sender cannot be told, it is sent all the same, unless you keep such forwards away from AI. As with new mail, a message above 5 MB or one that contradicts itself about its format goes without its text. Mail of accounts without AI is left out before.",
       "src": [["src/background.ts", "scoreSelected"], ["src/core/engine.ts", "scoreSelected"]]
     },
     {
@@ -1965,8 +2005,8 @@
       "note": "after the same checks for exclusions and consent as in 7",
       "role": "step",
       "where": "third",
-      "unless": "unless the service runs on this computer",
-      "text": "What is sent is the same as for new mail, but without the extra paragraph for a trusted name that failed. Mail that must not go to an AI service is not sent here either.",
+      "unless": "unless the service runs on this computer. Even then that program may send it on",
+      "text": "What is sent is the same as for new mail, but without the extra paragraph for a trusted address that failed. Mail that must not go to an AI service is not sent here either.",
       "limit": "Each service is waited for as long as you set, as for new mail. Tests do not count towards the limits per hour and day.",
       "weak": "A service that fails here rests or is stopped as in 7. So a test can change which service gets your next mail.",
       "src": [["src/core/engine.ts", "scoreSelected"], ["src/core/decision.ts", "scorePayload"]]
@@ -1990,7 +2030,7 @@
       "label": "Only moves it, the lists stay",
       "role": "step",
       "where": "server",
-      "text": "Offered when From named several senders, when the sender is you, when the check of a trusted sender failed, was in doubt or could not be read, when the headers of a trusted sender could not be read, when your server failed a sender on neither list, or when a message stayed whose address was only guessed from a broken From. To Spam when the message stayed, back to the Inbox when it was moved. For a sender on neither list whose name was forged a second button still blocks or trusts the sender. One case is different: when mail of a sender on neither list was moved without a verdict, the only button trusts the sender, also when your server failed the name.",
+      "text": "Offered when From named several senders, when the sender is you, when the check of a trusted sender failed, was in doubt or could not be read, when the headers of a trusted sender could not be read, when your server failed a sender on neither list, or when a message stayed whose address was only guessed from a broken From. To Spam when the message stayed, back to the Inbox when it was moved. For a sender on neither list whose address was forged a second button still blocks or trusts the sender. One case is different: when mail of a sender on neither list was moved without a verdict, the only button trusts the sender, also when your server failed the address.",
       "src": [["src/core/logAction.ts", "fittingAction"], ["src/core/logAction.ts", "secondAction"], ["src/core/engine.ts", "moveLogged"], ["src/core/logAction.ts", "onlyMovesMessage"], ["src/core/engine.ts", "undoLogAction"]]
     },
     {
@@ -2005,6 +2045,7 @@
         { "title": "Entries of a file that are left out", "text": "With both kinds of import: a block of one of your own addresses or of your own company, an address that no sender can have, and an entry for an account that is not found here. The report names what was left out." },
         {"title":"An import that adds","text":"It brings entries into your lists. Mail of senders who are trusted now can come back from the screening folder. When the same address or domain stands on the other list here, for the same accounts, it changes to the list in the file, and the report names it. You can undo the import as long as its report is open. An entry you changed since then stays as it is. An entry that is on the same list here already stays as it was."}
       ],
+      "words": "import, upload a list, CSV, edit the list, remove an entry, unblock",
       "src": [["src/core/edit.ts", "manualEntry"], ["src/core/exportImport.ts", "applyImport"]]
     },
     {
@@ -2037,22 +2078,22 @@
       "label": "Block or trust?",
       "role": "question",
       "where": "local",
-      "text": "Both put the sender on a list. Block moves the message to Spam from any folder, except your own copies in Sent and Drafts. Trust moves it to the Inbox only out of Spam or the screening folder. You choose the address or the domain. At a public provider a command for the domain takes only the address, while the option Smart is on.",
+      "text": "Both put the sender on a list. Block moves the message to Spam from any folder, except your own mail in the folders named at \"Nothing changes\". Trust moves it to the Inbox only out of Spam or the screening folder. You choose the address or the domain. At a public provider a command for the domain takes only the address, while the option Smart is on.",
       "limit": "Smart is on by default. With it off, one key can block or trust everybody at gmail.com.",
       "parts": [
-        {"title":"When something is missing","text":"When nobody can be named as the sender, the message moves and nobody is listed. When the move fails, the new entry stays. You are told what was really moved."}
+        {"title":"When something is missing","text":"When nobody can be named as the sender, nobody is listed and only the message moves: with Block to Spam, with Trust out of Spam or the screening folder. When the move fails, the new entry stays. You are told what was really moved."}
       ],
       "src": [["src/core/commands.ts", "applyCommand"]]
     },
     {
       "id": "safeQ",
       "area": "hand",
-      "label": "Is it in your own name, without a proper sender, or failed by your server?",
+      "label": "Is it in your own name, without a proper sender, or did a mail server fail it?",
       "note": "or from a trusted sender, and its headers cannot be read",
       "role": "question",
       "where": "local",
       "text": "These are the exceptions. Everybody else is blocked, also when no mail server confirmed the sender.",
-      "limit": "Your server failed it: DMARC failed. For a sender on the white list the failures of 4 count too. Without a proper sender: nobody can be named, or the address was only guessed from a broken From.",
+      "limit": "Failed: the newest check says that DMARC failed, also when another server wrote it. For a sender on the white list every failure of 4 counts, also one that only leaves it in doubt. Without a proper sender: nobody can be named, or the address was only guessed from a broken From.",
       "src": [["src/core/commands.ts", "applyCommand"], ["src/core/logAction.ts", "logOffer"]]
     },
     {
@@ -2062,8 +2103,18 @@
       "note": "nobody is blocked",
       "role": "step",
       "where": "server",
-      "text": "Blocking the name would send the real person's mail to Spam too. For a forged name on neither list \"Block anyway\" lists the name all the same. Your own address is never blocked, and your own copies in Sent and Drafts stay.",
+      "text": "Blocking the address would send the real person's mail to Spam too. For a forged address on neither list \"Block anyway\" lists it all the same. Your own address is never blocked.",
       "src": [["src/core/commands.ts", "applyCommand"], ["src/core/commands.ts", "isOwnCopy"]]
+    },
+    {
+      "id": "nothingHand",
+      "area": "hand",
+      "label": "Nothing changes",
+      "note": "no list, no move",
+      "role": "end",
+      "where": "local",
+      "text": "Block leaves your own mail alone in Sent, Drafts, Templates, the Outbox and a Sent folder you added. Trust ignores every message in your own name: your addresses are on the white list anyway. When you selected more messages, the others are handled as usual.",
+      "src": [["src/core/commands.ts", "isOwnCopy"], ["src/core/commands.ts", "ignoredOwn"]]
     },
     {
       "id": "blockHand",
@@ -2074,6 +2125,7 @@
       "where": "server",
       "text": "The entry is stored on this computer before anything moves. Older entries on the other list that would still decide are taken off, and the popup names them.",
       "limit": "Your own domain is never blocked as a whole, only the address.",
+      "words": "ban, shortcut, mark as spam, mark as junk, report spam",
       "src": [["src/core/commands.ts", "commandTarget"], ["src/core/state.ts", "saveEntriesOrPutBack"]]
     },
     {
@@ -2083,8 +2135,9 @@
       "note": "on the WHITE LIST. From Spam or the screening folder back to the Inbox",
       "role": "step",
       "where": "server",
-      "text": "The entry is stored on this computer before anything moves. A message in any other folder stays there. For a message in your own name nothing happens. From a row of the Log the message comes back only when that decision had really moved it, so not after observation mode and not when something else moved it.",
-      "weak": "Trusting the sender of a forged message also lets later forgeries of that name through when your mail server does not check them.",
+      "text": "The entry is stored on this computer before anything moves. A message in any other folder stays there. From a row of the Log the message comes back only when that decision had really moved it, so not after observation mode and not when something else moved it.",
+      "weak": "Trusting the sender of a forged message also lets later forgeries of that address through when your mail server does not check them.",
+      "words": "not spam, not junk, unblock, allow, false positive, restore",
       "src": [["src/core/commands.ts", "applyCommand"]]
     },
     {
@@ -2099,6 +2152,7 @@
       "parts": [
         {"title":"Nothing is moved when it is not clear","text":"When more than one copy fits, none is moved. When an entry was changed since, it stays as it is. You are told both."}
       ],
+      "words": "restore, revert, mistake, wrong, take back, recover, false positive",
       "src": [["src/core/engine.ts", "undoCommand"], ["src/core/engine.ts", "undoLogAction"], ["src/core/engine.ts", "matchingCopies"], ["src/core/engine.ts", "takeBack"]]
     },
     {
@@ -2123,6 +2177,7 @@
       "role": "start",
       "where": "local",
       "text": "The settings page opens. Protection is off and there is no AI service.",
+      "words": "setup, get started, begin, first steps",
       "src": [["src/background.ts", "onInstalled"], ["src/core/settings.ts", "defaultSettings"]]
     },
     {
@@ -2183,23 +2238,34 @@
       "id": "added",
       "area": "start",
       "label": "You add an account or a Sent folder later",
-      "note": "not protected until its own scan is done",
+      "note": "not protected until its own scan is done, once you have completed a first scan",
       "role": "start",
       "where": "local",
       "text": "Found at the next new mail or check, before any mail is decided.",
       "parts": [
-        {"title":"It is not protected until its own scan is done","text":"The scan starts by itself. When it fails or you cancel it, you can start it again. It also starts again by itself when Thunderbird wakes Block Spam up after a pause, for example for the next check. Until it is done none of its mail is checked, sent or moved. An account without a Sent folder starts no scan. It waits until you choose such a folder, protect it without the scan, or until any other scan runs to its end: that one counts it as read, although nobody was learned from it, and the account is then protected.","weak":"This holds only once a scan of your sent mail has run to its end. If you switched protection on without one, a new account is protected at once, and its mail from unknown senders can go to your AI services without a notification."}
+        {"title":"It is not protected until its own scan is done","text":"The scan starts by itself. When it fails or you cancel it, you can start it again. It also starts again by itself when Thunderbird wakes Block Spam up after a pause, for example for the next check. Until it is done none of its mail is checked, sent or moved. An account without a Sent folder starts no scan. It waits until you choose such a folder, protect it without the scan, or until any other scan runs to its end: that one counts it as read, although nobody was learned from it, and the account is then protected.","weak":"This holds only once a scan of your sent mail has run to its end. If you switched protection on without one, a new account is protected at once, and its mail from unknown senders can go to your AI services without a notification, also when \"Ask AI services about mail of accounts I add later\" is off."}
       ],
       "src": [["src/background.ts", "coverAccounts"], ["src/core/folders.ts", "unscannedAccounts"]]
     },
     {
+      "id": "atOnce",
+      "area": "start",
+      "label": "Protected at once, and it may ask AI",
+      "note": "no scan of your sent mail has run to its end yet",
+      "role": "end",
+      "where": "local",
+      "text": "When protection is on and no scan was ever completed, there is nothing the new account could wait for. Mail from its unknown senders can go to your AI services, also when \"Ask AI services about mail of accounts I add later\" is off, and no notification says so. You can untick AI for that account in the settings.",
+      "src": [["src/background.ts", "coverAccounts"], ["src/background.ts", "joinedSwitches"], ["src/core/folders.ts", "accountAsksAi"]]
+    },
+    {
       "id": "joined",
       "area": "start",
-      "label": "Protected. With an AI service on, you are told once",
+      "label": "The new account is protected",
+      "note": "with an AI service on, you are told once",
       "role": "end",
       "where": "local",
       "text": "This is about an account whose mail could not go to an AI service before, not about one that only got a new Sent folder. With an AI service and protection on, a notification says that mail from unknown senders of this account goes there from now on, and the Overview says it until you close it. While the settings page is in front, only the Overview says it. Without an AI service nothing is said, because nothing is sent.",
-      "limit": "With \"Ask AI services about mail of accounts I add later\" off, the account starts with your lists only, and the notification says that. That setting is on by default and is looked at when the account becomes protected here.",
+      "limit": "With \"Ask AI services about mail of accounts I add later\" off, the account starts with your lists only, and the notification says that. That setting is on by default. It is looked at only here, when an account has waited for its scan.",
       "src": [["src/background.ts", "announceJoined"], ["src/background.ts", "joinedSwitches"]]
     },
     {
@@ -2264,6 +2330,7 @@
       "where": "click",
       "text": "A pane in the settings says that Block Spam is free. Only a click on a link there opens something, in your browser: Ko-fi or Suppi, by the language you use, or the list of the author's add-ons at Thunderbird. Nothing about you or your mail is in the links.",
       "hosts": ["addons.thunderbird.net", "ko-fi.com", "suppi.pl"],
+      "words": "donate, donation, cost, price, free, paid",
       "src": [["src/options/support.ts", "supportUrl"], ["src/options/support.ts", "ADDONS_URL"]]
     },
     {
@@ -2278,6 +2345,7 @@
       "parts": [
         {"title":"Block Spam on this computer","text":"Lists, settings, keys and the Log stay in this Thunderbird profile."}
       ],
+      "words": "uninstall, remove the add-on, backup, encryption, where is my data, storage, database",
       "src": [["src/tb/store.ts", "BrowserStore"]]
     },
     {
@@ -2290,6 +2358,7 @@
       "text": "The address, the model and the effort, the newest model found, the key or the sign-in of each service, and its state. A ChatGPT sign-in that OpenAI did not confirm as ended is kept only to end it. For a ChatGPT plan also the email address of that account. A new key or a new sign-in forgets the newest model found.",
       "weak": "Keys and sign-ins are stored as plain text, because Thunderbird gives add-ons no safe for them. They are never in an export, in the raw data or in the Log.",
       "keys": ["accessPoints", "pendingSignIn", "pendingRevocations"],
+      "words": "password, API key, token, secret, credentials, login, stolen",
       "src": [["src/core/state.ts", "saveStagedAccessPoints"], ["src/core/exportImport.ts", "buildExport"]]
     },
     {
@@ -2384,6 +2453,7 @@
       "parts": [
         {"title":"An export file, carried by you","text":"The only way to bring lists and settings to another computer. Never in it: keys, sign-ins, the domains of your mail server and which accounts are protected.","weak":"It lists the people and companies you write to. Keep it as private as your mail.","limit":"Mark as read in Spam, the check every 5 minutes, the lock of new mail, how long an AI service is waited for and the language are in it too. When a file of an earlier version lacks them, they stay as they are here."}
       ],
+      "words": "backup, export, import, new computer, move to another computer, transfer, restore",
       "src": [["src/core/exportImport.ts", "buildExport"], ["src/core/rawData.ts", "rawDataWithoutSecrets"]]
     },
     {
@@ -2395,6 +2465,7 @@
       "where": "third",
       "text": "Deletes everything Block Spam stored in the profile, ends ChatGPT sign-ins at OpenAI, gives the permissions back and clears what you typed on the settings page. It does not move mail back, delete files you saved or log you out on OpenAI's own page. Removing the add-on deletes the data too, but it cannot end a sign-in at OpenAI.",
       "limit": "When OpenAI does not confirm the end of a sign-in, the page says so.",
+      "words": "uninstall, remove the add-on, delete my data, erase, wipe, start over, forget me, GDPR",
       "src": [["src/background.ts", "resetData"], ["src/background.ts", "releaseEverything"]]
     },
     {
@@ -2427,6 +2498,7 @@
       "text": "To read who sent a new message, and the recipients in Sent. Thunderbird hands over the whole message for that. Block Spam looks at the text when an AI service may be asked, to find the original sender of a forward, and before mail without a verdict is moved. Also the exclusions that AI Translator and AI Responder keep in their folders.",
       "weak": "This permission covers all mail in Thunderbird. What is really read is what this page shows.",
       "permissions": ["messagesRead"],
+      "words": "privacy, access, can it read my mail, spying",
       "src": [["src/tb/mail.ts", "fullMessage"], ["src/background.ts", "onNewMailReceived"]]
     },
     {
@@ -2560,6 +2632,7 @@
       "parts": [
         {"title":"Deleted, sent, forwarded or edited: never","text":"The code has no such call, and the add-on has no permission to delete or send."}
       ],
+      "words": "delete my mail, lose mail, send mail in my name, full access, hack, virus, passwords",
       "src": [["src/manifest.json", "permissions"], ["src/manifest.json", "optional_permissions"]]
     }
   ],
@@ -2625,14 +2698,18 @@
     ["whoseQ", "foreign", "no"],
     ["whoseQ", "readQ", "yes, or no server is named"],
     ["readQ", "notTrusted", "no"],
+    ["readQ", "head", "these words explained", "see"],
     ["readQ", "arc", "yes"],
     ["arc", "notTrusted", "yes, and its first findings cannot be read"],
+    ["arc", "head", "these words explained", "see"],
     ["arc", "failQ", "no, or its first findings can be read"],
     ["arc", "doubt", "yes, with more checks of its own below"],
     ["failQ", "notTrusted", "yes"],
+    ["failQ", "head", "these words explained", "see"],
     ["failQ", "trustedMail", "no"],
     ["failQ", "doubt", "only DMARC, in an older check in its name"],
     ["foreign", "trustedMail", "no failure in it"],
+    ["foreign", "head", "these words explained", "see"],
     ["foreign", "doubt", "another server's failure, or unreadable"],
     ["trustedMail", "inbox"],
     ["doubt", "inbox"],
@@ -2643,7 +2720,7 @@
     ["replyQ", "find", "yes"],
     ["find", "learn", "one you wrote"],
     ["learn", "whiteList", "add", null, { "also": true }],
-    ["learn", "keepQ", "somebody else, or a name that failed in 4"],
+    ["learn", "keepQ", "somebody else, or an address that failed in 4"],
     ["find", "keepQ", "one of a trusted sender"],
     ["find", "unfoundQ", "nothing"],
     ["find", "inbox", "unclear, replies kept away: stays"],
@@ -2686,13 +2763,14 @@
     ["allowedQ", "excludedQ", "yes"],
     ["allowedQ", "chatgpt", "yes, a ChatGPT plan"],
     ["allowedQ", "held", "no consent or permission", "jump"],
-    ["allowedQ", "askAgain", "Thunderbird cannot say", "jump"],
-    ["ask", "service", "the mail leaves this computer, unless the service runs here", "away"],
+    ["allowedQ", "askAgain", "sharing mail: Thunderbird cannot say", "jump"],
+    ["allowedQ", "other", "its host: Thunderbird cannot say", "jump"],
+    ["ask", "service", "the mail goes out, or to a program on this computer", "away"],
     ["ask", "answerQ", "the answer"],
     ["ask", "around", "with it", "uses"],
     ["answerQ", "noVerdict", "cut off"],
-    ["bad", "held", "yes: its key, sign-in or setup fails the sample too"],
-    ["bad", "other", "no: it is not stopped"],
+    ["bad", "held", "yes: the sample fails too, or is cut off"],
+    ["bad", "other", "no, or only for now: it is not stopped"],
     ["tool", "held"],
     ["service", "typesafe", "", "away"],
     ["service", "cloudflare", "", "away"],
@@ -2720,7 +2798,7 @@
     ["mayBlockQ", "verifyQ", "yes"],
     ["verifyQ", "onlyMove", "no"],
     ["verifyQ", "secondQ", "yes"],
-    ["verifyQ", "head", "the same header as in 4", "see"],
+    ["verifyQ", "head", "the same header as in 4, and its words explained", "see"],
     ["secondQ", "blockAddress", "no"],
     ["secondQ", "blockDomain", "yes, both"],
     ["blockAddress", "blackList", "add, unless observing", null, { "also": true }],
@@ -2729,6 +2807,7 @@
     ["blockDomain", "stillQ"],
     ["onlyMove", "stillQ"],
     ["noVerdict", "choiceQ"],
+    ["noVerdict", "bad", "after a cut off answer: what follows for the service", "see"],
     ["choiceQ", "inbox", "leave it"],
     ["choiceQ", "barredQ", "move it"],
     ["stillQ", "watchQ", "yes"],
@@ -2747,13 +2826,13 @@
     ["retry", "move", "try again"],
     ["retry", "inbox", "no more tries: stays"],
     ["screening", "release"],
-    ["screening", "again10", "its message was not found, or a Sent folder not read"],
+    ["screening", "again10", "its message was not found, or a Sent folder not read yet"],
     ["release", "inbox", "all of it holds"],
-    ["spam", "again10", "its message was not found, a Sent folder not read, or the same AI block moved it"],
+    ["spam", "again10", "its message was not found, a Sent folder not read yet, or the same AI block moved it"],
     ["again10", "back", "yes"],
     ["back", "inbox", "moved"],
     ["back", "blackList", "take off the AI's block", "jump", { "also": true }],
-    ["back", "staysAway", "cannot be moved"],
+    ["back", "again10", "cannot be moved: looked at again"],
     ["inbox", "log", "every decision is a row", "uses"],
     ["spam", "log", "every decision is a row", "uses"],
     ["log", "told", "what needs you"],
@@ -2767,7 +2846,10 @@
     ["senderOf", "whichQ"],
     ["whichQ", "safeQ", "block"],
     ["whichQ", "trustHand", "trust"],
+    ["whichQ", "nothingHand", "trust, in your own name"],
     ["safeQ", "onlyThis", "yes"],
+    ["safeQ", "nothingHand", "your own mail in Sent, Drafts and the like"],
+    ["safeQ", "head", "the words of the check explained", "see"],
     ["safeQ", "blockHand", "no"],
     ["onlyThis", "spam"],
     ["blockHand", "blackList", "add", null, { "also": true }],
@@ -2778,16 +2860,19 @@
     ["trustHand", "undo", "if you take it back"],
     ["onlyThis", "undo", "if you take it back"],
     ["install", "scan", "step 1"],
-    ["install", "service2", "without the scan"],
-    ["install", "on", "without the scan"],
+    ["install", "service2", "before the scan, or without it"],
+    ["install", "on", "before the scan, or without it"],
     ["scan", "wholeQ", "at its end"],
     ["wholeQ", "notYet", "no"],
-    ["wholeQ", "waited", "yes"],
+    ["wholeQ", "waited", "yes, and something waited"],
+    ["wholeQ", "service2", "yes, nothing waited, and you want AI"],
+    ["wholeQ", "on", "yes, nothing waited, and you want no AI"],
     ["waited", "onQ", "", "jump"],
     ["service2", "on", "before it or after it"],
     ["on", "onQ", "", "jump"],
     ["added", "scan", "by itself"],
     ["added", "joined", "done, or another scan counted it"],
+    ["added", "atOnce", "before any finished scan"],
     ["every", "validQ"],
     ["validQ", "damaged", "no"],
     ["validQ", "cleanup", "yes"],
@@ -2841,7 +2926,8 @@
     ["doneQ", "headers", "no"],
     ["from", "shown", "no headers, or no From in them"],
     ["shown", "severalQ"],
-    ["waitRead", "from", "a later try can read it"],
+    ["waitRead", "from", "otherwise a later try can read it"],
+    ["waitRead", "beforeQ", "when its arrival was not known", "jump"],
     ["learn", "recheckQ", "the sender is newly trusted"],
     ["recheckQ", "keepQ", "yes"],
     ["recheckQ", "inbox", "no, or in doubt: stays, not sent"],
