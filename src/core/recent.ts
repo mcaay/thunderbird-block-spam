@@ -127,9 +127,10 @@ export const TRIES_KEEP_DAYS = 30;
 /**
  * What is counted per message, check by check, up to a limit: "unreadable" (its sender, its encryption or its text
  * could not be read), "reply-incomplete" (a recipient of the user's message it answers could not be read),
- * "reply-check" (whether it answers one of the user's own could not be checked), "exclusion" (another add-on did not say whether it is excluded from AI), and for a sent message "sent" (its recipients could not be read by a watch).
+ * "reply-check" (whether it answers one of the user's own could not be checked), "exclusion" (another add-on did not say whether it is excluded from AI), "service" (every service that was asked
+ * pauses for a moment or could not be reached), "pause" (none could be asked, because they pause), and for a sent message "sent" (its recipients could not be read by a watch).
  */
-export type TryKind = "unreadable" | "reply-incomplete" | "reply-check" | "exclusion" | "sent";
+export type TryKind = "unreadable" | "reply-incomplete" | "reply-check" | "exclusion" | "service" | "pause" | "sent";
 /**
  * What is remembered of a message: "own" (it was found to answer one of the user's own messages, so that a later try
  * whose lookup fails still knows it).
@@ -156,12 +157,19 @@ const WAIT_SLACK_MS = 60 * 1000;
  */
 export const UNREAD_MS = 285_000;
 
+/** A service that is back within this time is waited for: the setting for mail without a verdict is for one that stays away. */
+export const SERVICE_PAUSE_MS = 2 * 60 * 1000;
+/** So long a message waits for services that pause again and again without being asked about once. */
+export const SERVICE_WAIT_MS = 30 * 60 * 1000;
+/** After its short tries a message whose service could not be reached waits for the next periodic check, a minute early at most. */
+export const NEXT_CHECK_MS = 4 * 60 * 1000;
+
 /** What the decision of an incoming message counts and remembers until the message is decided, */
-export const INCOMING_TRIES: readonly (TryKind | TryMark)[] = ["unreadable", "reply-incomplete", "reply-check", "exclusion"];
+export const INCOMING_TRIES: readonly (TryKind | TryMark)[] = ["unreadable", "reply-incomplete", "reply-check", "exclusion", "service", "pause"];
 /** and what the Sent watch counts for a sent message until it is recorded. */
 export const SENT_TRIES: readonly (TryKind | TryMark)[] = ["sent"];
 
-const TRY_NAMES: ReadonlySet<string> = new Set<TryKind | TryMark>(["unreadable", "reply-incomplete", "reply-check", "exclusion", "sent", "own"]);
+const TRY_NAMES: ReadonlySet<string> = new Set<TryKind | TryMark>(["unreadable", "reply-incomplete", "reply-check", "exclusion", "service", "pause", "sent", "own"]);
 
 /**
  * What finds a message again whose decision was put off, whatever date its sender wrote: no sender, no subject and no
@@ -180,6 +188,51 @@ export interface Place {
   also: string[];
   /** Its headers could not be read yet, and only they can tell whether it arrived recently enough to be handled. */
   byArrival: boolean;
+  /** It waits for an AI service, see ServiceWait. */
+  service?: ServiceWait;
+}
+
+/** A service a request with the mail of a message went to, as it was named then, and whether it answered. */
+export interface Dispatch {
+  id: string;
+  name: string;
+  /** It gave an HTTP answer: only then did it get the mail for certain. */
+  answered: boolean;
+}
+
+/**
+ * A message that waits for a service that pauses for a moment or could not be reached. It gets no row in the Log
+ * meanwhile, so where its mail went is kept here for the row of its decision.
+ */
+export interface ServiceWait {
+  /** When it first waited for a service. */
+  since: number;
+  /** It is not decided before this. */
+  until: number;
+  sent: Dispatch[];
+}
+
+function isServiceWait(value: unknown): value is ServiceWait {
+  const item = value as Partial<Record<keyof ServiceWait, unknown>> | null;
+  return (
+    typeof item === "object" &&
+    item !== null &&
+    [item.since, item.until].every((time) => typeof time === "number" && Number.isFinite(time)) &&
+    Array.isArray(item.sent) &&
+    item.sent.every((one: unknown) => {
+      const { id, name, answered } = (one ?? {}) as Partial<Record<keyof Dispatch, unknown>>;
+      return typeof id === "string" && typeof name === "string" && typeof answered === "boolean";
+    })
+  );
+}
+
+/** Both lists as one, each service once: it answered when it did in either. */
+export function joinedDispatches(before: readonly Dispatch[], sent: readonly Dispatch[]): Dispatch[] {
+  const joined = new Map<string, Dispatch>();
+  for (const item of [...before, ...sent]) {
+    joined.set(item.id, { ...item, answered: item.answered || joined.get(item.id)?.answered === true });
+  }
+  return [...joined.values()];
 }
 
 function isPlace(value: unknown): value is Place {
@@ -193,7 +246,8 @@ function isPlace(value: unknown): value is Place {
     [item?.date, item?.messageId, item?.since].every((number) => typeof number === "number" && Number.isFinite(number)) &&
     Array.isArray(item?.also) &&
     item.also.every((id) => typeof id === "string") &&
-    typeof item.byArrival === "boolean"
+    typeof item.byArrival === "boolean" &&
+    (item.service === undefined || isServiceWait(item.service))
   );
 }
 
@@ -301,6 +355,26 @@ export class MessageTries {
     return false;
   }
 
+  /** How often a try of a kind was counted for a message. */
+  count(id: string, kind: TryKind): number {
+    return this.records.get(id)?.counts.get(kind) ?? 0;
+  }
+
+  /**
+   * Whether the service a message waits for may be asked again. A time further ahead than any wait lasts is not one:
+   * the clock was set back.
+   */
+  serviceDue(id: string, now: number): boolean {
+    const until = this.placeOf(id)?.service?.until ?? 0;
+    return now >= until || until - now > 2 * NEXT_CHECK_MS;
+  }
+
+  /** When the first of the messages is due that wait for a service for a moment, or null. */
+  nextService(now: number): number | null {
+    const ends = [...this.waiting.values()].map((place) => place.service?.until ?? 0).filter((until) => until > now && until - now <= SERVICE_PAUSE_MS);
+    return ends.length === 0 ? null : Math.min(...ends);
+  }
+
   /**
    * Whether a check may try a message that could not be read: yes when no try of it failed, or when the wait after
    * its last failed try (see UNREADABLE_WAITS_MS) is over. A check last touched the message at that try.
@@ -380,7 +454,8 @@ export class MessageTries {
       return;
     }
     const known = this.placeOf(id);
-    const next: Place = { ...place, since: known?.since ?? place.since, also };
+    const service = place.service ?? known?.service;
+    const next: Place = { ...place, since: known?.since ?? place.since, also, ...(service === undefined ? {} : { service }) };
     if (JSON.stringify(known) === JSON.stringify(next) && this.waiting.has(id)) {
       return;
     }

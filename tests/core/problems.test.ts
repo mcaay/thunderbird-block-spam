@@ -226,7 +226,7 @@ describe("problems that keep protection from working as set up", () => {
   });
 
   it("says that no service is working only when waiting can change that", () => {
-    const paused = accessPoint({ id: "a", cooldownUntil: NOW + 60_000 });
+    const paused = accessPoint({ id: "a", cooldownUntil: NOW + 180_000 });
     const rejected = accessPoint({ id: "b", needsAttention: true, lastError: "HTTP 401" });
     const attention = { kind: "attention", remedy: "key-rejected", accessPointIds: ["b"] };
     // One paused, one working: the next service takes over.
@@ -235,8 +235,9 @@ describe("problems that keep protection from working as set up", () => {
     expect(findProblems(input({ accessPoints: [paused, rejected] }))).toEqual([attention, { kind: "ai-down" }]);
     // Only services that need the user: their own warnings say all there is to say.
     expect(findProblems(input({ accessPoints: [rejected] }))).toEqual([attention]);
-    // The pause is over.
-    expect(findProblems(input({ accessPoints: [paused], now: NOW + 60_000 }))).toEqual([]);
+    // The pause is over, or so soon that the mail waits for it.
+    expect(findProblems(input({ accessPoints: [paused], now: NOW + 180_000 }))).toEqual([]);
+    expect(findProblems(input({ accessPoints: [paused, rejected], now: NOW + 60_000 }))).toEqual([attention]);
   });
 
   it("names monitored accounts without a screening folder when mail without a verdict goes there", () => {
@@ -253,7 +254,7 @@ describe("problems that keep protection from working as set up", () => {
       input({
         settings,
         accounts: [account("work", { hasJunk: false })],
-        accessPoints: [accessPoint({ id: "a", needsAttention: true }), accessPoint({ id: "b", cooldownUntil: NOW + 1 })],
+        accessPoints: [accessPoint({ id: "a", needsAttention: true }), accessPoint({ id: "b", cooldownUntil: NOW + 600_000 })],
         scanNeeded: true,
       }),
     );

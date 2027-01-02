@@ -178,6 +178,12 @@ export function isAvailable(point: AccessPoint, now: number): boolean {
   return point.enabled && !point.needsAttention && point.cooldownUntil <= now;
 }
 
+/** When the first of the services that only cool down may be asked again, or null when none cools down. */
+export function firstBack(points: readonly AccessPoint[], now: number): number | null {
+  const ends = points.filter((point) => point.enabled && !point.needsAttention && point.cooldownUntil > now).map((point) => point.cooldownUntil);
+  return ends.length === 0 ? null : Math.min(...ends);
+}
+
 /**
  * True while a service is held because an answer asked to use a tool, with real mail or with the built-in sample: it
  * gets no mail until the user edits it and presses Save, the only thing that clears the hold. A later Test that
@@ -329,6 +335,7 @@ export async function runChain(
     }
     // The fields the request is made of, read with it, before anything is awaited (see createAi.score).
     const request = requestOf(point);
+    const pausedBefore = point.cooldownUntil;
     /**
      * False once what this request got (a failure of `kind`, or an answer for null) may not change the service any
      * more: it was edited while the request ran, so that the result is about a configuration that is gone, or another
@@ -350,7 +357,8 @@ export async function runChain(
         throw new AccessPointError("transient", DIAGNOSTICS.invalidScore);
       }
       // A service that needs attention meanwhile keeps its diagnostic; its answer does not count anyway (see verdictHolds).
-      if (mayChange(null) && !point.needsAttention && (point.lastError !== "" || point.cooldownUntil !== 0)) {
+      // A cool-down that was set while this request ran stays: the service asked for it of the requests that follow.
+      if (mayChange(null) && !point.needsAttention && point.cooldownUntil === pausedBefore && (point.lastError !== "" || point.cooldownUntil !== 0)) {
         point.lastError = "";
         point.cooldownUntil = 0;
         result.stateChanged = true;

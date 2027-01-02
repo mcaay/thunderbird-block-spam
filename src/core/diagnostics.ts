@@ -104,6 +104,11 @@ export function isTimeout(text: string): boolean {
   return code === "slow" || code === "timeout";
 }
 
+/** True when the request found no connection, or lost it: only whether an answer had begun tells the two apart. */
+export function isNetworkFailure(text: string): boolean {
+  return parseDiagnostic(text)?.code === "network";
+}
+
 /** True when a service refused the model. */
 export function isModelRefusal(text: string): boolean {
   return parseDiagnostic(text)?.code === "model-refused";

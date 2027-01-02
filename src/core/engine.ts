@@ -7,7 +7,7 @@ import { COMMANDS } from "./commandNames";
 import type { CommandName } from "./commandNames";
 import { applyCommand, commandEffect, commandTarget, isOwnCopy, undoneEntries } from "./commands";
 import type { CommandMessage, CommandPlan, UndoneEntry } from "./commands";
-import { attemptsDetail, awaitsOriginal, barredDetail, barredReason, blockingEntry, decideMessage, entryDetail, errorText, isDeferred, leftFolder, listedByVerdict, MessageReader, replyOf, scorePayload, textLeftOut, unreadableDetail } from "./decision";
+import { attemptsDetail, awaitsOriginal, barredDetail, barredReason, blockingEntry, decideMessage, entryDetail, errorText, isDeferred, leftFolder, listedByVerdict, MessageReader, replyOf, scorePayload, textLeftOut, unreadableDetail, waitsForService } from "./decision";
 import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtected, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders, uniqueFolders } from "./folders";
@@ -24,8 +24,8 @@ import type { AiPort, MailPort } from "./ports";
 import { folderKey, FolderNotFound, sameFolder } from "./ports";
 import { legacyProcessedId, Listing, PROCESSED_KEEP_DAYS, processedId, processedIds, receivedId, sameHeaders } from "./processed";
 import { Slots } from "./queue";
-import { forwardResolution, reserveThenCheck, SENT_TRIES, SOON_MS, UNREADABLE_TRIES } from "./recent";
-import type { MovedReply, Place } from "./recent";
+import { forwardResolution, joinedDispatches, reserveThenCheck, SENT_TRIES, SOON_MS, UNREADABLE_TRIES } from "./recent";
+import type { Dispatch, MovedReply, Place, ServiceWait } from "./recent";
 import { isSpam } from "./score";
 import type { AppState, ProcessedKind } from "./state";
 import type { AccessPoint, Entry, FolderRef, ListName, LogEntry, MessageInfo, OutputCap, Scope, Sender, Settings, Target } from "./types";
@@ -57,6 +57,8 @@ const RECIPIENT_CACHE_LIMIT = 5000;
 const DECISIONS_AT_ONCE = 4;
 /** Of so many messages it is kept that they are the handled ones (see Engine.another): the oldest go first. */
 const COMPARED_LIMIT = 2000;
+/** A check for a moment comes so much after it: a timer can end a little early. */
+const TIMER_SLACK_MS = 250;
 /** And how many of blocked senders beside them: no service is asked about those, so they do not wait for one either. */
 const BLOCKED_AT_ONCE = 4;
 /** How long new mail waits for the watch of the Sent folders, which goes on beside it. */
@@ -452,14 +454,6 @@ interface LoggedMove {
   copy: string;
 }
 
-/** A service a request with the mail of a message went to, as it was named then, and whether it answered. */
-interface Dispatch {
-  id: string;
-  name: string;
-  /** It gave an HTTP answer: only then did it get the mail for certain. */
-  answered: boolean;
-}
-
 /**
  * Where the mail of a message went, for its log entry: the names for the Log, the ids so that two services of one name
  * stay apart, and the ids of those whose request got no answer (a network error, a timeout), whose delivery is not
@@ -527,6 +521,8 @@ export class Engine {
   private readonly putOff = new Map<string, number>();
   /** When the check comes that decides the first message whose wait for exclusions is over, see MessageTries.waits. */
   private waitsEnd = 0;
+  /** And when the one comes for the first message that waits for a service, see MessageTries.nextService. */
+  private serviceCheck = 0;
   private readonly pause: (ms: number) => Promise<void>;
   /** The places of the messages that are decided at once, those of every folder and job together. */
   private readonly slots: Slots;
@@ -629,9 +625,10 @@ export class Engine {
     return match?.list === "black" ? match : null;
   }
 
-  /** Whether a message may be tried now: one that could not be read waits (see UNREADABLE_WAITS_MS), unless the user blocked its sender by hand. */
+  /** Whether a message may be tried now: one that could not be read waits (see UNREADABLE_WAITS_MS), and so does one for its service (see ServiceWait), unless the user blocked its sender by hand. */
   private due(id: string, message: MessageInfo): boolean {
-    return this.deps.state.tries.unreadableDue(id, this.deps.now()) || this.blocks(message)?.source === "manual";
+    const { state, now } = this.deps;
+    return (state.tries.unreadableDue(id, now()) && state.tries.serviceDue(id, now())) || this.blocks(message)?.source === "manual";
   }
 
   /** Whether a job has the message in hand, also one that took it before loading it changed its size. */
@@ -771,6 +768,7 @@ export class Engine {
     } else {
       await this.noteUnread("monitored", [], () => null);
     }
+    this.checkForService();
     // After the mail, which is not to wait for it.
     await this.restoreReplies(context);
     await this.sweepIfNeeded(context);
@@ -1249,6 +1247,12 @@ export class Engine {
       const folder = own.find((candidate) => sameFolder(candidate, message?.folder ?? null));
       // Gone from the monitored folders, decided under another identity, or from before protection was switched on again.
       if (message === null || folder === undefined || place.since < handledSince(state, folder, started) || (await this.decided(message))) {
+        const sent = place.service?.sent ?? [];
+        if (sent.length > 0 && (message === null || !(await this.decided(message)))) {
+          // Its mail went to a service, and no decision will say so any more.
+          const about = message ?? { accountId: place.folder.accountId, subject: "", headerMessageId: "" };
+          await state.log(logEntry(about, now(), context.accountName(about.accountId), { outcome: "no-verdict", reason: REASON_UNDECIDED, copy: id, ...sentFields(sent) }));
+        }
         state.tries.found(id);
         continue;
       }
@@ -1313,10 +1317,10 @@ export class Engine {
    * and stores it with what was counted for it: the next check goes on from it, also after an unload of the background
    * page. What cannot be stored only means one more try then.
    */
-  private async keepWaiting(message: MessageInfo, ids: readonly string[], byArrival: boolean): Promise<void> {
+  private async keepWaiting(message: MessageInfo, ids: readonly string[], byArrival: boolean, service?: ServiceWait): Promise<void> {
     const { state, now } = this.deps;
     if (message.folder !== null) {
-      state.tries.wait(ids, { folder: { ...message.folder }, date: message.date, messageId: message.id, since: now(), byArrival });
+      state.tries.wait(ids, { folder: { ...message.folder }, date: message.date, messageId: message.id, since: now(), byArrival, ...(service === undefined ? {} : { service }) });
     }
     await state.saveTries(now()).catch((error: unknown) => this.warn("The tries of a message could not be stored", error));
   }
@@ -1328,6 +1332,19 @@ export class Engine {
     if (wait !== undefined) {
       this.putOff.set(id, times + 1);
       this.deps.soon?.(wait);
+    }
+  }
+
+  /**
+   * Asks for a check at the end of the first pause that messages wait for. Also at the end of every check: the page may
+   * have been unloaded since they began to wait, and the checks between leave them alone.
+   */
+  private checkForService(): void {
+    const { state, now } = this.deps;
+    const end = state.tries.nextService(now());
+    if (end !== null && state.settings.protection && (this.serviceCheck <= now() || end < this.serviceCheck)) {
+      this.serviceCheck = end;
+      this.deps.soon?.(end - now() + TIMER_SLACK_MS);
     }
   }
 
@@ -1702,10 +1719,11 @@ export class Engine {
     /** What is recorded once it is handled. */
     const handled = [...ids, ...lines];
     /** Every service the mail goes to while the message is decided. */
-    const sent: Dispatch[] = [];
+    const asked: Dispatch[] = [];
     let entry: LogEntry;
+    const waited = state.tries.placeOf(id)?.service;
     try {
-      entry = await decideMessage(this.decisionDeps(context, sent), message, headers, ids.slice(1));
+      entry = await decideMessage(this.decisionDeps(context, asked), message, headers, ids.slice(1));
     } catch (error) {
       // Every failure leaves mail where it is. The message is not retried.
       entry = logEntry(message, now(), context.accountName(message.accountId), {
@@ -1714,6 +1732,7 @@ export class Engine {
         observed: state.settings.observation,
       });
     }
+    const sent = joinedDispatches(waited?.sent ?? [], asked);
     // The others wait on for a decision that the next check is to make. A later one can be a day away.
     const open = isDeferred(entry) && !listedByVerdict(entry, state.entries);
     const left = leftFolder(entry);
@@ -1734,14 +1753,22 @@ export class Engine {
         }
         return;
       }
+      const until = waitsForService(entry);
+      if (open && until !== undefined) {
+        // No row in the Log for it: the one of the decision names where its mail went at every try.
+        await this.keepWaiting(message, ids, false, { since: waited?.since ?? now(), until, sent });
+        await state.settleDispatches(id, false).catch((error: unknown) => this.warn("The note of a request could not be removed", error));
+        this.checkForService();
+        return;
+      }
       if (open) {
         await this.keepWaiting(message, ids, false);
         // The decision was not made (something changed meanwhile): the message is not recorded as processed, so that
         // the next check decides it by the state then. Checked before the copy is added, since a new object is no
         // longer the deferred one. Mail that went to a service before that stays on the record: an entry says where
         // it went, and decides nothing.
-        if (sent.length > 0) {
-          await state.log({ ...undecided(message, entry, sent), ...copyOf(message, id, ids[1]) });
+        if (asked.length > 0) {
+          await state.log({ ...undecided(message, entry, asked), ...copyOf(message, id, ids[1]) });
         } else {
           // A request reserved and then called off went nowhere: its note goes. One that stays is shown as not
           // confirmed after a restart, which is no worse than the truth.
