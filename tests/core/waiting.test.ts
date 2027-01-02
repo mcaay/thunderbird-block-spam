@@ -6,6 +6,7 @@ import { Engine } from "../../src/core/engine";
 import { KEY_TRIES } from "../../src/core/keys";
 import { MessageTries, TRIES_KEEP_DAYS, TRIES_LIMIT, UNREAD_MS, UNREADABLE_WAITS_MS } from "../../src/core/recent";
 import type { FolderRef, MessageInfo } from "../../src/core/types";
+import { ReadTimedOut } from "../../src/core/ports";
 import { reload } from "../helpers/fakes";
 import type { FakeMessage } from "../helpers/fakes";
 import { accessPoint, DAY, harness, HOUR, INBOX1, INBOX2, JUNK1, JUNK2, sendThrough } from "../helpers/harness";
@@ -322,6 +323,30 @@ describe("mail whose notice was missed, dated outside the dates a check reads", 
       await after(h, 15 * SECOND);
       expect(h.mail.ids(JUNK1)).toEqual([message.id]);
     }
+  });
+
+  it("is left where it is after the last try, and the Log says that its arrival never became known", async () => {
+    const h = await ready();
+    const message = spam(h, h.clock.now - 400 * DAY, { fresh: true });
+    const headers = h.mail.headers.bind(h.mail);
+    let reads = 0;
+    h.mail.headers = async () => {
+      reads += 1;
+      throw new ReadTimedOut("Timed out reading message headers");
+    };
+    await h.engine.tick();
+    for (const wait of UNREADABLE_WAITS_MS) {
+      expect(h.log()).toEqual([]);
+      await after(h, wait);
+    }
+    expect(reads).toBe(UNREADABLE_WAITS_MS.length + 1);
+    expect(h.log()).toMatchObject([{ outcome: "no-verdict", action: "none", reason: "arrival-unread", sender: message.author.replace(/^.*<|>$/g, ""), subject: message.subject }]);
+    expect(h.mail.ids(INBOX1)).toEqual([message.id]);
+    // Decided: it is not looked at again, also when its headers can be read later.
+    h.mail.headers = headers;
+    await after(h, DAY);
+    expect(h.log()).toHaveLength(1);
+    expect(h.ai.calls).toEqual([]);
   });
 
   it("is left alone when it arrived before protection was switched on, and is not read again", async () => {

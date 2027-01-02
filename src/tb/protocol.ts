@@ -18,7 +18,7 @@ import type {
 import type { ExportResult, ImportMode, ImportReport } from "../core/exportImport";
 import type { UnreadFolder } from "../core/folders";
 import type { LogAction } from "../core/logAction";
-import type { UnresolvedForwards } from "../core/problems";
+import type { UnreadExclusions, UnresolvedForwards } from "../core/problems";
 import type { MovingAction, NoVerdictOutcome, ServicesOutcome, WishOutcome } from "../core/protectionWish";
 import type { ScoringLimit } from "../core/recent";
 import type { Entry, FolderRef, ListName, LogEntry } from "../core/types";
@@ -310,6 +310,8 @@ export interface Status {
   unresolvedForwards: UnresolvedForwards[];
   /** The monitored and the Sent folders the last check could not read, with when they were last read. */
   unreadFolders: readonly UnreadFolder[];
+  /** The exclusions made on another computer that the last look could not read (the problem `exclusions-unread`). */
+  exclusionsUnread: readonly UnreadExclusions[];
   /** Senders whose mail passed are remembered, also while the log is empty (see PassedIndex). */
   passedKnown: boolean;
   /** Mail goes to AI services on consent given before Thunderbird asked for it, and Thunderbird can record it now (the problem `consent-carried`). */

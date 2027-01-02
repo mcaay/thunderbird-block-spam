@@ -18,6 +18,7 @@ import {
   screeningFolderPaths,
   monitoredSinceAfter,
   screeningSinceAfter,
+  unreadAfter,
   unscannedAccounts,
   withAccountAi,
   withAccountSwitch,
@@ -251,6 +252,25 @@ describe("protection per account", () => {
     expect(accountAsksAi({ accountSwitches: withAccountSwitch(off, ACCOUNT, true, 9) }, ACCOUNT)).toBe(false);
     // Asked again: the switch of protection stays as it was.
     expect(withAccountAi(off, ACCOUNT, true)).toEqual([{ accountId: ACCOUNT, on: false, at: 5, scan: "waiting", since: 3 }]);
+  });
+});
+
+describe("the folders a check could not read", () => {
+  const at = (path: string) => ({ accountId: "a1", path });
+
+  it("are replaced list by list, and keep the time they were last read", () => {
+    const first = unreadAfter([], "monitored", [at("/INBOX")], () => 7);
+    expect(first).toEqual([{ ...at("/INBOX"), list: "monitored", last: 7 }]);
+    const both = unreadAfter(first, "sent", [at("/Sent"), at("/Sent")], () => null);
+    expect(both).toEqual([...first, { ...at("/Sent"), list: "sent", last: null }]);
+    // Still not read: the time stays, also when it is not known.
+    expect(unreadAfter(unreadAfter(both, "monitored", [at("/INBOX"), at("/Clients")], () => 99), "sent", [at("/Sent")], () => 99)).toEqual([
+      ...first,
+      { ...at("/Clients"), list: "monitored", last: 99 },
+      { ...at("/Sent"), list: "sent", last: null },
+    ]);
+    // Read again: not named any more.
+    expect(unreadAfter(both, "monitored", [], () => 99)).toEqual([both[1]]);
   });
 });
 

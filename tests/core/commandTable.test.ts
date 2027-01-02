@@ -15,7 +15,8 @@ import { manualEntry } from "../../src/core/edit";
 import { applyImport, buildExport } from "../../src/core/exportImport";
 import { entryKey, keyOf, matchSender } from "../../src/core/lists";
 import { expectsMove, fittingAction, logOffer } from "../../src/core/logAction";
-import type { Entry, LogEntry } from "../../src/core/types";
+import type { CommandOutcome } from "../../src/core/engine";
+import type { Entry, LogEntry, MessageInfo } from "../../src/core/types";
 import { checkImportedDefinition } from "../../src/ai/presets";
 import { logLabel, logResult } from "../../src/options/logLabels";
 import { harness, INBOX1, JUNK1 } from "../helpers/harness";
@@ -373,50 +374,113 @@ describe("the add row, the remove button and the merge of an import", () => {
   });
 });
 
+/** What a block command of these messages did: `moved` of `moves` are in Spam now. */
+function blocked(plan: Partial<CommandOutcome["plan"]>, moves: number[], moved = moves): CommandOutcome {
+  const undo = { remove: [], restore: [], written: [] };
+  return {
+    plan: {
+      list: "black",
+      targets: [],
+      lifted: [],
+      moves: moves.map((id) => ({ id }) as MessageInfo),
+      ignoredOwn: 0,
+      movedOwn: 0,
+      unknownSenders: 0,
+      recoveredSenders: 0,
+      failedSenders: [],
+      unreadSenders: [],
+      forgedSpared: [],
+      movedForged: 0,
+      forgedTargets: [],
+      unlisted: [],
+      ownDomain: [],
+      entriesChanged: false,
+      undo,
+      ...plan,
+    },
+    moved: moved.length,
+    movedIds: moved,
+    failures: moved.length === moves.length ? [] : ["The server said no"],
+    undo: { ...undo, moves: [] },
+  };
+}
+/** The texts tie their last word with a no-break space. */
+const plain = (text: string): string => text.replace(/\u00a0/g, " ");
+const failed = (): string => message("notifyMoveFailed", ["The server said no"]);
+
 describe("a block of a message from one of the user's own addresses", () => {
+  const own = (...ids: number[]) => ({ unlisted: ids.map((messageId) => ({ kind: "own", value: "", messageId }) as const), movedOwn: ids.length });
+
   it("says that it only moved the message, because the user's own address is never blocked", async () => {
     const { commandLines } = await import("../../src/tb/commandText");
-    const plan = { list: "black", targets: [], lifted: [], moves: [{ id: 1 }, { id: 2 }], ignoredOwn: 0, movedOwn: 2, unknownSenders: 0, failedSenders: [], unreadSenders: [], forgedTargets: [], ownDomain: [], entriesChanged: false, undo: { remove: [], restore: [], written: [] } };
-    const lines = commandLines({ plan, moved: 2, failures: [], undo: { remove: [], restore: [], written: [], moves: [] } } as never);
-    // The texts tie their last word with a no-break space. Only the user's own messages were moved: one line says so.
-    expect(lines.map((line) => line.replace(/\u00a0/g, " "))).toEqual([message("notifyOwnMoved", [2])]);
+    // Only the user's own messages were moved: one line says so.
+    expect(commandLines(blocked(own(1, 2), [1, 2])).map(plain)).toEqual([message("notifyOwnMoved", [2])]);
     // With other messages moved too, the count of all comes first and the line about the user's own messages follows.
-    const mixed = commandLines({ plan: { ...plan, moves: [{ id: 1 }, { id: 2 }, { id: 3 }], movedOwn: 1 }, moved: 3, failures: [], undo: { remove: [], restore: [], written: [], moves: [] } } as never);
-    expect(mixed.map((line) => line.replace(/\u00a0/g, " "))).toEqual([message("notifyMovedToJunk", [3]), message("notifyOwnMoved", [1])]);
+    expect(commandLines(blocked(own(1), [1, 2, 3])).map(plain)).toEqual([message("notifyMovedToJunk", [3]), message("notifyOwnMoved", [1])]);
+  });
+
+  it("counts only what was moved: a move can fail", async () => {
+    const { commandLines } = await import("../../src/tb/commandText");
+    expect(commandLines(blocked(own(1, 2), [1, 2], [2])).map(plain)).toEqual([message("notifyOwnMoved", [1]), plain(failed())]);
+    expect(commandLines(blocked(own(1, 2), [1, 2], [])).map(plain)).toEqual([plain(failed())]);
+    // The user's own message stayed, another one went.
+    expect(commandLines(blocked(own(1), [1, 2], [2])).map(plain)).toEqual([message("notifyMovedToJunk", [1]), plain(failed())]);
+  });
+});
+
+describe("a block of a sender on the white list whose message the server failed, or whose headers could not be read", () => {
+  it.each([
+    ["failed", "failedSenders", "notifyFailedSender", "notifyFailedSenderKept"],
+    ["unread", "unreadSenders", "notifyUnreadSender", "notifyUnreadSenderKept"],
+  ] as const)("says that it was moved only when it was: %s", async (kind, list, movedText, keptText) => {
+    const { commandLines } = await import("../../src/tb/commandText");
+    const value = "anna@customer.example";
+    const plan = { [list]: [value], unlisted: [1, 2].map((messageId) => ({ kind, value, messageId })) };
+    expect(commandLines(blocked(plan, [1, 2])).map(plain)).toContain(message(movedText, [value]));
+    for (const moved of [[], [1]]) {
+      const lines = commandLines(blocked(plan, [1, 2], moved)).map(plain);
+      expect(lines).toContain(message(keptText, [value]));
+      expect(lines).not.toContain(message(movedText, [value]));
+      expect(lines).toContain(plain(failed()));
+    }
+    // In Spam already: nothing was to be moved.
+    expect(commandLines(blocked({ [list]: [value] }, [])).map(plain)).toEqual([message(keptText, [value])]);
   });
 });
 
 describe("a block of a sender whose From the receiving server failed", () => {
+  const forged = (...ids: number[]) => ({
+    unlisted: ids.map((messageId) => ({ kind: "forged", value: "supplier.example", messageId }) as const),
+    forgedSpared: [{ value: "supplier.example", moved: ids.length > 0 }],
+    movedForged: ids.length,
+  });
+
   it("says before and after that it only moves the message and blocks nobody", async () => {
     const { commandLines, forgedBlockTitle } = await import("../../src/tb/commandText");
     const target = { kind: "domain", value: "supplier.example" } as const;
-    // The texts tie their last word with a no-break space.
-    const plain = (text: string): string => text.replace(/ /g, " ");
     expect(plain(forgedBlockTitle({ target, change: "added", lifted: [], moves: true, kept: null, forged: true }))).toBe(message("logTitle_move_junk_forged", ["supplier.example"]));
     // In Spam already, nothing moves either.
     expect(plain(forgedBlockTitle({ target, change: "added", lifted: [], moves: false, kept: null, forged: true }))).toBe(message("notifyForgedKept", ["supplier.example"]));
-    const plan = { list: "black", targets: [], lifted: [], moves: [{ id: 1 }], ignoredOwn: 0, movedOwn: 0, unknownSenders: 0, failedSenders: [], unreadSenders: [], forgedTargets: [], ownDomain: [], entriesChanged: false, undo: { remove: [], restore: [], written: [] } };
     // Its line says that the message was moved to Spam: no count follows it.
-    const moved = commandLines({ plan: { ...plan, forgedSpared: [{ value: "supplier.example", moved: true }], movedForged: 1 }, moved: 1, failures: [], undo: { remove: [], restore: [], written: [], moves: [] } } as never);
-    expect(moved.map(plain)).toEqual([message("notifyForgedMoved", ["supplier.example"])]);
+    expect(commandLines(blocked(forged(1), [1])).map(plain)).toEqual([message("notifyForgedMoved", ["supplier.example"])]);
     // Two messages of that sender, or another message moved besides: the count of all follows.
-    const two = commandLines({ plan: { ...plan, moves: [{ id: 1 }, { id: 2 }], forgedSpared: [{ value: "supplier.example", moved: true }], movedForged: 2 }, moved: 2, failures: [], undo: { remove: [], restore: [], written: [], moves: [] } } as never);
-    expect(two.map(plain)).toEqual([message("notifyForgedMoved", ["supplier.example"]), message("notifyMovedToJunk", [2])]);
-    const mixed = commandLines({ plan: { ...plan, moves: [{ id: 1 }, { id: 2 }], forgedSpared: [{ value: "supplier.example", moved: true }], movedForged: 1 }, moved: 2, failures: [], undo: { remove: [], restore: [], written: [], moves: [] } } as never);
-    expect(mixed.map(plain)).toEqual([message("notifyForgedMoved", ["supplier.example"]), message("notifyMovedToJunk", [2])]);
-    const kept = commandLines({ plan: { ...plan, moves: [], forgedSpared: [{ value: "billing@supplier.example", moved: false }] }, moved: 0, failures: [], undo: { remove: [], restore: [], written: [], moves: [] } } as never);
-    expect(kept.map(plain)).toEqual([message("notifyForgedKept", ["billing@supplier.example"])]);
+    expect(commandLines(blocked(forged(1, 2), [1, 2])).map(plain)).toEqual([message("notifyForgedMoved", ["supplier.example"]), message("notifyMovedToJunk", [2])]);
+    expect(commandLines(blocked(forged(1), [1, 2])).map(plain)).toEqual([message("notifyForgedMoved", ["supplier.example"]), message("notifyMovedToJunk", [2])]);
+    expect(commandLines(blocked(forged(), [])).map(plain)).toEqual([message("notifyForgedKept", ["supplier.example"])]);
+  });
+
+  it("does not say that it was moved when the move failed", async () => {
+    const { commandLines } = await import("../../src/tb/commandText");
+    expect(commandLines(blocked(forged(1), [1], [])).map(plain)).toEqual([message("notifyForgedKept", ["supplier.example"]), plain(failed())]);
+    expect(commandLines(blocked(forged(1, 2), [1, 2], [1])).map(plain)).toEqual([message("notifyForgedKept", ["supplier.example"]), message("notifyMovedToJunk", [1]), plain(failed())]);
   });
 
   it("says before and after Block anyway that the sender's real mail goes to Spam too", async () => {
     const { commandLines, commandTitle } = await import("../../src/tb/commandText");
     const target = { kind: "domain", value: "supplier.example" } as const;
-    // The texts tie their last word with a no-break space.
-    const tip = commandTitle("block-domain", { target, change: "added", lifted: [], moves: true, kept: null, forged: true }).replace(/\u00a0/g, " ");
+    const tip = plain(commandTitle("block-domain", { target, change: "added", lifted: [], moves: true, kept: null, forged: true }));
     expect(tip).toContain(message("tipForgedBlock", ["supplier.example"]));
     expect(commandTitle("block-domain", { target, change: "added", lifted: [], moves: true, kept: null })).not.toContain(message("tipForgedBlock", ["supplier.example"]));
-    const plan = { list: "black", targets: [target], lifted: [], moves: [], ignoredOwn: 0, unknownSenders: 0, failedSenders: [], unreadSenders: [], forgedTargets: ["supplier.example"], ownDomain: [], entriesChanged: true, undo: { remove: [], restore: [], written: [] } } as const;
-    const lines = commandLines({ plan: { ...plan, targets: [...plan.targets], forgedTargets: [...plan.forgedTargets] } as never, moved: 1, failures: [], undo: { remove: [], restore: [], written: [], moves: [] } } as never);
-    expect(lines.map((line) => line.replace(/\u00a0/g, " "))).toContain(message("notifyForgedBlocked", ["supplier.example"]));
+    expect(commandLines(blocked({ targets: [target], forgedTargets: ["supplier.example"], entriesChanged: true }, [1])).map(plain)).toContain(message("notifyForgedBlocked", ["supplier.example"]));
   });
 });

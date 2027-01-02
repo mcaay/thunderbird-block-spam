@@ -90,8 +90,8 @@ export function withCoverage(scanned: readonly ScannedAccount[], read: readonly 
 
 /**
  * The accounts that have an Inbox and no Sent folder, after the added and removed lists: a scan reads nothing of them,
- * so nothing shows that their mail does not come from people the user wrote to. Unless an earlier scan read a Sent
- * folder of theirs, they count as read only when the user protects them without the scan, see unscannedAccounts.
+ * so nothing shows that their mail does not come from people the user wrote to. One that is not protected yet waits
+ * until a Sent folder of it is chosen and read or the user protects it without the scan, see coverAccounts in background.ts.
  */
 export function withoutSentFolder(accountIds: readonly string[], sentFolders: readonly FolderRef[], inboxes: readonly FolderRef[]): string[] {
   return accountIds.filter((accountId) => inboxes.some((folder) => folder.accountId === accountId) && !sentFolders.some((folder) => folder.accountId === accountId));
@@ -118,7 +118,8 @@ export function scanResult(
   for (const item of reads) {
     const before = scanned.find((known) => known.accountId === item.accountId)?.folders ?? [];
     if (item.folders.length === 0 && noSent.includes(item.accountId)) {
-      // Nothing of it is read now. Recorded only without a record, so that a complete scan counts; what an earlier
+      // Nothing of it is read now. Recorded only without a record, so that a complete scan counts, also where no account
+      // has a Sent folder; an account that waits goes on waiting all the same (see coverAccounts). What an earlier
       // complete scan read of a Sent folder it had stays read.
       if (before.length === 0) {
         read.push({ accountId: item.accountId, folders: [] });
@@ -140,9 +141,9 @@ export function scanResult(
 
 /**
  * The accounts that no complete scan read, or one of whose Sent folders it did not read. An account without a Sent
- * folder (see withoutSentFolder) counts as read once a complete scan recorded it: it stays protected, and the scan only
- * says that nobody is learned from it. One whose record holds a Sent folder it had stays read, also while Thunderbird
- * does not give that folder.
+ * folder (see withoutSentFolder) counts as read once a complete scan recorded it: protected already, it stays so, and the
+ * scan only says that nobody is learned from it; one that waits goes on waiting, see coverAccounts in background.ts. One
+ * whose record holds a Sent folder it had stays read, also while Thunderbird does not give that folder.
  */
 export function unscannedAccounts(accountIds: readonly string[], sentFolders: readonly FolderRef[], scanned: readonly ScannedAccount[]): string[] {
   return accountIds.filter((accountId) => {

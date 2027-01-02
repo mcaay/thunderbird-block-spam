@@ -3,7 +3,7 @@ import { defaultSettings } from "../../src/core/settings";
 import { KEY_SETTINGS } from "../../src/core/keys";
 import { AppState } from "../../src/core/state";
 import { MemoryStore } from "../helpers/fakes";
-import { bareSubject, DEFAULT_FORWARD_LABELS, extractForwardedAddresses, FORWARD_LINE_LIMIT, isForwardWrapper, resolveEffectiveSender } from "../../src/core/forward";
+import { bareSubject, DEFAULT_FORWARD_LABELS, extractForwardedAddresses, FORWARD_LINE_LIMIT, forwardedAddresses, isForwardWrapper, resolveEffectiveSender } from "../../src/core/forward";
 
 /** The address that names the original sender on the labelled line of the forwarded-header block, or null. */
 const extractForwardedFrom = (body: string, labels: readonly string[]): string | null => extractForwardedAddresses(body, labels)[0] ?? null;
@@ -16,6 +16,7 @@ interface Parts {
   headers?: Record<string, string[]>;
   attached?: string | null;
   body?: string;
+  html?: string;
   failHeaders?: boolean;
   failBody?: boolean;
   failAttachment?: boolean;
@@ -42,12 +43,12 @@ function sources(parts: Parts = {}): ForwardSources & { calls: string[] } {
       }
       return parts.attached ?? null;
     },
-    bodyText: async () => {
+    bodyTexts: async () => {
       calls.push("body");
       if (parts.failBody) {
         throw new Error("offline");
       }
-      return parts.body ?? "";
+      return { plain: parts.body ?? "", html: parts.html ?? null };
     },
   };
 }
@@ -357,5 +358,35 @@ describe("extractForwardedFrom", () => {
   it("handles Windows line endings", () => {
     expect(extractForwardedFrom("Hi\r\n---------- Forwarded message ---------\r\nFrom: a@b.example\r\nTo: me", labels)).toBe("a@b.example");
     expect(extractForwardedFrom("From: a@b.example\r\nTo: me", labels)).toBe("a@b.example");
+  });
+});
+
+describe("the original sender in the two versions of a forward", () => {
+  const ANNA = "anna@customer.example";
+  const block = (from: string): string => `---------- Forwarded message ---------\nFrom: ${from}\nDate: today\n\nText`;
+  const named = (plain: string | null, html: string | null) => forwardedAddresses({ plain, html }, DEFAULT_FORWARD_LABELS);
+
+  it.each([
+    ["the only version is the plain one", block(ANNA), null, [ANNA]],
+    ["the only version is the formatted one", null, block(ANNA), [ANNA]],
+    ["the plain version says only that it is not shown", "This message is in HTML.", block(ANNA), [ANNA]],
+    ["both name the same", block(ANNA), block(`Anna <${ANNA}>`), [ANNA]],
+    // Apple Mail puts the block in a cited block, and the conversion quotes it.
+    ["the formatted one quotes its block", block(ANNA), `See below.\n\nBegin forwarded message:\n\n> From: Anna <${ANNA}>\n> Subject: Order`, [ANNA]],
+    // Outlook draws a line above the block that is no text.
+    ["the formatted one has no line above its block", `See below.\n\n________________________________\nFrom: Anna <${ANNA}>\nSent: today`, `See below.\n\n${"-".repeat(72)}\n*From:* Anna <${ANNA}>\n*Sent:* today`, [ANNA]],
+    ["the other authors of either stay", block(`${ANNA}, bob@partner.example`), block(`${ANNA}, cold@outreach.example`), [ANNA, "cold@outreach.example", "bob@partner.example"]],
+    ["they name different ones", block(ANNA), block("cold@outreach.example"), null],
+    ["the formatted one names nobody", block(ANNA), "We sell SEO.", null],
+    ["the formatted one names another one first, in quoted text too", block(ANNA), `Hi\n> From: cold@outreach.example\n> From: ${ANNA}`, null],
+    ["neither names one", "Hello", "Hello", []],
+  ])("%s", (_, plain, html, expected) => {
+    expect(named(plain, html)).toEqual(expected);
+  });
+
+  it("is nobody when they do not agree, whatever an attached message says", async () => {
+    const { result, calls } = await resolve("office@partner.example", { body: block(ANNA), html: block("cold@outreach.example"), attached: ANNA });
+    expect(result).toEqual({ sender: null, forwarder: "office@partner.example", source: "none" });
+    expect(calls).toEqual(["headers", "body"]);
   });
 });

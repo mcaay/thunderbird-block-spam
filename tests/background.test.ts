@@ -455,6 +455,26 @@ describe("scoring selected messages", () => {
     expect(http.requests).toHaveLength(3);
   });
 
+  it.each([
+    ["it works", {}, true],
+    ["it needs attention", { needsAttention: true }, false],
+    ["it is paused", { cooldownUntil: Date.now() + 600_000 }, false],
+  ])("says with the question whether a service would be asked now: %s", async (_, state, ready) => {
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [accessPoint({ id: "ai", type: "openai-chat", endpoint: "https://api.example.com/v1", ...state })] });
+    fake.granted.add("https://api.example.com/*");
+    fake.selected = [FakeBrowser.header(1, "Sender <s@customer.example>")];
+    const background = await loadBackground(fake, fakeFetch({}).fetch);
+    expect(await background.send("selection", { tabId: 1, confirm: true })).toMatchObject({ ok: true, result: { count: 1, ready } });
+  });
+
+  it("remembers that senders passed while the log is empty", async () => {
+    const { background } = await setup(1);
+    expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { passedKnown: false } });
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: defaultSettings(Date.now()), [KEY_ACCESS_POINTS]: [], passedSenders: { addresses: ["0123456789abcdef"], domains: [] } });
+    const again = await loadBackground(fake, fakeFetch({}).fetch);
+    expect(await again.send("getStatus", {})).toMatchObject({ ok: true, result: { passedKnown: true } });
+  });
+
   it("refuses a selection that changed since it was confirmed, and two runs of one confirmation at once", async () => {
     const { http, fake, background } = await setup(2);
     const token = await confirmed(background);
@@ -1005,6 +1025,19 @@ describe("problems on the toolbar button", () => {
     await observing.background.send("updateSettings", { patch: { observation: false } });
     await settle();
     expect(observing.fake.badge).toMatchObject({ text: "", title: "tooltip_on" });
+  });
+
+  it("says that observation mode is on together with the problems", async () => {
+    const { fake } = await setup({ protection: true, protectionOnAt: 1, observation: true }, [rejected()]);
+    expect(fake.badge).toMatchObject({ text: "!", title: "badgeProblemsObserving_one(1, cause_attention(OpenAI))" });
+  });
+
+  it("names a folder that is gone and one that could not be read, also to the pages", async () => {
+    const gone = { accountId: "account1", path: "/Gone" };
+    const unread = { accountId: "account1", path: "/INBOX", list: "monitored", last: 5 };
+    const { fake, background } = await setup({ protection: true, protectionOnAt: 1, monitoredFoldersAdded: [gone] }, [], { [KEY_META]: { ...SCANNED_META, unreadFolders: [unread] } });
+    expect(fake.badge).toMatchObject({ text: "!", title: "badgeProblems_many(2, cause_folder_missing; cause_folder_unread)" });
+    expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { unreadFolders: [unread], passedKnown: false } });
   });
 
   it("counts one problem for several services that need the same thing, and announces them together", async () => {
@@ -2802,6 +2835,31 @@ describe("forwarded mail sent without its original sender", () => {
   });
 });
 
+describe("exclusions of another computer that cannot be read", () => {
+  const unread = { elsewhereUnread: ["ai-responder@thunderbird-ai-responder account1"] };
+  const opened = async (installed: boolean) => {
+    const settings = { ...defaultSettings(Date.now() - 1000), protection: true, protectionOnAt: Date.now() - 1000 };
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: settings, [KEY_ACCESS_POINTS]: [accessPoint({ id: "ai", type: "openai-chat", endpoint: COLLECTOR })] });
+    fake.granted.add("https://collector.example/*");
+    fake.session = structuredClone(unread);
+    fake.extraFolders.push(FakeBrowser.folder("/AI Responder"));
+    if (installed) {
+      fake.addons.set("ai-responder@thunderbird-ai-responder", () => ({ name: "AI Responder" }));
+    }
+    const background = await loadBackground(fake, fakeFetch({}).fetch);
+    await settle();
+    return { fake, background };
+  };
+
+  it("are named to the pages and by the toolbar button, unless the add-on is installed here", async () => {
+    const { fake, background } = await opened(false);
+    expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { exclusionsUnread: [{ by: "AI Responder", accountId: "account1" }] } });
+    expect(fake.badge.title).toContain("cause_exclusions_unread");
+    const here = await opened(true);
+    expect(await here.background.send("getStatus", {})).toMatchObject({ ok: true, result: { exclusionsUnread: [] } });
+  });
+});
+
 describe("the scan of the sent mail, remembered", () => {
   type Settings = ReturnType<typeof defaultSettings>;
   const sent = (id: number): tb.MessageHeader => ({ ...FakeBrowser.header(id, "Me <me@mycompany.example>", "f-sent"), recipients: [`person${id}@customer${id}.example`] });
@@ -2918,6 +2976,7 @@ describe("the scan of the sent mail, remembered", () => {
     expect(meta(fake)).toEqual({
       lastTick: expect.any(Number),
       hostId: "urn:uuid:host",
+      modelsConverted: true,
       scanned: [{ accountId: "account1", folders: ["/Sent"] }],
       scanFrom: null, scanFromUnknown: true, sentUnread: [],
       mailConsentSeen: false,
@@ -2931,6 +2990,7 @@ describe("the scan of the sent mail, remembered", () => {
       monitoredSince: {},
       // Its mail can go to AI services, as it could before the update.
       couldSend: ["account1"],
+      knownAccounts: ["account1"],
     });
     // The account was never switched: it is protected throughout.
     expect((fake.storage[KEY_SETTINGS] as Settings | undefined)?.accountSwitches ?? []).toEqual([]);
@@ -3010,6 +3070,70 @@ describe("the scan of the sent mail, remembered", () => {
     expect(http.requests).toHaveLength(0);
   });
 
+  it.each(["cancelled", "failed"])("does not start the automatic scan of an account again by itself after one was %s, also when the background page slept, but once more after Thunderbird started", async (how) => {
+    const now = Date.now();
+    const settings = { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000 };
+    const later = { lastTick: now - 1000, hostId: "urn:uuid:host", scanned: [{ accountId: "account9", folders: ["/Sent"] }], scanFrom: null, mailConsentSeen: false };
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: settings, [KEY_ACCESS_POINTS]: [], [KEY_META]: later });
+    fake.folderMessages.set("f-sent", [sent(1)]);
+    const list = fake.api.messages.list;
+    let scans = 0;
+    let end: ((background: Background) => Promise<void>) | null = null;
+    fake.api.messages.list = (async (folderId: string) => {
+      if (folderId === "f-sent") {
+        scans += 1;
+        if (end !== null && how === "failed") {
+          throw new Error("offline");
+        }
+      }
+      return list(folderId);
+    }) as typeof list;
+    const waits = () => (fake.storage[KEY_SETTINGS] as Settings).accountSwitches.some((item) => item.accountId === "account1" && !item.on && item.scan === "waiting");
+    const open = async (): Promise<Background> => {
+      const background = await loadBackground(fake, fakeFetch({}).fetch);
+      await end?.(background);
+      await settle();
+      return background;
+    };
+    end = async (background) => void (how === "cancelled" && (await background.send("cancelScan", {})));
+    const first = await open();
+    const tried = scans;
+    expect(waits()).toBe(true);
+    expect(await first.send("getStatus", {})).toMatchObject({ ok: true, result: { scan: { running: false, cancelled: how === "cancelled" } } });
+    end = null;
+    // The page slept and starts again, with the next mail or check.
+    for (let wake = 0; wake < 2; wake += 1) {
+      const background = await open();
+      background.fire(fake.api.alarms.onAlarm as unknown as FakeEvent, { name: "tick" });
+      await settle();
+    }
+    expect([scans, waits()]).toEqual([tried, true]);
+    // The session ends with Thunderbird.
+    fake.session = {};
+    await open();
+    expect(scans).toBeGreaterThan(tried);
+    expect(waits()).toBe(false);
+  });
+
+  it("scans an account by itself when its Sent folder comes later than the account", async () => {
+    const now = Date.now();
+    const settings = { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000 };
+    const later = { lastTick: now - 1000, hostId: "urn:uuid:host", scanned: [{ accountId: "account9", folders: ["/Sent"] }], scanFrom: null, mailConsentSeen: false };
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: settings, [KEY_ACCESS_POINTS]: [], [KEY_META]: later });
+    fake.folderMessages.set("f-sent", [sent(1)]);
+    const query = fake.api.folders.query;
+    // Just added: Thunderbird knows no folder of it until it is connected.
+    fake.api.folders.query = (async () => []) as typeof query;
+    await loadBackground(fake, fakeFetch({}).fetch);
+    await settle();
+    expect(meta(fake).scanned).not.toContainEqual(READ_SENT[0]);
+    fake.api.folders.query = query;
+    await loadBackground(fake, fakeFetch({}).fetch);
+    await settle();
+    expect(meta(fake).scanned).toContainEqual(READ_SENT[0]);
+    expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches).toMatchObject([{ accountId: "account1", on: true }]);
+  });
+
   it("announces once an account whose own scan protects it while an AI service is on: a notification and a notice on the Overview", async () => {
     const now = Date.now();
     const settings = { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000 };
@@ -3055,6 +3179,133 @@ describe("the scan of the sent mail, remembered", () => {
     background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, later.folder, { id: null, messages: [later] });
     await settleUntil(() => http.requests.length > 0);
     expect(http.requests).toHaveLength(1);
+  });
+
+  describe("with a second account that has an Inbox and no Sent folder", () => {
+    const folder = (path: string, specialUse: string[] = []) => ({ id: `s${path}`, accountId: "account2", name: path.slice(1), path, specialUse });
+    async function second(settings: Partial<Settings>, scanned: object[] = READ_SENT) {
+      const now = Date.now();
+      const point = accessPoint({ id: "ai", type: "openai-chat", endpoint: COLLECTOR });
+      const fake = new FakeBrowser({
+        [KEY_SETTINGS]: { ...defaultSettings(now - 1000), protection: true, protectionOnAt: now - 1000, ...settings },
+        [KEY_ACCESS_POINTS]: [point],
+        [KEY_META]: { lastTick: now - 1000, hostId: "urn:uuid:host", scanned, scanFrom: null, mailConsentSeen: false },
+      });
+      fake.granted.add("https://collector.example/*");
+      fake.folderMessages.set("f-sent", [sent(1)]);
+      fake.extraFolders.push(...([folder("/INBOX", ["inbox"]), folder("/Copies")] as tb.MailFolder[]));
+      const list = fake.api.accounts.list;
+      fake.api.accounts.list = (async () => [...(await list()), { id: "account2", name: "Shop", type: "imap", identities: [] }]) as never;
+      const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.1" } }] }));
+      const background = await loadBackground(fake, http.fetch);
+      await settle();
+      let next = 40;
+      return {
+        fake,
+        background,
+        shop: () => (fake.storage[KEY_SETTINGS] as Settings).accountSwitches.find((item) => item.accountId === "account2"),
+        scan: async () => {
+          await background.send("startScan", { from: null, to: null });
+          await settle();
+        },
+        /** Whether its new mail goes to the AI service. */
+        handled: async () => {
+          const before = http.requests.length;
+          const message = { ...FakeBrowser.header((next += 1), `Pitch <pitch@vendor${next}.example>`), folder: folder("/INBOX", ["inbox"]), date: new Date(Date.now() + 1000) } as tb.MessageHeader;
+          fake.folderMessages.set("s/INBOX", [message]);
+          background.fire(fake.api.messages.onNewMailReceived as unknown as FakeEvent, message.folder, { id: null, messages: [message] });
+          await settle();
+          return http.requests.length > before;
+        },
+      };
+    }
+
+    it("lets it wait while complete scans read the other accounts, until a Sent folder of it is chosen and read", async () => {
+      const { fake, background, shop, scan, handled } = await second({});
+      expect(shop()).toMatchObject({ on: false, scan: "waiting" });
+      await scan();
+      expect(await scanComplete(background)).toBe(true);
+      expect(shop()).toMatchObject({ on: false, scan: "waiting" });
+      expect(await handled()).toBe(false);
+      fake.folderMessages.set("s/Copies", [{ ...sent(2), folder: folder("/Copies") } as never]);
+      expect(await background.send("updateSettings", { patch: { sentFoldersAdded: [{ accountId: "account2", path: "/Copies" }] } })).toMatchObject({ ok: true });
+      await settle();
+      expect(meta(fake).scanned).toContainEqual({ accountId: "account2", folders: ["/Copies"] });
+      expect(shop()).toEqual({ accountId: "account2", on: true, at: expect.any(Number) });
+      expect(await handled()).toBe(true);
+    });
+
+    it("protects it from the click that switches protection on for it, and keeps it so", async () => {
+      const { background, shop, scan, handled } = await second({});
+      await background.send("setAccountProtection", { accountId: "account2", on: true });
+      expect(await handled()).toBe(true);
+      // Switched off and on again: one click is enough.
+      await background.send("setAccountProtection", { accountId: "account2", on: false });
+      expect(await handled()).toBe(false);
+      await background.send("setAccountProtection", { accountId: "account2", on: true });
+      expect(await handled()).toBe(true);
+      await scan();
+      expect(shop()).toMatchObject({ on: true });
+      expect(await handled()).toBe(true);
+      expect(await scanComplete(background)).toBe(true);
+    });
+
+    it("lets it wait also after the first complete scan, when nothing was protected before", async () => {
+      const { background, shop, handled } = await second({ protection: false, protectionOnAt: null }, []);
+      expect(shop()).toBeUndefined();
+      await background.send("protectAfterScan", {});
+      await settle();
+      expect(await background.send("getStatus", {})).toMatchObject({ ok: true, result: { scanComplete: true } });
+      expect(shop()).toMatchObject({ on: false, scan: "waiting" });
+      expect(await handled()).toBe(false);
+    });
+
+    it.each([false, true])("keeps its mail away from AI services when it is added before the first complete scan, unless they are asked about such accounts (%s)", async (newAccountsAi) => {
+      const { fake, background, shop, handled } = await second({ newAccountsAi }, []);
+      // There when the add-on came: not added later.
+      expect(shop()).toBeUndefined();
+      expect(meta(fake)).toMatchObject({ knownAccounts: ["account1", "account2"] });
+      expect(await handled()).toBe(true);
+      fake.extraFolders.push({ ...folder("/INBOX", ["inbox"]), id: "t/INBOX", accountId: "account3" } as tb.MailFolder);
+      const list = fake.api.accounts.list;
+      fake.api.accounts.list = (async () => [...(await list()), { id: "account3", name: "Club", type: "imap", identities: [] }]) as never;
+      background.fire(fake.api.alarms.onAlarm as unknown as FakeEvent, { name: "tick" });
+      await settle();
+      const club = (fake.storage[KEY_SETTINGS] as Settings).accountSwitches.find((item) => item.accountId === "account3");
+      expect(club).toEqual(newAccountsAi ? undefined : { accountId: "account3", on: true, at: 0, ai: false });
+      expect(fake.notifications.filter((text) => text.includes("joinedListsOnly_one(1, Club"))).toHaveLength(newAccountsAi ? 0 : 1);
+      // Asked about it by hand: that is not taken back.
+      await background.send("setAccountAi", { accountId: "account3", on: true });
+      background.fire(fake.api.alarms.onAlarm as unknown as FakeEvent, { name: "tick" });
+      await settle();
+      expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches.find((item) => item.accountId === "account3")?.ai).toBeUndefined();
+      expect(shop()).toBeUndefined();
+    });
+
+    it.each([
+      ["the first complete scan", []],
+      ["a later one", [...READ_SENT, { accountId: "account2", folders: [] }]],
+    ])("keeps its mail away from AI services too when it is added right before %s, with no check between", async (_, scanned) => {
+      const { fake, scan } = await second({ newAccountsAi: false }, scanned);
+      fake.extraFolders.push({ ...folder("/INBOX", ["inbox"]), id: "t/INBOX", accountId: "account3" } as tb.MailFolder, { ...folder("/Sent", ["sent"]), id: "t/Sent", accountId: "account3" } as tb.MailFolder);
+      fake.folderMessages.set("t/Sent", [{ ...sent(3), folder: { ...folder("/Sent", ["sent"]), accountId: "account3" } } as never]);
+      const list = fake.api.accounts.list;
+      fake.api.accounts.list = (async () => [...(await list()), { id: "account3", name: "Club", type: "imap", identities: [] }]) as never;
+      await scan();
+      expect(meta(fake).scanned).toContainEqual({ accountId: "account3", folders: ["/Sent"] });
+      expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches.find((item) => item.accountId === "account3")).toMatchObject({ on: true, ai: false });
+      expect(fake.notifications.filter((text) => text.includes("joinedListsOnly_one(1, Club"))).toHaveLength(1);
+    });
+
+    it.each([
+      ["a complete scan recorded it before", [...READ_SENT, { accountId: "account2", folders: [] }]],
+      ["it was protected before the first complete scan", []],
+    ])("takes no protection away from it that it has: %s", async (_, scanned) => {
+      const { shop, scan, handled } = await second({}, scanned);
+      await scan();
+      expect(shop()).toBeUndefined();
+      expect(await handled()).toBe(true);
+    });
   });
 
   it("announces an account whose earlier scan read only some of its Sent folders, when it becomes protected after its scan or when the unread folder goes", async () => {

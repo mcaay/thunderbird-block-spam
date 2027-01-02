@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actsOnUnknownSenders, findProblems, protectionState, remedyFor, scanIsComplete, scanStep, unknownSenderEffects, UnresolvedForwardIndex } from "../../src/core/problems";
+import { actsOnUnknownSenders, findProblems, folderMissing, missingFolders, protectionState, remedyFor, scanIsComplete, scanStep, unknownSenderEffects, UnresolvedForwardIndex } from "../../src/core/problems";
 import type { AccountFacts, ProblemInput } from "../../src/core/problems";
 import { defaultSettings } from "../../src/core/settings";
 import { accessPoint } from "../helpers/harness";
@@ -258,6 +258,62 @@ describe("problems that keep protection from working as set up", () => {
       }),
     );
     expect(problems.map((problem) => problem.kind)).toEqual(["before-scan", "no-junk", "attention", "ai-down", "no-screening"]);
+  });
+});
+
+describe("folders that are gone or could not be read", () => {
+  const at = (path: string, accountId = "work") => ({ accountId, path });
+  const known = (...paths: string[]) => account("work", { folders: ["/INBOX", ...paths].map((path) => ({ path })) });
+  const on = { ...defaultSettings(NOW), protection: true };
+
+  it("says that a folder is gone only when the folders of its account are known", () => {
+    expect(folderMissing(known("/Clients"), at("/Clients"))).toBe(false);
+    expect(folderMissing(known(), at("/Clients"))).toBe(true);
+    expect(folderMissing(account("work"), at("/Clients"))).toBe(false);
+    expect(folderMissing(account("work", { folders: null }), at("/Clients"))).toBe(false);
+    expect(folderMissing(account("work", { folders: [], foldersUnread: true }), at("/Clients"))).toBe(false);
+  });
+
+  it("names a chosen folder that is gone where that changes something", () => {
+    const settings = { ...on, monitoredFoldersAdded: [at("/Clients"), at("/INBOX")], sentFoldersAdded: [at("/Old"), at("/Copies")], screeningFolders: [at("/Screening")] };
+    const accounts = [known("/Copies")];
+    const clients = { ...at("/Clients"), list: "monitored" };
+    const old = { ...at("/Old"), list: "sent" };
+    expect(missingFolders(settings, accounts)).toEqual([clients, old]);
+    expect(findProblems(input({ settings, accounts }))).toEqual([{ kind: "folder-missing", folders: [clients, old] }]);
+    // The screening folder is missed while mail is to go there.
+    expect(missingFolders({ ...settings, noVerdictAction: "screening" }, accounts)).toContainEqual({ ...at("/Screening"), list: "screening" });
+    // An account without protection misses only the folder its contacts come from; a Sent folder taken off again is not missed.
+    const off = { ...settings, noVerdictAction: "screening" as const, accountSwitches: [{ accountId: "work", on: false, at: 1 }] };
+    expect(missingFolders(off, accounts)).toEqual([old]);
+    expect(missingFolders({ ...off, sentFoldersRemoved: [at("/Old")] }, accounts)).toEqual([]);
+    // A folder of an account that is gone belongs to no account there is.
+    expect(missingFolders({ ...on, monitoredFoldersAdded: [at("/Clients", "gone")] }, accounts)).toEqual([]);
+  });
+
+  it("names a folder the last check could not read while it is still one to read", () => {
+    const inbox = { ...at("/INBOX"), list: "monitored" as const, last: 5 };
+    const sentUnread = { ...at("/Sent"), list: "sent" as const, last: null };
+    const unreadFolders = [inbox, sentUnread];
+    const problems = (partial: Partial<ProblemInput>) => findProblems(input({ settings: on, accounts: [known("/Sent")], unreadFolders, ...partial }));
+    expect(problems({})).toEqual([{ kind: "folder-unread", folders: unreadFolders }]);
+    // Nothing is checked while protection is off; the Sent folders are read all the same.
+    expect(problems({ settings: { ...on, protection: false } })).toEqual([{ kind: "folder-unread", folders: [sentUnread] }]);
+    expect(problems({ settings: { ...on, accountSwitches: [{ accountId: "work", on: false, at: 1 }], sentFoldersRemoved: [at("/Sent")] } })).toEqual([]);
+    // One that is gone is not one that could not be read, and an account that is gone has none.
+    expect(problems({ accounts: [known()] })).toEqual([{ kind: "folder-unread", folders: [inbox] }]);
+    expect(problems({ accounts: [account("other")] })).toEqual([]);
+  });
+
+  it("names exclusions of another computer that cannot be read, where they hold mail back", () => {
+    const exclusionsUnread = [{ by: "AI Responder", accountId: "work" }, { by: "AI Responder", accountId: "shop" }, { by: "AI Translator", accountId: "gone" }];
+    const accounts = [account("work"), account("shop")];
+    const problems = (partial: Partial<ProblemInput>) => findProblems(input({ settings: on, accounts, exclusionsUnread, ...partial }));
+    expect(problems({ accessPoints: [accessPoint()] })).toEqual([{ kind: "exclusions-unread", items: exclusionsUnread.slice(0, 2) }]);
+    expect(problems({ settings: { ...on, noVerdictAction: "junk" } })).toEqual([{ kind: "exclusions-unread", items: exclusionsUnread.slice(0, 2) }]);
+    expect(problems({ accessPoints: [accessPoint()], settings: { ...on, accountSwitches: [{ accountId: "shop", on: false, at: 1 }] } })).toEqual([{ kind: "exclusions-unread", items: exclusionsUnread.slice(0, 1) }]);
+    // Nothing acts on unknown senders: nothing is held back.
+    expect(problems({})).toEqual([]);
   });
 });
 

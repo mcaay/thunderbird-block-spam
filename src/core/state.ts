@@ -96,6 +96,8 @@ export interface Meta {
   modelsConverted: true;
   /** See AppState.unreadFolders. Missing while every folder could be read. */
   unreadFolders?: readonly UnreadFolder[];
+  /** See AppState.knownAccounts. Missing in meta stored before it. */
+  knownAccounts?: readonly string[];
 }
 
 /** The folders a check could not read, read leniently: what is none is left out. They only make a warning, and the next check finds them anew. */
@@ -262,6 +264,11 @@ export class AppState {
    * sent before, for example one that waits again because a new Sent folder came.
    */
   couldSend: string[];
+  /**
+   * The accounts there were at some check, so that one that comes before the first complete scan is known as added
+   * later (see Settings.newAccountsAi). Null until the first check: whatever there is then was there before.
+   */
+  knownAccounts: readonly string[] | null;
   /** Set when a white list entry was added. Cleared by the screening sweep. */
   whiteAdded = false;
 
@@ -350,6 +357,7 @@ export class AppState {
     this.screeningSince = parts.meta.screeningSince;
     this.monitoredSince = parts.meta.monitoredSince;
     this.couldSend = parts.meta.couldSend;
+    this.knownAccounts = parts.meta.knownAccounts ?? null;
     this.processed ={ in: parts.processedIn, sent: parts.processedSent };
     this.logMeta = parts.logMeta;
     this.lastLogChunk = parts.lastLogChunk;
@@ -462,6 +470,7 @@ export class AppState {
         couldSend: record.couldSend === undefined ? couldSendBefore(scanned, settings, accountIdList(record.joinedAi)) : accountIdList(record.couldSend),
         modelsConverted: true,
         unreadFolders: unreadFoldersFrom(record.unreadFolders),
+        ...(record.knownAccounts === undefined ? {} : { knownAccounts: accountIdList(record.knownAccounts) }),
       };
       // Taken once from what is stored now and kept: the switches change, and with them what it would be taken as.
       if (record.scanned === undefined || record.couldSend === undefined || !modelsConverted) {
@@ -975,6 +984,7 @@ export class AppState {
       couldSend: this.couldSend,
       modelsConverted: true,
       ...(this.unreadFolders.length === 0 ? {} : { unreadFolders: this.unreadFolders }),
+      ...(this.knownAccounts === null ? {} : { knownAccounts: this.knownAccounts }),
       ...changes,
     };
   }
@@ -1000,6 +1010,15 @@ export class AppState {
       await this.saveMeta();
     }
     return fresh;
+  }
+
+  /** Remembers these accounts, see knownAccounts. Stored only when one of them is new. */
+  async noteAccounts(accountIds: readonly string[]): Promise<void> {
+    const known = this.knownAccounts ?? [];
+    if (this.knownAccounts === null || accountIds.some((accountId) => !known.includes(accountId))) {
+      this.knownAccounts = [...new Set([...known, ...accountIds])];
+      await this.saveMeta();
+    }
   }
 
   /** Remembers that these accounts could send from now on, see couldSend. Stored only when one of them is new. */

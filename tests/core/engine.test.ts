@@ -5,7 +5,7 @@ import { SENT_HEADERS_MS } from "../../src/core/learning";
 import { DIAGNOSTICS } from "../../src/core/diagnostics";
 import type { ScanProgress } from "../../src/core/engine";
 import { withAccountAi } from "../../src/core/folders";
-import { KEY_ENTRIES } from "../../src/core/keys";
+import { KEY_ENTRIES, KEY_META } from "../../src/core/keys";
 import { parseSender } from "../../src/core/address";
 import { targetDigest } from "../../src/core/learning";
 import { logEntry } from "../../src/core/log";
@@ -852,6 +852,50 @@ describe("a monitored folder that is removed", () => {
   });
 });
 
+describe("folders a check cannot read", () => {
+  it("are kept with the time they were last read until a check reads them, one that is gone is not among them", async () => {
+    const h = await harness();
+    h.protect();
+    await h.engine.tick();
+    const last = h.clock.now;
+    h.state.settings.monitoredFoldersAdded = [{ accountId: "account1", path: "/Gone" }];
+    const since = h.mail.messagesSince.bind(h.mail);
+    let offline = true;
+    h.mail.messagesSince = (folder, from, until) => {
+      if (offline && folder.accountId === "account1" && [INBOX1.path, SENT1.path].includes(folder.path)) {
+        throw new Error("offline");
+      }
+      return since(folder, from, until);
+    };
+    for (let check = 0; check < 2; check += 1) {
+      h.clock.now += 5 * MINUTE;
+      await h.engine.tick();
+      expect(h.state.unreadFolders).toHaveLength(2);
+      // The Sent folder was last read by the check before it failed, and so was the Inbox: the time does not move.
+      expect(h.state.unreadFolders).toContainEqual({ ...INBOX1, list: "monitored", last });
+      expect(h.state.unreadFolders).toContainEqual({ ...SENT1, list: "sent", last });
+    }
+    // Stored: the background page is unloaded between checks.
+    expect((await reload(h.store, h.clock.now)).unreadFolders).toEqual(h.state.unreadFolders);
+    // Nothing of the Inbox is checked while protection is off; the Sent folders are.
+    h.state.settings.protection = false;
+    await h.engine.tick();
+    expect(h.state.unreadFolders.map((folder) => folder.list)).toEqual(["sent"]);
+    offline = false;
+    h.state.settings.protection = true;
+    await h.engine.tick();
+    expect(h.state.unreadFolders).toEqual([]);
+    expect(h.state.meta.unreadFolders).toBeUndefined();
+  });
+
+  it("are read leniently from the storage, as the warning they are", async () => {
+    const h = await harness();
+    await h.engine.tick();
+    h.store.data[KEY_META] = { ...(h.store.data[KEY_META] as object), unreadFolders: [{ ...INBOX1, list: "monitored", last: "x" }, { path: "/x" }, 5, { ...SENT1, list: "other" }] };
+    expect((await reload(h.store, h.clock.now)).unreadFolders).toEqual([{ ...INBOX1, list: "monitored", last: null }]);
+  });
+});
+
 describe("a decision whose write fails", () => {
   /** Fails every write of the log while `failing.on` is set. */
   function failLogWrites(h: Harness): { on: boolean } {
@@ -1413,6 +1457,19 @@ describe("screening sweep", () => {
     expect(h.mail.ids(SCREEN1)).toEqual([blocked.id, trusted.id, forward.id, unknown.id]);
     expect(h.mail.ids(INBOX1)).toEqual([alone.id]);
     expect(h.log().map((entry) => entry.copy)).toEqual([await processedId(alone)]);
+  });
+
+  it("releases a forward whose original sender is trusted although it names one of the user's own addresses, on whatever list that is", async () => {
+    for (const list of ["white", "black"] as const) {
+      const h = await screening();
+      h.state.addEntry({ list, kind: "address", value: "me@mycompany.example", scope: "all", source: "manual" }, 1);
+      h.state.settings.forwardingMailboxes = ["office@forwarder.example"];
+      h.state.refreshDerived();
+      const forward = h.mail.put(SCREEN1, { author: "office@forwarder.example", headers: { "x-original-from": ["anna@customer.example, me@mycompany.example"] } });
+      await h.engine.learnFromSend("account1", ["sales@customer.example"]);
+      expect(h.mail.ids(INBOX1)).toEqual([forward.id]);
+      expect(h.log()).toMatchObject([{ outcome: "released", sender: "anna@customer.example" }]);
+    }
   });
 
   it("leaves a message in screening whose other author was blocked while the folder was read", async () => {
@@ -2000,6 +2057,29 @@ describe("test tools", () => {
     expect(await h.engine.scoreSelected([kept, asked], { eligible: new Set([asked.id]) })).toEqual({ scored: 1, failed: 1 });
     expect(h.ai.calls.map((call) => call.payload.split("\n")[0])).toEqual(["From: other@outreach.example"]);
     expect(h.log()[0]).toMatchObject({ test: true, outcome: "no-verdict", reason: "ai-off-account", sender: "cold@outreach.example" });
+  });
+
+  it("sends no message whose sender could not be read, and says so in the Log", async () => {
+    const h = await harness();
+    h.state.accessPoints = [accessPoint()];
+    h.ai.replies["*"] = 0.1;
+    const parse = h.mail.parseAddresses.bind(h.mail);
+    h.mail.parseAddresses = async (raw) => (raw.includes("broken") ? Promise.reject(new Error("parser failed")) : parse(raw));
+    const broken = h.mail.put(INBOX1, { author: "broken" });
+    // A wrapped forward: the part that names its original sender cannot be read.
+    h.state.settings.forwardingMailboxes = ["office@forwarder.example"];
+    h.state.refreshDerived();
+    const forward = h.mail.put(INBOX1, { author: "office@forwarder.example" });
+    h.mail.forwardTexts = async () => Promise.reject(new Error("offline"));
+    const other = h.mail.put(INBOX1, { author: "x@unknown.example" });
+    expect(await h.engine.scoreSelected([broken, forward, other])).toEqual({ scored: 1, failed: 2 });
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.log()).toMatchObject([
+      { test: true, outcome: "no-verdict", reason: "unreadable", sender: "", via: "" },
+      { test: true, outcome: "no-verdict", reason: "unreadable", sender: "", via: "office@forwarder.example" },
+      { test: true, outcome: "passed", sender: "x@unknown.example" },
+    ]);
+    expect(h.log()[0]?.sentTo).toBeUndefined();
   });
 
   it("keeps a forward whose original sender cannot be found away from AI services in a test, when the user chose so, also meanwhile", async () => {

@@ -157,8 +157,8 @@ export function sentFolders(account: AccountView, settings: Settings): FolderRef
 }
 
 /**
- * The accounts that wait for a scan and have an Inbox and no Sent folder, after the added and removed lists: a scan
- * reads nothing of them, so they wait until a Sent folder of theirs is chosen and read, or they are protected without it.
+ * Of these accounts, those with an Inbox and no Sent folder, after the added and removed lists: a scan reads nothing of
+ * them. One that waits does so until a Sent folder of it is chosen and read, or it is protected without the scan.
  */
 export function waitingWithoutSent(model: Model, accountIds: readonly string[]): string[] {
   const settings = model.settings;
@@ -167,7 +167,6 @@ export function waitingWithoutSent(model: Model, accountIds: readonly string[]):
   }
   return accountIds.filter((accountId) => {
     const account = model.accounts.find((candidate) => candidate.id === accountId);
-    // An account without a Sent folder is protected like any other; the scan only says that nobody is learned from it.
     return account !== undefined && account.inboxes.length > 0 && sentFolders(account, settings).length === 0;
   });
 }

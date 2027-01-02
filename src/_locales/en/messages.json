@@ -491,6 +491,9 @@
   "warnUnreadStart": {
     "message": "It is tried again when Thunderbird starts, because the check every 5 minutes is switched off."
   },
+  "warnExclusionsUnread": {
+    "message": "The exclusions from AI made on another computer could not be read: $1. Until they can, mail from unknown senders in such an account goes to no AI service and stays where it is. Block Spam tries again by itself. If this does not go away, change an exclusion in that add-on on the other computer, so that it writes its list anew."
+  },
   "openPane": {
     "message": "Open $1"
   },
@@ -568,6 +571,9 @@
   },
   "cause_folder_unread": {
     "message": "a folder could not be read"
+  },
+  "cause_exclusions_unread": {
+    "message": "exclusions from another computer could not be read"
   },
   "chooseScreening": {
     "message": "Set up the folder"
@@ -920,11 +926,20 @@
   "scanNoSentFolder_many": {
     "message": "Thunderbird knows no Sent folder of $2, so the people you write to from them are not learned. If you send mail from them, choose their Sent folders under $3, $4, and scan again."
   },
+  "scanNoSentWaits_one": {
+    "message": "$2 is not protected yet: Thunderbird knows no Sent folder of it, so no scan can learn whom you write to from it. Its new mail is not checked, sent to an AI service or moved until you choose that folder under $3, $4, or protect the account without the scan."
+  },
+  "scanNoSentWaits_few": {
+    "message": "$2 are not protected yet: Thunderbird knows no Sent folder of them, so no scan can learn whom you write to from them. Their new mail is not checked, sent to an AI service or moved until you choose their Sent folders under $3, $4, or protect the accounts without the scan."
+  },
+  "scanNoSentWaits_many": {
+    "message": "$2 are not protected yet: Thunderbird knows no Sent folder of them, so no scan can learn whom you write to from them. Their new mail is not checked, sent to an AI service or moved until you choose their Sent folders under $3, $4, or protect the accounts without the scan."
+  },
   "newAccountsAiLabel": {
     "message": "Ask AI services about mail of accounts I add later"
   },
   "newAccountsAiHint": {
-    "message": "Off: an account you add after the first complete scan of your sent mail is protected with your lists only, and Block Spam says how to ask AI services about its mail. About the mail of an account added earlier they are asked as about the others."
+    "message": "Off: an account you add later is protected with your lists only, and Block Spam says how to ask AI services about its mail. Nothing changes for the accounts you have now."
   },
   "joinedListsOnly_one": {
     "message": "Block Spam now protects $2 with your lists only. To ask AI services about its mail, tick “$3” under its name on $4."
@@ -1849,6 +1864,9 @@
   },
   "reason_unreadable": {
     "message": "Thunderbird could not read the message, so it was left where it is and not sent to an AI service"
+  },
+  "reason_arrival_unread": {
+    "message": "Thunderbird could not read the headers of this message, which say when it arrived, so it is not known whether it came after protection was switched on. It was left where it is and not sent to an AI service"
   },
   "reason_several_authors": {
     "message": "The message names several senders, one of them on a list, so it was left where it is and not sent to an AI service"

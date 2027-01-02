@@ -359,7 +359,7 @@ export function overviewSection(shell: Shell): Section {
             ? []
             : [scanning ? tn("warnScanWaitingRunning", waiting.length, waiting.join(", ")) : tn("warnScanWaiting", waiting.length, waiting.join(", "))]),
           ...(nothing.length === 0 ? [] : [tn("scanNothingFound", nothing.length, nothing.join(", "))]),
-          ...(noSentNames.length === 0 ? [] : [tn("scanNoSentFolder", noSentNames.length, noSentNames.join(", "), t("catLearning"), t("sentFoldersTitle"))]),
+          ...(noSentNames.length === 0 ? [] : [tn("scanNoSentWaits", noSentNames.length, noSentNames.join(", "), t("catLearning"), t("sentFoldersTitle"))]),
         ].join(" ");
         const scanButton: HTMLButtonElement = button(t(nothing.length > 0 || noSent.length > 0 ? "scanAgain" : "scanStart"), () => void whileBusy(scanButton, () => guard(startFullScan)));
         scanButton.dataset.focus = "scan-first";
@@ -437,6 +437,9 @@ export function overviewSection(shell: Shell): Section {
           .join("; ");
         const text = `${t("warnFolderUnread", names)} ${t(current.settings.periodicCheck ? "warnUnreadPeriodic" : "warnUnreadStart")}`;
         bars.push(warning("folder-unread", text, [text], null));
+      } else if (problem.kind === "exclusions-unread") {
+        const text = t("warnExclusionsUnread", problem.items.map((item) => `${item.by} (${isolated(accountName(current, item.accountId))})`).join(", "));
+        bars.push(warning("exclusions-unread", text, [text], null));
       } else if (problem.kind === "attention") {
         const points = current.accessPoints.filter((item) => problem.accessPointIds.includes(item.id));
         const [first] = points;

@@ -286,7 +286,7 @@ export function logSection(): Section {
       const found = entry.detail === "" ? [] : [t(decisionOf(entry) === REASONS.senderFailedUnsure ? "logCheckFound" : "logServerFound", isolated(entry.detail))];
       return [reason, ...found, ...(entry.moveError === undefined ? [] : [isolated(entry.moveError)])];
     }
-    if (entry.reason === REASONS.unreadable && !entry.test && entry.detail !== "") {
+    if ((entry.reason === REASONS.unreadable || entry.reason === REASONS.arrivalUnread) && !entry.test && entry.detail !== "") {
       // Why Thunderbird did not give the message, at its last try. A test of it tries once, and its detail is the requests.
       return [reason, entry.detail === UNREADABLE_TIMEOUT ? t("logUnreadableTimeout") : t("logUnreadableError", isolated(entry.detail))];
     }
