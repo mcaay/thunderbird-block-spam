@@ -72,6 +72,25 @@ function outputOf(answer: unknown): unknown {
   return said.output;
 }
 
+/** What Thunderbird itself says when nobody listens under the id of the bridge. */
+const isNotThere = (error: unknown): boolean => /receiving end does not exist/i.test(error instanceof Error ? error.message : String(error));
+
+/**
+ * Asks the bridge. What it throws is the text of another add-on, which can quote the mail: it goes to the console, and a
+ * fixed text says that there was no answer.
+ */
+async function askBridge(ask: AskClaude, question: Parameters<AskClaude>[0]): Promise<unknown> {
+  try {
+    return await ask(question);
+  } catch (error) {
+    if (isNotThere(error)) {
+      throw error;
+    }
+    console.warn("Block Spam: AI Subscription Bridge failed", error);
+    throw new AccessPointError("transient", DIAGNOSTICS.answerError);
+  }
+}
+
 /** What is asked of the bridge cannot be taken back: it is only no longer waited for once the signal fires. */
 function untilAborted<T>(signal: AbortSignal, asked: Promise<T>): Promise<T> {
   return Promise.race([asked, new Promise<never>((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("timeout"))))]);
@@ -85,9 +104,9 @@ async function getReady(ask: AskClaude, signal: AbortSignal): Promise<void> {
   for (let look = 1; ; look += 1) {
     let answer: unknown;
     try {
-      answer = await ask(READY);
+      answer = await askBridge(ask, READY);
     } catch (error) {
-      if (!/receiving end does not exist/i.test(error instanceof Error ? error.message : String(error))) {
+      if (!isNotThere(error)) {
         throw error;
       }
       if (look === LOOKS) {
@@ -118,7 +137,7 @@ export async function scoreClaudeCode(
   await withAnswerTime(deps, (signal) => untilAborted(signal, getReady(deps.askClaude, signal)));
   const spent = performance.now() - started;
   await confirmSend(deps.beforeSend);
-  const answer = await withAnswerTime(deps, (signal) => untilAborted(signal, deps.askClaude(question)), spent);
+  const answer = await withAnswerTime(deps, (signal) => untilAborted(signal, askBridge(deps.askClaude, question)), spent);
   const score = parseProbability(asObject(outputOf(answer))?.probability);
   if (score === null) {
     throw new AccessPointError("setup", DIAGNOSTICS.notProbability);

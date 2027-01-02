@@ -168,6 +168,34 @@ describe("the Claude subscription", () => {
     expect(types()).toEqual(["ready"]);
   });
 
+  it("keeps what the other add-on throws out of the failure, and writes it to the console", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const quoting = (): never => {
+      throw new Error("claude failed for: From: a@b.example");
+    };
+    for (const atReady of [true, false]) {
+      const { ai } = setUp(quoting);
+      const failing = createAi({
+        fetch: async () => missing(),
+        askClaude: async () => quoting(),
+        now: () => 0,
+        answerSeconds: () => 15,
+        persist: async () => undefined,
+        hasHostPermission: async () => true,
+        maySendMail: async () => true,
+        destinationApproved: () => true,
+      });
+      expect(await failure((atReady ? failing : ai).score(point(), PROMPT, PAYLOAD))).toMatchObject({ kind: "transient", message: DIAGNOSTICS.answerError });
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]?.[1])).toContain("a@b.example");
+      warn.mockClear();
+    }
+    // A bridge that is switched off between the two questions: Thunderbird says it, and no connection was found.
+    expect((await failure(setUp(missing).ai.score(point(), PROMPT, PAYLOAD))).message).toMatch(/^network error: /);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
   it("gives up when no answer comes in time", async () => {
     const { ai } = setUp(() => new Promise(() => undefined));
     const failed = failure(ai.score(point(), PROMPT, PAYLOAD));
