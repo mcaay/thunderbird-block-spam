@@ -72,6 +72,11 @@ export interface CommandPlan {
    */
   forgedTargets: string[];
   /**
+   * The messages a block command is to move whose sender it lists nowhere, each with why and for whom (the value its
+   * line names, "" for the user's own). What became of each move is known only afterwards (CommandOutcome.movedIds).
+   */
+  unlisted: { kind: "own" | "failed" | "unread" | "forged"; value: string; messageId: number }[];
+  /**
    * A domain command on a sender of one of the user's own domains: only the address was blocked, never the domain.
    * In order, without duplicates.
    */
@@ -207,6 +212,7 @@ export function applyCommand(
     forgedSpared: [],
     movedForged: 0,
     forgedTargets: [],
+    unlisted: [],
     ownDomain: [],
     entriesChanged: false,
     undo: { remove: [], restore: [], written: [] },
@@ -230,6 +236,7 @@ export function applyCommand(
         plan.ignoredOwn += 1;
       } else if (item.location !== "junk") {
         plan.movedOwn += 1;
+        plan.unlisted.push({ kind: "own", value: "", messageId: item.message.id });
         plan.moves.push(item.message);
       }
       continue;
@@ -261,6 +268,7 @@ export function applyCommand(
         said.push(sender.address);
       }
       if (item.location !== "junk") {
+        plan.unlisted.push({ kind: item.effective.unread === true ? "unread" : "failed", value: sender.address, messageId: item.message.id });
         plan.moves.push(item.message);
       }
       continue;
@@ -279,6 +287,7 @@ export function applyCommand(
         }
         if (moved) {
           plan.movedForged += 1;
+          plan.unlisted.push({ kind: "forged", value, messageId: item.message.id });
         }
       }
       if (item.location !== "junk") {

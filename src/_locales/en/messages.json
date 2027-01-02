@@ -1727,6 +1727,9 @@
   "notifyUnreadSender": {
     "message": "The headers of this message could not be read: it was moved to Spam, and $1 stays on the white list."
   },
+  "notifyUnreadSenderKept": {
+    "message": "The headers of this message could not be read. $1 stays on the white list."
+  },
   "logTitleForgedTrustDomain": {
     "message": "The receiving server says this message was not sent by $1: trusting the domain also keeps forged mail from it out of Spam."
   },
@@ -1768,6 +1771,9 @@
   },
   "notifyFailedSender": {
     "message": "The receiving server did not confirm that $1 sent this message: it was moved to Spam, and $1 stays on the white list."
+  },
+  "notifyFailedSenderKept": {
+    "message": "The receiving server did not confirm that $1 sent this message. $1 stays on the white list."
   },
   "logTitle_move_junk_failed": {
     "message": "The receiving server did not confirm that $1 sent this message: only the message is moved to the Spam folder, and $1 stays on the white list."

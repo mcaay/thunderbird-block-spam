@@ -172,6 +172,8 @@ export interface CommandUndo {
 export interface CommandOutcome {
   plan: CommandPlan;
   moved: number;
+  /** The messages that were moved, by the ids they had before. What a command says it moved is read from here, not from the plan. */
+  movedIds: number[];
   failures: string[];
   undo: CommandUndo;
 }
@@ -1918,7 +1920,7 @@ export class Engine {
     // The plan holds what the command changed on the lists, read in the same turn as the change: a change made while
     // the entries are stored or the messages moved is never taken for the command's own.
     const plan = applyCommand(state, command, selected, context.own, now(), anyway);
-    const outcome: CommandOutcome = { plan, moved: 0, failures: [], undo: { ...plan.undo, moves: [] } };
+    const outcome: CommandOutcome = { plan, moved: 0, movedIds: [], failures: [], undo: { ...plan.undo, moves: [] } };
     if (plan.entriesChanged) {
       // Entries that cannot be stored are put back, and nothing is moved: the command did not happen.
       await state.saveEntriesOrPutBack(heldBefore(plan.undo));
@@ -1951,6 +1953,7 @@ export class Engine {
         try {
           const changed = await moveMessages(mail, batch, target, read);
           outcome.moved += batch.length;
+          outcome.movedIds.push(...batch.map((message) => message.id));
           for (const origin of origins) {
             if (origin.from !== null) {
               const readBefore = read !== null && changed.has(origin.id) ? { readBefore: !read } : {};

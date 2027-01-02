@@ -1727,6 +1727,9 @@
   "notifyUnreadSender": {
     "message": "Nie udało się odczytać nagłówków tej wiadomości: trafiła do Spamu, a $1 zostaje na białej liście."
   },
+  "notifyUnreadSenderKept": {
+    "message": "Nie udało się odczytać nagłówków tej wiadomości. $1 zostaje na białej liście."
+  },
   "logTitleForgedTrustDomain": {
     "message": "Serwer odbiorczy twierdzi, że ta wiadomość nie pochodzi od $1: zaufanie do domeny sprawi też, że podrobiona poczta z niej nie trafi do Spamu."
   },
@@ -1768,6 +1771,9 @@
   },
   "notifyFailedSender": {
     "message": "Serwer odbiorczy nie potwierdził, że tę wiadomość wysłał $1: trafiła do Spamu, a $1 zostaje na białej liście."
+  },
+  "notifyFailedSenderKept": {
+    "message": "Serwer odbiorczy nie potwierdził, że tę wiadomość wysłał $1. $1 zostaje na białej liście."
   },
   "logTitle_move_junk_failed": {
     "message": "Serwer odbiorczy nie potwierdził, że tę wiadomość wysłał $1: tylko ona trafi do Spamu, a $1 zostaje na białej liście."
