@@ -657,7 +657,7 @@ h2 > .state {
 
 /* The gap between two accounts is clearly larger than any gap inside one, so that it is plain which menu belongs to which. */
 .account-block + .account-block {
-  margin-top: 28px;
+  margin-top: 42px;
 }
 
 /* The line that stands in for the row with the menu, while no folder is left to add, has the height and the margins of that row. */
