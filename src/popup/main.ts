@@ -42,6 +42,8 @@ const selectionBox = h("section", { class: "selection" });
 const recentBox = h("section", { class: "recent" });
 const scoreBox = h("div", { class: "score" });
 const footer = h("section", { class: "footer" });
+/** Everything between the header and the footer: it scrolls when the popup is too low for it, and they stay in view. */
+const middle = h("div", { class: "middle" });
 /**
  * The last block or trust command that can be taken back: the one a button of this
  * popup just ran, or the one a shortcut or the context menu ran before the popup was
@@ -769,7 +771,7 @@ async function draw(): Promise<void> {
     // A scan that is running is said to be running: "scan first" is true only before it.
     const scanning = status.scan?.running === true;
     replace(
-      content,
+      middle,
       commandBox,
       h(
         "section",
@@ -780,6 +782,7 @@ async function draw(): Promise<void> {
       ),
       selectionBox,
     );
+    replace(content, middle);
     await drawSelection(tabId, true);
     return;
   }
@@ -806,7 +809,8 @@ async function draw(): Promise<void> {
           ),
           button(t("popupShowProblems"), () => void openSettings({ pane: "overview", logKey: null }), "small"),
         );
-  replace(content, notice, commandBox, selectionBox, recentBox, footer);
+  replace(middle, notice, commandBox, selectionBox, recentBox);
+  replace(content, middle, footer);
   drawRecent();
   await drawSelection(tabId);
 }

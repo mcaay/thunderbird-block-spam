@@ -18,8 +18,9 @@
 
 /*
  * Thunderbird shows at most 600 pixels of a popup. When there is more to show than
- * that, only the list of the last decisions scrolls: the state, the buttons for the
- * selected message and the footer stay where they are.
+ * that, the list of the last decisions gives way first, down to about two of them,
+ * and scrolls. When that is not enough (a warning and a result at once), everything
+ * between the header and the footer scrolls: these two always stay in view.
  */
 body {
   display: flex;
@@ -45,15 +46,25 @@ header {
   min-height: 0;
 }
 
-#content > section {
+#content > section,
+.middle > section {
   flex: none;
 }
 
-#content > section.recent {
+.middle {
   display: flex;
   flex: 0 1 auto;
   flex-direction: column;
   min-height: 0;
+  overflow-y: auto;
+}
+
+/* One or two decisions, and the line that there are none, always have their whole height. A longer list keeps its heading and about two rows. */
+.middle > section.recent:has(.decisions > :nth-child(3)) {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: calc(39px + 8em);
 }
 
 .recent > .decisions {
