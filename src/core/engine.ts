@@ -679,6 +679,7 @@ export class Engine {
             note(point, false);
             guard.sending?.();
           },
+          calledOff: async () => guard.calledOff?.(),
           answered: () => {
             note(point, true);
             guard.answered?.();

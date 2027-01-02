@@ -126,6 +126,8 @@ export interface SendGuard {
   beforeSend(checks: () => Promise<void>): Promise<boolean>;
   /** Told when a request that `beforeSend` let go is handed to the network. */
   sending?(): void;
+  /** Told when a request that `beforeSend` let go is called off before anything of it was sent: the reservation goes back. */
+  calledOff?(): Promise<void>;
   /** Told when that request got an HTTP answer, a success or an HTTP error: the service got the mail. */
   answered?(): void;
   /** Told the exact model before a request names it; the last one is that of the answer. Not for a service without a model. */

@@ -1,6 +1,9 @@
 // The record of where the mail of a message went, and the hourly ceiling that counts it.
 
 import { describe, expect, it } from "vitest";
+import { createAi } from "../../src/ai";
+import { CHATGPT_RESPONSES_URL } from "../../src/ai/chatgpt";
+import { TOKEN_URL } from "../../src/ai/chatgptAuth";
 import { AccessPointError } from "../../src/core/chain";
 import { Engine } from "../../src/core/engine";
 import { withAccountAi } from "../../src/core/folders";
@@ -15,7 +18,8 @@ import { ValidationError } from "../../src/core/settings";
 import { summarizeDay } from "../../src/core/stats";
 import type { AccessPoint, LogEntry } from "../../src/core/types";
 import { MemoryStore, reload } from "../helpers/fakes";
-import { accessPoint, harness, HOUR, INBOX1, sendThrough } from "../helpers/harness";
+import { accessPoint, DAY, harness, HOUR, INBOX1, sendThrough } from "../helpers/harness";
+import { fakeFetch, jsonResponse } from "../helpers/http";
 import type { Harness } from "../helpers/harness";
 
 const SERVER = "mx.mycompany.example";
@@ -394,6 +398,49 @@ describe("the ceilings of an hour and of 24 hours", () => {
     expect(ledgers).toEqual([0, SCORING_PER_HOUR, SCORING_PER_HOUR - 1, SCORING_PER_HOUR]);
     expect(h.log()).toMatchObject([{ outcome: "passed", sentToIds: ["b"] }]);
     expect((await reload(h.store, h.clock.now)).ceiling.pausedUntil(h.clock.now)).not.toBeNull();
+  });
+
+  it.each([false, true])("gives the place back when the sign-in is renewed by another request before the mail leaves, never once it was sent (%s)", async (sentBefore) => {
+    const h = await ready();
+    const auth = { clientId: "c", subject: "s", email: "e@example.com", idToken: "i", accessToken: "access-1", refreshToken: "refresh-1", expiresAt: h.clock.now + DAY, earliestRefreshAt: h.clock.now + DAY, scopes: [] };
+    const plan = accessPoint({ id: "plan", type: "chatgpt", endpoint: CHATGPT_RESPONSES_URL, model: "m", auth });
+    h.state.accessPoints = [plan];
+    /** The ledger and the notes of requests right after the reservation at which another message renews the sign-in. */
+    let reserved: number[] | null = null;
+    const stored = () => [KEY_SCORING_LEDGER, KEY_PENDING_DISPATCHES].map((key) => ((h.store.data[key] as unknown[] | undefined) ?? []).length);
+    const posts = (): number => http.requests.filter((request) => request.url === CHATGPT_RESPONSES_URL).length;
+    const http = fakeFetch({
+      [TOKEN_URL]: () => jsonResponse({ access_token: "access-2", refresh_token: "refresh-2", expires_in: 3600 }),
+      [CHATGPT_RESPONSES_URL]: () => jsonResponse({ detail: "token expired" }, 401),
+    });
+    const ai = createAi({
+      fetch: http.fetch,
+      askClaude: async () => undefined,
+      now: () => h.clock.now,
+      answerSeconds: () => 15,
+      persist: () => h.state.saveAccessPoints(),
+      hasHostPermission: async () => true,
+      destinationApproved: () => true,
+      maySendMail: async () => {
+        // Asked once more after each reservation: for the first request, or for the resend after its 401.
+        if (reserved === null && stored()[1] === 1 && posts() === (sentBefore ? 1 : 0) && (!sentBefore || plan.auth?.accessToken === "access-2")) {
+          reserved = stored();
+          plan.auth = { ...(plan.auth as NonNullable<AccessPoint["auth"]>), accessToken: "access-3" };
+        }
+        return true;
+      },
+    });
+    h.ai.score = (...args) => ai.score(...args);
+    h.mail.put(INBOX1, { author: "mike@unknown.example", date: arrived(h) });
+    await h.engine.tick();
+    expect(reserved).toEqual([1, 1]);
+    expect(posts()).toBe(sentBefore ? 1 : 0);
+    expect(h.state.ceiling.pause(h.clock.now)).toBeNull();
+    expect(stored()[0]).toBe(sentBefore ? 1 : 0);
+    if (!sentBefore) {
+      // Nothing says that it was sent, and the next try takes one place.
+      expect([stored()[1], h.log()]).toEqual([0, []]);
+    }
   });
 
   it("gives the place back when the reservation cannot be stored", async () => {

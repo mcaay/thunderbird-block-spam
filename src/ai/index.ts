@@ -240,11 +240,15 @@ export function createAi(deps: AiDeps): Ai {
             await checks();
           } else {
             let checked = false;
-            go = await guard.beforeSend(async () => {
+            const allowed = await guard.beforeSend(async () => {
               await checks();
               checked = true;
             });
-            go &&= checked;
+            go = allowed && checked;
+            if (allowed && (!checked || changed())) {
+              await guard.calledOff?.();
+              return false;
+            }
           }
           letGo = go && !changed();
           return letGo;
@@ -277,19 +281,27 @@ export function createAi(deps: AiDeps): Ai {
           return answer;
         },
       };
-      switch (fixed.type) {
-        case "systemone":
-          return scoreSystemOne(fixed, prompt, payload, send);
-        case "openai-decisions":
-          return scoreOpenAiDecisions(fixed, prompt, payload, send);
-        case "openai-chat":
-          return scoreOpenAiChat(fixed, prompt, payload, send, cap);
-        case "anthropic":
-          return scoreAnthropic(fixed, prompt, payload, send);
-        case "chatgpt":
-          return scoreChatGpt(point, prompt, payload, send);
-        case "claude-code":
-          return scoreClaudeCode(fixed, prompt, payload, send);
+      try {
+        switch (fixed.type) {
+          case "systemone":
+            return await scoreSystemOne(fixed, prompt, payload, send);
+          case "openai-decisions":
+            return await scoreOpenAiDecisions(fixed, prompt, payload, send);
+          case "openai-chat":
+            return await scoreOpenAiChat(fixed, prompt, payload, send, cap);
+          case "anthropic":
+            return await scoreAnthropic(fixed, prompt, payload, send);
+          case "chatgpt":
+            return await scoreChatGpt(point, prompt, payload, send);
+          case "claude-code":
+            return await scoreClaudeCode(fixed, prompt, payload, send);
+        }
+      } finally {
+        if (letGo) {
+          // Let go, and then called off by the adapter, because its sign-in was renewed or ended meanwhile: nothing of it left.
+          letGo = false;
+          await guard?.calledOff?.();
+        }
       }
     },
     async listModels(point) {

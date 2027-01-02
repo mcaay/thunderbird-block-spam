@@ -737,7 +737,8 @@ function sameDispatch(a: PendingDispatch, b: PendingDispatch): boolean {
  * checked, and the user's agreement still covers its route. A service saved or replaced while the reservation was
  * stored sends nothing, and so does one that another request put on hold or let cool down meanwhile. A request that is
  * not to go, or whose check failed, takes back its note (`release`), so that nothing says it was sent; the failure is
- * passed on.
+ * passed on. Answers false then, and otherwise with `release`, for a request that the AI layer calls off after this
+ * check, before it left (SendGuard.calledOff).
  */
 export async function reserveThenCheck(
   point: AccessPoint,
@@ -747,7 +748,7 @@ export async function reserveThenCheck(
   live: { readonly accessPoints: readonly AccessPoint[] },
   routeApproved: (point: AccessPoint) => boolean,
   now: () => number,
-): Promise<boolean> {
+): Promise<false | (() => Promise<void>)> {
   const request = requestOf(point);
   /** The service as it is now, while it may get mail: there, switched on, not needing attention, not cooling down. */
   const available = (): AccessPoint | undefined => {
@@ -768,7 +769,7 @@ export async function reserveThenCheck(
     await checks();
     const current = available();
     sends = wanted(point) && current !== undefined && sameRequest(current, request) && routeApproved(current);
-    return sends;
+    return sends && release;
   } finally {
     if (!sends) {
       await release();

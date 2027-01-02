@@ -1274,7 +1274,8 @@ interface ScoreResult extends ChainResult {
  * Runs the chain with the current prompt and stores changed access point state.
  * The chain ends early when stop() turns true before an access point is asked. `beforeSend` is asked right before
  * every request that carries the payload, with the checks of the AI layer to await after its reservation (see
- * SendGuard); the AI layer of the caller notes where the mail went (Engine.notingAi). `only`, when given, gives the
+ * SendGuard), and answers with what takes the reservation back when the request is called off after all, or false; the
+ * AI layer of the caller notes where the mail went (Engine.notingAi). `only`, when given, gives the
  * services of the chain from the services as they are now, in the order to ask them: every other one is left out. A
  * withheld payload is never sent. All text of a message that goes to a service goes through here, whoever asked for it,
  * so here the other add-ons are asked about its addresses, before every request: nothing goes when one of them excludes
@@ -1285,7 +1286,7 @@ export async function scorePayload(
   accountId: string,
   payload: Payload,
   stop: ((point: AccessPoint) => boolean) | undefined,
-  beforeSend: (point: AccessPoint, checks: () => Promise<void>) => Promise<boolean>,
+  beforeSend: (point: AccessPoint, checks: () => Promise<void>) => Promise<false | (() => Promise<void>)>,
   only?: (points: readonly AccessPoint[]) => AccessPoint[],
 ): Promise<ScoreResult> {
   const { state, ai, now } = deps;
@@ -1295,13 +1296,25 @@ export async function scorePayload(
   let barred = null as Barred;
   /** The exact model each service was asked with last. */
   const models = new Map<string, string>();
-  const asked = (point: AccessPoint): SendGuard => ({
-    names: (model) => models.set(point.id, model),
-    beforeSend: async (checks) => {
-      barred = await deps.exclusion(payload.mentioned, accountId);
-      return barred === null && (await beforeSend(point, checks));
-    },
-  });
+  const asked = (point: AccessPoint): SendGuard => {
+    /** Takes back what the request that was let go last reserved. */
+    let release: false | (() => Promise<void>) = false;
+    return {
+      names: (model) => models.set(point.id, model),
+      beforeSend: async (checks) => {
+        barred = await deps.exclusion(payload.mentioned, accountId);
+        release = barred === null && (await beforeSend(point, checks));
+        return release !== false;
+      },
+      calledOff: async () => {
+        if (release !== false) {
+          const back = release;
+          release = false;
+          await back();
+        }
+      },
+    };
+  };
   const points = only === undefined ? state.accessPoints : only(state.accessPoints);
   const prompt = payload.wanted === true ? `${state.settings.prompt}\n\n${WANTED_SENDER}` : state.settings.prompt;
   const result = await runChain(points, (point) => ai.score(point, prompt, payload.text, asked(point)), now, {
