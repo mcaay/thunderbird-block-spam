@@ -55,6 +55,8 @@ const SCAN_SAVE_MS = 5000;
 const RECIPIENT_CACHE_LIMIT = 5000;
 /** How many messages are decided at once: most of the time goes by in waiting for an AI service. */
 const DECISIONS_AT_ONCE = 4;
+/** Of so many messages it is kept that they are the handled ones (see Engine.another): the oldest go first. */
+const COMPARED_LIMIT = 2000;
 /** And how many of blocked senders beside them: no service is asked about those, so they do not wait for one either. */
 const BLOCKED_AT_ONCE = 4;
 /** How long new mail waits for the watch of the Sent folders, which goes on beside it. */
@@ -87,6 +89,8 @@ interface EngineDeps {
   atOnce?: number;
   /** Told of those of `deciding` that the check did not decide. One can wait for the next check since an earlier one. */
   left?: (messageId: number) => void;
+  /** What `another` found out while Thunderbird runs, kept over an unload of the background page, and not over a start. */
+  compared?: { load(): Promise<string[]>; save(keys: string[]): Promise<void> };
   /** Non-fatal problems, for the console. */
   warn?: (message: string, error?: unknown) => void;
 }
@@ -405,6 +409,11 @@ function lies(message: MessageInfo, folder: FolderRef): boolean {
   return message.accountId === folder.accountId && sameFolder(message.folder, folder);
 }
 
+/** A message as `another` remembers it while Thunderbird runs: its number there, and an identity. */
+function comparedKey(message: MessageInfo, id: string): string {
+  return `${message.id} ${id}`;
+}
+
 /** What the messages of one author share: they are decided one after another. */
 function authorKey(message: MessageInfo): string {
   return message.author.trim().toLowerCase();
@@ -527,6 +536,9 @@ export class Engine {
   private readonly checked: Slots;
   /** The messages in the hands of a job, by identity, with Thunderbird's id: a check and new mail can meet at one. */
   private readonly inHand = new Map<string, number>();
+  /** The messages known to be the handled ones, by Thunderbird's id and their identity (see `another`). Null until it is loaded. */
+  private compared: Set<string> | null = null;
+  private comparedChanged = false;
   /** The watch of the Sent folders that runs: new mail of other accounts joins it. */
   private watch: Promise<void> | null = null;
 
@@ -918,14 +930,15 @@ export class Engine {
   /**
    * Whether a message whose identity is recorded is another message than the one recorded: the sender writes the
    * Message-ID, the author and the date, and can give a second message the size of the first. Its newest Received line
-   * tells, which the receiving server wrote: a message that was moved and comes back keeps it. Asked only when new mail
-   * is announced, when a listing holds two messages that can share the identity, and for one that waits for its
-   * decision: its headers are read for it. A record without such a line counts for every message with its identity.
+   * tells, which the receiving server wrote: a message that was moved and comes back keeps it. Asked only for new mail
+   * (announced, or marked as new when a check finds it), when a listing holds two messages that can share the identity,
+   * and for one that waits for its decision: its headers are read for it, once while Thunderbird runs. A record without
+   * such a line counts for every message with its identity.
    */
   private async another(message: MessageInfo, seen: Seen): Promise<boolean> {
     const { state, mail } = this.deps;
     const recorded = (await processedIds(message)).map((id) => ({ id, lines: state.receivedIds("in", id) })).filter(({ lines }) => lines.length > 0);
-    if (recorded.length === 0) {
+    if (recorded.length === 0 || (await this.comparedNow()).has(comparedKey(message, seen.id))) {
       return false;
     }
     const received = await mail.headers(message.id).then((headers) => headers["received"]?.[0], () => undefined);
@@ -934,11 +947,35 @@ export class Engine {
     }
     for (const { id, lines } of recorded) {
       if (lines.includes(await receivedId(id, received))) {
+        await this.noteCompared(message, seen.ids);
         return false;
       }
     }
     seen.again = true;
     return true;
+  }
+
+  private async comparedNow(): Promise<Set<string>> {
+    if (this.compared === null) {
+      const stored = (await this.deps.compared?.load().catch(() => [])) ?? [];
+      this.compared ??= new Set(stored); // Another message may have loaded it meanwhile.
+    }
+    return this.compared;
+  }
+
+  private async noteCompared(message: MessageInfo, ids: readonly string[]): Promise<void> {
+    const compared = await this.comparedNow();
+    ids.forEach((id) => compared.add(comparedKey(message, id)));
+    this.comparedChanged = true;
+  }
+
+  /** Not stored, it only costs another read. */
+  private async saveCompared(): Promise<void> {
+    if (this.comparedChanged && this.compared !== null) {
+      this.comparedChanged = false;
+      this.compared = new Set([...this.compared].slice(-COMPARED_LIMIT));
+      await this.deps.compared?.save([...this.compared]).catch((error: unknown) => this.warn("What was compared could not be kept", error));
+    }
   }
 
   /** The addresses of a header value by Thunderbird's parser. The same values appear again and again in a Sent folder. */
@@ -1335,7 +1372,8 @@ export class Engine {
    * among the newest messages, a message counts only when the server says when it arrived, and only when that was in
    * the last 28 days; the others are recorded too, unless their headers cannot be read yet (see waitForHeaders). A
    * message the check decided already (`tried`) is not decided again, unless it is another one with the same identity
-   * (see `another`), which `listing`, what was listed of the folder so far, gives a reason to ask. `waiting`: they are messages whose decision was
+   * (see `another`), which is asked for one marked as new, and for two in `listing`, what was listed of the folder so
+   * far. `waiting`: they are messages whose decision was
    * put off. False when the folder is not to be read on.
    */
   private async handlePage(
@@ -1351,7 +1389,14 @@ export class Engine {
     waiting = false,
   ): Promise<boolean> {
     const { state, now } = this.deps;
-    const page = [...listed, ...listing.add(listed)];
+    // Those that were handled already and are read only to see that they are the same ones (see `another`) come last.
+    const handled: MessageInfo[] = [];
+    for (const message of listed.filter((item) => item.fresh === true)) {
+      if ((await this.seen("in", message)).done) {
+        handled.push(message);
+      }
+    }
+    const page = [...listed.filter((message) => !handled.includes(message)), ...listing.add(listed), ...handled];
     const old: string[] = [];
     // Mail can be found by a check before Thunderbird tells of it, as when it starts. Only by the Date, so that mail
     // from before protection, which is left alone, is not touched.
@@ -1371,7 +1416,7 @@ export class Engine {
         if (!this.due(seen.id, message)) {
           return;
         }
-        if ((seen.done || tried.has(seen.id)) && !((listing.shares(message) || state.tries.placeOf(seen.id) !== undefined) && (await this.another(message, seen)))) {
+        if ((seen.done || tried.has(seen.id)) && !((message.fresh === true || listing.shares(message) || state.tries.placeOf(seen.id) !== undefined) && (await this.another(message, seen)))) {
           return;
         }
         if (this.held(seen.id, message)) {
@@ -1398,6 +1443,7 @@ export class Engine {
           }
           if (arrival !== 0 && arrivedOutside(arrival, message.date, protectedSince, started, byOrder)) {
             old.push(...seen.ids, ...seen.lines);
+            await this.noteCompared(message, seen.ids);
             return;
           }
           seen.ids.forEach((id) => tried.add(id));
@@ -1411,6 +1457,7 @@ export class Engine {
       const monitored = this.monitors(context, folder);
       open.forEach((id) => (monitored ? this.deps.left?.(id) : this.deps.decided?.(id, false))); // Left alone after all.
       await state.markProcessedMany("in", old, now());
+      await this.saveCompared();
     }
   }
 
@@ -1473,6 +1520,7 @@ export class Engine {
               }
             } else if (arrivedOutside(arrival, message.date, protectionOnAt, started, false)) {
               old.push(...seen.ids, ...seen.lines);
+              await this.noteCompared(message, seen.ids);
               this.deps.decided?.(message.id, false);
               return;
             }
@@ -1495,6 +1543,7 @@ export class Engine {
       }
     } finally {
       await state.markProcessedMany("in", old, now());
+      await this.saveCompared();
     }
     // After the new mail, which is not to wait for it.
     await watch;
@@ -1737,6 +1786,9 @@ export class Engine {
     // Where the mail went, as noted while it was sent. The exact copy, so that the log's actions and "Show message"
     // act on this message and on no other.
     entry = { ...entry, ...sentFields(sent), ...copyOf(message, id, ids[1]) };
+    if (lines.length > 0) {
+      await this.noteCompared(message, ids);
+    }
     // One write: the decision is logged and the message recorded as processed together.
     await state.log(entry, { kind: "in", ids: handled, now: now() });
   }

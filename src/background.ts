@@ -102,6 +102,8 @@ import type {
 import { BrowserStore } from "./tb/store";
 
 const TICK_ALARM = "tick";
+/** Set in the storage of this session: see Engine.another. Its numbers of messages hold as long as Thunderbird runs. */
+const COMPARED = "compared";
 const TICK_MINUTES = 5;
 /** "Score selected messages" sends at most this many messages in one run, also from listed senders. */
 const SCORE_SELECTED_LIMIT = 50;
@@ -335,6 +337,13 @@ async function start(): Promise<void> {
           requestTick();
         }),
       left: (messageId) => lock.leave(messageId),
+      compared: {
+        load: async () => {
+          const { [COMPARED]: stored } = await browser.storage.session.get(COMPARED);
+          return Array.isArray(stored) ? stored.filter((key) => typeof key === "string") : [];
+        },
+        save: (keys) => browser.storage.session.set({ [COMPARED]: keys }),
+      },
       warn: (message, error) => console.warn(`Block Spam: ${message}`, error ?? ""),
     });
     app = { state, engine, ai };

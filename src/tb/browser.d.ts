@@ -47,6 +47,8 @@ declare namespace tb {
     headerMessageId: string;
     size: number;
     read?: boolean;
+    /** It came since the user last looked into the folder. */
+    new?: boolean;
     flagged?: boolean;
     /** The keys of its tags that are on Thunderbird's list of tags. */
     tags?: string[];

@@ -369,6 +369,8 @@ export interface MessageInfo {
   date: number;
   size: number;
   read: boolean;
+  /** Thunderbird marks it as new: it came since the user last looked into the folder. */
+  fresh?: boolean;
   /**
    * True when the message is in a folder of the user's own outgoing mail (Sent, Drafts, Templates or Outbox), by the
    * special use of the folder it is in, also when a unified view shows it. Missing otherwise.

@@ -102,6 +102,62 @@ describe("a second message with the identity of a handled one", () => {
   });
 });
 
+describe("a second message with that identity that came while Thunderbird was closed", () => {
+  it("is decided by the check that finds it marked as new, in any folder order and whatever its date", async () => {
+    for (const date of [Date.UTC(2026, 10, 21, 13, 59), Date.UTC(2026, 10, 1)]) {
+      const h = await ready(0.99);
+      const first = copy(h, line(1, "A1"), { date });
+      await arrives(h, first);
+      expect(h.mail.ids(JUNK1)).toEqual([first.id]);
+      const second = copy(h, line(2, "B2"), { date, fresh: true });
+      await h.engine.tick();
+      expect(h.ai.calls).toHaveLength(2);
+      expect(h.mail.ids(JUNK1)).toEqual([first.id, second.id]);
+    }
+  });
+
+  it("is told from a handled message marked as new, which is read once while Thunderbird runs, and from one not marked, which is not read", async () => {
+    const h = await ready();
+    const session: string[] = [];
+    const engineOf = async (): Promise<Engine> => {
+      const state = await reload(h.store, h.clock.now);
+      state.settings.protection = true;
+      state.accessPoints = [accessPoint()];
+      return new Engine({
+        state,
+        mail: h.mail,
+        ai: h.ai,
+        routeApproved: () => true,
+        exclusion: async () => null,
+        now: () => h.clock.now,
+        compared: { load: async () => [...session], save: async (keys) => void session.splice(0, session.length, ...keys) },
+      });
+    };
+    const message = copy(h, line(1, "A1"), { fresh: false });
+    await arrives(h, message);
+    let reads = h.mail.headerReads;
+    await (await engineOf()).tick();
+    expect(h.mail.headerReads).toBe(reads);
+    message.fresh = true;
+    await (await engineOf()).tick();
+    expect(h.mail.headerReads).toBe(++reads);
+    // The background page was unloaded since.
+    await (await engineOf()).tick();
+    expect(h.mail.headerReads).toBe(reads);
+    expect(h.ai.calls).toHaveLength(1);
+  });
+
+  it("is looked for after the mail nobody decided yet", async () => {
+    const h = await ready();
+    h.mail.pageSize = 100;
+    await arrives(h, copy(h, line(1, "A1")));
+    const second = copy(h, line(2, "B2"), { fresh: true });
+    const other = h.mail.put(INBOX1, { author: "a@other.example", date: h.clock.now - MINUTE });
+    await h.engine.tick();
+    expect(h.decided.slice(1)).toEqual([other.id, second.id]);
+  });
+});
+
 describe("a handled message", () => {
   it("stays handled when it comes back: moved by the user, by Undo, or by Trust in the Log", async () => {
     for (const how of ["user", "undo", "trust"]) {
