@@ -372,7 +372,7 @@
     "message": "$1 usług AI włączy się po skanowaniu."
   },
   "warnAiBeforeScan": {
-    "message": "Usługa AI jest włączona, ale biała lista nie zna jeszcze wszystkich osób, z którymi korespondujesz. Ich poczta byłaby do niej wysyłana."
+    "message": "Usługa AI jest włączona, ale biała lista nie zna jeszcze wszystkich, do których piszesz. Ich poczta byłaby do niej wysyłana."
   },
   "warnAiBeforeScanOn": {
     "message": "Usługa AI jest włączona, ale biała lista nie zna jeszcze wszystkich osób, z którymi korespondujesz. Ich poczta jest do niej wysyłana."
@@ -534,13 +534,13 @@
     "message": "Najpierw przeskanować wysłaną pocztę?"
   },
   "scanFirstText": {
-    "message": "Skanowanie umieszcza na białej liście wszystkich, do których piszesz. Odczytuje tylko odbiorców wysłanej poczty i nie używa AI. Po jego zakończeniu ochrona włączy się sama."
+    "message": "Skanowanie odczytuje tylko odbiorców wysłanej poczty, bez AI, i umieszcza ich na białej liście. Potem ochrona włączy się sama."
   },
   "scanFirstMoved": {
-    "message": "Biała lista zawiera tylko Twoje adresy. Dopóki wysłana poczta nie zostanie przeskanowana, poczta od osób, z którymi już korespondujesz, jest traktowana jak poczta od nieznanych nadawców i trafiałaby $1."
+    "message": "Biała lista zawiera tylko Twoje adresy, więc poczta od osób, z którymi już korespondujesz, też trafiałaby $1."
   },
   "noVerdictScanFirstText": {
-    "message": "Skanowanie umieszcza na białej liście wszystkich, do których piszesz. Odczytuje tylko odbiorców wysłanej poczty i nie używa AI. Po jego zakończeniu Twój wybór zacznie obowiązywać sam."
+    "message": "Skanowanie odczytuje tylko odbiorców wysłanej poczty, bez AI, i umieszcza ich na białej liście. Potem Twój wybór zacznie obowiązywać sam."
   },
   "scanFirst": {
     "message": "Najpierw skanuj"
@@ -555,28 +555,28 @@
     "message": "Używaj mimo to"
   },
   "serviceScanFirstWarn": {
-    "message": "Biała lista zawiera tylko Twoje adresy. Po włączeniu tej usługi poczta od osób, z którymi już korespondujesz, będzie do niej wysyłana."
+    "message": "Biała lista zawiera tylko Twoje adresy, więc poczta od osób, z którymi już korespondujesz, też byłaby wysyłana do tej usługi."
   },
   "serviceScanFirstText": {
-    "message": "Skanowanie umieszcza na białej liście wszystkich, do których piszesz. Odczytuje tylko odbiorców wysłanej poczty i nie używa AI. Po jego zakończeniu usługa włączy się sama."
+    "message": "Skanowanie odczytuje tylko odbiorców wysłanej poczty, bez AI, i umieszcza ich na białej liście. Potem usługa włączy się sama."
   },
   "serviceScanWaitText": {
-    "message": "Skanowanie wysłanej poczty jeszcze trwa. Dopóki się nie zakończy, poczta od osób, z którymi już korespondujesz, mogłaby zostać wysłana do tej usługi. Jeśli zaczekasz, usługa włączy się sama po zakończeniu skanowania."
+    "message": "Skanowanie wysłanej poczty jeszcze trwa. Dopóki się nie zakończy, poczta od osób, z którymi już korespondujesz, mogłaby zostać wysłana do tej usługi. Jeśli zaczekasz, usługa włączy się potem sama."
   },
   "scanWaitTitle": {
     "message": "Zaczekać na koniec skanowania?"
   },
   "scanWaitText": {
-    "message": "Skanowanie wysłanej poczty jeszcze trwa. Dopóki się nie zakończy, poczta od osób, z którymi już korespondujesz, mogłaby zostać wysłana do usługi AI. Jeśli zaczekasz, ochrona włączy się sama po zakończeniu skanowania."
+    "message": "Skanowanie wysłanej poczty jeszcze trwa. Dopóki się nie zakończy, poczta od osób, z którymi już korespondujesz, mogłaby zostać wysłana do usługi AI. Jeśli zaczekasz, ochrona włączy się potem sama."
   },
   "scanWaitMovedText": {
-    "message": "Skanowanie wysłanej poczty jeszcze trwa. Dopóki się nie zakończy, poczta od osób, z którymi już korespondujesz, mogłaby trafić $1. Jeśli zaczekasz, ochrona włączy się sama po zakończeniu skanowania."
+    "message": "Skanowanie wysłanej poczty jeszcze trwa. Dopóki się nie zakończy, poczta od osób, z którymi już korespondujesz, mogłaby trafić $1. Jeśli zaczekasz, ochrona włączy się potem sama."
   },
   "scanWaitBothText": {
-    "message": "Skanowanie wysłanej poczty jeszcze trwa. Dopóki się nie zakończy, poczta od osób, z którymi już korespondujesz, mogłaby zostać wysłana do usługi AI albo, bez oceny AI, trafić $1. Jeśli zaczekasz, ochrona włączy się sama po zakończeniu skanowania."
+    "message": "Skanowanie wysłanej poczty jeszcze trwa. Dopóki się nie zakończy, poczta od osób, z którymi już korespondujesz, mogłaby zostać wysłana do usługi AI albo trafić $1. Jeśli zaczekasz, ochrona włączy się potem sama."
   },
   "noVerdictScanWaitText": {
-    "message": "Skanowanie wysłanej poczty jeszcze trwa. Dopóki się nie zakończy, poczta od osób, z którymi już korespondujesz, mogłaby trafić $1. Jeśli zaczekasz, Twój wybór zacznie obowiązywać sam po zakończeniu skanowania."
+    "message": "Skanowanie wysłanej poczty jeszcze trwa. Dopóki się nie zakończy, poczta od osób, z którymi już korespondujesz, mogłaby trafić $1. Jeśli zaczekasz, Twój wybór zacznie potem obowiązywać sam."
   },
   "scanWait": {
     "message": "Zaczekaj na skanowanie"
@@ -810,10 +810,10 @@
     "message": "Skanowanie do daty końcowej zakończone. Przeczytane wiadomości: $1. Dodane wpisy: $2. Poczta wysłana po tej dacie nie została przeczytana: przeskanuj bez daty końcowej, aby wszyscy, do których piszesz, trafili na białą listę."
   },
   "consentForwards": {
-    "message": "Poczta przekazana przez $1, której pierwotnego nadawcy Block Spam nie może znaleźć, jest wysyłana jak poczta od nieznanych nadawców, także gdy ten nadawca jest na Twojej białej liście. Aby zostawała na tym komputerze, wybierz „$2” w panelu $3, w części $4."
+    "message": "Gdy została przekazana przez $1, a Block Spam nie może znaleźć jej pierwotnego nadawcy, który może być na Twojej białej liście. Aby taka poczta zostawała na tym komputerze, wybierz „$2” w panelu $3, w części $4."
   },
   "consentForwardsNever": {
-    "message": "Poczta przekazana przez $1, której pierwotnego nadawcy nie można znaleźć, zostaje na tym komputerze."
+    "message": "Poczta przekazana przez $1, której pierwotnego nadawcy nie można znaleźć."
   },
   "invalid_address_hidden": {
     "message": "Ten adres zawiera niewidoczny znak, więc nigdy nie pasowałby do nadawcy. Wpisz go bez tego znaku."
@@ -876,13 +876,13 @@
     "message": "Na listach z pliku: $1 i jeszcze $2."
   },
   "consentRepliesOn": {
-    "message": "Odpowiedzi w rozmowach z Tobą lub z osobami, którym ufasz, zostają na tym komputerze, gdy Block Spam znajdzie w Thunderbirdzie wiadomość, na którą odpowiadają: wiadomość wysłana z innego urządzenia zostaje znaleziona, gdy Thunderbird pobierze jej folder wysłanej poczty (opcja „{tbCheckFolder}” w oknie „{tbFolderProperties}” folderu). Możesz to zmienić w panelu AI, w części Prywatność."
+    "message": "Odpowiedzi w rozmowach z Tobą lub z osobami, którym ufasz, gdy Block Spam znajdzie w Thunderbirdzie wiadomość, na którą odpowiadają. Wiadomość wysłana z innego urządzenia zostaje znaleziona, gdy Thunderbird pobierze jej folder wysłanej poczty (opcja „{tbCheckFolder}” w oknie „{tbFolderProperties}” folderu). Możesz to zmienić w panelu AI, w części Prywatność."
   },
   "consentRepliesUnfound": {
-    "message": "Odpowiedzi w rozmowach z Tobą lub z osobami, którym ufasz, zostają na tym komputerze, podobnie jak odpowiedzi, których oryginału tu nie znaleziono. Możesz to zmienić w panelu AI, w części Prywatność."
+    "message": "Odpowiedzi w rozmowach z Tobą lub z osobami, którym ufasz, i odpowiedzi, których oryginału tu nie znaleziono. Możesz to zmienić w panelu AI, w części Prywatność."
   },
   "consentRepliesOff": {
-    "message": "Odpowiedzi w rozmowach z Tobą lub z osobami, którym ufasz, są wysyłane jak inna poczta od nieznanych nadawców. Aby zostawały na tym komputerze, zaznacz „$1” w panelu AI, w części Prywatność."
+    "message": "Także odpowiedzi w rozmowach z Tobą lub z osobami, którym ufasz, jak inna poczta od nieznanych nadawców. Aby zostawały na tym komputerze, zaznacz „$1” w panelu AI, w części Prywatność."
   },
   "logClearPassedLabel": {
     "message": "Zapomnij też nadawców, których poczta przeszła ocenę"
@@ -897,7 +897,7 @@
     "message": "Taka odpowiedź nieznanego nadawcy też zostaje wtedy tam, gdzie jest, podobnie jak spam, który tylko udaje odpowiedź."
   },
   "popupScoreReplies": {
-    "message": "Odpowiedzi na Twoje wiadomości nie są wysyłane, dopóki opcja „$1” jest włączona."
+    "message": "Odpowiedzi w rozmowach z Tobą lub z osobami, którym ufasz, nie są wysyłane."
   },
   "screeningHolds_one": {
     "message": "Ten folder zawiera już $1 wiadomość. Block Spam zostawia ją tam, gdzie jest."
@@ -1029,10 +1029,10 @@
     "message": "Pominięto $1: na tym komputerze więcej niż jedno konto ma adres $2."
   },
   "importAddressMissing": {
-    "message": "Plik nie zawiera adresu tych usług AI, bo zapisany adres był nieprawidłowy: $1. Wpisz go ponownie w kategorii $2."
+    "message": "Plik nie zawiera adresu tych usług AI, bo zapisany adres był nieprawidłowy albo mógł zawierać klucz: $1. Wpisz go ponownie w kategorii $2."
   },
   "exportAddressLeftOut": {
-    "message": "Adres tych usług był nieprawidłowy, więc w pliku są bez niego i wyłączone: $1. Po imporcie wpisz go ponownie."
+    "message": "Adres tych usług był nieprawidłowy albo może zawierać klucz, więc w pliku są bez niego i wyłączone: $1. Po imporcie wpisz go ponownie."
   },
   "scanNothingFound_one": {
     "message": "Nie znaleziono wysłanej poczty konta $2. Jeśli była z niego wysyłana poczta, otwórz w Thunderbirdzie jego folder wysłanej poczty, poczekaj, aż się wczyta, i uruchom skanowanie ponownie."
@@ -2616,16 +2616,118 @@
     "message": "Subskrypcja Claude"
   },
   "consentTitle": {
-    "message": "Wysyłać pocztę od nieznanych nadawców do tej usługi?"
+    "message": "Czy $1 ma sprawdzać pocztę od nieznanych nadawców?"
   },
-  "consentText": {
-    "message": "Block Spam będzie w tle wysyłać pocztę od nieznanych nadawców, czyli tych spoza obu list, do $1, aby uzyskać prawdopodobieństwo spamu."
+  "consentIntro": {
+    "message": "Nowa poczta od osób spoza obu list trafia do usługi $1: adresy, temat, data i treść. Załączniki nigdy nie są wysyłane."
+  },
+  "consentLineClaude": {
+    "message": "Idzie przez program Claude Code na tym komputerze i liczy się do Twojej subskrypcji Claude."
+  },
+  "consentLineChatgpt": {
+    "message": "Block Spam robi to w tle, w ramach Twojego planu ChatGPT, gdy zalogujesz się w OpenAI."
+  },
+  "consentLineKey": {
+    "message": "Dostawca może naliczyć opłatę za każdą wiadomość."
+  },
+  "consentLineLocal": {
+    "message": "Działa na tym komputerze, ale poczta zostaje tu tylko wtedy, gdy jej model też tu działa."
+  },
+  "consentLineLoad": {
+    "message": "Na razie wczytają się tylko modele: poczta zacznie tam trafiać, gdy zapiszesz usługę."
+  },
+  "consentPartSent": {
+    "message": "Co jest wysyłane"
+  },
+  "consentPartStays": {
+    "message": "Co zostaje na tym komputerze"
+  },
+  "consentPartLists": {
+    "message": "Kiedy wysyłana jest poczta od osób z Twoich list"
+  },
+  "consentPartClaude": {
+    "message": "Jak trafia do Claude i co jest dodawane po drodze"
+  },
+  "consentPartChatgpt": {
+    "message": "Dokąd trafia i jak się logujesz"
+  },
+  "consentPartCost": {
+    "message": "Dokąd trafia i ile może kosztować"
+  },
+  "consentPartRoute": {
+    "message": "Dokąd trafia"
+  },
+  "consentBackground": {
+    "message": "Block Spam wysyła te wiadomości sam, w tle, i dla każdej dostaje w odpowiedzi prawdopodobieństwo, że to spam. Po anulowaniu nic nie zostanie wysłane ani zapisane."
+  },
+  "consentAsWritten": {
+    "message": "Treść idzie tak, jak napisał ją nadawca, więc mogą w niej być imiona i nazwiska, podpisy i cytaty z wcześniejszych wiadomości."
+  },
+  "consentUnknown": {
+    "message": "Nieznani nadawcy to wszyscy, do których nie piszesz, także sklepy, banki i usługi. Aby poczta nadawcy zostawała na tym komputerze, zaufaj mu."
+  },
+  "consentObservation": {
+    "message": "W trybie obserwacji poczta też jest wysyłana, choć nic nie jest wtedy przenoszone."
+  },
+  "consentPrompt": {
+    "message": "Twój prompt trafia do usługi z każdą wiadomością i z wbudowanymi przykładowymi wiadomościami, na których jest testowana, także zaraz po jej zapisaniu."
+  },
+  "consentAttachments": {
+    "message": "Załączniki, treści zdalne i wszystkie pozostałe nagłówki."
+  },
+  "consentListed": {
+    "message": "Poczta od nadawców z Twoich list, poza wyjątkami z następnej części."
+  },
+  "consentEncrypted": {
+    "message": "Poczta zaszyfrowana w całości. Z wiadomości zaszyfrowanej tylko w części mogą zostać wysłane adresy, temat, data i treść spoza zaszyfrowanej części."
+  },
+  "consentTest": {
+    "message": "Gdy samodzielnie oceniasz wiadomość w ramach testu."
+  },
+  "consentFailed": {
+    "message": "Gdy przychodzi w imieniu nadawcy z białej listy, ale serwer pocztowy uzna ją za podrobioną albo nie da się odczytać, co ustalił o nadawcy (na przykład po przekierowaniu z innej skrzynki). Usługa dowiaduje się wtedy też, że chcesz dostawać pocztę od tego nadawcy, a serwer nie mógł go potwierdzić."
+  },
+  "consentForwardsAny": {
+    "message": "Gdy przychodzi przez skrzynkę przekazującą, jeśli taką ustawisz, a jej pierwotnego nadawcy nie udało się znaleźć."
+  },
+  "consentClaudeWay": {
+    "message": "Block Spam przekazuje pocztę dodatkowi „AI Subscription Bridge”, a program Claude Code na tym komputerze wysyła ją na adres $1."
+  },
+  "consentClaudeLimit": {
+    "message": "Każda wiadomość liczy się do limitu Twojej subskrypcji Claude."
+  },
+  "consentChatgptLimit": {
+    "message": "Każda wiadomość liczy się do Twojego planu ChatGPT. Użycie możesz w każdej chwili sprawdzić i ograniczyć w ustawieniach ChatGPT."
+  },
+  "consentKeyLimit": {
+    "message": "Dostawca może naliczyć opłatę na Twój klucz API za każdą wiadomość."
+  },
+  "consentCeiling": {
+    "message": "Automatycznie Block Spam wysyła najwyżej 300 wiadomości na godzinę i 2000 w ciągu 24 godzin."
+  },
+  "consentRoute": {
+    "message": "Block Spam wysyła pocztę prosto na adres $1."
+  },
+  "consentRouteLocal": {
+    "message": "Block Spam wysyła pocztę na adres $1, na tym komputerze. Jeśli odpowiada tam pośrednik do usługi w chmurze, przesyła ją dalej."
+  },
+  "consentProvider": {
+    "message": "Co dostawca robi z pocztą, określa jego regulamin."
+  },
+  "consentNext": {
+    "message": "Gdy ta usługa zawiedzie, wiadomość dostaje następna z włączonych."
+  },
+  "consentProfile": {
+    "message": "Każde zapytanie podaje też nazwę programu Thunderbird i losowy identyfikator tego profilu Thunderbirda, ten sam dla każdej usługi."
+  },
+  "consentSend": {
+    "message": "Wysyłaj do $1"
+  },
+  "consentSendThis": {
+    "message": "Wysyłaj do tej usługi"
   },
   "consentWhat": {
-    "message": "Wysyłane są: adres nadawcy, adres Reply\u2011To, jeśli występuje, i adresy odbiorców, wszystkie bez imion i nazw, temat, data i pierwsze 20 000 znaków treści w postaci, w jakiej napisał ją nadawca, więc mogą się w niej znaleźć imiona i nazwiska, podpisy i cytowane wcześniejsze wiadomości. Załączniki, treści zdalne i pozostałe nagłówki nigdy nie są wysyłane. Nieznani nadawcy to wszyscy, do których nie piszesz, także sklepy, banki i usługi: każda ich wiadomość jest wysyłana. Wiadomość zaszyfrowana w całości zostaje na tym komputerze, a wiadomość zaszyfrowana tylko w części może wysłać adresy, temat, datę i treść spoza zaszyfrowanej części. Aby poczta nadawcy zostawała na tym komputerze, zaufaj mu. Twój prompt trafia do usługi z każdą wiadomością i z wbudowanymi przykładowymi wiadomościami, na których jest testowana, także zaraz po jej zapisaniu."
-  },
-  "consentNever": {
-    "message": "Podczas filtrowania poczta od nadawców z którejkolwiek listy nie jest nigdzie wysyłana. Wyjątki to wiadomość, którą samodzielnie oceniasz w ramach testu, wiadomość w imieniu nadawcy z białej listy, którą serwer pocztowy uzna za podrobioną albo przy której nie da się odczytać, co serwer ustalił o nadawcy (na przykład po przekierowaniu z innej skrzynki), oraz, gdy masz skrzynkę przekazującą, przekazana wiadomość, której pierwotnego nadawcy nie udało się znaleźć."
+    "message": "Z każdej wiadomości: adresy nadawcy, odbiorców i z pola Reply\u2011To, wszystkie bez imion i nazw, temat, data i pierwsze 20 000 znaków treści."
   },
   "plainModelHint": {
     "message": "Użyj zwykłego modelu, bez narzędzi i konektorów do poczty, plików czy internetu, bo trafia do niego treść poczty od nieznanych nadawców."
@@ -2673,7 +2775,7 @@
     "message": "Twoje logowanie na stronie OpenAI zostaje w Thunderbirdzie. Aby je zakończyć, usuń ciasteczka openai.com i chatgpt.com w Thunderbirdzie (Ustawienia, Prywatność i bezpieczeństwo, Treści z sieci)."
   },
   "consentRedacted": {
-    "message": "Linki są wysyłane bez tego, co następuje po ? lub #, a kody, hasła, długie numery i ciągi podobne do tokenów są zastępowane, aby jednorazowe kody, hasła tymczasowe i linki do resetowania haseł zostawały na tym komputerze."
+    "message": "Kody, hasła, długie numery, na przykład karty, konta lub telefonu, ciągi podobne do tokenów i to, co w linku następuje po ? lub #, o ile Block Spam je rozpozna: usuwa je z tematu i treści."
   },
   "chatgptNumberedName": {
     "message": "Plan ChatGPT $1"
@@ -2747,11 +2849,8 @@
   "problem_endpoint_secret": {
     "message": "Adres nie może zawierać nazwy użytkownika, hasła, „?” ani „#”. Klucz wpisz w polu klucza."
   },
-  "consentAgree": {
-    "message": "Zaakceptuj i zapisz"
-  },
   "consentAgreeLoad": {
-    "message": "Zaakceptuj i wczytaj modele"
+    "message": "Zezwól i wczytaj modele"
   },
   "localServerHint": {
     "message": "Usługa na tym komputerze odrzuca żądania dodatków, dopóki nie zezwoli się jej na źródło tego dodatku:"
@@ -2801,20 +2900,11 @@
   "tryObserve": {
     "message": "Aby obserwować nową pocztę bez przenoszenia, zaznacz opcję „$1” w kategorii $2."
   },
-  "chatgptConsentTitle": {
-    "message": "Użycie własnego planu ChatGPT"
-  },
-  "chatgptConsentText": {
-    "message": "Block Spam będzie w tle wysyłać pocztę od nieznanych nadawców, czyli tych spoza obu list, do OpenAI na adres $1, aby uzyskać prawdopodobieństwo spamu. Te żądania są wliczane do planu ChatGPT."
-  },
-  "claudeConsentText": {
-    "message": "Block Spam będzie w tle wysyłać pocztę od nieznanych nadawców, czyli tych spoza obu list, do Claude na adres $1, aby uzyskać prawdopodobieństwo spamu. Poczta idzie przez dodatek „AI Subscription Bridge” i program Claude Code na tym komputerze, a użycie jest wliczane do Twojej subskrypcji Claude."
-  },
   "claudeConsentMore": {
     "message": "Claude Code dodaje datę, nazwę i wersję systemu, nazwę powłoki i ścieżkę swojego pustego folderu. W systemie Windows jest w niej zwykle nazwa, którą logujesz się do komputera."
   },
   "chatgptConsentManage": {
-    "message": "Logujesz się na stronie OpenAI pod adresem $1. Block Spam nigdy nie widzi hasła. Użycie możesz w każdej chwili sprawdzić i ograniczyć w ustawieniach ChatGPT. Po zalogowaniu na karcie Twoje logowanie na stronie OpenAI zostaje w Thunderbirdzie; przy „$2” nie zostaje."
+    "message": "Logujesz się na stronie OpenAI pod adresem $1. Block Spam nigdy nie widzi hasła. Po zalogowaniu na karcie Twoje logowanie na stronie OpenAI zostaje w Thunderbirdzie; przy „$2” nie zostaje."
   },
   "chatgptContinue": {
     "message": "Kontynuuj z ChatGPT"
@@ -3167,6 +3257,9 @@
   "importReplaceText": {
     "message": "Obecne listy, ustawienia i usługi AI zostaną zastąpione zawartością pliku. Klucze zostaną usunięte z tego komputera, a logowania zakończone. Tej czynności nie można cofnąć."
   },
+  "importReplacePart": {
+    "message": "Co jeszcze zmienia ten plik ($1)"
+  },
   "importReplaceConfirm": {
     "message": "Zastąp"
   },
@@ -3351,7 +3444,7 @@
     "message": "Wysyła zaznaczone wiadomości do usług AI i zapisuje oceny w logu. Nic nie zostaje przeniesione."
   },
   "popupScoreConfirm": {
-    "message": "Zaznaczone wiadomości: $1. Ich treść zostanie wysłana do $2, także w przypadku nadawców z list. Nic nie zostanie przeniesione i żaden wpis nie powstanie. Oceny pojawią się w logu."
+    "message": "Zaznaczone wiadomości: $1. Ich treść trafi do $2, także od nadawców z list. Nic nie zostanie przeniesione, a oceny trafią do logu."
   },
   "popupScoreTooMany": {
     "message": "Aby ocenić wiadomości za jednym razem, zaznacz ich najwyżej $1."

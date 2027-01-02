@@ -372,7 +372,7 @@
     "message": "$1 AI services switch on after the scan."
   },
   "warnAiBeforeScan": {
-    "message": "An AI service is switched on, but the white list does not know all the people you write to yet. Their mail would be sent to it."
+    "message": "An AI service is on, but the white list does not know everyone you write to yet. Their mail would be sent to it."
   },
   "warnAiBeforeScanOn": {
     "message": "An AI service is switched on, but the white list does not know all the people you write to yet. Their mail is sent to it."
@@ -534,13 +534,13 @@
     "message": "Scan your sent mail first?"
   },
   "scanFirstText": {
-    "message": "The scan puts everyone you have written to on the white list. It reads only the recipients of your sent mail and uses no AI. Protection switches on by itself when the scan has finished."
+    "message": "The scan reads only the recipients of your sent mail, without AI, and puts them on the white list. Then protection switches on by itself."
   },
   "scanFirstMoved": {
-    "message": "The white list holds only your own addresses. Until your sent mail is scanned, mail from people you already write to counts as mail from unknown senders and would be moved $1."
+    "message": "The white list holds only your own addresses, so mail from people you already write to would be moved $1 too."
   },
   "noVerdictScanFirstText": {
-    "message": "The scan puts everyone you have written to on the white list. It reads only the recipients of your sent mail and uses no AI. Your choice takes effect by itself when the scan has finished."
+    "message": "The scan reads only the recipients of your sent mail, without AI, and puts them on the white list. Then your choice takes effect by itself."
   },
   "scanFirst": {
     "message": "Scan first"
@@ -555,28 +555,28 @@
     "message": "Use it anyway"
   },
   "serviceScanFirstWarn": {
-    "message": "The white list holds only your own addresses. With this service switched on, mail from people you already write to is sent to it."
+    "message": "The white list holds only your own addresses, so mail from people you already write to would be sent to this service too."
   },
   "serviceScanFirstText": {
-    "message": "The scan puts everyone you have written to on the white list. It reads only the recipients of your sent mail and uses no AI. The service switches on by itself when the scan has finished."
+    "message": "The scan reads only the recipients of your sent mail, without AI, and puts them on the white list. Then the service switches on by itself."
   },
   "serviceScanWaitText": {
-    "message": "The scan of your sent mail is still running. Until it has finished, mail from people you already write to could be sent to this service. If you wait, the service switches on by itself when the scan has finished."
+    "message": "The scan of your sent mail is still running. Until it has finished, mail from people you already write to could be sent to this service. If you wait, the service then switches on by itself."
   },
   "scanWaitTitle": {
     "message": "Wait for the scan to finish?"
   },
   "scanWaitText": {
-    "message": "The scan of your sent mail is still running. Until it has finished, mail from people you already write to could be sent to an AI service. If you wait, protection switches on by itself when the scan has finished."
+    "message": "The scan of your sent mail is still running. Until it has finished, mail from people you already write to could be sent to an AI service. If you wait, protection then switches on by itself."
   },
   "scanWaitMovedText": {
-    "message": "The scan of your sent mail is still running. Until it has finished, mail from people you already write to could be moved $1. If you wait, protection switches on by itself when the scan has finished."
+    "message": "The scan of your sent mail is still running. Until it has finished, mail from people you already write to could be moved $1. If you wait, protection then switches on by itself."
   },
   "scanWaitBothText": {
-    "message": "The scan of your sent mail is still running. Until it has finished, mail from people you already write to could be sent to an AI service, or moved $1 when no AI service gives a verdict. If you wait, protection switches on by itself when the scan has finished."
+    "message": "The scan of your sent mail is still running. Until it has finished, mail from people you already write to could be sent to an AI service, or moved $1. If you wait, protection then switches on by itself."
   },
   "noVerdictScanWaitText": {
-    "message": "The scan of your sent mail is still running. Until it has finished, mail from people you already write to could be moved $1. If you wait, your choice takes effect by itself when the scan has finished."
+    "message": "The scan of your sent mail is still running. Until it has finished, mail from people you already write to could be moved $1. If you wait, your choice then takes effect by itself."
   },
   "scanWait": {
     "message": "Wait for the scan"
@@ -810,10 +810,10 @@
     "message": "Scan up to the end date finished. Messages read: $1. Entries added: $2. Mail sent after that date was not read: scan without an end date to put everyone you write to on the white list."
   },
   "consentForwards": {
-    "message": "Mail forwarded by $1 whose original sender Block Spam cannot find is sent like mail from unknown senders, also when that sender is on your white list. To keep it on this computer, choose “$2” under $3, $4."
+    "message": "When it was forwarded by $1 and Block Spam cannot find its original sender, who may be on your white list. To keep such mail on this computer, choose “$2” under $3, $4."
   },
   "consentForwardsNever": {
-    "message": "Mail forwarded by $1 whose original sender cannot be found stays on this computer."
+    "message": "Mail forwarded by $1 whose original sender cannot be found."
   },
   "invalid_address_hidden": {
     "message": "This address holds an invisible character, so it would never match a sender. Type it without that character."
@@ -876,13 +876,13 @@
     "message": "On the lists of the file: $1 and $2 more."
   },
   "consentRepliesOn": {
-    "message": "Replies in conversations with you or with people you trust stay on this computer when Block Spam finds the message they answer in Thunderbird: a message you sent from another device is found once Thunderbird has loaded its Sent folder (“{tbCheckFolder}” in the folder’s “{tbFolderProperties}”). You can change this under AI, Privacy."
+    "message": "Replies in conversations with you or with people you trust, when Block Spam finds the message they answer in Thunderbird. A message you sent from another device is found once Thunderbird has loaded its Sent folder (“{tbCheckFolder}” in the folder’s “{tbFolderProperties}”). You can change this under AI, Privacy."
   },
   "consentRepliesUnfound": {
-    "message": "Replies in conversations with you or with people you trust stay on this computer, and so do replies whose original message is not found here. You can change this under AI, Privacy."
+    "message": "Replies in conversations with you or with people you trust, and replies whose original message is not found here. You can change this under AI, Privacy."
   },
   "consentRepliesOff": {
-    "message": "Replies in conversations with you or with people you trust are sent like other mail from unknown senders. To keep them on this computer, tick “$1” under AI, Privacy."
+    "message": "Replies in conversations with you or with people you trust too, like other mail from unknown senders. To keep them on this computer, tick “$1” under AI, Privacy."
   },
   "logClearPassedLabel": {
     "message": "Also forget the senders whose mail passed"
@@ -897,7 +897,7 @@
     "message": "Such a reply from an unknown sender then stays where it is too, and so does spam that only poses as a reply."
   },
   "popupScoreReplies": {
-    "message": "Replies to your own messages are not sent while “$1” is on."
+    "message": "Replies in conversations with you or with people you trust are not sent."
   },
   "screeningHolds_one": {
     "message": "This folder already holds $1 message. Block Spam leaves it where it is."
@@ -1029,10 +1029,10 @@
     "message": "Skipped $1: more than one account here has the address $2."
   },
   "importAddressMissing": {
-    "message": "The file has no address for these AI services, because the one they had was not valid: $1. Enter it again under $2."
+    "message": "The file has no address for these AI services, because the one they had was not valid or could hold a key: $1. Enter it again under $2."
   },
   "exportAddressLeftOut": {
-    "message": "The address of these services was not valid, so the file has them without it and switched off: $1. After an import, enter it again."
+    "message": "The address of these services was not valid or can hold a key, so the file has them without it and switched off: $1. After an import, enter it again."
   },
   "scanNothingFound_one": {
     "message": "No sent mail was found for $2. If you have sent mail from this account, open its Sent folder in Thunderbird, wait until it has loaded, and scan again."
@@ -2616,16 +2616,118 @@
     "message": "Claude subscription"
   },
   "consentTitle": {
-    "message": "Send mail from unknown senders to this service?"
+    "message": "Let $1 check mail from unknown senders?"
   },
-  "consentText": {
-    "message": "Block Spam will send mail from unknown senders, those on neither list, to $1, in the background, to get a spam probability."
+  "consentIntro": {
+    "message": "New mail from people on neither list goes to $1: addresses, subject, date and text. Attachments are never sent."
+  },
+  "consentLineClaude": {
+    "message": "It goes through Claude Code on this computer and counts against your Claude subscription."
+  },
+  "consentLineChatgpt": {
+    "message": "Block Spam does this in the background with your ChatGPT plan, after you sign in at OpenAI."
+  },
+  "consentLineKey": {
+    "message": "The provider may charge for each message."
+  },
+  "consentLineLocal": {
+    "message": "It runs on this computer, but mail stays here only if its model runs here too."
+  },
+  "consentLineLoad": {
+    "message": "For now only the models are loaded: mail goes there once you save."
+  },
+  "consentPartSent": {
+    "message": "What is sent"
+  },
+  "consentPartStays": {
+    "message": "What stays on this computer"
+  },
+  "consentPartLists": {
+    "message": "When mail from people on your lists is sent"
+  },
+  "consentPartClaude": {
+    "message": "How it reaches Claude, and what is added on the way"
+  },
+  "consentPartChatgpt": {
+    "message": "Where it goes, and how you sign in"
+  },
+  "consentPartCost": {
+    "message": "Where it goes, and what it may cost"
+  },
+  "consentPartRoute": {
+    "message": "Where it goes"
+  },
+  "consentBackground": {
+    "message": "Block Spam sends these messages by itself, in the background, and gets back how likely each is to be spam. Cancel sends nothing and saves nothing."
+  },
+  "consentAsWritten": {
+    "message": "The text goes as the sender wrote it, so it can hold names, signatures and quoted earlier messages."
+  },
+  "consentUnknown": {
+    "message": "Unknown senders are everyone you have not written to, also shops, banks and services. To keep a sender’s mail on this computer, trust the sender."
+  },
+  "consentObservation": {
+    "message": "In observation mode mail is sent too, although nothing is moved then."
+  },
+  "consentPrompt": {
+    "message": "Your prompt goes with every message, and with the built\u2011in sample emails that test the service, also right after you save it."
+  },
+  "consentAttachments": {
+    "message": "Attachments, remote content and all other headers."
+  },
+  "consentListed": {
+    "message": "Mail from senders on your lists, apart from the exceptions in the next section."
+  },
+  "consentEncrypted": {
+    "message": "Wholly encrypted mail. A partly encrypted message can send its addresses, subject and date and the text outside the encrypted part."
+  },
+  "consentTest": {
+    "message": "When you score the message yourself as a test."
+  },
+  "consentFailed": {
+    "message": "When it comes in the name of a sender on your white list, but your mail server says it was forged, or what the server found about the sender cannot be read (as after a redirect from another mailbox). The service is then also told that you want mail from this sender and that the server could not confirm it."
+  },
+  "consentForwardsAny": {
+    "message": "When it comes through a forwarding mailbox, if you set one up, and its original sender is not found."
+  },
+  "consentClaudeWay": {
+    "message": "Block Spam hands the mail to the add\u2011on “AI Subscription Bridge”, and the program Claude Code on this computer sends it to $1."
+  },
+  "consentClaudeLimit": {
+    "message": "Each message counts against the limit of your Claude subscription."
+  },
+  "consentChatgptLimit": {
+    "message": "Each message counts against your ChatGPT plan. You can review and limit the usage in ChatGPT settings at any time."
+  },
+  "consentKeyLimit": {
+    "message": "The provider may charge your API key for each message."
+  },
+  "consentCeiling": {
+    "message": "By itself, Block Spam sends at most 300 messages an hour and 2,000 in 24 hours."
+  },
+  "consentRoute": {
+    "message": "Block Spam sends the mail straight to $1."
+  },
+  "consentRouteLocal": {
+    "message": "Block Spam sends the mail to $1, on this computer. If a bridge to a cloud service answers there, it sends the mail on."
+  },
+  "consentProvider": {
+    "message": "What the provider does with the mail is governed by its terms."
+  },
+  "consentNext": {
+    "message": "When this service fails, the next one that is switched on gets the message."
+  },
+  "consentProfile": {
+    "message": "Every request also names Thunderbird and carries a random identifier of this Thunderbird profile, the same for every service."
+  },
+  "consentSend": {
+    "message": "Send to $1"
+  },
+  "consentSendThis": {
+    "message": "Send to this service"
   },
   "consentWhat": {
-    "message": "What is sent: the address of the sender, the Reply\u2011To address if there is one and the addresses of the recipients, all without names, the subject, the date and the first 20,000 characters of the text as the sender wrote it, which can hold names, signatures and quoted earlier messages. Attachments, remote content and other headers are never sent. Unknown senders are everyone you have not written to, also shops, banks and services: each of their messages is sent. Wholly encrypted mail stays on this computer, while a partly encrypted message can send its addresses, subject and date and the text outside the encrypted part. To keep a sender’s mail on this computer, trust it. Your prompt goes with every message, and with the built\u2011in sample emails that test the service, also right after you save it."
-  },
-  "consentNever": {
-    "message": "While mail is filtered, mail from senders on either list is not sent anywhere. The exceptions are a message you score yourself as a test, a message in the name of a sender on your white list that your mail server says was forged, or for which what the server found about the sender cannot be read (as after a redirect from another mailbox), and, with a forwarding mailbox, a forward whose original sender is not found."
+    "message": "From each message: the addresses of the sender, the recipients and the Reply\u2011To field, all without names, the subject, the date and the first 20,000 characters of the text."
   },
   "plainModelHint": {
     "message": "Use a plain model, without tools or connectors to mail, files or the web, because the text of mail from unknown senders goes to it."
@@ -2673,7 +2775,7 @@
     "message": "Your login on OpenAI’s own page stays in Thunderbird. To end it, remove the cookies of openai.com and chatgpt.com under Thunderbird Settings, Privacy & Security, Web Content."
   },
   "consentRedacted": {
-    "message": "Links are sent without what follows ? or #, and codes, passwords, long numbers and token-like strings are replaced, so that one-time codes, temporary passwords and reset links stay on this computer."
+    "message": "Codes, passwords, long numbers such as a card, an account or a phone, token-like strings and what follows ? or # in a link, as far as Block Spam recognizes them: it takes them out of the subject and the text."
   },
   "chatgptNumberedName": {
     "message": "ChatGPT plan $1"
@@ -2747,11 +2849,8 @@
   "problem_endpoint_secret": {
     "message": "The address may not contain a user name, a password, “?” or “#”. Enter the key in the key field."
   },
-  "consentAgree": {
-    "message": "Agree and save"
-  },
   "consentAgreeLoad": {
-    "message": "Agree and load models"
+    "message": "Allow and load models"
   },
   "localServerHint": {
     "message": "A service on this computer rejects requests from add\u2011ons unless it is told to allow the origin of this add\u2011on:"
@@ -2801,20 +2900,11 @@
   "tryObserve": {
     "message": "To watch new mail without moving anything, tick “$1” on the $2."
   },
-  "chatgptConsentTitle": {
-    "message": "Use your ChatGPT plan"
-  },
-  "chatgptConsentText": {
-    "message": "Block Spam will send mail from unknown senders, those on neither list, to OpenAI at $1, in the background, to get a spam probability. These requests use your ChatGPT plan."
-  },
-  "claudeConsentText": {
-    "message": "Block Spam will send mail from unknown senders, those on neither list, to Claude at $1, in the background, to get a spam probability. It goes through the add-on “AI Subscription Bridge” and the program Claude Code on this computer, and counts against your Claude subscription."
-  },
   "claudeConsentMore": {
     "message": "Claude Code adds the date, the name and version of your system, the name of the shell and the path of its empty folder. On Windows this path usually holds the name you sign in to the computer with."
   },
   "chatgptConsentManage": {
-    "message": "You sign in on the page of OpenAI, at $1. Block Spam never sees your password. You can review and limit the usage in ChatGPT settings at any time. Signing in on the tab keeps you logged in at OpenAI inside Thunderbird; “$2” does not."
+    "message": "You sign in on the page of OpenAI, at $1. Block Spam never sees your password. Signing in on the tab keeps you logged in at OpenAI inside Thunderbird; “$2” does not."
   },
   "chatgptContinue": {
     "message": "Continue with ChatGPT"
@@ -3167,6 +3257,9 @@
   "importReplaceText": {
     "message": "Your current lists, settings and AI services are replaced by the file. Keys are removed from this computer and sign\u2011ins are ended. This cannot be undone."
   },
+  "importReplacePart": {
+    "message": "What else the file changes ($1)"
+  },
   "importReplaceConfirm": {
     "message": "Replace"
   },
@@ -3351,7 +3444,7 @@
     "message": "Sends the selected messages to your AI services and writes the scores to the log. Nothing is moved."
   },
   "popupScoreConfirm": {
-    "message": "Selected messages: $1. Their content will be sent to $2, also for senders on your lists. Nothing is moved and no entry is created. The scores appear in the log."
+    "message": "Selected messages: $1. Their content goes to $2, also from senders on your lists. Nothing is moved, and the scores go to the log."
   },
   "popupScoreTooMany": {
     "message": "Select at most $1 messages to score them in one run."

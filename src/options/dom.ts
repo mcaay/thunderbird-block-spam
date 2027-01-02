@@ -823,11 +823,17 @@ export function tNodes(key: string, ...parts: (Node | string)[]): Child[] {
 // ---------------------------------------------------------------------------
 // Dialogs.
 
-interface DialogOptions {
+/** What a dialog says. */
+export interface DialogContent {
   title: string;
-  /** Paragraphs of the message. */
+  /** Paragraphs of the message: what the decision needs, in a few lines. */
   body: (string | Node)[];
+  /** The rest of it, in sections under the paragraphs that are closed at first. The heading of each says what is inside. */
+  parts?: readonly { title: string; points: readonly Child[][] }[];
   confirmLabel: string;
+}
+
+interface DialogOptions extends DialogContent {
   /** For messages that can only be acknowledged. */
   hideCancel?: boolean;
   /** The confirm button deletes something: it gets the destructive style. */
@@ -850,10 +856,24 @@ export type DialogResult = "confirm" | "extra" | "cancel";
 
 let dialogCount = 0;
 
-/** A modal dialog. The focus moves into it, and back to where it was when it closes. */
 /** Windows puts the confirming button first, macOS and Linux put it last. Thunderbird's own dialogs follow the platform, and so do these. */
 const CONFIRM_FIRST = typeof navigator !== "undefined" && navigator.platform.startsWith("Win");
 
+/** A section of a dialog, closed at first. Opened, it scrolls into view as far as it fits. */
+function dialogPart(title: string, points: readonly Child[][]): HTMLDetailsElement {
+  const part = h("details", { class: "dialog-part" }, h("summary", { text: title }), h("ul", {}, ...points.map((point) => h("li", {}, ...point))));
+  part.addEventListener("toggle", () => {
+    if (part.open) {
+      part.scrollIntoView({ block: "nearest" });
+    }
+  });
+  return part;
+}
+
+/**
+ * A modal dialog. The focus moves into it, and back to where it was when it closes. Only what it says scrolls: the
+ * buttons stand under that, in view at every height of the window.
+ */
 export function dialog(options: DialogOptions): Promise<DialogResult> {
   return new Promise((resolve) => {
     dialogCount += 1;
@@ -905,8 +925,13 @@ export function dialog(options: DialogOptions): Promise<DialogResult> {
     const cancel = options.hideCancel === true ? null : button(t("cancel"), () => close("cancel"));
     const extra = options.extraLabel === undefined ? null : button(options.extraLabel, () => close("extra"));
     append(box, [
-      h("h2", { id: titleId, text: options.title }),
-      h("div", { id: bodyId, class: "dialog-text" }, ...options.body.map((part) => (typeof part === "string" ? h("p", { text: part }) : part))),
+      h(
+        "div",
+        { class: "dialog-scroll" },
+        h("h2", { id: titleId, text: options.title }),
+        h("div", { id: bodyId, class: "dialog-text" }, ...options.body.map((part) => (typeof part === "string" ? h("p", { text: part }) : part))),
+        options.parts === undefined || options.parts.length === 0 ? null : h("div", { class: "dialog-parts" }, ...options.parts.map((part) => dialogPart(part.title, part.points))),
+      ),
       problem,
       h("div", { class: "dialog-actions" }, ...(CONFIRM_FIRST ? [confirm, extra, cancel] : [cancel, extra, confirm])),
     ]);

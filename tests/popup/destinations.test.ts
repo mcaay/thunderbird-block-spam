@@ -55,7 +55,7 @@ describe("the question before the AI test of selected messages", () => {
   it("says that replies to the user's own messages are not sent while the switch that keeps them is on, by its label", async () => {
     const { confirmText } = await texts();
     expect(confirmText(2, 1, [cloud("OpenAI", "api.openai.com")], true)).toBe(
-      "popupScoreConfirm(2, popupScoreDestination(OpenAI, api.openai.com)) popupScoreWithoutAi_one(1) popupScoreReplies(neverSendRepliesLabel)",
+      "popupScoreConfirm(2, popupScoreDestination(OpenAI, api.openai.com)) popupScoreWithoutAi_one(1) popupScoreReplies",
     );
     expect(confirmText(2, 0, [cloud("OpenAI", "api.openai.com")], false)).toBe("popupScoreConfirm(2, popupScoreDestination(OpenAI, api.openai.com))");
   });

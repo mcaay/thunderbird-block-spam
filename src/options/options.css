@@ -193,10 +193,14 @@ main {
 .pane p,
 .pane .description,
 .pane .ways li,
-.pane .how li,
+.pane .how li {
+  line-height: 1.8;
+}
+
+/* In a dialog the lines stand closer: it is read at once, and it has to fit a low window. */
 dialog.modal p,
 dialog.modal .description {
-  line-height: 1.8;
+  line-height: 1.5;
 }
 
 /* "Learn more": the rest of a description, opened in place. */
@@ -1398,14 +1402,68 @@ table.log tr:focus-visible {
 
 /* Dialogs. */
 
+/* Only what a dialog says scrolls. Its buttons stand under that and are in view at every height of the window: a dialog that scrolled as a whole hid them below its edge, and macOS shows no scrollbar that would tell. */
 dialog.modal {
+  --dialog: light-dark(#ffffff, #27272a);
+
+  box-sizing: border-box;
   width: min(520px, calc(100vw - 32px));
-  padding: 16px 20px 14px;
+  max-width: none;
+  max-height: calc(100vh - 32px);
+  padding: 0;
+  overflow: hidden;
   color: var(--text);
   border: 1px solid var(--separator);
   border-radius: 8px;
-  background-color: light-dark(#ffffff, #27272a);
+  background-color: var(--dialog);
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.28);
+}
+
+dialog.modal[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+/* A shadow at the lower edge while there is more below: it stays with the edge, and the patch over it stays with the end of the text. */
+.dialog-scroll {
+  flex: 0 1 auto;
+  min-height: 0;
+  padding: 16px 20px 2px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background:
+    linear-gradient(transparent, var(--dialog) 60%) bottom / 100% 32px no-repeat local,
+    linear-gradient(transparent, light-dark(rgba(0, 0, 0, 0.16), rgba(0, 0, 0, 0.5))) bottom / 100% 10px no-repeat scroll;
+}
+
+dialog.modal > .field-error {
+  flex: none;
+  margin: 6px 20px 0;
+}
+
+/* The sections of a dialog, closed at first: rows with a line between them. */
+.dialog-parts {
+  margin-top: 12px;
+  border-bottom: 1px solid var(--separator);
+}
+
+.dialog-part {
+  border-top: 1px solid var(--separator);
+}
+
+.dialog-part > summary {
+  padding: 7px 4px;
+  border-radius: 4px;
+}
+
+.dialog-part > ul {
+  margin: 0 0 10px;
+  padding-inline-start: 34px;
+}
+
+.dialog-part li {
+  margin: 4px 0;
+  line-height: 1.5;
 }
 
 dialog.modal::backdrop {
@@ -1424,8 +1482,9 @@ dialog.modal p {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
+  flex: none;
   gap: 8px;
-  margin-top: 16px;
+  padding: 14px 20px;
 }
 
 /* The buttons of a dialog follow those of Thunderbird's own dialogs as measured: 32 pixels high and at least 79 wide, with a padding of 6 pixels and a label of weight 600, the default button and the other one alike. */

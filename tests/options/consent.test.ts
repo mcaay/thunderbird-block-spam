@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultSettings } from "../../src/core/settings";
 import type { AccountSwitch } from "../../src/core/types";
@@ -86,5 +88,103 @@ describe("the forwarded mail in the consent dialogs", () => {
       "consentForwards(boss@company.example, team@company.example, forwardUnresolved_never, catAdvanced, forwardingTitle)",
     ]);
     expect(consentForwards(with_({ forwardingMailboxes: mailboxes, forwardUnresolved: "never" }))).toEqual(["consentForwardsNever(boss@company.example, team@company.example)"]);
+  });
+});
+
+describe("the consent dialog of a service", () => {
+  const settings = (changes: Partial<ReturnType<typeof defaultSettings>>): Model =>
+    ({ settings: { ...defaultSettings(0), ...changes }, accounts: [account("a1", "Work")], status: {} }) as unknown as Model;
+  const claude = { type: "claude-code", endpoint: "", name: "My Claude", key: false } as const;
+  const anthropic = { type: "anthropic", endpoint: "", name: "", key: true } as const;
+  const openai = { type: "openai-chat", endpoint: "https://api.openai.com/v1", name: "OpenAI", key: true } as const;
+  const ollama = { type: "openai-chat", endpoint: "http://localhost:11434/v1", name: "Ollama", key: false } as const;
+  const jev = { type: "systemone", endpoint: "https://api.typesafe.ai/v1/systemone", name: "Jev (TypeSafe)", key: true } as const;
+  const decisions = { type: "openai-decisions", endpoint: "", name: "OpenAI Decisions", key: true } as const;
+  const chatgpt = { type: "chatgpt", endpoint: "", name: "", key: false, signInHost: "auth.openai.com" } as const;
+
+  async function consentOf() {
+    await line();
+    return (await import("../../src/options/consent")).consentOf;
+  }
+
+  it.each([
+    [claude, "Claude", "Claude, api.anthropic.com", "consentLineClaude", "consentPartClaude", "consentSend(Claude)"],
+    [anthropic, "Claude", "Claude, api.anthropic.com", "consentLineKey", "consentPartCost", "consentSend(Claude)"],
+    [openai, "OpenAI", "OpenAI, api.openai.com", "consentLineKey", "consentPartCost", "consentSend(OpenAI)"],
+    [ollama, "Ollama", "Ollama, localhost:11434", "consentLineLocal", "consentPartRoute", "consentSend(Ollama)"],
+    [jev, "Jev", "Jev, api.typesafe.ai", "consentLineKey", "consentPartCost", "consentSend(Jev)"],
+    [decisions, "OpenAI Decisions", "OpenAI Decisions, api.openai.com", "consentLineKey", "consentPartCost", "consentSend(OpenAI Decisions)"],
+    [chatgpt, "ChatGPT", "ChatGPT, api.openai.com", "consentLineChatgpt", "consentPartChatgpt", "chatgptContinue"],
+  ])("says for $type what goes where, one sentence that matters, and the rest in four sections", async (service, name, where, sentence, last, confirm) => {
+    const consent = (await consentOf())(service, settings({}));
+    expect(consent.title).toBe(`consentTitle(${name})`);
+    expect(consent.intro).toEqual([`consentIntro(popupScoreDestination(${where}))`, sentence]);
+    expect(consent.parts.map((part) => part.title)).toEqual(["consentPartSent", "consentPartStays", "consentPartLists", last]);
+    expect(consent.parts.every((part) => part.points.length > 0)).toBe(true);
+    expect(consent.confirmLabel).toBe(confirm);
+  });
+
+  it("names the exact address, and what is added on the way, in the last section", async () => {
+    const of = await consentOf();
+    const last = (service: Parameters<typeof of>[0]): string[] => of(service, settings({})).parts[3]?.points ?? [];
+    expect(last(openai)[0]).toBe("consentRoute(https://api.openai.com/v1/chat/completions)");
+    expect(last(jev)[0]).toBe("consentRoute(https://api.typesafe.ai/v1/systemone)");
+    expect(last(ollama)[0]).toBe("consentRouteLocal(http://localhost:11434/v1/chat/completions)");
+    expect(last(claude).slice(0, 3)).toEqual(["consentClaudeWay(https://api.anthropic.com)", "claudeConsentMore", "consentClaudeLimit"]);
+    expect(last(chatgpt)).toEqual(
+      expect.arrayContaining(["consentRoute(https://api.openai.com/v1/responses)", "chatgptConsentManage(auth.openai.com, signInOpenBrowser)", "chatgptSignInHints", "chatgptRemoveFirst"]),
+    );
+    // A chat model reads the text of the mail: what to connect is said for those alone.
+    expect([claude, anthropic, openai, ollama, jev, decisions, chatgpt].map((service) => last(service).includes("plainModelHint"))).toEqual([false, true, true, true, false, false, true]);
+    // The next service gets the mail when this one fails, whatever this one is.
+    expect([claude, anthropic, openai, ollama, jev, decisions, chatgpt].every((service) => last(service).includes("consentNext"))).toBe(true);
+  });
+
+  it("puts replies and forwards where the switches put them", async () => {
+    const of = await consentOf();
+    const points = (changes: Parameters<typeof settings>[0]): string[][] => of(claude, settings(changes)).parts.map((part) => part.points);
+    const [sent, stays, lists] = points({});
+    expect(stays).toContain("consentRepliesOn");
+    expect(sent?.some((point) => point.startsWith("consentReplies"))).toBe(false);
+    expect(lists).toEqual(["consentTest", "consentFailed", "consentForwardsAny"]);
+    const off = points({ neverSendReplies: false, forwardingMailboxes: ["team@company.example"] });
+    expect(off[0]).toContain("consentRepliesOff(neverSendRepliesLabel)");
+    expect(off[1]?.some((point) => point.startsWith("consentReplies"))).toBe(false);
+    expect(off[2]?.[2]).toMatch(/^consentForwards\(team@company\.example, /);
+    const never = points({ forwardingMailboxes: ["team@company.example"], forwardUnresolved: "never" });
+    expect(never[1]).toContain("consentForwardsNever(team@company.example)");
+    expect(never[2]).toEqual(["consentTest", "consentFailed"]);
+  });
+
+  it("says before the models of a new service are loaded that mail goes there only once it is saved", async () => {
+    const of = await consentOf();
+    const load = of({ ...openai, name: "" }, settings({}), true);
+    expect(load.title).toBe("consentTitle(api.openai.com)");
+    expect(load.intro).toEqual(["consentIntro(api.openai.com)", "consentLineLoad"]);
+    expect(load.confirmLabel).toBe("consentAgreeLoad");
+    // A saved service can get mail as soon as its host is allowed: that is not promised for it.
+    expect(of({ ...openai, saved: true }, settings({}), true).intro[1]).toBe("consentLineKey");
+  });
+
+  it("puts no long name on the button, and cuts one that would fill the title", async () => {
+    const of = await consentOf();
+    const long = of({ ...openai, name: "x".repeat(300) }, null);
+    expect(long.confirmLabel).toBe("consentSendThis");
+    expect(long.title.length).toBeLessThan(80);
+  });
+
+  it.each(["en", "pl"])("stays short before the decision in %s: the title and the intro of every service are at most 50 words", async (code) => {
+    const messages = JSON.parse(readFileSync(path.resolve(import.meta.dirname, `../../src/_locales/${code}/messages.json`), "utf8")) as Record<string, { message: string }>;
+    vi.resetModules();
+    vi.stubGlobal("browser", {
+      i18n: { getMessage: (name: string, values: string[] = []) => (messages[name]?.message ?? "").replace(/\$(\d)/g, (_match, index: string) => values[Number(index) - 1] ?? "") },
+    });
+    const of = (await import("../../src/options/consent")).consentOf;
+    for (const service of [claude, anthropic, openai, ollama, jev, decisions, chatgpt]) {
+      for (const loading of [false, true]) {
+        const { title, intro } = of(service, settings({}), loading);
+        expect([title, ...intro].join(" ").split(/\s+/).length, `${service.type} ${loading}`).toBeLessThanOrEqual(50);
+      }
+    }
   });
 });

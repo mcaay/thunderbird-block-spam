@@ -261,7 +261,8 @@ AI:
 
 - [ ] The pane opens with what is sent and that mail from the white list never is.
 - [ ] Add a service from each group of the menu. The line under the menu describes the choice. The editor opens as a new row of the list, and for an existing service inside its row.
-- [ ] "Load models" before the first save shows the consent dialog and the permission prompt, then the models as a menu in place of the Model field, with "Other…" as its last item, which brings the text field back. Nothing says "Loading…" while the dialog is open, nor after Cancel.
+- [ ] Save a new service: the dialog "Let … check mail from unknown senders?" says in a few lines what goes where, with four closed sections under it. Open all of them in a window about 500 pixels high: only the text scrolls, Cancel and "Send to …" stay in view. Escape and Cancel close it, nothing is sent or saved, and the focus is back on Save.
+- [ ] "Load models" before the first save shows the consent dialog, which says that only the models are loaded for now, and the permission prompt, then the models as a menu in place of the Model field, with "Other…" as its last item, which brings the text field back. Nothing says "Loading…" while the dialog is open, nor after Cancel.
 - [ ] The hint of the API key field ends with "Get a key" or "Documentation" for a service from a preset. The sentence about servers on this computer shows only for an address on this computer.
 - [ ] "Load models" for a service whose model is not on the loaded list: the menu marks that model as not on the list, and the status says that the model that is set is not among them.
 - [ ] While a slow service answers, the row says "Testing…" and the editor "Loading…", and the button that was pressed is unavailable.

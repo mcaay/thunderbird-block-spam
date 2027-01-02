@@ -3,7 +3,7 @@
 
 import { AUTHORIZE_URL, CHATGPT_ORIGINS, USAGE_URL } from "../../ai/chatgptAuth";
 import { isLoopbackHost, originPattern, validateEndpoint } from "../../ai/http";
-import { checkDefinition, destinationLabel, destinationOf, endpointOrigin, FIXED_ENDPOINTS, normalizeDefinition, PRESET_GROUPS, PRESETS, requiredOrigins, routeOf, saveProblems } from "../../ai/presets";
+import { checkDefinition, destinationLabel, destinationOf, endpointOrigin, FIXED_ENDPOINTS, keyFor, normalizeDefinition, PRESET_GROUPS, PRESETS, requiredOrigins, saveProblems } from "../../ai/presets";
 import { onToolHold } from "../../core/chain";
 import type { AccessPointDefinition, DefinitionProblem, Preset } from "../../ai/presets";
 import { DIAGNOSTICS, parseDiagnostic } from "../../core/diagnostics";
@@ -49,22 +49,15 @@ import {
   whileBusy,
   withMore,
 } from "../dom";
-import type { Child, DialogResult, FieldError, Keyed } from "../dom";
+import type { Child, DialogContent, DialogResult, FieldError, Keyed } from "../dom";
 import { cutoffNumber, mayRedraw, sameNumber } from "../fields";
 import { formatLogTime, formatScore } from "../format";
 import { icon } from "../icons";
 import { LOOPBACK_ORIGIN, mailConsentMissing, refreshMailConsent, requestAccess } from "../permissions";
 import type { Model } from "../model";
-import { consentAccounts, consentForwards, consentReplies, othersDecide } from "../consent";
+import { consentOf, isChatModel, othersDecide } from "../consent";
+import type { ConsentService } from "../consent";
 import { effectsOf, scanNeeded } from "../problems";
-
-/**
- * The three types whose model reads the text of the mail and answers in words: OpenAI-compatible chat, Claude and the
- * ChatGPT plan. Not the Claude subscription: the add-on it goes through starts Claude Code without tools by itself.
- */
-function isChatModel(type: AccessPoint["type"]): boolean {
-  return type === "openai-chat" || type === "anthropic" || type === "chatgpt";
-}
 import type { Intent, Section, Shell } from "../section";
 import { scanStatusView } from "./scanStatus";
 
@@ -73,12 +66,13 @@ function hostOf(endpoint: string): string {
   return checked.ok ? checked.url.host : endpoint;
 }
 
-/** A sentence with the place the consent dialog agrees to shown as one address, scheme, port and path included. */
-function withDestination(text: string, destination: string): Child[] {
-  const at = text.indexOf(destination);
-  if (destination === "" || at < 0) {
+/** A sentence with the first of the places it names shown as one address, scheme, port and path included. */
+function withDestination(text: string, ...destinations: readonly string[]): Child[] {
+  const destination = destinations.find((place) => place !== "" && text.includes(place));
+  if (destination === undefined) {
     return addressed(text);
   }
+  const at = text.indexOf(destination);
   const end = at + destination.length;
   // What closes the sentence right after the address goes with it, so that it never starts a line.
   const tail = /^[.,;:!?)\u201d\u2019"]+/.exec(text.slice(end))?.[0] ?? "";
@@ -574,35 +568,24 @@ export function aiSection(shell: Shell): Section {
   // -------------------------------------------------------------------------
   // ChatGPT plan sign-in.
 
+  /** What a consent dialog says about a service (see consentOf), with the places it names drawn as addresses. */
+  function consentDialog(service: ConsentService, loading = false): DialogContent {
+    const { title, intro, parts, confirmLabel } = consentOf(service, model, loading);
+    const destination = destinationLabel(service);
+    const places = [destination, service.signInHost ?? ""];
+    return {
+      title,
+      // The host stands in brackets after the name: they go with it, so that none of them is left alone at the end of a line.
+      body: intro.map((line) => h("p", {}, ...withDestination(line, `(${hostOf(destination)})`))),
+      parts: parts.map((part) => ({ title: part.title, points: part.points.map((point) => withDestination(point, ...places)) })),
+      confirmLabel,
+    };
+  }
+
   /** Explains what is sent and asks for consent before sign-in. The terms of the programme require it. */
   function startChatGpt(accessPointId: string | null, afterScan: boolean | null = null): void {
-    // Where the mail goes: the address every scoring request posts to, and the host of the sign-in.
-    const scoring = routeOf({ type: "chatgpt", endpoint: "" }) ?? "";
-    const signInHost = new URL(AUTHORIZE_URL).host;
     void dialog({
-      title: t("chatgptConsentTitle"),
-      body: [
-        h("p", {}, ...withDestination(t("chatgptConsentText", scoring), scoring)),
-        t("consentWhat"),
-        ...consentReplies(model),
-        t("consentRedacted"),
-        t("consentNever"),
-        ...consentForwards(model),
-        ...consentAccounts(model),
-        ...othersDecide(model),
-        t("plainModelHint"),
-        // Removing the add-on alone leaves the session at OpenAI open: said where the sign-in is agreed to, and in the
-        // editor. Signing in on the tab leaves OpenAI's own login in Thunderbird, the browser does not: said with the
-        // label of its button. What a sign-in sends besides what the user types on OpenAI's page is in its details.
-        h(
-          "p",
-          {},
-          ...withDestination(t("chatgptConsentManage", signInHost, t("signInOpenBrowser")), signInHost),
-          " ",
-          ...withMore(t("chatgptRemoveFirst"), learnMore(t("signInTitle"), t("chatgptSignInHints"))),
-        ),
-      ],
-      confirmLabel: t("chatgptContinue"),
+      ...consentDialog({ type: "chatgpt", endpoint: "", name: "", key: false, signInHost: new URL(AUTHORIZE_URL).host }),
       onConfirm: async () => {
         // webRequest on the loopback address lets the add-on read the sign-in redirect.
         // Where Thunderbird does not offer it, the user pastes the address by hand.
@@ -1042,13 +1025,17 @@ export function aiSection(shell: Shell): Section {
       return granted.get(pattern) === true && (pattern === consented || pattern === stored) && agreed;
     }
 
+    /** Whether the service is asked with a key: the one typed now, or the stored one where it still counts. */
+    const hasKey = (definition: AccessPointDefinition, newKey: string | null): boolean => keyFor(existing, definition.endpoint, newKey) !== "";
+
     /**
      * A new host, or an imported service whose host was never allowed on this
      * computer: explain what will be sent there and ask for the host permission.
      */
     function withConsent(
       definition: AccessPointDefinition,
-      confirmLabel: string,
+      withKey: boolean,
+      loading: boolean,
       run: (agreed: string | null) => Promise<void>,
       onError: (message: string) => void,
       onClosed: (result: DialogResult) => void = () => undefined,
@@ -1064,23 +1051,7 @@ export function aiSection(shell: Shell): Section {
         return;
       }
       void dialog({
-        title: t("consentTitle"),
-        body: [
-          h("p", {}, ...withDestination(t(definition.type === "claude-code" ? "claudeConsentText" : "consentText", destinationLabel(definition)), destinationLabel(definition))),
-          t("consentWhat"),
-          ...(definition.type === "claude-code" ? [t("claudeConsentMore")] : []),
-          ...consentReplies(model),
-          t("consentRedacted"),
-          t("consentNever"),
-          // With forwarding mailboxes: what happens to a forward whose original sender cannot be found.
-          ...consentForwards(model),
-          // With more than one protected account: whose mail can go to the service, and how to keep one away.
-          ...consentAccounts(model),
-          ...othersDecide(model),
-          // A chat model reads the text of the mail: one sentence on what to connect. Decision models answer only a probability.
-          ...(isChatModel(definition.type) ? [t("plainModelHint")] : []),
-        ],
-        confirmLabel,
+        ...consentDialog({ ...definition, key: withKey, saved: existing !== null }, loading),
         onConfirm: async () => {
           const hostless = requiredOrigins(definition)?.length === 0;
           if (!(await requestAccess(hostless ? [] : [pattern]))) {
@@ -1128,7 +1099,8 @@ export function aiSection(shell: Shell): Section {
           const saved = waits ? { ...definition, enabled: false } : definition;
           withConsent(
             saved,
-            t("consentAgree"),
+            hasKey(saved, newKey),
+            false,
             // Unavailable while the request runs: a second click cannot save the service twice.
             (agreed) =>
               whileBusy(saveButton, async () => {
@@ -1187,7 +1159,8 @@ export function aiSection(shell: Shell): Section {
       }
       withConsent(
         definition,
-        t("consentAgreeLoad"),
+        hasKey(definition, newKey),
+        true,
         () =>
           whileBusy(loadButton, async () => {
             // Said only once the question about the host is answered, and taken back when the request fails.

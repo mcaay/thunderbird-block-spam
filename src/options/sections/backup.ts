@@ -80,8 +80,8 @@ function foldersText(folders: readonly FolderRef[], accounts: readonly AccountVi
 }
 
 /**
- * One line about a parsed file for the question before "Replace everything": entries per list, the AI services with
- * their hosts, whether its prompt and cutoff differ from those here, and what it changes about the scan, the choices
+ * What the question before "Replace everything" says about a parsed file, a line each: first the entries per list and
+ * the AI services with their hosts, then whether its prompt and cutoff differ from those here, and what it changes about the scan, the choices
  * that keep mail away from AI services and what starts acting on mail. Empty when the file cannot be read so.
  */
 function replaceSummary(
@@ -108,9 +108,9 @@ function replaceSummary(
     | null,
   accounts: readonly AccountView[] = [],
   here: readonly Pick<AccessPoint, "type" | "endpoint" | "model">[] = [],
-): string {
+): string[] {
   if (typeof file !== "object" || file === null) {
-    return "";
+    return [];
   }
   const record = file as Record<string, unknown>;
   const entries = Array.isArray(record.entries) ? (record.entries as unknown[]) : [];
@@ -169,7 +169,7 @@ function replaceSummary(
   lines.push(preview.scanned.length > 0 ? t("importReplaceScanned", names(preview.scanned)) : t("importReplaceScannedNone"));
   lines.push(...publicLines(preview.publicProviders));
   lines.push(...effectLines(preview, preview.withoutAi.length === 0 ? "" : names(preview.withoutAi), accounts));
-  return lines.join(" ");
+  return lines;
 }
 
 /**
@@ -430,9 +430,12 @@ export function backupSection(): Section {
     }
     try {
       if (selected === "replace") {
+        // What the file brings is read before the decision; what else it changes has its own section, which says how much that is.
+        const [brings = "", ...changes] = replaceSummary(parsed, current?.settings ?? null, current?.accounts ?? [], current?.accessPoints ?? []);
         await dialog({
           title: t("importReplaceTitle"),
-          body: [replaceSummary(parsed, current?.settings ?? null, current?.accounts ?? [], current?.accessPoints ?? []), t("importReplaceText")].filter((line) => line !== ""),
+          body: [t("importReplaceText"), brings].filter((line) => line !== ""),
+          parts: changes.length === 0 ? [] : [{ title: t("importReplacePart", changes.length), points: changes.map((line) => addressed(line)) }],
           confirmLabel: t("importReplaceConfirm"),
           danger: true,
           onConfirm: apply,

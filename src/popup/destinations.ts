@@ -46,8 +46,7 @@ export function confirmText(count: number, withoutAi: number, destinations: read
     t("popupScoreConfirm", count, to),
     local,
     withoutAi === 0 ? "" : tn("popupScoreWithoutAi", withoutAi),
-    // The name of the switch is its label itself, so that the two cannot drift apart.
-    repliesKept ? t("popupScoreReplies", t("neverSendRepliesLabel")) : "",
+    repliesKept ? t("popupScoreReplies") : "",
   ]
     .filter((part) => part !== "")
     .join(" ");
