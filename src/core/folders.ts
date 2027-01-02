@@ -46,6 +46,29 @@ export function accountWaitsForScan(settings: Pick<Settings, "accountSwitches">,
 }
 
 // ---------------------------------------------------------------------------
+// Folders a check could not read.
+
+/** A folder the last check could not read, in which list it stands, and when a check last read it (null: never, or not known). */
+export interface UnreadFolder extends FolderRef {
+  list: "monitored" | "sent";
+  last: number | null;
+}
+
+/**
+ * The folders a check could not read after a check of one list, which failed on `failed`: those of the other list stay,
+ * and a folder that could not be read before keeps the time it was last read. `lastRead` gives it for a new one.
+ */
+export function unreadAfter(before: readonly UnreadFolder[], list: UnreadFolder["list"], failed: readonly FolderRef[], lastRead: (folder: FolderRef) => number | null): UnreadFolder[] {
+  return [
+    ...before.filter((item) => item.list !== list),
+    ...uniqueFolders(failed).map(({ accountId, path }) => {
+      const known = before.find((item) => item.list === list && item.accountId === accountId && item.path === path);
+      return { accountId, path, list, last: known === undefined ? lastRead({ accountId, path }) : known.last };
+    }),
+  ];
+}
+
+// ---------------------------------------------------------------------------
 // What complete scans of the sent mail read, per account.
 
 /** The Sent folders of one account that a scan read to its end, by path. */

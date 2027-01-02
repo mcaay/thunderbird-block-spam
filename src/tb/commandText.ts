@@ -19,6 +19,15 @@ function listed(values: readonly string[]): string {
 export function commandLines(outcome: CommandOutcome): string[] {
   const { plan } = outcome;
   const lines: string[] = [];
+  const movedIds = new Set(outcome.movedIds);
+  /** The messages that were moved without listing their sender, for this reason and, with `value`, for this sender. */
+  const unlisted = (kind: CommandOutcome["plan"]["unlisted"][number]["kind"], value?: string) => plan.unlisted.filter((item) => item.kind === kind && (value === undefined || item.value === value));
+  const movedOf = (items: readonly { messageId: number }[]): number => items.filter((item) => movedIds.has(item.messageId)).length;
+  /** A line says "it was moved to Spam" only when every message it speaks for was moved now. */
+  const allMoved = (kind: "failed" | "unread" | "forged", value: string): boolean => {
+    const items = unlisted(kind, value);
+    return items.length > 0 && movedOf(items) === items.length;
+  };
   if (plan.targets.length > 0) {
     lines.push(
       t(
@@ -40,18 +49,18 @@ export function commandLines(outcome: CommandOutcome): string[] {
     lines.push(t("notifyOwnDomain", item.domain, item.address));
   }
   for (const address of plan.failedSenders) {
-    lines.push(t("notifyFailedSender", address));
+    lines.push(t(allMoved("failed", address) ? "notifyFailedSender" : "notifyFailedSenderKept", address));
   }
   // Not listed, because the server says the message was not sent by them: "Block anyway" lists them.
   for (const spared of plan.forgedSpared ?? []) {
-    lines.push(t(spared.moved ? "notifyForgedMoved" : "notifyForgedKept", spared.value));
+    lines.push(t(allMoved("forged", spared.value) ? "notifyForgedMoved" : "notifyForgedKept", spared.value));
   }
   // Listed with "Block anyway" although the server says the message was not sent by them: their real mail goes to Spam too.
   for (const value of plan.forgedTargets ?? []) {
     lines.push(t("notifyForgedBlocked", value));
   }
   for (const address of plan.unreadSenders) {
-    lines.push(t("notifyUnreadSender", address));
+    lines.push(t(allMoved("unread", address) ? "notifyUnreadSender" : "notifyUnreadSenderKept", address));
   }
   if (plan.unknownSenders > 0) {
     lines.push(t("notifyUnknownSender", plan.unknownSenders));
@@ -62,14 +71,16 @@ export function commandLines(outcome: CommandOutcome): string[] {
   }
   // When every message it moved is one of the user's own, the line about them below says it alone. So does the line of a
   // sender the server says did not send its message, "it was moved to Spam", when each such line stands for one message.
-  const movedForged = plan.movedForged ?? 0;
-  const forgedSaid = (plan.forgedSpared ?? []).filter((spared) => spared.moved).length === movedForged ? movedForged : 0;
-  if (outcome.moved > 0 && plan.moves.length > plan.movedOwn + forgedSaid) {
+  // Counted by what was moved, never by what was to be moved: a move can fail.
+  const movedOwn = movedOf(unlisted("own"));
+  const movedForged = movedOf(unlisted("forged"));
+  const forgedSaid = (plan.forgedSpared ?? []).filter((spared) => allMoved("forged", spared.value)).length === movedForged ? movedForged : 0;
+  if (outcome.moved > movedOwn + forgedSaid) {
     lines.push(t(plan.list === "black" ? "notifyMovedToJunk" : "notifyMovedToInbox", outcome.moved));
   }
-  if (plan.movedOwn > 0) {
+  if (movedOwn > 0) {
     // Moved, and nobody listed: the user's own address is never blocked.
-    lines.push(t("notifyOwnMoved", plan.movedOwn));
+    lines.push(t("notifyOwnMoved", movedOwn));
   }
   if (plan.ignoredOwn > 0) {
     lines.push(t("notifyOwnIgnored", plan.ignoredOwn));

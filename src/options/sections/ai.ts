@@ -1901,7 +1901,7 @@ export function aiSection(shell: Shell): Section {
         kind === ""
           ? null
           : kind === "before-scan" || kind === "scanning"
-            ? bar("warning", [beforeScanText(effects, true)], [scanButton])
+            ? bar("warning", [beforeScanText(effects, true, settings.observation)], [scanButton])
             : bar("information", [kind === "waiting" ? `${t("wishWaiting")} ${t("aiWaitingNoMail")}` : t("aiProtectionOff")], [
                 button(t("aiShowSetup"), () => shell.go("overview", { kind: "protect" })),
               ]),

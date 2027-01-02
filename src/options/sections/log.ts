@@ -17,6 +17,7 @@ import type { LogEntry, Outcome, Settings } from "../../core/types";
 import { BUNDLED_PUBLIC_DOMAINS } from "../../data/publicDomains";
 import { isolated, stringsLocale, t, tCode } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
+import { reasonText } from "../../tb/stateText";
 import { attemptsLines } from "../diagnostic";
 import { address, addressed, button, byId, dialog, errorText, guard, h, named, oneTabStop, option, reconcile, replace, setUnavailable, tNodes } from "../dom";
 import type { Child } from "../dom";
@@ -43,6 +44,10 @@ function barredLine(reason: string, detail: string): string | null {
       return null;
   }
 }
+/** The reasons that say by themselves that the text was not scored, by why it was left out (see LogEntry.withoutText). */
+const BARE_REASONS = { large: REASONS.aiTooLarge, untold: REASONS.aiTypeUntold, unread: REASONS.aiTextUnread } as const;
+/** The reasons that say no more than that the sender is on a list: the line that names the entry says it better. */
+const BY_ENTRY: readonly string[] = [REASONS.whiteAddress, REASONS.whiteDomain, REASONS.blackAddress, REASONS.blackDomain, REASONS.whitelisted];
 const LOG_PAGE = 100;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** The times a log is looked through by. */
@@ -102,6 +107,9 @@ export function logSection(): Section {
   const busy = new Set<string>();
   /** Rows whose message was looked for and is gone, or that match more than one message. */
   const gone = new Map<string, "gone" | "ambiguous">();
+
+  /** The log holds mail of more than one account, or there is more than one now: its rows then name the account. */
+  let severalAccounts = false;
 
   const undoHint = h("span");
   /** Another filter, period, account or search: the first page of what matches, nothing marked. */
@@ -170,7 +178,27 @@ export function logSection(): Section {
     },
     "small",
   );
-  const countRow = h("div", { class: "count-row", hidden: true }, summary, clear);
+  /** In an empty log the senders whose mail passed can still be remembered, and this is then the way to forget them. */
+  const forget = button(
+    t("logForget"),
+    () =>
+      void dialog({
+        title: t("logForgetTitle"),
+        body: [t("logForgetText")],
+        confirmLabel: t("logForgetConfirm"),
+        danger: true,
+        onConfirm: async () => {
+          await send("clearLog", { passed: true });
+          // The button goes before the dialog closes: the focus then goes to the title of the pane.
+          forgotten = true;
+          draw();
+        },
+      }),
+    "small",
+  );
+  /** They were forgotten just now, and the status that is drawn is older than that. */
+  let forgotten = false;
+  const countRow = h("div", { class: "count-row", hidden: true }, summary, clear, forget);
   const header = (label: string, cls: string): HTMLElement => h("th", { text: label, class: cls, attrs: { role: "columnheader", scope: "col" } });
 
   replace(
@@ -233,14 +261,16 @@ export function logSection(): Section {
       ...(sent.length > 0 ? [t("logSentTo", named.join(", "))] : []),
       ...(unconfirmed.length > 0 ? [t("logUnconfirmedTo", unconfirmed.map(isolated).join(", "))] : []),
     ];
-    return [...(unread ? [...lines, tCode("reason", REASONS.senderUnparsed)] : lines), ...where];
+    // A score of the headers alone says so, unless the reason of the decision says it already.
+    const partial = entry.withoutText === undefined || entry.reason === BARE_REASONS[entry.withoutText] ? [] : [tCode("logWithoutText", entry.withoutText)];
+    return [...(unread ? [...lines, tCode("reason", REASONS.senderUnparsed)] : lines), ...partial, ...where];
   }
 
   function decisionLines(entry: LogEntry): string[] {
     // A score names the service that gave it, in the sentence that says why: no column depends on the length of that name.
     const above = entry.reason === REASONS.aiAbove || entry.reason === REASONS.aiUnverified;
     const scored = entry.accessPoint !== "" && (above || entry.reason === REASONS.aiBelow);
-    const reason = scored ? t(above ? "logScoredAbove" : "logScoredNotAbove", isolated(entry.accessPoint)) : tCode("reason", entry.reason);
+    const reason = scored ? t(above ? "logScoredAbove" : "logScoredNotAbove", isolated(entry.accessPoint)) : reasonText(entry);
     if (entry.reason === REASONS.aiUnverified) {
       // The receiving server could not verify the sender: the detail is what it found, and nobody was listed.
       return [scored ? reason : tCode("reason", REASONS.aiAbove), t(entry.observed ? "logUnverifiedObserved" : "logUnverified", isolated(entry.detail))];
@@ -266,7 +296,7 @@ export function logSection(): Section {
     if (listed === null) {
       return entry.detail === "" ? [reason] : [reason, ...attemptsLines(entry.detail)];
     }
-    const only = listed.scope === SCOPE_ALL || model === null ? null : t("scopeOnlyAccount", isolated(accountName(model, listed.scope)));
+    const only = listed.scope === SCOPE_ALL || model === null ? null : t("scopeOnlyAccount", isolated(scopeName(model, entry, listed.scope)));
     if (entry.reason === REASONS.aiAbove) {
       const added =
         only === null
@@ -274,8 +304,15 @@ export function logSection(): Section {
           : t(entry.observed ? "logWouldAddScoped" : "logAddedScoped", listed.value, only);
       return [reason, added];
     }
-    const white = entry.outcome === "trusted" || entry.outcome === "released";
-    return [only === null ? t(white ? "logWhiteEntry" : "logBlackEntry", listed.value) : t(white ? "logWhiteEntryScoped" : "logBlackEntryScoped", listed.value, only)];
+    // A "From" without a plain address that shows one of the white list decides nothing, and names that entry all the same.
+    const white = entry.reason === REASONS.senderRecovered || entry.outcome === "trusted" || entry.outcome === "released";
+    // The line with the entry stands for the reason only where the entry is the whole reason.
+    return [...(BY_ENTRY.includes(entry.reason) ? [] : [reason]), only === null ? t(white ? "logWhiteEntry" : "logBlackEntry", listed.value) : t(white ? "logWhiteEntryScoped" : "logBlackEntryScoped", listed.value, only)];
+  }
+
+  /** The account an entry is limited to, by its name of today, or as the log has it once the account is gone. */
+  function scopeName(current: Model, entry: LogEntry, scope: string): string {
+    return scope === entry.accountId && entry.account !== "" && !current.accounts.some((item) => item.id === scope) ? entry.account : accountName(current, scope);
   }
 
   function outcomeText(outcome: LogActionOutcome, forged = false, trusted = false, several = false): string {
@@ -532,7 +569,7 @@ export function logSection(): Section {
     // The decision in one word, with its badges, and under it what was done about the message. Two short lines that
     // fit their column in every language, instead of one long line that wraps where it happens to run out.
     const outcomeParts: Child[] = [h("span", { class: "keep outcome-head" }, outcomeLabel, ...badges)];
-    const showAccount = (model?.accounts.length ?? 0) > 1;
+    const showAccount = severalAccounts;
     const cell = (cls: string, ...children: Child[]): HTMLElement => h("td", { class: cls, attrs: { role: "cell" } }, ...children);
     const controls = rowControls(entry, key, current);
     const when = logTimeParts(entry.time, now);
@@ -596,7 +633,16 @@ export function logSection(): Section {
     const needle = search.value.trim();
     const when = period.value as Period;
     // The menu of accounts is there with more than one account. An account that is chosen stays chosen while it exists.
-    const accounts = model?.accounts ?? [];
+    // An account that was removed in Thunderbird is there too while the log has decisions about its mail.
+    const current = model?.accounts ?? [];
+    const removed = new Map<string, string>();
+    for (const entry of entries) {
+      if (entry.accountId !== "" && !removed.has(entry.accountId) && !current.some((item) => item.id === entry.accountId)) {
+        removed.set(entry.accountId, entry.account);
+      }
+    }
+    const accounts = [...current.map(({ id, name }) => ({ id, name })), ...[...removed].map(([id, name]) => ({ id, name: t("logAccountGone", name === "" ? id : name) }))];
+    severalAccounts = accounts.length > 1;
     const accountsSignature = JSON.stringify(accounts.map((item) => [item.id, item.name]));
     if (account.dataset.signature !== accountsSignature) {
       const chosen = account.value;
@@ -643,7 +689,10 @@ export function logSection(): Section {
       summary.textContent = count;
     }
     // An empty log has nothing to count and nothing to clear: the line is not there.
-    countRow.hidden = entries.length === 0;
+    // The senders whose mail passed can outlive it, and can then still be forgotten here.
+    clear.hidden = entries.length === 0;
+    forget.hidden = entries.length > 0 || forgotten || model?.status.passedKnown !== true;
+    countRow.hidden = clear.hidden && forget.hidden;
     reconcile(
       rows,
       matching.length === 0
@@ -659,7 +708,7 @@ export function logSection(): Section {
             const current = offer(entry);
             return {
               key,
-              signature: JSON.stringify([current, results.get(key) ?? null, busy.has(key), gone.has(key), key === highlighted, today, model?.accounts.length ?? 0]),
+              signature: JSON.stringify([current, results.get(key) ?? null, busy.has(key), gone.has(key), key === highlighted, today, severalAccounts]),
               build: () => row(entry, key, current, now),
             };
           }),
@@ -712,6 +761,7 @@ export function logSection(): Section {
   return {
     render(next: Model) {
       model = next;
+      forgotten = false;
       const settings = next.settings;
       // Stored data that failed validation is not read any further.
       if (next.status.fatal !== null || settings === null) {

@@ -1,6 +1,7 @@
 // A list of folders of one account with a remove button per row and a menu to add
 // another folder. Used for Sent folders and for monitored folders.
 
+import { folderMissing } from "../../core/problems";
 import { t } from "../../tb/i18n";
 import { addressed, checkRow, description, h, named, option, removeButton } from "../dom";
 import type { Keyed, RemovedRows } from "../dom";
@@ -30,11 +31,11 @@ interface FolderEditorOptions {
     /** Said in place of the folders of an account that is switched off. */
     offNote: (account: AccountView) => string;
     onChange: (account: AccountView, on: boolean) => void;
-    /** A second switch under the first, shown while the account is switched on, with a sentence while it is off. */
+    /** A second switch under the first, there whatever the first says, with a sentence where its state needs one. */
     second?: {
       label: string;
       on: (account: AccountView) => boolean;
-      offNote: string;
+      note: (account: AccountView) => string | null;
       onChange: (account: AccountView, on: boolean) => void;
     };
   };
@@ -56,13 +57,18 @@ export function folderEditors(accounts: readonly AccountView[], options: FolderE
       key: account.id,
       signature: JSON.stringify([
         account.name,
+        account.foldersUnread,
         chosen,
+        chosen.map((folder) => folderMissing(account, folder)),
         candidates,
         chosen.map((folder) => options.removable(account, folder)),
         keys,
         options.removed.signature(prefix),
         options.accountSwitch?.on(account) ?? null,
+        // An account that waited for its scan can be switched off meanwhile: the sentence changes, the switch does not.
+        options.accountSwitch?.on(account) === false ? options.accountSwitch.offNote(account) : null,
         options.accountSwitch?.second?.on(account) ?? null,
+        options.accountSwitch?.second?.note(account) ?? null,
       ]),
       build: () => {
         const accountSwitch = options.accountSwitch;
@@ -77,9 +83,6 @@ export function folderEditors(accounts: readonly AccountView[], options: FolderE
           named(check.input, account.name, accountSwitch.label);
           switchRow = check.row;
         }
-        if (accountSwitch !== undefined && !on) {
-          return h("div", { class: "account-block" }, h("h3", {}, ...addressed(account.name)), switchRow, description(accountSwitch.offNote(account), null, "indent"));
-        }
         const second = accountSwitch?.second;
         let secondRow: HTMLElement | null = null;
         if (second !== undefined) {
@@ -89,7 +92,12 @@ export function folderEditors(accounts: readonly AccountView[], options: FolderE
           check.input.dataset.focus = "second";
           named(check.input, account.name, second.label);
           // An option of the protection of the account: indented under it, as dependent options are in Thunderbird's Settings.
-          secondRow = h("div", { class: "sub-option" }, check.row, secondOn ? null : description(second.offNote, null, "indent"));
+          const note = second.note(account);
+          secondRow = h("div", { class: "sub-option" }, check.row, note === null ? null : description(note, null, "indent"));
+        }
+        if (accountSwitch !== undefined && !on) {
+          // The second switch stays: what the user tests by hand goes to the AI services from an account without protection too.
+          return h("div", { class: "account-block" }, h("h3", {}, ...addressed(account.name)), switchRow, description(accountSwitch.offNote(account), null, "indent"), secondRow);
         }
         const selectId = `${options.id}-add-${account.id}`;
         const select = h(
@@ -134,6 +142,8 @@ export function folderEditors(accounts: readonly AccountView[], options: FolderE
             {},
             h("span", { class: "name", text: folder.name, title: folder.path }),
             removable ? null : h("span", { class: "note", text: options.fixedNote }),
+            // Renamed, moved or deleted in Thunderbird: nothing is read from it until it is chosen again.
+            folderMissing(account, folder) ? h("span", { class: "note", text: t("folderMissing") }) : null,
           );
           row.dataset.key = key;
           if (removable) {
@@ -150,7 +160,7 @@ export function folderEditors(accounts: readonly AccountView[], options: FolderE
           switchRow,
           secondRow,
           // Nothing listed and nothing to add is one line, not two that say the same of an account without a usable folder.
-          rows.length === 0 && candidates.length === 0 ? description(t("noFolderUsable")) : null,
+          account.foldersUnread ? description(t("foldersUnreadable")) : rows.length === 0 && candidates.length === 0 ? description(t("noFolderUsable")) : null,
           // An empty list is one line of text, not an empty box.
           rows.length === 0
             ? candidates.length === 0
@@ -159,7 +169,7 @@ export function folderEditors(accounts: readonly AccountView[], options: FolderE
             : h("ul", { class: "plain-list", attrs: { "aria-label": account.name } }, ...rows),
           // Nothing left to offer is said in one line, not shown as an empty menu.
           candidates.length === 0
-            ? rows.length === 0
+            ? rows.length === 0 || account.foldersUnread
               ? null
               : // As high as the row with the menu that stands here otherwise, so that the lists below keep their place when a folder is removed.
                 description(t("noFolderToAdd"), null, "add-line")

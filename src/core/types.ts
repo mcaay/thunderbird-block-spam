@@ -250,6 +250,10 @@ export type Outcome =
 
 export type Action = "none" | "junk" | "screening" | "inbox";
 
+/** Why the text of a scored message was not sent, see LogEntry.withoutText. */
+export const TEXT_LEFT_OUT = ["large", "untold", "unread"] as const;
+export type TextLeftOut = (typeof TEXT_LEFT_OUT)[number];
+
 export interface LogEntry {
   time: number;
   accountId: string;
@@ -314,6 +318,11 @@ export interface LogEntry {
    * or replaces an entry. Missing otherwise.
    */
   recovered?: boolean;
+  /**
+   * The message was scored on its headers alone, and why its text was not sent: it is larger than 5 MB (`large`), its
+   * headers name different types (`untold`), or Thunderbird did not give it (`unread`). Missing otherwise.
+   */
+  withoutText?: TextLeftOut;
   /**
    * A real decision that passed a direct sender (the From itself, one author, no wrapped forward, no relay service, not
    * carried for others) whose message the account's server verified, with its text read and not forged, outside
