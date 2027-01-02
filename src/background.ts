@@ -1696,6 +1696,14 @@ async function completeAttempt(pending: StoredSignIn, callbackUrl: string): Prom
     const ended = clearSignIn(true);
     ended.catch(() => undefined); // awaited below; this only keeps an early failure from going unhandled
     point.auth = auth;
+    // What was known of the newest model belongs to the sign-in before: this account can offer another one.
+    delete point.newest;
+    // A service without a model never works. It starts with the recommended one in the same write, so that mail that comes
+    // before the list below is read is not asked about without a model.
+    const starts = point.model === "";
+    if (starts) {
+      Object.assign(point, recommendedOf(point) ?? {});
+    }
     // A session of this account that an earlier Sign out kept to end is not ended any more (stored with the service
     // below): signing in again replaces it without revoking it, because revoking the earlier grant may end the new
     // session too.
@@ -1711,10 +1719,8 @@ async function completeAttempt(pending: StoredSignIn, callbackUrl: string): Prom
       await serviceAfterScan(state, need().engine, point);
     }
     await ended;
-    // What was known of the newest model belongs to the sign-in before: this account can offer another one.
-    delete point.newest;
     const before = point.model;
-    if (before === "" || wantsNewest(point)) {
+    if (wantsNewest(point)) {
       let ids: string[] = [];
       try {
         ids = (await ai.listModels(point)).map((item) => item.id);
@@ -1725,11 +1731,13 @@ async function completeAttempt(pending: StoredSignIn, callbackUrl: string): Prom
       // Edited by the user meanwhile: that stays.
       if (point.model === before) {
         const [first] = ids;
-        const recommended = recommendedOf(point);
-        if (before === "" && recommended !== null) {
-          // The user picks the model later. Start with the recommended one, also when the list cannot be read or is empty:
-          // a service without a model never works. Where the list does not have it, with the first one the account offers.
-          Object.assign(point, first === undefined || newestIn(point, recommended.model, ids) !== null ? recommended : { model: familyChoice(point, first) });
+        if (starts && first !== undefined && newestIn(point, before, ids) === null) {
+          // This account does not have the recommended model: start with the first one it offers.
+          point.model = familyChoice(point, first);
+          if (!wantsNewest(point)) {
+            // An exact model may take no effort.
+            delete point.effort;
+          }
         }
         const found = newestIn(point, point.model, ids);
         if (found !== null) {

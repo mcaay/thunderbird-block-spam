@@ -43,7 +43,8 @@ export function effortShown(service: Pick<AccessPoint, "type" | "endpoint">, mod
 
 /** What the closed menu says. */
 export function choiceText(label: string, effort: string): string {
-  return effort === "" ? label : `${label}, ${effortName(effort as Effort)}`;
+  // "None" alone would not say of what.
+  return effort === "" ? label : `${label}, ${effort === "none" ? `${t("effort")}: ` : ""}${effortName(effort as Effort)}`;
 }
 
 /** The model of a service in its row: the family, and the exact model that stands for it now where Block Spam names it. */

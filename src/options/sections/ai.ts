@@ -1480,7 +1480,14 @@ export function aiSection(shell: Shell): Section {
   // The list of services.
 
   function runTest(id: string): void {
-    tests.set(id, { text: t("apTesting"), kind: "busy", stamp: null });
+    const running: TestState = { text: t("apTesting"), kind: "busy", stamp: null };
+    tests.set(id, running);
+    /** What the test is about: an answer for another address, key, model, effort or prompt says nothing about the service any more. */
+    const asked = (): string => {
+      const point = model?.accessPoints.find((item) => item.id === id);
+      return JSON.stringify([point?.type, point?.endpoint, point?.apiKey, point?.model, point?.effort, model?.settings?.prompt]);
+    };
+    const before = asked();
     drawList();
     void (async () => {
       let result: Omit<TestState, "stamp">;
@@ -1492,8 +1499,12 @@ export function aiSection(shell: Shell): Section {
       }
       // A successful test clears the problems of the service: read that first, so the result is tied to the state it left.
       await shell.refresh().catch(() => undefined);
+      if (tests.get(id) !== running) {
+        // Another test was started meanwhile, or the service is gone.
+        return;
+      }
       const point = model?.accessPoints.find((item) => item.id === id);
-      if (point === undefined) {
+      if (point === undefined || asked() !== before) {
         tests.delete(id);
       } else if (result.kind === "ok" && result.score !== undefined && onToolHold(point)) {
         // An answer of the service asked to use a tool: a sample that passes changes nothing, and the line says so.

@@ -3,7 +3,7 @@
 import { DIAGNOSTICS, isModelRefusal, permissionDiagnostic } from "../core/diagnostics";
 import { SendCancelled } from "../core/ports";
 import type { AiPort } from "../core/ports";
-import { AccessPointError, requestOf, sameRequest } from "../core/chain";
+import { AccessPointError, answerTimeout, requestOf, sameRequest } from "../core/chain";
 import type { AccessPoint, ChatGptAuth } from "../core/types";
 import { listAnthropicModels, scoreAnthropic } from "./anthropic";
 import { listChatGptModels, scoreChatGpt } from "./chatgpt";
@@ -254,7 +254,8 @@ export function createAi(deps: AiDeps): Ai {
         case "openai-decisions":
           return scoreOpenAiDecisions(fixed, prompt, payload, send);
         case "openai-chat":
-          return scoreOpenAiChat(fixed, prompt, payload, send, cap);
+          // An effort nobody chose (High for Gemini) takes as long as before it was sent: only a chosen one is waited for longer.
+          return scoreOpenAiChat(fixed, prompt, payload, send, cap, answerTimeout(point.effort));
         case "anthropic":
           return scoreAnthropic(fixed, prompt, payload, send);
         case "chatgpt":

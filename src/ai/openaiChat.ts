@@ -185,7 +185,8 @@ function replyText(message: Record<string, unknown>): string {
 
 /**
  * Scores the payload with a chat service. The output cap is the one the service learned (`outputCap`), or `cap` when
- * given: only the test of a service gives one, to learn the form the service accepts with the built-in sample.
+ * given: only the test of a service gives one, to learn the form the service accepts with the built-in sample. The
+ * answer is waited for as its effort asks, or for `timeoutMs`.
  */
 export async function scoreOpenAiChat(
   point: AccessPoint,
@@ -193,6 +194,7 @@ export async function scoreOpenAiChat(
   payload: string,
   deps: { fetch: FetchLike; now: () => number; beforeSend?: () => Promise<boolean> },
   cap?: OutputCap,
+  timeoutMs: number = answerTimeout(point.effort),
 ): Promise<number> {
   if (point.model === "") {
     throw new AccessPointError("setup", DIAGNOSTICS.noModelSet);
@@ -214,7 +216,7 @@ export async function scoreOpenAiChat(
     // Only where one is set, see effortOf in newest.ts. OpenRouter has a form of its own, every other service takes OpenAI's.
     ...(point.effort === undefined ? {} : goesTo(url, OPENROUTER_HOST) ? { reasoning: { effort: point.effort } } : { reasoning_effort: point.effort }),
   };
-  const choices = ((await postMail(deps, url, headers, body, answerTimeout(point.effort), point.effort)) as { choices?: unknown } | null)?.choices;
+  const choices = ((await postMail(deps, url, headers, body, timeoutMs, point.effort)) as { choices?: unknown } | null)?.choices;
   // No request offers tools. A model that asks for one anyway was steered by the email or runs as an agent with tools
   // of its own: its answer never counts, whatever else it says. Every choice is looked at first, before a refusal, a
   // cut-off or the score of the first one, so that nothing else can hide a tool.
