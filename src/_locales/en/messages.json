@@ -996,7 +996,7 @@
     "message": "Forget the senders whose mail passed?"
   },
   "logForgetText": {
-    "message": "Block Spam remembers them also without the log, so that an AI verdict on their later mail does not put them on the black list. Once they are forgotten, it can. The lists are not affected."
+    "message": "Block Spam remembers the newest 5,000 addresses and 5,000 domains of them also without the log, so that an AI verdict on their later mail does not put them on the black list. Once they are forgotten, it can. The lists are not affected."
   },
   "logForgetConfirm": {
     "message": "Forget"
@@ -1542,7 +1542,7 @@
     "message": "Changing this affects future entries only. An entry you add with the form under $1 uses its own “Applies to”."
   },
   "logHint": {
-    "message": "The last 5,000 decisions and test scores of Block Spam, without the text of any message."
+    "message": "Up to 5,000 decisions and test scores of Block Spam, the newest ones, without the text of any message."
   },
   "reason_ai_limit_day": {
     "message": "Automatic scoring was paused, since at most 2,000 messages in 24 hours are sent for it; “Test AI on selected messages” still sends the messages you confirm"
@@ -2322,7 +2322,7 @@
     "message": "Mail without an AI verdict"
   },
   "noVerdictScope": {
-    "message": "Mail from unknown senders, those on neither list, gets no AI verdict while no AI service is switched on or when all of them failed. Mail from senders on your lists is not affected, and mail with an address excluded from AI in AI Translator or AI Responder always stays where it is."
+    "message": "Mail from unknown senders, those on neither list, gets no AI verdict while no AI service is switched on or when all of them failed. Mail from senders on your lists is not affected, and this setting never moves mail with an address excluded from AI in AI Translator or AI Responder."
   },
   "noVerdictLabel": {
     "message": "What to do with it:"
@@ -3015,7 +3015,7 @@
     "message": "The sample scored $1, but the service stays out of use until you edit it and press “Save”."
   },
   "endpointKeyHint": {
-    "message": "Never put a key in the address: an export keeps the address as entered, and the field “API key” is for the key."
+    "message": "Never put a key in the address: the field “API key” is for the key. An export leaves out an address whose path may hold a key."
   },
   "remedy_tool_call": {
     "message": "Its model asked to use a tool instead of answering. Use a plain model, without tools or connectors to mail, files or the web, because the text of mail from unknown senders goes to it. Then edit this service and press “Save”."

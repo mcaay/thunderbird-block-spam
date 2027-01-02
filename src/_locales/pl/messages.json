@@ -996,7 +996,7 @@
     "message": "Zapomnieć nadawców, których poczta przeszła ocenę?"
   },
   "logForgetText": {
-    "message": "Block Spam pamięta ich także bez logu, żeby późniejsza ocena AI nie umieściła ich na czarnej liście. Gdy zostaną zapomniani, będzie to możliwe. Listy pozostaną bez zmian."
+    "message": "Block Spam pamięta 5000 najnowszych adresów i 5000 domen takich nadawców także bez logu, żeby późniejsza ocena AI nie umieściła ich na czarnej liście. Gdy zostaną zapomniani, będzie to możliwe. Listy pozostaną bez zmian."
   },
   "logForgetConfirm": {
     "message": "Zapomnij"
@@ -1542,7 +1542,7 @@
     "message": "Zmiana dotyczy tylko przyszłych wpisów. Wpis dodawany w formularzu w kategorii $1 korzysta z własnego pola „Dotyczy”."
   },
   "logHint": {
-    "message": "Ostatnie 5000 decyzji i ocen testowych Block Spam, bez treści wiadomości."
+    "message": "Do 5000 najnowszych decyzji i ocen testowych Block Spam, bez treści wiadomości."
   },
   "reason_ai_limit_day": {
     "message": "Automatyczne ocenianie było wstrzymane, bo do oceny trafia najwyżej 2000 wiadomości w ciągu doby; „Przetestuj AI na zaznaczonych” nadal wysyła wiadomości, które potwierdzisz"
@@ -2322,7 +2322,7 @@
     "message": "Poczta bez oceny AI"
   },
   "noVerdictScope": {
-    "message": "Poczta od nieznanych nadawców, czyli tych spoza obu list, nie otrzymuje oceny AI, gdy żadna usługa AI nie jest włączona albo wszystkie zawiodły. Poczty od nadawców z list to nie dotyczy, a poczta z adresem wykluczonym z AI w AI Translatorze lub AI Responderze zawsze zostaje na miejscu."
+    "message": "Poczta od nieznanych nadawców, czyli tych spoza obu list, nie otrzymuje oceny AI, gdy żadna usługa AI nie jest włączona albo wszystkie zawiodły. Poczty od nadawców z list to nie dotyczy, a poczty z adresem wykluczonym z AI w AI Translatorze lub AI Responderze to ustawienie nigdy nie przenosi."
   },
   "noVerdictLabel": {
     "message": "Co z nią zrobić:"
@@ -3015,7 +3015,7 @@
     "message": "Przykładowa wiadomość otrzymała ocenę $1, ale usługa nie będzie używana, dopóki jej nie edytujesz i nie naciśniesz „Zapisz”."
   },
   "endpointKeyHint": {
-    "message": "Nie wpisuj klucza w adresie: eksport zachowuje adres tak, jak go wpisano, a na klucz jest pole „Klucz API”."
+    "message": "Nie wpisuj klucza w adresie: na klucz jest pole „Klucz API”. Eksport pomija adres, którego ścieżka może zawierać klucz."
   },
   "remedy_tool_call": {
     "message": "Jej model zamiast odpowiedzieć poprosił o użycie narzędzia. Użyj zwykłego modelu, bez narzędzi i konektorów do poczty, plików czy internetu, bo trafia do niego treść poczty od nieznanych nadawców. Potem edytuj tę usługę i naciśnij „Zapisz”."
