@@ -37,7 +37,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha384-tJ1phoYJmsZt7LT1qou4C95AkJlu/sj+wOHiKaXVmthDUb85qNzhhWtDgloYEGiC' 'sha384-vDPV1LDXGIwjU5/gMUtHbn/WAmwRmOgkQpiq+Rm4d/BPTsdfpIUpvi2xVET6z85W'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha384-2q0E5ksrL6qhwG8ByM0AFTz7A04Vbh1u826kCH8zG92Je6e+Y606cwl2LvI+Uzn6' 'sha384-vDPV1LDXGIwjU5/gMUtHbn/WAmwRmOgkQpiq+Rm4d/BPTsdfpIUpvi2xVET6z85W'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>The complete logic of Block Spam</title>
@@ -2585,8 +2585,8 @@
     ["learn", "keepQ", "somebody else, or a name that failed in 4"],
     ["find", "keepQ", "one of a trusted sender"],
     ["find", "unfoundQ", "nothing"],
-    ["find", "inbox", "not clear, and replies are kept away from AI: 5 tries, then it stays"],
-    ["find", "forwardKept", "not clear, and replies may be sent"],
+    ["find", "inbox", "unclear, replies kept away: stays"],
+    ["find", "forwardKept", "unclear, replies may be sent"],
     ["keepQ", "inbox", "yes: stays, not sent"],
     ["keepQ", "forwardKept", "no"],
     ["unfoundQ", "inbox", "yes: stays, not sent"],
@@ -2888,10 +2888,14 @@ function boxText(box) {
 
 /** More space between the rows of boxes, where arrows have to cross: two arrows each from two boxes to the same two results cannot do without. */
 const ROOM = { server: 64 };
+/** Arrows that Pele gets before the others of their area. In this order none of them cross, and the side on which mail leaves stays free. */
+const FIRST = ["ask around", "againQ askAgain", "againQ listedNow", "againQ ask", "againQ held"];
 /** Has Pele draw one area. Its boxes get their place later, with the area. */
 function area(item) {
     const inside = flow.boxes.filter((box) => box.area === item.id), ids = new Set(inside.map((box) => box.id));
     const links = drawn.filter(([from, to]) => ids.has(from) && ids.has(to));
+    const turn = ([from, to]) => { const place = FIRST.indexOf(`${from} ${to}`); return place === -1 ? FIRST.length : place; };
+    links.sort((a, b) => turn(a) - turn(b));
     const source = [`flowchart ${item.dir}`, ...inside.map(boxText), ...links.map((link) => { const [from, to, word] = link, line = quiet(link) ? "-.->" : "-->"; return word ? `${from} ${line}|"${clean(word)}"| ${to}` : `${from} ${line} ${to}`; })].join("\n");
     const result = pele.render(source, { limit: Infinity, outputLimit: Infinity, fontSize: 14, fontFamily: getComputedStyle(document.body).fontFamily, padding: 0, autoDirection: false, responsive: false, links: false, images: false, config: { flowchart: { wrappingWidth: item.wrap ?? 180, nodeSpacing: item.gap ?? 28, rankSpacing: item.rank ?? ROOM[item.id] ?? 36 } } });
     const holder = el("div");
@@ -3100,9 +3104,11 @@ function makeRouter(size) {
     /**
      * The way from one box to another. Arrows to one target may share a line, but only in one direction, never where they
      * would meet head on, and not within `alone` steps of the box an arrow starts at. A quiet line joins quiet ones only.
+     * `leaves`: the line on which mail leaves goes the short way out of its area, not through the steps below it.
      */
-    const find = (from, to, calm, alone) => {
+    const find = (from, to, calm, alone, leaves = false) => {
         best.fill(Infinity);
+        const inside = leaves ? home[gy(at.get(from).y) * W + gx(at.get(from).x)] : -2;
         const target = number.get(to) + (calm ? names.length : 0), goal = at.get(to), ends = new Map(), homes = new Set([home[gy(at.get(from).y) * W + gx(at.get(from).x)], home[gy(goal.y) * W + gx(goal.x)]]);
         for (const [x, y, side, spot, off] of ports(to)) { const key = (y * W + x) * 4 + ((side + 2) % 4); ends.set(key, { spot, off }); }
         const heap = [], push = (cost, state) => { let i = heap.length; heap.push([cost, state]); while (i > 0) { const up = (i - 1) >> 1; if (heap[up][0] <= cost) break; heap[i] = heap[up]; i = up; } heap[i] = [cost, state]; };
@@ -3122,7 +3128,7 @@ function makeRouter(size) {
         for (const [x, y, side, spot, off] of ports(from)) {
             const cell = y * W + x, state = cell * 4 + side, busy = along[side % 2][cell] !== -1 || along[side % 2][cell - (side % 2 === 0 ? 1 : W)] !== -1 ? 8 : 0;
             // At the top of a step arrows come in. One that leaves there would look like one of them.
-            best[state] = off + busy + (side === 3 && first.y < at.get("inbox").y ? 14 : 0); came[state] = -1; starts.set(state, spot); push(best[state] + guess(x, y), state);
+            best[state] = off + busy + (side === 3 && first.y < at.get("inbox").y ? 6 : 0); came[state] = -1; starts.set(state, spot); push(best[state] + guess(x, y), state);
         }
         let found = -1;
         while (heap.length > 0) {
@@ -3138,6 +3144,7 @@ function makeRouter(size) {
                 const axis = turn % 2, piece = turn < 2 ? cell : next, used = along[axis][piece], across = along[1 - axis];
                 const own = used === target && closed[axis][piece] === 0 && toward[axis][piece] === (turn < 2 ? 1 : -1) && !near(cell);
                 let step = own ? 0.3 : 1 + extra[next] + (home[next] !== -1 && !homes.has(home[next]) ? 1.1 : 0);
+                if (home[next] === inside) step += 1.5;
                 if (used !== -1 && !own) step += used === -2 ? 9 : 30;
                 const crossed = across[next] !== -1 ? across[next] : across[next - (axis === 0 ? W : 1)];
                 if (crossed !== -1 && crossed !== target) step += 3;
@@ -3184,15 +3191,15 @@ function pathOf(points) {
 }
 const hits = (a, b, room = 2) => a.x < b.x + b.w + room && b.x < a.x + a.w + room && a.y < b.y + b.h + room && b.y < a.y + a.h + room;
 
-/** The answer by which an arrow leaves its box, whole. A bare yes or no needs its question. */
-const answerOf = ([from, , word]) => (word === undefined || word === "" ? (boxes.get(from).label.length <= 34 ? boxes.get(from).label : "") : /^(yes|no)$/i.test(word) ? `${boxes.get(from).label} ${word}` : word.replace(/^(yes|no): /i, ""));
+/** The answer by which an arrow leaves its box, whole. A bare yes or no needs its question. Of mail that stays in the Inbox only that is said. */
+const answerOf = ([from, to, word]) => (to === "inbox" && /stays/.test(word ?? "") ? word.slice(word.indexOf("stays")) : word === undefined || word === "" ? (boxes.get(from).label.length <= 34 ? boxes.get(from).label : "") : /^(yes|no)$/i.test(word) ? `${boxes.get(from).label} ${word}` : word.replace(/^(yes|no): /i, ""));
 const listed = (words) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
 /** Where the arrows come from that end in one line: the number of each step and the answer there. Of many, only the numbers. */
 function originOf(links) {
     const places = Map.groupBy([...links].sort((a, b) => inOrder.indexOf(boxes.get(a[0])) - inOrder.indexOf(boxes.get(b[0]))), ([from]) => placeOf(from)), answers = [...new Set(links.map(answerOf))];
-    if (links.length > 2) return `from ${listed([...places.keys()])}`;
-    if (answers.length === 1) return `from ${listed([...places.keys()])}${answers[0] === "" ? "" : `: ${answers[0]}`}`;
-    return [...places].map(([place, group]) => `from ${place}: ${group.map(answerOf).filter(Boolean).join("; or: ")}`.replace(/: $/, "")).join("; ");
+    if (links.length > 2 || answers.includes("")) return `from ${listed([...places.keys()])}`;
+    if (answers.length === 1) return `from ${listed([...places.keys()])}: ${answers[0]}`;
+    return [...places].map(([place, group]) => `from ${place}: ${group.map(answerOf).join("; or: ")}`).join("; ");
 }
 
 /** Where a long arrow leads: to a box of this name, or to an area when the name is long. */
@@ -3236,7 +3243,7 @@ function connect(size) {
         let way = null, first = "", room = 0;
         // Its words stand on a part that is its own. When there is none, it goes on alone for longer.
         for (const alone of [2, 6, 10, 14]) {
-            way = find(from, to, uses, alone);
+            way = find(from, to, uses, alone, link[3] === "away");
             if (way === null) break;
             // A long arrow says at its start where it goes. A green line with "stays" says enough, and so does the line on which mail leaves.
             first = `${word ?? ""}${lengthOf(way.points) > 1100 && link[3] !== "away" && !(to === "inbox" && /stays|left alone/.test(word ?? "")) ? ` \u2192 ${nameOf(to)}` : ""}`.trim();
