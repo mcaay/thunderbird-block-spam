@@ -6,6 +6,7 @@ import { CHATGPT_RESPONSES_URL } from "../../src/ai/chatgpt";
 import { TOKEN_URL } from "../../src/ai/chatgptAuth";
 import { AccessPointError } from "../../src/core/chain";
 import { Engine } from "../../src/core/engine";
+import { slowDiagnostic } from "../../src/core/diagnostics";
 import { withAccountAi } from "../../src/core/folders";
 import { KEY_ACCESS_POINTS, KEY_ENTRIES, KEY_PENDING_DISPATCHES, KEY_SCORING_LEDGER, logChunkKey } from "../../src/core/keys";
 import { entryKey } from "../../src/core/lists";
@@ -77,6 +78,32 @@ describe("the record of where the mail went", () => {
     expect(deliveries({ sentTo: ["A", "B"], sentToIds: ["a", "b"], reason: "ai-below" })).toEqual({ sent: ["A", "B"], unconfirmed: [] });
     // Where Block Spam stopped before the message was logged, no delivery is confirmed.
     expect(deliveries({ sentTo: ["A"], sentToIds: ["a"], reason: REASON_UNCONFIRMED })).toEqual({ sent: [], unconfirmed: ["A"] });
+  });
+
+  it("says which service was given up after the waiting time when another one answered, for new mail and for a test", async () => {
+    const h = await ready();
+    askingAi(h, (point) => {
+      if (point.id === "a") {
+        throw new AccessPointError("transient", slowDiagnostic(15));
+      }
+      return 0.2;
+    });
+    const msg = h.mail.put(INBOX1, { author: "mike@unknown.example", date: arrived(h) });
+    await h.engine.tick();
+    // A slow service rests for a while, see SLOW_REST_MS.
+    h.clock.now += HOUR;
+    await h.engine.scoreSelected([msg]);
+    const gaveUp = [{ accessPoint: "A", error: slowDiagnostic(15) }];
+    expect(h.log()).toMatchObject([{ outcome: "passed", test: false, accessPoint: "B", detail: "", gaveUp }, { outcome: "passed", test: true, accessPoint: "B", detail: "", gaveUp }]);
+    const row = h.log()[0] as LogEntry;
+    expect(validateLogEntry(structuredClone(row), "entry")).toEqual(row);
+    expect(() => validateLogEntry({ ...row, gaveUp: [{ accessPoint: "A" }] }, "entry")).toThrow(ValidationError);
+    // Another failure before the answer is none of the waiting time.
+    const other = await ready();
+    askingAi(other, failsFirst);
+    other.mail.put(INBOX1, { author: "mike@unknown.example", date: arrived(other) });
+    await other.engine.tick();
+    expect(other.log()[0]?.gaveUp).toBeUndefined();
   });
 
   it("accepts as unanswered only services the entry names", () => {

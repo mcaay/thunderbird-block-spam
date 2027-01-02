@@ -7,7 +7,7 @@ import { COMMANDS } from "./commandNames";
 import type { CommandName } from "./commandNames";
 import { applyCommand, commandEffect, commandTarget, isOwnCopy, undoneEntries } from "./commands";
 import type { CommandMessage, CommandPlan, UndoneEntry } from "./commands";
-import { attemptsDetail, awaitsOriginal, barredDetail, barredReason, blockingEntry, decideMessage, entryDetail, errorText, isDeferred, leftFolder, listedByVerdict, MessageReader, replyOf, scorePayload, textLeftOut, unreadableDetail } from "./decision";
+import { attemptsDetail, awaitsOriginal, barredDetail, barredReason, blockingEntry, decideMessage, entryDetail, errorText, gaveUp, isDeferred, leftFolder, listedByVerdict, MessageReader, replyOf, scorePayload, textLeftOut, unreadableDetail } from "./decision";
 import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtected, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders, uniqueFolders } from "./folders";
@@ -2656,7 +2656,7 @@ export class Engine {
         entry.outcome = spam ? "spam" : "passed";
         entry.reason = spam ? REASONS.aiAbove : REASONS.aiBelow;
         entry.detail = "";
-        Object.assign(entry, textLeftOut(payload));
+        Object.assign(entry, textLeftOut(payload), gaveUp(result));
       }
       await state.log(entry);
     }

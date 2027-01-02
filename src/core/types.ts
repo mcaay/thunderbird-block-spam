@@ -293,6 +293,11 @@ export interface LogEntry {
    * sender's IT never holds it. Missing otherwise.
    */
   excluded?: { reason: string; detail: string };
+  /**
+   * The services that were given up after the waiting time before another one gave the score, by name, each with its
+   * diagnostic, which holds the seconds. Missing when there was none; without a score the detail names every failure.
+   */
+  gaveUp?: { accessPoint: string; error: string }[];
   detail: string;
   observed: boolean;
   test: boolean;

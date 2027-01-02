@@ -146,6 +146,7 @@ export function validateLogEntry(value: unknown, path: string): LogEntry {
     ...(record.decided === undefined ? {} : { decided: asString(record.decided, `${path}.decided`) }),
     ...(record.moveError === undefined ? {} : { moveError: asString(record.moveError, `${path}.moveError`) }),
     ...(record.excluded === undefined ? {} : { excluded: asExcluded(record.excluded, `${path}.excluded`) }),
+    ...(record.gaveUp === undefined ? {} : { gaveUp: asArray(record.gaveUp, `${path}.gaveUp`, asGaveUp) }),
     detail: asString(record.detail, `${path}.detail`),
     observed: asBoolean(record.observed, `${path}.observed`),
     test: asBoolean(record.test, `${path}.test`),
@@ -164,6 +165,11 @@ export function validateLogEntry(value: unknown, path: string): LogEntry {
     ...(record.sentTo === undefined ? {} : { sentTo: asArray(record.sentTo, `${path}.sentTo`, asString) }),
     ...sentToIds(record, path),
   };
+}
+
+function asGaveUp(value: unknown, path: string): NonNullable<LogEntry["gaveUp"]>[number] {
+  const record = asRecord(value, path);
+  return { accessPoint: asString(record.accessPoint, `${path}.accessPoint`), error: asString(record.error, `${path}.error`) };
 }
 
 function asExcluded(value: unknown, path: string): NonNullable<LogEntry["excluded"]> {

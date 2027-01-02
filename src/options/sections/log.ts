@@ -18,7 +18,7 @@ import { BUNDLED_PUBLIC_DOMAINS } from "../../data/publicDomains";
 import { isolated, stringsLocale, t, tCode } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
 import { reasonText } from "../../tb/stateText";
-import { attemptsLines } from "../diagnostic";
+import { attemptsLines, diagnosticSentence } from "../diagnostic";
 import { address, addressed, button, byId, dialog, errorText, guard, h, named, oneTabStop, option, reconcile, replace, setUnavailable, tNodes } from "../dom";
 import type { Child } from "../dom";
 import { formatFullTime, formatScore, logTimeParts, matchesSearch, parseEntryDetail } from "../format";
@@ -275,7 +275,9 @@ export function logSection(): Section {
     ];
     // A score of the headers alone says so, unless the reason of the decision says it already.
     const partial = entry.withoutText === undefined || entry.reason === BARE_REASONS[entry.withoutText] ? [] : [tCode("logWithoutText", entry.withoutText)];
-    return [...(unread ? [...lines, tCode("reason", REASONS.senderUnparsed)] : lines), ...partial, ...where];
+    // A service given up after the waiting time, although another one answered: without this line nothing tells it was slow.
+    const slow = (entry.gaveUp ?? []).map((attempt) => `${isolated(attempt.accessPoint)}: ${diagnosticSentence(attempt.error)}`);
+    return [...(unread ? [...lines, tCode("reason", REASONS.senderUnparsed)] : lines), ...partial, ...slow, ...where];
   }
 
   function decisionLines(entry: LogEntry): string[] {

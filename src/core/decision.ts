@@ -6,6 +6,7 @@ import { checkSender, explicitFailure, serverWord, trustFailure } from "./authRe
 import type { ServerWord } from "./authResults";
 import { isAvailable, runChain, verdictHolds } from "./chain";
 import type { ChainResult, Verdict } from "./chain";
+import { isTimeout } from "./diagnostics";
 import { accountAsksAi, accountProtected, resolveProtectedFolders, resolveSentFolders } from "./folders";
 import { coAuthorsOf, forwardKeptAway, fromOfSeveral, resolveEffectiveSender } from "./forward";
 import type { EffectiveSender, ForwardTexts } from "./forward";
@@ -1417,6 +1418,12 @@ export function textLeftOut(payload: Pick<Payload, "textUnread" | "untold" | "la
   return payload.textUnread !== true ? {} : { withoutText: payload.untold === true ? "untold" : payload.large === true ? "large" : "unread" };
 }
 
+/** What the entry of a score says of the services that were given up after the waiting time before another one answered. */
+export function gaveUp(result: Pick<ChainResult, "attempts">): Pick<LogEntry, "gaveUp"> {
+  const slow = result.attempts.filter((attempt) => isTimeout(attempt.error));
+  return slow.length === 0 ? {} : { gaveUp: slow };
+}
+
 /** The detail of a log entry without a verdict: what each service that was asked failed with. */
 export function attemptsDetail(result: Pick<ChainResult, "attempts">): string {
   return result.attempts.map((attempt) => `${attempt.accessPoint}: ${attempt.error}`).join("; ");
@@ -2124,7 +2131,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
     }
   }
   if (result.verdict !== null) {
-    Object.assign(entry, textLeftOut(payload));
+    Object.assign(entry, textLeftOut(payload), gaveUp(result));
   }
 
   // The lists may have changed while the body was read or the AI was working (a
