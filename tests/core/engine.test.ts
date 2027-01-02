@@ -1553,6 +1553,41 @@ describe("screening sweep", () => {
     expect(h.state.whiteAdded).toBe(false);
   });
 
+  it("releases nothing in an account whose protection is switched off, and the rest all the same", async () => {
+    const h = await screening();
+    const screen2: FolderRef = { accountId: "account2", path: "/Screening" };
+    h.mail.addFolder(screen2);
+    h.state.settings.screeningFolders = [SCREEN1, screen2];
+    const off = h.mail.put(SCREEN1, { author: "anna@customer.example" });
+    const on = h.mail.put(screen2, { author: "anna@customer.example" });
+    h.state.settings.accountSwitches = [{ accountId: "account1", on: false, at: h.clock.now }];
+    await h.engine.learnFromSend("account2", ["anna@customer.example"]);
+    await h.engine.tick({ sweep: true });
+    expect(h.mail.ids(SCREEN1)).toEqual([off.id]);
+    expect(h.mail.ids(INBOX2)).toEqual([on.id]);
+    expect(h.log().filter((entry) => entry.outcome === "released")).toMatchObject([{ accountId: "account2" }]);
+    // The other account is not swept again at every check because of it.
+    expect(h.state.whiteAdded).toBe(false);
+    // Switched on again: the sweep releases what was screened before.
+    h.clock.now += HOUR;
+    h.state.settings.accountSwitches = [{ accountId: "account1", on: true, at: h.clock.now }];
+    await h.engine.tick({ sweep: true });
+    expect(h.mail.ids(INBOX1)).toEqual([off.id]);
+  });
+
+  it("moves nothing when the account is switched off while its folder is read", async () => {
+    const h = await screening();
+    const anna = h.mail.put(SCREEN1, { author: "anna@customer.example" });
+    const read = h.mail.allMessages.bind(h.mail);
+    h.mail.allMessages = async function* (folder) {
+      yield* read(folder);
+      h.state.settings.accountSwitches = [{ accountId: "account1", on: false, at: h.clock.now }];
+    };
+    await h.engine.learnFromSend("account1", ["anna@customer.example"]);
+    expect(h.mail.ids(SCREEN1)).toEqual([anna.id]);
+    expect(h.log()).toEqual([]);
+  });
+
   it("releases only mail that arrived after the folder became the screening folder, by its newest Received header, else its Date", async () => {
     const h = await screening();
     const received = (time: number): Record<string, string[]> => ({ received: [`from mail.customer.example by mx.mycompany.example; ${new Date(time).toUTCString()}`] });

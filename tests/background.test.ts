@@ -164,6 +164,26 @@ describe("startup", () => {
     await settle();
     expect(fake.moves).toEqual([{ ids: [7], folderId: "f-inbox" }]);
   });
+
+  it("sweeps the screening folder of an account as soon as it is protected again, and not while it is switched off", async () => {
+    const settings = {
+      ...defaultSettings(Date.now()),
+      protection: true,
+      protectionOnAt: Date.UTC(2026, 10, 21, 11),
+      screeningFolders: [{ accountId: "account1", path: "/Screening" }],
+      accountSwitches: [{ accountId: "account1", on: false, at: 1 }],
+    };
+    const entries = [{ list: "white", kind: "domain", value: "customer.example", scope: "all", source: "sent", addedAt: 2 }];
+    const fake = new FakeBrowser({ [KEY_SETTINGS]: settings, [KEY_ENTRIES]: entries });
+    fake.folderMessages.set("f-screening", [FakeBrowser.header(7, "Anna <anna@customer.example>", "f-screening")]);
+    const background = await loadBackground(fake, fakeFetch({}).fetch);
+    background.fire(fake.api.runtime.onStartup as unknown as FakeEvent);
+    await settle();
+    expect(fake.moves).toEqual([]);
+    await background.send("setAccountProtection", { accountId: "account1", on: true });
+    await settle();
+    expect(fake.moves).toEqual([{ ids: [7], folderId: "f-inbox" }]);
+  });
 });
 
 describe("incoming mail with unavailable headers", () => {

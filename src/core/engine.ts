@@ -325,9 +325,9 @@ function heldBefore(undo: { remove: readonly string[]; restore: readonly Entry[]
 }
 
 
-/** True while the screening sweep may release mail: protection is on. */
-function sweepsNow(settings: Settings): boolean {
-  return settings.protection;
+/** True while the screening sweep may release mail of an account: protection is on, also for the account. */
+function sweepsNow(settings: Settings, accountId: string): boolean {
+  return settings.protection && accountProtected(settings, accountId);
 }
 
 /**
@@ -363,10 +363,11 @@ function handledSince(state: AppState, folder: FolderRef, fallback: number): num
 
 /**
  * The moment from which mail of a screening folder may be released: the second the folder became the screening folder
- * of its account. Mail that was there before was never put there by Block Spam. Null while protection is off.
+ * of its account. Mail that was there before was never put there by Block Spam. Null while protection is off, also for
+ * the account alone.
  */
 function releasedSince(state: AppState, folder: FolderRef): number | null {
-  return sweepsNow(state.settings) ? wholeSecond(screeningSince(state, folder.accountId)) : null;
+  return sweepsNow(state.settings, folder.accountId) ? wholeSecond(screeningSince(state, folder.accountId)) : null;
 }
 
 /**
@@ -1607,7 +1608,7 @@ export class Engine {
    * protection is switched on sweeps.
    */
   private async sweepScreening(context: Context): Promise<void> {
-    if (!sweepsNow(this.deps.state.settings)) {
+    if (!this.deps.state.settings.protection) {
       return;
     }
     if (this.sweeping) {
@@ -1636,10 +1637,13 @@ export class Engine {
       if (inbox === null || sameFolder(inbox, folder) || !configured(folder)) {
         continue;
       }
-      if (!sweepsNow(state.settings)) {
+      if (!state.settings.protection) {
         // Protection was switched off while the sweep ran: the first check after it is on again sweeps.
         state.whiteAdded = true;
         return;
+      }
+      if (!sweepsNow(state.settings, folder.accountId)) {
+        continue; // The account is switched off: it is swept when it is protected again (see the background).
       }
       const release: { message: MessageInfo; sender: Sender; coAuthors: readonly Sender[]; arrived: number; entry: LogEntry }[] = [];
       /** Another author of the message is on a list: whom it is from is unclear, and new mail then stays where it is too. */
@@ -1710,10 +1714,10 @@ export class Engine {
           const present = await this.messagesIn(folder);
           slice = slice.filter((item) => present.has(item.message.id));
         }
-        // Checked again right before the move, with nothing awaited in between: protection is still on, the folder is
-        // still the account's screening folder, and a block made in the meantime, of the sender or of another author,
-        // wins.
-        if (!sweepsNow(state.settings)) {
+        // Checked again right before the move, with nothing awaited in between: protection is still on, also for the
+        // account (see releasedSince), the folder is still the account's screening folder, and a block made in the
+        // meantime, of the sender or of another author, wins.
+        if (!state.settings.protection) {
           state.whiteAdded = true;
           return;
         }

@@ -1005,6 +1005,7 @@ async function coverAccounts(): Promise<void> {
           joined.push(item.accountId);
         }
         switches = withAccountSwitch(switches, item.accountId, true, item.since ?? now);
+        state.whiteAdded = true; // The sweep left its screening folder out while it waited.
       }
     }
     const kept = joinedSwitches(state, switches, joined);
@@ -2471,6 +2472,11 @@ const handlers: Handlers = {
       await announceJoined(state, [id], kept.listsOnly).catch((error: unknown) => console.warn("Block Spam: the account that joined could not be announced", error));
     }
     await coverAccounts().catch((error: unknown) => console.warn("Block Spam: the scanned accounts could not be checked", error));
+    if (wanted) {
+      // As when protection goes on: the sweep left the screening folder of the account out while it was switched off.
+      state.whiteAdded = true;
+      requestTick();
+    }
     return null;
   },
 
