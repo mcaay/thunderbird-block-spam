@@ -237,7 +237,10 @@ main {
   top: calc(100% + 4px);
   inset-inline-start: 0;
   box-sizing: border-box;
+  /* As wide as the longest row, in every font: the button it hangs on is narrower. */
+  width: max-content;
   min-width: 250px;
+  max-width: calc(100vw - 32px);
   padding: 5px;
   color: var(--text);
   background-color: light-dark(#ffffff, #2b2a33);
@@ -299,6 +302,7 @@ main {
 
 .model-menu-name {
   flex: 1;
+  white-space: nowrap;
 }
 
 .model-menu-value {
@@ -651,8 +655,9 @@ h2 > .state {
   color: var(--description);
 }
 
+/* The gap between two accounts is clearly larger than any gap inside one, so that it is plain which menu belongs to which. */
 .account-block + .account-block {
-  margin-top: 12px;
+  margin-top: 28px;
 }
 
 /* The line that stands in for the row with the menu, while no folder is left to add, has the height and the margins of that row. */

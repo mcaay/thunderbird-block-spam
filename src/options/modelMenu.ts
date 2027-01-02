@@ -37,9 +37,6 @@ export interface ModelMenu {
   effort(): string;
 }
 
-/** The levels open beside the menu when so much room is left there, otherwise inside it. */
-const SIDE_ROOM = 170;
-
 export function modelMenu(options: ModelMenuOptions): ModelMenu {
   let model = options.model;
   let effort = options.effort;
@@ -146,7 +143,9 @@ export function modelMenu(options: ModelMenuOptions): ModelMenu {
     }
     levels.hidden = false;
     effortRow.setAttribute("aria-expanded", "true");
-    levels.classList.toggle("inside", document.documentElement.clientWidth - list.getBoundingClientRect().right < SIDE_ROOM);
+    // Measured where it would stand beside the menu, and moved inside when the window ends before it does.
+    levels.classList.remove("inside");
+    levels.classList.toggle("inside", levels.getBoundingClientRect().right > document.documentElement.clientWidth);
     const rows = rowsOf(levels);
     (rows.find((item) => item.getAttribute("aria-checked") === "true") ?? rows[0])?.focus({ preventScroll: true });
     levels.scrollIntoView({ block: "nearest" });
