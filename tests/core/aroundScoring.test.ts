@@ -363,6 +363,14 @@ describe("a From of a sender on the white list whose SPF failed while DMARC did 
     // Only the newest header is read: a signature in a second header in the server's name vouches for nobody.
     const two = [...failed, `${SERVER}; dkim=pass header.d=customer.example`];
     expect(trustFailure(two, sender, SERVER)).toEqual({ summary: "spf=fail smtp.mailfrom=news.customer.example", byServer: true });
+    // A DMARC result about another From judged nothing here: the server read another From than Thunderbird shows.
+    for (const other of ["attacker.example", "other.customer.example"]) {
+      for (const result of ["pass", "fail"]) {
+        expect(trustFailure([`${SERVER}; dmarc=${result} header.from=${other}; spf=fail smtp.mailfrom=customer.example`], sender, SERVER), `${result} ${other}`).toMatchObject({ byServer: true });
+      }
+    }
+    // One that names no From is about this one.
+    expect(trustFailure([`${SERVER}; dmarc=pass; spf=fail smtp.mailfrom=customer.example`], sender, SERVER)).toBeNull();
     // An explicit failure is the first word.
     const dmarc = [`${SERVER}; dmarc=fail header.from=mail.customer.example; spf=fail smtp.mailfrom=customer.example`];
     expect(trustFailure(dmarc, sender, SERVER)).toEqual({ summary: explicitFailure(dmarc, sender, SERVER), byServer: true });

@@ -751,11 +751,11 @@ export function explicitFailure(values: readonly string[] | undefined, sender: S
 
 /**
  * Whether SPF failed where DMARC did not judge and nothing vouched, in the results of one header: no DMARC verdict
- * (no DMARC result, or only "none", as for a domain that publishes no policy), SPF failed for an envelope sender at the
- * From's own registrable domain (`spf=fail smtp.mailfrom=...`: the domain's own word that the sending host may not send
- * for it), and neither a passing DKIM signature of that domain nor an ARC chain the server accepted (`arc=pass`, a
- * forwarder it trusts). Nothing then says that the From's domain sent the message, and its own policy says that it did
- * not.
+ * about that From (none at all, one about another From, or only "none", as for a domain that publishes no policy), SPF
+ * failed for an envelope sender at the From's own registrable domain (`spf=fail smtp.mailfrom=...`: the domain's own
+ * word that the sending host may not send for it), and neither a passing DKIM signature of that domain nor an ARC chain
+ * the server accepted (`arc=pass`, a forwarder it trusts). Nothing then says that the From's domain sent the message,
+ * and its own policy says that it did not.
  *
  * Kept this narrow so that real mail of a sender the user writes to stays trusted: "softfail", "neutral" and "none"
  * say nothing certain; a mailing list or a forwarder that sends with an envelope sender of its own leaves SPF about
@@ -763,8 +763,8 @@ export function explicitFailure(values: readonly string[] | undefined, sender: S
  * with no authentication at all for the domain is trusted.
  */
 function failedSpf(results: readonly AuthResult[], sender: Sender): boolean {
-  if (results.some((item) => item.method === "dmarc" && item.result !== "none")) {
-    // DMARC judged the message: its verdict stands (see failedDmarc).
+  if (dmarcFor(results, sender, true).some((item) => item.result !== "none")) {
+    // DMARC judged this From: its verdict stands (see failedDmarc).
     return false;
   }
   /** A host at the From's own registrable domain. */
