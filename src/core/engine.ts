@@ -7,7 +7,7 @@ import { COMMANDS } from "./commandNames";
 import type { CommandName } from "./commandNames";
 import { applyCommand, commandEffect, commandTarget, isOwnCopy, undoneEntries } from "./commands";
 import type { CommandMessage, CommandPlan, UndoneEntry } from "./commands";
-import { attemptsDetail, awaitsOriginal, barredDetail, barredReason, blockingEntry, decideMessage, entryDetail, errorText, isDeferred, listedByVerdict, MessageReader, replyOf, scorePayload, textLeftOut } from "./decision";
+import { attemptsDetail, awaitsOriginal, barredDetail, barredReason, blockingEntry, decideMessage, entryDetail, errorText, isDeferred, listedByVerdict, MessageReader, replyOf, scorePayload, textLeftOut, unreadableDetail } from "./decision";
 import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtected, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders, uniqueFolders } from "./folders";
@@ -2439,6 +2439,13 @@ export class Engine {
         // does not send its mail either. Nothing more of it is read, and it counts as not scored.
         summary.failed += 1;
         await state.log(tested({ outcome: "no-verdict", reason: REASONS.aiOffAccount, detail: "" }));
+        continue;
+      }
+      if (effective.source === "unreadable") {
+        // As in a decision: whether the sender is one the user keeps away from AI services (a reply, a forward whose
+        // original sender is not found, an exclusion) cannot be told, so nothing of the message is sent.
+        summary.failed += 1;
+        await state.log(tested({ outcome: "no-verdict", reason: REASONS.unreadable, detail: unreadableDetail(reader.failure) }));
         continue;
       }
       /** A forward whose original sender cannot be found, which the user keeps away from AI services: a test keeps it too. */

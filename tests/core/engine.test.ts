@@ -2015,6 +2015,29 @@ describe("test tools", () => {
     expect(h.log()[0]).toMatchObject({ test: true, outcome: "no-verdict", reason: "ai-off-account", sender: "cold@outreach.example" });
   });
 
+  it("sends no message whose sender could not be read, and says so in the Log", async () => {
+    const h = await harness();
+    h.state.accessPoints = [accessPoint()];
+    h.ai.replies["*"] = 0.1;
+    const parse = h.mail.parseAddresses.bind(h.mail);
+    h.mail.parseAddresses = async (raw) => (raw.includes("broken") ? Promise.reject(new Error("parser failed")) : parse(raw));
+    const broken = h.mail.put(INBOX1, { author: "broken" });
+    // A wrapped forward: the part that names its original sender cannot be read.
+    h.state.settings.forwardingMailboxes = ["office@forwarder.example"];
+    h.state.refreshDerived();
+    const forward = h.mail.put(INBOX1, { author: "office@forwarder.example" });
+    h.mail.forwardText = async () => Promise.reject(new Error("offline"));
+    const other = h.mail.put(INBOX1, { author: "x@unknown.example" });
+    expect(await h.engine.scoreSelected([broken, forward, other])).toEqual({ scored: 1, failed: 2 });
+    expect(h.ai.calls).toHaveLength(1);
+    expect(h.log()).toMatchObject([
+      { test: true, outcome: "no-verdict", reason: "unreadable", sender: "", via: "" },
+      { test: true, outcome: "no-verdict", reason: "unreadable", sender: "", via: "office@forwarder.example" },
+      { test: true, outcome: "passed", sender: "x@unknown.example" },
+    ]);
+    expect(h.log()[0]?.sentTo).toBeUndefined();
+  });
+
   it("keeps a forward whose original sender cannot be found away from AI services in a test, when the user chose so, also meanwhile", async () => {
     const h = await harness();
     h.state.accessPoints = [accessPoint()];
