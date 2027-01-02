@@ -203,6 +203,12 @@
   "catBackup": {
     "message": "Export and import"
   },
+  "catSupport": {
+    "message": "Buy me a coffee"
+  },
+  "catSupportLabel": {
+    "message": "Buy me a coffee (opens in your browser)"
+  },
   "backupLead": {
     "message": "Save the lists, the settings and the AI services to a file, or load them from one."
   },

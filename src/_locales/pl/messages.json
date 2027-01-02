@@ -203,6 +203,12 @@
   "catBackup": {
     "message": "Eksport i import"
   },
+  "catSupport": {
+    "message": "Postaw kawę"
+  },
+  "catSupportLabel": {
+    "message": "Postaw kawę (otwiera się w przeglądarce)"
+  },
   "backupLead": {
     "message": "Zapisz listy, ustawienia i usługi AI do pliku albo wczytaj je z pliku."
   },

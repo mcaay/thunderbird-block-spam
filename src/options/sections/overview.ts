@@ -27,6 +27,7 @@ import { beforeScan, effectsOf, learned, problemsOf, stateOf } from "../problems
 import type { Section, Shell } from "../section";
 import { loadShortcutKeys } from "../shortcutKeys";
 import { drawState } from "../state";
+import { supportUrl } from "../support";
 import { emptyAccountName, scanStatusView } from "./scanStatus";
 
 function startOfToday(): number {
@@ -107,10 +108,6 @@ function settingDefault(name: string): string {
       return t("settingDefaultInternal");
   }
 }
-
-/** The owner's pages for a small thank you: Suppi takes BLIK, so the Polish strings lead there. Opened only by a click, in the default browser. */
-const SUPPORT_PL_URL = "https://suppi.pl/mcaay";
-const SUPPORT_URL = "https://ko-fi.com/mcaay";
 
 export function overviewSection(shell: Shell): Section {
   const root = byId("overview");
@@ -206,8 +203,8 @@ export function overviewSection(shell: Shell): Section {
       ...withMore(t("overviewPrivacy"), learnMore(t("privacyTitle"), t("aiHint"), t("privacyText"), t("privacyProvider"), t("aiSecretsHint"), t("privacyAccess"))),
     ),
     privacyNoAi,
-    // The last line of the pane, and the only place that asks for a thank you: a quiet sentence, no button and no reminder.
-    h("p", { class: "description support" }, ...tNodes("support", externalLink(t("supportLink"), stringsLocale() === "pl" ? SUPPORT_PL_URL : SUPPORT_URL))),
+    // The last line of the pane: a quiet sentence that leads where the last entry of the category list leads, no button and no reminder.
+    h("p", { class: "description support" }, ...tNodes("support", externalLink(t("supportLink"), supportUrl()))),
   );
   // What Block Spam does, as the owner wrote it: step by step, the cases of incoming mail lettered under their step.
   const how = h(

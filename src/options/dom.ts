@@ -236,16 +236,19 @@ function addressedPlain(text: string): Child[] {
   return text === "" ? [] : addressPieces(text).map((piece) => (piece.address ? address(piece.text, piece.tail) : piece.text));
 }
 
-/** A link to a page outside Thunderbird. It opens in the default browser. */
-export function externalLink(label: string, url: string): HTMLAnchorElement {
-  return h("a", {
-    href: url,
-    text: label,
-    onclick: (event) => {
-      event.preventDefault();
-      void browser.windows.openDefaultBrowser(url).catch((error: unknown) => reportError(errorText(error)));
-    },
+/** Makes a link lead to a page outside Thunderbird. It opens in the default browser, and this page stays as it is. */
+export function leadOutside(link: HTMLAnchorElement, url: string): HTMLAnchorElement {
+  link.href = url;
+  link.addEventListener("click", (event) => {
+    event.preventDefault();
+    void browser.windows.openDefaultBrowser(url).catch((error: unknown) => reportError(errorText(error)));
   });
+  return link;
+}
+
+/** A link to a page outside Thunderbird, see leadOutside. */
+export function externalLink(label: string, url: string): HTMLAnchorElement {
+  return leadOutside(h("a", { text: label }), url);
 }
 
 /**

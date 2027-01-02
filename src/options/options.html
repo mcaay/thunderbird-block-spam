@@ -104,6 +104,16 @@
             <span data-i18n="catBackup"></span>
           </a>
         </li>
+        <!-- Not a pane: it leads to the owner's page outside Thunderbird (see main.ts), so it is never the current category. -->
+        <li>
+          <a id="support-link" class="category" tabindex="-1" data-i18n-aria-label="catSupportLabel">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path class="fill" d="M4.5 9.5h12v6c0 2.2-1.8 4-4 4h-4c-2.2 0-4-1.8-4-4z" />
+              <path d="M16.5 11.2h1.3c1.5 0 2.7 1.2 2.7 2.7s-1.2 2.7-2.7 2.7h-1.4M8.4 3.8c-.9 1 .9 1.9 0 2.9M12.6 3.8c-.9 1 .9 1.9 0 2.9" />
+            </svg>
+            <span data-i18n="catSupport"></span>
+          </a>
+        </li>
       </ul>
     </nav>
     <main>
