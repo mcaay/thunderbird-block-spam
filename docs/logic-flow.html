@@ -39,7 +39,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha384-BQXYbLBBiZPocydQVD4Dj+D8Zl8PDoDkhkj1JvK0CG1k6UekewUEXLC/JCDgkGqK' 'sha384-vDPV1LDXGIwjU5/gMUtHbn/WAmwRmOgkQpiq+Rm4d/BPTsdfpIUpvi2xVET6z85W'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha384-6LN62FWX5eWY0cdQx0ZT8cpyMGVC0XKf4ivxLeEN9V026xIpibxZbYzLk1qRkM5B' 'sha384-vDPV1LDXGIwjU5/gMUtHbn/WAmwRmOgkQpiq+Rm4d/BPTsdfpIUpvi2xVET6z85W'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>The complete logic of Block Spam</title>
@@ -2951,13 +2951,19 @@ function boxText(box) {
 
 /** More space between the rows of boxes, where arrows have to cross: two arrows each from two boxes to the same two results cannot do without. */
 const ROOM = { server: 64 };
-/** So much more room at the left of these areas, for the words on the arrow that comes in there. */
-const LEFT = { lists: 50, move: 50 };
+/** So much more room at the left and at the right of these areas, for the words on the arrows that come in and go out there. */
+const SIDES = { arrive: [30, 40], lists: [50, 0], reply: [0, 50], may: [60, 0], verdict: [60, 80], move: [60, 0], send: [0, 40], back: [80, 0] };
+const sidesOf = (id) => SIDES[id] ?? [0, 0];
 /** Arrows that Pele gets before the others of their area. In this order none of them cross, and the side on which mail leaves stays free. */
 const FIRST = ["ask around", "againQ askAgain", "againQ listedNow", "againQ ask", "againQ held"];
+/** So much earlier than its length says the main path is laid. */
+const EARLY = 700;
+/** A box that Pele gets right before another one, so that its arrows pass no box that is not theirs. */
+const ABOVE = { every: "added" };
 /** Has Pele draw one area. Its boxes get their place later, with the area. */
 function area(item) {
     const inside = flow.boxes.filter((box) => box.area === item.id), ids = new Set(inside.map((box) => box.id));
+    for (const [id, other] of Object.entries(ABOVE)) if (ids.has(id)) { const [box] = inside.splice(inside.findIndex((one) => one.id === id), 1); inside.splice(inside.findIndex((one) => one.id === other), 0, box); }
     const links = drawn.filter(([from, to]) => ids.has(from) && ids.has(to));
     const turn = ([from, to]) => { const place = FIRST.indexOf(`${from} ${to}`); return place === -1 ? FIRST.length : place; };
     links.sort((a, b) => turn(a) - turn(b));
@@ -2965,7 +2971,7 @@ function area(item) {
     const result = pele.render(source, { limit: Infinity, outputLimit: Infinity, fontSize: 14, fontFamily: getComputedStyle(document.body).fontFamily, padding: 0, autoDirection: false, responsive: false, links: false, images: false, config: { flowchart: { wrappingWidth: item.wrap ?? 180, nodeSpacing: item.gap ?? 28, rankSpacing: item.rank ?? ROOM[item.id] ?? 36 } } });
     const holder = el("div");
     holder.innerHTML = result.svg;
-    return { item, svg: holder.firstElementChild, w: Math.max(result.width, item.minWidth ?? 380) + 2 * PAD + (LEFT[item.id] ?? 0), wide: result.width, tall: result.height };
+    return { item, svg: holder.firstElementChild, w: Math.max(result.width, item.minWidth ?? 380) + 2 * PAD + sidesOf(item.id)[0] + sidesOf(item.id)[1], wide: result.width, tall: result.height };
 }
 /** Breaks a text into lines of this width. */
 function linesOf(text, width, measure) {
@@ -2974,13 +2980,15 @@ function linesOf(text, width, measure) {
     return rows;
 }
 const titlePen = document.createElement("canvas").getContext("2d");
-/** How wide a title is. On the screen small letters can stand wider apart than measured, by an eighth. */
-function titleWidth(text, letters) {
+/** Small letters can stand wider apart on the screen than measured, by an eighth: when they are written small, or are small in the window. */
+const isSpread = (letters) => letters < 45 || letters * k < 12.02;
+/** How wide a title is. */
+function titleWidth(text, letters, spread = isSpread(letters)) {
     titlePen.font = `700 ${letters}px ${getComputedStyle(document.body).fontFamily}`;
-    return titlePen.measureText(text).width * (letters < 45 ? 1.13 : 1);
+    return titlePen.measureText(text).width * (spread ? 1.13 : 1);
 }
 /** The title of an area in lines that fit its width, for letters of this size. */
-const titleLines = (part, letters) => linesOf(part.item.title, part.w - 1.5 * PAD, (text) => titleWidth(text, letters));
+const titleLines = (part, letters, spread = isSpread(letters)) => linesOf(part.item.title, part.w - 1.5 * PAD, (text) => titleWidth(text, letters, spread));
 /** Finds the height of an area. `lines`: how many its title may need when its letters are at their largest. */
 function setHeight(part, lines) {
     part.head = 36 + lines * 79;
@@ -3001,7 +3009,7 @@ function put(part, x, y) {
     group.addEventListener("click", (event) => { if (k < 0.5 || event.target.closest(".title") !== null) showArea(part); });
     draw("rect", { class: "ground", x, y, width: part.w, height: part.h, rx: 18 }, group);
     part.title = draw("text", { class: "title" }, group);
-    const inner = draw("g", { transform: `translate(${x + (part.dx = Math.round(part.w - 2 * PAD - part.wide + (LEFT[part.item.id] ?? 0)) / 2 + PAD)},${y + part.head})` }, byId("drawn"));
+    const inner = draw("g", { transform: `translate(${x + (part.dx = Math.round(part.w - 2 * PAD - part.wide + sidesOf(part.item.id)[0] - sidesOf(part.item.id)[1]) / 2 + PAD)},${y + part.head})` }, byId("drawn"));
     inner.append(...part.svg.childNodes);
     for (const node of inner.querySelectorAll(".pele-node")) {
         const [, dx, dy] = /translate\(([-\d.]+),([-\d.]+)\)/.exec(node.getAttribute("transform")), size = node.querySelector("rect, polygon, path").getBBox();
@@ -3087,7 +3095,7 @@ function place() {
         for (const ids of columns) {
             const column = ids.map((id) => parts.get(id)), width = Math.max(...column.map((part) => part.w));
             let y = y0 + HEADING;
-            for (const part of column) { setHeight(part, part === column[0] ? lines : titleLines(part, TITLE).length); part.px = x; part.py = y; y += part.h + LANE * 0.8; }
+            for (const part of column) { setHeight(part, part === column[0] ? lines : titleLines(part, TITLE, true).length); part.px = x; part.py = y; y += part.h + LANE * 0.8; }
             low = Math.max(low, y - LANE * 0.8);
             x += width + LANE;
         }
@@ -3101,7 +3109,7 @@ function place() {
         for (const ids of list.flatMap(({ columns }) => columns)) {
             const column = ids.map((id) => parts.get(id)), width = Math.max(...column.map((part) => part.w));
             for (const part of column) part.w = width;
-            lines = Math.max(lines, titleLines(column[0], TITLE).length); // The titles of a row stand at one height.
+            lines = Math.max(lines, titleLines(column[0], TITLE, true).length); // The titles of a row stand at one height.
         }
         const made = list.map((item) => { const one = group(item, x, y, lines); x = one.x + one.w + BETWEEN; return one; });
         const h = Math.max(...made.map((one) => one.h));
@@ -3148,10 +3156,10 @@ function makeRouter(size) {
     };
     [...size.parts.values()].forEach((part, index) => {
         over(part, 0, (cell) => { home[cell] = index; extra[cell] += 0.6; });
-        const title = part.title.getBBox();
-        over({ x: title.x, y: title.y, w: title.width, h: title.height }, 4, (cell) => { extra[cell] += 600; });
-        const rows = titleLines(part, SMALLEST), high = rows.length * SMALLEST * 1.13 + 6;
-        over({ x: part.x + PAD, y: part.y + part.head - 14 - high, w: Math.max(...rows.map((text) => titleWidth(text, SMALLEST))), h: high }, 4, (cell) => { extra[cell] += 600; });
+        for (const letters of [TITLE, 50, 36, SMALLEST]) {
+            const rows = titleLines(part, letters, true), high = rows.length * letters * 1.13 + 6;
+            over({ x: part.x + PAD - 12, y: part.y + part.head - 14 - high, w: Math.max(...rows.map((text) => titleWidth(text, letters, true))) + 24, h: high }, 4, (cell) => { extra[cell] = Math.max(extra[cell], 600); });
+        }
     });
     for (const heading of byId("areas").querySelectorAll(".heading")) { const { x, y, width, height } = heading.getBBox(); over({ x, y, w: width, h: height }, 4, (cell) => { extra[cell] += 600; }); }
     for (const item of at.values()) { over(item, 9, (cell) => { blocked[cell] = 1; }); over(item, 24, (cell) => { extra[cell] += 0.7; }); }
@@ -3183,11 +3191,11 @@ function makeRouter(size) {
     /**
      * The way from one box to another. Arrows to one target may share a line, but only in one direction, never where they
      * would meet head on, and not within `alone` steps of the box an arrow starts at. A quiet line joins quiet ones only.
-     * `leaves`: the line on which mail leaves goes the short way out of its area, not through the steps below it.
+     * `leaves`: the line on which mail leaves goes the short way out of its area, not through the steps below it. So does a quiet line.
      */
     const find = (from, to, calm, alone, leaves = false) => {
         best.fill(Infinity);
-        const inside = leaves ? home[gy(at.get(from).y) * W + gx(at.get(from).x)] : -2;
+        const inside = leaves || calm ? home[gy(at.get(from).y) * W + gx(at.get(from).x)] : -2;
         const target = number.get(to) + (calm ? names.length : 0), goal = at.get(to), ends = new Map(), homes = new Set([home[gy(at.get(from).y) * W + gx(at.get(from).x)], home[gy(goal.y) * W + gx(goal.x)]]);
         for (const [x, y, side, spot, off] of ports(to)) { const key = (y * W + x) * 4 + ((side + 2) % 4); ends.set(key, { spot, off }); }
         const heap = [], push = (cost, state) => { let i = heap.length; heap.push([cost, state]); while (i > 0) { const up = (i - 1) >> 1; if (heap[up][0] <= cost) break; heap[i] = heap[up]; i = up; } heap[i] = [cost, state]; };
@@ -3290,19 +3298,34 @@ function originOf(links) {
 /** Where a long arrow leads: to a box of this name, or to an area when the name is long. */
 const nameOf = (id) => { const box = boxes.get(id), { title } = AREAS.get(box.area); return box.label.length <= 34 || title === "" ? box.label : title; };
 const wordPen = document.createElement("canvas").getContext("2d");
-/** Where a step leads besides, without an arrow, because it is far away: a small sign at its lower edge, with the word that says when. */
+/** Where a step leads besides, without an arrow, because it is far away: a small sign at its edge, with the word that says when. */
 function writeSigns() {
     wordPen.font = `12.5px ${getComputedStyle(document.body).fontFamily}`;
+    const measure = (text) => wordPen.measureText(text).width, middle = ({ x, w }) => x + w / 2;
     for (const link of flow.links) if (link[3] === "jump" && boxes.get(link[0]).role !== "jump") {
-        const [from, to] = link;
-        const item = at.get(from), words = `${wordOf(link) ?? ""} \u2192 ${nameOf(to)}`.trim(), w = wordPen.measureText(words).width + 14, before = edges.filter((edge) => edge.sign && edge.from === from).length;
-        const sign = draw("g", { class: `sign to-${BELT.has(to) ? to : "box"}` }, byId("words")), places = [[item.x + item.w + 10 - w, item.y + item.h - 7 + before * 21], [item.x - 10, item.y + item.h - 7 + before * 21], [item.x + 6 - w, item.y + item.h - 26 - before * 21], [item.x + item.w - 6, item.y + item.h - 26 - before * 21]], ground = size.parts.get(boxes.get(from).area);
-        const passed = ([left, top]) => (left < ground.x + 8 || left + w > ground.x + ground.w - 8 ? 3 : 0) + edges.filter((edge) => edge.inner && edge.points.some(([ex, ey]) => ex > left - 12 && ex < left + w + 12 && ey > top - 6 && ey < top + 25)).length + solid.filter((one) => hits(one, { x: left, y: top, w, h: 19 })).length + [...at].filter(([id, one]) => id !== from && hits(one, { x: left, y: top, w, h: 19 }, 6)).length;
-        const [x, y] = places.reduce((best, one) => (passed(one) < passed(best) ? one : best));
-        draw("rect", { x, y, width: w, height: 19, rx: 4 }, sign);
-        draw("text", { x: x + w / 2, y: y + 14, "text-anchor": "middle" }, sign).textContent = words;
-        edges.push({ from, to, parts: [sign], points: [], sign: true });
-        solid.push({ x, y, w, h: 19 });
+        const [from, to] = link, item = at.get(from), ground = size.parts.get(boxes.get(from).area), words = `${wordOf(link) ?? ""} \u2192 ${nameOf(to)}`.trim();
+        // Arrows from and to other areas come and go at the side where the other box stands.
+        const busy = (side) => drawn.some((one) => (one[0] === from || one[1] === from) && !BELT.has(one[0]) && !BELT.has(one[1]) && boxes.get(one[0]).area !== boxes.get(one[1]).area && (middle(at.get(one[0] === from ? one[1] : one[0])) > middle(item)) === (side > 0));
+        const low = Math.max(item.y + item.h - 7, ...edges.filter((edge) => edge.sign && edge.from === from && edge.low).map((edge) => edge.low + 2)), slant = boxes.get(from).role === "question" ? 14 : 6;
+        let best = null;
+        // In one line, or in two or three where there is less room; at the lower edge, beside the box, or at its upper edge.
+        for (const width of [Infinity, 130, 90]) {
+            const rows = linesOf(words, width, measure), w = Math.max(...rows.map(measure)) + 14, h = rows.length * 14 + 5, places = [[item.x + item.w + 10 - w, low, 0], [item.x - 10, low, 0]];
+            for (const out of [10, 40, 70]) places.push([item.x - out, item.y + 7 - h, 1], [item.x + item.w + out - w, item.y + 7 - h, 1]);
+            for (let y = item.y + item.h - h - 7; y > item.y + 4; y -= 6) places.push([item.x + slant - w, y, busy(-1) ? 1.5 : 0.1], [item.x + item.w - slant, y, busy(1) ? 1.5 : 0.1]);
+            for (const [x, y, more] of places) {
+                const spot = { x, y, w, h };
+                const cost = more + rows.length * 0.2 + (x < ground.x + 8 || x + w > ground.x + ground.w - 8 ? 3 : 0)
+                    + edges.filter((edge) => edge.inner && edge.points.some(([ex, ey]) => ex > x - 12 && ex < x + w + 12 && ey > y - 6 && ey < y + h + 6)).length * 1.5
+                    + solid.filter((one) => hits(one, spot, 1)).length * 2 + [...at].filter(([id, one]) => id !== from && hits(one, spot, 6)).length * 2;
+                if (best === null || cost < best.cost - 1e-6) best = { cost, spot, rows, low: y === low ? y + h : 0 };
+            }
+        }
+        const { spot: { x, y, w, h }, rows } = best, sign = draw("g", { class: `sign to-${BELT.has(to) ? to : "box"}` }, byId("words"));
+        draw("rect", { x, y, width: w, height: h, rx: 4 }, sign);
+        rows.forEach((text, index) => { draw("text", { x: x + w / 2, y: y + 14 + index * 14, "text-anchor": "middle" }, sign).textContent = text; });
+        edges.push({ from, to, parts: [sign], points: [], sign: true, low: best.low });
+        solid.push({ x, y, w, h });
     }
 }
 
@@ -3311,7 +3334,8 @@ function connect(size) {
     view.style.setProperty("--title", `${TITLE}px`);
     view.style.setProperty("--heading", `${LARGEST}px`);
     const find = makeRouter(size), layer = byId("between"), pen = wordPen;
-    const far = ([from, to]) => { const a = at.get(from), b = at.get(to); return Math.max(b.x - a.x - a.w, a.x - b.x - b.w, 0) + Math.max(b.y - a.y - a.h, a.y - b.y - b.h, 0); };
+    // The short ways are found first, and the main path before its neighbours, which then join it.
+    const far = ([from, to]) => { const a = at.get(from), b = at.get(to); return (main.has(`${from} ${to}`) ? -EARLY : 0) + Math.max(b.x - a.x - a.w, a.x - b.x - b.w, 0) + Math.max(b.y - a.y - a.h, a.y - b.y - b.h, 0); };
     const cross = drawn.filter(([from, to]) => boxes.get(from).area !== boxes.get(to).area || BELT.has(from)).sort((a, b) => far(a) - far(b));
     const rowsOf = (words, width = 128) => { const rows = linesOf(words, width, (text) => pen.measureText(text).width); return { rows, w: Math.max(...rows.map((text) => pen.measureText(text).width)) + 10, h: rows.length * 15 + 5 }; };
     const lengthOf = (points) => points.reduce((sum, [x, y], index) => sum + (index === 0 ? 0 : Math.abs(x - points[index - 1][0]) + Math.abs(y - points[index - 1][1])), 0);
@@ -3422,13 +3446,14 @@ function connect(size) {
 /* ---------- Moving the view ---------- */
 
 const names = new Map(); // the four bars -> how wide their name and the line below it are
-let size = null, k = 1, left = 0, top0 = 0, whole = 1, moved = false, written = 0;
+let size = null, k = 1, left = 0, top0 = 0, whole = 1, moved = false, written = "";
 function show() {
     world.setAttribute("transform", `translate(${left},${top0}) scale(${k})`);
     // The titles of the areas stay readable when the whole graph fits the window.
     const letters = Math.round(Math.min(TITLE, Math.max(SMALLEST, 16 / k)));
-    if (letters !== written) for (const part of size.parts.values()) writeTitle(part, letters);
-    written = letters;
+    const how = `${letters} ${isSpread(letters)}`;
+    if (how !== written) for (const part of size.parts.values()) writeTitle(part, letters);
+    written = how;
     view.style.setProperty("--title", `${letters}px`);
     // So do the names of the four bars, the main path and the line on which mail leaves.
     view.style.setProperty("--thick", Math.min(3, Math.max(1, 0.55 / k)));
