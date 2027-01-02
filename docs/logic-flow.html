@@ -36,7 +36,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha384-Q0MWEraVBw4AHG0AcxCm9/gfZ1vEWleUh/DCGCTLtsQM/WCLU+Y9LWROVFuolaRv' 'sha384-vDPV1LDXGIwjU5/gMUtHbn/WAmwRmOgkQpiq+Rm4d/BPTsdfpIUpvi2xVET6z85W'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha384-MGUt4FOlYhS1aDVoMdJvS92MuGrrvlUspWKhRAJ3Cfiswx2mrvRWXPRJD1jSVM5f' 'sha384-vDPV1LDXGIwjU5/gMUtHbn/WAmwRmOgkQpiq+Rm4d/BPTsdfpIUpvi2xVET6z85W'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>The complete logic of Block Spam</title>
@@ -2796,11 +2796,13 @@ function linesOf(text, width, measure) {
     return rows;
 }
 const titlePen = document.createElement("canvas").getContext("2d");
-/** The title of an area in lines that fit its width, for letters of this size. Measured at that size: small letters stand wider apart. */
-function titleLines(part, letters) {
+/** How wide a title is. On the screen small letters can stand wider apart than measured, by an eighth. */
+function titleWidth(text, letters) {
     titlePen.font = `700 ${letters}px ${getComputedStyle(document.body).fontFamily}`;
-    return linesOf(part.item.title, part.w - 1.5 * PAD, (text) => titlePen.measureText(text).width);
+    return titlePen.measureText(text).width * (letters < 45 ? 1.13 : 1);
 }
+/** The title of an area in lines that fit its width, for letters of this size. */
+const titleLines = (part, letters) => linesOf(part.item.title, part.w - 1.5 * PAD, (text) => titleWidth(text, letters));
 /** Finds the height of an area: its title needs the most room when its letters are at their largest. */
 function setHeight(part) {
     part.head = 36 + titleLines(part, TITLE).length * 79;
@@ -2810,7 +2812,7 @@ function setHeight(part) {
 const entryOf = (part) => at.get(flow.boxes.find((box) => box.area === part.item.id).id);
 /** Where the title begins and how wide it is. The nearer one looks, the closer it stands to the first box, as far as there is room. */
 function titleStart(part, letters) {
-    const w = Math.max(...titleLines(part, letters).map((text) => titlePen.measureText(text).width)), edge = part.x + PAD;
+    const w = Math.max(...titleLines(part, letters).map((text) => titleWidth(text, letters))), edge = part.x + PAD;
     return { x: Math.max(edge, Math.min(edge + ((entryOf(part).x - edge) * (TITLE - letters)) / (TITLE - SMALLEST), part.x + part.w - 0.5 * PAD - w)), w };
 }
 /** Writes the title for letters of this size, its last line right above the boxes. */
