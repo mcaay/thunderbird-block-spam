@@ -121,6 +121,11 @@ This is the comment of the main AI (Opus 5.5 effort Max) regarding the scores:
 > What it means: the big holes are closed. What is left are rare corner cases, and each round of fixes brings new code that the strict inspector checks again.
 
 
+## Complete logic flow
+
+The complete logic of the plugin in one interactive drawing: [logic-flow.html](https://mcaay.github.io/thunderbird-block-spam/docs/logic-flow.html)
+
+
 ## MIT License
 
 If you want to copy this idea and implement it in other email clients - please go ahead - the world would be better without cold emails.
