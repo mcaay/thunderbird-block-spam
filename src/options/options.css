@@ -237,7 +237,10 @@ main {
   top: calc(100% + 4px);
   inset-inline-start: 0;
   box-sizing: border-box;
+  /* As wide as the longest row, in every font: the button it hangs on is narrower. */
+  width: max-content;
   min-width: 250px;
+  max-width: calc(100vw - 32px);
   padding: 5px;
   color: var(--text);
   background-color: light-dark(#ffffff, #2b2a33);
@@ -299,6 +302,7 @@ main {
 
 .model-menu-name {
   flex: 1;
+  white-space: nowrap;
 }
 
 .model-menu-value {
@@ -651,8 +655,9 @@ h2 > .state {
   color: var(--description);
 }
 
+/* The gap between two accounts is clearly larger than any gap inside one, so that it is plain which menu belongs to which. */
 .account-block + .account-block {
-  margin-top: 12px;
+  margin-top: 42px;
 }
 
 /* The line that stands in for the row with the menu, while no folder is left to add, has the height and the margins of that row. */
@@ -1097,7 +1102,7 @@ table.entries .col-source {
 }
 
 table.entries .col-date {
-  width: 92px;
+  width: calc(11ch + 16px);
 }
 
 table.entries .col-action {
@@ -1121,10 +1126,9 @@ table.keys tbody tr:hover {
 /* The log. */
 
 /*
- * The date of another day stands above the time, so the column is as wide as the
- * longer of the two, whatever the language writes: "21.11.2025" over "00:38", or
- * "11/21/2025" over "12:38 AM". A date longer than the column breaks at its spaces,
- * or anywhere as the last resort: it never paints over the sender next to it.
+ * The date of another day stands above the time, "2025-11-21" over "00:38", so the
+ * column is as wide as the date. Its width is counted in characters, so that it
+ * holds the date in every font and at every size of text.
  */
 table.log .col-time {
   font-variant-numeric: tabular-nums;
@@ -1145,7 +1149,8 @@ table.log td {
 
 table.log tr {
   display: grid;
-  grid-template-columns: 82px minmax(0, 1fr) 290px 128px;
+  /* The time: the ten characters of "2027-01-01" in the font of the page with a little room, and the padding of the cell. */
+  grid-template-columns: calc(11ch + 16px) minmax(0, 1fr) 290px 128px;
   border-bottom: 1px solid var(--separator);
 }
 
@@ -1169,9 +1174,10 @@ table.log td.col-feedback {
 
 table.log .when .date {
   display: block;
-  overflow-wrap: anywhere;
 }
 
+/* A date never breaks: "2027-01-0" over "1" is no date. */
+table.log .when .date,
 table.log .when .clock {
   white-space: nowrap;
 }
@@ -1799,7 +1805,7 @@ dialog.modal p {
    * of the wide layout.
    */
   table.log tr {
-    grid-template-columns: 72px minmax(0, 1fr) 120px;
+    grid-template-columns: 11ch minmax(0, 1fr) 120px;
     grid-template-areas:
       "time message action"
       ". outcome outcome"
