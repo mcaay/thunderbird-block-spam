@@ -35,7 +35,7 @@ Both diagrams are in one Obsidian canvas: [IDEA.canvas](IDEA.canvas)
     - `Alt` + `Shift` + `B` ⮕ add the domain to the BLACK LIST
 - manually add addresses and domains to the WHITE LIST or remove them from it - via GUI or with keyboard shortcuts (`Alt` + `W` for the address, `Alt` + `Shift` + `W` for the domain)
 - WHITE LIST and BLACK LIST are shared by all email accounts by default, but you can change it to have separate white lists and black lists for each account, or to have both shared and individual ones
-- use AI via API or your ChatGPT subscription (sadly connecting Claude, Grok, Muse, Gemini or Kimi subscriptions is not allowed, so I couldn't implement it)
+- use AI via API or your ChatGPT or Claude subscription (Claude subscription, due to Anthropic policy, requires a special way, which in this case is a separate small plugin that requires a full computer access permission in order to use Claude CLI directly on your computer)
 - use AI decision models instead of LLMs
     - faster and cheaper
     - immune to prompt injection
