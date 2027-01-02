@@ -1343,6 +1343,8 @@ function beginScan(engine: Engine, from: number | null, to: number | null): void
     let seen = 0;
     try {
       if (app?.engine === engine) {
+        // An account that came since the last check waits for this scan like any other added later, and joins after it.
+        await coverAccounts();
         const facts = await sentFacts(app.state);
         reads = coverageOf(facts.accountIds, facts.sent);
         noSent = facts.noSent;

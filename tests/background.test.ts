@@ -3235,6 +3235,21 @@ describe("the scan of the sent mail, remembered", () => {
     });
 
     it.each([
+      ["the first complete scan", []],
+      ["a later one", [...READ_SENT, { accountId: "account2", folders: [] }]],
+    ])("keeps its mail away from AI services too when it is added right before %s, with no check between", async (_, scanned) => {
+      const { fake, scan } = await second({ newAccountsAi: false }, scanned);
+      fake.extraFolders.push({ ...folder("/INBOX", ["inbox"]), id: "t/INBOX", accountId: "account3" } as tb.MailFolder, { ...folder("/Sent", ["sent"]), id: "t/Sent", accountId: "account3" } as tb.MailFolder);
+      fake.folderMessages.set("t/Sent", [{ ...sent(3), folder: { ...folder("/Sent", ["sent"]), accountId: "account3" } } as never]);
+      const list = fake.api.accounts.list;
+      fake.api.accounts.list = (async () => [...(await list()), { id: "account3", name: "Club", type: "imap", identities: [] }]) as never;
+      await scan();
+      expect(meta(fake).scanned).toContainEqual({ accountId: "account3", folders: ["/Sent"] });
+      expect((fake.storage[KEY_SETTINGS] as Settings).accountSwitches.find((item) => item.accountId === "account3")).toMatchObject({ on: true, ai: false });
+      expect(fake.notifications.filter((text) => text.includes("joinedListsOnly_one(1, Club"))).toHaveLength(1);
+    });
+
+    it.each([
       ["a complete scan recorded it before", [...READ_SENT, { accountId: "account2", folders: [] }]],
       ["it was protected before the first complete scan", []],
     ])("takes no protection away from it that it has: %s", async (_, scanned) => {
