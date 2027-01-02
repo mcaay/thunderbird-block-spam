@@ -72,8 +72,16 @@ function outputOf(answer: unknown): unknown {
   return said.output;
 }
 
-/** Asks with an empty input, which only tells whether everything is ready. Waits a moment for a bridge that is starting. */
-async function getReady(ask: AskClaude): Promise<void> {
+/** What is asked of the bridge cannot be taken back: it is only no longer waited for once the signal fires. */
+function untilAborted<T>(signal: AbortSignal, asked: Promise<T>): Promise<T> {
+  return Promise.race([asked, new Promise<never>((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("timeout"))))]);
+}
+
+/**
+ * Asks with an empty input, which only tells whether everything is ready. Waits a moment for a bridge that is starting,
+ * and asks no more once the signal fired.
+ */
+async function getReady(ask: AskClaude, signal: AbortSignal): Promise<void> {
   for (let look = 1; ; look += 1) {
     let answer: unknown;
     try {
@@ -86,6 +94,9 @@ async function getReady(ask: AskClaude): Promise<void> {
         throw new AccessPointError("auth", DIAGNOSTICS.claudeAddon);
       }
       await new Promise((resolve) => setTimeout(resolve, LOOK_AGAIN_MS));
+      if (signal.aborted) {
+        return;
+      }
       continue;
     }
     outputOf(answer);
@@ -101,12 +112,13 @@ export async function scoreClaudeCode(
 ): Promise<number> {
   const token = markerToken();
   const question = { system: `${llmInstructions(prompt, token)}\n${ANSWER_LINE}`, input: llmPayload(payload, token), schema: ANSWER_SCHEMA, model: point.model, ...(point.effort === undefined ? {} : { effort: point.effort }) };
-  // Nothing of the mail leaves before this: a missing program or sign-in is known by then.
-  await getReady(deps.askClaude);
+  // Nothing of the mail leaves before this: a missing program or sign-in is known by then. Both questions share the time
+  // the user set, so that a bridge that does not answer is waited for as long as any other service.
+  const started = performance.now();
+  await withAnswerTime(deps, (signal) => untilAborted(signal, getReady(deps.askClaude, signal)));
+  const spent = performance.now() - started;
   await confirmSend(deps.beforeSend);
-  const answer = await withAnswerTime(deps, (signal) =>
-    Promise.race([deps.askClaude(question), new Promise<never>((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("timeout"))))]),
-  );
+  const answer = await withAnswerTime(deps, (signal) => untilAborted(signal, deps.askClaude(question)), spent);
   const score = parseProbability(asObject(outputOf(answer))?.probability);
   if (score === null) {
     throw new AccessPointError("setup", DIAGNOSTICS.notProbability);

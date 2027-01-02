@@ -3,7 +3,7 @@ import { createAi } from "../../src/ai";
 import { CLAUDE_CODE_ADDRESS } from "../../src/ai/claudeCode";
 import { checkDefinition, destinationOf, newAccessPoint, PRESETS, requiredOrigins, routeOf } from "../../src/ai/presets";
 import { AccessPointError } from "../../src/core/chain";
-import { DIAGNOSTICS, parseDiagnostic } from "../../src/core/diagnostics";
+import { DIAGNOSTICS, modelDiagnostic, parseDiagnostic } from "../../src/core/diagnostics";
 import { SendCancelled } from "../../src/core/ports";
 import { remedyFor } from "../../src/core/problems";
 import type { AccessPoint } from "../../src/core/types";
@@ -26,6 +26,7 @@ function setUp(answer: (question: Question) => unknown, approved: readonly strin
       return question.input === "" ? ready : answer(question);
     },
     now: () => 0,
+    answerSeconds: () => 15,
     persist: async () => undefined,
     hasHostPermission: async (pattern) => (hosts.push(pattern), false),
     maySendMail: async () => true,
@@ -57,7 +58,12 @@ describe("the Claude subscription", () => {
     expect(messages).toHaveLength(2);
     expect(messages[0]).toEqual({ input: "" });
     const { system, input, model, effort, schema } = messages[1] as Record<string, string>;
-    expect({ model, effort }).toEqual({ model: "claude-sonnet-5-6", effort: "medium" });
+    // An exact model gets an effort only when the user chose one; the newest of a family always has one.
+    expect({ model, effort }).toEqual({ model: "claude-sonnet-5-6", effort: undefined });
+    await ai.score({ ...point(), model: "sonnet" }, PROMPT, PAYLOAD);
+    expect(messages.at(-1)).toMatchObject({ model: "sonnet", effort: "medium" });
+    await ai.score({ ...point(), effort: "max" }, PROMPT, PAYLOAD);
+    expect(messages.at(-1)).toMatchObject({ model: "claude-sonnet-5-6", effort: "max" });
     const token = /<<<EMAIL (\w+)/.exec(input ?? "")?.[1] ?? "none";
     expect(input).toBe(`<<<EMAIL ${token}\n${PAYLOAD}\nEMAIL ${token}>>>`);
     expect(system).toContain(PROMPT);
@@ -105,6 +111,7 @@ describe("the Claude subscription", () => {
       fetch: async () => missing(),
       askClaude: async (question) => (question.input !== "" ? { output: { probability: 0.2 } } : (looks += 1) < 3 ? missing() : { output: null }),
       now: () => 0,
+    answerSeconds: () => 15,
       persist: async () => undefined,
       hasHostPermission: async () => true,
       maySendMail: async () => true,
@@ -122,6 +129,7 @@ describe("the Claude subscription", () => {
       fetch: async () => missing(),
       askClaude: async (question) => (sent.push(question), missing()),
       now: () => 0,
+    answerSeconds: () => 15,
       persist: async () => undefined,
       hasHostPermission: async () => true,
       maySendMail: async () => true,
@@ -141,7 +149,7 @@ describe("the Claude subscription", () => {
     [{ error: "limit" }, "quota", DIAGNOSTICS.claudeQuota],
     [{ error: "refused" }, "transient", DIAGNOSTICS.refused],
     [{ error: "tooLong" }, "cut-off", DIAGNOSTICS.cutOff],
-    [{ error: "model" }, "setup", "HTTP 404"],
+    [{ error: "model" }, "setup", modelDiagnostic(404)],
     [{ error: "noAnswer" }, "setup", DIAGNOSTICS.malformed],
     [{ error: "network" }, "transient", "network error: "],
     [{ error: "constructor" }, "transient", DIAGNOSTICS.answerError],
@@ -163,8 +171,71 @@ describe("the Claude subscription", () => {
   it("gives up when no answer comes in time", async () => {
     const { ai } = setUp(() => new Promise(() => undefined));
     const failed = failure(ai.score(point(), PROMPT, PAYLOAD));
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(await failed).toMatchObject({ kind: "transient", message: "no answer within 30 seconds" });
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(await failed).toMatchObject({ kind: "transient", message: "no answer within the 15 seconds set" });
+  });
+
+  /** A bridge that says after `readyMs` that it is ready, and never answers the mail. */
+  function slowBridge(readyMs: number) {
+    const asked: { input: string; at: number }[] = [];
+    const started = performance.now();
+    const ai = createAi({
+      fetch: async () => missing(),
+      askClaude: async (question) => {
+        asked.push({ input: question.input === "" ? "ready" : "mail", at: performance.now() - started });
+        return new Promise((resolve) => (question.input === "" && Number.isFinite(readyMs) ? setTimeout(() => resolve({ output: null }), readyMs) : undefined));
+      },
+      now: () => 0,
+      answerSeconds: () => 15,
+      persist: async () => undefined,
+      hasHostPermission: async () => true,
+      maySendMail: async () => true,
+      destinationApproved: () => true,
+    });
+    return { ai, asked };
+  }
+
+  it("gives up in the same time when the bridge does not even say whether it is ready, and sends it no mail", async () => {
+    const { ai, asked } = slowBridge(Number.POSITIVE_INFINITY);
+    let ended = false;
+    const failed = failure(ai.score(point(), PROMPT, PAYLOAD)).finally(() => (ended = true));
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(ended).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await failed).toMatchObject({ kind: "transient", message: "no answer within the 15 seconds set" });
+    expect(asked.map(({ input }) => input)).toEqual(["ready"]);
+  });
+
+  it("counts the question whether it is ready and the one with the mail as one wait", async () => {
+    const { ai, asked } = slowBridge(10_000);
+    let ended = false;
+    const failed = failure(ai.score(point(), PROMPT, PAYLOAD)).finally(() => (ended = true));
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(ended).toBe(false);
+    expect(asked).toEqual([{ input: "ready", at: 0 }, { input: "mail", at: 10_000 }]);
+    await vi.advanceTimersByTimeAsync(1);
+    // The time the user set is named, not what was left of it.
+    expect(await failed).toMatchObject({ kind: "transient", message: "no answer within the 15 seconds set" });
+  });
+
+  it("looks no further for a bridge that is not there once the time is over", async () => {
+    let looks = 0;
+    const ai = createAi({
+      fetch: async () => missing(),
+      // Each look takes three seconds, so that the time ends during the second one.
+      askClaude: async () => (looks += 1, await new Promise((resolve) => setTimeout(resolve, 3_000)), missing()),
+      now: () => 0,
+      answerSeconds: () => 5,
+      persist: async () => undefined,
+      hasHostPermission: async () => true,
+      maySendMail: async () => true,
+      destinationApproved: () => true,
+    });
+    const failed = failure(ai.score(point(), PROMPT, PAYLOAD));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await failed).toMatchObject({ kind: "transient", message: "no answer within the 5 seconds set" });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(looks).toBe(2);
   });
 
   it("is a subscription without an address, a key or a host to allow", () => {
