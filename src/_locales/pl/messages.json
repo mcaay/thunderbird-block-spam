@@ -210,10 +210,10 @@
     "message": "Postaw kawę (otwiera się w przeglądarce)"
   },
   "supportText": {
-    "message": "Ten dodatek jest w pełni darmowy. Jeśli czujesz, że odrobinę uprzyjemnił Ci życie, możesz postawić mi kawę. Lubię kawę :P"
+    "message": "Ten dodatek jest w pełni darmowy. Jeśli dzięki niemu Twoje życie stało się trochę przyjemniejsze, możesz postawić mi kawę. Lubię kawę :P"
   },
   "supportOthers": {
-    "message": "A jeśli ten dodatek naprawdę Ci się podoba, to może spodoba Ci się też któryś z moich innych dodatków - możesz je zobaczyć $1."
+    "message": "A jeśli ten dodatek naprawdę Ci się podoba, może też spodobać Ci się któryś inny z moich dodatków do Thunderbirda - możesz je zobaczyć $1."
   },
   "supportOthersLink": {
     "message": "tutaj"
