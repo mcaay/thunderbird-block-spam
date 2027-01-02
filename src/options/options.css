@@ -38,8 +38,9 @@ body:dir(rtl) {
   align-items: flex-start;
   gap: 5.5px;
   min-height: 70px;
-  margin: 0 6px;
-  padding: 18.5px 6.5px 3px;
+  /* Little room at the end, so that "Protection on, 1 problem" stays on one line. */
+  margin: 0 2px 0 6px;
+  padding: 18.5px 0 3px 6.5px;
 }
 
 .brand > img {
