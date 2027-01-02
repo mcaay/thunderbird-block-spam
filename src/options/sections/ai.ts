@@ -1701,8 +1701,8 @@ export function aiSection(shell: Shell): Section {
       ),
       point.name,
     );
-    const signedInAs = email === "" ? [] : [...addressed(t("chatgptSignedInAs", email)), " "];
-    replace(group, h("div", { class: "description" }, ...signedInAs, t("chatgptRemoveFirst")), h("div", { class: "row" }, again, out));
+    const signedInAs = email === "" ? null : h("div", { class: "description" }, ...addressed(t("chatgptSignedInAs", email)));
+    replace(group, signedInAs, h("div", { class: "row" }, again, out));
     return group;
   }
 
