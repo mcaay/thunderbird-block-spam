@@ -1152,7 +1152,7 @@
       "text": "Protection, the lists, your settings, your consent, Thunderbird's permission for this host and the exact address you agreed to are checked once more. Then the request goes without another pause.",
       "limit": "That a request is about to go is stored first. When that cannot be stored, nothing is sent.",
       "parts": [
-        {"title":"All of this must be true at that moment","text":"The service is switched on. You agreed to its address in a dialog. Thunderbird's permission for its host is there; the Claude subscription needs none, because another program connects. Where Thunderbird has a permission to share mail, that is there too. Nobody in the message is excluded from AI.","weak":"Profiles from version 1.0.5 keep their earlier agreement until you answer Thunderbird's own question."},
+        {"title":"All of this must be true at that moment","text":"The service is switched on. You agreed to its address in a dialog: for an address you can edit it must be exactly that one, and where the maker's host is fixed Thunderbird's permission for it is the record. The Claude subscription needs no such permission, because another program connects. Where Thunderbird has a permission to share mail, that is there too. Nobody in the message is excluded from AI.","weak":"Profiles from version 1.0.5 keep their earlier agreement until you answer Thunderbird's own question."},
         {"title":"Not sent","text":"When you withdrew your consent or a permission, this service is stopped and the next one is asked. When the sender came onto a list meanwhile, the list decides. When something else changed, the message is decided again. When the note about the request cannot be stored, or Thunderbird cannot say what is allowed, it waits too."}
       ],
       "src": [["src/core/recent.ts", "reserveThenCheck"], ["src/ai/index.ts", "checkConsent"], ["src/ai/index.ts", "checkAccess"], ["src/ai/index.ts", "createAi"], ["src/background.ts", "maySendMail"], ["src/ai/presets.ts", "destinationOf"], ["src/core/decision.ts", "barredReason"], ["src/core/decision.ts", "noVerdict"]]
@@ -1584,7 +1584,7 @@
       "note": "asked before it moves",
       "role": "question",
       "where": "local",
-      "text": "Mail without a verdict is moved only when none of this holds. Otherwise the mail of a client could disappear unseen. When this cannot be told, the message waits as in 2 and 7, and stays after the last try.",
+      "text": "Mail without a verdict is moved only when none of this holds. Otherwise the mail of a client could disappear unseen. A trusted name counts here also when your server's check of it could not be read. When something cannot be told, the message waits as in 2 and 7, and stays after the last try.",
       "src": [["src/core/decision.ts", "withoutVerdict"], ["src/core/decision.ts", "leaveBarred"], ["src/core/decision.ts", "noVerdict"]]
     },
     {
