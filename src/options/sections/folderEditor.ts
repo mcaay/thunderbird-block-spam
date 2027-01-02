@@ -30,11 +30,11 @@ interface FolderEditorOptions {
     /** Said in place of the folders of an account that is switched off. */
     offNote: (account: AccountView) => string;
     onChange: (account: AccountView, on: boolean) => void;
-    /** A second switch under the first, shown while the account is switched on, with a sentence while it is off. */
+    /** A second switch under the first, there whatever the first says, with a sentence where its state needs one. */
     second?: {
       label: string;
       on: (account: AccountView) => boolean;
-      offNote: string;
+      note: (account: AccountView) => string | null;
       onChange: (account: AccountView, on: boolean) => void;
     };
   };
@@ -65,6 +65,7 @@ export function folderEditors(accounts: readonly AccountView[], options: FolderE
         // An account that waited for its scan can be switched off meanwhile: the sentence changes, the switch does not.
         options.accountSwitch?.on(account) === false ? options.accountSwitch.offNote(account) : null,
         options.accountSwitch?.second?.on(account) ?? null,
+        options.accountSwitch?.second?.note(account) ?? null,
       ]),
       build: () => {
         const accountSwitch = options.accountSwitch;
@@ -79,9 +80,6 @@ export function folderEditors(accounts: readonly AccountView[], options: FolderE
           named(check.input, account.name, accountSwitch.label);
           switchRow = check.row;
         }
-        if (accountSwitch !== undefined && !on) {
-          return h("div", { class: "account-block" }, h("h3", {}, ...addressed(account.name)), switchRow, description(accountSwitch.offNote(account), null, "indent"));
-        }
         const second = accountSwitch?.second;
         let secondRow: HTMLElement | null = null;
         if (second !== undefined) {
@@ -91,7 +89,12 @@ export function folderEditors(accounts: readonly AccountView[], options: FolderE
           check.input.dataset.focus = "second";
           named(check.input, account.name, second.label);
           // An option of the protection of the account: indented under it, as dependent options are in Thunderbird's Settings.
-          secondRow = h("div", { class: "sub-option" }, check.row, secondOn ? null : description(second.offNote, null, "indent"));
+          const note = second.note(account);
+          secondRow = h("div", { class: "sub-option" }, check.row, note === null ? null : description(note, null, "indent"));
+        }
+        if (accountSwitch !== undefined && !on) {
+          // The second switch stays: what the user tests by hand goes to the AI services from an account without protection too.
+          return h("div", { class: "account-block" }, h("h3", {}, ...addressed(account.name)), switchRow, description(accountSwitch.offNote(account), null, "indent"), secondRow);
         }
         const selectId = `${options.id}-add-${account.id}`;
         const select = h(

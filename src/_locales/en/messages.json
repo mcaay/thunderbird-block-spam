@@ -852,7 +852,7 @@
     "message": "Ask AI services about mail of accounts I add later"
   },
   "newAccountsAiHint": {
-    "message": "Off: an account you add later is protected with your lists only, and Block Spam says how to ask AI services about its mail."
+    "message": "Off: an account you add after the first complete scan of your sent mail is protected with your lists only, and Block Spam says how to ask AI services about its mail. About the mail of an account added earlier they are asked as about the others."
   },
   "joinedListsOnly_one": {
     "message": "Block Spam now protects $2 with your lists only. To ask AI services about its mail, tick “$3” under its name on $4."
@@ -864,7 +864,7 @@
     "message": "Block Spam now protects $2 with your lists only. To ask AI services about the mail of one of them, tick “$3” under its name on $4."
   },
   "importNewAccountsOff": {
-    "message": "As in the file, the mail of accounts you add later goes to no AI service until you tick “$1” under the account’s name on $2."
+    "message": "As in the file, the mail of accounts you add after the first complete scan of your sent mail goes to no AI service until you tick “$1” under the account’s name on $2."
   },
   "importPublicRemoved": {
     "message": "The file treats $1 as company domains: every sender there is then trusted or blocked as one domain, and your own address there makes the whole provider trusted."
@@ -1112,6 +1112,12 @@
   "accountAiOff": {
     "message": "Mail from unknown senders in this account is handled as mail without an AI verdict: Block Spam never sends it to an AI service."
   },
+  "accountAiByHand": {
+    "message": "While this account is not protected, only messages you select and test by hand are sent to your AI services."
+  },
+  "accountAiNever": {
+    "message": "Mail of this account is never sent to an AI service, also when you test messages by hand."
+  },
   "privacyNoAi": {
     "message": "Block Spam never sends mail of these accounts to an AI service: $1."
   },
@@ -1164,7 +1170,7 @@
     "message": "Protect without the scan"
   },
   "accountWaitsForScan": {
-    "message": "Protected once a scan has read the sent mail of this account. Until then its new mail is not checked, sent to an AI service or moved. Tick the box to protect it without the scan."
+    "message": "Protected once a scan has read the sent mail of this account. Until then its new mail is not checked or moved, and not sent to an AI service by itself. Tick the box to protect it without the scan."
   },
   "importScanned": {
     "message": "The sent mail now counts as scanned for: $1."
@@ -2154,7 +2160,7 @@
     "message": "Protect this account"
   },
   "accountUnprotected": {
-    "message": "Block Spam leaves the new mail of this account alone: it is never checked, sent to an AI service or moved. Blocking and trusting by hand still work here."
+    "message": "Block Spam leaves the new mail of this account alone: it is never checked or moved, and never sent to an AI service by itself. Blocking and trusting by hand still work here."
   },
   "statusAccounts": {
     "message": "Protected accounts: $1 of $2."

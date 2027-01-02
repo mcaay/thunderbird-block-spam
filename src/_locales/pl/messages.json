@@ -852,7 +852,7 @@
     "message": "Pytaj usługi AI o pocztę kont, które dodam później"
   },
   "newAccountsAiHint": {
-    "message": "Wyłączone: konto dodane później jest chronione tylko Twoimi listami, a Block Spam mówi, jak pytać usługi AI o jego pocztę."
+    "message": "Wyłączone: konto dodane po pierwszym pełnym skanowaniu wysłanej poczty jest chronione tylko Twoimi listami, a Block Spam mówi, jak pytać usługi AI o jego pocztę. O pocztę konta dodanego wcześniej usługi AI są pytane jak o pozostałe."
   },
   "joinedListsOnly_one": {
     "message": "Block Spam chroni teraz konto $2 tylko Twoimi listami. Aby pytać usługi AI o jego pocztę, zaznacz „$3” pod nazwą konta w panelu $4."
@@ -864,7 +864,7 @@
     "message": "Block Spam chroni teraz konta $2 tylko Twoimi listami. Aby pytać usługi AI o pocztę jednego z nich, zaznacz „$3” pod jego nazwą w panelu $4."
   },
   "importNewAccountsOff": {
-    "message": "Tak jak w pliku, poczta kont dodanych później nie trafia do usług AI, dopóki nie zaznaczysz „$1” pod nazwą konta w panelu $2."
+    "message": "Tak jak w pliku, poczta kont dodanych po pierwszym pełnym skanowaniu wysłanej poczty nie trafia do usług AI, dopóki nie zaznaczysz „$1” pod nazwą konta w panelu $2."
   },
   "importPublicRemoved": {
     "message": "Plik traktuje $1 jako domeny firmowe: każdy nadawca z takiej domeny jest wtedy zaufany lub blokowany razem z całą domeną, a Twój adres w niej sprawia, że zaufany jest cały dostawca."
@@ -1112,6 +1112,12 @@
   "accountAiOff": {
     "message": "Poczta od nieznanych nadawców na tym koncie jest traktowana jak poczta bez oceny AI: Block Spam nigdy nie wysyła jej do usługi AI."
   },
+  "accountAiByHand": {
+    "message": "Dopóki to konto nie jest chronione, do usług AI trafiają tylko wiadomości, które zaznaczysz i przetestujesz ręcznie."
+  },
+  "accountAiNever": {
+    "message": "Poczta tego konta nigdy nie trafia do usługi AI, także gdy ręcznie testujesz wiadomości."
+  },
   "privacyNoAi": {
     "message": "Block Spam nigdy nie wysyła poczty tych kont do usług AI: $1."
   },
@@ -1164,7 +1170,7 @@
     "message": "Chroń bez skanowania"
   },
   "accountWaitsForScan": {
-    "message": "Konto będzie chronione, gdy skanowanie przeczyta jego wysłaną pocztę. Do tego czasu jego nowa poczta nie jest sprawdzana, wysyłana do usługi AI ani przenoszona. Zaznacz pole, aby chronić je bez skanowania."
+    "message": "Konto będzie chronione, gdy skanowanie przeczyta jego wysłaną pocztę. Do tego czasu Block Spam nie sprawdza jego nowej poczty, nie przenosi jej i sam nie wysyła do usługi AI. Zaznacz pole, aby chronić je bez skanowania."
   },
   "importScanned": {
     "message": "Wysłana poczta jest teraz uznana za zeskanowaną dla: $1."
@@ -2154,7 +2160,7 @@
     "message": "Chroń to konto"
   },
   "accountUnprotected": {
-    "message": "Block Spam nie rusza nowej poczty tego konta: nie jest sprawdzana, wysyłana do usługi AI ani przenoszona. Ręczne blokowanie i ufanie nadal tu działa."
+    "message": "Block Spam nie rusza nowej poczty tego konta: nie sprawdza jej, nie przenosi i sam nie wysyła do usługi AI. Ręczne blokowanie i ufanie nadal tu działa."
   },
   "statusAccounts": {
     "message": "Chronione konta: $1 z $2."

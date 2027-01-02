@@ -460,7 +460,13 @@ export function incomingSection(shell: Shell): Section {
             second: {
               label: t("accountAskAi"),
               on: (account) => accountAsksAi(settings, account.id),
-              offNote: t("accountAiOff"),
+              note: (account) => {
+                const asks = accountAsksAi(settings, account.id);
+                if (accountProtected(settings, account.id)) {
+                  return asks ? null : t("accountAiOff");
+                }
+                return t(asks ? "accountAiByHand" : "accountAiNever");
+              },
               onChange: (account, on) => {
                 changed.clear();
                 void guard(() => send("setAccountAi", { accountId: account.id, on }));
