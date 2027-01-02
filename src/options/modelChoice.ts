@@ -1,11 +1,11 @@
 // How the model of a service is said and chosen on the settings page: "Sonnet (newest), Medium", or an exact id.
 
-import { defaultEffort, exactModel, familiesOf, wantsNewest } from "../ai/newest";
-import { EFFORTS } from "../core/types";
+import { defaultEffort, effortsOf, exactModel, familiesOf, wantsNewest } from "../ai/newest";
 import type { AccessPoint, Effort } from "../core/types";
 import { t } from "../tb/i18n";
 
-const effortName = (effort: Effort | ""): string => t(effort === "low" ? "effortLow" : effort === "medium" ? "effortMedium" : effort === "high" ? "effortHigh" : "effortDefault");
+const EFFORT_NAMES = { "": "effortDefault", low: "effortLow", medium: "effortMedium", high: "effortHigh", xhigh: "effortXhigh", max: "effortMax" } as const;
+const effortName = (effort: Effort | ""): string => t(EFFORT_NAMES[effort]);
 
 /** The families of a service as the menu shows them, or null when it has none. */
 export function modelChoices(service: Pick<AccessPoint, "type" | "endpoint">): { value: string; label: string; builtIn: string }[] | null {
@@ -13,8 +13,8 @@ export function modelChoices(service: Pick<AccessPoint, "type" | "endpoint">): {
 }
 
 /** The efforts of a service. Where nothing is sent unless the user chooses, "Default" leaves it to the service. */
-export function effortChoices(type: AccessPoint["type"]): { value: string; label: string }[] {
-  return [...(defaultEffort(type) === "" ? [""] as const : []), ...EFFORTS].map((value) => ({ value, label: effortName(value) }));
+export function effortChoices(service: Pick<AccessPoint, "type" | "endpoint">): { value: string; label: string }[] {
+  return [...(defaultEffort(service.type) === "" ? [""] as const : []), ...effortsOf(service)].map((value) => ({ value, label: effortName(value) }));
 }
 
 /** What the closed menu says. */

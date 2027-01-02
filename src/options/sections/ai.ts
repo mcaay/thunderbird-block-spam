@@ -811,7 +811,7 @@ export function aiSection(shell: Shell): Section {
       id: `${prefix}-model-choice`,
       labelId: `${prefix}-model-label`,
       models: choices ?? [],
-      efforts: effortChoices(type),
+      efforts: effortChoices({ type, endpoint: endpoint.value }),
       model: choices?.some((item) => item.value === modelInput.value) === true ? modelInput.value : null,
       effort: existing?.effort ?? defaultEffort(type),
       texts: { effort: t("effort"), custom: t("modelCustom") },
@@ -1038,7 +1038,7 @@ export function aiSection(shell: Shell): Section {
           enabled: existing?.enabled ?? true,
           endpoint: endpoint.value,
           model: modelInput.value,
-          ...(choices === null || !["low", "medium", "high"].includes(choice.effort()) ? {} : { effort: choice.effort() as Effort }),
+          ...(choices === null || choice.effort() === "" ? {} : { effort: choice.effort() as Effort }),
         }),
         newKey: key.value.trim() === "" ? null : key.value.trim(),
       };

@@ -5,6 +5,7 @@
 // gets an exact id. It comes from the service's own list of models, read at most once a day (see refreshNewest in
 // index.ts), and from the ids below until the list was read.
 
+import { EFFORTS } from "../core/types";
 import type { AccessPoint, Effort } from "../core/types";
 
 interface Family {
@@ -93,6 +94,11 @@ export function familiesOf(service: Service): { value: string; name: string; bui
 /** The page where the maker lists its models. */
 export function modelsPage(service: Service): string | null {
   return makerOf(service)?.modelsUrl ?? null;
+}
+
+/** The efforts the models of a service take. Gemini knows no more than three at its OpenAI-compatible address. */
+export function effortsOf(service: Service): readonly Effort[] {
+  return makerOf(service) === GEMINI ? EFFORTS.slice(0, 3) : EFFORTS;
 }
 
 /**

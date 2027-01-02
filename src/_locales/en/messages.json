@@ -2540,6 +2540,12 @@
   "effortHigh": {
     "message": "High"
   },
+  "effortXhigh": {
+    "message": "Extra high"
+  },
+  "effortMax": {
+    "message": "Max"
+  },
   "effortHint": {
     "message": "Higher effort is slower and uses more of your limit or costs more."
   },

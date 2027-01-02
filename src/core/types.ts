@@ -188,7 +188,7 @@ export interface ChatGptAuth {
   hostId?: string;
 }
 
-export const EFFORTS = ["low", "medium", "high"] as const;
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type Effort = (typeof EFFORTS)[number];
 
 export interface AccessPoint {
