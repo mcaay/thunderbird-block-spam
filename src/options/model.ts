@@ -167,10 +167,6 @@ export function hasFolder(list: readonly FolderRef[], folder: FolderRef): boolea
   return list.some((item) => folderKey(item) === folderKey(folder));
 }
 
-export function withoutFolder(list: readonly FolderRef[], folder: FolderRef): FolderRef[] {
-  return list.filter((item) => folderKey(item) !== folderKey(folder));
-}
-
 /** The plain reference of a folder, as settings store it. */
 export function folderRef(folder: FolderRef): FolderRef {
   return { accountId: folder.accountId, path: folder.path };

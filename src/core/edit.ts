@@ -4,6 +4,7 @@
 import { MAX_ADDRESS_LENGTH, normalizeAddress, normalizeDomain, registrableDomain, registrableDomainOf } from "./address";
 import type { NewEntry } from "./lists";
 import { uniqueFolders } from "./folders";
+import { sameFolder } from "./ports";
 import { roundScore } from "./score";
 import {
   asArray,
@@ -28,6 +29,23 @@ import { SCOPE_ALL } from "./types";
 import type { EntryKind, FolderRef, ForwardUnresolved, LanguageChoice, NewEntryScope, NoVerdictAction, Settings } from "./types";
 
 const FORWARD_LABEL_LIMIT = 40;
+
+/** The lists of the settings that the page edits item by item. */
+const VALUE_LISTS = ["publicDomainsAdded", "publicDomainsRemoved", "forwardingMailboxes", "serverDomains"] as const;
+const FOLDER_LISTS = ["sentFoldersAdded", "sentFoldersRemoved", "monitoredFoldersAdded"] as const;
+const LIST_OPERATIONS = ["add", "remove"] as const;
+type ValueList = (typeof VALUE_LISTS)[number];
+type FolderRefList = (typeof FOLDER_LISTS)[number];
+
+/**
+ * One change of one list, applied to the list as it is when the background applies it. A page knows a list only as it
+ * was when it was drawn: a page that sent the whole list would take back what was changed since, here or elsewhere.
+ * Values are normalized by the page. `screeningFolders` has one folder per account at most: null takes it off.
+ */
+export type ListChange =
+  | { list: ValueList; change: (typeof LIST_OPERATIONS)[number]; value: string }
+  | { list: FolderRefList; change: (typeof LIST_OPERATIONS)[number]; folder: FolderRef }
+  | { list: "screeningFolders"; accountId: string; folder: FolderRef | null };
 
 /** The settings a user can edit. Every key is optional. */
 export interface SettingsPatch {
@@ -55,6 +73,49 @@ export interface SettingsPatch {
   sentFoldersRemoved?: FolderRef[];
   monitoredFoldersAdded?: FolderRef[];
   screeningFolders?: FolderRef[];
+  /** Changes of single items, applied in order. Not together with a whole list in the same patch. */
+  changes?: ListChange[];
+}
+
+/** The patch with its `changes` worked into whole lists, from the settings as they are now. */
+function withChanges(current: Settings, patch: Record<string, unknown>): Record<string, unknown> {
+  if (!("changes" in patch)) {
+    return patch;
+  }
+  const { changes, ...rest } = patch;
+  const lists: Partial<Pick<Settings, ValueList | FolderRefList | "screeningFolders">> = {};
+  for (const raw of asArray(changes, "changes", asRecord)) {
+    const list = asOneOf(raw.list, [...VALUE_LISTS, ...FOLDER_LISTS, "screeningFolders"] as const, "changes.list");
+    if (list in rest) {
+      throw new ValidationError(`changes: ${list} is in the patch as a whole too`);
+    }
+    if (list === "screeningFolders") {
+      const accountId = asString(raw.accountId, "changes.accountId");
+      const folder = raw.folder === null ? null : asFolderRef(raw.folder, "changes.folder");
+      if (folder !== null && folder.accountId !== accountId) {
+        throw new ValidationError("changes: the screening folder is in another account");
+      }
+      const others = (lists.screeningFolders ?? current.screeningFolders).filter((item) => item.accountId !== accountId);
+      lists.screeningFolders = folder === null ? others : [...others, folder];
+      continue;
+    }
+    const add = asOneOf(raw.change, LIST_OPERATIONS, "changes.change") === "add";
+    if (list === "sentFoldersAdded" || list === "sentFoldersRemoved" || list === "monitoredFoldersAdded") {
+      const folder = asFolderRef(raw.folder, "changes.folder");
+      const others = (lists[list] ?? current[list]).filter((item) => !sameFolder(item, folder));
+      lists[list] = add ? [...others, folder] : others;
+      continue;
+    }
+    const value = asString(raw.value, "changes.value");
+    const others = (lists[list] ?? current[list]).filter((item) => item !== value);
+    lists[list] = add ? [...others, value] : others;
+    // A domain is either added or removed, never both: the one it is put on now counts.
+    const opposite = list === "publicDomainsAdded" ? "publicDomainsRemoved" : list === "publicDomainsRemoved" ? "publicDomainsAdded" : null;
+    if (add && opposite !== null) {
+      lists[opposite] = (lists[opposite] ?? current[opposite]).filter((item) => item !== value);
+    }
+  }
+  return { ...rest, ...lists };
 }
 
 function folderList(value: unknown, path: string): FolderRef[] {
@@ -91,10 +152,10 @@ export function typedServerDomain(text: string, publicDomains: ReadonlySet<strin
 /**
  * Applies a patch to a copy of the settings. Lists are normalized; items that are
  * not valid are left out and returned in `invalid`. A wrong type, an unknown key,
- * an empty prompt or a cutoff outside 0.00 to 1.00 throws.
+ * an empty prompt or a cutoff outside 0.00 to 1.00 throws. `changes` are applied to the lists `current` has.
  */
 export function applySettingsPatch(current: Settings, patch: unknown): { settings: Settings; invalid: string[] } {
-  const input = asRecord(patch, "patch");
+  const input = withChanges(current, asRecord(patch, "patch"));
   const settings: Settings = structuredClone(current);
   const invalid: string[] = [];
 

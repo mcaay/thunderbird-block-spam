@@ -4,7 +4,7 @@
 // stands under the menu, and only while that option is chosen. Under the menu the pane says what the choice does right
 // now, and guards it with "scan first".
 
-import type { SettingsPatch } from "../../core/edit";
+import type { ListChange, SettingsPatch } from "../../core/edit";
 import { accountAsksAi, accountProtected, accountWaitsForScan, folderCandidates, mayJoin, screeningFolderPaths } from "../../core/folders";
 import { folderKey } from "../../core/ports";
 import { aiHealth } from "../../core/stats";
@@ -14,7 +14,7 @@ import { send } from "../../tb/protocol";
 import { beforeScanText, noVerdictOutcomeText, whereText } from "../../tb/stateText";
 import { addressed, bar, button, byId, checkRow, closeButton, description, errorText, guard, h, inlineStatus, option, reconcile, removedRows, replace, scanQuestion, setUnavailable, whileBusy } from "../dom";
 import { icon } from "../icons";
-import { chosenIn, folderRef, folderView, forgetAccounts, hasFolder, monitoredFolders, withoutFolder } from "../model";
+import { chosenIn, folderRef, folderView, forgetAccounts, hasFolder, monitoredFolders } from "../model";
 import type { Model } from "../model";
 import { beforeScan, scanNeeded } from "../problems";
 import type { Intent, Section, Shell } from "../section";
@@ -175,7 +175,6 @@ export function incomingSection(shell: Shell): Section {
       screening,
       listed.map((account) => {
         const chosen = settings.screeningFolders.find((folder) => folder.accountId === account.id) ?? null;
-        const others = settings.screeningFolders.filter((folder) => folder.accountId !== account.id);
         const roles = chosenIn(account, settings);
         // Only folders that can be right here are offered. The folder that is stored stays in the menu, whatever its role.
         const offered = account.folders.filter(
@@ -202,7 +201,9 @@ export function incomingSection(shell: Shell): Section {
                   const folder = account.folders.find((candidate) => candidate.path === select.value);
                   created.delete(account.id);
                   void guard(async () => {
-                    const { screeningHeld } = await send("updateSettings", { patch: { screeningFolders: folder === undefined ? others : [...others, folderRef(folder)] } });
+                    // Only the folder of this account: the row is drawn anew only when it changes itself, and the folders of the others may have changed since.
+                    const change: ListChange = { list: "screeningFolders", accountId: account.id, folder: folder === undefined ? null : folderRef(folder) };
+                    const { screeningHeld } = await send("updateSettings", { patch: { changes: [change] } });
                     // The messages the folder holds already are not the screening folder's: they stay where they are, and the menu says so.
                     const held = screeningHeld.find((item) => item.accountId === account.id);
                     if (held !== undefined) {
@@ -439,19 +440,13 @@ export function incomingSection(shell: Shell): Section {
             changed.remove(
               row,
               t("folderRemoved", folder.name, account.name),
-              () => update({ monitoredFoldersAdded: withoutFolder(settings.monitoredFoldersAdded, folder) }),
-              async () => {
-                // Applied to the folders as they are now, not as they were when this one was removed.
-                const current = model?.settings;
-                if (current !== null && current !== undefined) {
-                  await update({ monitoredFoldersAdded: [...withoutFolder(current.monitoredFoldersAdded, folder), folderRef(folder)] });
-                }
-              },
+              () => update({ changes: [{ list: "monitoredFoldersAdded", change: "remove", folder: folderRef(folder) }] }),
+              () => update({ changes: [{ list: "monitoredFoldersAdded", change: "add", folder: folderRef(folder) }] }),
               t("folderRestored", folder.name, account.name),
             ),
           onAdd: (_account, folder) => {
             changed.clear();
-            void guard(() => update({ monitoredFoldersAdded: [...settings.monitoredFoldersAdded, folder] }));
+            void guard(() => update({ changes: [{ list: "monitoredFoldersAdded", change: "add", folder: folderRef(folder) }] }));
           },
           accountSwitch: {
             label: t("accountProtect"),

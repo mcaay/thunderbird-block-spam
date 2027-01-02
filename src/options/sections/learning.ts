@@ -2,13 +2,13 @@
 
 import type { SettingsPatch } from "../../core/edit";
 import { folderCandidates } from "../../core/folders";
-import type { FolderRef, Settings } from "../../core/types";
+import type { FolderRef } from "../../core/types";
 import { t } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
 import { wishOutcomeText } from "../../tb/stateText";
 import { button, byId, description, fieldError, guard, h, iconButton, learnMore, reconcile, removedRows, replace, setUnavailable, withMore } from "../dom";
 import { endOfLocalDay, isoDayStart } from "../fields";
-import { chosenIn, hasFolder, sentFolders, withoutFolder } from "../model";
+import { chosenIn, folderRef, hasFolder, sentFolders } from "../model";
 import type { AccountView, Model } from "../model";
 import type { Section, Shell } from "../section";
 import { folderEditors } from "./folderEditor";
@@ -64,22 +64,20 @@ function isoDateField(id: string, pickLabel: string, onEdit: () => void): DateFi
 }
 
 /** A Sent folder of the account itself is taken off by listing it as removed, any other folder by not listing it as added. */
-function removePatch(account: AccountView, folder: FolderRef, settings: Settings): SettingsPatch {
+function removePatch(account: AccountView, folder: FolderRef): SettingsPatch {
   return hasFolder(account.sentDefaults, folder)
-    ? { sentFoldersRemoved: [...withoutFolder(settings.sentFoldersRemoved, folder), folder] }
-    : { sentFoldersAdded: withoutFolder(settings.sentFoldersAdded, folder) };
+    ? { changes: [{ list: "sentFoldersRemoved", change: "add", folder: folderRef(folder) }] }
+    : { changes: [{ list: "sentFoldersAdded", change: "remove", folder: folderRef(folder) }] };
 }
 
-function addPatch(account: AccountView, folder: FolderRef, settings: Settings): SettingsPatch {
+function addPatch(account: AccountView, folder: FolderRef): SettingsPatch {
   return hasFolder(account.sentDefaults, folder)
-    ? { sentFoldersRemoved: withoutFolder(settings.sentFoldersRemoved, folder) }
-    : { sentFoldersAdded: [...withoutFolder(settings.sentFoldersAdded, folder), folder] };
+    ? { changes: [{ list: "sentFoldersRemoved", change: "remove", folder: folderRef(folder) }] }
+    : { changes: [{ list: "sentFoldersAdded", change: "add", folder: folderRef(folder) }] };
 }
 
 export function learningSection(shell: Shell): Section {
   const root = byId("learning");
-  /** The settings as last drawn. An Undo applies to them, not to what they were when the folder was removed. */
-  let latest: Settings | null = null;
   const folders = h("div", { class: "accounts" });
   /** The Sent folders that were removed and still stand in their place as quiet rows with Undo. */
   let shown: Model | null = null;
@@ -192,7 +190,6 @@ export function learningSection(shell: Shell): Section {
       if (settings === null) {
         return;
       }
-      latest = settings;
       reconcile(
         folders,
         folderEditors(model.accounts, {
@@ -206,17 +203,13 @@ export function learningSection(shell: Shell): Section {
             changed.remove(
               row,
               t("folderRemoved", folder.name, account.name),
-              () => update(removePatch(account, folder, settings)),
-              async () => {
-                if (latest !== null) {
-                  await update(addPatch(account, folder, latest));
-                }
-              },
+              () => update(removePatch(account, folder)),
+              () => update(addPatch(account, folder)),
               t("folderRestored", folder.name, account.name),
             ),
           onAdd: (account, folder) => {
             changed.clear();
-            void guard(() => update(addPatch(account, folder, settings)));
+            void guard(() => update(addPatch(account, folder)));
           },
         }),
       );

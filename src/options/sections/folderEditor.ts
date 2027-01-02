@@ -62,6 +62,8 @@ export function folderEditors(accounts: readonly AccountView[], options: FolderE
         keys,
         options.removed.signature(prefix),
         options.accountSwitch?.on(account) ?? null,
+        // An account that waited for its scan can be switched off meanwhile: the sentence changes, the switch does not.
+        options.accountSwitch?.on(account) === false ? options.accountSwitch.offNote(account) : null,
         options.accountSwitch?.second?.on(account) ?? null,
       ]),
       build: () => {

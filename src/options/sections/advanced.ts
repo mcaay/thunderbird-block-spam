@@ -181,13 +181,11 @@ export function advancedSection(): Section {
       async () => {
         if (toPublic) {
           await update({
-            publicDomainsRemoved: settings.publicDomainsRemoved.filter((item) => item !== value),
-            ...(BUNDLED.has(value) ? {} : { publicDomainsAdded: [...settings.publicDomainsAdded, value] }),
+            changes: [{ list: "publicDomainsRemoved", change: "remove", value }, ...(BUNDLED.has(value) ? [] : [{ list: "publicDomainsAdded", change: "add", value } as const])],
           });
         } else {
           await update({
-            publicDomainsAdded: settings.publicDomainsAdded.filter((item) => item !== value),
-            ...(BUNDLED.has(value) ? { publicDomainsRemoved: [...settings.publicDomainsRemoved, value] } : {}),
+            changes: [{ list: "publicDomainsAdded", change: "remove", value }, ...(BUNDLED.has(value) ? [{ list: "publicDomainsRemoved", change: "add", value } as const] : [])],
           });
         }
         // The button that was pressed is now unavailable: the keyboard goes back to the field.
@@ -308,7 +306,7 @@ export function advancedSection(): Section {
     serverDomains.clear();
     void guard(
       async () => {
-        await update({ serverDomains: [...settings.serverDomains, value] });
+        await update({ changes: [{ list: "serverDomains", change: "add", value }] });
         serverDomain.value = "";
         addServerDomainButton.disabled = true;
         serverDomainError.set(null);
@@ -364,7 +362,7 @@ export function advancedSection(): Section {
     const wasLocal = !settings.forwardingMailboxes.includes(value) && settings.forwardUnresolved === "score" && whiteListTrusts(model?.entries ?? [])(value);
     void guard(
       async () => {
-        await update({ forwardingMailboxes: [...settings.forwardingMailboxes, value] });
+        await update({ changes: [{ list: "forwardingMailboxes", change: "add", value }] });
         mailbox.value = "";
         addMailboxButton.disabled = true;
         mailboxError.set(null);
@@ -474,27 +472,12 @@ export function advancedSection(): Section {
       newScope.value = settings.newEntryScope;
       unresolved.value = settings.forwardUnresolved;
       language.value = settings.language;
-      // A removed item stays in its place as a quiet row with Undo. Both apply to the list as it is then, not as it
-      // was when the row was drawn, and Undo puts the item back in the place it had.
-      const remover = (name: "publicDomainsAdded" | "publicDomainsRemoved" | "forwardingMailboxes" | "serverDomains") => (item: string) => {
-        const index = model?.settings?.[name].indexOf(item) ?? -1;
-        return {
-          remove: async () => {
-            const current = model?.settings;
-            if (current !== null && current !== undefined) {
-              await update({ [name]: current[name].filter((other) => other !== item) });
-            }
-          },
-          undo: async () => {
-            const current = model?.settings;
-            if (current !== null && current !== undefined) {
-              const rest = current[name].filter((other) => other !== item);
-              const at = index < 0 ? rest.length : Math.min(index, rest.length);
-              await update({ [name]: [...rest.slice(0, at), item, ...rest.slice(at)] });
-            }
-          },
-        };
-      };
+      // A removed item stays in its place as a quiet row with Undo. Both change this one item in the list as the
+      // background has it then. The lists are sorted, so Undo puts the item back in the place it had.
+      const remover = (list: "publicDomainsAdded" | "publicDomainsRemoved" | "forwardingMailboxes" | "serverDomains") => (value: string) => ({
+        remove: () => update({ changes: [{ list, change: "remove", value }] }),
+        undo: () => update({ changes: [{ list, change: "add", value }] }),
+      });
       added.draw(settings.publicDomainsAdded, remover("publicDomainsAdded"));
       removed.draw(settings.publicDomainsRemoved, remover("publicDomainsRemoved"));
       mailboxes.draw(settings.forwardingMailboxes, remover("forwardingMailboxes"));
