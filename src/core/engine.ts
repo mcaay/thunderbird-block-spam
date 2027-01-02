@@ -730,8 +730,8 @@ export class Engine {
   /**
    * Learns from sent messages dated after the last watch that read every Sent folder of their account, minus 48 hours
    * for mail that reaches a Sent folder late (before such a watch: the previous tick). An account of which a folder
-   * cannot be read keeps its moment, so that the next watch catches up, also beyond 48 hours, and its mail from
-   * unknown senders waits until then (AppState.sentUnread). A folder that no longer exists holds nothing to learn.
+   * cannot be read keeps its moment, so that the next watch catches up, also beyond 48 hours. Its mail does not wait:
+   * what moves meanwhile can come back (AppState.sentUnread). A folder that no longer exists holds nothing to learn.
    */
   private watchSentFolders(context: Context): Promise<void> {
     this.watch ??= this.readSentFolders(context).finally(() => {

@@ -276,15 +276,15 @@ npm run check
 
 - `dist/block-spam-<version>.xpi`, the add-on
 
-The code is TypeScript bundled with esbuild, with one runtime dependency (`tldts`, for the Public Suffix List). Third-party licenses are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+The code is TypeScript bundled with esbuild, with one runtime dependency (`tldts`, for the Public Suffix List). Third-party licenses are listed in [THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md).
 
 More documentation:
 
-- [Design specification](docs/specs/2026-11-21-thunderbird-block-spam-design.md)
-- [Implementation notes](docs/implementation-notes.md)
-- [Manual test checklist](docs/manual-test-checklist.md)
+- [Design specification](specs/2026-11-21-thunderbird-block-spam-design.md)
+- [Implementation notes](implementation-notes.md)
+- [Manual test checklist](manual-test-checklist.md)
 
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](../LICENSE).
