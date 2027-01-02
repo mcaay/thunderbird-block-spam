@@ -34,7 +34,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha384-9UiikZM85UODSYFhWbZy/+knX22/xqe/wp22o9RxombjP5uPIeKF8pfQCWmyXY3k' 'sha384-vDPV1LDXGIwjU5/gMUtHbn/WAmwRmOgkQpiq+Rm4d/BPTsdfpIUpvi2xVET6z85W'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha384-Jn5rrJQM5QHQOaubyz1rilLNjzYrhw/1v2cQfXJu9nY023+Txm5AztrEs6RMtaHY' 'sha384-vDPV1LDXGIwjU5/gMUtHbn/WAmwRmOgkQpiq+Rm4d/BPTsdfpIUpvi2xVET6z85W'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>The complete logic of Block Spam</title>
@@ -201,7 +201,7 @@
     "belt": [["whiteList", 1.6], ["inbox", 4.7], ["blackList", 1.15], ["spam", 1.15]],
     "below": [
       { "title": "Email outgoing", "columns": [["send"]] },
-      { "title": "Everything around it", "columns": [["start"], ["perms"], ["store"], ["others"], ["dest"], ["hand"], ["back", "logs"]] }
+      { "title": "Everything around it", "columns": [["start"], ["perms"], ["store"], ["dest"], ["others"], ["hand"], ["back", "logs"]] }
     ],
     "main": [["outgoing", "sendNow", "readTo", "blockedQ", "domainQ", "wDomain", "whiteList"], ["incoming", "onQ", "tag", "doneQ", "sentFirst", "headers", "beforeQ", "decide", "from", "severalQ", "forwardQ", "look", "othersQ", "whiteQ", "blackQ", "unlisted", "replyQ", "accountQ", "forwardKept", "serviceQ", "sealedQ", "ceilingQ", "build", "nextQ", "excludedQ", "againQ", "ask", "answerQ", "aboveQ", "mayBlockQ", "verifyQ", "secondQ", "blockAddress", "stillQ", "watchQ", "folderQ", "mark", "move", "spam"]]
   },
@@ -220,8 +220,8 @@
     {"id":"start","title":"Setup, and every start","dir":"LR","wrap":170,"gap":16,"rank":34},
     {"id":"perms","title":"Permissions in Thunderbird","dir":"LR","wrap":210,"gap":9,"rank":44},
     {"id":"store","title":"Stored on this computer","dir":"LR","wrap":210,"gap":9,"rank":40},
-    {"id":"others","title":"Other add-ons and computers","dir":"TB","wrap":150,"minWidth":500},
     {"id":"dest","title":"Where your mail can go","dir":"LR","wrap":190,"gap":9,"rank":44},
+    {"id":"others","title":"Other add-ons and computers","dir":"TB","wrap":150,"minWidth":500},
     {"id":"hand","title":"Extra features: by hand","dir":"TB","wrap":150,"gap":18},
     {"id":"back","title":"The way back","dir":"TB","wrap":150},
     {"id":"logs","title":"The Log","dir":"TB"}
@@ -2728,7 +2728,7 @@ function put(part, x, y) {
 function bar(id, x, y, w, h) {
     const box = boxes.get(id), node = draw("g", { class: "pele-node bar", "data-id": id }, byId("drawn"));
     draw("rect", { x, y, width: w, height: h, rx: box.role === "store" ? 10 : h / 2 }, node);
-    const text = draw("text", { class: "pele-label", x: x + w / 2, y: y + h / 2 + 6, "text-anchor": "middle" }, node);
+    const text = draw("text", { class: "pele-label", x: x + w / 2, y: y + h / 2 + 15, "text-anchor": "middle" }, node);
     draw("tspan", { class: "big" }, text).textContent = `${WHERE[box.where].sign} ${box.label}`.trim();
     draw("tspan", { dx: 22, class: "note" }, text).textContent = box.note;
     at.set(id, { x, y, w, h });
