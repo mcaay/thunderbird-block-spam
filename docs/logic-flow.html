@@ -20,7 +20,7 @@
          weak: what is worth knowing about the box or one of its parts. Such a box carries a small "!"
          fan: a line over the boxes its arrows lead to, for what holds for all of them together
        links: from, to, the word on the arrow, and the kind. An answer of a question needs a word. Without a kind the
-         arrow says what happens next. "uses": a quiet line to what a step only reads or refers to. "see": the same, but
+         arrow says what happens next. "uses": a quiet line to what a step reads, stores or refers to. "see": the same, but
          only in the details. "jump": what happens next, without an arrow, because it is far away: the box names it, or a
          small sign at its edge. "away": what happens next, and the mail leaves this computer.
          { "also": true } in the fifth place of a link: this happens besides, and the message itself goes on with another link
@@ -39,7 +39,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha384-6LYJcbr07XUDyktmxYlDMht2ovpgBWjxmgBvNMvY0YHDAoV+N6xjQoGz9YMAZQrf' 'sha384-vDPV1LDXGIwjU5/gMUtHbn/WAmwRmOgkQpiq+Rm4d/BPTsdfpIUpvi2xVET6z85W'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha384-d5mkMM0VNXJkHgFvRlcy6GxjoIBvQNpCXvfEO+XT472ai3OqXTNnfilX0QJn7b0P' 'sha384-vDPV1LDXGIwjU5/gMUtHbn/WAmwRmOgkQpiq+Rm4d/BPTsdfpIUpvi2xVET6z85W'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>The complete logic of Block Spam</title>
@@ -52,6 +52,7 @@
         --third: #fdebd3; --third-line: #b35a00;
         --click: #f0eef6; --click-line: #75669c;
         --good: #2c7a4b; --good-ground: #dff1e5; --bad: #b0413a; --bad-ground: #fae3e0;
+        --pale: #cdd2d9; --pale-text: #6f767e; --halo: #b9d0f6; --found: #ffe69a;
         --_w: 650; --pele-font: -apple-system, "Segoe UI", system-ui, sans-serif;
     }
     @media (prefers-color-scheme: dark) {
@@ -62,6 +63,7 @@
             --third: #46300f; --third-line: #eda94e;
             --click: #2e2a3c; --click-line: #a99bd0;
             --good: #6cc68c; --good-ground: #1c3a28; --bad: #ec8d84; --bad-ground: #452321;
+            --pale: #3a4149; --pale-text: #979ea7; --halo: #2b4a7c; --found: #6a5212;
         }
     }
     * { box-sizing: border-box; }
@@ -94,8 +96,10 @@
     .bar:is([data-id="blackList"], [data-id="spam"]) rect { fill: var(--bad-ground); stroke: var(--bad); stroke-width: 4px; }
     .begin :is(rect, polygon, path) { fill: var(--text); stroke: var(--text); }
     .begin .pele-label, .begin .pele-label tspan:not(.big) { fill: var(--panel); }
-    .pele-node:hover :is(rect, polygon, path), .pele-node:focus-visible :is(rect, polygon, path) { stroke: var(--link); stroke-width: 3px; }
-    .pele-node.is-selected :is(rect, polygon, path) { stroke: var(--link); stroke-width: 5px; stroke-dasharray: none; }
+    /* A ring around the box. Its own colour and dashes stay, because they say where it happens. */
+    .pele-node:is(:hover, :focus-visible, .is-selected) { filter: drop-shadow(var(--ring) 0 0 var(--link)) drop-shadow(calc(-1 * var(--ring)) 0 0 var(--link)) drop-shadow(0 var(--ring) 0 var(--link)) drop-shadow(0 calc(-1 * var(--ring)) 0 var(--link)); --ring: 2px; }
+    .pele-node:focus-visible { --ring: 3px; }
+    .pele-node.is-selected { --ring: 4.5px; }
 
     .pele-edge path:not(.pele-marker, .gap), .line { fill: none; stroke: var(--edge); stroke-width: 1.6px; }
     .pele-edge .pele-marker, .head { fill: var(--edge); stroke: none; }
@@ -118,11 +122,17 @@
     .title, .far .ground { cursor: pointer; }
     .title:hover { fill: var(--link); }
     /* is-lit: belongs to the chosen box, the rest steps back. is-near: belongs to what is under the pointer, nothing else changes. */
-    .lit :is(.edge, .pele-edge):not(.is-lit, .is-near) { opacity: .25; }
-    .lit :is(.label, .pele-edge-label, .sign, .pele-node:not(.bar)):not(.is-lit, .is-near) { opacity: .62; }
-    :is(.edge, .pele-edge):is(.is-lit, .is-near) :is(.line, path:not(.hit, .gap, .pele-marker, .head)) { stroke: var(--link); stroke-width: max(4px, calc(.07 * var(--title))); }
-    :is(.edge, .pele-edge):is(.is-lit, .is-near) :is(.head, .pele-marker) { fill: var(--link); }
+    /* What steps back is pale, not transparent: several lines on top of each other would add up. Nothing shines through the words. */
+    .lit :is(.edge, .pele-edge):not(.is-lit, .is-near) :is(.line, path:not(.hit, .gap, .pele-marker, .head)) { stroke: var(--pale); }
+    .lit :is(.edge, .pele-edge):not(.is-lit, .is-near) :is(.head, .pele-marker) { fill: var(--pale); }
+    .lit :is(.label, .pele-edge-label, .sign):not(.is-lit, .is-near) text { fill: var(--pale-text); }
+    .lit .sign:not(.is-lit, .is-near) rect { stroke: var(--pale); }
+    .lit .pele-node:not(.bar, .is-lit, .is-near) { opacity: .62; }
+    /* What is lifted out keeps the colour and the dashes of its line, gets wider and has a band under it. */
+    :is(.edge, .pele-edge):is(.is-lit, .is-near) :is(.line, path:not(.hit, .gap, .pele-marker, .head)) { stroke-width: max(3px, calc(.06 * var(--title))); }
+    .main:is(.is-lit, .is-near) :is(.line, path:not(.hit, .gap, .pele-marker, .head)) { stroke-width: max(5px, calc(.08 * var(--title))); }
     .choosing :is(.edge, .pele-edge).is-lit:not(.is-chosen) :is(.line, path:not(.hit, .gap, .pele-marker, .head)) { stroke-width: 2px; }
+    .halo { fill: none; stroke: var(--halo); stroke-width: max(14px, calc(.24 * var(--title))); stroke-linejoin: round; stroke-linecap: round; }
     .choosing :is(.label, .pele-edge-label, .sign).is-lit:not(.is-chosen) text { font-weight: 400; }
     :is(.label, .pele-edge-label, .sign).is-lit text { font-weight: 700; fill: var(--link); }
     :is(.label, .pele-edge-label, .sign).is-near text { fill: var(--link); }
@@ -209,7 +219,7 @@
     </div>
 </header>
 <svg id="view" tabindex="-1" role="group" aria-label="The complete logic of Block Spam as one graph. At a question, arrow right follows the main answer, then up and down change to its other answers. Arrow left goes back. Enter opens the details, Escape closes them. The same as text stands at the end of the page.">
-    <g id="world"><g id="areas" aria-hidden="true"></g><g id="between" aria-hidden="true"></g><g id="drawn"></g><g id="words" aria-hidden="true"></g></g>
+    <g id="world"><g id="areas" aria-hidden="true"></g><g id="halo" aria-hidden="true"></g><g id="between" aria-hidden="true"></g><g id="drawn"></g><g id="words" aria-hidden="true"></g></g>
 </svg>
 <details id="legend"><summary>What the signs mean</summary><ul id="signs"></ul></details>
 <aside id="panel" role="dialog" aria-labelledby="panelTitle" hidden></aside>
@@ -3564,7 +3574,7 @@ function fill(target, box, link, heading = "h3") {
     const words = { hosts: ["Host", "Hosts"], permissions: ["Permission in the manifest", "Permissions in the manifest"], keys: ["Name in the storage", "Names in the storage"], api: ["Call in the code", "Calls in the code"], reasons: ["Code of the reason in the Log", "Codes of the reasons in the Log"] };
     for (const [field, [one, many]] of Object.entries(words)) if (box[field]) add(box[field].length === 1 ? one : many, el("code", {}, box[field].join(", ")));
     const uses = (side) => flow.links.filter((item) => item[side] === box.id && quiet(item));
-    for (const [name, links, side] of [[box.role === "jump" ? "Goes on at" : "Leads to", nextOf(box.id), 1], ["Also", alsoOf(box.id), 1], ["Comes from", beforeOf(box.id), 0], ["Also uses", uses(0), 1], ["Used by", uses(1), 0]])
+    for (const [name, links, side] of [[box.role === "jump" ? "Goes on at" : "Leads to", nextOf(box.id), 1], ["Also", alsoOf(box.id), 1], ["Comes from", beforeOf(box.id), 0], ["Reads, stores or refers to", uses(0), 1], ["Read, filled or named by", uses(1), 0]])
         if (links.length > 0) add(name, el("ul", {}, ...links.map((item) => el("li", {}, item[2] ? `${side === 1 ? item[2] : wordOf(item)}: ` : "", link(item[side], undefined, item)))));
     add("In the code", el("ul", {}, ...box.src.map(([file, name]) => el("li", {}, el("code", {}, name), " in ", link(null, file)))));
     target.append(list);
@@ -3591,6 +3601,12 @@ function go(id, by = null) {
     wanted = answer = null;
 }
 
+const bands = { "is-lit": draw("g", {}), "is-near": draw("g", {}) };
+/** Lays a band under these arrows. */
+function underline(name, on) {
+    if (bands[name].parentNode === null) byId("halo").append(bands[name]);
+    bands[name].replaceChildren(...on.filter((edge) => !edge.sign).map((edge) => draw("path", { class: "halo", d: edge.inner ? `M${edge.points.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join("L")}` : edge.parts[0].querySelector(".line").getAttribute("d") })));
+}
 /** Marks what belongs to a box, or to one arrow: the arrows with their words, and the boxes at their ends. */
 function mark(name, what, belongs, more = []) {
     const on = edges.filter(belongs), parts = new Set(on.flatMap((edge) => edge.parts)), above = new Set(on.filter((edge) => !edge.inner).flatMap((edge) => edge.parts)), near = new Set([what, ...more, ...on.flatMap(({ from, to }) => [from, to])]);
@@ -3598,6 +3614,7 @@ function mark(name, what, belongs, more = []) {
     for (const part of new Set(edges.flatMap((edge) => edge.parts))) part.classList.toggle(name, parts.has(part));
     for (const part of above) part.parentNode.append(part);
     for (const [id, node] of nodes) node.classList.toggle(name, what !== null && near.has(id));
+    underline(name, on);
 }
 const farEnds = (id) => flow.links.filter(([from, to, , kind]) => (kind === "see" || kind === "jump") && (from === id || to === id)).flatMap(([from, to]) => [from, to]);
 let lit, litLink;
@@ -3607,9 +3624,10 @@ function light(what = selected, chosen = null) {
     [lit, litLink] = [what, chosen];
     view.classList.toggle("lit", what !== null);
     view.classList.toggle("choosing", chosen !== null);
-    const among = chosen === null ? null : [...choices(what), chosen];
+    const among = chosen === null ? null : [...nextOf(what), chosen];
     mark("is-lit", what, (edge) => what !== null && (among === null ? edge.from === what || edge.to === what : among.some(([from, to]) => edge.from === from && edge.to === to)), chosen === null ? farEnds(what) : [chosen[1]]);
-    const first = new Set(chosen === null ? [] : edges.filter((edge) => edge.from === chosen[0] && edge.to === chosen[1]).flatMap((edge) => edge.parts));
+    const ways = chosen === null ? [] : edges.filter((edge) => edge.from === chosen[0] && edge.to === chosen[1]), first = new Set(ways.flatMap((edge) => edge.parts));
+    if (chosen !== null) underline("is-lit", ways);
     for (const edge of edges) for (const part of edge.parts) part.classList.toggle("is-chosen", first.has(part));
 }
 let under = null;
@@ -3659,17 +3677,15 @@ function steer(id) {
     current = id;
 }
 const favourite = (links) => links.find(([from, to]) => main.has(`${from} ${to}`)) ?? links[0];
-/** What the keys go through from a box: what happens next, never what only changes besides. A box that only refers to others (what is stored, a permission) leads to those. */
-const choices = (id) => { const next = nextOf(id); return next.length > 0 ? next : flow.links.filter((link) => link[0] === id && !besides.has(link)); };
-/** Right follows an arrow, left goes back the way the reader came, up and down change between the answers of the same box. The answers are lifted out, the chosen one most, and its word is read with the box. */
+/** Right follows an arrow to what happens next, and stays where nothing does: what a box only reads or refers to is reached from its details. Left goes back the way the reader came, up and down change between the answers of the same box. The answers are lifted out, the chosen one most, and its word is read with the box. */
 function walk(key) {
     if (trail.at(-1)?.to !== current) trail = [favourite(beforeOf(current))].filter((link) => link !== undefined).map((link) => ({ box: link[0], link, to: current }));
     const last = trail.at(-1);
     let link;
-    if (key === "ArrowRight") { link = favourite(choices(current)); if (link !== undefined) trail.push({ box: current, link, to: link[1] }); }
+    if (key === "ArrowRight") { link = favourite(nextOf(current)); if (link !== undefined) trail.push({ box: current, link, to: link[1] }); }
     else if (key === "ArrowLeft") { if (last !== undefined) { trail.pop(); nodes.get(last.box).focus({ preventScroll: true }); } return; }
     else if (last !== undefined) {
-        const beside = choices(last.box), now = beside.indexOf(last.link);
+        const beside = nextOf(last.box), now = beside.indexOf(last.link);
         if (now === -1 || beside.length < 2) return;
         link = beside[(now + (key === "ArrowDown" ? 1 : beside.length - 1)) % beside.length];
         trail[trail.length - 1] = { box: last.box, link, to: link[1] };
@@ -3879,7 +3895,7 @@ function writeLegend() {
         [shape('<path d="M3 3V11C3 14 21 14 21 11V3C21 0 3 0 3 3C3 6 21 6 21 3"/>'), "Stored"],
         [line("stroke:var(--text);stroke-width:4px"), "Main path"],
         [line(""), "What happens next"],
-        [line("stroke-dasharray:1 5;stroke-linecap:round"), "Only uses it"],
+        [line("stroke-dasharray:1 5;stroke-linecap:round"), "Reads, stores or refers to it"],
         [line("stroke:var(--third-line);stroke-width:3px"), "Mail leaves this computer"],
         [line("stroke:var(--good)"), "To Inbox or white list"],
         [line("stroke:var(--bad)"), "To Spam or black list"],
