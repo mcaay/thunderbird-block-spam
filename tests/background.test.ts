@@ -3234,6 +3234,45 @@ describe("the scan of the sent mail, remembered", () => {
       expect(await handled()).toBe(true);
     });
 
+    it("lets it wait on while Thunderbird does not give its Inbox for a moment, also through a scan", async () => {
+      const { fake, background, shop, scan, handled } = await second({});
+      await scan();
+      expect(shop()).toMatchObject({ on: false, scan: "waiting" });
+      const tick = async () => {
+        background.fire(fake.api.alarms.onAlarm as unknown as FakeEvent, { name: "tick" });
+        await settle();
+      };
+      const folders = fake.extraFolders.splice(0);
+      await tick();
+      await scan();
+      expect(shop()).toMatchObject({ on: false, scan: "waiting" });
+      fake.extraFolders.push(...folders);
+      await tick();
+      expect(shop()).toMatchObject({ on: false, scan: "waiting" });
+      expect(await handled()).toBe(false);
+    });
+
+    it("lets it wait also when Thunderbird gave none of its folders at first, and its Inbox alone later", async () => {
+      const { fake, background, shop, handled } = await second({});
+      const inbox = { ...folder("/INBOX", ["inbox"]), id: "t/INBOX", accountId: "account3" } as tb.MailFolder;
+      const list = fake.api.accounts.list;
+      fake.api.accounts.list = (async () => [...(await list()), { id: "account3", name: "Club", type: "imap", identities: [] }, { id: "account4", name: "News", type: "rss", identities: [] }]) as never;
+      const tick = async () => {
+        background.fire(fake.api.alarms.onAlarm as unknown as FakeEvent, { name: "tick" });
+        await settle();
+      };
+      const switchOf = (accountId: string) => (fake.storage[KEY_SETTINGS] as Settings).accountSwitches.find((item) => item.accountId === accountId);
+      await tick();
+      expect(switchOf("account3")).toMatchObject({ on: false, scan: "waiting" });
+      // Feeds have no Inbox and no Sent folder: nothing is waited for.
+      expect(switchOf("account4")).toMatchObject({ on: true });
+      fake.extraFolders.push(inbox);
+      await tick();
+      expect(switchOf("account3")).toMatchObject({ on: false, scan: "waiting" });
+      expect(shop()).toMatchObject({ on: false, scan: "waiting" });
+      expect(await handled()).toBe(false);
+    });
+
     it("protects it from the click that switches protection on for it, and keeps it so", async () => {
       const { background, shop, scan, handled } = await second({});
       await background.send("setAccountProtection", { accountId: "account2", on: true });

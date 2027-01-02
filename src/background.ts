@@ -1001,15 +1001,24 @@ function scanKeys(state: AppState, accountId: string, sent: readonly FolderRef[]
   return unread.length === 0 ? [accountId] : unread.map(folderKey);
 }
 
+/** Account types that can have no Inbox of their own: local folders, POP accounts that share one, feeds and newsgroups. */
+const TYPES_WITHOUT_INBOX = ["none", "pop3", "rss", "nntp"];
+
 /**
  * The accounts there are, the Sent folders a scan reads now, and the accounts with an Inbox and no Sent folder, of
- * which a scan reads nothing (see withoutSentFolder).
+ * which a scan reads nothing (see withoutSentFolder). An Inbox that Thunderbird does not give now (an account just
+ * added, or a moment without its folders) is no sign that there is none: an account of a mail server counts with them,
+ * and so does one that waits already because it has no Sent folder.
  */
 async function sentFacts(state: AppState): Promise<{ accountIds: string[]; sent: FolderRef[]; noSent: string[] }> {
-  const [accounts, sentDefaults, inboxes] = await Promise.all([mail.accounts(), mail.specialFolders("sent"), mail.specialFolders("inbox")]);
+  const [accounts, sentDefaults, inboxes] = await Promise.all([browser.accounts.list(false), mail.specialFolders("sent"), mail.specialFolders("inbox")]);
   const accountIds = accounts.map((account) => account.id);
   const sent = resolveSentFolders(sentDefaults, state.settings);
-  return { accountIds, sent, noSent: withoutSentFolder(accountIds, sent, inboxes) };
+  const waitsWithoutSent = (accountId: string): boolean =>
+    accountWaitsForScan(state.settings, accountId) && (state.scanned ?? []).some((item) => item.accountId === accountId && item.folders.length === 0);
+  const inboxHidden = accounts.filter(({ id, type }) => !inboxes.some((folder) => folder.accountId === id) && (!TYPES_WITHOUT_INBOX.includes(type) || waitsWithoutSent(id)));
+  // Only which accounts have an Inbox is read from the last list.
+  return { accountIds, sent, noSent: withoutSentFolder(accountIds, sent, [...inboxes, ...inboxHidden.map(({ id }) => ({ accountId: id, path: "" }))]) };
 }
 
 /**
@@ -1040,7 +1049,7 @@ async function coverAccounts(): Promise<void> {
   await noteAccounts(state, accountIds);
   // An account with an Inbox and no Sent folder waits like one whose Sent folder gave nothing, until a Sent folder of it
   // is chosen and read, or the user protects it without the scan. A complete scan of the others recorded it without a
-  // folder, which ends no wait.
+  // folder, which ends no wait, and neither does an Inbox that Thunderbird does not give for a moment (see sentFacts).
   const unread = unscannedAccounts(accountIds, sent, state.scanned ?? []);
   const unscanned = [...unread, ...noSent.filter((accountId) => !unread.includes(accountId) && accountWaitsForScan(state.settings, accountId) && foldersRead(state, accountId).length === 0)];
   /** One without a Sent folder that the user protects, without the scan or by switching it on: nothing a scan could read is missing. */

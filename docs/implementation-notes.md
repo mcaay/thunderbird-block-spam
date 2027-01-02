@@ -837,6 +837,10 @@ None of this was tested when it was written, as the owner asked that day; the te
 - **The original sender and the text come from one version.** `forwardedAddresses` in `core/forward.ts` reads the original sender of a wrapped forward from the version that is shown and sent: the HTML one when there is one. Before, the plain part named the sender while the HTML was shown and sent, so a message could name a client in the one and hold somebody else's mail in the other. The plain part still helps where the conversion of the HTML quotes the header block (Apple Mail) or gives no line above it (Outlook): then the first labelled line of the HTML with an address must name the same sender. When the versions do not agree the answer is null, and `resolveEffectiveSender` names nobody, without a look at the attached message. Not tried in Thunderbird with real forwards of these programs yet.
 - **A message whose arrival never became known is in the Log.** A message dated before protection whose headers cannot be read waits like one that cannot be read (`waitForHeaders` in `core/engine.ts`). After the last try it was recorded as handled without a word; now that record comes with a row, reason `arrival-unread`, and the message stays where it is.
 
+### After the review before the release, 2027-01-02
+
+- **An Inbox that is not given ends no wait.** `sentFacts` in `background.ts` counts an account without a Sent folder among `noSent` also while Thunderbird gives no Inbox of it: always for an account of a mail server, and for the types that can have no Inbox of their own (`TYPES_WITHOUT_INBOX`) when it waits with a record without a folder. Before, a moment without its folders let `coverAccounts` or the end of a scan switch such an account on, although nobody had been learned from it. Feeds and local folders are still read as whole by their scan, so nothing is asked about them.
+
 ## Known limits
 
 - While a service is slow, a message can go to two services, and both may bill it.
