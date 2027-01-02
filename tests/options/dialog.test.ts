@@ -33,6 +33,9 @@ class FakeElement extends EventTarget {
   setAttribute(name: string, value: string): void {
     this.attributes.set(name, value);
   }
+  removeAttribute(name: string): void {
+    this.attributes.delete(name);
+  }
   getAttribute(name: string): string | null {
     return this.attributes.get(name) ?? null;
   }
@@ -169,5 +172,47 @@ describe("a dialog", () => {
     const { dialog } = await helpers();
     void dialog({ title: "Remove?", body: ["Gone."], confirmLabel: "Remove" });
     expect(shown().with("details")).toEqual([]);
+  });
+});
+
+describe("an address inside a sentence", () => {
+  /** The boxes that never break inside, in order, and the text as it is copied. */
+  const drawn = async (text: string): Promise<{ parts: string[]; text: string }> => {
+    const { addressed } = await helpers();
+    const line = new FakeElement("p");
+    (addressed(text) as unknown as (FakeElement | string)[]).forEach((child) => line.appendChild(child));
+    return { parts: line.all().filter((element) => element.className === "part").map((element) => element.textContent), text: line.textContent };
+  };
+
+  it("keeps the bracket or the quotation mark around it, so that no line ends with the one that opens", async () => {
+    const warning = "Monitored folders: Newsletters (office@partner.example), Old (me@my-company.example). Their mail is not checked.";
+    const { parts, text } = await drawn(warning);
+    expect(parts[0]).toMatch(/^\(office@/);
+    expect(parts.some((part) => part.endsWith("),"))).toBe(true);
+    expect(parts.filter((part) => part.startsWith("("))).toHaveLength(2);
+    // Nothing is added and nothing is lost.
+    expect(text).toBe(warning);
+    for (const sentence of ["„a@b.example”", "see [\u201ca@b.example\u201d]", "a@b.example", "(no address)", ""]) {
+      expect((await drawn(sentence)).text).toBe(sentence);
+    }
+    expect((await drawn("see [\u201ca@b.example\u201d")).parts[0]).toMatch(/^\[\u201ca@/);
+  });
+});
+
+describe("the error of a field", () => {
+  it("describes the field while it is there, and then the hint of the field does again", async () => {
+    const { fieldError } = await helpers();
+    const field = new FakeElement("input");
+    field.setAttribute("aria-describedby", "hint");
+    const error = fieldError(field as unknown as HTMLElement, "error");
+    error.set("Enter a whole number from 5 to 180.");
+    expect([field.getAttribute("aria-describedby"), field.getAttribute("aria-invalid")]).toEqual(["error", "true"]);
+    error.set(null);
+    expect([field.getAttribute("aria-describedby"), field.getAttribute("aria-invalid")]).toEqual(["hint", null]);
+    const plain = new FakeElement("input");
+    const other = fieldError(plain as unknown as HTMLElement, "error");
+    other.set("No.");
+    other.set(null);
+    expect(plain.getAttribute("aria-describedby")).toBeNull();
   });
 });

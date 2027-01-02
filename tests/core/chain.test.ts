@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { AccessPointError, capRefused, DEFAULT_COOLDOWN_MS, isAvailable, MAX_COOLDOWN_MS, onHold, onToolHold, OUTPUT_CAPS, REQUEST_TIMEOUT_MS, runChain, SLOW_REST_MS, SPAM_STREAK, verdictHolds } from "../../src/core/chain";
-import { DIAGNOSTICS } from "../../src/core/diagnostics";
+import { AccessPointError, capRefused, capsFor, DEFAULT_COOLDOWN_MS, isAvailable, MAX_COOLDOWN_MS, onHold, onToolHold, OUTPUT_CAPS, outputRoom, REQUEST_TIMEOUT_MS, runChain, SLOW_REST_MS, SPAM_STREAK, verdictHolds } from "../../src/core/chain";
+import { DIAGNOSTICS, effortDiagnostic, modelDiagnostic, slowDiagnostic } from "../../src/core/diagnostics";
 import { NOT_SPAM_SAMPLE_PAYLOAD } from "../../src/core/payload";
 import { requestOf } from "../../src/core/chain";
 import { validateAccessPoints } from "../../src/core/settings";
@@ -34,25 +34,25 @@ describe("chain", () => {
     expect(DEFAULT_COOLDOWN_MS).toBe(600_000);
   });
 
-  it("asks the next service when one is too slow, sends nothing more for it, and lets it rest", async () => {
+  it("lets a service that did not answer in time rest once another one gave the score, and only then", async () => {
     const list = points().slice(0, 2);
-    const waits: (() => boolean)[] = [];
-    const score = async (point: AccessPoint, wanted: () => boolean): Promise<number> => {
-      waits.push(wanted);
-      return point.id === "a" ? new Promise(() => undefined) : 0.9;
-    };
-    const result = await runChain(list, score, () => NOW, { hurry: 20 });
-    expect(result).toMatchObject({ verdict: { score: 0.9, service: "b" }, attempts: [{ accessPoint: "A" }], stateChanged: true });
-    expect(waits.map((wanted) => wanted())).toEqual([false, true]);
+    const tooSlow = (): AccessPointError => new AccessPointError("transient", slowDiagnostic(15));
+    const { calls, score } = scorer({ a: tooSlow(), b: 0.9 });
+    const result = await runChain(list, score, () => NOW);
+    expect(calls).toEqual(["a", "b"]);
+    expect(result).toMatchObject({ verdict: { score: 0.9, service: "b" }, attempts: [{ accessPoint: "A", error: "no answer within the 15 seconds set" }], stateChanged: true });
     expect(list.map((point) => point.cooldownUntil)).toEqual([NOW + SLOW_REST_MS, 0]);
-  });
+    // It says why it rests, and that is no reason to need the user.
+    expect(list[0]).toMatchObject({ lastError: slowDiagnostic(15), needsAttention: false });
 
-  it("gives the last service that can be asked its full time", async () => {
-    const list = points().slice(0, 2);
-    const slow = async (): Promise<number> => new Promise((resolve) => setTimeout(() => resolve(0.2), 60));
-    list[1]!.enabled = false;
-    expect((await runChain(list, slow, () => NOW, { hurry: 20 })).verdict).toMatchObject({ score: 0.2, service: "a" });
-    expect(list[0]!.cooldownUntil).toBe(0);
+    // Nobody else answered: nothing is gained by skipping it, and it is asked again with the next message.
+    const alone = points().slice(0, 2);
+    await runChain(alone, scorer({ a: tooSlow(), b: tooSlow() }).score, () => NOW);
+    expect(alone.map((point) => point.cooldownUntil)).toEqual([0, 0]);
+    // Another failure is no slowness.
+    const failed = points().slice(0, 2);
+    await runChain(failed, scorer({ a: transient(), b: 0.9 }).score, () => NOW);
+    expect(failed.map((point) => point.cooldownUntil)).toEqual([0, 0]);
   });
 
   it("returns the first valid score and stops", async () => {
@@ -337,10 +337,19 @@ describe("chain", () => {
   });
 
   it("tries the output caps in a fixed order and goes on after a refusal of a cap only", () => {
-    expect(OUTPUT_CAPS).toEqual(["completion-16000", "tokens-16000", "tokens-8192", "none"]);
+    expect(OUTPUT_CAPS).toEqual(["completion-large", "tokens-large", "completion-16000", "tokens-16000", "tokens-8192", "none"]);
+    // The large ones are tried only for an effort that needs more room.
+    for (const effort of [undefined, "none", "low", "medium"] as const) {
+      expect(capsFor(effort), effort).toEqual(["completion-16000", "tokens-16000", "tokens-8192", "none"]);
+      expect(outputRoom(effort)).toBe(16_000);
+    }
+    for (const effort of ["high", "xhigh", "max"] as const) {
+      expect(capsFor(effort), effort).toEqual(OUTPUT_CAPS);
+      expect(outputRoom(effort)).toBe(effort === "high" ? 32_000 : 64_000);
+    }
     expect(capRefused(new AccessPointError("setup", "HTTP 400", null, 400))).toBe(true);
     expect(capRefused(new AccessPointError("setup", "HTTP 422", null, 422))).toBe(true);
-    for (const error of [new AccessPointError("setup", "HTTP 404", null, 404), new AccessPointError("auth", "HTTP 401", null, 401), new AccessPointError("setup", "HTTP 400"), new Error("HTTP 400")]) {
+    for (const error of [new AccessPointError("setup", "HTTP 404", null, 404), new AccessPointError("auth", "HTTP 401", null, 401), new AccessPointError("setup", "HTTP 400"), new Error("HTTP 400"), new AccessPointError("setup", effortDiagnostic("max"), null, 400), new AccessPointError("setup", modelDiagnostic(400), null, 400)]) {
       expect(capRefused(error), error.message).toBe(false);
     }
   });

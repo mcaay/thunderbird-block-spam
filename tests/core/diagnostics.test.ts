@@ -6,13 +6,19 @@ import { describe, expect, it } from "vitest";
 import {
   DIAGNOSTIC_CODES,
   DIAGNOSTICS,
+  effortDiagnostic,
   httpDiagnostic,
+  isModelRefusal,
+  isPlainRefusal,
+  isTimeout,
+  modelDiagnostic,
   networkDiagnostic,
   parseAttempts,
   parseDiagnostic,
   permissionDiagnostic,
   renewDiagnostic,
   serviceDiagnostic,
+  slowDiagnostic,
   timeoutDiagnostic,
   usageLimitDiagnostic,
 } from "../../src/core/diagnostics";
@@ -33,6 +39,12 @@ describe("diagnostics", () => {
       expect(parseDiagnostic(text), text).not.toBeNull();
     }
     expect(parseDiagnostic(timeoutDiagnostic(30))).toMatchObject({ code: "timeout", args: ["30"], detail: "" });
+    // The one the user can do something about: its sentence says where the time is raised.
+    expect(parseDiagnostic(slowDiagnostic(15))).toMatchObject({ code: "slow", args: ["15"], detail: "" });
+    expect(parseDiagnostic(effortDiagnostic("max"))).toMatchObject({ code: "effort-refused", args: ["max"], detail: "" });
+    for (const status of [400, 403, 404]) {
+      expect(parseDiagnostic(modelDiagnostic(status))).toMatchObject({ code: "model-refused", detail: "" });
+    }
     expect(parseDiagnostic(networkDiagnostic("NetworkError when attempting to fetch resource."))).toEqual({
       code: "network",
       args: [],
@@ -50,6 +62,12 @@ describe("diagnostics", () => {
     expect(parseDiagnostic(renewDiagnostic("unexpected answer"))).toMatchObject({ code: "renew-failed", detail: "" });
   });
 
+  it("tells a slow answer, also as earlier versions stored it, and a refusal of the model or the effort from any other failure", () => {
+    expect([slowDiagnostic(15), timeoutDiagnostic(10), httpDiagnostic(500, ""), "", "socket hang up"].map(isTimeout)).toEqual([true, true, false, false, false]);
+    expect([modelDiagnostic(404), effortDiagnostic("low"), httpDiagnostic(400, "invalid_request_error"), slowDiagnostic(15)].map(isPlainRefusal)).toEqual([true, true, false, false]);
+    expect([modelDiagnostic(404), effortDiagnostic("low")].map(isModelRefusal)).toEqual([true, false]);
+  });
+
   it("leaves any other text alone", () => {
     expect(parseDiagnostic("socket hang up")).toBeNull();
     expect(parseDiagnostic("")).toBeNull();
@@ -58,7 +76,7 @@ describe("diagnostics", () => {
 
   it("uses only codes the pages can say", () => {
     const codes = new Set<string>(DIAGNOSTIC_CODES);
-    for (const text of [...Object.values(DIAGNOSTICS), httpDiagnostic(500, ""), timeoutDiagnostic(1), networkDiagnostic("x"), usageLimitDiagnostic("x"), renewDiagnostic("x"), permissionDiagnostic("x"), serviceDiagnostic("x")]) {
+    for (const text of [...Object.values(DIAGNOSTICS), httpDiagnostic(500, ""), timeoutDiagnostic(1), slowDiagnostic(1), effortDiagnostic("low"), modelDiagnostic(404), networkDiagnostic("x"), usageLimitDiagnostic("x"), renewDiagnostic("x"), permissionDiagnostic("x"), serviceDiagnostic("x")]) {
       expect(codes.has(parseDiagnostic(text)?.code ?? ""), text).toBe(true);
     }
   });

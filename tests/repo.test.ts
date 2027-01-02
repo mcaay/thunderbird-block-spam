@@ -12,6 +12,7 @@ import { REASON_SENT_UNREADABLE, REASON_UNCONFIRMED, REASON_UNDECIDED, REASONS }
 import { REPORT_CODES } from "../src/core/senderReport";
 import { PROBLEM_KINDS, PROTECTION_STATES } from "../src/core/problems";
 import { ACCESS_POINT_TYPES, DEFAULT_PROMPT } from "../src/core/settings";
+import { TEXT_LEFT_OUT } from "../src/core/types";
 import { LOG_BACK, LOG_LABELS, LOG_RESULTS, LOG_TITLES, LOG_UNDONE } from "../src/options/logLabels";
 // @ts-expect-error The build scripts are plain JavaScript modules.
 import { crc32, createZip } from "../scripts/zip.mjs";
@@ -37,10 +38,10 @@ const messages = JSON.parse(read("src/_locales/en/messages.json")) as Record<str
 const manifest = JSON.parse(read("src/manifest.json")) as Record<string, unknown>;
 
 describe("strings", () => {
-  /** String literals passed as the first argument of t(...) or tNodes(...), including both branches of a ternary. */
-  function literalKeys(source: string): string[] {
+  /** String literals passed as the first argument of t(...) or tNodes(...), or of the function `name`, including both branches of a ternary. */
+  function literalKeys(source: string, name = "t(?:Nodes)?"): string[] {
     const keys: string[] = [];
-    for (const match of source.matchAll(/\bt(?:Nodes)?\(/g)) {
+    for (const match of source.matchAll(new RegExp(`\\b${name}\\(`, "g"))) {
       let depth = 0;
       let end = match.index + match[0].length;
       for (; end < source.length; end += 1) {
@@ -57,10 +58,13 @@ describe("strings", () => {
         }
       }
       const argument = source.slice(match.index + match[0].length, end);
+      if (argument.startsWith("`")) {
+        continue; // Put together from parts, see COUNTED.
+      }
       for (const literal of argument.matchAll(/"([A-Za-z][A-Za-z0-9_]*)"/g)) {
-        // Skip the compared values of a ternary condition such as list === "black".
+        // Skip what a condition compares or asks a function about: list === "black", allMoved("failed", address).
         const before = argument.slice(0, literal.index).trimEnd();
-        if (!before.endsWith("===") && !before.endsWith("!==")) {
+        if (!before.endsWith("===") && !before.endsWith("!==") && !/\w\($/.test(before)) {
           keys.push(literal[1] as string);
         }
       }
@@ -72,7 +76,7 @@ describe("strings", () => {
     source: ["identity", "sent", "scan", "ai", "manual"],
     problem: ["name-missing", "endpoint-invalid", "endpoint-insecure", "endpoint-placeholder", "endpoint-secret", "model-missing", "key-missing"],
     // Mistakes a user can make: the codes of ValidationError that the pages translate.
-    invalid: ["entry-invalid", "address-invalid", "account-unknown", "cutoff-range", "prompt-empty", "own-address", "no-sender", "import-invalid", "undo-gone", "folder-role", "own-domain", "address-hidden"],
+    invalid: ["entry-invalid", "address-invalid", "account-unknown", "cutoff-range", "answer-seconds-range", "prompt-empty", "own-address", "no-sender", "import-invalid", "undo-gone", "folder-role", "own-domain", "address-hidden"],
     remedy: ["sign-in", "permission", "consent", "key-missing", "key-rejected", "plan-refused", "tool-call", "all-spam", "edit", "claude"],
     // The same for several services that share the cause.
     remedyMany: ["sign-in", "permission", "consent", "key-missing", "key-rejected", "plan-refused", "tool-call", "all-spam", "edit", "claude"],
@@ -97,17 +101,26 @@ describe("strings", () => {
     noVerdictNowOff: ["junk", "screening"],
     statusAiOffThen: ["leave", "junk", "screening"],
     warnAiDown: ["leave", "junk", "screening"],
+    // The same in observation mode, for the two choices that would move: nothing is moved then.
+    noVerdictNowObserving: ["junk", "screening"],
+    statusAiOffThenObserving: ["junk", "screening"],
+    warnAiDownObserving: ["junk", "screening"],
+    // What was scored when the service got no text of the message.
+    logWithoutText: TEXT_LEFT_OUT,
     // The times the log is looked through by.
     period: ["all", "today", "yesterday", "week", "month", "older"],
     // What went wrong with a request to an AI service, see core/diagnostics.
     diag: DIAGNOSTIC_CODES,
     endpointHint: ["systemone", "openai-chat"],
-    modelHint: ACCESS_POINT_TYPES,
+    // The services without a menu of models.
+    modelHint: ["systemone", "openai-decisions", "openai-chat"],
     type: ACCESS_POINT_TYPES,
     outcome: ["trusted", "blocked", "spam", "passed", "no-verdict", "released", "error"],
     action: ["junk", "screening", "inbox"],
     actionObserved: ["junk", "screening", "inbox"],
     reason: [...Object.values(REASONS), "failed", REASON_UNDECIDED, REASON_UNCONFIRMED, REASON_SENT_UNREADABLE],
+    // The reasons that say what was done, in the words for observation mode.
+    reasonObserved: [REASONS.aiPassedBefore, REASONS.aiRelay, REASONS.aiForward],
     // The lines of the message for the people who run a sender's mail, see core/senderReport.
     itReport: REPORT_CODES,
     preset: PRESETS.map((preset) => preset.id),
@@ -130,6 +143,8 @@ describe("strings", () => {
   };
 
   const PLURAL_FORMS = ["one", "few", "many"] as const;
+  /** Counted strings whose key is put together from parts, see stateText in options/state.ts. */
+  const COUNTED = ["stateProblems", "stateProblemsObserving", "stateNamedProblems", "stateNamedProblemsObserving"];
   const used = new Set<string>();
   for (const file of sourceFiles) {
     const source = read(file);
@@ -140,12 +155,12 @@ describe("strings", () => {
       used.add(match[1] as string);
     }
     // A counted string has three forms: tn("key", count) reads key_one, key_few or key_many.
-    for (const match of source.matchAll(/\btn\(\s*"([A-Za-z0-9_]+)"/g)) {
+    for (const key of [...literalKeys(source, "tn"), ...COUNTED]) {
       for (const form of PLURAL_FORMS) {
-        used.add(`${match[1] as string}_${form}`);
+        used.add(`${key}_${form}`);
       }
     }
-    for (const match of source.matchAll(/"(cmd[A-Z][A-Za-z]+)"/g)) {
+    for (const match of source.matchAll(/"((?:cmd|effort)[A-Z][A-Za-z]+)"/g)) {
       used.add(match[1] as string);
     }
   }
@@ -175,9 +190,7 @@ describe("strings", () => {
   it("covers every code prefix that the code looks up", () => {
     const prefixes = new Set<string>();
     for (const file of sourceFiles) {
-      for (const match of read(file).matchAll(/tCode\(\s*"([A-Za-z]+)"/g)) {
-        prefixes.add(match[1] as string);
-      }
+      literalKeys(read(file), "tCode").forEach((prefix) => prefixes.add(prefix));
     }
     expect([...prefixes].sort()).toEqual(Object.keys(codeKeys).sort());
   });

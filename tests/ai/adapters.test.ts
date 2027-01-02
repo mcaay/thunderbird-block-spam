@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createAi as createAiWith } from "../../src/ai";
 import { ANTHROPIC_MESSAGES_URL, scoreAnthropic } from "../../src/ai/anthropic";
 import { CHATGPT_RESPONSES_URL } from "../../src/ai/chatgpt";
@@ -37,7 +37,7 @@ import {
 } from "../../src/ai/presets";
 import { sha256Hex } from "../../src/ai/digest";
 import { readSystemOneAnswer, scoreSystemOne } from "../../src/ai/systemOne";
-import { AccessPointError } from "../../src/core/chain";
+import { AccessPointError, runChain } from "../../src/core/chain";
 import { SendCancelled } from "../../src/core/ports";
 import { FIXED_INSTRUCTIONS, fixedInstructions } from "../../src/core/score";
 import type { AccessPoint } from "../../src/core/types";
@@ -49,9 +49,10 @@ const NOW = 5_000_000;
 const PROMPT = "Is this email spam for its recipient?";
 const PAYLOAD = "From: a@b.example\nTo: me@c.example\nSubject: Hi\nDate: \n\nBody";
 
+type AiDeps = Parameters<typeof createAiWith>[0];
 /** The add-on for the Claude subscription is not there, unless a test says so: see claudeCode.test.ts. */
-const createAi = (deps: Omit<Parameters<typeof createAiWith>[0], "askClaude">) =>
-  createAiWith({ askClaude: async () => Promise.reject(new Error("not asked here")), ...deps });
+const createAi = (deps: Omit<AiDeps, "askClaude" | "answerSeconds"> & Partial<Pick<AiDeps, "answerSeconds">>) =>
+  createAiWith({ askClaude: async () => Promise.reject(new Error("not asked here")), answerSeconds: () => 15, ...deps });
 
 function deps(handler: Handler) {
   const http = fakeFetch(handler);
@@ -238,9 +239,20 @@ describe("HTTP helpers", () => {
       new Promise((_resolve, reject) => {
         init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
       });
-    const timedOut = await failure(request(hanging, "https://x.example/", {}, 20));
-    expect(timedOut.kind).toBe("transient");
-    expect(timedOut.message).toContain("no answer within");
+    vi.useFakeTimers();
+    try {
+      // Every request but the question about a message has 30 seconds, a form that is posted (the sign-in) too.
+      for (const ask of [() => request(hanging, "https://x.example/", {}), () => postForm(hanging, "https://x.example/", {})]) {
+        let ended = false;
+        const timedOut = failure(ask()).finally(() => (ended = true));
+        await vi.advanceTimersByTimeAsync(29_999);
+        expect(ended).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(await timedOut).toMatchObject({ kind: "transient", message: "no answer within 30 seconds" });
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -640,9 +652,13 @@ describe("Anthropic adapter", () => {
       max_tokens: 16000,
       system: `${PROMPT}\n\n${fixedInstructions(token)}`,
       messages: [{ role: "user", content: `<<<EMAIL ${token}\n${PAYLOAD}\nEMAIL ${token}>>>` }],
-      output_config: { effort: "medium" },
       fallbacks: "default",
     });
+    // An effort goes only where one is set (see effortOf), and a high one has more room to think.
+    await scoreAnthropic({ ...point, effort: "medium" }, PROMPT, PAYLOAD, d);
+    expect(http.requests[1]?.json).toMatchObject({ output_config: { effort: "medium" }, max_tokens: 16_000 });
+    await scoreAnthropic({ ...point, effort: "max" }, PROMPT, PAYLOAD, d);
+    expect(http.requests[2]?.json).toMatchObject({ output_config: { effort: "max" }, max_tokens: 64_000 });
   });
 
   it("reads a score only from the model's own message", async () => {
@@ -659,7 +675,13 @@ describe("Anthropic adapter", () => {
     await scoreAnthropic({ ...point, model: "claude-haiku-5-5" }, PROMPT, PAYLOAD, d);
     expect(http.requests[0]?.headers).not.toHaveProperty("anthropic-beta");
     expect(http.requests[0]?.json).not.toHaveProperty("fallbacks");
-    expect(http.requests[0]?.json).toMatchObject({ model: "claude-haiku-5-5", output_config: { effort: "medium" } });
+    expect(http.requests[0]?.json).toMatchObject({ model: "claude-haiku-5-5" });
+    // By family and version: "(newest)" goes on to models this version of Block Spam does not know.
+    for (const [model, takes] of [["claude-opus-6", true], ["claude-fable-5-2", true], ["claude-sonnet-4-9", false], ["claude-haiku-6", false]] as const) {
+      const next = deps(message([{ type: "text", text: "0.1" }]));
+      await scoreAnthropic({ ...point, model }, PROMPT, PAYLOAD, next.deps);
+      expect("fallbacks" in (next.http.requests[0]?.json as object), model).toBe(takes);
+    }
   });
 
   it("reads the score of the model that answered after a fallback", async () => {

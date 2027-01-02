@@ -126,7 +126,14 @@ describe("export", () => {
       keepUnfoundReplies: false,
       trustPassedSenders: false,
       newAccountsAi: true,
+      markJunkRead: true,
+      periodicCheck: true,
+      lockNewMail: false,
+      answerSeconds: 15,
+      language: "auto",
     });
+    // An exact model in this file is the user's choice, see importedModel.
+    expect(file.modelsConverted).toBe(true);
     expect(skipped).toBe(1);
   });
 
@@ -574,6 +581,58 @@ describe("export", () => {
     merged.settings.prompt = "Mine";
     applyImport(merged, { ...file, settings: { ...file.settings, prompt: EARLIER_DEFAULT } }, "merge", context());
     expect(merged.settings.prompt).toBe("Mine");
+  });
+
+  it("carries how long an answer is waited for and the four choices of the Incoming mail and Advanced panes: Replace takes them, a merge and an older file leave them", () => {
+    const chosen = { answerSeconds: 60, markJunkRead: false, periodicCheck: false, lockNewMail: true, language: "pl" } as const;
+    const here = { answerSeconds: 30, markJunkRead: true, periodicCheck: true, lockNewMail: false, language: "en" } as const;
+    const from = source();
+    Object.assign(from.settings, chosen);
+    const file = JSON.parse(JSON.stringify(buildExport(from, ACCOUNTS, NOW).file)) as ReturnType<typeof buildExport>["file"];
+    expect(file.settings).toMatchObject(chosen);
+
+    const replaced = target();
+    applyImport(replaced, structuredClone(file), "replace", context());
+    expect(replaced.settings).toMatchObject(chosen);
+
+    const merged = target();
+    Object.assign(merged.settings, here);
+    applyImport(merged, structuredClone(file), "merge", context());
+    expect(merged.settings).toMatchObject(here);
+
+    const older = structuredClone(file);
+    for (const field of Object.keys(chosen) as (keyof typeof chosen)[]) {
+      delete older.settings[field];
+    }
+    const kept = target();
+    Object.assign(kept.settings, here);
+    applyImport(kept, older, "replace", context());
+    expect(kept.settings).toMatchObject(here);
+
+    for (const wrong of [{ answerSeconds: 4 }, { answerSeconds: 999 }, { answerSeconds: "15" }, { language: "xx" }, { lockNewMail: 1 }]) {
+      const untouched = target();
+      expect(() => applyImport(untouched, { ...file, settings: { ...file.settings, ...wrong } }, "replace", context()), JSON.stringify(wrong)).toThrow();
+      expect(untouched.settings).toEqual(target().settings);
+    }
+  });
+
+  it("carries the effort of a service, and takes the default models of an older file for the newest of their family", () => {
+    const from = source();
+    from.accessPoints = [accessPoint({ id: "c", type: "anthropic", name: "Claude", endpoint: "", model: "claude-sonnet-5-5", effort: "xhigh" })];
+    const { file } = buildExport(from, ACCOUNTS, NOW);
+    expect(file.accessPoints).toMatchObject([{ model: "claude-sonnet-5-5", effort: "xhigh" }]);
+    const now = target();
+    applyImport(now, structuredClone(file), "replace", context());
+    // An exact id in a file of this version is the user's choice.
+    expect(now.accessPoints).toMatchObject([{ model: "claude-sonnet-5-5", effort: "xhigh" }]);
+    const { modelsConverted, ...older } = structuredClone(file);
+    expect(modelsConverted).toBe(true);
+    const then = target();
+    applyImport(then, older, "replace", context());
+    expect(then.accessPoints[0]?.model).toBe("newest:sonnet");
+    const wrong = structuredClone(file);
+    Object.assign(wrong.accessPoints[0] as object, { effort: "extreme" });
+    expect(() => applyImport(target(), wrong, "replace", context())).toThrow();
   });
 
   it("gives the page the first skipped items of an import and counts the rest", () => {

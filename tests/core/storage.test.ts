@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildPublicDomains } from "../../src/core/address";
 import { applySettingsPatch, typedServerDomain } from "../../src/core/edit";
 import { accountAsksAi, withAccountAi, withAccountSwitch } from "../../src/core/folders";
-import { EMPTY_LOG_META, KEY_ENTRIES, KEY_SETTINGS, logChunkKey } from "../../src/core/keys";
+import { EMPTY_LOG_META, KEY_ACCESS_POINTS, KEY_ENTRIES, KEY_META, KEY_SETTINGS, logChunkKey } from "../../src/core/keys";
 import type { LogMeta } from "../../src/core/keys";
 import { appendLog, LOG_CHUNK_SIZE, LOG_MAX_CHUNKS, LOG_MAX_ENTRIES, validateLogEntry } from "../../src/core/log";
 import { buildPayload, BODY_LIMIT, truncateBody, withoutSecrets } from "../../src/core/payload";
@@ -22,7 +22,8 @@ import {
   withDefaults,
 } from "../../src/core/settings";
 import { AppState } from "../../src/core/state";
-import type { LogEntry } from "../../src/core/types";
+import { EFFORTS } from "../../src/core/types";
+import type { AccessPoint, LogEntry } from "../../src/core/types";
 import { BUNDLED_PUBLIC_DOMAINS } from "../../src/data/publicDomains";
 import { makeState, MemoryStore, message, NOW, reload } from "../helpers/fakes";
 import { accessPoint } from "../helpers/harness";
@@ -570,8 +571,8 @@ describe("settings and state", () => {
   });
 
   it("gives the pages settings of an older version with the defaults of what was added since", () => {
-    const { accountSwitches, periodicCheck, markJunkRead, language, ...older } = defaultSettings(NOW);
-    expect(storedSettings(older)).toEqual({ ...older, accountSwitches, periodicCheck, markJunkRead, language });
+    const { accountSwitches, periodicCheck, markJunkRead, language, answerSeconds, ...older } = defaultSettings(NOW);
+    expect(storedSettings(older)).toEqual({ ...older, accountSwitches, periodicCheck, markJunkRead, language, answerSeconds });
     expect(storedSettings({ ...older, cutoff: 7 })).toBeNull();
     expect(storedSettings(undefined)).toBeNull();
   });
@@ -598,6 +599,37 @@ describe("settings and state", () => {
     expect(validateSettings(older).markJunkRead).toBe(true);
     expect(invalidSettings(older)).toEqual([]);
     expect(invalidSettings({ ...older, markJunkRead: 1 })).toEqual(["markJunkRead"]);
+  });
+
+  it("waits 15 seconds for an answer unless the user set another whole number from 5 to 180, also with settings stored before that", () => {
+    const { answerSeconds, ...older } = defaultSettings(NOW);
+    expect(answerSeconds).toBe(15);
+    expect(validateSettings(older).answerSeconds).toBe(15);
+    expect(invalidSettings(older)).toEqual([]);
+    for (const good of [5, 60, 180]) {
+      expect(applySettingsPatch(defaultSettings(NOW), { answerSeconds: good }).settings.answerSeconds).toBe(good);
+      expect(validateSettings({ ...older, answerSeconds: good }).answerSeconds).toBe(good);
+    }
+    for (const bad of [4, 181, 15.5, 0, -15, Number.NaN, "15", null]) {
+      expect(() => applySettingsPatch(defaultSettings(NOW), { answerSeconds: bad }), String(bad)).toThrowError(ValidationError);
+      expect(invalidSettings({ ...older, answerSeconds: bad }), String(bad)).toEqual(["answerSeconds"]);
+    }
+    // The page says the limits in the user's language.
+    expect(() => applySettingsPatch(defaultSettings(NOW), { answerSeconds: 4 })).toThrowError(expect.objectContaining({ code: "answer-seconds-range" }));
+  });
+
+  it("takes the default models of earlier versions for the newest of their family once, and leaves an exact id chosen later", async () => {
+    const service = { id: "a", type: "anthropic" as const, name: "Claude", enabled: true, endpoint: "", model: "claude-sonnet-5-5", apiKey: "k", auth: null, cooldownUntil: 0, needsAttention: false, lastError: "" };
+    const store = new MemoryStore();
+    store.data[KEY_ACCESS_POINTS] = [service, { ...service, id: "b", model: "claude-haiku-5-5" }];
+    store.data[KEY_META] = { lastTick: 1, hostId: "urn:uuid:host" };
+    const first = await reload(store, NOW);
+    expect(first.accessPoints.map((point) => point.model)).toEqual(["newest:sonnet", "claude-haiku-5-5"]);
+    // Stored at once: the settings page reads what is stored.
+    expect(store.data[KEY_ACCESS_POINTS]).toMatchObject([{ model: "newest:sonnet" }, { model: "claude-haiku-5-5" }]);
+    (first.accessPoints[0] as AccessPoint).model = "claude-sonnet-5-5";
+    await first.saveAccessPoints();
+    expect((await reload(store, NOW)).accessPoints[0]?.model).toBe("claude-sonnet-5-5");
   });
 
   it("reads settings that were stored before the lock could be asked for: it is off", () => {
@@ -882,6 +914,10 @@ describe("settings and state", () => {
     expect(validateAccessPoints([point])).toEqual([point]);
     expect(() => validateAccessPoints([point, point])).toThrowError(/unique ids/);
     expect(() => validateAccessPoints([{ ...point, type: "telepathy" }])).toThrowError(ValidationError);
+    for (const effort of EFFORTS) {
+      expect(validateAccessPoints([{ ...point, effort, outputCap: "tokens-large" }])[0]).toMatchObject({ effort, outputCap: "tokens-large" });
+    }
+    expect(() => validateAccessPoints([{ ...point, effort: "extreme" }])).toThrowError(ValidationError);
     expect(() => validateAccessPoints([{ ...point, auth: { clientId: 1 } }])).toThrowError(ValidationError);
   });
 

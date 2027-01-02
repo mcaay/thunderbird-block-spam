@@ -26,7 +26,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const account = (id: string, name: string): AccountView => ({ id, name, emails: [], folders: [], inboxes: [], sentDefaults: [], hasJunk: true });
+const account = (id: string, name: string): AccountView => ({ id, name, emails: [], folders: [], inboxes: [], sentDefaults: [], foldersUnread: false, hasJunk: true });
 
 function model(switches: AccountSwitch[], accounts = [account("a1", "Work"), account("a2", "Home")]): Model {
   return { settings: { ...defaultSettings(0), accountSwitches: switches }, accounts } as unknown as Model;
@@ -132,7 +132,7 @@ describe("the consent dialog of a service", () => {
     expect(last(ollama)[0]).toBe("consentRouteLocal(http://localhost:11434/v1/chat/completions)");
     expect(last(claude).slice(0, 3)).toEqual(["consentClaudeWay(https://api.anthropic.com)", "claudeConsentMore", "consentClaudeLimit"]);
     expect(last(chatgpt)).toEqual(
-      expect.arrayContaining(["consentRoute(https://api.openai.com/v1/responses)", "chatgptConsentManage(auth.openai.com, signInOpenBrowser)", "chatgptSignInHints", "chatgptRemoveFirst"]),
+      expect.arrayContaining(["consentRoute(https://api.openai.com/v1/responses)", "chatgptConsentManage(auth.openai.com, signInOpenBrowser)", "chatgptSignInHints"]),
     );
     // A chat model reads the text of the mail: what to connect is said for those alone.
     expect([claude, anthropic, openai, ollama, jev, decisions, chatgpt].map((service) => last(service).includes("plainModelHint"))).toEqual([false, true, true, true, false, false, true]);

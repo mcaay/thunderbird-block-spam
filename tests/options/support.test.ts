@@ -44,17 +44,24 @@ describe("the link to the owner's page for a coffee", () => {
     expect(opened).toEqual([url]);
   });
 
-  it("is the last entry of the category list, under the categories of all panes, and names no pane itself", () => {
+  it("has a pane of its own, the last of the category list, and the list itself leads outside nowhere", () => {
     const entries = [...html.matchAll(/<a [^>]*class="category"[^>]*>/g)].map((match) => match[0]);
-    expect(entries.slice(0, -1).map((tag) => /href="#([^"]+)"/.exec(tag)?.[1])).toEqual([...PANES]);
-    expect(entries.at(-1)).toContain('id="support-link"');
-    expect(entries.at(-1)).not.toContain("href");
+    expect(entries.map((tag) => /href="#([^"]+)"/.exec(tag)?.[1])).toEqual([...PANES]);
+    expect(PANES.at(-1)).toBe("support");
+    for (const pane of PANES) {
+      expect(html, pane).toContain(`<section id="${pane}"`);
+    }
   });
 
-  it.each(["en", "pl"])("has an accessible name that starts with the words on the screen (%s)", (locale) => {
+  it.each(["en", "pl"])("has accessible names that start with the words on the screen (%s)", (locale) => {
     const messages = JSON.parse(readFileSync(path.resolve(import.meta.dirname, `../../src/_locales/${locale}/messages.json`), "utf8")) as Record<string, { message: string }>;
-    const label = messages.catSupport?.message ?? "";
-    expect(label).not.toBe("");
-    expect(messages.catSupportLabel?.message.startsWith(`${label} (`)).toBe(true);
+    for (const [shown, named] of [
+      ["catSupport", "supportButtonLabel"],
+      ["supportOthersLink", "supportOthersLabel"],
+    ] as const) {
+      const label = messages[shown]?.message ?? "";
+      expect(label, shown).not.toBe("");
+      expect(messages[named]?.message.startsWith(label), named).toBe(true);
+    }
   });
 });
