@@ -2366,6 +2366,17 @@ describe("import", () => {
     expect(openai.revoked()).toEqual(["refresh-1"]);
   });
 
+  it("puts the settings of a replacing file into effect at once: the check every 5 minutes ends, and starts again with the next file", async () => {
+    const { fake, background, file } = await replacing(() => 200);
+    expect(fake.alarms.has("tick")).toBe(true);
+    const settings = file.settings;
+    for (const periodicCheck of [false, true]) {
+      expect(await background.send("importData", { file: { ...file, settings: { ...settings, periodicCheck, answerSeconds: 60 } }, mode: "replace" })).toMatchObject({ ok: true });
+      expect(fake.alarms.has("tick")).toBe(periodicCheck);
+      expect(fake.storage[KEY_SETTINGS]).toMatchObject({ periodicCheck, answerSeconds: 60 });
+    }
+  });
+
   it("takes the replaced sign-ins out before it stores the file, and puts them back when the file cannot be stored", async () => {
     const { fake, openai, background, file } = await replacing(() => 200);
     openai.release();
@@ -2489,6 +2500,26 @@ describe("ChatGPT sign-in", () => {
     expect(openai.http.requests.filter((request) => request.url === TOKEN_URL)).toHaveLength(1);
     expect(chatgptPoints(fake)).toHaveLength(1);
     expect(chatgptPoints(fake)[0]).toMatchObject({ enabled: true, model: "newest:luna", effort: "medium", auth: { refreshToken: "refresh-new" } });
+  });
+
+  it("starts a new service with a model the account has: Luna, or else the first of its list, and keeps Luna while the list cannot be read", async () => {
+    const list = (...slugs: string[]) => () => jsonResponse({ models: slugs.map((slug) => ({ slug, visibility: "list" })) });
+    for (const [models, expected] of [
+      [list("gpt-6.3-astra", "gpt-6.4-luna"), { model: "newest:luna", effort: "medium", newest: { family: "luna", id: "gpt-6.4-luna" } }],
+      [list("gpt-6.3-astra", "gpt-6.1-terra"), { model: "newest:astra", effort: "medium", newest: { family: "astra", id: "gpt-6.3-astra" } }],
+      [list("gpt-oss"), { model: "gpt-oss", effort: undefined, newest: undefined }],
+      [() => new Response("", { status: 503 }), { model: "newest:luna", effort: "medium", newest: undefined }],
+    ] as const) {
+      const { fake, openai, background } = await setup();
+      openai.handlers[CHATGPT_MODELS_URL] = models;
+      const callback = await startSignIn(background, openai.session);
+      const finishing = background.send("finishSignIn", { url: callback });
+      await settle();
+      openai.release();
+      expect(await finishing, expected.model).toEqual({ ok: true, result: null });
+      const { model, effort, newest } = chatgptPoints(fake)[0] as AccessPoint;
+      expect({ model, effort, newest }, expected.model).toMatchObject(expected);
+    }
   });
 
   it("names a new service by what it is, numbers the next ones and never names the account it signs in with", async () => {
