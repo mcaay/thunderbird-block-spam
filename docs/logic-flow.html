@@ -17,6 +17,7 @@
          unless: when that place does not hold, added to it in the details
          role: start, question, step, end, store, and jump: the box says where the way goes on, in another part
          parts: more that belongs to the box, each with its own title
+         words: other words somebody may search for. They are never shown
          weak: what is worth knowing about the box or one of its parts. Such a box carries a small "!"
          fan: a line over the boxes its arrows lead to, for what holds for all of them together
        links: from, to, the word on the arrow, and the kind. An answer of a question needs a word. Without a kind the
@@ -39,7 +40,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha384-d5mkMM0VNXJkHgFvRlcy6GxjoIBvQNpCXvfEO+XT472ai3OqXTNnfilX0QJn7b0P' 'sha384-vDPV1LDXGIwjU5/gMUtHbn/WAmwRmOgkQpiq+Rm4d/BPTsdfpIUpvi2xVET6z85W'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha384-VRoj+j5LAqarseDmXm218l0WaJh2AR5IFszduF4HTSXb/Tox27qbpfQ4jk+bNXpE' 'sha384-vDPV1LDXGIwjU5/gMUtHbn/WAmwRmOgkQpiq+Rm4d/BPTsdfpIUpvi2xVET6z85W'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>The complete logic of Block Spam</title>
@@ -187,6 +188,8 @@
     .box dd { margin: 0 0 7px; overflow-wrap: anywhere; }
     .box ul { margin: 0; padding-left: 18px; }
     .box code { font-size: 12.5px; }
+    .box mark { background: var(--found); color: inherit; border-radius: 3px; }
+    .box .found { background: var(--found); border-radius: 4px; box-shadow: 0 0 0 3px var(--found); }
     .weak { border-left: 3px solid var(--third-line); padding-left: 9px; }
     /* For screen readers only. */
     #text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: normal; }
@@ -3539,14 +3542,19 @@ function glide(toK, toLeft, toTop) {
     };
     step(started);
 }
-/** Brings a box into the free part of the window: to its middle when it was asked for by name. Of a long bar the end of the arrow counts that leads there, else the nearest part. */
-function reach(id, centre) {
+/** Brings a box into the free part of the window: to its middle when it was asked for by name, and then not larger than all of it fits. `words`: those of an arrow, which have to be in view with it. Of a long bar the end of the arrow counts that leads there, else the nearest part. */
+function reach(id, centre, words = null) {
     if (centre || (goal?.[0] ?? k) >= 0.5) legend(false);
-    const item = at.get(id), free = freeSpace(), [nowK, nowLeft, nowTop] = goal ?? [k, left, top0], wide = Math.min(item.w, 420), toK = centre ? Math.max(nowK, READ) : nowK;
+    const item = at.get(id), free = freeSpace(), [nowK, nowLeft, nowTop] = goal ?? [k, left, top0], wide = Math.min(item.w, 420), room = (w, h) => Math.min(free.w / (w + 40), free.h / (h + 40));
+    const both = words === null ? null : { x: Math.min(item.x, words.x), y: Math.min(item.y, words.y), r: Math.max(item.x + item.w, words.x + words.w), b: Math.max(item.y + item.h, words.y + words.h) }, pair = both === null ? 0 : room(both.r - both.x, both.b - both.y);
+    const most = Math.max(0.5, pair >= 0.75 ? pair : room(BELT.has(id) ? names.get(id) : item.w, item.h)), toK = centre ? Math.min(most, Math.max(nowK, READ)) : nowK;
     const end = trail.at(-1)?.to === id ? edges.find((edge) => edge.from === trail.at(-1).link[0] && edge.to === id)?.points.at(-1)?.[0] : undefined;
     const x = BELT.has(id) ? Math.min(item.x + item.w - wide / 2, Math.max(item.x + wide / 2, end ?? (free.x + free.w / 2 - nowLeft) / nowK)) : item.x + item.w / 2, y = item.y + item.h / 2, sx = x * nowK + nowLeft, sy = y * nowK + nowTop, rx = (wide / 2) * nowK + 20, ry = (item.h / 2) * nowK + 20;
     if (!centre && sx - rx > free.x && sx + rx < free.x + free.w && sy - ry > free.y && sy + ry < free.y + free.h) return;
-    glide(toK, free.x + free.w / 2 - x * toK, free.y + free.h / 2 - y * toK);
+    // With the words of an arrow: the middle of both, or all of the words and as much of the box as there is room for.
+    const into = (middle, low, high, half) => (high - low > 2 * half ? middle : Math.min(low + half, Math.max(high - half, middle)));
+    const mx = both === null ? x : pair >= 0.75 ? (both.x + both.r) / 2 : into(x, words.x - 12, words.x + words.w + 12, free.w / toK / 2), my = both === null ? y : pair >= 0.75 ? (both.y + both.b) / 2 : into(y, words.y - 12, words.y + words.h + 12, free.h / toK / 2);
+    glide(toK, free.x + free.w / 2 - mx * toK, free.y + free.h / 2 - my * toK);
 }
 
 /* ---------- Details ---------- */
@@ -3556,10 +3564,13 @@ let selected = null, readNext = false;
 const nextOf = (id) => flow.links.filter((link) => link[0] === id && !quiet(link) && !besides.has(link)), alsoOf = (id) => flow.links.filter((link) => link[0] === id && besides.has(link));
 const beforeOf = (id) => flow.links.filter((link) => link[1] === id && !quiet(link)).sort((a, b) => besides.has(a) - besides.has(b));
 
+/** What the code calls things, with the name of each list for one and for several. */
+const IN_CODE = { hosts: ["Host", "Hosts"], permissions: ["Permission in the manifest", "Permissions in the manifest"], keys: ["Name in the storage", "Names in the storage"], api: ["Call in the code", "Calls in the code"], reasons: ["Code of the reason in the Log", "Codes of the reasons in the Log"] };
+/** Where a box happens, and when that does not hold. */
+const placeWords = (box) => `${WHERE[box.where].name}${box.unless ? `, ${box.unless}` : ""}`;
 /** Everything the page knows of a box. `link` makes the name of another box something to follow. `heading`: of its parts. */
 function fill(target, box, link, heading = "h3") {
-    const where = WHERE[box.where];
-    target.append(el("p", { class: "where" }, `${roleOf(box, heading === "h3")}.${box.role === "jump" ? "" : ` ${where.sign} ${where.name}${box.unless ? `, ${box.unless}` : ""}.`.replace("  ", " ")}`));
+    target.append(el("p", { class: "where" }, `${roleOf(box, heading === "h3")}.${box.role === "jump" ? "" : ` ${WHERE[box.where].sign} ${placeWords(box)}.`.replace("  ", " ")}`));
     if (box.note) target.append(el("p", { class: "note" }, noteOf(box)));
     target.append(el("p", {}, box.text));
     if (box.fan) target.append(el("p", {}, box.fan));
@@ -3571,11 +3582,10 @@ function fill(target, box, link, heading = "h3") {
     for (const part of box.parts ?? []) { target.append(el(heading, {}, part.title), el("p", {}, part.text)); facts(part, target); }
     const list = el("dl");
     const add = (name, ...content) => list.append(el("dt", {}, name), el("dd", {}, ...content));
-    const words = { hosts: ["Host", "Hosts"], permissions: ["Permission in the manifest", "Permissions in the manifest"], keys: ["Name in the storage", "Names in the storage"], api: ["Call in the code", "Calls in the code"], reasons: ["Code of the reason in the Log", "Codes of the reasons in the Log"] };
-    for (const [field, [one, many]] of Object.entries(words)) if (box[field]) add(box[field].length === 1 ? one : many, el("code", {}, box[field].join(", ")));
+    for (const [field, [one, many]] of Object.entries(IN_CODE)) if (box[field]) add(box[field].length === 1 ? one : many, el("code", {}, box[field].join(", ")));
     const uses = (side) => flow.links.filter((item) => item[side] === box.id && quiet(item));
     for (const [name, links, side] of [[box.role === "jump" ? "Goes on at" : "Leads to", nextOf(box.id), 1], ["Also", alsoOf(box.id), 1], ["Comes from", beforeOf(box.id), 0], ["Reads, stores or refers to", uses(0), 1], ["Read, filled or named by", uses(1), 0]])
-        if (links.length > 0) add(name, el("ul", {}, ...links.map((item) => el("li", {}, item[2] ? `${side === 1 ? item[2] : wordOf(item)}: ` : "", link(item[side], undefined, item)))));
+        if (links.length > 0) add(name, el("ul", {}, ...links.map((item) => el("li", { "data-way": `${item[0]} ${item[1]}` }, item[2] ? `${side === 1 ? item[2] : wordOf(item)}: ` : "", link(item[side], undefined, item)))));
     add("In the code", el("ul", {}, ...box.src.map(([file, name]) => el("li", {}, el("code", {}, name), " in ", link(null, file)))));
     target.append(list);
 }
@@ -3589,16 +3599,24 @@ function open(id) {
 }
 /** The open box was asked for again: its details begin at their top. */
 function readAgain() { panel.scrollTop = 0; if (readNext) byId("panelTitle").focus({ preventScroll: true }); readNext = false; }
-let wanted = null, answer = null; // answer: the arrow a search found
+let wanted = null, answer = null, sought = null; // answer, sought: the arrow or the words a search found
+/** Where the words of an arrow stand on the surface. */
+function wordsAt([from, to]) {
+    const part = edges.find((edge) => edge.from === from && edge.to === to)?.parts.find((one) => one.matches(".label:not(.origin), .pele-edge-label, .sign"));
+    if (part === undefined || BELT.has(from)) return null;
+    const { x, y, width, height } = part.getBoundingClientRect();
+    return { x: (x - left) / k, y: (y - top0) / k, w: width / k, h: height / k };
+}
 /** `by`: the link that was followed in the details, if it was one. */
 function go(id, by = null) {
     wanted = id;
     if (by !== null) { if (trail.at(-1)?.to !== selected) trail = []; trail.push({ box: selected, link: by, to: id }); }
     if (id !== selected) { open(id); return; }
-    reach(id, true);
+    reach(id, true, answer === null ? null : wordsAt(answer));
     light(id, answer);
     readAgain();
-    wanted = answer = null;
+    showFound(sought, answer);
+    wanted = answer = sought = null;
 }
 
 const bands = { "is-lit": draw("g", {}), "is-near": draw("g", {}) };
@@ -3644,8 +3662,9 @@ function route({ back = true } = {}) {
     selected = boxes.has(id) ? id : null;
     panel.hidden = selected === null;
     for (const [name, node] of nodes) node.classList.toggle("is-selected", name === selected);
-    light(selected, answer);
-    answer = null;
+    const found = answer, words = sought;
+    light(selected, found);
+    answer = sought = null;
     if (selected === null) { if (before !== null && back) nodes.get(before).focus({ preventScroll: true }); return; }
     // The page before this one in the history is also one step back on the way.
     if (trail.at(-1)?.box === selected && trail.at(-1).to !== selected) trail.pop(); else if (trail.at(-1)?.to !== selected) trail = [];
@@ -3660,7 +3679,8 @@ function route({ back = true } = {}) {
     });
     panel.replaceChildren(el("header", {}, el("h2", { id: "panelTitle", tabindex: "-1" }, box.label), close), body);
     panel.scrollTop = 0;
-    reach(selected, wanted === selected || (goal?.[0] ?? k) < 0.5);
+    showFound(words, found);
+    reach(selected, wanted === selected || (goal?.[0] ?? k) < 0.5, found === null ? null : wordsAt(found));
     steer(selected);
     wanted = null;
     if (readNext) byId("panelTitle").focus({ preventScroll: true });
@@ -3722,17 +3742,62 @@ function tellWay([from, to, word]) {
 
 /* ---------- Search ---------- */
 
-/** All boxes and all answers on the arrows with these words, the best first: in the name, then on an arrow, then in the line below the name, then in the details. */
+/** Small words say nothing about what somebody looks for. */
+const SMALL = new Set("a about an and are at be by can do does for from has have how i if in is it its me my of on or our so that the their them then there they this to was what when where which who whose why will with you your".split(" "));
+const plain = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** What is looked for (two letters only as a word of their own): the words as they were typed, with or without a space or hyphen between them, and each of them alone, also in another form (delete, deleted). */
+function wanting(words) {
+    const text = words.trim().toLowerCase().replace(/[\s\u00a0]+/g, " ").replace(/[?!.,]+$/, ""), all = text.split(" "), some = all.filter((word) => !SMALL.has(word)), tight = text.replace(/[\s-]+/g, "");
+    const pieces = some.length > 0 ? some : all, alone = (word) => `(?<![\\p{L}\\d])${plain(word)}(?![\\p{L}\\d])`, stem = (word) => { const short = word.replace(/(?:ing|ed|es|s|e)$/, ""); return short.length >= 4 ? short : word; };
+    return { text, whole: new RegExp(tight.length < 3 ? alone(text) : tight.length < 4 ? plain(text) : [...tight].map(plain).join("[\\s\\-]*"), "giu"), pieces: pieces.map((piece) => new RegExp(piece.length < 3 ? alone(piece) : plain(piece), "giu")), forms: pieces.map((piece) => new RegExp(`(?<![\\p{L}\\d])${plain(stem(piece))}[\\p{L}\\d]*`, "giu")) };
+}
+const holds = (pattern, text) => { pattern.lastIndex = 0; return pattern.test(text); };
+/** The sentences of a box, in the order of its details. */
+const sentences = (box) => [box.note, box.unless ? `${placeWords(box)}.` : undefined, box.text, box.fan, box.limit, box.weak, ...(box.parts ?? []).flatMap((part) => [part.title, part.text, part.limit, part.weak])].filter(Boolean);
+/** All boxes and all answers on the arrows with these words, the best first: in the name, then on an arrow, then among the other words for it, then in the line below the name, then in the details, and last in names of the code. */
 function search(words) {
-    const text = words.trim().toLowerCase().replace(/\s+/g, " "), pieces = text.split(" ");
+    const sought = wanting(words), { text, whole, pieces, forms } = sought;
     if (text === "") return [];
-    const rate = (name, note, all) => name === text ? 0 : name.startsWith(text) ? 1 : name.includes(text) ? 2 : pieces.every((piece) => name.includes(piece)) ? 3 : note.includes(text) ? 4 : all.includes(text) ? 5 : pieces.every((piece) => all.includes(piece)) ? 6 : 7;
-    const answers = flow.links.filter(([, , word, kind]) => word && kind !== "see").map((link) => ({ link, rank: rate(wordOf(link).toLowerCase(), "", "") + 0.5 })).filter(({ rank }) => rank < 4);
+    const inName = (name) => { const low = name.toLowerCase(); return low === text ? 0 : low.startsWith(text) && holds(whole, name) ? 1 : holds(whole, name) ? 2 : pieces.every((piece) => holds(piece, name)) ? 3 : 9; };
+    const answers = flow.links.filter(([, , word, kind]) => word && kind !== "see").map((link) => { const rank = inName(wordOf(link)); return { link, rank: rank === 3 ? 5.5 : rank + 0.5 }; });
     return [...answers, ...inOrder.map((box) => {
-        const whole = [box.note, box.text, box.fan, box.limit, box.weak, ...(box.parts ?? []).flatMap((part) => [part.title, part.text, part.limit, part.weak]), ...(box.hosts ?? []), ...(box.permissions ?? []), ...(box.keys ?? []), ...(box.api ?? []), ...(box.reasons ?? []), ...box.src.flat(), AREAS.get(box.area).title].filter(Boolean).join(" \u00b7 ");
-        const rank = rate(box.label.toLowerCase(), (box.note ?? "").toLowerCase(), `${box.label} ${whole}`.toLowerCase()), found = whole.toLowerCase().indexOf(whole.toLowerCase().includes(text) ? text : pieces.find((piece) => whole.toLowerCase().includes(piece)) ?? text);
-        return { box, rank, around: rank < 4 || found === -1 ? "" : excerpt(whole, found) };
-    })].filter(({ rank }) => rank < 7).sort((a, b) => a.rank - b.rank);
+        const read = sentences(box), more = box.words ?? "", area = AREAS.get(box.area).title, all = [box.label, more, area, ...read].join(" \n "), code = [...Object.entries(IN_CODE).flatMap(([field, [name]]) => (box[field] ?? []).map((one) => [name, one])), ...box.src.flatMap(([file, name]) => [["Named in the code", name], ["File of the code", file]])];
+        const named = inName(box.label), fact = code.find(([, one]) => holds(whole, one));
+        const rank = named < 9 ? named : more !== "" && (holds(whole, more) || pieces.every((piece) => holds(piece, more))) ? 3.7 : holds(whole, box.note ?? "") ? 4 : read.some((one) => holds(whole, one)) ? 5 : pieces.every((piece) => holds(piece, all)) ? 6 : forms.every((form) => holds(form, all)) ? 6.5 : fact !== undefined ? (fact[0].endsWith("the code") && box.src.flat().includes(fact[1]) ? 8 : 7) : 9;
+        if (rank < 3.5 || rank === 9) return { box, rank, around: "" };
+        if (rank >= 7) return { box, rank, around: `${fact[0]}: ${fact[1]}`, sought };
+        if (rank === 3.7) return { box, rank, around: read.length === 0 ? "" : excerpt(read[0], 0) };
+        // The sentence that has the words, or the most of them.
+        const marks = rank < 6 ? [whole] : rank === 6 ? pieces : forms, many = (one) => marks.filter((mark) => holds(mark, one)).length, best = read.reduce((first, one) => (many(one) > many(first) ? one : first), read[0] ?? "");
+        return { box, rank, around: many(best) === 0 ? excerpt(best, 0) : excerpt(best, best.search(marks.find((mark) => holds(mark, best)))), sought };
+    })].filter(({ rank }) => rank < 9).sort((one, two) => one.rank - two.rank);
+}
+/** Shows in the open details what a search found: the words, or the answer on an arrow. */
+function showFound(sought, link) {
+    for (const old of panel.querySelectorAll("mark")) old.replaceWith(...old.childNodes);
+    for (const old of panel.querySelectorAll(".found")) old.classList.remove("found");
+    let spot = null;
+    if (link !== null) { spot = panel.querySelector(`[data-way="${link[0]} ${link[1]}"]`); spot?.classList.add("found"); }
+    else if (sought !== null) {
+        const blocks = [...panel.querySelectorAll(".box :is(p, h3, li, dd > code)")], { whole, pieces, forms } = sought;
+        const exact = blocks.filter((block) => holds(whole, block.textContent)), marks = exact.length > 0 ? [whole] : blocks.some((block) => pieces.every((piece) => holds(piece, block.textContent))) ? pieces : forms, many = (block) => marks.filter((mark) => holds(mark, block.textContent)).length;
+        const best = blocks.reduce((first, block) => (many(block) > many(first) ? block : first), blocks[0]);
+        if (best === undefined || many(best) === 0) return;
+        spot = best;
+        const either = new RegExp(marks.map((mark) => mark.source).join("|"), "giu");
+        for (const block of exact.length > 0 ? exact : [best]) {
+            const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT), texts = [];
+            while (walker.nextNode()) texts.push(walker.currentNode);
+            for (const node of texts) {
+                const parts = [], text = node.data;
+                let done = 0;
+                for (const { 0: words, index } of text.matchAll(either)) if (words !== "") { parts.push(text.slice(done, index), el("mark", {}, words)); done = index + words.length; }
+                if (parts.length > 0) node.replaceWith(...parts, text.slice(done));
+            }
+        }
+    }
+    const words = spot?.querySelector("mark") ?? spot;
+    if (words !== null && words !== undefined) panel.scrollTop += words.getBoundingClientRect().top - panel.getBoundingClientRect().top - panel.querySelector("header").offsetHeight - 40;
 }
 /** The words around a place in a text. */
 function excerpt(text, place) {
@@ -3750,10 +3815,10 @@ function listenToSearch() {
         field.setAttribute("aria-activedescendant", list.children[index].id);
         list.children[index].scrollIntoView({ block: "nearest" });
     };
-    const take = (index) => { const hit = hits[index]; if (hit === undefined) return; shut(); readNext = true; trail = []; answer = hit.link ?? null; go(hit.link?.[0] ?? hit.box.id); };
+    const take = (index) => { const hit = hits[index]; if (hit === undefined) return; shut(); readNext = true; trail = []; answer = hit.link ?? null; sought = hit.sought ?? null; go(hit.link?.[0] ?? hit.box.id); };
     const look = () => {
+        choose(-1);
         hits = search(field.value);
-        chosen = -1;
         if (field.value.trim() === "") { shut(); return; }
         list.replaceChildren(...hits.map(({ box, around, link }, index) => {
             const [name, where] = link === undefined ? [box.label, `${AREAS.get(box.area).title || "In the middle"}${around === "" ? "" : `: ${around}`}`] : [`\u2192 ${wordOf(link)}`, `Arrow from "${boxes.get(link[0]).label}" to "${boxes.get(link[1]).label}"`];
