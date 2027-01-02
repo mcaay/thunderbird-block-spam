@@ -3,7 +3,7 @@
 
 import { AUTHORIZE_URL, CHATGPT_ORIGINS, USAGE_URL } from "../../ai/chatgptAuth";
 import { isLoopbackHost, originPattern, validateEndpoint } from "../../ai/http";
-import { defaultEffort, modelsPage, recommendedOf } from "../../ai/newest";
+import { effortOf, modelsPage, recommendedOf } from "../../ai/newest";
 import { checkDefinition, destinationLabel, destinationOf, endpointOrigin, FIXED_ENDPOINTS, keyFor, normalizeDefinition, PRESET_GROUPS, PRESETS, requiredOrigins, saveProblems } from "../../ai/presets";
 import { onToolHold } from "../../core/chain";
 import type { AccessPointDefinition, DefinitionProblem, Preset } from "../../ai/presets";
@@ -808,7 +808,7 @@ export function aiSection(shell: Shell): Section {
     const serviceType: AccessPoint["type"] = type;
     let choices = modelChoices({ type, endpoint: endpoint.value });
     // A new service starts with the recommended effort; a saved one without an effort keeps sending none.
-    const effortNow = existing === null ? (recommendedOf({ type, endpoint: endpoint.value })?.effort ?? defaultEffort(type)) : (existing.effort ?? defaultEffort(type));
+    const effortNow = existing === null ? (recommendedOf({ type, endpoint: endpoint.value })?.effort ?? "") : (effortOf(existing) ?? "");
     const choice = modelMenuOf({
       id: `${prefix}-model-choice`,
       labelId: `${prefix}-model-label`,

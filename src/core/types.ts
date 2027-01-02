@@ -224,7 +224,7 @@ export interface AccessPoint {
    * Missing until then: a request to OpenAI's own API carries `max_completion_tokens` 16,000, any other none.
    */
   outputCap?: OutputCap;
-  /** How much the model thinks, as the user chose it. Missing until then, see defaultEffort in ai/newest.ts. */
+  /** How much the model thinks, as the user chose it. Missing until then, see effortOf in ai/newest.ts. */
   effort?: Effort;
   /**
    * For a service set to the newest model of a family: the exact model that stands for it, when the list was last read,

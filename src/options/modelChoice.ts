@@ -1,6 +1,6 @@
 // How the model of a service is said and chosen on the settings page: "Sonnet (newest), Medium", or an exact id.
 
-import { effortsOf, exactModel, familiesOf, recommendedOf, wantsNewest } from "../ai/newest";
+import { effortOf, effortsOf, exactModel, familiesOf, recommendedOf, wantsNewest } from "../ai/newest";
 import type { AccessPoint, Effort } from "../core/types";
 import { t } from "../tb/i18n";
 
@@ -37,5 +37,5 @@ export function choiceText(label: string, effort: string): string {
 export function modelText(point: AccessPoint): string {
   const family = modelChoices(point)?.find((item) => item.value === point.model);
   const model = family === undefined ? point.model : wantsNewest(point) ? `${family.label}, ${exactModel(point)}` : family.label;
-  return point.effort === undefined ? model : choiceText(model, point.effort);
+  return choiceText(model, effortOf(point) ?? "");
 }

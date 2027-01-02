@@ -22,7 +22,7 @@ import {
   withTimeout,
 } from "./http";
 import type { FetchLike } from "./http";
-import { exactModel } from "./newest";
+import { effortOf, exactModel } from "./newest";
 import { boundedModels } from "./openaiChat";
 import type { ModelOption } from "./openaiChat";
 
@@ -308,7 +308,8 @@ async function requestAnswer(
   if (point.auth === null || point.auth.accessToken !== token) {
     throw new SendCancelled();
   }
-  return withTimeout(answerTimeout(point.effort), async (signal) => {
+  const effort = effortOf(point);
+  return withTimeout(answerTimeout(effort), async (signal) => {
     const response = await deps.fetch(
       CHATGPT_RESPONSES_URL,
       privateInit({
@@ -320,7 +321,7 @@ async function requestAnswer(
           input: [{ role: "user", content: llmPayload(payload, marker) }],
           store: false,
           stream: true,
-          ...(point.effort === undefined ? {} : { reasoning: { effort: point.effort } }),
+          ...(effort === undefined ? {} : { reasoning: { effort } }),
         }),
         signal,
       }),

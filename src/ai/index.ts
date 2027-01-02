@@ -11,7 +11,7 @@ import { reachedClaude, scoreClaudeCode } from "./claudeCode";
 import type { AskClaude } from "./claudeCode";
 import type { FetchLike } from "./http";
 import { validateEndpoint } from "./http";
-import { exactModel, newestIn, wantsNewest } from "./newest";
+import { effortOf, exactModel, newestIn, wantsNewest } from "./newest";
 import { listOpenAiChatModels, scoreOpenAiChat } from "./openaiChat";
 import type { ModelOption } from "./openaiChat";
 import { scoreOpenAiDecisions } from "./openaiDecisions";
@@ -164,7 +164,9 @@ export function createAi(deps: AiDeps): Ai {
       // The request is read before anything is awaited: the checks below are about it, and it is what is sent. The
       // ChatGPT plan renews its sign-in in the service itself, so it gets the service, with the same check.
       const fields = requestOf(point);
-      const fixed: AccessPoint = { ...point, ...fields, model: exactModel(point) };
+      // Worked out here, before the family gives way to the exact model: the settings page shows the same effort.
+      const effort = effortOf(point);
+      const fixed: AccessPoint = { ...point, ...fields, model: exactModel(point), ...(effort === undefined ? {} : { effort }) };
       const changed = (): boolean => !sameRequest(point, fields);
       // Asked first, so that nothing is prepared for a request that may not go, a renewed sign-in for example.
       await checkConsent();

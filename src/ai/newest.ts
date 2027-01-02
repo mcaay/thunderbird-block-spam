@@ -114,11 +114,12 @@ export function effortsOf(service: Service): readonly Effort[] {
 }
 
 /**
- * The effort a request carries when the user chose none: what was sent before there was a choice. "" where nothing is
- * sent, so that the service uses its own.
+ * The effort a request carries: the chosen one, else Medium for Claude and for the newest of a GPT family. Undefined where
+ * nothing is sent, so that the service uses its own: for an exact GPT model, which may take none, and for the others.
  */
-export function defaultEffort(type: AccessPoint["type"]): Effort | "" {
-  return type === "anthropic" || type === "claude-code" ? "medium" : "";
+export function effortOf(point: Pick<AccessPoint, "type" | "endpoint" | "model" | "effort">): Effort | undefined {
+  const maker = makerOf(point);
+  return point.effort ?? (maker === CLAUDE || (maker === OPENAI && wantsNewest(point)) ? "medium" : undefined);
 }
 
 function familyKey(model: string): string | null {
