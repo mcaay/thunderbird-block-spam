@@ -75,7 +75,7 @@ describe.each([
     expect(h.ai.calls).toHaveLength(0);
     expect(h.log()).toEqual([]);
     // Counted across the unloads, by the identity of the message, with the time of its last try.
-    expect(stored(h)).toEqual([[await processedId(msg), h.clock.now, { unreadable: UNREADABLE_WAITS_MS.length }]]);
+    expect(stored(h)).toEqual([[await processedId(msg), h.clock.now, { unreadable: UNREADABLE_WAITS_MS.length }, expect.objectContaining({ folder: INBOX1, messageId: msg.id })]]);
     h = await atLastTry(h, unload);
     expect(h.ai.calls).toHaveLength(1);
     expect(h.ai.calls[0]?.payload).not.toContain("The text that cannot be read");

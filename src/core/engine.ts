@@ -24,8 +24,8 @@ import type { AiPort, MailPort } from "./ports";
 import { folderKey, FolderNotFound, sameFolder } from "./ports";
 import { legacyProcessedId, PROCESSED_KEEP_DAYS, processedId, processedIds, sameHeaders } from "./processed";
 import { Slots } from "./queue";
-import { forwardResolution, reserveThenCheck, SENT_TRIES, SOON_MS } from "./recent";
-import type { MovedReply } from "./recent";
+import { forwardResolution, reserveThenCheck, SENT_TRIES, SOON_MS, UNREADABLE_TRIES } from "./recent";
+import type { MovedReply, Place } from "./recent";
 import { isSpam } from "./score";
 import type { AppState, ProcessedKind } from "./state";
 import type { AccessPoint, Entry, FolderRef, ListName, LogEntry, MessageInfo, OutputCap, Scope, Sender, Settings, Target } from "./types";
@@ -1019,8 +1019,9 @@ export class Engine {
   }
 
   /**
-   * Handles monitored folders: every message dated from the window start on that was not processed yet and, with
-   * newest, the newest messages of each folder that were not, whatever their date.
+   * Handles monitored folders: every message dated from the window start on that was not processed yet and, whatever
+   * their date, those whose decision was put off, those Thunderbird marks as new and, with newest, the newest messages
+   * of each folder.
    */
   private async handleMonitoredFolders(context: Context, started: number, newest: boolean): Promise<void> {
     const { state, mail } = this.deps;
@@ -1052,13 +1053,18 @@ export class Engine {
       }
     };
     // The folders side by side, as when Thunderbird starts and each holds new mail: one slow account holds up no other.
-    await each(async (folder, since, protectedSince) => {
+    const dated = each(async (folder, since, protectedSince) => {
       for await (const page of mail.messagesSince(folder, since, started + FUTURE_MS)) {
         if (!(await this.handlePage(context, folder, page, protectedSince, started, false, since, tried))) {
           return;
         }
       }
+      const marked = (await this.markedNew(folder)).filter((message) => message.date < since || message.date > started + FUTURE_MS);
+      if (marked.length > 0) {
+        await this.handlePage(context, folder, marked, protectedSince, started, true, since, tried);
+      }
     }, true);
+    await Promise.all([dated, this.handleWaiting(context, started, sinceAll, tried)]);
     if (!newest) {
       return;
     }
@@ -1077,13 +1083,143 @@ export class Engine {
   }
 
   /**
+   * The messages of a folder that Thunderbird marks as new, the last NEWEST_COUNT of them: mail that arrived without a
+   * new mail event and whose Date a check does not ask for.
+   */
+  private async markedNew(folder: FolderRef): Promise<MessageInfo[]> {
+    const last: MessageInfo[] = [];
+    for await (const page of this.deps.mail.newMessages(folder)) {
+      last.push(...page.filter((message) => lies(message, folder)));
+      last.splice(0, Math.max(0, last.length - NEWEST_COUNT));
+    }
+    return last;
+  }
+
+  /**
+   * Handles the messages whose decision was put off and whose Date the check does not ask for (see Place): a sender can
+   * write any date, and spam would stay in the Inbox until the newest messages are looked at. Each is found by what was
+   * kept about it; no folder is read for it.
+   */
+  private async handleWaiting(context: Context, started: number, sinceAll: number, tried: Set<string>): Promise<void> {
+    const { state, now } = this.deps;
+    const folders = resolveProtectedFolders(context.inboxes, state.settings);
+    const since = (folder: FolderRef): number => Math.max(sinceAll, handledSince(state, folder, started));
+    const found = new Map<string, { folder: FolderRef; byArrival: boolean; messages: MessageInfo[] }>();
+    for (const [id, place] of state.tries.places()) {
+      const own = folders.filter((folder) => folder.accountId === place.folder.accountId);
+      if (own.length === 0 || (own.every((folder) => place.date >= since(folder)) && place.date <= started + FUTURE_MS)) {
+        continue; // Its account is not protected now, or the check finds it by its date.
+      }
+      const message = await this.waitingMessage(id, place, own).catch((error: unknown) => {
+        this.warn(`A message that waits in ${place.folder.path} could not be looked for`, error);
+        return undefined;
+      });
+      if (message === undefined) {
+        continue;
+      }
+      const folder = own.find((candidate) => sameFolder(candidate, message?.folder ?? null));
+      // Gone from the monitored folders, decided under another identity, or from before protection was switched on again.
+      if (message === null || folder === undefined || place.since < handledSince(state, folder, started) || (await this.seen("in", message)).done) {
+        state.tries.found(id);
+        continue;
+      }
+      const key = `${folderKey(folder)} ${place.byArrival}`;
+      const group = found.get(key) ?? { folder, byArrival: place.byArrival, messages: [] };
+      group.messages.push(message);
+      found.set(key, group);
+    }
+    await Promise.all(
+      [...found.values()].map(({ folder, byArrival, messages }) =>
+        this.handlePage(context, folder, messages, handledSince(state, folder, started), started, byArrival, since(folder), tried, true).catch((error: unknown) =>
+          this.warn(`The messages that wait in ${folder.path} could not be handled`, error),
+        ),
+      ),
+    );
+    await state.saveTries(now()).catch((error: unknown) => this.warn("The tries of a message could not be stored", error));
+  }
+
+  /**
+   * A message whose decision was put off, as Thunderbird lists it now: by its number, and when that is another message's
+   * (after a move or a start of Thunderbird) by its exact Date, in the folder it was in and then in the other monitored
+   * ones of its account. Always compared by its identity. Null when it is in none of them; undefined when it was not
+   * searched for because its next try is not due.
+   */
+  private async waitingMessage(id: string, place: Place, folders: readonly FolderRef[]): Promise<MessageInfo | null | undefined> {
+    const { state, mail, now } = this.deps;
+    const is = async (message: MessageInfo): Promise<boolean> => (await processedIds(message)).some((other) => other === id || place.also.includes(other));
+    const known = await mail.current(place.messageId).catch(() => null);
+    if (known !== null && (await is(known))) {
+      return known;
+    }
+    if (!state.tries.unreadableDue(id, now())) {
+      return undefined;
+    }
+    const second = wholeSecond(place.date);
+    for (const folder of [...folders].sort((a, b) => Number(sameFolder(b, place.folder)) - Number(sameFolder(a, place.folder)))) {
+      try {
+        for await (const page of mail.messagesSince(folder, second, second + 999)) {
+          for (const message of page) {
+            if (lies(message, folder) && (await is(message))) {
+              return message;
+            }
+          }
+        }
+      } catch (error) {
+        if (!(error instanceof FolderNotFound)) {
+          throw error; // It may be there: the next check looks again.
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Keeps where a message is whose decision was put off, so that the next check finds it whatever its Date (see Place),
+   * and stores it with what was counted for it: the next check goes on from it, also after an unload of the background
+   * page. What cannot be stored only means one more try then.
+   */
+  private async keepWaiting(message: MessageInfo, ids: readonly string[], byArrival: boolean): Promise<void> {
+    const { state, now } = this.deps;
+    if (message.folder !== null) {
+      state.tries.wait(ids, { folder: { ...message.folder }, date: message.date, messageId: message.id, since: now(), byArrival });
+    }
+    await state.saveTries(now()).catch((error: unknown) => this.warn("The tries of a message could not be stored", error));
+  }
+
+  /** Spam would lie in the Inbox until the next periodic check: the first tries of a message follow within seconds. */
+  private trySoon(id: string): void {
+    const times = this.putOff.get(id) ?? 0;
+    const wait = SOON_MS[times];
+    if (wait !== undefined) {
+      this.putOff.set(id, times + 1);
+      this.deps.soon?.(wait);
+    }
+  }
+
+  /**
+   * Puts a message off whose headers cannot be read now, when only they can tell whether it arrived recently enough to
+   * be handled: it is tried again as one whose text cannot be read. False at its last try.
+   */
+  private async waitsForHeaders(message: MessageInfo, { id, ids }: Seen): Promise<boolean> {
+    const { state, now } = this.deps;
+    if (state.tries.last(id, "unreadable", UNREADABLE_TRIES, now())) {
+      this.putOff.delete(id);
+      return false;
+    }
+    await this.keepWaiting(message, ids, true);
+    this.trySoon(id);
+    return true;
+  }
+
+  /**
    * Handles the messages of one page of a monitored folder that were not processed yet. The Date is the sender's:
    * when the newest Received header says that a message arrived before protection was switched on or the folder became
    * a monitored folder (`protectedSince`, see handledSince), or that it was dated far ahead of its arrival and arrived
    * so long ago that its record may have expired, it is left alone and recorded, so that it is not read again. Found
    * among the newest messages, a message counts only when the server says when it arrived, and only when that was in
-   * the last 28 days; the others are recorded too. A message the check decided already (`tried`) is not decided again.
-   * False when the folder is not to be read on.
+   * the last 28 days; the others are recorded too, unless their headers cannot be read yet (see waitsForHeaders). A
+   * message the check decided already (`tried`) is not decided again. `waiting`: they are messages whose decision was
+   * put off. False when the folder is not to be read on.
    */
   private async handlePage(
     context: Context,
@@ -1094,12 +1230,13 @@ export class Engine {
     byArrival: boolean,
     windowSince: number,
     tried: Set<string>,
+    waiting = false,
   ): Promise<boolean> {
     const { state, now } = this.deps;
     const old: string[] = [];
     // Mail can be found by a check before Thunderbird tells of it, as when it starts. Only by the Date, so that mail
     // from before protection, which is left alone, is not touched.
-    const recent = page.filter((message) => message.date >= Math.max(protectedSince, started - DAY_MS));
+    const recent = page.filter((message) => waiting || message.date >= Math.max(protectedSince, started - DAY_MS));
     const open = new Set(this.deps.deciding === undefined || recent.length === 0 ? [] : (await this.willDecide(recent)).filter((id) => !this.decides(id)));
     this.deps.deciding?.([...open]);
     try {
@@ -1120,17 +1257,22 @@ export class Engine {
           return;
         }
         await this.take(seen.id, message, async () => {
-          const { time: arrival, headers } = await this.arrival(message, seen);
-          if (byArrival && arrival === 0) {
+          const { time: arrival, headers, unread } = await this.arrival(message, seen);
+          // One that a check or the new mail event took for new mail already stays new mail.
+          const byOrder = byArrival && state.tries.placeOf(seen.id)?.byArrival !== false;
+          if (byOrder && arrival === 0) {
             // Nothing tells when it arrived: the date window decides about it. Only a message the window will never
             // see is recorded, so that it is not read again; one inside the window may have been left for the next
             // check (a decision that was not made) and must stay open.
             if (message.date < windowSince || message.date > started + FUTURE_MS) {
-              old.push(...seen.ids);
+              tried.add(seen.id);
+              if (!unread || !(await this.waitsForHeaders(message, seen))) {
+                old.push(...seen.ids);
+              }
             }
             return;
           }
-          if (arrival !== 0 && arrivedOutside(arrival, message.date, protectedSince, started, byArrival)) {
+          if (arrival !== 0 && arrivedOutside(arrival, message.date, protectedSince, started, byOrder)) {
             old.push(...seen.ids);
             return;
           }
@@ -1194,11 +1336,15 @@ export class Engine {
             return;
           }
           await this.take(seen.id, message, async () => {
-            const { time: arrival, headers } = await this.arrival(message, seen);
+            const { time: arrival, headers, unread } = await this.arrival(message, seen);
             if (arrival === 0) {
-              // Nothing tells when it arrived: the Date does, as the date window of the periodic check takes it.
+              // Nothing tells when it arrived: the Date does, as the date window of the periodic check takes it, unless
+              // the headers, which tell it, can be read later.
               if (message.date !== 0 && message.date < protectionOnAt) {
                 this.deps.decided?.(message.id, false);
+                if (unread) {
+                  await this.waitsForHeaders(message, seen);
+                }
                 return;
               }
             } else if (arrivedOutside(arrival, message.date, protectionOnAt, started, false)) {
@@ -1346,12 +1492,12 @@ export class Engine {
   }
 
   /**
-   * When a message arrived, by its newest Received header (0 when that cannot be told), and the headers read for it,
-   * which its decision takes so that it does not read them again. Reading them loads the message, and Thunderbird then
-   * lists it with the size it counted, whatever the server named before: its identity by that size joins `seen.ids`,
-   * so that no later check takes it for another message.
+   * When a message arrived, by its newest Received header (0 when that cannot be told, `unread` when that is because its
+   * headers could not be read), and the headers read for it, which its decision takes so that it does not read them
+   * again. Reading them loads the message, and Thunderbird then lists it with the size it counted, whatever the server
+   * named before: its identity by that size joins `seen.ids`, so that no later check takes it for another message.
    */
-  private async arrival(message: MessageInfo, seen: Seen): Promise<{ time: number; headers: Promise<Record<string, string[]>> }> {
+  private async arrival(message: MessageInfo, seen: Seen): Promise<{ time: number; headers: Promise<Record<string, string[]>>; unread: boolean }> {
     const { mail } = this.deps;
     const headers = mail.headers(message.id);
     try {
@@ -1360,9 +1506,9 @@ export class Engine {
       if (loaded.size !== message.size && sameHeaders(loaded, message)) {
         seen.ids.push(await processedId(loaded));
       }
-      return { time: received === undefined ? 0 : receivedTime(received), headers };
+      return { time: received === undefined ? 0 : receivedTime(received), headers, unread: false };
     } catch {
-      return { time: 0, headers };
+      return { time: 0, headers, unread: true };
     }
   }
 
@@ -1393,11 +1539,8 @@ export class Engine {
       this.deps.decided?.(message.id, !isDeferred(entry) && entry.action !== "none" && entry.observed !== true);
     }
     if (isDeferred(entry)) {
-      // What was counted for a message that waits for the next check (a text that could not be read, the message a reply
-      // answers) is stored now, so that the next check goes on from it, also after an unload of the background page. A
-      // count that cannot be stored only means one more try then.
-      await state.saveTries(now()).catch((error: unknown) => this.warn("The tries of a message could not be stored", error));
       if (open) {
+        await this.keepWaiting(message, ids, false);
         // The decision was not made (something changed meanwhile): the message is not recorded as processed, so that
         // the next check decides it by the state then. Checked before the copy is added, since a new object is no
         // longer the deferred one. Mail that went to a service before that stays on the record: an entry says where
@@ -1418,13 +1561,7 @@ export class Engine {
           }
           return;
         }
-        // Spam would lie in the Inbox until the next periodic check: the first tries follow within seconds.
-        const times = this.putOff.get(id) ?? 0;
-        const wait = SOON_MS[times];
-        if (wait !== undefined) {
-          this.putOff.set(id, times + 1);
-          this.deps.soon?.(wait);
-        }
+        this.trySoon(id);
         return;
       }
       // The verdict had put the sender on the black list before the move was called off: that is logged as the

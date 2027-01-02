@@ -351,6 +351,27 @@ describe("the attached message of a forward", () => {
   });
 });
 
+describe("the messages Thunderbird marks as new", () => {
+  it("are asked for only when the folder has any, by its own number", async () => {
+    let count: number | undefined = 0;
+    const query = vi.fn(async () => ({ id: null, messages: [] }));
+    const folders = { query: async () => [{ id: "f1", accountId: "account1", path: "/INBOX" }], getFolderInfo: async () => ({ newMessageCount: count }) };
+    const mail = await mailWith({ query }, { folders });
+    const read = async (): Promise<void> => {
+      for await (const page of mail.newMessages({ accountId: "account1", path: "/INBOX" })) {
+        expect(page).toEqual([]);
+      }
+    };
+    await read();
+    count = undefined;
+    await read();
+    expect(query).not.toHaveBeenCalled();
+    count = 2;
+    await read();
+    expect(query).toHaveBeenCalledExactlyOnceWith({ folderId: "f1", new: true, messagesPerPage: 100 });
+  });
+});
+
 describe("the messages of a Message-ID", () => {
   it("are read page by page to the end, and the list is stopped when the reader stops early", async () => {
     const header = (id: number) => ({ id, headerMessageId: "same@example", author: "a@example", folder: { accountId: "account1", path: "/INBOX" }, date: new Date(0), size: 1 });

@@ -16,6 +16,11 @@ export interface MailPort {
   allMessages(folder: FolderRef): AsyncIterable<MessageInfo[]>;
   /** How many messages a folder holds, or null when that is not known. */
   messageCount(folder: FolderRef): Promise<number | null>;
+  /**
+   * Pages of the messages of a folder that Thunderbird marks as new, those that came since the user last looked into it,
+   * whatever their date. The folder is not read when it has none.
+   */
+  newMessages(folder: FolderRef): AsyncIterable<MessageInfo[]>;
   /** Addresses contained in one or more mailbox header values. */
   parseAddresses(raw: string): Promise<string[]>;
   /** A message as Thunderbird lists it now: loading it can have changed its size. Rejects when it is gone. */

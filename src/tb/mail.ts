@@ -206,6 +206,14 @@ export class ThunderbirdMail implements MailPort {
     return typeof count === "number" && Number.isFinite(count) && count >= 0 ? count : null;
   }
 
+  async *newMessages(folder: FolderRef): AsyncIterable<MessageInfo[]> {
+    const folderId = await this.folderId(folder);
+    // Thunderbird has the number at hand, while a query looks at every message of the folder.
+    if (((await browser.folders.getFolderInfo(folderId)).newMessageCount ?? 0) > 0) {
+      yield* messagePages(await browser.messages.query({ folderId, new: true, messagesPerPage: PAGE_SIZE }));
+    }
+  }
+
   async parseAddresses(raw: string): Promise<string[]> {
     return emailsOf(await browser.messengerUtilities.parseMailboxString(raw));
   }

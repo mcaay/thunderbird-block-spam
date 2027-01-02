@@ -4,7 +4,7 @@
 
 import { parseSender, registrableDomain } from "./address";
 import { isAvailable, requestOf, sameRequest } from "./chain";
-import type { AccessPoint, LogEntry, Sender, Settings, Target } from "./types";
+import type { AccessPoint, FolderRef, LogEntry, Sender, Settings, Target } from "./types";
 
 /** How many addresses, and how many domains, the index keeps: the oldest go first. */
 export const PASSED_LIMIT = 5000;
@@ -158,8 +158,45 @@ export const SENT_TRIES: readonly (TryKind | TryMark)[] = ["sent"];
 
 const TRY_NAMES: ReadonlySet<string> = new Set<TryKind | TryMark>(["unreadable", "reply-incomplete", "reply-check", "exclusion", "sent", "own"]);
 
-/** A stored record of one message: its identity, when a check last touched it, and what is counted or remembered. */
-export type StoredTries = [id: string, time: number, counts: Record<string, number>];
+/**
+ * What finds a message again whose decision was put off, whatever date its sender wrote: no sender, no subject and no
+ * Message-ID.
+ */
+export interface Place {
+  /** The folder it lay in. */
+  folder: FolderRef;
+  /** Its Date. */
+  date: number;
+  /** Thunderbird's number for it, which a move or a start of Thunderbird gives to another message. */
+  messageId: number;
+  /** When its decision was first put off. */
+  since: number;
+  /** Its further identities, when loading it changed its size (see Engine.arrival). */
+  also: string[];
+  /** Its headers could not be read yet, and only they can tell whether it arrived recently enough to be handled. */
+  byArrival: boolean;
+}
+
+function isPlace(value: unknown): value is Place {
+  const item = value as Partial<Record<keyof Place, unknown>> | null | undefined;
+  const folder = item?.folder as Partial<Record<keyof FolderRef, unknown>> | null | undefined;
+  return (
+    typeof item === "object" &&
+    typeof folder === "object" &&
+    typeof folder?.accountId === "string" &&
+    typeof folder.path === "string" &&
+    [item?.date, item?.messageId, item?.since].every((number) => typeof number === "number" && Number.isFinite(number)) &&
+    Array.isArray(item?.also) &&
+    item.also.every((id) => typeof id === "string") &&
+    typeof item.byArrival === "boolean"
+  );
+}
+
+/**
+ * A stored record of one message: its identity, when a check last touched it, what is counted or remembered, and where
+ * it is while its decision is put off.
+ */
+export type StoredTries = [id: string, time: number, counts: Record<string, number>, place?: Place];
 
 /**
  * The tries and waits of messages that are not decided yet, by the identity of the message (see processedId: the
@@ -171,10 +208,13 @@ export type StoredTries = [id: string, time: number, counts: Record<string, numb
  * is still being counted, a new one is not taken in and waits uncounted until one of them is decided. Letting a
  * counted message go instead would let a flood of waiting messages start every count anew at every check, so that
  * none of them was ever decided.
+ * It also keeps where each message is whose decision was put off (see Place), so that every check finds it again.
  */
 export class MessageTries {
   /** Per message, in the order they were last touched. */
   private readonly records = new Map<string, { time: number; counts: Map<string, number> }>();
+  /** Where the messages are whose decision was put off, by identity. At most TRIES_LIMIT: one more is found by its date only. */
+  private readonly waiting = new Map<string, Place>();
   /** Since when a message waits for exclusions that cannot be read yet. Not stored: they are read anew after every start. */
   private readonly unread = new Map<string, number>();
   /** True while memory holds a change that is not stored yet. */
@@ -183,13 +223,14 @@ export class MessageTries {
   /** Takes the stored record, read leniently: what is no record of a message, or is too old, is left out. */
   load(value: unknown, now: number): void {
     this.records.clear();
+    this.waiting.clear();
     this.changed = false;
     const since = now - TRIES_KEEP_DAYS * DAY_MS;
-    for (const item of Array.isArray(value) ? value.slice(-TRIES_LIMIT) : []) {
+    for (const item of Array.isArray(value) ? value.slice(-2 * TRIES_LIMIT) : []) {
       if (!Array.isArray(item)) {
         continue;
       }
-      const [id, time, counts] = item as unknown[];
+      const [id, time, counts, place] = item as unknown[];
       if (typeof id !== "string" || typeof time !== "number" || !Number.isFinite(time) || time <= since || counts === null || typeof counts !== "object" || Array.isArray(counts)) {
         continue;
       }
@@ -201,6 +242,9 @@ export class MessageTries {
       }
       if (kept.size > 0) {
         this.records.set(id, { time, counts: kept });
+      }
+      if (isPlace(place) && place.since > since) {
+        this.waiting.set(id, place);
       }
     }
   }
@@ -307,7 +351,13 @@ export class MessageTries {
   forget(id: string, names: readonly (TryKind | TryMark)[]): void {
     if (names.includes("exclusion")) {
       this.waited(id);
+      // What was counted under an identity it had before (see Place.also) goes with it.
+      this.found(id).forEach((key) => this.drop(key, names));
     }
+    this.drop(id, names);
+  }
+
+  private drop(id: string, names: readonly (TryKind | TryMark)[]): void {
     const counts = this.records.get(id)?.counts;
     if (counts === undefined) {
       return;
@@ -316,6 +366,55 @@ export class MessageTries {
       this.changed = counts.delete(name) || this.changed;
     }
     this.settle(id);
+  }
+
+  /** Notes where a message is whose decision was put off, by its identities, the one its tries are counted under first. */
+  wait(ids: readonly string[], place: Omit<Place, "also">): void {
+    const [id, ...also] = ids;
+    if (id === undefined) {
+      return;
+    }
+    const known = this.placeOf(id);
+    const next: Place = { ...place, since: known?.since ?? place.since, also };
+    if (JSON.stringify(known) === JSON.stringify(next) && this.waiting.has(id)) {
+      return;
+    }
+    const former = ids.flatMap((other) => this.found(other)).filter((key) => key !== id);
+    for (const key of former) {
+      // Loading it changed its size: what was counted before goes on under the identity it has now.
+      for (const [name, count] of this.records.get(key)?.counts ?? []) {
+        const counts = this.touch(id, this.records.get(id)?.time ?? place.since);
+        counts?.set(name, (counts.get(name) ?? 0) + count);
+      }
+      this.records.delete(key);
+    }
+    if (this.waiting.size < TRIES_LIMIT) {
+      this.waiting.set(id, next);
+      this.changed = true;
+    }
+  }
+
+  /** Where the message with this identity is, when its decision was put off. */
+  placeOf(id: string): Place | undefined {
+    return this.waiting.get(id) ?? [...this.waiting.values()].find((place) => place.also.includes(id));
+  }
+
+  /** The messages whose decision was put off, and where each is. */
+  places(): [id: string, place: Place][] {
+    return [...this.waiting];
+  }
+
+  /**
+   * The message with this identity is decided, or no longer where a check looks: it is not looked for any more. The
+   * identities it was kept under.
+   */
+  found(id: string): string[] {
+    const keys = [...this.waiting].filter(([key, place]) => key === id || place.also.includes(id)).map(([key]) => key);
+    for (const key of keys) {
+      this.waiting.delete(key);
+      this.changed = true;
+    }
+    return keys;
   }
 
   /** The record to store when it changed since it was last taken, without the messages that are too old; null otherwise. */
@@ -327,11 +426,23 @@ export class MessageTries {
         this.changed = true;
       }
     }
+    for (const [id, place] of this.waiting) {
+      if (place.since <= since) {
+        this.found(id);
+      }
+    }
     if (!this.changed) {
       return null;
     }
     this.changed = false;
-    return [...this.records].map(([id, record]) => [id, record.time, Object.fromEntries(record.counts)]);
+    const placed = (id: string): [Place] | [] => {
+      const place = this.waiting.get(id);
+      return place === undefined ? [] : [{ ...place }];
+    };
+    return [
+      ...[...this.records].map(([id, record]): StoredTries => [id, record.time, Object.fromEntries(record.counts), ...placed(id)]),
+      ...[...this.waiting].filter(([id]) => !this.records.has(id)).map(([id, place]): StoredTries => [id, place.since, {}, { ...place }]),
+    ];
   }
 
   /** The record taken with `changes` could not be stored: the next write carries it. */

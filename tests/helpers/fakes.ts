@@ -41,6 +41,8 @@ export interface FakeMessage extends MessageInfo {
   structure?: MimePart | "unreadable";
   /** The bytes Thunderbird counts once it has loaded the message, when the server named another size (`size`). */
   loadedSize?: number;
+  /** Thunderbird marks it as new: it came since the user last looked into the folder. */
+  fresh?: boolean;
 }
 
 interface FakeFolder {
@@ -186,6 +188,10 @@ export class FakeMail implements MailPort {
 
   async messageCount(folder: FolderRef): Promise<number | null> {
     return this.countsKnown ? this.folder(folder).messages.length : null;
+  }
+
+  newMessages(folder: FolderRef): AsyncIterable<MessageInfo[]> {
+    return this.pages(this.folder(folder).messages.filter((item) => item.fresh === true));
   }
 
   async parseAddresses(raw: string): Promise<string[]> {

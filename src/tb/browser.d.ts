@@ -156,7 +156,7 @@ declare namespace tb {
       query(queryInfo?: { accountId?: string; name?: string; specialUse?: string[] }): Promise<MailFolder[]>;
       /** From the folder right above up to the root of the account. */
       getParentFolders(folderId: string): Promise<MailFolder[]>;
-      getFolderInfo(folderId: string): Promise<{ totalMessageCount?: number }>;
+      getFolderInfo(folderId: string): Promise<{ totalMessageCount?: number; newMessageCount?: number }>;
       /** Needs the optional accountsFolders permission. */
       create?(folderId: string, childName: string): Promise<MailFolder>;
     };
@@ -169,6 +169,8 @@ declare namespace tb {
         subject?: string;
         fromDate?: Date;
         toDate?: Date;
+        /** Marked as new: it came since the user last looked into the folder. */
+        new?: boolean;
         tags?: { mode: "all" | "any"; tags: Record<string, boolean> };
         messagesPerPage?: number;
       }): Promise<MessageList>;
