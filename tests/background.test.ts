@@ -445,7 +445,7 @@ describe("scoring selected messages", () => {
 
   it("tells the popup how many messages are selected and scores exactly those, once per confirmation", async () => {
     const { http, background } = await setup(3);
-    expect(await background.send("selection", { tabId: 1 })).toEqual({ ok: true, result: { count: 3, limit: 50, sender: null, token: null, ids: [1, 2, 3], withoutAi: 0, destinations: [] } });
+    expect(await background.send("selection", { tabId: 1 })).toEqual({ ok: true, result: { count: 3, limit: 50, sender: null, token: null, ids: [1, 2, 3], withoutAi: 0, destinations: [], ready: false } });
     const token = await confirmed(background);
     expect(await background.send("scoreSelected", { tabId: 1, token })).toEqual({ ok: true, result: { selected: 3, scored: 3, failed: 0 } });
     expect(http.requests).toHaveLength(3);
@@ -471,7 +471,7 @@ describe("scoring selected messages", () => {
     const { http, background } = await setup(5000);
     expect(await background.send("selection", { tabId: 1, confirm: true })).toEqual({
       ok: true,
-      result: { count: 51, limit: 50, sender: null, token: null, ids: [], withoutAi: 0, destinations: [{ name: "Primary", local: false, host: "api.example.com" }] },
+      result: { count: 51, limit: 50, sender: null, token: null, ids: [], withoutAi: 0, destinations: [{ name: "Primary", local: false, host: "api.example.com" }], ready: true },
     });
     expect(await background.send("scoreSelected", { tabId: 1, token: "none" })).toMatchObject({ ok: false, code: "selection-changed" });
     expect(http.requests).toHaveLength(0);
@@ -725,6 +725,7 @@ describe("block and trust without shortcuts", () => {
         ids: [1],
         withoutAi: 0,
         destinations: [],
+        ready: false,
       },
     });
   });
@@ -2870,6 +2871,7 @@ describe("the scan of the sent mail, remembered", () => {
     expect(meta(fake)).toEqual({
       lastTick: expect.any(Number),
       hostId: "urn:uuid:host",
+      modelsConverted: true,
       scanned: [{ accountId: "account1", folders: ["/Sent"] }],
       scanFrom: null, scanFromUnknown: true, sentUnread: [],
       mailConsentSeen: false,
