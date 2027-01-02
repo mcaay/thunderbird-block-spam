@@ -32,7 +32,7 @@ interface Flow {
   areas: { id: string; title: string }[];
   boxes: Box[];
   version: string;
-  /** From, to, the word on the arrow and the kind: "uses" and "see" only refer to something, "jump" goes on without an arrow. */
+  /** From, to, the word on the arrow and the kind: "uses" and "see" only refer to something, "jump" goes on without an arrow, "away" takes the mail off this computer. */
   links: [string, string, string?, string?][];
 }
 
@@ -85,7 +85,10 @@ describe("the page with the logic flow", () => {
     ];
     expect(broken).toEqual([]);
     expect(new Set(links.map(([from, to]) => `${from} ${to}`)).size).toBe(links.length);
-    expect(links.filter(([, , , kind]) => ![undefined, "uses", "see", "jump"].includes(kind))).toEqual([]);
+    expect(links.filter(([, , , kind]) => ![undefined, "uses", "see", "jump", "away"].includes(kind))).toEqual([]);
+    // The mail leaves this computer only for the service, and from there only for a third party.
+    const where = new Map(boxes.map((box) => [box.id, box.where]));
+    expect(links.filter(([from, to, , kind]) => (kind === "away") !== (kind !== "uses" && kind !== "see" && (to === "service" ? from !== "samples" : from === "service" && where.get(to) === "third")))).toEqual([]);
     // Two boxes of one name could not be told apart in the details and in the search.
     expect(new Set(boxes.map((box) => box.label)).size).toBe(boxes.length);
     // A box that says where the way goes on leads to that one place.
