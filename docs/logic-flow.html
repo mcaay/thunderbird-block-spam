@@ -537,7 +537,7 @@
       "note": "off after installation",
       "role": "question",
       "where": "local",
-      "text": "Protection is off after installation. It can also be off for one account. An account added later waits for the scan of its own Sent folder first, once you have completed a first scan. Watched are the Inbox of each account and folders you added. From an account without protection nothing goes to an AI service by itself, only what you select for a test.",
+      "text": "Protection is off after installation. It can also be off for one account. An account added later waits for the scan of its own Sent folder first, once you have completed a first scan. One without a Sent folder waits until you choose one or protect it yourself. Watched are the Inbox of each account and folders you added. From an account without protection nothing goes to an AI service by itself, only what you select for a test.",
       "limit": "This is asked again before each later step, so switching protection off stops a decision that is already running.",
       "words": "turn off, disable, pause, enable, activate, only one account",
       "src": [["src/core/folders.ts", "resolveProtectedFolders"], ["src/core/folders.ts", "accountProtected"], ["src/core/engine.ts", "monitors"]]
@@ -600,7 +600,7 @@
       "role": "question",
       "where": "local",
       "text": "The time comes from the newest Received line, which your mail server wrote, not from the date the sender wrote. The same holds for an account or a folder you switched on later.",
-      "limit": "Mail that arrived more than 28 days ago is left alone too, when it is found among the newest 100 messages or only because Thunderbird marks it as new, and in any case when its date lies more than a day after its arrival. When no Received line tells the time, the date decides. But a message that a check finds only among the newest 100, or because Thunderbird marks it as new, is then left alone without a row in the Log. When its headers cannot be read yet, it waits first, like any unreadable message.",
+      "limit": "Mail that arrived more than 28 days ago is left alone too, when it is found among the newest 100 messages or only because Thunderbird marks it as new, and in any case when its date lies more than a day after its arrival. When no Received line tells the time, the date decides. But a message that a check finds only among the newest 100, or because Thunderbird marks it as new, is then left alone without a row in the Log. When its headers cannot be read yet, it waits like any unreadable message. After the last try it stays, and the Log says that its arrival is not known.",
       "src": [["src/core/engine.ts", "arrivedOutside"], ["src/core/engine.ts", "handledSince"], ["src/core/engine.ts", "receivedTime"]]
     },
     {
@@ -698,7 +698,7 @@
       "note": "in X-Original-From, above the forwarded text, or in the attached message",
       "role": "question",
       "where": "local",
-      "text": "In this order: the headers X-Original-From and X-Original-Sender, the block of header lines at the top of the text or after the first mark of a forward, the From of the attached message when it is the only attachment and has the same subject. Your forwarding mailboxes do not count as the original sender. The text searched here is the first plain text part, and the formatted text only when there is none.",
+      "text": "In this order: the headers X-Original-From and X-Original-Sender, the block of header lines at the top of the text or after the first mark of a forward, the From of the attached message when it is the only attachment and has the same subject. Your forwarding mailboxes do not count as the original sender. When the text has a formatted and a plain version, both must name the same original sender. When they name different ones, or only the plain one names somebody, the original sender counts as not found, and the attached message is not asked either.",
       "limit": "Searched are the first 20,000 characters of the text, and 998 of each line. The label (From:, Von:, De: and so on) is known in 17 spellings, and you can add more.",
       "src": [["src/core/forward.ts", "extractForwardedAddresses"], ["src/core/forward.ts", "isForwardWrapper"], ["src/core/forward.ts", "resolveEffectiveSender"]]
     },
@@ -713,7 +713,7 @@
       "weak": "Such a forward can go to an AI service also when its original sender is on your white list. You can choose never to send such forwards.",
       "parts": [
         { "title": "A From that holds no address at all", "text": "It was read, but there is nothing in it to look up, not even something that looks like an address. This is no failure to read. The message goes on as unknown: it can be sent to an AI service, with a note in place of the sender, and it can move. Nobody is listed for it." },
-        {"title":"A forward without its original sender","text":"Only from mailboxes you named as forwarding mailboxes. It is sent unless you chose never to send such forwards, also when its original sender is on your white list, because Block Spam cannot tell."}
+        {"title":"A forward without its original sender","text":"Only from mailboxes you named as forwarding mailboxes. Also when the formatted and the plain version of the text do not name the same original sender. It is sent unless you chose never to send such forwards, also when its original sender is on your white list, because Block Spam cannot tell."}
       ],
       "src": [["src/core/forward.ts", "forwardKeptAway"]]
     },
@@ -727,10 +727,10 @@
       "text": "Thunderbird could not take the sender apart, or did not give the part of the message that names the original sender. Until then the message stays where it is and goes nowhere. Later steps wait in the same way for headers, structure and text.",
       "limit": "Planned waits: 3 seconds, 15 seconds, 5 minutes, 15 minutes, 1 hour, 4 hours and 18 hours. From the third on a check has to come, a minute early at most. So it takes longer when Thunderbird is closed or the regular check is off. Mail of a sender you blocked by hand is tried at every check.",
       "parts": [
-        {"title":"Stays where it is, not sent","text":"After the last try. The Log says what Thunderbird reported. Only a message whose arrival never became known is left alone without a row in the Log."},
+        {"title":"Stays where it is, not sent","text":"After the last try. The Log says what Thunderbird reported, also when it never became known when the message arrived."},
         {"title":"A message cannot be read","text":"Its headers, its structure or its text do not come from Thunderbird.","limit":"Normally 8 tries in about a day when the checks run, each for at most 30 seconds.","weak":"When only the text is missing after the last try, the message can be sent without it: the addresses, the subject and the date. Then only a score above your limit moves it, and nobody is listed either way."}
       ],
-      "reasons": ["unreadable", "ai-text-unread"],
+      "reasons": ["unreadable", "arrival-unread", "ai-text-unread"],
       "words": "offline, not loaded, download, error",
       "src": [["src/core/recent.ts", "UNREADABLE_WAITS_MS"], ["src/core/recent.ts", "unreadableDue"], ["src/core/decision.ts", "unreadableDetail"], ["src/core/recent.ts", "UNREADABLE_TRIES"], ["src/core/decision.ts", "payload"]]
     },
@@ -877,7 +877,7 @@
       "note": "DMARC failed for this host, or SPF of its own domain and nothing vouched for it",
       "role": "question",
       "where": "local",
-      "text": "Failed means, in the newest check: DMARC failed for exactly the host in From, or without naming a host. A failure that names another host, also of the same company, does not count. Or, when there is no DMARC result or only \"none\", SPF failed for the sender's company domain, and neither a valid signature of that domain nor a forwarder your server trusts spoke for it. In an older check that follows it directly in your server's name only a failed DMARC counts, and then the message is in doubt.",
+      "text": "Failed means, in the newest check: DMARC failed for exactly the host in From, or without naming a host. A failure that names another host, also of the same company, does not count. Or, when there is no DMARC result about that host or only \"none\", SPF failed for the sender's company domain, and neither a valid signature of that domain nor a forwarder your server trusts spoke for it. In an older check that follows it directly in your server's name only a failed DMARC counts, and then the message is in doubt.",
       "limit": "Softer results such as softfail, neutral or none do not count as a failure.",
       "words": "spoof, spoofing, fake sender, forged, phishing, not authenticated",
       "src": [["src/core/authResults.ts", "failedDmarc"], ["src/core/authResults.ts", "failedSpf"]]
@@ -1036,7 +1036,7 @@
       "role": "question",
       "where": "local",
       "text": "You can keep the mail of a single account away from AI services. That holds for a test by hand too.",
-      "limit": "On for every account unless you untick it. For accounts you add later a setting decides, but only once a scan of your sent mail has run to its end. One added before that may ask AI services, whatever this setting says.",
+      "limit": "On for every account unless you untick it. For accounts you add later a setting decides, which is on by default.",
       "parts": [
         {"title":"Goes on as unknown mail","text":"An AI service may be asked now."}
       ],
@@ -1074,7 +1074,7 @@
       "role": "question",
       "where": "local",
       "text": "A flood of mail must not run up a bill. Your own tests do not count.",
-      "limit": "300 messages in any 60 minutes, 2,000 in any 24 hours. Messages decided at the same moment can go a few above it.",
+      "limit": "300 messages in any 60 minutes, 2,000 in any 24 hours. A message takes its place right before its first request and gives it back when that request is not sent. So messages decided at the same moment stay within the limits too.",
       "parts": [
         {"title":"A limit is reached","text":"300 messages an hour, 2,000 a day, or the quota of a service."}
       ],
@@ -1174,8 +1174,7 @@
       "role": "store",
       "where": "server",
       "text": "AI Translator and AI Responder keep their exclusions as one message in a folder of their own in your mailbox. When such an add-on is not installed here, Block Spam reads that message. It never writes one.",
-      "weak": "The folder can be read and still hold no list that counts, for example one with too many entries. Then the last list that was read counts. When there never was one, nobody is excluded, and mail can go to an AI service. Only the newest 50 such messages are looked at.",
-      "limit": "Only with IMAP. Only a message that was not delivered from outside. At most 5 MB and 50,000 entries. Read again when it is older than 10 minutes. When the folder cannot be read, what was read last still counts, and without that mail waits as at the next question.",
+      "limit": "Only with IMAP. Only a message that was not delivered from outside. Only the newest 50 such messages are looked at, each with at most 5 MB and 50,000 entries. Read again when it is older than 10 minutes. When the folder cannot be read, or none of the messages in it can be understood, what was read last still counts. Without that, mail waits as at the next question, and the Overview says so.",
       "parts": [
         {"title":"A read mark written again as it is","text":"To make Thunderbird ask the server for news, Block Spam sets the read mark of a message in that folder again to what it already is. It changes nothing in your own mail."}
       ],
@@ -1190,7 +1189,7 @@
       "role": "question",
       "where": "local",
       "text": "Right after the start Thunderbird may not have loaded it. Mail from unknown senders then waits and is not sent.",
-      "limit": "Mail waits up to 4 minutes 45 seconds. If the folder is still not read then, the message stays where it is and is not sent. A folder that stays empty for 15 seconds counts as empty.",
+      "limit": "Mail waits up to 4 minutes 45 seconds. If the folder is still not read then, or nothing in it can be understood, the message stays where it is and is not sent. A folder that stays empty for 15 seconds counts as empty.",
       "weak": "When Thunderbird loads the folder later than those 15 seconds, an exclusion in it counts only from the next look on.",
       "reasons": ["exclusion-unread", "excluded-elsewhere"],
       "src": [["src/tb/elsewhere.ts", "EMPTY_MS"], ["src/tb/elsewhere.ts", "settled"], ["src/core/recent.ts", "UNREAD_MS"]]
@@ -1226,7 +1225,7 @@
       "role": "question",
       "where": "local",
       "text": "Asked first for each service, before a sign-in is renewed and before the other add-ons are asked. All of it is asked once more right before the request.",
-      "limit": "When something is missing, this service gets nothing and is stopped until you look at it, and the next one is asked. When Thunderbird cannot say whether mail may be shared at all, nothing is sent and the message waits. When only its permission for the host cannot be asked, that counts as an error of this service, and the next one is asked.",
+      "limit": "When something is missing, this service gets nothing and is stopped until you look at it, and the next one is asked. When Thunderbird cannot say what is allowed, nothing is sent, no other service is asked and the message waits.",
       "src": [["src/ai/index.ts", "checkConsent"], ["src/ai/index.ts", "checkAccess"], ["src/core/chain.ts", "runChain"]]
     },
     {
@@ -1266,10 +1265,10 @@
       "role": "question",
       "where": "local",
       "text": "Checked once more, because time has passed: protection for this account and folder, whether the account may ask AI, the lists for every author, your settings for replies and forwards, the service itself, your consent, Thunderbird's permission for this host and the exact address you agreed to. Then the request goes without another pause.",
-      "limit": "That a request is about to go is stored first. When that cannot be stored, nothing is sent. A change of your prompt does not stop a request that is already prepared: it goes with the earlier prompt.",
+      "limit": "That a request is about to go is stored first. When that cannot be stored, nothing is sent. With it the message takes its place in the limits of 6. When a limit is full by then, nothing is sent and there is no verdict. A change of your prompt does not stop a request that is already prepared: it goes with the earlier prompt.",
       "parts": [
         {"title":"All of this must be true at that moment","text":"The service is switched on. You agreed to its address in a dialog: for an address you can edit it must be exactly that one, and where the maker's host is fixed Thunderbird's permission for it is the record. The Claude subscription needs no such permission, because another program connects. Where Thunderbird has a permission to share mail, that is there too. Nobody in the message is excluded from AI.","weak":"Profiles from version 1.0.5 keep their earlier agreement until you answer Thunderbird's own question."},
-        {"title":"Not sent","text":"When you withdrew your consent or a permission, this service is stopped and the next one is asked. When the sender came onto a list meanwhile, the list decides at once. When something else of this changed, the message is decided again. When the note about the request cannot be stored, or Thunderbird cannot say whether mail may be shared at all, it waits too. When only the permission for the host cannot be asked, the next service is asked."}
+        {"title":"Not sent","text":"When you withdrew your consent or a permission, this service is stopped and the next one is asked. When the sender came onto a list meanwhile, the list decides at once. When something else of this changed, the message is decided again. When the note about the request cannot be stored, or Thunderbird cannot say what is allowed, it waits too."}
       ],
       "src": [["src/core/recent.ts", "reserveThenCheck"], ["src/ai/index.ts", "checkConsent"], ["src/ai/index.ts", "checkAccess"], ["src/ai/index.ts", "createAi"], ["src/background.ts", "maySendMail"], ["src/ai/presets.ts", "destinationOf"], ["src/core/decision.ts", "barredReason"], ["src/core/decision.ts", "noVerdict"]]
     },
@@ -1330,7 +1329,7 @@
       "where": "third",
       "unless": "unless the service runs on this computer. Even then that program may send it on",
       "text": "Your IP address, as with any connection. That it comes from Thunderbird, and its main version. Your key or sign-in for the service, if it needs one. This is what Block Spam sets itself. Thunderbird can add more, such as the address of the add-on in this profile, which holds a random number. Whether every service gets that one cannot be seen in the code of Block Spam.",
-      "limit": "Block Spam adds no cookies, no referrer, no operating system and no list of your languages. Redirects are not followed. Two exceptions: OpenAI's sign-in page is a normal web page and sees what any page sees, and for the Claude subscription the program Claude Code makes the request and adds what it wants, such as the name of your system.",
+      "limit": "Block Spam adds no cookies, no referrer, no operating system and no list of your languages. Redirects are not followed. Two exceptions: OpenAI's sign-in page is a normal web page and sees what any page sees, and for the Claude subscription the program Claude Code makes the request and adds the date and the email address of your Claude account.",
       "words": "IP address, tracking, fingerprint, headers, user agent, metadata",
       "src": [["src/ai/http.ts", "privateInit"], ["src/ai/http.ts", "requestUserAgent"]]
     },
@@ -1342,7 +1341,7 @@
       "role": "step",
       "where": "local",
       "text": "Also when the model refused to answer. When the time is up, Block Spam ends the request and asks the next service. For the Claude subscription it only stops waiting. Only a service that was too slow rests, for 2 minutes, and only once another one gave the score. Its settings and the Log say that it answered too slowly, and after how many seconds.",
-      "limit": "15 seconds unless you change it, from 5 to 180. The same for every service, every effort, every place in your order and for tests. Lists of models and sign-ins are waited for 30 seconds.",
+      "limit": "15 seconds unless you change it, from 5 to 180. For the Claude subscription that time also covers the question whether it is ready. The same for every service, every effort, every place in your order and for tests. Lists of models and sign-ins are waited for 30 seconds.",
       "weak": "The slow service may have the message already.",
       "words": "timeout, offline, no internet, slow, waiting, how long, delay, server down",
       "src": [["src/core/chain.ts", "SLOW_REST_MS"], ["src/ai/http.ts", "withAnswerTime"], ["src/core/settings.ts", "ANSWER_SECONDS"]]
@@ -1528,7 +1527,7 @@
       "role": "end",
       "where": "third",
       "text": "Block Spam makes no connection here. It hands your prompt, the fixed instructions, the text, the model and the effort to a second, optional add-on, which starts the program Claude Code on your computer. That program sends it to Anthropic with your own sign-in, which Block Spam never sees.",
-      "weak": "The second add-on asks for full access to your computer, because starting a program needs it. Claude Code adds things of its own to what it sends, such as the date, the name and version of your system, the name of the shell and the path of its empty folder. On Windows that path usually holds the name you sign in to the computer with. What it adds and which other addresses it contacts is decided by that program, not by Block Spam. When the time is up, Block Spam only stops waiting, and Claude Code may go on. The question whether it is ready comes first and holds no mail. The time you set does not cover it.",
+      "weak": "The second add-on asks for full access to your computer, because starting a program needs it. Claude Code adds the date and the email address of your Claude account to what it sends. Which other addresses it contacts is decided by that program, not by Block Spam. When the time is up, Block Spam only stops waiting, and Claude Code may go on. The time you set covers the answer and, before it, the question whether everything is ready, which holds no mail.",
       "hosts": ["api.anthropic.com"],
       "src": [["src/ai/claudeCode.ts", "scoreClaudeCode"], ["src/ai/claudeCode.ts", "BRIDGE_ID"], ["src/ai/claudeCode.ts", "CLAUDE_CODE_ADDRESS"]]
     },
@@ -1888,7 +1887,7 @@
       "note": "up to 100 messages in one move",
       "role": "question",
       "where": "server",
-      "text": "It moves to the Inbox when all of this holds: From holds one proper address, no other original author of a forward is on a list (your own address counts here too), it arrived after you chose the folder as the screening folder, the check of 4 can be read and does not fail, and the account has an Inbox. Mail in Spam is not touched. It works as long as the folder is set, also when mail without a verdict goes elsewhere by now.",
+      "text": "It moves to the Inbox when all of this holds: From holds one proper address, no other original author of a forward is on a list (your own addresses do not count), it arrived after you chose the folder as the screening folder, the check of 4 can be read and does not fail, and the account has an Inbox. Mail in Spam is not touched. It works as long as the folder is set, also when mail without a verdict goes elsewhere by now.",
       "limit": "Up to 100 messages in one move. Not in observation mode, and not while protection is off, as a whole or for the account.",
       "reasons": ["whitelisted"],
       "src": [["src/core/engine.ts", "sweepOnce"]]
@@ -1958,7 +1957,7 @@
       "text": "Every decision is a row in the Log with its reason. What needs you is a warning on the Overview and a badge on the button. An AI service that is stopped while it works in the background also gives one notification, and the next one only after it worked again.",
       "limit": "For problems with folders and AI services the badge and the notification come only while protection is on. Until then the settings page shows them. Damaged stored data shows the badge also while protection is off. An account added later gives a notification too, while protection and an AI service are on. Two more notifications do not depend on it: the result of a scan that something waited for, and what a shortcut or the context menu did.",
       "parts": [
-        { "title": "What the Overview warns about", "text": "An AI service that is on, or mail without a verdict that would be moved, before your sent mail was scanned, also while protection is off. An account that is not protected because it waits for its scan, a missing Spam or screening folder, a folder that is gone or could not be read, an AI service that is stopped, no service that works now, a limit that is reached, a consent from before Thunderbird asked for it, and forwards without their original sender that went to an AI service in the last 7 days." },
+        { "title": "What the Overview warns about", "text": "An AI service that is on, or mail without a verdict that would be moved, before your sent mail was scanned, also while protection is off. An account that is not protected because it waits for its scan, a missing Spam or screening folder, a folder that is gone or could not be read, exclusions from another computer that could not be read, an AI service that is stopped, no service that works now, a limit that is reached, a consent from before Thunderbird asked for it, and forwards without their original sender that went to an AI service in the last 7 days." },
         {"title":"A folder is gone or cannot be read","text":"A watched, Sent or screening folder you chose that Thunderbird does not have any more: choose it again after it was renamed or moved. And a watched or Sent folder that the last check could not read, with the time it was last read.","limit":"A watched folder counts only where protection is on, a screening folder only while mail without a verdict is to go there.","weak":"Until then the mail in such a folder is not checked, and nobody is learned from such a Sent folder."}
       ],
       "words": "alert, warning, notification, popup, message",
@@ -1997,7 +1996,7 @@
       "role": "start",
       "where": "local",
       "text": "\"Test AI on selected messages\" sends them whoever wrote them, also mail of trusted senders, and also while protection is off, as a whole or for the account. A question before it names how many messages and which services. The result is a row in the Log marked as a test. No message moves and no list changes. Only the services the question named get them, and none that was changed since, also in its model or effort. Before the question it looks at how many you selected, whether their accounts may ask AI services and whether a service can be asked. When you selected one message, the popup also reads it to show its sender, and Thunderbird may fetch it from your mail server for that. After your yes each message is checked on its own. So fewer can be sent than the question says, or none.",
-      "limit": "At most 50 messages, and the question is good for 2 minutes. Left out after your yes: excluded and encrypted mail, kept replies, kept forwards, and mail whose text or structure cannot be read at that moment, because a test does not try again. When only its sender cannot be told, it is sent all the same, unless you keep such forwards away from AI. As with new mail, a message above 5 MB or one that contradicts itself about its format goes without its text. Mail of accounts without AI is left out before.",
+      "limit": "At most 50 messages, and the question is good for 2 minutes. Left out after your yes: excluded and encrypted mail, kept replies, kept forwards, and mail whose sender, text or structure cannot be read at that moment, because a test does not try again. As with new mail, a message above 5 MB or one that contradicts itself about its format goes without its text. Mail of accounts without AI is left out before.",
       "src": [["src/background.ts", "scoreSelected"], ["src/core/engine.ts", "scoreSelected"]]
     },
     {
@@ -2245,18 +2244,18 @@
       "where": "local",
       "text": "Found at the next new mail or check, before any mail is decided.",
       "parts": [
-        {"title":"It is not protected until its own scan is done","text":"The scan starts by itself. When it fails or you cancel it, you can start it again. It also starts again by itself when Thunderbird wakes Block Spam up after a pause, for example for the next check. Until it is done none of its mail is checked, sent or moved. An account without a Sent folder starts no scan. It waits until you choose such a folder, protect it without the scan, or until any other scan runs to its end: that one counts it as read, although nobody was learned from it, and the account is then protected.","weak":"This holds only once a scan of your sent mail has run to its end. If you switched protection on without one, a new account is protected at once, and its mail from unknown senders can go to your AI services without a notification, also when \"Ask AI services about mail of accounts I add later\" is off."}
+        {"title":"It is not protected until its own scan is done","text":"The scan starts by itself. When it fails or you cancel it, you can start it again. By itself it starts again only after the next start of Thunderbird, or when another Sent folder of the account turns up. Until it is done none of its mail is checked, sent or moved. An account without a Sent folder starts no scan. It waits until you choose such a folder, which is then scanned, or switch its protection on without the scan. A scan of other accounts does not end that.","weak":"This holds only once a scan of your sent mail has run to its end. If you switched protection on without one, a new account is protected at once, and its mail from unknown senders can go to your AI services without a notification, unless you switched \"Ask AI services about mail of accounts I add later\" off."}
       ],
       "src": [["src/background.ts", "coverAccounts"], ["src/core/folders.ts", "unscannedAccounts"]]
     },
     {
       "id": "atOnce",
       "area": "start",
-      "label": "Protected at once, and it may ask AI",
+      "label": "Protected at once",
       "note": "no scan of your sent mail has run to its end yet",
       "role": "end",
       "where": "local",
-      "text": "When protection is on and no scan was ever completed, there is nothing the new account could wait for. Mail from its unknown senders can go to your AI services, also when \"Ask AI services about mail of accounts I add later\" is off, and no notification says so. You can untick AI for that account in the settings.",
+      "text": "When protection is on and no scan was ever completed, there is nothing the new account could wait for. With \"Ask AI services about mail of accounts I add later\" off, it starts with your lists only, and a notification says so when an AI service is on. With that setting on, as it is by default, mail from its unknown senders can go to your AI services, and no notification says so. You can untick AI for that account in the settings.",
       "src": [["src/background.ts", "coverAccounts"], ["src/background.ts", "joinedSwitches"], ["src/core/folders.ts", "accountAsksAi"]]
     },
     {
@@ -2267,7 +2266,7 @@
       "role": "end",
       "where": "local",
       "text": "This is about an account whose mail could not go to an AI service before, not about one that only got a new Sent folder. With an AI service and protection on, a notification says that mail from unknown senders of this account goes there from now on, and the Overview says it until you close it. While the settings page is in front, only the Overview says it. Without an AI service nothing is said, because nothing is sent.",
-      "limit": "With \"Ask AI services about mail of accounts I add later\" off, the account starts with your lists only, and the notification says that. That setting is on by default. It is looked at only here, when an account has waited for its scan.",
+      "limit": "With \"Ask AI services about mail of accounts I add later\" off, the account starts with your lists only, and the notification says that. That setting is on by default.",
       "src": [["src/background.ts", "announceJoined"], ["src/background.ts", "joinedSwitches"]]
     },
     {
@@ -2320,7 +2319,7 @@
       "role": "end",
       "where": "click",
       "text": "Pages where you get a key, see the models of a maker, read about a service or see your usage. They open in your browser, and only when you click.",
-      "hosts": ["ai.google.dev", "aistudio.google.com", "chatgpt.com", "claude.com", "console.anthropic.com", "developers.cloudflare.com", "developers.openai.com", "docs.typesafe.ai", "github.com", "help.openai.com", "openrouter.ai", "platform.claude.com", "platform.openai.com", "support.claude.com"],
+      "hosts": ["ai.google.dev", "aistudio.google.com", "chatgpt.com", "console.anthropic.com", "developers.cloudflare.com", "developers.openai.com", "docs.typesafe.ai", "github.com", "help.openai.com", "openrouter.ai", "platform.claude.com", "platform.openai.com", "support.claude.com"],
       "src": [["src/ai/presets.ts", "PRESETS"], ["src/options/dom.ts", "openDefaultBrowser"], ["src/ai/chatgptAuth.ts", "USAGE_URL"], ["src/ai/newest.ts", "modelsPage"]]
     },
     {
@@ -2369,7 +2368,7 @@
       "label": "Settings, your prompt, your agreements",
       "role": "store",
       "where": "local",
-      "text": "Your choices, such as how long an AI service is waited for, and your prompt, which Sent folders were scanned, to which addresses you agreed, a random number for this installation, which folders the last check could not read, and whether AI Translator or AI Responder is here. In an export: the choices, the prompt and the scanned folders, but not the domains of your mail server and not which accounts are protected.",
+      "text": "Your choices, such as how long an AI service is waited for, and your prompt, which Sent folders were scanned, which accounts there were, to which addresses you agreed, a random number for this installation, which folders the last check could not read, and whether AI Translator or AI Responder is here. In an export: the choices, the prompt and the scanned folders, but not the domains of your mail server and not which accounts are protected.",
       "limit": "authservIds comes from earlier versions and is only deleted.",
       "keys": ["settings", "meta", "protectionWish", "approvedDestinations", "consentBeforePrompt", "consentRecorded", "attentionNotified", "others", "authservIds"],
       "src": [["src/core/state.ts", "saveSettings"], ["src/core/state.ts", "metaWith"]]
@@ -2439,8 +2438,8 @@
       "note": "which messages carry the tag",
       "role": "store",
       "where": "local",
-      "text": "Which messages carry the tag, when the exclusions were read last, and whether the other add-ons were greeted.",
-      "keys": ["lock", "elsewhereRead", "greeted"],
+      "text": "Which messages carry the tag, when the exclusions were read last and which could not be read, for which folders a scan started by itself, and whether the other add-ons were greeted.",
+      "keys": ["lock", "elsewhereRead", "elsewhereUnread", "autoScanned", "greeted"],
       "src": [["src/tb/lock.ts", "SESSION_KEY"], ["src/tb/elsewhere.ts", "SESSION_KEY"]]
     },
     {
@@ -2765,8 +2764,7 @@
     ["allowedQ", "excludedQ", "yes"],
     ["allowedQ", "chatgpt", "yes, a ChatGPT plan"],
     ["allowedQ", "held", "no consent or permission", "jump"],
-    ["allowedQ", "askAgain", "sharing mail: Thunderbird cannot say", "jump"],
-    ["allowedQ", "other", "its host: Thunderbird cannot say", "jump"],
+    ["allowedQ", "askAgain", "Thunderbird cannot say", "jump"],
     ["ask", "service", "the mail goes out, or to a program on this computer", "away"],
     ["ask", "answerQ", "the answer"],
     ["ask", "around", "with it", "uses"],
@@ -2873,7 +2871,7 @@
     ["service2", "on", "before it or after it"],
     ["on", "onQ", "", "jump"],
     ["added", "scan", "by itself"],
-    ["added", "joined", "done, or another scan counted it"],
+    ["added", "joined", "its scan is done, or you protect it yourself"],
     ["added", "atOnce", "before any finished scan"],
     ["every", "validQ"],
     ["validQ", "damaged", "no"],
@@ -2964,6 +2962,7 @@
     ["answerQ", "quota", "limit reached"],
     ["answerQ", "slow", "too late, an error or a refusal"],
     ["againQ", "held", "no consent or permission"],
+    ["againQ", "noVerdict", "a limit is full by now", "jump"],
     ["answerQ", "countsQ", "a number"],
     ["countsQ", "aboveQ", "yes"],
     ["countsQ", "dropped", "no"],
