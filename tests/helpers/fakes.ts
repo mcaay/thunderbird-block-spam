@@ -41,8 +41,6 @@ export interface FakeMessage extends MessageInfo {
   structure?: MimePart | "unreadable";
   /** The bytes Thunderbird counts once it has loaded the message, when the server named another size (`size`). */
   loadedSize?: number;
-  /** Thunderbird marks it as new: it came since the user last looked into the folder. */
-  fresh?: boolean;
 }
 
 interface FakeFolder {

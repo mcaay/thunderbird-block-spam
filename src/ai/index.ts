@@ -134,7 +134,7 @@ export function createAi(deps: AiDeps): Ai {
       } catch (error) {
         // Thunderbird could not say what is granted, which is no failure of the service: the message waits (see
         // checkConsent), and no other service gets it instead.
-        throw mail ? new SendCancelled() : error;
+        throw mail ? new SendCancelled("permissions") : error;
       }
       if (!granted) {
         throw new AccessPointError("auth", permissionDiagnostic(origin));
@@ -156,7 +156,7 @@ export function createAi(deps: AiDeps): Ai {
       allowed = await deps.maySendMail();
     } catch {
       // Thunderbird could not say what is granted: nothing is sent now, and the message is tried again later.
-      throw new SendCancelled();
+      throw new SendCancelled("permissions");
     }
     if (!allowed) {
       throw new AccessPointError("auth", DIAGNOSTICS.consentWithdrawn);

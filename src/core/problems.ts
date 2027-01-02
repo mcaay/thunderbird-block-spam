@@ -2,11 +2,12 @@
 // that follows from it. The settings page shows one warning with a fix per problem, and
 // the popup and the toolbar button count and name them.
 
-import { CUT_OFF_DIAGNOSTICS, SETUP_DIAGNOSTICS, SETUP_STATUSES } from "./chain";
+import { CUT_OFF_DIAGNOSTICS, firstBack, SETUP_DIAGNOSTICS, SETUP_STATUSES } from "./chain";
 import { DIAGNOSTICS, parseDiagnostic } from "./diagnostics";
 import { accountProtected, accountWaitsForScan, resolveProtectedFolders } from "./folders";
 import type { UnreadFolder } from "./folders";
 import { sameFolder } from "./ports";
+import { SERVICE_PAUSE_MS } from "./recent";
 import type { ScoringLimit } from "./recent";
 import { aiHealth } from "./stats";
 import type { AccessPoint, FolderRef, LogEntry, Settings } from "./types";
@@ -358,9 +359,9 @@ export function findProblems(input: ProblemInput): Problem[] {
   if (input.consentCarried === true && accessPoints.some((point) => point.enabled)) {
     problems.push({ kind: "consent-carried" });
   }
-  // A paused service comes back by itself. It is a problem only when no service is left.
-  const health = aiHealth(accessPoints, now);
-  if (health.enabled > 0 && health.working === 0 && accessPoints.some((point) => point.enabled && !point.needsAttention)) {
+  // A paused service comes back by itself. It is a problem only when no service is left and mail does not wait for it.
+  const back = firstBack(accessPoints, now);
+  if (aiHealth(accessPoints, now).working === 0 && back !== null && back - now > SERVICE_PAUSE_MS) {
     problems.push({ kind: "ai-down" });
   }
   const until = input.scoringPausedUntil ?? null;

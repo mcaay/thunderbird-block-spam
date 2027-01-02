@@ -204,7 +204,7 @@ Access points form an ordered list that the user arranges. For each message they
 - Network error, no answer in the time the user set (`answerSeconds`, 15 seconds by default), HTTP 5xx, refusal or invalid output: the next access point is tried.
 - HTTP 429 or a quota error: the access point is skipped until the `Retry-After` time, or for 10 minutes when none is given. This is how a second subscription or key takes over when the first runs out.
 - HTTP 401 or 403: the access point is marked "needs attention" and skipped until the user edits it.
-- All access points failed, or none is enabled: there is no verdict (section 5.2, step 5).
+- All access points failed, or none is enabled: there is no verdict (section 5.2, step 5). Since 2027-01-02 a message waits instead while the first of them that only cool down is back within 2 minutes, and when none of them could be reached at all: it is asked about again then, at most five times.
 
 ### 8.3 Access point types
 

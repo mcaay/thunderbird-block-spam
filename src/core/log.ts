@@ -54,7 +54,7 @@ export function unconfirmedEntries(dispatches: readonly PendingDispatch[]): LogE
 }
 
 /** The entry about a message in an account of this name, with nothing decided: `fields` on top of the empty values. */
-export function logEntry(message: MessageInfo, time: number, account: string, fields: Partial<LogEntry> = {}): LogEntry {
+export function logEntry(message: Pick<MessageInfo, "accountId" | "subject" | "headerMessageId">, time: number, account: string, fields: Partial<LogEntry> = {}): LogEntry {
   return {
     time,
     accountId: message.accountId,

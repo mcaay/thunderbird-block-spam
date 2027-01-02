@@ -2660,6 +2660,9 @@
   "diag_addresses_unreadable": {
     "message": "Thunderbird nie odczytał nagłówków ani adresów jednej z wiadomości, więc skanowanie trzeba uruchomić ponownie."
   },
+  "diag_permissions_unread": {
+    "message": "Thunderbird nie podał, co Block Spam może wysyłać, więc nic nie zostało wysłane. Spróbuj ponownie za chwilę."
+  },
   "diag_consent_withdrawn": {
     "message": "Thunderbird nie pozwala już Block Spam wysyłać poczty do usług AI. Edytuj usługę i naciśnij „Zapisz”, aby znów zezwolić na udostępnianie komunikacji osobistej i danych umożliwiających identyfikację."
   },

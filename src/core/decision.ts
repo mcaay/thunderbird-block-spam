@@ -4,10 +4,11 @@ import { RELAY_BRANDS, RELAY_SERVICES } from "../data/relayServices";
 import { addressLike, isPublic, normalizeAddress, parseSender, smartTarget } from "./address";
 import { checkSender, explicitFailure, serverWord, trustFailure } from "./authResults";
 import type { ServerWord } from "./authResults";
-import { isAvailable, runChain, verdictHolds } from "./chain";
+import { firstBack, isAvailable, runChain, verdictHolds } from "./chain";
 import type { ChainResult, Verdict } from "./chain";
 import { isTimeout } from "./diagnostics";
 import { accountAsksAi, accountProtected, resolveProtectedFolders, resolveSentFolders } from "./folders";
+import { isNetworkFailure } from "./diagnostics";
 import { coAuthorsOf, forwardKeptAway, fromOfSeveral, resolveEffectiveSender } from "./forward";
 import type { EffectiveSender, ForwardTexts } from "./forward";
 import { authoredByUser, automatic, deliveredBy, fromAuthors, learnRecipientsOf, recipientsOf, SENT_HEADERS_MS, sentCopyByUser } from "./learning";
@@ -22,7 +23,7 @@ import { MoveCancelled, moveMessages } from "./move";
 import { buildPayload, MAX_BODY_MESSAGE_SIZE, NOT_SPAM_SAMPLE_PAYLOAD, SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort, MimePart, SendGuard } from "./ports";
 import { FolderNotFound, ReadTimedOut, sameFolder } from "./ports";
-import { forwardResolution, reserveThenCheck, ScoringPaused, UNREADABLE_TRIES } from "./recent";
+import { forwardResolution, NEXT_CHECK_MS, reserveThenCheck, ScoringPaused, SERVICE_PAUSE_MS, SERVICE_WAIT_MS, SOON_MS, UNREADABLE_TRIES } from "./recent";
 import { mentionedIn } from "./mentioned";
 import type { Mentioned } from "./mentioned";
 import { sourceTexts } from "./rawText";
@@ -740,6 +741,14 @@ export function trustOnPass(entry: LogEntry, state: Pick<AppState, "entries" | "
   return { list: "white", kind: "address", value: sender.address, scope: state.newEntryScope(entry.accountId), source: "ai" };
 }
 
+/** The deferred entries of messages that wait for a service, and until when. */
+const serviceEntries = new WeakMap<LogEntry, number>();
+
+/** Until when the message of a deferred entry waits for an AI service that pauses for a moment or could not be reached. */
+export function waitsForService(entry: LogEntry): number | undefined {
+  return serviceEntries.get(entry);
+}
+
 /** The deferred entries of messages that were no longer in their folder when their decision was to be carried out. */
 const leftEntries = new WeakMap<LogEntry, Left>();
 
@@ -1336,6 +1345,8 @@ export interface DecisionDeps {
 
 /** What scoring gave. `withheld`: the payload was never sent, see Payload. `barred`: another add-on kept it from a service, which ended the chain. */
 interface ScoreResult extends ChainResult {
+  /** Services were asked, and the request found no connection to any of them. */
+  unreached: boolean;
   withheld: Payload["withheld"];
   barred: Barred;
 }
@@ -1361,15 +1372,17 @@ export async function scorePayload(
 ): Promise<ScoreResult> {
   const { state, ai, now } = deps;
   if (payload.withheld !== null) {
-    return { verdict: null, available: state.accessPoints.some((point) => point.enabled), attempts: [], stateChanged: false, cancelled: false, cutOff: false, withheld: payload.withheld, barred: null };
+    return { verdict: null, available: state.accessPoints.some((point) => point.enabled), attempts: [], stateChanged: false, cancelled: false, cutOff: false, withheld: payload.withheld, barred: null, unreached: false };
   }
   let barred = null as Barred;
   /** The exact model each service was asked with last. */
   const models = new Map<string, string>();
+  let answered = false;
   const asked = (point: AccessPoint): SendGuard => {
     /** Takes back what the request that was let go last reserved. */
     let release: false | (() => Promise<void>) = false;
     return {
+      answered: () => void (answered = true),
       names: (model) => models.set(point.id, model),
       beforeSend: async (checks) => {
         barred = await deps.exclusion(payload.mentioned, accountId);
@@ -1398,7 +1411,7 @@ export async function scorePayload(
   }
   const model = models.get(result.verdict?.service ?? "");
   const verdict = result.verdict === null || model === undefined ? result.verdict : { ...result.verdict, model };
-  return { ...result, verdict, withheld: null, barred };
+  return { ...result, verdict, withheld: null, barred, unreached: !answered && result.attempts.length > 0 && result.attempts.every((attempt) => isNetworkFailure(attempt.error)) };
 }
 
 function matchReason(entry: Entry): string {
@@ -2046,10 +2059,37 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   if (!state.accessPoints.some((point) => point.enabled)) {
     return withoutVerdict(REASONS.noAi);
   }
+  /**
+   * Puts the decision off for a service that is back in a moment (a limit per minute), until then, or that could not be
+   * reached at all (`unreached`), as other short tries: the setting for mail without a verdict is for a service that
+   * stays away. Null when it is not to wait, or waited long enough: `asked`, a request went for it, CHECK_TRIES times;
+   * otherwise, while other messages get the places between two pauses, for SERVICE_WAIT_MS.
+   */
+  const putOff = (asked: boolean, unreached: boolean): LogEntry | null => {
+    const back = firstBack(state.accessPoints, now());
+    let until: number;
+    if (back !== null && back - now() <= SERVICE_PAUSE_MS) {
+      const since = state.tries.placeOf(copy)?.service?.since ?? now();
+      if (asked ? lastTry("service") : lastTry("pause") && now() - since > SERVICE_WAIT_MS) {
+        return null;
+      }
+      until = back;
+    } else if (unreached) {
+      const wait = SOON_MS[state.tries.count(copy, "service")] ?? NEXT_CHECK_MS;
+      if (lastTry("service")) {
+        return null;
+      }
+      until = now() + wait;
+    } else {
+      return null;
+    }
+    serviceEntries.set(entry, until);
+    return defer();
+  };
   // Every enabled access point cools down or needs attention: the chain would skip them all, so the text is not read
-  // for nothing, and the setting for mail without a verdict applies.
+  // for nothing. Unless one is back in a moment, the setting for mail without a verdict applies.
   if (!state.accessPoints.some((point) => isAvailable(point, now()))) {
-    return withoutVerdict(REASONS.aiFailed);
+    return putOff(false, false) ?? withoutVerdict(REASONS.aiFailed);
   }
   const unsafeStop = await unsafe();
   if (unsafeStop !== null) {
@@ -2155,7 +2195,7 @@ export async function decideMessage(deps: DecisionDeps, message: MessageInfo, re
   }
   if (result.verdict === null) {
     // An answer that was cut off went to no other service: the message has no verdict, and the reason says why.
-    return noVerdict(result.cutOff ? REASONS.aiCutOff : REASONS.aiFailed, attemptsDetail(result));
+    return (result.cutOff ? null : putOff(result.attempts.length > 0, result.unreached)) ?? noVerdict(result.cutOff ? REASONS.aiCutOff : REASONS.aiFailed, attemptsDetail(result));
   }
   // The answer of a service switched off, edited, removed or held while it answered decides nothing: the message is
   // decided again by a later check. Asked again right before the verdict lists, marks or moves.

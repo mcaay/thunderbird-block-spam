@@ -9,7 +9,7 @@ import type { FailureKind } from "../core/chain";
 import { DIAGNOSTICS, modelDiagnostic, networkDiagnostic } from "../core/diagnostics";
 import { llmInstructions, llmPayload, markerToken, parseProbability } from "../core/score";
 import type { AccessPoint } from "../core/types";
-import { confirmSend, withAnswerTime } from "./http";
+import { answerTime, confirmSend, tooSlow, withAnswerTime } from "./http";
 
 export const BRIDGE_ID = "ai-translator-claude@mcaay.github.io";
 /** Where Claude Code sends what it is asked. Block Spam itself never connects to it for this service. */
@@ -17,6 +17,9 @@ export const CLAUDE_CODE_ADDRESS = "https://api.anthropic.com";
 /** Right after Thunderbird starts, and while it is updated, the bridge is not there yet: it is looked for so often, so far apart. */
 const LOOKS = 4;
 const LOOK_AGAIN_MS = 1000;
+
+/** With less of the user's time left the mail is not handed over: Claude Code would not answer in it. Never more than half of that time. */
+const LEAST_ANSWER_MS = 5000;
 
 /** Claude Code answers in the form of a schema, for which it uses a tool of its own: the fixed instructions forbid every tool. */
 const ANSWER_LINE = 'Give that number as "probability" in the structured output. That is the only tool you may use.';
@@ -72,6 +75,25 @@ function outputOf(answer: unknown): unknown {
   return said.output;
 }
 
+/** What Thunderbird itself says when nobody listens under the id of the bridge. */
+const isNotThere = (error: unknown): boolean => /receiving end does not exist/i.test(error instanceof Error ? error.message : String(error));
+
+/**
+ * Asks the bridge. What it throws is the text of another add-on, which can quote the mail: it goes to the console, and a
+ * fixed text says that there was no answer.
+ */
+async function askBridge(ask: AskClaude, question: Parameters<AskClaude>[0]): Promise<unknown> {
+  try {
+    return await ask(question);
+  } catch (error) {
+    if (isNotThere(error)) {
+      throw error;
+    }
+    console.warn("Block Spam: AI Subscription Bridge failed", error);
+    throw new AccessPointError("transient", DIAGNOSTICS.answerError);
+  }
+}
+
 /** What is asked of the bridge cannot be taken back: it is only no longer waited for once the signal fires. */
 function untilAborted<T>(signal: AbortSignal, asked: Promise<T>): Promise<T> {
   return Promise.race([asked, new Promise<never>((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("timeout"))))]);
@@ -85,9 +107,9 @@ async function getReady(ask: AskClaude, signal: AbortSignal): Promise<void> {
   for (let look = 1; ; look += 1) {
     let answer: unknown;
     try {
-      answer = await ask(READY);
+      answer = await askBridge(ask, READY);
     } catch (error) {
-      if (!/receiving end does not exist/i.test(error instanceof Error ? error.message : String(error))) {
+      if (!isNotThere(error)) {
         throw error;
       }
       if (look === LOOKS) {
@@ -117,8 +139,12 @@ export async function scoreClaudeCode(
   const started = performance.now();
   await withAnswerTime(deps, (signal) => untilAborted(signal, getReady(deps.askClaude, signal)));
   const spent = performance.now() - started;
+  const whole = answerTime(deps);
+  if (whole - spent < Math.min(LEAST_ANSWER_MS, whole / 2)) {
+    throw tooSlow(whole);
+  }
   await confirmSend(deps.beforeSend);
-  const answer = await withAnswerTime(deps, (signal) => untilAborted(signal, deps.askClaude(question)), spent);
+  const answer = await withAnswerTime(deps, (signal) => untilAborted(signal, askBridge(deps.askClaude, question)), spent);
   const score = parseProbability(asObject(outputOf(answer))?.probability);
   if (score === null) {
     throw new AccessPointError("setup", DIAGNOSTICS.notProbability);

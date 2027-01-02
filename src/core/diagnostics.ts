@@ -25,6 +25,7 @@ const FIXED = {
   notSignedIn: ["not signed in", "not-signed-in"],
   endpointInvalid: ["the endpoint address is not valid", "endpoint-invalid"],
   consentWithdrawn: ["the permission to send mail to AI services was withdrawn in Thunderbird", "consent-withdrawn"],
+  permissionsUnread: ["Thunderbird could not say what Block Spam may send", "permissions-unread"],
   claudeAddon: ["the add-on for the Claude subscription is not installed, too old or switched off", "claude-addon"],
   claudeMissing: ["Claude Code is not on this computer", "claude-missing"],
   claudeFailed: ["Claude Code does not work properly", "claude-failed"],
@@ -64,6 +65,7 @@ export const DIAGNOSTIC_CODES = [
   "not-signed-in",
   "endpoint-invalid",
   "consent-withdrawn",
+  "permissions-unread",
   "claude-addon",
   "claude-missing",
   "claude-failed",
@@ -102,6 +104,11 @@ export function isPlainRefusal(text: string): boolean {
 export function isTimeout(text: string): boolean {
   const code = parseDiagnostic(text)?.code;
   return code === "slow" || code === "timeout";
+}
+
+/** True when the request found no connection, or lost it: only whether an answer had begun tells the two apart. */
+export function isNetworkFailure(text: string): boolean {
+  return parseDiagnostic(text)?.code === "network";
 }
 
 /** True when a service refused the model. */

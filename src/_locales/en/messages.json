@@ -2660,6 +2660,9 @@
   "diag_addresses_unreadable": {
     "message": "Thunderbird could not read the headers or the addresses of a message, so the scan has to run again."
   },
+  "diag_permissions_unread": {
+    "message": "Thunderbird could not say what Block Spam may send, so nothing was sent. Try again in a moment."
+  },
   "diag_consent_withdrawn": {
     "message": "Thunderbird no longer allows Block Spam to send mail to AI services. Edit the service and press “Save” to allow sharing personal communications and personally identifying information again."
   },

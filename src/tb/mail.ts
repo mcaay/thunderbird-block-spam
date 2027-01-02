@@ -38,6 +38,7 @@ export function toMessageInfo(header: tb.MessageHeader): MessageInfo | null {
     date: Number.isFinite(date) ? date : 0,
     size: header.size ?? 0,
     read: header.read === true,
+    ...(header.new === true ? { fresh: true } : {}),
     ...(uses.some((use) => OUTGOING_USES.includes(use)) ? { outgoing: true as const } : {}),
   };
 }
