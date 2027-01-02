@@ -305,13 +305,23 @@ export async function withTimeout<T>(timeoutMs: number, run: (signal: AbortSigna
   }
 }
 
+/** How long the question about a message is waited for, in milliseconds. */
+export function answerTime(deps: { answerMs?: number }): number {
+  return deps.answerMs ?? DEFAULT_ANSWER_SECONDS * 1000;
+}
+
+/** That time (`whole`) is over, or too little of it is left. */
+export function tooSlow(whole: number): AccessPointError {
+  return new AccessPointError("transient", slowDiagnostic(Math.round(whole / 1000)));
+}
+
 /**
  * Runs the question about a message, which every service gets the same time for: the one the user set (`answerMs`, given
  * by createAi). Running out of it is reported as such, because the user can raise it. `spent` milliseconds of it were
  * waited for the same service before.
  */
 export function withAnswerTime<T>(deps: { answerMs?: number }, run: (signal: AbortSignal) => Promise<T>, spent = 0): Promise<T> {
-  const whole = deps.answerMs ?? DEFAULT_ANSWER_SECONDS * 1000;
+  const whole = answerTime(deps);
   return withTimeout(Math.max(0, whole - spent), run, () => slowDiagnostic(Math.round(whole / 1000)));
 }
 

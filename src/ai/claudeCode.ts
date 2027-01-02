@@ -9,7 +9,7 @@ import type { FailureKind } from "../core/chain";
 import { DIAGNOSTICS, modelDiagnostic, networkDiagnostic } from "../core/diagnostics";
 import { llmInstructions, llmPayload, markerToken, parseProbability } from "../core/score";
 import type { AccessPoint } from "../core/types";
-import { confirmSend, withAnswerTime } from "./http";
+import { answerTime, confirmSend, tooSlow, withAnswerTime } from "./http";
 
 export const BRIDGE_ID = "ai-translator-claude@mcaay.github.io";
 /** Where Claude Code sends what it is asked. Block Spam itself never connects to it for this service. */
@@ -17,6 +17,9 @@ export const CLAUDE_CODE_ADDRESS = "https://api.anthropic.com";
 /** Right after Thunderbird starts, and while it is updated, the bridge is not there yet: it is looked for so often, so far apart. */
 const LOOKS = 4;
 const LOOK_AGAIN_MS = 1000;
+
+/** With less of the user's time left the mail is not handed over: Claude Code would not answer in it. Never more than half of that time. */
+const LEAST_ANSWER_MS = 5000;
 
 /** Claude Code answers in the form of a schema, for which it uses a tool of its own: the fixed instructions forbid every tool. */
 const ANSWER_LINE = 'Give that number as "probability" in the structured output. That is the only tool you may use.';
@@ -136,6 +139,10 @@ export async function scoreClaudeCode(
   const started = performance.now();
   await withAnswerTime(deps, (signal) => untilAborted(signal, getReady(deps.askClaude, signal)));
   const spent = performance.now() - started;
+  const whole = answerTime(deps);
+  if (whole - spent < Math.min(LEAST_ANSWER_MS, whole / 2)) {
+    throw tooSlow(whole);
+  }
   await confirmSend(deps.beforeSend);
   const answer = await withAnswerTime(deps, (signal) => untilAborted(signal, askBridge(deps.askClaude, question)), spent);
   const score = parseProbability(asObject(outputOf(answer))?.probability);

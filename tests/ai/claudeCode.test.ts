@@ -204,7 +204,7 @@ describe("the Claude subscription", () => {
   });
 
   /** A bridge that says after `readyMs` that it is ready, and never answers the mail. */
-  function slowBridge(readyMs: number) {
+  function slowBridge(readyMs: number, seconds = 15) {
     const asked: { input: string; at: number }[] = [];
     const started = performance.now();
     const ai = createAi({
@@ -214,7 +214,7 @@ describe("the Claude subscription", () => {
         return new Promise((resolve) => (question.input === "" && Number.isFinite(readyMs) ? setTimeout(() => resolve({ output: null }), readyMs) : undefined));
       },
       now: () => 0,
-      answerSeconds: () => 15,
+      answerSeconds: () => seconds,
       persist: async () => undefined,
       hasHostPermission: async () => true,
       maySendMail: async () => true,
@@ -244,6 +244,17 @@ describe("the Claude subscription", () => {
     await vi.advanceTimersByTimeAsync(1);
     // The time the user set is named, not what was left of it.
     expect(await failed).toMatchObject({ kind: "transient", message: "no answer within the 15 seconds set" });
+  });
+
+  it("hands over no mail when too little of the time is left for an answer", async () => {
+    for (const [seconds, readyMs, goes] of [[15, 10_001, false], [15, 10_000, true], [8, 4_001, false], [8, 4_000, true], [5, 2_501, false], [5, 2_500, true]] as const) {
+      const { ai, asked } = slowBridge(readyMs, seconds);
+      let reserved = 0;
+      const failed = failure(ai.score(point(), PROMPT, PAYLOAD, { beforeSend: async (checks) => (await checks(), (reserved += 1), true) }));
+      await vi.advanceTimersByTimeAsync(seconds * 1000);
+      expect(await failed).toMatchObject({ kind: "transient", message: `no answer within the ${seconds} seconds set` });
+      expect([asked.length, reserved], `${seconds} ${readyMs}`).toEqual(goes ? [2, 1] : [1, 0]);
+    }
   });
 
   it("looks no further for a bridge that is not there once the time is over", async () => {
