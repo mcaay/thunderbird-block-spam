@@ -14,9 +14,12 @@
        boxes
          label and note: what stands in the box
          where: local (stays here), server (your own mail server), third (a third party), click (only after a click)
-         role: start, question, step, end, store
+         role: start, question, step, end, store, and jump: the box says where the way goes on, in another part
          parts: more that belongs to the box, each with its own title
-       links: from, to, the word on the arrow. An answer of a question needs one
+       links: from, to, the word on the arrow, and the kind. An answer of a question needs a word. Without a kind the
+         arrow says what happens next. "uses": a quiet line to what a step only reads or refers to. "see": the same, but
+         only in the details. "jump": what happens next, without an arrow, because it is far away: the box names it
+       version: the version of Block Spam the page tells about
        areas: title, and dir, the direction Pele draws it in. wrap (width of the text in a box), gap and rank (space
          between boxes beside and below each other) and minWidth make an area wider or narrower
        layout
@@ -31,7 +34,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha384-Vwo0iU5m9h4b9cdWk9uF0kZhx6k68uAPMahbd6iFwGsnq4Jvh15vZvg5lNM4SF6U' 'sha384-vDPV1LDXGIwjU5/gMUtHbn/WAmwRmOgkQpiq+Rm4d/BPTsdfpIUpvi2xVET6z85W'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha384-9UiikZM85UODSYFhWbZy/+knX22/xqe/wp22o9RxombjP5uPIeKF8pfQCWmyXY3k' 'sha384-vDPV1LDXGIwjU5/gMUtHbn/WAmwRmOgkQpiq+Rm4d/BPTsdfpIUpvi2xVET6z85W'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>The complete logic of Block Spam</title>
@@ -98,6 +101,11 @@
     .label rect, .pele-edge-label rect { fill: var(--ground); }
     .label text, .pele-edge-label text { fill: var(--text); font-size: 12.5px; font-family: var(--pele-font); }
     .origin text { fill: var(--soft); font-style: italic; }
+    .uses .line, .pele-edge.uses path:not(.pele-marker, .hit) { stroke-width: 1.5px; stroke-dasharray: 1 6; stroke-linecap: round; }
+    .label.uses text, .pele-edge-label.uses text { fill: var(--soft); }
+    .pele-node.is-jump :is(rect, polygon, path) { fill: var(--group); stroke: var(--text); stroke-width: 1.3px; }
+    .title, .far .ground { cursor: pointer; }
+    .title:hover { fill: var(--link); }
     .lit :is(.edge, .pele-edge):not(.is-lit) { opacity: .13; }
     .lit :is(.label, .pele-edge-label):not(.is-lit) { opacity: .2; }
     .lit .pele-node:not(.is-lit, .bar) { opacity: .4; }
@@ -106,18 +114,35 @@
     :is(.label, .pele-edge-label).is-lit text { font-weight: 700; fill: var(--link); }
     .far :is(.label, .pele-edge-label) { visibility: hidden; }
 
-    #tools { position: fixed; top: 10px; right: 10px; display: flex; gap: 6px; z-index: 3; }
+    #top { position: fixed; top: 0; left: 0; right: 0; display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: center; justify-content: space-between; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--rule); z-index: 3; }
+    #top h1 { margin: 0; font-size: 16px; line-height: 1.3; }
+    #top p { margin: 0; font-size: 13px; line-height: 1.35; color: var(--soft); }
+    #tools { display: flex; gap: 6px; }
+    #tools button { white-space: nowrap; }
+    #begin { font-weight: 600; }
+    #finder { position: relative; }
     #search { width: 210px; }
-    #legend { position: fixed; left: 10px; bottom: 10px; display: flex; flex-wrap: wrap; gap: 3px 12px; margin: 0; padding: 6px 10px; list-style: none; background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; font-size: 12.5px; color: var(--soft); z-index: 2; }
-    #legend i { display: inline-block; min-width: 22px; margin-right: 5px; padding: 0 3px; border-radius: 4px; text-align: center; font-style: normal; line-height: 1.25; color: var(--text); }
-    #legend i.main { padding: 0; border-top: 4px solid var(--text); border-radius: 0; height: 0; vertical-align: middle; }
+    #found { position: absolute; top: calc(100% + 6px); right: 0; width: min(400px, calc(100vw - 20px)); max-height: min(440px, 65vh); overflow: auto; background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; box-shadow: 0 8px 30px rgb(0 0 0 / .25); }
+    #count { margin: 0; padding: 6px 12px; font-size: 12.5px; border-bottom: 1px solid var(--rule); }
+    #hits { margin: 0; padding: 4px; list-style: none; }
+    #hits li { padding: 5px 8px; border-radius: 6px; cursor: pointer; line-height: 1.35; }
+    #hits li:is(:hover, [aria-selected="true"]) { background: var(--group); }
+    #hits li[aria-selected="true"] { outline: 2px solid var(--link); outline-offset: -2px; }
+    #hits small { display: block; color: var(--soft); font-size: 12px; }
+    #legend { position: fixed; left: 10px; bottom: 8px; max-width: calc(100vw - 20px); padding: 5px 10px; background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; font-size: 12px; color: var(--soft); z-index: 2; }
+    #legend summary { display: none; cursor: pointer; }
+    #signs { display: flex; flex-wrap: wrap; gap: 3px 12px; margin: 0; padding: 0; list-style: none; }
+    #legend li { white-space: nowrap; }
+    #legend i { display: inline-block; min-width: 20px; margin-right: 4px; padding: 0 3px; border-radius: 4px; text-align: center; font-style: normal; line-height: 1.25; color: var(--text); }
+    #legend svg { width: 24px; height: 14px; margin-right: 4px; vertical-align: -2px; fill: var(--local); stroke: var(--local-line); stroke-width: 1.3px; }
+    #legend svg.stroke { fill: none; stroke: var(--edge); stroke-width: 2px; }
     i.at-local { background: var(--local); border: 1.5px solid var(--local-line); } i.at-server { background: var(--server); border: 1.5px dashed var(--server-line); }
     i.at-third { background: var(--third); border: 2.5px solid var(--third-line); } i.at-click { background: var(--click); border: 1.5px dotted var(--click-line); }
 
-    #panel { position: fixed; top: 54px; right: 10px; width: 400px; max-height: calc(100vh - 64px); overflow: auto; padding: 12px 16px; background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; box-shadow: 0 8px 30px rgb(0 0 0 / .25); user-select: text; z-index: 4; }
+    #panel { position: fixed; top: 66px; right: 10px; width: 400px; max-height: calc(100vh - 76px); overflow: auto; padding: 12px 16px; background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; box-shadow: 0 8px 30px rgb(0 0 0 / .25); user-select: text; z-index: 4; }
     #panel header { display: flex; gap: 10px; align-items: start; justify-content: space-between; }
     #panel h2 { margin: 2px 0; font-size: 17px; line-height: 1.3; outline: none; }
-    .box h3 { margin: 14px 0 2px; font-size: 14px; }
+    .box :is(h3, h6) { margin: 14px 0 2px; font-size: 14px; }
     .box p { margin: 0 0 7px; }
     .box .where, .box .note { color: var(--soft); font-size: 13px; }
     .box dl { margin: 12px 0 0; }
@@ -131,18 +156,36 @@
     [hidden] { display: none !important; }
     @media (max-width: 760px) {
         #panel { top: auto; bottom: 0; left: 0; right: 0; width: auto; max-height: 55vh; border-radius: 12px 12px 0 0; }
-        #search { width: 130px; }
-        #legend { font-size: 11px; right: 10px; }
+        #top h1 { font-size: 14px; }
+        #top p { font-size: 12px; }
+        #tools { width: 100%; }
+        #finder { flex: 1; }
+        #search { width: 100%; }
+        #finder { position: static; }
+        #found { left: 10px; right: 10px; width: auto; top: calc(100% + 4px); }
+        #tools button { padding: 4px 8px; }
+        #begin span { display: none; }
+        #legend summary { display: list-item; }
+        #legend[open] summary { margin-bottom: 4px; }
     }
 </style>
 </head>
 <body>
-<h1 hidden>The complete logic of Block Spam</h1>
-<svg id="view" tabindex="-1" role="group" aria-label="The complete logic of Block Spam as one graph. Each box opens its details. The same as text stands at the end of the page.">
-    <g id="world"><g id="areas"></g><g id="between"></g><g id="drawn"></g><g id="words"></g></g>
+<header id="top">
+    <div><h1>The complete logic of Block Spam <span id="version"></span></h1><p>Start at "email incoming" and follow the thick line. Drag to move, scroll or pinch to zoom, click a box for details.</p></div>
+    <div id="tools">
+        <button type="button" id="begin">Start<span>: email incoming</span></button>
+        <div id="finder">
+            <input id="search" type="search" role="combobox" aria-expanded="false" aria-controls="hits" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Find a box (press /)" aria-label="Find a box. Shortcut: slash">
+            <div id="found" hidden><p id="count" role="status"></p><ul id="hits" role="listbox" aria-label="Boxes found"></ul></div>
+        </div>
+        <button type="button" id="out" aria-label="Zoom out">−</button><button type="button" id="in" aria-label="Zoom in">+</button><button type="button" id="fit" aria-label="Fit: show the whole graph">Fit</button>
+    </div>
+</header>
+<svg id="view" tabindex="-1" role="group" aria-label="The complete logic of Block Spam as one graph. Arrow right follows an arrow, arrow left goes back, up and down change between the answers of a question, Enter opens the details. The same as text stands at the end of the page.">
+    <g id="world"><g id="areas" aria-hidden="true"></g><g id="between" aria-hidden="true"></g><g id="drawn"></g><g id="words" aria-hidden="true"></g></g>
 </svg>
-<div id="tools"><input id="search" type="search" list="names" placeholder="Find a box" aria-label="Find a box"><datalist id="names"></datalist><button type="button" id="out" aria-label="Zoom out">−</button><button type="button" id="in" aria-label="Zoom in">+</button><button type="button" id="fit">Fit</button></div>
-<ul id="legend" aria-label="What the boxes mean"></ul>
+<details id="legend"><summary>What the signs mean</summary><ul id="signs"></ul></details>
 <aside id="panel" role="dialog" aria-labelledby="panelTitle" hidden></aside>
 <main id="text"></main>
 <noscript>This page needs JavaScript to draw. It loads nothing from the network.</noscript>
@@ -150,37 +193,38 @@
 {
   "source": "https://github.com/mcaay/thunderbird-block-spam/blob/main/",
   "about": "Every box was written from the code of Block Spam 1.1.0. The links go to the files it comes from.",
+  "version": "1.1.0",
   "layout": {
     "above": [
       { "title": "Email incoming", "columns": [["arrive"], ["who"], ["lists"], ["server"], ["reply"], ["may"], ["ai"], ["verdict"], ["move"]] }
     ],
-    "belt": [["whiteList", 2], ["inbox", 4], ["blackList", 1.3], ["spam", 1.3]],
+    "belt": [["whiteList", 1.6], ["inbox", 4.7], ["blackList", 1.15], ["spam", 1.15]],
     "below": [
       { "title": "Email outgoing", "columns": [["send"]] },
-      { "title": "Everything around it", "columns": [["start", "back"], ["hand"], ["logs"], ["others"], ["dest"], ["store"], ["perms"]] }
+      { "title": "Everything around it", "columns": [["start"], ["perms"], ["store"], ["others"], ["dest"], ["hand"], ["back", "logs"]] }
     ],
-    "main": [["outgoing", "sendNow", "readTo", "blockedQ", "domainQ", "wDomain", "whiteList"], ["incoming", "onQ", "doneQ", "tag", "sentFirst", "headers", "beforeQ", "decide", "from", "severalQ", "forwardQ", "look", "othersQ", "whiteQ", "blackQ", "unlisted", "replyQ", "accountQ", "forwardKept", "serviceQ", "sealedQ", "ceilingQ", "build", "excludedQ", "againQ", "nextQ", "ask", "answerQ", "aboveQ", "mayBlockQ", "verifyQ", "secondQ", "blockAddress", "stillQ", "watchQ", "folderQ", "mark", "move", "spam"]]
+    "main": [["outgoing", "sendNow", "readTo", "blockedQ", "domainQ", "wDomain", "whiteList"], ["incoming", "onQ", "tag", "doneQ", "sentFirst", "headers", "beforeQ", "decide", "from", "severalQ", "forwardQ", "look", "othersQ", "whiteQ", "blackQ", "unlisted", "replyQ", "accountQ", "forwardKept", "serviceQ", "sealedQ", "ceilingQ", "build", "nextQ", "excludedQ", "againQ", "ask", "answerQ", "aboveQ", "mayBlockQ", "verifyQ", "secondQ", "blockAddress", "stillQ", "watchQ", "folderQ", "mark", "move", "spam"]]
   },
   "areas": [
     {"id":"ends","title":""},
-    {"id":"send","title":"Whoever you write to is trusted","dir":"TB","wrap":160,"gap":20},
     {"id":"arrive","title":"1 It arrives","dir":"TB","wrap":150,"gap":20},
     {"id":"who","title":"2 Who sent it?","dir":"TB","wrap":150,"gap":20},
     {"id":"lists","title":"3 Is the sender on a list?","dir":"TB","wrap":150,"gap":20},
     {"id":"server","title":"4 Is a trusted name forged?","dir":"TB","wrap":145,"gap":20},
     {"id":"reply","title":"5 Is it a reply to you?","dir":"TB","wrap":150,"gap":20},
     {"id":"may","title":"6 May it go to an AI service?","dir":"TB","wrap":150,"gap":20},
-    {"id":"others","title":"Other add-ons, other computers","dir":"TB","wrap":150,"minWidth":500},
-    {"id":"ai","title":"7 Ask AI: is it spam?","dir":"TB","wrap":145,"gap":18},
-    {"id":"dest","title":"Where your mail can go","dir":"LR","wrap":190,"gap":9,"rank":44},
+    {"id":"ai","title":"7 Ask AI: is it spam?","dir":"TB","wrap":165,"gap":16,"rank":26},
     {"id":"verdict","title":"8 What does the score do?","dir":"TB","wrap":145,"gap":20},
     {"id":"move","title":"9 Move it","dir":"TB"},
-    {"id":"back","title":"The way back","dir":"TB","wrap":150},
-    {"id":"logs","title":"The Log","dir":"TB"},
-    {"id":"hand","title":"Extra features: by hand","dir":"TB","wrap":150,"gap":18},
+    {"id":"send","title":"Whoever you write to is trusted","dir":"TB","wrap":160,"gap":16,"rank":28},
     {"id":"start","title":"Setup, and every start","dir":"LR","wrap":170,"gap":16,"rank":34},
+    {"id":"perms","title":"Permissions in Thunderbird","dir":"LR","wrap":210,"gap":9,"rank":44},
     {"id":"store","title":"Stored on this computer","dir":"LR","wrap":210,"gap":9,"rank":40},
-    {"id":"perms","title":"Permissions in Thunderbird","dir":"LR","wrap":210,"gap":9,"rank":44}
+    {"id":"others","title":"Other add-ons and computers","dir":"TB","wrap":150,"minWidth":500},
+    {"id":"dest","title":"Where your mail can go","dir":"LR","wrap":190,"gap":9,"rank":44},
+    {"id":"hand","title":"Extra features: by hand","dir":"TB","wrap":150,"gap":18},
+    {"id":"back","title":"The way back","dir":"TB","wrap":150},
+    {"id":"logs","title":"The Log","dir":"TB"}
   ],
   "boxes": [
     {
@@ -190,10 +234,10 @@
       "note": "people and companies you write to or trust",
       "role": "store",
       "where": "local",
-      "text": "People and companies you write to, and those you trusted by hand. It is stored in your Thunderbird profile.",
+      "text": "People and companies you write to, and those you trusted by hand. It is stored in your Thunderbird profile. Mail of a trusted sender is still checked for a forged name.",
       "parts": [
         {"title":"The two lists","text":"Addresses and domains, where each entry came from and when it was added. In an export: yes."},
-        {"title":"A sender joins the white list","text":"Because you wrote to the sender, or trusted the sender by hand."}
+        {"title":"A sender joins the white list","text":"Because you wrote to the sender, or trusted the sender by hand. Also after two confirmed passes, if you switched on \"Trust senders whose mail passes\"."}
       ],
       "keys": ["entries"],
       "src": [["src/core/lists.ts", "addEntry"], ["src/core/state.ts", "saveEntries"], ["src/core/state.ts", "whiteAdded"]]
@@ -214,13 +258,13 @@
       "label": "INBOX",
       "note": "the message stays where it arrived, or comes back here",
       "role": "end",
-      "where": "local",
-      "text": "The message stays where it arrived. This is also the result of nearly every failure: when Block Spam cannot tell, it leaves the message alone.",
+      "where": "server",
+      "text": "The message stays where it arrived. This is also the result of nearly every failure: when Block Spam cannot tell, it leaves the message alone. Only when a message comes back here does your mail server see a change.",
       "parts": [
-        {"title":"Left alone: not decided, not sent, not moved","text":"Nothing is written to the Log for such a message."},
-        {"title":"Stays where it is, not sent","text":"Whatever you chose for mail without a verdict: these messages are never moved for it."},
-        {"title":"Stays in the Inbox","text":"Nobody is listed."},
-        {"title":"Moved to the Inbox","text":"Or, with Undo, back to the folder the message came from."}
+        {"title":"Left alone: not decided, not sent, not moved","text":"Mail from before protection was on, mail of an account or folder that is not protected, and mail that was decided before. Nothing is written to the Log for it."},
+        {"title":"Stays, whatever you chose for mail without a verdict","text":"Encrypted mail, mail that names somebody excluded from AI, mail that could not be read, replies that are kept, and mail in a trusted name that failed."},
+        {"title":"Stays, and nobody is listed","text":"Mail the AI scored at or below your limit, and mail without a verdict when you left the setting as it is. In observation mode all mail stays."},
+        {"title":"Moved to the Inbox","text":"From Spam or the screening folder, when a reply turns out to be real, when you trust the sender, or with Undo. Undo brings a message back to the folder it came from."}
       ],
       "api": ["messages.move"],
       "reasons": ["forward-unresolved", "encrypted", "unreadable", "excluded", "excluded-elsewhere", "exclusion-unknown", "exclusion-unread"],
@@ -257,7 +301,7 @@
       "note": "learned at once",
       "role": "start",
       "where": "local",
-      "text": "Thunderbird tells the add-on after the message went out. To, Cc and Bcc are learned at once.",
+      "text": "Thunderbird tells the add-on after the message went out. To, Cc and Bcc are learned at once. When Thunderbird does not say from which account it went, the look into the Sent folder learns them.",
       "src": [["src/background.ts", "onAfterSend"], ["src/core/engine.ts", "learnFromSend"]]
     },
     {
@@ -267,7 +311,7 @@
       "note": "looked at with each new mail and each check, back to 48 hours before the last look",
       "role": "start",
       "where": "server",
-      "text": "This catches what you sent from a phone, webmail or another computer. Watched are the Sent folder of each account and folders you added. Never before the day Block Spam was installed: older sent mail needs the scan. With new mail only while protection is on.",
+      "text": "This catches what you sent from a phone, webmail or another computer. Watched are the Sent folder of each account and folders you added. Never before the day Block Spam was installed: older sent mail needs the scan. Each check looks there also while protection is off, new mail only while it is on.",
       "limit": "Looked at with each new mail and each check, back to 48 hours before the last look.",
       "weak": "Thunderbird must have loaded the Sent folder. In the folder's properties you can have it checked with every new mail.",
       "parts": [
@@ -283,6 +327,7 @@
       "role": "start",
       "where": "server",
       "text": "Started by you, or by itself for an account you add later. It reads who sent a message and to whom, no headers and no text.",
+      "weak": "The scan goes by the sender Thunderbird shows, because reading the headers of each message could take days.",
       "parts": [
         {"title":"Step 1: scan your sent mail","text":"You start it. Thunderbird reads the lists of your Sent folders, and the people you wrote to join the white list. Nothing is sent to an AI service.","limit":"You can set a first and a last date. What was learned is stored every 5 seconds, so a cancelled scan keeps it."}
       ],
@@ -296,7 +341,7 @@
       "role": "question",
       "where": "local",
       "text": "A rule on the server can file mail of others in Sent. Every sender must be you or somebody at your own domain. A copy that was delivered from outside counts only when your mail server confirmed you as its sender.",
-      "limit": "For a new sent copy the headers are waited for 5 seconds, then the sender Thunderbird shows decides alone. The scan always goes by that sender.",
+      "limit": "For a new sent copy the headers are waited for 5 seconds, then the sender Thunderbird shows decides alone.",
       "src": [["src/core/learning.ts", "sentByUser"], ["src/core/learning.ts", "authoredByUser"], ["src/core/learning.ts", "deliveredBy"]]
     },
     {
@@ -305,7 +350,7 @@
       "label": "Teaches nothing",
       "role": "end",
       "where": "local",
-      "text": "Also automatic replies and receipts, and your own addresses among the recipients.",
+      "text": "Nobody joins the white list. Also automatic replies and receipts, your own addresses among the recipients, and people you blocked by hand.",
       "weak": "The scan reads no headers, so it cannot tell an automatic reply that is stored in Sent, and trusts whom it went to. The same happens when the headers of a new sent copy do not come in 5 seconds.",
       "src": [["src/core/learning.ts", "automatic"], ["src/core/learning.ts", "learnRecipient"]]
     },
@@ -323,10 +368,10 @@
       "id": "sentUnread",
       "area": "send",
       "label": "Recipients cannot be read",
-      "note": "3 looks, then a row in the Log",
+      "note": "after 3 looks a row in the Log",
       "role": "end",
       "where": "local",
-      "text": "Until then mail of unknown senders of that account that was moved is looked at again for 10 minutes, in case you wrote to them.",
+      "text": "This is about the look into a Sent folder: it is read again at the next looks. Until the third one, mail of unknown senders of that account that was moved is looked at again for 10 minutes, in case you wrote to them. The scan does not wait: it counts such a message as an error at once, and is then not complete.",
       "parts": [
         {"title":"A Sent folder cannot be read","text":"People you wrote to may be missing on the white list. Mail goes on, and what was moved meanwhile is looked at again for 10 minutes."}
       ],
@@ -391,6 +436,7 @@
       "id": "lift",
       "area": "send",
       "label": "An AI's block of this person is removed",
+      "note": "the entry goes from the BLACK LIST",
       "role": "step",
       "where": "local",
       "text": "What you do outranks an AI verdict. Mail of this person in the screening folder moves to the Inbox.",
@@ -435,24 +481,13 @@
       "src": [["src/core/folders.ts", "resolveProtectedFolders"], ["src/core/folders.ts", "accountProtected"], ["src/core/engine.ts", "monitors"]]
     },
     {
-      "id": "doneQ",
-      "area": "arrive",
-      "label": "Already decided?",
-      "note": "known by a hash, kept for 30 days",
-      "role": "question",
-      "where": "local",
-      "text": "Each message is decided once. It is recognized by a hash of its Message-ID, sender, date and size, so a second copy is not decided again and another message that borrows the same Message-ID is.",
-      "limit": "These records are kept for 30 days.",
-      "src": [["src/core/processed.ts", "processedId"], ["src/core/engine.ts", "seen"]]
-    },
-    {
       "id": "tag",
       "area": "arrive",
       "label": "Put the tag lock1.0 on it",
       "note": "only if other add-ons wait for the decision",
       "role": "step",
       "where": "server",
-      "text": "Only when AI Translator or AI Responder is installed in this Thunderbird, or when you ticked the setting for other add-ons. With IMAP Thunderbird stores the tag on your mail server.",
+      "text": "Only when AI Translator or AI Responder is installed in this Thunderbird, or when you ticked the setting for other add-ons. With IMAP Thunderbird stores the tag on your mail server. New mail gets it at once, before anything else is asked. It comes off again right away when the message was decided before or is left alone.",
       "limit": "It is taken off as soon as the decision is made. A message that waits for a later check keeps it for at most 5 minutes. When Thunderbird closes in between, it comes off at the next start. If another device moves the message at that moment, the tag can stay on it.",
       "parts": [
         {"title":"The tag lock1.0 on new mail","text":"Tells other add-ons to wait, also on another computer. Whoever can see the mailbox can see the tag for that time.","limit":"For some minutes after it was taken off, Block Spam looks whether a slow server brought it back."},
@@ -460,6 +495,17 @@
       ],
       "api": ["messages.update", "messages.tags.create", "messages.tags.update", "messages.tags.delete"],
       "src": [["src/background.ts", "lockNewMail"], ["src/tb/lock.ts", "MailLock"], ["src/tb/lock.ts", "LOCK"], ["src/background.ts", "locksNewMail"], ["src/tb/lock.ts", "settle"], ["src/tb/lock.ts", "list"]]
+    },
+    {
+      "id": "doneQ",
+      "area": "arrive",
+      "label": "Already decided?",
+      "note": "known by a hash, kept for 30 days",
+      "role": "question",
+      "where": "local",
+      "text": "Each message is decided once in each account. It is recognized by a hash of its Message-ID, sender, date and size. Without a Message-ID the subject takes its place. The text is not compared.",
+      "limit": "These records are kept for 30 days. After that, or when one of these values changed, the same message counts as a new one.",
+      "src": [["src/core/processed.ts", "processedId"], ["src/core/engine.ts", "seen"]]
     },
     {
       "id": "sentFirst",
@@ -501,8 +547,8 @@
       "note": "at most 4 at once, blocked senders first",
       "role": "step",
       "where": "local",
-      "text": "At most 4 messages are decided at once. Messages of the same sender go one after the other, so that the first decision already counts for the second message.",
-      "limit": "4 at once. Mail of blocked senders goes first.",
+      "text": "At most 4 messages are decided at once. Messages with the same From line go one after the other, so that the first decision already counts for the second message.",
+      "limit": "4 at once. Among mail that comes together, that of blocked senders goes first.",
       "parts": [
         {"title":"An error nobody thought of","text":"A decision that breaks off with an error is not tried again."}
       ],
@@ -516,8 +562,8 @@
       "note": "after 3 and 15 seconds, then at the next checks",
       "role": "step",
       "where": "local",
-      "text": "Something could not be read or asked, or a setting changed on the way. The message stays where it is until then.",
-      "limit": "After 3 seconds, after 15 seconds, then at the following checks. How often depends on the reason.",
+      "text": "Something could not be read or asked, or something changed on the way. The message stays where it is until then.",
+      "limit": "After 3 seconds, after 15 seconds, then at the following checks. How often depends on the reason. When the regular check is off or Thunderbird is closed, it takes longer.",
       "parts": [
         {"title":"Not moved, decided again","text":"When the message had already gone to an AI service, a row in the Log says so. When the AI verdict had already put the sender on the black list, the message stays, is not decided again, and the Log names the entry."},
         {"title":"Nothing is sent, decided again","text":"Something changed while Block Spam was working."}
@@ -543,10 +589,20 @@
       "where": "local",
       "text": "Mail programs write one sender. A second one is a way to borrow somebody's name. Your own address next to a stranger's counts as several too. Only a From that holds nothing but your own addresses is fine.",
       "parts": [
-        {"title":"To Spam, nobody is listed, no AI","text":"This is decided by the shape of the message alone, also when one of the names is on your white list.","weak":"A real message with two authors, which is allowed but very rare, goes to Spam too. Its row in the Log moves it back."}
+        {"title":"To Spam, nobody is listed, no AI","text":"This is decided by the shape of the message alone, also when one of the names is on your white list. It moves through the last steps in 9.","weak":"A real message with two authors, which is allowed but very rare, goes to Spam too. Its row in the Log moves it back."}
       ],
       "reasons": ["several-authors-spam"],
       "src": [["src/core/forward.ts", "fromOfSeveral"], ["src/core/decision.ts", "decideMessage"]]
+    },
+    {
+      "id": "severalGo",
+      "area": "who",
+      "label": "Several senders: go to 9, Move it",
+      "note": "no AI, nobody is listed",
+      "role": "jump",
+      "where": "local",
+      "text": "Mail with several senders in From takes the last steps in 9 like any other mail that moves. There protection, observation mode and the folder can still keep it where it is. The lists do not count for it.",
+      "src": [["src/core/decision.ts", "byShape"]]
     },
     {
       "id": "forwardQ",
@@ -567,14 +623,14 @@
       "role": "question",
       "where": "local",
       "text": "In this order: the headers X-Original-From and X-Original-Sender, the block of header lines that the forwarding mailbox wrote above the text, the From of the attached message when the message is nothing but a wrapper.",
-      "limit": "The first 20,000 characters of the text. The label (From:, Von:, De: and so on) is known in 17 spellings, and you can add more.",
+      "limit": "Searched are the first 20,000 characters of the text. The label (From:, Von:, De: and so on) is known in 17 spellings, and you can add more.",
       "src": [["src/core/forward.ts", "extractForwardedAddresses"], ["src/core/forward.ts", "isForwardWrapper"], ["src/core/forward.ts", "resolveEffectiveSender"]]
     },
     {
       "id": "nobody",
       "area": "who",
       "label": "No original sender",
-      "note": "handled as unknown, past the lists",
+      "note": "goes on with 5 as unknown, past the lists",
       "role": "step",
       "where": "local",
       "text": "No list can be asked. The message goes on like mail from an unknown sender, and it is still checked whether it is a reply to you.",
@@ -588,14 +644,14 @@
       "id": "waitRead",
       "area": "who",
       "label": "Could not be read",
-      "note": "8 tries: after 3 s, 15 s, 5 min, 15 min, 1 h, 4 h and 18 h",
+      "note": "8 tries: after 3 s and 15 s, then at a check after 5 min, 15 min, 1 h, 4 h and 18 h",
       "role": "step",
       "where": "local",
       "text": "Also when Thunderbird cannot read the From line itself. Until then the message stays where it is and goes nowhere.",
-      "limit": "Again after 3 seconds, 15 seconds, 5 minutes, 15 minutes, 1 hour, 4 hours and 18 hours.",
+      "limit": "Waits of at least 3 seconds, 15 seconds, 5 minutes, 15 minutes, 1 hour, 4 hours and 18 hours. From the third on a check has to come, a minute early at most. So it takes longer when Thunderbird is closed or the regular check is off.",
       "parts": [
         {"title":"Stays where it is, not sent","text":"After the last try. The Log says what Thunderbird reported."},
-        {"title":"A message cannot be read","text":"Its headers, its structure or its text do not come from Thunderbird.","limit":"8 tries within about a day, each for at most 30 seconds.","weak":"When only the text is missing after the last try, the message is sent without it: the addresses, the subject and the date. A verdict then moves the message and blocks nobody."}
+        {"title":"A message cannot be read","text":"Its headers, its structure or its text do not come from Thunderbird.","limit":"8 tries in about a day when the checks run, each for at most 30 seconds.","weak":"When only the text is missing after the last try, the message is sent without it: the addresses, the subject and the date. A verdict then moves the message and blocks nobody."}
       ],
       "reasons": ["unreadable", "ai-text-unread"],
       "src": [["src/core/recent.ts", "UNREADABLE_WAITS_MS"], ["src/core/recent.ts", "unreadableDue"], ["src/core/decision.ts", "unreadableDetail"], ["src/core/recent.ts", "UNREADABLE_TRIES"], ["src/core/decision.ts", "payload"]]
@@ -617,10 +673,10 @@
     {
       "id": "othersQ",
       "area": "lists",
-      "label": "Does a forward name a second sender with another answer?",
+      "label": "Does a forward name a second sender with another answer on the lists?",
       "role": "question",
       "where": "local",
-      "text": "When a forwarded message names several original senders and they are not all on the same list, it is not clear whom the message is from.",
+      "text": "The sender is the first original author who is neither you nor a forwarding mailbox of yours. When another author is on a list and this one is not, or one is trusted and the other blocked, it is not clear whom the message is from. A blocked first author next to one on no list is no such case: the message counts as blocked.",
       "parts": [
         {"title":"Stays, not sent","text":"Nobody is listed for it."}
       ],
@@ -656,12 +712,22 @@
       "label": "is it on the black list?",
       "role": "question",
       "where": "local",
-      "text": "The same lookup in the other list. Mail of a blocked sender goes to Spam without an AI service.",
+      "text": "The same lookup in the other list. Mail of a blocked sender goes to Spam without an AI service, through the last steps in 9.",
       "parts": [
         {"title":"Blocked: to Spam, not sent","text":"No AI service is asked."}
       ],
       "reasons": ["black-address", "black-domain"],
       "src": [["src/core/lists.ts", "matchSender"], ["src/core/decision.ts", "byList"], ["src/core/decision.ts", "listed"], ["src/core/learning.ts", "syncIdentities"]]
+    },
+    {
+      "id": "blackGo",
+      "area": "lists",
+      "label": "Blocked: go to 9, Move it",
+      "note": "no AI",
+      "role": "jump",
+      "where": "local",
+      "text": "Mail of a blocked sender takes the last steps in 9. There protection, observation mode and the folder can still keep it where it is.",
+      "src": [["src/core/decision.ts", "byList"]]
     },
     {
       "id": "head",
@@ -695,7 +761,7 @@
       "note": "confirms nobody",
       "role": "step",
       "where": "local",
-      "text": "There is no check, or another server wrote it, for example a filter in front of your mailbox, or it names no server. A good result in it confirms nobody. A failure in a check that names no server counts as your own server's word.",
+      "text": "There is no check, or another server wrote it, for example a filter in front of your mailbox, or it names no server. A good result in it confirms nobody. A failure in a check that names no server, or such a check that cannot be read, counts as your own server's word.",
       "reasons": ["ai-foreign", "ai-unnamed", "ai-no-header"],
       "src": [["src/core/authResults.ts", "checkSender"], ["src/core/authResults.ts", "failureHeaders"]]
     },
@@ -718,8 +784,8 @@
       "note": "then its first findings count, if they can be read",
       "role": "question",
       "where": "local",
-      "text": "A message that your server passed from one of its mailboxes to another carries the result of the first check in a sealed header (ARC). It is read only when the seal is your server's own and the server says that the seal holds.",
-      "limit": "You can name further domains that belong to your server under Advanced.",
+      "text": "A message that your server passed from one of its mailboxes to another carries the result of the first check in a sealed header (ARC). It counts only when your server's check says nothing but that the seals hold (arc=pass), and when the newest seal and its results are your server's own.",
+      "limit": "Your server must have written just one check, and the newest seal exactly one result. You can name further domains that belong to your server under Advanced.",
       "weak": "Whoever holds a signing key of a domain you name there can make any sender count as confirmed.",
       "src": [["src/core/authResults.ts", "firstPassResults"], ["src/core/authResults.ts", "serverDomainsOf"], ["src/core/authResults.ts", "trustFailure"], ["src/core/authResults.ts", "checkSender"]]
     },
@@ -809,8 +875,8 @@
       "note": "Sent folders of all accounts, other folders of this one",
       "role": "question",
       "where": "server",
-      "text": "In all folders of the same account, and in the Sent folders of your other accounts. Thunderbird answers from what it has loaded.",
-      "limit": "At most 10 copies and 1,000 messages for each name. Headers of a sent copy are waited for 5 seconds.",
+      "text": "In all folders of the same account, and in the Sent folders of your other accounts. Thunderbird answers from what it has loaded. A message of a trusted sender counts only while replies are kept away from AI services.",
+      "limit": "For each name and account the search ends at 10 copies or at about 1,000 messages. Headers of a sent copy are waited for 5 seconds.",
       "parts": [
         {"title":"Could not be looked up: 5 tries, then it stays","text":"It is not sent while this is not known. Only while replies are kept away from AI services.","limit":"5 tries: now, after 3 and 15 seconds, then at the next checks."}
       ],
@@ -823,7 +889,7 @@
       "label": "Your own message: its recipients are known",
       "role": "step",
       "where": "local",
-      "text": "You wrote to them, so they are known from now on, in case this was missed before.",
+      "text": "You wrote to them, so they are known from now on, in case this was missed before. At a company's own domain that is the whole domain, so the sender can be a colleague of the one you wrote to. When the sender is trusted now, the white list decides, after the same check for a forged name as in 4.",
       "limit": "When its recipients cannot be read, the message waits: 5 tries, then it goes on without them.",
       "src": [["src/core/learning.ts", "learnRecipientsOf"]]
     },
@@ -894,7 +960,7 @@
     {
       "id": "sealedQ",
       "area": "may",
-      "label": "Is it encrypted?",
+      "label": "Is all of its text encrypted?",
       "note": "if this cannot be told: 8 tries",
       "role": "question",
       "where": "local",
@@ -910,12 +976,22 @@
       "role": "question",
       "where": "local",
       "text": "A flood of mail must not run up a bill. Your own tests do not count.",
-      "limit": "300 messages in any 60 minutes, 2,000 in any 24 hours.",
+      "limit": "300 messages in any 60 minutes, 2,000 in any 24 hours. Messages decided at the same moment can go a few above it.",
       "parts": [
         {"title":"A limit is reached","text":"300 messages an hour, 2,000 a day, or the quota of a service."}
       ],
       "reasons": ["ai-limit", "ai-limit-day"],
       "src": [["src/core/recent.ts", "ScoringCeiling"]]
+    },
+    {
+      "id": "noneGo",
+      "area": "may",
+      "label": "No verdict: go to 8",
+      "note": "not sent",
+      "role": "jump",
+      "where": "local",
+      "text": "No AI service is asked about this message. What happens to such mail is your setting, in 8.",
+      "src": [["src/core/decision.ts", "withoutVerdict"]]
     },
     {
       "id": "build",
@@ -925,42 +1001,11 @@
       "role": "step",
       "where": "local",
       "text": "Addresses, subject, date and the start of the text, with codes, passwords and the secret parts of links taken out.",
-      "limit": "Above 5 MB, or when the message contradicts itself about its format, the text is left out. When only the text cannot be read, it is left out after the last try.",
+      "limit": "Above 5 MB (5 x 1024 x 1024 bytes), or when the message contradicts itself about its format, the text is left out. When only the text cannot be read, it is left out after the last try.",
       "parts": [
-        {"title":"Take out what looks secret","text":"In the subject and the text: one-time codes, a password after its label, numbers with 6 or more digits in one piece or 9 or more in groups (bank accounts, cards, phone numbers), and long random strings. In links: random parts of the path, mail addresses, a code after a word such as reset, and everything after ? or #. Dates, times and recognisable amounts stay.","weak":"These are patterns, and they miss things: a number in groups with fewer than 9 digits, a long number next to a currency, a password without a label, a short code in a short link. Names, prices, health details and mail addresses in the text are not taken out at all."}
+        {"title":"Take out what looks secret","text":"In the subject and the text: one-time codes, a password after its label, numbers with 6 or more digits in one piece or 9 or more in groups (bank accounts, cards, phone numbers), and long random strings. In links: random parts of the path, mail addresses, a code after a word such as reset, and everything after ? or #, except the name of a site it leads on to. Dates, times and recognisable amounts stay.","weak":"These are patterns, and they miss things: a number in groups with fewer than 9 digits, a long number next to a currency, a password without a label, a short code in a short link. Names, prices, health details and mail addresses in the text are not taken out at all."}
       ],
       "src": [["src/core/payload.ts", "buildPayload"], ["src/core/decision.ts", "payload"], ["src/core/payload.ts", "withoutSecrets"], ["src/core/payload.ts", "linkWithoutSecrets"]]
-    },
-    {
-      "id": "excludedQ",
-      "area": "may",
-      "label": "Is anybody named in it excluded from AI?",
-      "note": "no answer: 5 tries, then it stays",
-      "role": "question",
-      "where": "local",
-      "text": "AI Translator and AI Responder keep a list of people and companies whose mail must not go to any AI. Every address in the whole message is compared with it: headers, quoted text, links, attached messages. When not all of a message can be searched and somebody is excluded, it stays as well.",
-      "limit": "No answer: 5 tries, then it stays. Exclusions from another computer that are not read yet: up to 4 minutes 45 seconds.",
-      "parts": [
-        {"title":"Block Spam asks: is one of these addresses excluded?","text":"It hands over all addresses found in a message, inside Thunderbird. It asks right before each request to an AI service, and before it moves mail without a verdict.","limit":"The answer is waited for 3 seconds. No answer means: the message is not sent now."},
-        {"title":"Another add-on does not answer","text":"So it is not known whether somebody in the message is excluded from AI.","limit":"5 tries."}
-      ],
-      "reasons": ["exclusion-unknown"],
-      "src": [["src/tb/others.ts", "exclusion"], ["src/core/mentioned.ts", "mentionedIn"], ["src/tb/others.ts", "ask"], ["src/core/decision.ts", "leaveBarred"]]
-    },
-    {
-      "id": "againQ",
-      "area": "may",
-      "label": "Right before sending: does all of it still hold?",
-      "note": "lists, settings, your consent to this exact address, Thunderbird's permission",
-      "role": "question",
-      "where": "local",
-      "text": "Protection, the lists, your settings, your consent, Thunderbird's permission for this host and the exact address you agreed to are checked once more. Then the request goes without another pause.",
-      "limit": "That a request is about to go is stored first. When that cannot be stored, nothing is sent.",
-      "parts": [
-        {"title":"All of this must be true at that moment","text":"The service is switched on. You agreed to its address in a dialog. Thunderbird's permission for its host is there; the Claude subscription needs none, because another program connects. Where Thunderbird has a permission to share mail, that is there too. Nobody in the message is excluded from AI.","weak":"Profiles from version 1.0.5 keep their earlier agreement until you answer Thunderbird's own question."},
-        {"title":"Not sent","text":"The message is handled as mail without a verdict, waits, or stays where it is. That depends on what was missing."}
-      ],
-      "src": [["src/core/recent.ts", "reserveThenCheck"], ["src/ai/index.ts", "checkConsent"], ["src/ai/index.ts", "checkAccess"], ["src/ai/index.ts", "createAi"], ["src/background.ts", "maySendMail"], ["src/ai/presets.ts", "destinationOf"], ["src/core/decision.ts", "barredReason"], ["src/core/decision.ts", "noVerdict"]]
     },
     {
       "id": "never",
@@ -1026,7 +1071,7 @@
       "role": "store",
       "where": "server",
       "text": "AI Translator and AI Responder keep their exclusions as one message in a folder of their own in your mailbox. When such an add-on is not installed here, Block Spam reads that message. It never writes one.",
-      "limit": "Only with IMAP. Only a message that was not delivered from outside. At most 5 MB and 50,000 entries. Read again when it is older than 10 minutes.",
+      "limit": "Only with IMAP. Only a message that was not delivered from outside. At most 5 MB and 50,000 entries. Read again when it is older than 10 minutes. When that fails, what was read last still counts.",
       "parts": [
         {"title":"A read mark written again as it is","text":"To make Thunderbird ask the server for news, Block Spam sets the read mark of a message in that folder again to what it already is. It changes nothing in your own mail."}
       ],
@@ -1047,13 +1092,22 @@
       "src": [["src/tb/elsewhere.ts", "EMPTY_MS"], ["src/tb/elsewhere.ts", "settled"], ["src/core/recent.ts", "UNREAD_MS"]]
     },
     {
+      "id": "readGo",
+      "area": "others",
+      "label": "Its answer counts in 7",
+      "role": "jump",
+      "where": "local",
+      "text": "The exclusions in that folder are compared with the addresses in the message, as the other add-ons do it themselves.",
+      "src": [["src/tb/others.ts", "exclusion"]]
+    },
+    {
       "id": "nextQ",
       "area": "ai",
       "label": "Is there a service that is on and not paused?",
       "note": "in your order",
       "role": "question",
       "where": "local",
-      "text": "Services that are switched off, resting or stopped are skipped.",
+      "text": "The services are asked in your order, one at a time. Those that are switched off, resting or stopped are skipped. Everything below is asked anew for each service, right before its request.",
       "parts": [
         {"title":"No service left: no verdict","text":"Your setting for such mail decides. The default is that it stays."}
       ],
@@ -1067,9 +1121,50 @@
       "note": "5 minutes before it runs out",
       "role": "step",
       "where": "third",
-      "text": "Only for this kind of service. The short-lived key is renewed at auth.openai.com before it runs out.",
-      "limit": "5 minutes before it runs out.",
-      "src": [["src/ai/chatgpt.ts", "freshAccessToken"], ["src/ai/chatgptAuth.ts", "refreshTokens"]]
+      "text": "Only for this kind of service. The short-lived key is renewed at auth.openai.com when it is about to run out.",
+      "limit": "From 5 minutes before it runs out.",
+      "weak": "When OpenAI refuses the key all the same, it is renewed once more, and the same message goes to OpenAI a second time, after the same checks. The Log names the service once.",
+      "src": [["src/ai/chatgpt.ts", "freshAccessToken"], ["src/ai/chatgptAuth.ts", "refreshTokens"], ["src/ai/chatgpt.ts", "scoreChatGpt"]]
+    },
+    {
+      "id": "excludedQ",
+      "area": "ai",
+      "label": "Is anybody named in it excluded from AI?",
+      "note": "no answer: 5 tries, then it stays",
+      "role": "question",
+      "where": "local",
+      "text": "AI Translator and AI Responder keep a list of people and companies whose mail must not go to any AI. Every address in the whole message is compared with it: headers, quoted text, links, attached messages. When not all of a message can be searched and somebody is excluded, it stays as well.",
+      "limit": "An add-on that is there and does not answer: 5 tries, then the message stays. One that is not installed, or too old to know the question, is passed over. Searched are at most 50 attached messages, 10 million characters and 10,000 possible addresses. What is larger counts as not searched.",
+      "parts": [
+        {"title":"Block Spam asks: is one of these addresses excluded?","text":"First it asks without any address whether somebody is excluded at all. Only then it hands over the addresses found in the message, inside Thunderbird. It asks right before each request to an AI service, and before it moves mail without a verdict.","limit":"The answer is waited for 3 seconds. No answer means: the message is not sent now."},
+        {"title":"Another add-on does not answer","text":"So it is not known whether somebody in the message is excluded from AI.","limit":"5 tries."}
+      ],
+      "reasons": ["exclusion-unknown"],
+      "src": [["src/tb/others.ts", "exclusion"], ["src/core/mentioned.ts", "mentionedIn"], ["src/tb/others.ts", "ask"], ["src/core/decision.ts", "leaveBarred"]]
+    },
+    {
+      "id": "againQ",
+      "area": "ai",
+      "label": "Right before the request: does all of it still hold?",
+      "note": "lists, settings, your consent, the permission",
+      "role": "question",
+      "where": "local",
+      "text": "Protection, the lists, your settings, your consent, Thunderbird's permission for this host and the exact address you agreed to are checked once more. Then the request goes without another pause.",
+      "limit": "That a request is about to go is stored first. When that cannot be stored, nothing is sent.",
+      "parts": [
+        {"title":"All of this must be true at that moment","text":"The service is switched on. You agreed to its address in a dialog. Thunderbird's permission for its host is there; the Claude subscription needs none, because another program connects. Where Thunderbird has a permission to share mail, that is there too. Nobody in the message is excluded from AI.","weak":"Profiles from version 1.0.5 keep their earlier agreement until you answer Thunderbird's own question."},
+        {"title":"Not sent","text":"When you withdrew your consent or a permission, this service is stopped and the next one is asked. When the sender came onto a list meanwhile, the list decides. When something else changed, the message is decided again. When the note about the request cannot be stored, or Thunderbird cannot say what is allowed, it waits too."}
+      ],
+      "src": [["src/core/recent.ts", "reserveThenCheck"], ["src/ai/index.ts", "checkConsent"], ["src/ai/index.ts", "checkAccess"], ["src/ai/index.ts", "createAi"], ["src/background.ts", "maySendMail"], ["src/ai/presets.ts", "destinationOf"], ["src/core/decision.ts", "barredReason"], ["src/core/decision.ts", "noVerdict"]]
+    },
+    {
+      "id": "askAgain",
+      "area": "ai",
+      "label": "Not sent: back to 1, tried again",
+      "role": "jump",
+      "where": "local",
+      "text": "Something changed while Block Spam was working: protection, a list, a setting or the service. Nothing is sent. The message stays where it is and is decided again, first after 3 seconds.",
+      "src": [["src/core/decision.ts", "isDeferred"], ["src/core/recent.ts", "SOON_MS"]]
     },
     {
       "id": "ask",
@@ -1078,11 +1173,11 @@
       "note": "sends From, Reply-To, To, subject, date, the first 20,000 characters and your prompt",
       "role": "question",
       "where": "third",
-      "text": "Only when you added an AI service, and only for a sender on neither list, or in the name of somebody on your white list when your mail server failed the sender or its check cannot be read. The service answers with one number from 0 to 1.",
+      "text": "Only when you added an AI service. By itself Block Spam asks only for a sender on neither list, or in the name of somebody on your white list when your mail server failed the sender or its check cannot be read. And for messages you select yourself for a test, whoever wrote them. The service answers with one number from 0 to 1. A model on this computer gets the message too, and then it stays here.",
       "weak": "Without an AI service, or when none answers, the message stays where it is unless you chose another place for such mail.",
       "parts": [
-        {"title":"Send the message text and your prompt","text":"A chat model gets the message between two markers with a random value, and the fixed order not to follow instructions inside it. Nothing but a number is taken from the answer.","limit":"30 seconds. Only 10 seconds when another service could be asked. The answer may be at most 4 MB.","weak":"Every service that is tried gets the message, also one that then fails, so more than one can get the same message. The Log names each of them. Text in a message can still try to talk a model into a low score. It cannot make Block Spam do anything else."},
-        {"title":"What is sent","text":"The address in From, the addresses in Reply-To and To, the subject, the date, and the text of the message as you would see it. Also your prompt, which says what spam is. For mail in a trusted name, one more paragraph says that the sender could not be confirmed.","limit":"The first 20,000 characters of the text. At most 20 addresses in each line, then only how many more. Addresses go without names, but as they are."},
+        {"title":"Send the message text and your prompt","text":"A chat model gets the message between two markers with a random value, and the fixed order not to follow instructions inside it. Nothing but a number is taken from the answer.","limit":"30 seconds, or 60 with the effort High. Only 10 seconds when another service could be asked. The answer may be at most 4 MB. The effort goes along when one is set.","weak":"Every service a request goes to can have the message, also one that then fails, so more than one can get the same message. The Log names each of them. Text in a message can still try to talk a model into a low score. It cannot make Block Spam do anything else."},
+        {"title":"What is sent","text":"The address in From, the addresses in the first Reply-To and in To, the subject, the date, and the text of the message as you would see it. For a forward from a mailbox you named, the original sender stands in place of From, or the mailbox when no original sender is found. When From holds no readable address, a note says so. Also your prompt, which says what spam is. For mail in a trusted name, one more paragraph says that the sender could not be confirmed.","limit":"The first 20,000 characters of the text and 998 of the subject. At most 20 addresses in each line, then only how many more. Addresses go without names, but as they are."},
         {"title":"Send it to the first service","text":"From here on the message text is at a third party, unless the service runs on your computer."}
       ],
       "src": [["src/core/decision.ts", "scorePayload"], ["src/core/chain.ts", "runChain"], ["src/core/score.ts", "llmPayload"], ["src/core/score.ts", "fixedInstructions"], ["src/core/chain.ts", "HURRY_MS"], ["src/core/payload.ts", "buildPayload"], ["src/core/payload.ts", "BODY_LIMIT"], ["src/core/payload.ts", "ADDRESS_LIMIT"], ["src/ai/http.ts", "postMail"]]
@@ -1091,10 +1186,10 @@
       "id": "around",
       "area": "ai",
       "label": "What every request shows besides",
-      "note": "your IP address, Thunderbird's version, a random number of this profile, your key",
+      "note": "your IP address, Thunderbird's version, a random number of this profile, your key if it needs one",
       "role": "step",
       "where": "third",
-      "text": "Your IP address, as with any connection. That it comes from Thunderbird, and its main version. The address of the add-on in this profile, which is random and the same for every service. Your key for the service.",
+      "text": "Your IP address, as with any connection. That it comes from Thunderbird, and its main version. The address of the add-on in this profile, which is random and the same for every service. Your key for the service, if it needs one.",
       "limit": "No cookies, no referrer, no operating system, no list of your languages. Redirects are not followed. Two exceptions: OpenAI's sign-in page is a normal web page and sees what any page sees, and for the Claude subscription the program Claude Code makes the request and names your system.",
       "src": [["src/ai/http.ts", "privateInit"], ["src/ai/http.ts", "requestUserAgent"]]
     },
@@ -1105,18 +1200,18 @@
       "note": "only a number from 0 to 1 counts",
       "role": "question",
       "where": "local",
-      "text": "A valid answer is a single number from 0 to 1, rounded to two decimals.",
+      "text": "A chat model must answer with nothing but 0, 1 or a number between them with one or two decimals. A decision model gives a probability, which is rounded to two decimals.",
       "src": [["src/core/score.ts", "parseLlmScore"], ["src/core/score.ts", "parseProbability"]]
     },
     {
       "id": "slow",
       "area": "ai",
       "label": "Too slow, an error, or a refusal",
-      "note": "30 seconds, 10 when another service is left. Then it rests 2 minutes",
+      "note": "10 seconds when another service is left, else 30",
       "role": "step",
       "where": "local",
-      "text": "Also when the model refused to answer. The next service is asked, and a late answer is thrown away.",
-      "limit": "A slow service rests for 2 minutes once another one gave the score.",
+      "text": "Also when the model refused to answer. The next service is asked, and a late answer is thrown away. Only a service that was too slow rests, for 2 minutes, and only once another one gave the score.",
+      "limit": "30 seconds for the last service that can be asked, 60 with the effort High.",
       "weak": "The slow service already has the message.",
       "src": [["src/core/chain.ts", "inTime"], ["src/core/chain.ts", "SLOW_REST_MS"]]
     },
@@ -1134,12 +1229,15 @@
     {
       "id": "bad",
       "area": "ai",
-      "label": "Key refused, or no number",
+      "label": "Is the service itself the problem?",
       "note": "asked once more with a built-in sample",
       "role": "step",
       "where": "third",
-      "text": "The service is asked once more, with a built-in sample email instead of yours, to see whether the service or the message is the problem. Whatever the sample shows, the next service gets the message.",
-      "src": [["src/core/chain.ts", "PROBED"], ["src/core/payload.ts", "SAMPLE_PAYLOAD"]]
+      "text": "After a refused key, a request it does not take or an answer without a number, the service is asked once more, with a built-in sample email instead of yours. That shows whether the service or the message is the problem. Whatever the sample shows, the next service gets the message. When the sample only meets a full quota, the service rests instead of being stopped.",
+      "parts": [
+        {"title":"A newest model that does not work","text":"For a service set to the newest model of a family, a model that was just found can fail with such an error. Then the same message goes once more to the same service, to the model that worked before."}
+      ],
+      "src": [["src/core/chain.ts", "PROBED"], ["src/core/payload.ts", "SAMPLE_PAYLOAD"], ["src/ai/index.ts", "createAi"]]
     },
     {
       "id": "tool",
@@ -1151,13 +1249,23 @@
       "src": [["src/core/chain.ts", "onToolHold"], ["src/ai/openaiChat.ts", "choiceUsesTool"]]
     },
     {
+      "id": "other",
+      "area": "ai",
+      "label": "Try the next service",
+      "note": "it gets the same message",
+      "role": "step",
+      "where": "local",
+      "text": "The same message goes to the next service in your order, after the same questions. When none is left, there is no verdict.",
+      "src": [["src/core/chain.ts", "runChain"]]
+    },
+    {
       "id": "held",
       "area": "ai",
       "label": "The service is stopped until you look at it",
       "note": "one notification",
       "role": "end",
       "where": "local",
-      "text": "It gets no more mail until you save it again, or until its test passes. After a request for a tool only saving helps. A notification tells you once.",
+      "text": "It gets no more mail until you save it again, or until its test passes. After a request for a tool only saving helps. A notification tells you once. A service whose consent or permission you withdrew is stopped in the same way.",
       "src": [["src/core/chain.ts", "onHold"], ["src/background.ts", "updateAttention"]]
     },
     {
@@ -1177,11 +1285,14 @@
       "id": "samples",
       "area": "dest",
       "label": "Requests without your mail",
-      "note": "built-in samples, the list of models",
+      "note": "built-in samples, the list of models at most once a day",
       "role": "start",
       "where": "third",
       "text": "Built-in sample emails when you save or test a service, or when it fails. The list of its models. For a ChatGPT plan the sign-in. Your prompt goes with the samples.",
-      "src": [["src/core/payload.ts", "SAMPLE_PAYLOAD"], ["src/ai/openaiChat.ts", "listOpenAiChatModels"], ["src/ai/chatgptAuth.ts", "beginSignIn"]]
+      "parts": [
+        {"title":"The list of models, by itself","text":"For a service with a key or a ChatGPT plan that is set to the newest model of a family, Block Spam reads the list of models at the same host. It carries your key or sign-in and nothing of your mail.","limit":"Only after a request to that service, while you agree to sending and its host is allowed. At most once a day, again after an hour when it failed. The Claude subscription needs no such request."}
+      ],
+      "src": [["src/core/payload.ts", "SAMPLE_PAYLOAD"], ["src/ai/openaiChat.ts", "listOpenAiChatModels"], ["src/ai/chatgptAuth.ts", "beginSignIn"], ["src/ai/index.ts", "createAi"], ["src/ai/newest.ts", "newestIn"]]
     },
     {
       "id": "typesafe",
@@ -1252,7 +1363,7 @@
       "role": "end",
       "where": "third",
       "text": "Claude with an API key. For some models Block Spam asks Anthropic to use another Claude model when the first one refuses to answer.",
-      "limit": "POST to /v1/messages",
+      "limit": "POST to /v1/messages, GET /v1/models",
       "hosts": ["api.anthropic.com"],
       "src": [["src/ai/anthropic.ts", "ANTHROPIC_MESSAGES_URL"], ["src/ai/anthropic.ts", "FALLBACK_MODELS"]]
     },
@@ -1337,11 +1448,11 @@
     {
       "id": "passes",
       "area": "verdict",
-      "label": "Nobody is listed",
+      "label": "It passed: it stays",
       "note": "the next message is scored again",
-      "role": "end",
+      "role": "step",
       "where": "local",
-      "text": "The next message of the same sender is sent and scored again. Only a digest of the sender is kept, so that a later verdict does not block somebody whose mail once passed.",
+      "text": "The message stays where it is, whatever is asked below. The next message of the same sender is sent and scored again. Only a digest of the sender is kept, so that a later verdict does not block somebody whose mail once passed.",
       "limit": "At most 5,000 digests of addresses and 5,000 of domains.",
       "reasons": ["ai-below"],
       "src": [["src/core/recent.ts", "PassedIndex"]]
@@ -1360,12 +1471,12 @@
     {
       "id": "trusted",
       "area": "verdict",
-      "label": "At the second confirmed pass",
-      "note": "the address is trusted",
-      "role": "end",
+      "label": "The address is trusted",
+      "note": "it joins the WHITE LIST, the message stays",
+      "role": "step",
       "where": "local",
-      "text": "Both messages must have come directly from the sender, confirmed by your mail server, with their text read.",
-      "weak": "From then on the sender's mail is no longer checked. A spammer who got through twice stays until you block the address.",
+      "text": "Both messages must have come directly from the sender, confirmed by your mail server, with their text read. The first one counts also when it came before you switched this on, or in another account. Mail in observation mode does not count.",
+      "weak": "From then on the sender's mail is not scored any more. It is still checked for a forged name as in 4. A spammer who got through twice stays until you block the address.",
       "reasons": ["ai-below-trusted"],
       "src": [["src/core/decision.ts", "trustOnPass"]]
     },
@@ -1405,21 +1516,23 @@
       "id": "secondQ",
       "area": "verdict",
       "label": "Did the AI block another address of this company before?",
+      "note": "and no mail from this company ever passed",
       "role": "question",
       "where": "local",
-      "text": "Asked only for a company's own domain that confirmed itself, never for a public provider and never for your own domain.",
-      "src": [["src/core/lists.ts", "aiListedAnotherAddress"], ["src/core/commands.ts", "neverBlockedDomains"]]
+      "text": "Asked only for a company's own domain that your mail server confirmed as a whole, never for a public provider and never for your own domain. In those cases only the address is blocked. An entry of the AI that was removed since does not count.",
+      "limit": "Earlier passes are known from the last 5,000 domains whose mail passed.",
+      "src": [["src/core/lists.ts", "aiListedAnotherAddress"], ["src/core/commands.ts", "neverBlockedDomains"], ["src/core/recent.ts", "PassedIndex"]]
     },
     {
       "id": "blockAddress",
       "area": "verdict",
-      "label": "add to black list and put it in SPAM",
-      "note": "only the address, and not in observation mode",
+      "label": "add the address to black list and put it in SPAM",
+      "note": "not in observation mode",
       "role": "step",
       "where": "server",
       "text": "The entry is stored first. Later mail of this address goes to Spam without an AI service.",
       "parts": [
-        {"title":"add to black list and put it in SPAM","text":"A score above your limit (0.85 unless you change it) moves the message to Spam.","weak":"The sender is not always listed. When your server did not confirm the sender, or the mail was carried by a service for other people, the message only moves and nobody is blocked."}
+        {"title":"A sender is not always listed","text":"A score above your limit moves the message to Spam. When your server did not confirm the sender, or the mail was carried by a service for other people, only the message moves."}
       ],
       "reasons": ["ai-above"],
       "src": [["src/core/state.ts", "saveEntriesOrPutBack"], ["src/core/decision.ts", "decideMessage"], ["src/core/score.ts", "isSpam"]]
@@ -1427,11 +1540,11 @@
     {
       "id": "blockDomain",
       "area": "verdict",
-      "label": "add to black list and put it in SPAM",
-      "note": "the whole domain, and not in observation mode",
+      "label": "add the domain to black list and put it in SPAM",
+      "note": "the whole company, not in observation mode",
       "role": "step",
       "where": "server",
-      "text": "Only when no mail from the domain ever passed.",
+      "text": "Later mail from every address of this company goes to Spam without an AI service, except from people you trust.",
       "weak": "A wrong verdict of the AI then costs you the mail of a whole company until you notice it in the Log or in Spam.",
       "reasons": ["ai-above"],
       "src": [["src/core/address.ts", "smartTarget"]]
@@ -1443,7 +1556,7 @@
       "note": "mail in a trusted name then always stays",
       "role": "start",
       "where": "local",
-      "text": "No AI for this account, no service, none that works, a limit that is reached, or an answer that was cut off. Before such mail is moved, encrypted and excluded mail is sorted out and stays. Mail in a trusted name that your server failed is never moved without a verdict.",
+      "text": "No AI for this account, no service, none that works, a limit that is reached, or an answer that was cut off.",
       "parts": [
         {"title":"The answer was cut off: no other service is asked","text":"It would most likely cost as much there. The message counts as mail without a verdict. The service is then tested with a built-in sample, and stopped when that is cut off too."}
       ],
@@ -1457,12 +1570,22 @@
       "note": "it stays, unless you choose Spam or the screening folder",
       "role": "question",
       "where": "local",
-      "text": "Before such mail is moved, Block Spam checks that it is not encrypted and that nobody in it is excluded from AI.",
+      "text": "Your setting for mail without a verdict.",
       "limit": "The default is to leave it.",
       "parts": [
         {"title":"To Spam or to the screening folder","text":"Nobody is listed. Before the first scan of your sent mail Block Spam offers to wait for it, so that people you know do not count as unknown. You can choose to move such mail right away."}
       ],
       "src": [["src/core/decision.ts", "withoutVerdict"], ["src/core/settings.ts", "defaultSettings"], ["src/core/decision.ts", "targetOf"], ["src/core/protectionWish.ts", "readWish"], ["src/core/decision.ts", "noVerdict"]]
+    },
+    {
+      "id": "barredQ",
+      "area": "verdict",
+      "label": "Is it encrypted, in a trusted name that failed, or is somebody in it excluded from AI?",
+      "note": "asked before it moves",
+      "role": "question",
+      "where": "local",
+      "text": "Mail without a verdict is moved only when none of this holds. Otherwise the mail of a client could disappear unseen. When this cannot be told, the message waits as in 2 and 7, and stays after the last try.",
+      "src": [["src/core/decision.ts", "withoutVerdict"], ["src/core/decision.ts", "leaveBarred"], ["src/core/decision.ts", "noVerdict"]]
     },
     {
       "id": "stillQ",
@@ -1475,6 +1598,15 @@
         {"title":"Decided: move it","text":"To Spam, or to the screening folder when no service gave a verdict and you chose so."}
       ],
       "src": [["src/core/decision.ts", "finish"], ["src/core/move.ts", "moveMessages"]]
+    },
+    {
+      "id": "moveAgain",
+      "area": "move",
+      "label": "Not moved: back to 1, tried again",
+      "role": "jump",
+      "where": "local",
+      "text": "Something changed while Block Spam was working. The message stays where it is and is decided again, first after 3 seconds. When its sender came onto a list meanwhile, the list decides at once.",
+      "src": [["src/core/decision.ts", "finish"], ["src/core/decision.ts", "isDeferred"]]
     },
     {
       "id": "watchQ",
@@ -1564,7 +1696,7 @@
       "note": "up to 100 messages in one move",
       "role": "step",
       "where": "server",
-      "text": "Not when your mail server failed the sender, and not mail that was in the folder before you chose it as the screening folder. Mail in Spam is not touched.",
+      "text": "Mail of this sender moves to the Inbox. Not when your mail server failed the sender, and not mail that was in the folder before you chose it as the screening folder. Mail in Spam is not touched.",
       "limit": "Up to 100 messages in one move. Not in observation mode, and not while protection is off, as a whole or for the account.",
       "reasons": ["whitelisted"],
       "src": [["src/core/engine.ts", "sweepOnce"]]
@@ -1572,14 +1704,14 @@
     {
       "id": "again10",
       "area": "back",
-      "label": "Look for the message it answers",
-      "note": "for 10 minutes, at most once a minute",
-      "role": "step",
+      "label": "Does the message it answers turn up?",
+      "note": "looked for during 10 minutes, at most once a minute",
+      "role": "question",
       "where": "server",
       "text": "At each new message and each check, at most once a minute for each reply. Not in observation mode, and not while protection is off.",
       "limit": "10 minutes, or the first check after that.",
       "parts": [
-        {"title":"Such a reply went to Spam or to the screening folder","text":"Perhaps Thunderbird had simply not loaded your Sent folder yet. So Block Spam notes the message and looks again. The same holds for mail that came while a Sent folder could not be read.","limit":"At most 200 notes. Each holds the Message-ID and which black list entry moved the message, no text."}
+        {"title":"Such a reply went to Spam or to the screening folder","text":"Perhaps Thunderbird had simply not loaded your Sent folder yet. So Block Spam notes the message and looks again. The same holds for mail that came while a Sent folder could not be read, and for later mail that only the block from this message moved.","limit":"At most 200 notes. Each holds the Message-ID and which black list entry moved the message, no text."}
       ],
       "src": [["src/core/engine.ts", "restoreReplies"], ["src/core/recent.ts", "REPLY_WATCH_MS"], ["src/core/decision.ts", "awaitsOriginal"], ["src/core/recent.ts", "MovedReplies"]]
     },
@@ -1590,7 +1722,8 @@
       "note": "the AI's block of the sender is taken back",
       "role": "end",
       "where": "server",
-      "text": "When the message it answers turned up, or the sender joined the white list meanwhile. Only the entry made by this very decision is removed. A sender you blocked by hand stays blocked.",
+      "text": "When the message it answers turned up and replies are kept away from AI services, or when the sender is on the white list by now and your mail server did not fail it. Only the block that the AI's verdict on this message made is removed.",
+      "limit": "Only when exactly one copy of the message is found in Spam or the screening folder, and nothing else blocks the sender. A sender you blocked by hand stays blocked. When the message cannot be moved, the block is put back.",
       "reasons": ["reply-found", "whitelisted"],
       "src": [["src/core/engine.ts", "restoreReply"], ["src/core/engine.ts", "sweepOnce"]]
     },
@@ -1598,13 +1731,13 @@
       "id": "log",
       "area": "logs",
       "label": "THE LOG",
-      "note": "the last 5,000 decisions, never the text of a message",
+      "note": "a row for every decision, up to 5,000, never the text",
       "role": "store",
       "where": "local",
-      "text": "Sender, subject, what was decided and why, and every AI service the message went to. The text of the message is not stored.",
-      "limit": "The last 5,000 decisions.",
+      "text": "Sender, subject, what was decided and why, and every AI service the message went to. The text of the message is not stored. In the settings it stands right under the Overview.",
+      "limit": "Up to 5,000 rows, tests included. The oldest 50 go together, so there can be a few less.",
       "parts": [
-        {"title":"The Log","text":"For each decision the time, account, sender, subject, Message-ID, folder, score, reason and the services the message went to. Never the text. In an export: no.","limit":"5,000 decisions, the subject cut to 200 characters. One reason appears only in rows of earlier versions, and one is added by the Log page when a row has no sender."}
+        {"title":"The Log","text":"For each decision the time, account, sender, subject, Message-ID, folder, score, reason and the services the message went to. Never the text. In an export: no.","limit":"The subject is cut to 200 characters, and a Message-ID longer than 300 is left out. One reason appears only in rows of earlier versions, and one is added by the Log page when a row has no sender."}
       ],
       "keys": ["logMeta", "log:"],
       "reasons": ["ai-server-learning", "sender-unparsed"],
@@ -1651,17 +1784,21 @@
       "label": "A button in a row of the Log",
       "role": "start",
       "where": "local",
-      "text": "Undoes that one decision. It acts only on the very message the row is about, and it uses the sender in the row without reading the message again. The button names what it changes: the entry that decided or, for a sender on neither list, the whole domain of a company or the one address at a public provider.",
+      "text": "What the row offers fits its decision: trust, block, or only move the message. It acts only on the very message the row is about, and it uses the sender in the row without reading the message again. The button names what it changes. Rows of a test, an error or without a sender offer nothing.",
+      "limit": "It goes by the entry that decides the sender now. Blocking one person at a trusted company adds an exception for that address and leaves the company trusted. For a sender on neither list it takes the whole domain of a company, or the one address at a public provider.",
       "src": [["src/core/engine.ts", "runLogAction"], ["src/core/logAction.ts", "fittingAction"]]
     },
     {
       "id": "pane",
       "area": "hand",
       "label": "The Lists pane, or an import",
-      "note": "moves no mail in the Inbox",
+      "note": "changes WHITE LIST and BLACK LIST, moves no mail in the Inbox",
       "role": "start",
       "where": "local",
       "text": "You add, remove or bring in entries directly. No message in the Inbox is moved for it. Mail of a newly trusted sender leaves the screening folder while protection is on, also for its account.",
+      "parts": [
+        {"title":"An import adds, or replaces","text":"Adding brings entries into your lists and can be undone. Replacing also takes the settings and services of the file, without keys: the old services go, their ChatGPT sign-ins are ended at OpenAI, and permissions nobody needs are given back. It cannot be undone. It never switches protection on."}
+      ],
       "src": [["src/core/edit.ts", "manualEntry"], ["src/core/exportImport.ts", "applyImport"]]
     },
     {
@@ -1680,8 +1817,11 @@
       "label": "Block or trust?",
       "role": "question",
       "where": "local",
-      "text": "Both put the sender on a list and move the message. With a shortcut, the menu or the popup you choose the address or the domain. At a public provider a command for the domain takes only the address, while the option Smart is on.",
+      "text": "Both put the sender on a list. Block moves the message to Spam from any folder. Trust moves it to the Inbox only out of Spam or the screening folder. With a shortcut, the menu or the popup you choose the address or the domain. At a public provider a command for the domain takes only the address, while the option Smart is on.",
       "limit": "Smart is on by default. With it off, one key can block or trust everybody at gmail.com.",
+      "parts": [
+        {"title":"When something is missing","text":"When nobody can be named as the sender, the message moves and nobody is listed. When the move fails, the new entry stays."}
+      ],
       "src": [["src/core/commands.ts", "applyCommand"]]
     },
     {
@@ -1709,8 +1849,8 @@
       "label": "Block the sender",
       "note": "and move the message to Spam",
       "role": "step",
-      "where": "local",
-      "text": "The entry is stored before anything moves. Older entries on the other list that would still decide are taken off, and the popup names them.",
+      "where": "server",
+      "text": "The entry is stored on this computer before anything moves. Older entries on the other list that would still decide are taken off, and the popup names them.",
       "limit": "Your own domain is never blocked as a whole, only the address.",
       "src": [["src/core/commands.ts", "commandTarget"], ["src/core/state.ts", "saveEntriesOrPutBack"]]
     },
@@ -1718,10 +1858,10 @@
       "id": "trustHand",
       "area": "hand",
       "label": "Trust the sender",
-      "note": "and move the message back to the Inbox",
+      "note": "on the WHITE LIST. From Spam or the screening folder back to the Inbox",
       "role": "step",
-      "where": "local",
-      "text": "The entry is stored before anything moves. For a message in your own name nothing happens.",
+      "where": "server",
+      "text": "The entry is stored on this computer before anything moves. A message in any other folder stays there. For a message in your own name nothing happens.",
       "weak": "Trusting the sender of a forged message also lets later forgeries of that name through when your mail server does not check them.",
       "src": [["src/core/commands.ts", "applyCommand"]]
     },
@@ -1729,13 +1869,13 @@
       "id": "undo",
       "area": "hand",
       "label": "Undo",
-      "note": "lists and messages as they were",
+      "note": "entries and messages as they were",
       "role": "step",
       "where": "server",
-      "text": "Puts the lists back exactly as they were and moves the messages back.",
+      "text": "Puts back each entry that nothing changed since, and moves back the messages this command moved. Mail that left the screening folder because of the new trust stays in the Inbox.",
       "limit": "For the last block or trust, also after a restart. For a button in the Log as long as the settings page is open.",
       "parts": [
-        {"title":"Nothing is moved when it is not clear","text":"When two messages fit the description, neither is moved. When an entry was changed since, it stays as it is. You are told both."}
+        {"title":"Nothing is moved when it is not clear","text":"When more than one copy fits, none is moved. When an entry was changed since, it stays as it is. You are told both."}
       ],
       "src": [["src/core/engine.ts", "undoCommand"], ["src/core/engine.ts", "undoLogAction"], ["src/core/engine.ts", "matchingCopies"], ["src/core/engine.ts", "takeBack"]]
     },
@@ -1757,12 +1897,23 @@
       "id": "testAi",
       "area": "hand",
       "label": "Test AI on messages you select",
-      "note": "at most 50, whoever wrote them, after a question",
+      "note": "at most 50, after a question. Moves nothing, lists nobody",
       "role": "start",
       "where": "local",
-      "text": "\"Test AI on selected messages\" sends them whoever wrote them, also mail of trusted senders. A question before it names how many messages and which services.",
+      "text": "\"Test AI on selected messages\" sends them whoever wrote them, also mail of trusted senders, and also while protection is off. A question before it names how many messages and which services. The result is only a row in the Log marked as a test. No message moves and no list changes.",
       "limit": "At most 50 messages, and the question is good for 2 minutes. Excluded and encrypted mail, kept replies and accounts without AI are left out here too.",
       "src": [["src/background.ts", "scoreSelected"], ["src/core/engine.ts", "scoreSelected"]]
+    },
+    {
+      "id": "testScore",
+      "area": "hand",
+      "label": "The services you agreed to score it",
+      "note": "after the same checks for exclusions and consent as in 7",
+      "role": "step",
+      "where": "third",
+      "text": "What is sent is the same as for new mail. Mail that must not go to an AI service is not sent here either.",
+      "limit": "Each service gets its full 30 seconds, or 60 with the effort High. Tests do not count towards the limits per hour and day.",
+      "src": [["src/core/engine.ts", "scoreSelected"], ["src/core/decision.ts", "scorePayload"]]
     },
     {
       "id": "install",
@@ -1800,17 +1951,17 @@
       "note": "a dialog names the exact address, then Thunderbird asks for its permission",
       "role": "step",
       "where": "third",
-      "text": "A dialog names the exact address and what will be sent there. After your yes Thunderbird asks for its permission. Then the service is tested with built-in sample emails, not with your mail.",
-      "src": [["src/background.ts", "saveAccessPoint"], ["src/options/permissions.ts", "requestAccess"], ["src/core/engine.ts", "testAccessPoint"]]
+      "text": "You choose the newest model of a family or type in an own model ID, and an effort if you like. A dialog names the exact address and what will be sent there. After your yes Thunderbird asks for its permission. Then the service is tested with built-in sample emails, not with your mail.",
+      "src": [["src/background.ts", "saveAccessPoint"], ["src/options/permissions.ts", "requestAccess"], ["src/core/engine.ts", "testAccessPoint"], ["src/options/modelChoice.ts", "modelChoices"]]
     },
     {
       "id": "on",
       "area": "start",
       "label": "You switch protection on",
-      "note": "older mail is never touched",
+      "note": "from now on new mail goes to 1, mail from before is left alone",
       "role": "step",
       "where": "local",
-      "text": "Mail that arrived before this moment is never touched. You can let it wait for the scan, and it then switches itself on.",
+      "text": "Mail that arrived before this moment is left alone. To see when a message arrived, Block Spam may have to fetch its headers from your mail server. You can let protection wait for the scan, and it then switches itself on.",
       "src": [["src/background.ts", "switchProtection"], ["src/background.ts", "protectAfterScan"]]
     },
     {
@@ -1867,6 +2018,7 @@
       "id": "cleanup",
       "area": "start",
       "label": "Finish what was interrupted",
+      "note": "then the first check, in 1",
       "role": "step",
       "where": "local",
       "text": "A request to an AI service that was under way when Thunderbird closed becomes a row in the Log: it is not known whether the mail arrived there. ChatGPT sign-ins you ended are ended at OpenAI if that failed before.",
@@ -1880,23 +2032,23 @@
       "id": "pages",
       "area": "start",
       "label": "Links you click",
-      "note": "pages for keys, documents, usage: open in your browser",
+      "note": "pages for keys, models, documents, usage: open in your browser",
       "role": "end",
       "where": "click",
-      "text": "Pages where you get a key, read about a service or see your usage. They open in your browser, and only when you click.",
-      "hosts": ["aistudio.google.com", "chatgpt.com", "claude.com", "console.anthropic.com", "developers.cloudflare.com", "developers.openai.com", "docs.typesafe.ai", "github.com", "help.openai.com", "openrouter.ai", "platform.openai.com", "support.claude.com"],
-      "src": [["src/ai/presets.ts", "PRESETS"], ["src/options/dom.ts", "openDefaultBrowser"], ["src/ai/chatgptAuth.ts", "USAGE_URL"]]
+      "text": "Pages where you get a key, see the models of a maker, read about a service or see your usage. They open in your browser, and only when you click.",
+      "hosts": ["ai.google.dev", "aistudio.google.com", "chatgpt.com", "claude.com", "console.anthropic.com", "developers.cloudflare.com", "developers.openai.com", "docs.typesafe.ai", "github.com", "help.openai.com", "openrouter.ai", "platform.claude.com", "platform.openai.com", "support.claude.com"],
+      "src": [["src/ai/presets.ts", "PRESETS"], ["src/options/dom.ts", "openDefaultBrowser"], ["src/ai/chatgptAuth.ts", "USAGE_URL"], ["src/ai/newest.ts", "modelsPage"]]
     },
     {
       "id": "tip",
       "area": "start",
       "label": "Buy me a coffee",
-      "note": "ko-fi.com or suppi.pl, in your browser",
+      "note": "a pane with links to ko-fi.com or suppi.pl, and to the author's other add-ons",
       "role": "end",
       "where": "click",
-      "text": "\"Buy me a coffee\" opens one of these two in your browser, by the language you use. Nothing about you or your mail is in the link.",
-      "hosts": ["ko-fi.com", "suppi.pl"],
-      "src": [["src/options/support.ts", "supportUrl"]]
+      "text": "A pane in the settings says that Block Spam is free. Only a click on a link there opens something, in your browser: Ko-fi or Suppi, by the language you use, or the list of the author's add-ons at Thunderbird. Nothing about you or your mail is in the links.",
+      "hosts": ["addons.thunderbird.net", "ko-fi.com", "suppi.pl"],
+      "src": [["src/options/support.ts", "supportUrl"], ["src/options/support.ts", "ADDONS_URL"]]
     },
     {
       "id": "profile",
@@ -1919,7 +2071,7 @@
       "note": "as plain text",
       "role": "store",
       "where": "local",
-      "text": "The address, the model, the key or the sign-in of each service, and its state. A ChatGPT sign-in that OpenAI did not confirm as ended is kept only to end it. For a ChatGPT plan also the email address of that account.",
+      "text": "The address, the model and the effort, the newest model found, the key or the sign-in of each service, and its state. A ChatGPT sign-in that OpenAI did not confirm as ended is kept only to end it. For a ChatGPT plan also the email address of that account.",
       "weak": "Keys and sign-ins are stored as plain text, because Thunderbird gives add-ons no safe for them. They are never in an export, in the raw data or in the Log.",
       "keys": ["accessPoints", "pendingSignIn", "pendingRevocations"],
       "src": [["src/core/state.ts", "saveStagedAccessPoints"], ["src/core/exportImport.ts", "buildExport"]]
@@ -1976,10 +2128,10 @@
       "id": "undoStore",
       "area": "store",
       "label": "What Undo needs",
-      "note": "the last command, the last import",
+      "note": "the last command, the last import that added",
       "role": "store",
       "where": "local",
-      "text": "The last block or trust by hand and the last import, until the next one.",
+      "text": "The last block or trust by hand and the last import that added entries, until the next one. An import that replaces everything has no Undo.",
       "keys": ["lastCommand", "lastImport"],
       "src": [["src/background.ts", "storedCommand"], ["src/background.ts", "undoImport"]]
     },
@@ -2008,13 +2160,13 @@
       "id": "files",
       "area": "store",
       "label": "A file you save yourself",
-      "note": "names everybody you write to",
+      "note": "names the people and companies on your lists",
       "role": "store",
       "where": "local",
       "text": "An export holds the lists, settings and services without keys. When the path of a service's address may hold a key or an account number, as at Cloudflare, the whole address is left out and the service is switched off in the file. The raw data for a damaged profile also holds the Log. There such parts of an address read [removed], and the subject lines are cleaned of what looks secret.",
-      "weak": "Both name the people you write to, your accounts and your prompt. The raw data also names who wrote to you, with the subjects. Keep them as private as your mail. A secret in the name of a host is still written.",
+      "weak": "Both name people and companies you write to, your accounts and your prompt. At a company only its domain may stand there. The raw data also names who wrote to you, with the subjects. Keep them as private as your mail. A secret in the name of a host is still written.",
       "parts": [
-        {"title":"An export file, carried by you","text":"The only way to bring lists and settings to another computer. Keys and sign-ins are never in it.","weak":"It lists everybody you write to. Keep it as private as your mail."}
+        {"title":"An export file, carried by you","text":"The only way to bring lists and settings to another computer. Keys and sign-ins are never in it.","weak":"It lists the people and companies you write to. Keep it as private as your mail."}
       ],
       "src": [["src/core/exportImport.ts", "buildExport"], ["src/core/rawData.ts", "rawDataWithoutSecrets"]]
     },
@@ -2206,7 +2358,8 @@
     ["readTo", "sentUnread", "error"],
     ["readTo", "blockedQ"],
     ["blockedQ", "domainQ", "no"],
-    ["blockedQ", "blackList", "yes: stays blocked"],
+    ["blockedQ", "blackList", "looks it up", "see"],
+    ["blockedQ", "nothing", "yes: stays blocked"],
     ["own", "domainQ"],
     ["domainQ", "wAddress", "public"],
     ["domainQ", "wDomain", "custom"],
@@ -2214,16 +2367,15 @@
     ["wAddress", "whiteList", "add"],
     ["wDomain", "lift"],
     ["wAddress", "lift"],
-    ["lift", "blackList", "take off"],
-    ["sentUnread", "log", "after 3 looks"],
+    ["lift", "blackList", "take off", "jump"],
+    ["sentUnread", "log", "after 3 looks", "see"],
     ["incoming", "onQ"],
     ["check", "onQ"],
     ["onQ", "inbox", "no: left alone"],
-    ["onQ", "doneQ", "yes"],
+    ["onQ", "tag", "yes"],
     ["doneQ", "inbox", "yes"],
-    ["doneQ", "tag", "no"],
-    ["tag", "sentFirst"],
-    ["sentFirst", "watch", "look"],
+    ["doneQ", "sentFirst", "no"],
+    ["sentFirst", "watch", "look", "uses"],
     ["sentFirst", "headers"],
     ["headers", "beforeQ"],
     ["beforeQ", "inbox", "yes: left alone"],
@@ -2233,24 +2385,24 @@
     ["again", "decide"],
     ["from", "severalQ"],
     ["from", "waitRead", "could not read"],
-    ["severalQ", "spam", "yes: no AI, moved as in 9, nobody is listed"],
     ["severalQ", "forwardQ", "no"],
+    ["severalQ", "severalGo", "yes"],
     ["forwardQ", "look", "no"],
     ["forwardQ", "original", "yes"],
     ["original", "look", "yes"],
     ["original", "nobody", "no"],
     ["original", "waitRead", "could not read"],
     ["waitRead", "inbox", "last try: stays, not sent"],
-    ["nobody", "unlisted"],
+    ["nobody", "unlisted", "", "jump"],
     ["look", "othersQ"],
     ["othersQ", "inbox", "yes: stays, not sent"],
     ["othersQ", "whiteQ", "no"],
-    ["whiteQ", "whiteList", "check"],
+    ["whiteQ", "whiteList", "check", "uses"],
     ["whiteQ", "plainQ", "yes"],
-    ["whiteQ", "blackQ", "no"],
-    ["blackQ", "blackList", "check"],
-    ["blackQ", "spam", "yes: no AI, moved as in 9"],
-    ["blackQ", "unlisted", "no"],
+    ["whiteQ", "blackQ", "no, not trusted"],
+    ["blackQ", "blackList", "check", "uses"],
+    ["blackQ", "unlisted", "no, on neither list"],
+    ["blackQ", "blackGo", "yes"],
     ["plainQ", "inbox", "yes: stays, not sent, not trusted"],
     ["plainQ", "head", "no"],
     ["head", "whoseQ"],
@@ -2258,25 +2410,25 @@
     ["whoseQ", "readQ", "yes"],
     ["readQ", "notTrusted", "no"],
     ["readQ", "arc", "yes"],
-    ["arc", "notTrusted", "findings not readable"],
-    ["arc", "failQ", "no, or readable"],
+    ["arc", "notTrusted", "yes, not readable"],
+    ["arc", "failQ", "no, or yes and readable"],
+    ["arc", "doubt", "more checks stand below it"],
     ["failQ", "notTrusted", "yes"],
     ["failQ", "trustedMail", "no"],
-    ["failQ", "doubt", "only a lower check"],
-    ["foreign", "trustedMail", "no failure"],
-    ["foreign", "doubt", "failure, or unreadable"],
-    ["foreign", "notTrusted", "failure, no server named"],
+    ["failQ", "doubt", "only in an older check in its name"],
+    ["foreign", "trustedMail", "no failure in it"],
+    ["foreign", "doubt", "another server's failure, or unreadable"],
+    ["foreign", "notTrusted", "no server named: failure, or unreadable"],
     ["trustedMail", "inbox"],
     ["doubt", "inbox"],
     ["notTrusted", "unlisted"],
-    ["head", "verifyQ", "the same check"],
     ["unlisted", "replyQ"],
     ["replyQ", "accountQ", "no"],
     ["replyQ", "find", "yes"],
     ["find", "learn", "one you wrote"],
     ["learn", "whiteList", "add"],
-    ["learn", "trustedMail", "the sender is one of them"],
-    ["learn", "keepQ", "another address"],
+    ["learn", "keepQ", "the sender is somebody else"],
+    ["learn", "head", "the sender is trusted now: as in 4"],
     ["find", "keepQ", "one of a trusted sender"],
     ["find", "unfoundQ", "nothing"],
     ["find", "inbox", "not clear: 5 tries, then it stays"],
@@ -2284,51 +2436,49 @@
     ["keepQ", "accountQ", "no"],
     ["unfoundQ", "inbox", "yes: stays, not sent"],
     ["unfoundQ", "accountQ", "no"],
-    ["accountQ", "noVerdict", "no"],
     ["accountQ", "forwardKept", "yes"],
+    ["accountQ", "noneGo", "no"],
     ["forwardKept", "inbox", "yes: stays"],
     ["forwardKept", "serviceQ", "no"],
-    ["serviceQ", "noVerdict", "no"],
     ["serviceQ", "sealedQ", "yes"],
-    ["sealedQ", "inbox", "yes: stays"],
+    ["serviceQ", "noneGo", "no"],
+    ["sealedQ", "inbox", "yes: stays, not sent"],
     ["sealedQ", "ceilingQ", "no"],
-    ["ceilingQ", "noVerdict", "no"],
     ["ceilingQ", "build", "yes"],
-    ["build", "never", "left out"],
-    ["build", "excludedQ"],
+    ["ceilingQ", "noneGo", "no"],
+    ["build", "never", "left out", "uses"],
+    ["build", "nextQ"],
     ["excludedQ", "inbox", "yes, or no answer: stays"],
     ["excludedQ", "againQ", "no"],
-    ["againQ", "again", "no"],
-    ["againQ", "nextQ", "yes"],
-    ["excludedQ", "addons", "ask"],
-    ["excludedQ", "unreadQ", "ask"],
+    ["againQ", "askAgain", "something changed"],
+    ["againQ", "ask", "yes"],
+    ["againQ", "other", "no consent or permission"],
+    ["excludedQ", "addons", "asks", "see"],
+    ["excludedQ", "unreadQ", "asks the other add-ons, or reads their folder", "uses"],
     ["unreadQ", "inbox", "no, for 4 min 45 s: stays"],
-    ["unreadQ", "excludedQ", "yes: its answer"],
+    ["unreadQ", "readGo", "yes"],
     ["addons", "answer"],
-    ["answer", "whiteList", "check"],
-    ["mailbox", "record"],
+    ["answer", "whiteList", "check", "see"],
+    ["mailbox", "record", "", "uses"],
     ["record", "unreadQ"],
-    ["both", "mailbox"],
-    ["mailbox", "watch", "your sent mail"],
+    ["both", "mailbox", "", "uses"],
+    ["mailbox", "watch", "your sent mail", "see"],
     ["nextQ", "noVerdict", "no"],
-    ["nextQ", "ask", "yes"],
-    ["nextQ", "chatgpt", "ChatGPT plan"],
-    ["chatgpt", "ask"],
+    ["nextQ", "chatgpt", "yes, a ChatGPT plan"],
+    ["nextQ", "excludedQ", "yes"],
     ["ask", "service", "the mail"],
-    ["ask", "around", "with it"],
+    ["ask", "around", "with it", "uses"],
     ["ask", "answerQ", "the answer"],
     ["answerQ", "aboveQ", "a number"],
-    ["answerQ", "slow", "nothing in time"],
+    ["answerQ", "slow", "too late, an error or a refusal"],
     ["answerQ", "quota", "limit reached"],
-    ["answerQ", "bad", "not usable"],
-    ["answerQ", "tool", "a tool"],
+    ["answerQ", "bad", "key refused, or no number"],
+    ["answerQ", "tool", "it asks for a tool"],
     ["answerQ", "noVerdict", "cut off: no other service is asked"],
-    ["slow", "nextQ", "next"],
-    ["quota", "nextQ", "next"],
-    ["bad", "nextQ", "next"],
-    ["tool", "nextQ", "next"],
-    ["bad", "held", "sample fails too"],
+    ["bad", "held", "the sample fails too"],
+    ["bad", "other"],
     ["tool", "held"],
+    ["tool", "other"],
     ["service", "typesafe"],
     ["service", "cloudflare"],
     ["service", "openrouter"],
@@ -2341,20 +2491,22 @@
     ["service", "local"],
     ["samples", "service"],
     ["samples", "signin"],
-    ["chatgpt", "signin"],
+    ["chatgpt", "signin", "", "see"],
+    ["chatgpt", "excludedQ"],
     ["aboveQ", "passes", "no"],
-    ["passes", "inbox", "stays"],
     ["passes", "trustQ"],
-    ["trustQ", "trusted", "yes"],
-    ["trustQ", "inbox", "no"],
-    ["trusted", "whiteList", "add"],
+    ["trustQ", "trusted", "yes, at the second confirmed pass"],
+    ["trustQ", "inbox", "no, or the first pass: nobody is listed"],
+    ["trusted", "whiteList", "add", "jump"],
+    ["trusted", "inbox", "stays"],
     ["aboveQ", "mayBlockQ", "yes"],
     ["mayBlockQ", "onlyMove", "no"],
     ["mayBlockQ", "verifyQ", "yes"],
     ["verifyQ", "onlyMove", "no"],
     ["verifyQ", "secondQ", "yes"],
+    ["verifyQ", "head", "the same header as in 4", "see"],
     ["secondQ", "blockAddress", "no"],
-    ["secondQ", "blockDomain", "yes"],
+    ["secondQ", "blockDomain", "yes, both"],
     ["blockAddress", "blackList", "add"],
     ["blockDomain", "blackList", "add"],
     ["blockAddress", "stillQ"],
@@ -2362,11 +2514,11 @@
     ["onlyMove", "stillQ"],
     ["noVerdict", "choiceQ"],
     ["choiceQ", "inbox", "leave it"],
-    ["choiceQ", "stillQ", "move it"],
-    ["stillQ", "again", "no"],
+    ["choiceQ", "barredQ", "move it"],
     ["stillQ", "watchQ", "yes"],
-    ["watchQ", "log", "on: only logged, not moved"],
+    ["stillQ", "moveAgain", "no"],
     ["watchQ", "folderQ", "off"],
+    ["watchQ", "inbox", "on: stays, only logged"],
     ["folderQ", "inbox", "no: stays"],
     ["folderQ", "mark", "yes"],
     ["mark", "move"],
@@ -2376,21 +2528,22 @@
     ["retry", "move"],
     ["retry", "inbox", "last try: stays"],
     ["screening", "release"],
+    ["screening", "again10", "the same"],
     ["release", "inbox"],
-    ["spam", "again10", "a reply whose message was not found"],
-    ["again10", "back"],
+    ["spam", "again10", "its message was not found, or a Sent folder not read"],
+    ["again10", "back", "yes"],
+    ["again10", "spam", "not in 10 minutes: it stays there"],
     ["back", "inbox"],
-    ["inbox", "log", "every decision is a row"],
-    ["spam", "log", "every decision is a row"],
+    ["inbox", "log", "every decision is a row", "see"],
+    ["spam", "log", "every decision is a row, also for mail that stays", "uses"],
     ["log", "told", "what needs you"],
     ["writeFails", "log"],
     ["ways", "senderOf"],
-    ["log", "row"],
+    ["log", "row", "", "uses"],
     ["row", "whichQ"],
     ["row", "letter", "trusted, but failed"],
     ["ways", "testAi"],
-    ["testAi", "accountQ", "asked as a test"],
-    ["pane", "whiteList", "change"],
+    ["pane", "whiteList", "change", "jump"],
     ["pane", "blackList", "change"],
     ["senderOf", "whichQ"],
     ["whichQ", "safeQ", "block"],
@@ -2400,7 +2553,7 @@
     ["onlyThis", "spam"],
     ["blockHand", "blackList", "add"],
     ["blockHand", "spam"],
-    ["trustHand", "whiteList", "add"],
+    ["trustHand", "whiteList", "add", "jump"],
     ["trustHand", "inbox"],
     ["blockHand", "undo"],
     ["trustHand", "undo"],
@@ -2408,45 +2561,62 @@
     ["install", "scan", "step 1"],
     ["scan", "wholeQ"],
     ["wholeQ", "notYet", "no"],
-    ["wholeQ", "service2", "yes, step 2"],
-    ["wholeQ", "on", "yes"],
-    ["service2", "on", "step 3"],
-    ["on", "onQ"],
+    ["wholeQ", "service2", "yes, with an AI service"],
+    ["wholeQ", "on", "yes, without one"],
+    ["service2", "on", "then"],
+    ["on", "onQ", "", "jump"],
     ["added", "scan", "by itself"],
     ["added", "joined", "done"],
     ["every", "validQ"],
     ["validQ", "damaged", "no"],
     ["validQ", "cleanup", "yes"],
-    ["cleanup", "check"],
-    ["install", "pages", "in the settings"],
-    ["install", "tip", "in the settings"],
-    ["service2", "keys", "stored"],
-    ["service2", "hosts", "asks for"],
-    ["profile", "keys"],
-    ["profile", "settings"],
-    ["profile", "done"],
-    ["profile", "passed"],
-    ["profile", "waiting"],
-    ["profile", "undoStore"],
-    ["profile", "excluded"],
-    ["profile", "session"],
-    ["profile", "reset", "delete"],
-    ["keys", "files", "without keys"],
-    ["settings", "files", "export"],
-    ["permInstall", "accountsRead"],
-    ["permInstall", "messagesRead"],
-    ["permInstall", "messagesMove"],
-    ["permInstall", "messagesUpdate"],
-    ["permInstall", "messagesTags"],
-    ["permInstall", "compose"],
-    ["permInstall", "storage"],
-    ["permInstall", "small"],
-    ["permInstall", "neverPerm", "not asked for"],
-    ["permLater", "hosts"],
-    ["permLater", "share"],
-    ["permLater", "webRequest"],
-    ["permLater", "accountsFolders"],
-    ["install", "permInstall"]
+    ["cleanup", "check", "", "jump"],
+    ["install", "pages", "in the settings", "uses"],
+    ["install", "tip", "in the settings", "uses"],
+    ["service2", "keys", "stored", "uses"],
+    ["service2", "hosts", "asks for", "see"],
+    ["profile", "keys", "", "uses"],
+    ["profile", "settings", "", "uses"],
+    ["profile", "done", "", "uses"],
+    ["profile", "passed", "", "uses"],
+    ["profile", "waiting", "", "uses"],
+    ["profile", "undoStore", "", "uses"],
+    ["profile", "excluded", "", "uses"],
+    ["profile", "session", "", "uses"],
+    ["profile", "reset", "delete", "uses"],
+    ["keys", "files", "without keys", "uses"],
+    ["settings", "files", "export", "uses"],
+    ["permInstall", "accountsRead", "", "uses"],
+    ["permInstall", "messagesRead", "", "uses"],
+    ["permInstall", "messagesMove", "", "uses"],
+    ["permInstall", "messagesUpdate", "", "uses"],
+    ["permInstall", "messagesTags", "", "uses"],
+    ["permInstall", "compose", "", "uses"],
+    ["permInstall", "storage", "", "uses"],
+    ["permInstall", "small", "", "uses"],
+    ["permInstall", "neverPerm", "not asked for", "uses"],
+    ["permLater", "hosts", "", "uses"],
+    ["permLater", "share", "", "uses"],
+    ["permLater", "webRequest", "", "uses"],
+    ["permLater", "accountsFolders", "", "uses"],
+    ["install", "permInstall", "", "uses"],
+    ["severalGo", "stillQ", "", "jump"],
+    ["blackGo", "stillQ", "", "jump"],
+    ["askAgain", "again", "", "jump"],
+    ["slow", "other"],
+    ["quota", "other"],
+    ["other", "nextQ"],
+    ["barredQ", "inbox", "yes, or not known: stays"],
+    ["barredQ", "stillQ", "no"],
+    ["moveAgain", "again", "", "jump"],
+    ["testAi", "testScore"],
+    ["testScore", "log", "the score, nothing else"],
+    ["testScore", "excludedQ", "the same question", "see"],
+    ["testScore", "againQ", "the same checks", "see"],
+    ["testScore", "ask", "what is sent", "see"],
+    ["noneGo", "noVerdict", "", "jump"],
+    ["readGo", "excludedQ", "", "jump"],
+    ["tag", "doneQ"]
   ]
 }
 </script>
@@ -2468,8 +2638,13 @@ const WHERE = {
     third: { sign: "↗", name: "Goes to a third party" },
     click: { sign: "◎", name: "Only when you click" },
 };
-const ROLE = { start: ['("', '")'], question: ['{{"', '"}}'], step: ['["', '"]'], end: ['(["', '"])'], store: ['[("', '")]'] };
-const ROLE_NAMES = { start: "Start", question: "Question", step: "Step", end: "Result", store: "Stored" };
+const ROLE = { start: ['("', '")'], question: ['{{"', '"}}'], step: ['["', '"]'], end: ['(["', '"])'], store: ['[("', '")]'], jump: ['(["', '"])'] };
+const ROLE_NAMES = { start: "Start", question: "Question", step: "Step", end: "Result", store: "Stored", jump: "Goes on in another part" };
+const AREAS = new Map(flow.areas.map((item) => [item.id, item]));
+/** The arrows that are drawn. The others stand in the details only. */
+const drawn = flow.links.filter(([, , , kind]) => kind !== "see" && kind !== "jump");
+/** True for a link to what a step only reads or refers to: nothing goes on there. */
+const quiet = ([, , , kind]) => kind === "uses" || kind === "see";
 const BELT = new Set(flow.layout.belt.map(([id]) => id));
 const view = byId("view"), world = byId("world"), panel = byId("panel");
 const SVG = "http://www.w3.org/2000/svg";
@@ -2489,7 +2664,7 @@ function draw(tag, attributes, parent) {
 
 /* ---------- Layout ---------- */
 
-const GRID = 20, PAD = 26, LANE = 100, TITLE = 70, HEADING = 150, RIM = 44, BETWEEN = 130; // TITLE: the largest size of the title of an area
+const GRID = 20, PAD = 26, LANE = 100, TITLE = 70, LARGEST = 102, HEADING = 150, RIM = 44, BETWEEN = 130; // TITLE, LARGEST: the largest size of the title of an area and of a group
 const main = new Set(flow.layout.main.flatMap((ids) => ids.slice(1).map((id, index) => `${ids[index]} ${id}`)));
 const at = new Map(); // box id -> { x, y, w, h } on the surface
 const nodes = new Map(); // box id -> its SVG element
@@ -2498,15 +2673,15 @@ const solid = []; // what an arrow must not cross: labels and titles
 
 const clean = (text) => text.replace(/#/g, "#35;").replace(/"/g, "#quot;").replace(/</g, "#lt;").replace(/>/g, "#gt;").replace(/`/g, "'");
 function boxText(box) {
-    const sign = WHERE[box.where].sign, [open, close] = ROLE[box.role];
+    const sign = box.role === "jump" ? "→" : WHERE[box.where].sign, [open, close] = ROLE[box.role];
     return `${box.id}${open}\`**${sign === "" ? "" : sign + " "}${clean(box.label)}**${box.note ? "\n" + clean(box.note) : ""}\`${close}`;
 }
 
 /** Has Pele draw one area. Its boxes get their place later, with the area. */
 function area(item) {
     const inside = flow.boxes.filter((box) => box.area === item.id), ids = new Set(inside.map((box) => box.id));
-    const links = flow.links.filter(([from, to]) => ids.has(from) && ids.has(to));
-    const source = [`flowchart ${item.dir}`, ...inside.map(boxText), ...links.map(([from, to, word]) => (word ? `${from} -->|"${clean(word)}"| ${to}` : `${from} --> ${to}`))].join("\n");
+    const links = drawn.filter(([from, to]) => ids.has(from) && ids.has(to));
+    const source = [`flowchart ${item.dir}`, ...inside.map(boxText), ...links.map((link) => { const [from, to, word] = link, line = quiet(link) ? "-.->" : "-->"; return word ? `${from} ${line}|"${clean(word)}"| ${to}` : `${from} ${line} ${to}`; })].join("\n");
     const result = pele.render(source, { limit: Infinity, outputLimit: Infinity, fontSize: 14, fontFamily: getComputedStyle(document.body).fontFamily, padding: 0, autoDirection: false, responsive: false, links: false, images: false, config: { flowchart: { wrappingWidth: item.wrap ?? 180, nodeSpacing: item.gap ?? 28, rankSpacing: item.rank ?? 36 } } });
     const holder = el("div");
     holder.innerHTML = result.svg;
@@ -2525,6 +2700,7 @@ function setTitle(part) {
 function put(part, x, y) {
     Object.assign(part, { x, y });
     const group = draw("g", { class: "area", "data-area": part.item.id }, byId("areas"));
+    group.addEventListener("click", (event) => { if (k < 0.5 || event.target.closest(".title") !== null) showArea(part); });
     draw("rect", { class: "ground", x, y, width: part.w, height: part.h, rx: 18 }, group);
     const title = draw("text", { class: "title" }, group);
     part.rows.forEach((text, index) => { draw("tspan", { x: x + PAD, ...(index === 0 ? { y: y + 10 } : {}), dy: index === 0 ? "1em" : "1.13em" }, title).textContent = text; });
@@ -2541,6 +2717,8 @@ function put(part, x, y) {
         const path = edge.querySelector("path"), length = path.getTotalLength(), points = [];
         for (let step = 0; step <= length; step += 6) { const spot = path.getPointAtLength(step); points.push([spot.x + x + part.dx, spot.y + y + part.head]); }
         if (main.has(`${from} ${to}`)) edge.classList.add("main");
+        if (quiet(flow.links.find((link) => link[0] === from && link[1] === to))) for (const one of [edge, label]) one?.classList.add("uses");
+        for (const one of [edge, label]) one?.setAttribute("aria-hidden", "true");
         edges.push({ from, to, parts: [edge, label].filter(Boolean), points, inner: true });
         if (label !== null) { const size = label.getBBox(); solid.push({ x: size.x + x + part.dx, y: size.y + y + part.head, w: size.width, h: size.height }); }
     }
@@ -2620,9 +2798,9 @@ function makeRouter(size) {
     [...size.parts.values()].forEach((part, index) => {
         over(part, 0, (cell) => { home[cell] = index; extra[cell] += 0.6; });
         const title = part.title.getBBox();
-        over({ x: title.x, y: title.y, w: title.width, h: title.height }, 4, (cell) => { extra[cell] += 40; });
+        over({ x: title.x, y: title.y, w: title.width, h: title.height }, 4, (cell) => { extra[cell] += 600; });
     });
-    for (const heading of byId("areas").querySelectorAll(".heading")) { const { x, y, width, height } = heading.getBBox(); over({ x, y, w: width, h: height }, 4, (cell) => { extra[cell] += 30; }); }
+    for (const heading of byId("areas").querySelectorAll(".heading")) { const { x, y, width, height } = heading.getBBox(); over({ x, y, w: width, h: height }, 4, (cell) => { extra[cell] += 600; }); }
     for (const item of at.values()) { over(item, 9, (cell) => { blocked[cell] = 1; }); over(item, 24, (cell) => { extra[cell] += 0.7; }); }
     for (const item of solid) over(item, 6, (cell) => { extra[cell] += 25; });
     for (const edge of edges) for (let index = 1; index < edge.points.length; index += 1) {
@@ -2714,29 +2892,35 @@ function pathOf(points) {
 const hits = (a, b, room = 2) => a.x < b.x + b.w + room && b.x < a.x + a.w + room && a.y < b.y + b.h + room && b.y < a.y + a.h + room;
 
 function connect(size) {
+    // No arrow crosses a title, also where titles are at their largest: see show().
+    view.style.setProperty("--title", `${TITLE}px`);
+    view.style.setProperty("--heading", `${LARGEST}px`);
     const find = makeRouter(size), layer = byId("between"), pen = document.createElement("canvas").getContext("2d");
     pen.font = `12.5px ${getComputedStyle(document.body).fontFamily}`;
     const middle = (id) => { const item = at.get(id); return [item.x + item.w / 2, item.y + item.h / 2]; };
     const far = ([from, to]) => { const a = at.get(from), b = at.get(to); return Math.max(b.x - a.x - a.w, a.x - b.x - b.w, 0) + Math.max(b.y - a.y - a.h, a.y - b.y - b.h, 0); };
-    const cross = flow.links.filter(([from, to]) => boxes.get(from).area !== boxes.get(to).area || BELT.has(from)).sort((a, b) => far(a) - far(b));
+    const cross = drawn.filter(([from, to]) => boxes.get(from).area !== boxes.get(to).area || BELT.has(from)).sort((a, b) => far(a) - far(b));
     const ways = [];
-    for (const [from, to, word] of cross) {
-        const way = find(from, to);
+    for (const link of cross) {
+        const [from, to, word] = link, way = find(from, to);
         if (way === null) { console.error(`no way from ${from} to ${to}`); continue; }
-        ways.push({ from, to, word, way });
+        ways.push({ from, to, word, way, uses: quiet(link) });
     }
-    const taken = [...solid, ...at.values()];
+    // Words cover no box, no other word and no head of an arrow.
+    const heads = ways.map(({ way }) => { const [x, y] = way.points.at(-1), [bx, by] = way.points.at(-2), dx = Math.sign(x - bx), dy = Math.sign(y - by); return { x: x - 7 - (dx > 0 ? 14 : 0), y: y - 7 - (dy > 0 ? 14 : 0), w: 14 + (dx === 0 ? 0 : 14), h: 14 + (dy === 0 ? 0 : 14) }; });
+    const taken = [...solid, ...at.values(), ...heads];
     const lines = ways.flatMap(({ way, to }) => corners(way.points).slice(1).map((point, index) => ({ to, a: corners(way.points)[index], b: point })));
     const nameOf = (id) => { const box = boxes.get(id), title = flow.areas.find((item) => item.id === box.area).title; return box.label.length <= 34 || title === "" ? box.label : title; };
     /** Writes words on the way, near its first point, where they cover nothing. Null when they can be left out and no place is free. */
-    const say = (words, own, must, name) => {
+    const say = (words, own, must, name, from = 10) => {
         const rows = [""];
         for (const piece of words.split(" ")) { const longer = `${rows.at(-1)} ${piece}`.trim(); if (rows.at(-1) !== "" && pen.measureText(longer).width > 128) rows.push(piece); else rows[rows.length - 1] = longer; }
         const w = Math.max(...rows.map((text) => pen.measureText(text).width)) + 10, h = rows.length * 15 + 5;
-        let best = null, gone = 0;
+        let best = null, gone = 0; // `from`: so far from the first point the words stand at least
         for (let i = 1; i < own.length && gone < 700; i += 1) {
             const [ax, ay] = own[i - 1], [cx, cy] = own[i], length = Math.hypot(cx - ax, cy - ay), flat = ay === cy;
             for (let step = 10; step < length && gone + step < 700; step += 10) {
+                if (gone + step < from + (flat ? w : h) / 2) continue;
                 const px = ax + ((cx - ax) * step) / length, py = ay + ((cy - ay) * step) / length, spot = { x: px - w / 2, y: py - h / 2, w, h };
                 let cost = (gone + step) * 0.04 + (flat && length < w + 16 ? 12 : 0) + (!flat && length < h + 12 ? 12 : 0);
                 for (const item of taken) if (hits(spot, item)) cost += 60;
@@ -2762,8 +2946,8 @@ function connect(size) {
     size.y = Math.min(...all.map(([, y]) => y)) - 20;
     size.w = Math.max(...all.map(([x]) => x)) + 30 - size.x;
     size.h = Math.max(...all.map(([, y]) => y)) + 20 - size.y;
-    for (const { from, to, word, way } of ways) {
-        const group = draw("g", { class: `edge to-${BELT.has(to) ? to : "box"}${main.has(`${from} ${to}`) ? " main" : ""}` }, layer), points = corners(way.points), path = pathOf(points);
+    for (const { from, to, word, way, uses } of ways) {
+        const group = draw("g", { class: `edge to-${BELT.has(to) && !uses ? to : "box"}${uses ? " uses" : ""}${main.has(`${from} ${to}`) ? " main" : ""}` }, layer), points = corners(way.points), path = pathOf(points);
         draw("path", { class: "hit", d: path }, group);
         draw("path", { class: "line", d: path }, group);
         const [x, y] = points.at(-1), [bx, by] = points.at(-2), dx = Math.sign(x - bx), dy = Math.sign(y - by);
@@ -2772,9 +2956,9 @@ function connect(size) {
         // A long arrow says at its start where it goes, and near its end where it comes from.
         const long = points.reduce((sum, [px, py], index) => sum + (index === 0 ? 0 : Math.abs(px - points[index - 1][0]) + Math.abs(py - points[index - 1][1])), 0) > 1100;
         const own = corners(way.points.slice(0, Math.max(2, way.free + 1)));
-        const first = `${word ?? ""}${long ? ` → ${nameOf(to)}` : ""}`.trim();
-        if (first !== "") parts.push(say(first, own, true, "label"));
-        if (long) parts.push(say(`from: ${nameOf(from)}`, [...own].reverse(), false, "label origin"));
+        const first = `${word ?? ""}${long && !(to === "inbox" && /stays|left alone/.test(word ?? "")) ? ` → ${nameOf(to)}` : ""}`.trim(); // A green line and "stays" say enough.
+        if (first !== "") parts.push(say(first, own, true, uses ? "label uses" : "label"));
+        if (long) parts.push(say(`from: ${nameOf(from)}`, [...own].reverse(), false, "label origin", 32));
         edges.push({ from, to, word, parts: parts.filter((part) => part !== null), points });
     }
 }
@@ -2785,25 +2969,39 @@ let size = null, k = 1, left = 0, top0 = 0, whole = 1, moved = false;
 function show() {
     world.setAttribute("transform", `translate(${left},${top0}) scale(${k})`);
     // The titles of the areas stay readable when the whole graph fits the window.
-    const letters = Math.min(70, Math.max(30, 16 / k));
+    const letters = Math.min(TITLE, Math.max(30, 16 / k));
     view.style.setProperty("--title", `${letters}px`);
-    view.style.setProperty("--heading", `${Math.min(102, Math.max(44, 24 / k))}px`);
+    view.style.setProperty("--heading", `${Math.min(LARGEST, Math.max(44, 24 / k))}px`);
     view.classList.toggle("far", k < 0.33);
     moved = Math.abs(k - whole) > 1e-3;
 }
-/** The part of the window between the buttons and the legend: there the whole graph has to fit, so that they cover nothing. */
-function middle() {
-    const top = byId("tools").getBoundingClientRect().bottom + 4, low = byId("legend").getBoundingClientRect().top - 4;
-    return { top, h: low - top };
+/** The part of the window that the head of the page, the legend and the panel leave free: there the whole graph has to fit. */
+function freeSpace() {
+    const y = byId("top").getBoundingClientRect().bottom + 4, edge = panel.hidden ? null : panel.getBoundingClientRect(), narrow = innerWidth <= NARROW;
+    const low = narrow && edge !== null ? edge.top : byId("legend").getBoundingClientRect().top;
+    return { x: 0, y, w: edge === null || narrow ? innerWidth : edge.left, h: Math.max(80, low - 4 - y) };
 }
-const wholeSize = () => Math.min(innerWidth / size.w, middle().h / size.h);
+const NARROW = 760; // as in the styles
 function fit() {
-    const { top, h } = middle();
-    whole = wholeSize();
+    const free = freeSpace();
+    whole = Math.min(free.w / size.w, free.h / size.h);
     k = whole;
-    left = (innerWidth - size.w * k) / 2 - size.x * k;
-    top0 = top + (h - size.h * k) / 2 - size.y * k;
+    left = free.x + (free.w - size.w * k) / 2 - size.x * k;
+    top0 = free.y + (free.h - size.h * k) / 2 - size.y * k;
     show();
+}
+/** Goes to the first step of an incoming message, at a size that can be read. */
+function begin() {
+    const free = freeSpace(), item = at.get("incoming"), part = size.parts.get(boxes.get("incoming").area), toK = 0.85;
+    const x = Math.min(free.w / 2, (item.x + item.w / 2 - part.x + 20) * toK);
+    glide(toK, free.x + x - (item.x + item.w / 2) * toK, free.y + 8 - part.y * toK);
+    steer("incoming");
+}
+/** Shows one area as large as the free part of the window allows, but not too small to read. */
+function showArea(part) {
+    const free = freeSpace(), toK = Math.min(1, Math.max(0.6, Math.min(free.w / (part.w + 40), free.h / (part.h + 40))));
+    const spare = (room, length) => Math.max(12, (room - length * toK) / 2);
+    glide(toK, free.x + spare(free.w, part.w) - part.x * toK, free.y + spare(free.h, part.h) - part.y * toK);
 }
 function zoom(factor, x = innerWidth / 2, y = innerHeight / 2) {
     const next = Math.min(4, Math.max(whole * 0.7, k * factor));
@@ -2824,29 +3022,23 @@ function glide(toK, toLeft, toTop) {
     };
     step(started);
 }
-/** The part of the window that the panel leaves free. */
-function freeSpace() {
-    if (panel.hidden) return { x: 0, y: 0, w: innerWidth, h: innerHeight };
-    const edge = panel.getBoundingClientRect();
-    return innerWidth <= 760 ? { x: 0, y: 0, w: innerWidth, h: edge.top } : { x: 0, y: 0, w: edge.left, h: innerHeight };
-}
 /** Brings a box into the free part of the window: to its middle when it was asked for by name. */
 function reach(id, centre) {
     const item = at.get(id), free = freeSpace(), wide = Math.min(item.w, 420), toK = centre ? Math.max(k, 0.85) : k;
     const x = item.x + item.w / 2, y = item.y + item.h / 2, sx = x * k + left, sy = y * k + top0, rx = (wide / 2) * k + 20, ry = (item.h / 2) * k + 20;
-    if (!centre && sx - rx > free.x && sx + rx < free.x + free.w && sy - ry > free.y + 50 && sy + ry < free.y + free.h) return;
+    if (!centre && sx - rx > free.x && sx + rx < free.x + free.w && sy - ry > free.y && sy + ry < free.y + free.h) return;
     glide(toK, free.x + free.w / 2 - x * toK, free.y + free.h / 2 - y * toK);
 }
 
 /* ---------- Details ---------- */
 
 let selected = null, readNext = false;
-const nextOf = (id) => flow.links.filter(([from]) => from === id), beforeOf = (id) => flow.links.filter(([, to]) => to === id);
+const nextOf = (id) => flow.links.filter((link) => link[0] === id && !quiet(link)), beforeOf = (id) => flow.links.filter((link) => link[1] === id && !quiet(link));
 
-/** Everything the page knows of a box. `link` makes the name of another box something to follow, or plain text. */
-function fill(target, box, link) {
+/** Everything the page knows of a box. `link` makes the name of another box something to follow. `heading`: of its parts. */
+function fill(target, box, link, heading = "h3") {
     const where = WHERE[box.where];
-    target.append(el("p", { class: "where" }, `${ROLE_NAMES[box.role]}. ${where.sign === "" ? "" : where.sign + " "}${where.name}.`));
+    target.append(el("p", { class: "where" }, `${ROLE_NAMES[box.role]}.${box.role === "jump" ? "" : ` ${where.sign} ${where.name}.`.replace("  ", " ")}`));
     if (box.note) target.append(el("p", { class: "note" }, box.note[0].toUpperCase() + box.note.slice(1) + "."));
     target.append(el("p", {}, box.text));
     const facts = (item, to) => {
@@ -2854,12 +3046,13 @@ function fill(target, box, link) {
         if (item.weak) to.append(el("p", { class: "weak" }, el("b", {}, "Worth knowing: "), item.weak));
     };
     facts(box, target);
-    for (const part of box.parts ?? []) { target.append(el("h3", {}, part.title), el("p", {}, part.text)); facts(part, target); }
+    for (const part of box.parts ?? []) { target.append(el(heading, {}, part.title), el("p", {}, part.text)); facts(part, target); }
     const list = el("dl");
     const add = (name, ...content) => list.append(el("dt", {}, name), el("dd", {}, ...content));
     const words = { hosts: ["Host", "Hosts"], permissions: ["Permission in the manifest", "Permissions in the manifest"], keys: ["Name in the storage", "Names in the storage"], api: ["Call in the code", "Calls in the code"], reasons: ["Code of the reason in the Log", "Codes of the reasons in the Log"] };
     for (const [field, [one, many]] of Object.entries(words)) if (box[field]) add(box[field].length === 1 ? one : many, el("code", {}, box[field].join(", ")));
-    for (const [name, links, side] of [["Leads to", nextOf(box.id), 1], ["Comes from", beforeOf(box.id), 0]])
+    const uses = (side) => flow.links.filter((item) => item[side] === box.id && quiet(item));
+    for (const [name, links, side] of [[box.role === "jump" ? "Goes on at" : "Leads to", nextOf(box.id), 1], ["Comes from", beforeOf(box.id), 0], ["Also uses", uses(0), 1], ["Used by", uses(1), 0]])
         if (links.length > 0) add(name, el("ul", {}, ...links.map((item) => el("li", {}, item[2] ? `${item[2]}: ` : "", link(item[side])))));
     add("In the code", el("ul", {}, ...box.src.map(([file, name]) => el("li", {}, el("code", {}, name), " in ", link(null, file)))));
     target.append(list);
@@ -2886,6 +3079,7 @@ function light(under) {
         if (on) near.add(edge.from).add(edge.to);
         for (const part of edge.parts) { part.classList.toggle("is-lit", on); if (on) part.parentNode.append(part); }
     }
+    for (const [from, to, , kind] of flow.links) if ((kind === "see" || kind === "jump") && (from === what || to === what)) near.add(from).add(to);
     for (const [id, node] of nodes) node.classList.toggle("is-lit", near.has(id));
 }
 function route() {
@@ -2907,12 +3101,93 @@ function route() {
     });
     panel.replaceChildren(el("header", {}, el("h2", { id: "panelTitle", tabindex: "-1" }, box.label), close), body);
     panel.scrollTop = 0;
-    reach(selected, wanted === selected || before === null && k === whole && first);
+    reach(selected, wanted === selected || k < 0.5);
+    steer(selected);
     wanted = null;
     if (readNext) byId("panelTitle").focus({ preventScroll: true });
     readNext = false;
 }
-let first = true;
+
+/* ---------- Keys ---------- */
+
+/** The graph is one stop of the Tab key: this box. The arrow keys go on from here. */
+let current = "incoming", trail = [];
+function steer(id) {
+    nodes.get(current).setAttribute("tabindex", "-1");
+    nodes.get(id).setAttribute("tabindex", "0");
+    current = id;
+}
+const favourite = (links) => links.find(([from, to]) => main.has(`${from} ${to}`)) ?? links[0];
+/** Right follows an arrow, left goes back, up and down change between the boxes the same arrow start leads to. */
+function walk(key) {
+    const next = [...nextOf(current), ...flow.links.filter((link) => link[0] === current && quiet(link))];
+    if (trail.at(-1)?.[1] !== current) trail = [favourite(beforeOf(current))].filter((link) => link !== undefined);
+    let link;
+    if (key === "ArrowRight") { link = favourite(next); if (link !== undefined) trail.push(link); }
+    else if (key === "ArrowLeft") { link = trail.pop(); if (link !== undefined) { nodes.get(link[0]).focus({ preventScroll: true }); } return; }
+    else if (trail.length > 0) {
+        const beside = flow.links.filter(([from]) => from === trail.at(-1)[0]), now = beside.indexOf(trail.at(-1));
+        link = beside[(now + (key === "ArrowDown" ? 1 : beside.length - 1)) % beside.length];
+        trail[trail.length - 1] = link;
+    }
+    if (link !== undefined) nodes.get(link[1]).focus({ preventScroll: true });
+}
+
+/* ---------- Search ---------- */
+
+/** All boxes with these words, the best first: in the name, then in the line below it, then in the details. */
+function search(words) {
+    const text = words.trim().toLowerCase().replace(/\s+/g, " "), pieces = text.split(" ");
+    if (text === "") return [];
+    const rate = (name, note, all) => name === text ? 0 : name.startsWith(text) ? 1 : name.includes(text) ? 2 : pieces.every((piece) => name.includes(piece)) ? 3 : note.includes(text) ? 4 : all.includes(text) ? 5 : pieces.every((piece) => all.includes(piece)) ? 6 : 7;
+    return inOrder.map((box) => {
+        const whole = [box.note, box.text, box.limit, box.weak, ...(box.parts ?? []).flatMap((part) => [part.title, part.text, part.limit, part.weak]), ...(box.hosts ?? []), ...(box.permissions ?? []), ...(box.keys ?? []), ...(box.reasons ?? [])].filter(Boolean).join(" \u00b7 ");
+        const rank = rate(box.label.toLowerCase(), (box.note ?? "").toLowerCase(), `${box.label} ${whole}`.toLowerCase()), found = whole.toLowerCase().indexOf(whole.toLowerCase().includes(text) ? text : pieces.find((piece) => whole.toLowerCase().includes(piece)) ?? text);
+        return { box, rank, around: rank < 4 || found === -1 ? "" : excerpt(whole, found) };
+    }).filter(({ rank }) => rank < 7).sort((a, b) => a.rank - b.rank);
+}
+/** The words around a place in a text. */
+function excerpt(text, place) {
+    const start = place < 30 ? 0 : text.indexOf(" ", place - 30) + 1, end = place + 60 >= text.length ? text.length : text.lastIndexOf(" ", place + 60);
+    return `${start > 0 ? "\u2026" : ""}${text.slice(start, Math.max(end, place + 1))}${end < text.length ? "\u2026" : ""}`;
+}
+function listenToSearch() {
+    const field = byId("search"), list = byId("hits"), found = byId("found");
+    let hits = [], chosen = -1;
+    const shut = () => { found.hidden = true; field.setAttribute("aria-expanded", "false"); field.removeAttribute("aria-activedescendant"); };
+    const choose = (index) => {
+        chosen = index;
+        [...list.children].forEach((item, place) => item.setAttribute("aria-selected", String(place === index)));
+        if (index < 0) { field.removeAttribute("aria-activedescendant"); return; }
+        field.setAttribute("aria-activedescendant", list.children[index].id);
+        list.children[index].scrollIntoView({ block: "nearest" });
+    };
+    const take = (index) => { const hit = hits[index]; if (hit === undefined) return; shut(); readNext = true; go(hit.box.id); };
+    const look = () => {
+        hits = search(field.value);
+        chosen = -1;
+        if (field.value.trim() === "") { shut(); return; }
+        list.replaceChildren(...hits.map(({ box, around }, index) => {
+            const item = el("li", { role: "option", id: `hit${index}`, "aria-selected": "false" }, box.label, el("small", {}, `${AREAS.get(box.area).title || "In the middle"}${around === "" ? "" : `: ${around}`}`));
+            item.addEventListener("pointerdown", (event) => event.preventDefault()); // The field keeps the focus until the click.
+            item.addEventListener("click", () => take(index));
+            return item;
+        }));
+        byId("count").textContent = hits.length === 0 ? "Nothing found" : `${hits.length} ${hits.length === 1 ? "box" : "boxes"}. Enter opens the first, up and down choose.`;
+        found.hidden = false;
+        found.scrollTop = 0;
+        field.setAttribute("aria-expanded", String(hits.length > 0));
+    };
+    field.addEventListener("input", look);
+    field.addEventListener("focus", () => { if (field.value.trim() !== "") look(); });
+    field.addEventListener("blur", shut);
+    field.addEventListener("keydown", (event) => {
+        event.stopPropagation();
+        if (event.key === "Enter") { event.preventDefault(); if (found.hidden) look(); take(Math.max(0, chosen)); }
+        else if (event.key === "Escape") { event.preventDefault(); if (found.hidden) field.value = ""; shut(); }
+        else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && hits.length > 0) { event.preventDefault(); if (found.hidden) look(); choose(event.key === "ArrowDown" ? (chosen + 1) % hits.length : (chosen <= 0 ? hits.length : chosen) - 1); }
+    });
+}
 
 /* ---------- Start ---------- */
 
@@ -2946,12 +3221,16 @@ function listen() {
     view.addEventListener("dblclick", (event) => { if (event.target.closest(".pele-node, .edge, .pele-edge") === null) zoom(1.8, event.clientX, event.clientY); });
     for (const [id, node] of nodes) {
         const box = boxes.get(id);
-        node.setAttribute("tabindex", "0");
+        node.setAttribute("tabindex", id === current ? "0" : "-1");
         node.setAttribute("role", "button");
-        node.setAttribute("aria-label", `${box.label}. ${box.note ?? ""} ${ROLE_NAMES[box.role]}. ${WHERE[box.where].name}.`);
+        node.setAttribute("aria-label", `${box.label}. ${box.note ?? ""} ${ROLE_NAMES[box.role]}. ${box.role === "jump" ? "" : `${WHERE[box.where].name}. `}${nextOf(id).length === 0 ? "" : `Leads to: ${nextOf(id).map(([, to, word]) => `${word ? `${word}, ` : ""}${boxes.get(to).label}`).join("; ")}.`}`);
         node.addEventListener("click", () => open(id === selected ? null : id));
-        node.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); readNext = true; open(id); } });
-        node.addEventListener("focus", () => { if (node.matches(":focus-visible")) reach(id, k < 0.5); });
+        node.addEventListener("keydown", (event) => {
+            if (event.metaKey || event.ctrlKey || event.altKey) return;
+            if (event.key === "Enter" || event.key === " ") { event.preventDefault(); readNext = true; open(id); }
+            else if (event.key.startsWith("Arrow")) { event.preventDefault(); event.stopPropagation(); walk(event.key); }
+        });
+        node.addEventListener("focus", () => { steer(id); if (node.matches(":focus-visible")) reach(id, k < 0.5); });
     }
     // A click on an arrow goes to its end that is farther from the pointer.
     for (const edge of edges) for (const part of edge.parts) part.addEventListener("click", (event) => {
@@ -2973,57 +3252,82 @@ function listen() {
     byId("out").addEventListener("click", () => zoom(1 / 1.4));
     byId("in").addEventListener("click", () => zoom(1.4));
     byId("fit").addEventListener("click", () => { cancelAnimationFrame(gliding); fit(); });
+    byId("begin").addEventListener("click", begin);
     addEventListener("keydown", (event) => {
         if (event.key === "Escape" && selected !== null) { open(null); return; }
-        if (event.target.closest("input, #panel") !== null || event.metaKey || event.ctrlKey || event.altKey) return;
+        if (event.target.closest("input") !== null || event.metaKey || event.ctrlKey || event.altKey) return;
+        if (event.key === "/") { event.preventDefault(); byId("search").focus(); return; }
+        if (event.target.closest("#panel") !== null) return;
         const move = { ArrowLeft: [90, 0], ArrowRight: [-90, 0], ArrowUp: [0, 90], ArrowDown: [0, -90] }[event.key];
         if (move !== undefined) { event.preventDefault(); left += move[0]; top0 += move[1]; show(); }
         else if (event.key === "+" || event.key === "=") zoom(1.25);
         else if (event.key === "-") zoom(0.8);
         else if (event.key === "0") fit();
-        else if (event.key === "/") { event.preventDefault(); byId("search").focus(); }
     });
-    const search = byId("search"), names = new Map();
-    for (const box of flow.boxes) { let name = box.label; if (names.has(name)) name = `${name} (${box.note ?? box.id})`; names.set(name, box.id); }
-    byId("names").append(...[...names.keys()].map((name) => el("option", { value: name })));
-    const look = (sure) => {
-        const text = search.value.trim().toLowerCase();
-        if (text === "") return;
-        const exact = [...names].find(([name]) => name.toLowerCase() === text);
-        const found = exact ?? (sure ? [...names].find(([name]) => name.toLowerCase().includes(text)) ?? flow.boxes.map((box) => [box.label, box.id, JSON.stringify(box).toLowerCase()]).find(([, , all]) => all.includes(text)) : undefined);
-        if (found !== undefined) { go(found[1]); search.select(); } else if (sure) search.setCustomValidity("Nothing found"), search.reportValidity();
-    };
-    search.addEventListener("input", () => { search.setCustomValidity(""); look(false); });
-    search.addEventListener("keydown", (event) => { if (event.key === "Enter") look(true); event.stopPropagation(); if (event.key === "Escape") { search.value = ""; view.focus(); } });
+    listenToSearch();
     addEventListener("hashchange", route);
-    addEventListener("resize", () => { const was = moved; whole = wholeSize(); if (!was) fit(); });
+    addEventListener("resize", () => { if (!moved) fit(); });
 }
 
-/** The whole graph as text, for a screen reader. */
+/** The whole graph as text, for a screen reader, in the order of the picture. A link leads on inside the text. */
 function writeText() {
-    const text = byId("text");
+    const text = byId("text"), { above, below } = flow.layout;
     text.append(el("h2", {}, "The same graph as text"), el("p", {}, flow.about));
-    for (const item of flow.areas) {
-        text.append(el("h3", {}, item.title === "" ? "The four places in the middle" : item.title));
-        for (const box of flow.boxes.filter((one) => one.area === item.id)) {
-            const part = el("section", { "data-box": box.id }, el("h4", {}, box.label));
-            fill(part, box, (to, file) => file ?? boxes.get(to).label);
+    const write = (id) => {
+        for (const box of flow.boxes.filter((one) => one.area === id)) {
+            const title = el("h5", { id: `text-${box.id}`, tabindex: "-1" }, box.label), part = el("section", { "data-box": box.id }, title);
+            fill(part, box, (to, file) => {
+                if (file !== undefined) return file;
+                // Not a stop of the Tab key: nobody would see where the focus is.
+                const link = el("a", { href: `#text-${to}`, tabindex: "-1" }, boxes.get(to).label);
+                link.addEventListener("click", (event) => { event.preventDefault(); byId(`text-${to}`).focus(); });
+                return link;
+            }, "h6");
             text.append(part);
         }
-    }
+    };
+    const groups = (list) => { for (const { title, columns } of list) { text.append(el("h3", {}, title)); for (const id of columns.flat()) { text.append(el("h4", {}, AREAS.get(id).title)); write(id); } } };
+    groups(above);
+    text.append(el("h3", {}, "The four places in the middle"));
+    for (const item of flow.areas) if (item.title === "") write(item.id);
+    groups(below);
 }
 
+function writeLegend() {
+    const shape = (path, name) => { const svg = draw("svg", { viewBox: "0 0 24 14", "aria-hidden": "true", ...(name ? { class: name } : {}) }); svg.innerHTML = path; return svg; };
+    const line = (style) => shape(`<path d="M1 7H23" style="${style}"/>`, "stroke");
+    const words = { local: "On this computer", server: "Your mail server", third: "A third party", click: "Only on a click" };
+    byId("signs").append(...[
+        ...Object.entries(WHERE).map(([id, { sign }]) => [el("i", { class: `at-${id}` }, sign === "" ? "\u00a0" : sign), words[id]]),
+        [shape('<path d="M5 1H19L23 7L19 13H5L1 7Z"/>'), "Question"],
+        [shape('<rect x="1" y="1" width="22" height="12" rx="6"/>'), "Result"],
+        [shape('<path d="M3 3V11C3 14 21 14 21 11V3C21 0 3 0 3 3C3 6 21 6 21 3"/>'), "Stored"],
+        [line("stroke:var(--text);stroke-width:4px"), "Main path"],
+        [line(""), "What happens next"],
+        [line("stroke-dasharray:1 5;stroke-linecap:round"), "Only uses it"],
+        [line("stroke:var(--good)"), "To Inbox or white list"],
+        [line("stroke:var(--bad)"), "To Spam or black list"],
+    ].map((content) => el("li", {}, ...content)));
+    byId("legend").open = innerWidth > NARROW;
+}
+
+/** The boxes in the order they stand in the picture. */
+const places = [...flow.layout.above.flatMap(({ columns }) => columns.flat()), ...flow.areas.filter((item) => item.title === "").map((item) => item.id), ...flow.layout.below.flatMap(({ columns }) => columns.flat())];
+const inOrder = places.flatMap((id) => flow.boxes.filter((box) => box.area === id));
+
 function build() {
+    byId("version").textContent = flow.version;
+    writeLegend();
     size = place();
     connect(size);
     for (const [id, node] of nodes) node.classList.add(`at-${boxes.get(id).where}`, `is-${boxes.get(id).role}`, boxes.get(id).note ? "noted" : "plain", ...(flow.layout.main.some(([start]) => start === id) ? ["begin"] : []));
-    byId("legend").append(...Object.entries(WHERE).map(([id, { sign, name }]) => el("li", {}, el("i", { class: `at-${id}` }, sign === "" ? "\u00a0" : sign), name)), el("li", {}, el("i", { class: "main" }), "The main path"));
     fit();
     listen();
     writeText();
     document.documentElement.dataset.ready = "yes";
     route();
-    first = false;
+    // In a narrow window the whole graph is too small to recognise anything.
+    if (selected === null && innerWidth <= NARROW) begin();
 }
 addEventListener("DOMContentLoaded", build);
 </script>

@@ -31,7 +31,9 @@ interface Flow {
   layout: { above: Group[]; belt: [string, number][]; below: Group[]; main: string[][] };
   areas: { id: string; title: string }[];
   boxes: Box[];
-  links: [string, string, string?][];
+  version: string;
+  /** From, to, the word on the arrow and the kind: "uses" and "see" only refer to something, "jump" goes on without an arrow. */
+  links: [string, string, string?, string?][];
 }
 
 /** The published hash of pele@1.13.0, dist/pele.global.js. */
@@ -51,6 +53,8 @@ function script(id: string): string {
 const flow = JSON.parse(script("flow")) as Flow;
 const { boxes, links } = flow;
 const ids = new Set(boxes.map((box) => box.id));
+/** The links that say what happens next. */
+const next = links.filter(([, , , kind]) => kind !== "uses" && kind !== "see");
 
 /** Every box that the arrows lead to from these, also against their direction when `back` is true. */
 function reached(from: readonly string[], back: boolean): Set<string> {
@@ -76,11 +80,16 @@ describe("the page with the logic flow", () => {
     const broken = [
       ...links.flatMap(([from, to]) => [from, to]).filter((id) => !ids.has(id)),
       // "_" would split the names Pele gives to the arrows.
-      ...boxes.filter((box) => !/^[a-zA-Z0-9]+$/.test(box.id) || !["local", "server", "third", "click"].includes(box.where) || !["start", "question", "step", "end", "store"].includes(box.role)).map((box) => box.id),
+      ...boxes.filter((box) => !/^[a-zA-Z0-9]+$/.test(box.id) || !["local", "server", "third", "click"].includes(box.where) || !["start", "question", "step", "end", "store", "jump"].includes(box.role)).map((box) => box.id),
       ...boxes.filter((box) => !flow.areas.some((area) => area.id === box.area)).map((box) => `${box.id} in ${box.area}`),
     ];
     expect(broken).toEqual([]);
     expect(new Set(links.map(([from, to]) => `${from} ${to}`)).size).toBe(links.length);
+    expect(links.filter(([, , , kind]) => ![undefined, "uses", "see", "jump"].includes(kind))).toEqual([]);
+    // Two boxes of one name could not be told apart in the details and in the search.
+    expect(new Set(boxes.map((box) => box.label)).size).toBe(boxes.length);
+    // A box that says where the way goes on leads to that one place.
+    expect(boxes.filter((box) => box.role === "jump" && next.filter(([from]) => from === box.id).map(([, , , kind]) => kind).join() !== "jump").map((box) => box.id)).toEqual([]);
   });
 
   it("is one graph: no box stands alone, and each is reached from a start", () => {
@@ -89,7 +98,7 @@ describe("the page with the logic flow", () => {
     const starts = boxes.filter((box) => box.role === "start").map((box) => box.id);
     expect([...ids].filter((id) => !reached(starts, false).has(id))).toEqual([]);
     // A question has more than one answer, and each answer says what it is.
-    expect(boxes.filter((box) => box.role === "question" && (links.filter(([from]) => from === box.id).length < 2 || links.some(([from, , word]) => from === box.id && word === undefined))).map((box) => box.id)).toEqual([]);
+    expect(boxes.filter((box) => box.role === "question" && (next.filter(([from]) => from === box.id).length < 2 || next.some(([from, , word]) => from === box.id && (word ?? "") === ""))).map((box) => box.id)).toEqual([]);
   });
 
   it("gives every area and every box one place, and a main path along arrows", () => {
@@ -98,7 +107,7 @@ describe("the page with the logic flow", () => {
     expect([...placed].sort()).toEqual(flow.areas.filter((area) => area.title !== "").map((area) => area.id).sort());
     const open = flow.areas.filter((area) => area.title === "").map((area) => area.id);
     expect(boxes.filter((box) => open.includes(box.area)).map((box) => box.id).sort()).toEqual(belt.map(([id]) => id).sort());
-    expect(main.flatMap((path) => path.slice(1).map((id, index) => `${path[index]} ${id}`)).filter((step) => !links.some(([from, to]) => `${from} ${to}` === step))).toEqual([]);
+    expect(main.flatMap((path) => path.slice(1).map((id, index) => `${path[index]} ${id}`)).filter((step) => !links.some(([from, to, , kind]) => kind === undefined && `${from} ${to}` === step))).toEqual([]);
     // The steps of an incoming message are numbered without a gap, in the order they stand.
     const steps = (above[0]?.columns.flat() ?? []).map((id) => flow.areas.find((area) => area.id === id)?.title.split(" ")[0]);
     expect(steps).toEqual(steps.map((_, index) => String(index + 1)));
