@@ -40,7 +40,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha384-VRoj+j5LAqarseDmXm218l0WaJh2AR5IFszduF4HTSXb/Tox27qbpfQ4jk+bNXpE' 'sha384-vDPV1LDXGIwjU5/gMUtHbn/WAmwRmOgkQpiq+Rm4d/BPTsdfpIUpvi2xVET6z85W'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha384-mg5yCLYRwrxau+27M7hqzgbMAdQbUwqQGWlLGcZ53Cxp0Pl6nY9dRUrOki+t/rg3' 'sha384-vDPV1LDXGIwjU5/gMUtHbn/WAmwRmOgkQpiq+Rm4d/BPTsdfpIUpvi2xVET6z85W'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>The complete logic of Block Spam</title>
@@ -136,6 +136,7 @@
     .halo { fill: none; stroke: var(--halo); stroke-width: max(14px, calc(.24 * var(--title))); stroke-linejoin: round; stroke-linecap: round; }
     .choosing :is(.label, .pele-edge-label, .sign).is-lit:not(.is-chosen) text { font-weight: 400; }
     :is(.label, .pele-edge-label, .sign).is-lit text { font-weight: 700; fill: var(--link); }
+    .sign:is(.is-lit, .choosing *) text { font-weight: 400; } .sign.is-lit rect { stroke-width: 2.5px; } .choosing .sign.is-lit:not(.is-chosen) rect { stroke-width: 1.2px; }
     :is(.label, .pele-edge-label, .sign).is-near text { fill: var(--link); }
     .far :is(.label, .pele-edge-label, .sign, .weakness, .fan, .bar .note) { visibility: hidden; }
     .bar text { transform: translateX(var(--shift, 0)); }
@@ -168,18 +169,21 @@
     body:has(#panel:not([hidden])) #legend { max-width: calc(100vw - 440px); }
     #legend summary { cursor: pointer; }
     #legend[open] summary { margin-bottom: 3px; }
-    #signs { display: flex; flex-wrap: wrap; gap: 3px 12px; margin: 0; padding: 0; list-style: none; }
-    #legend li { white-space: nowrap; }
-    #legend i { display: inline-block; min-width: 20px; margin-right: 4px; padding: 0 3px; border-radius: 4px; text-align: center; font-style: normal; line-height: 1.25; color: var(--text); }
-    #legend svg { width: 24px; height: 14px; margin-right: 4px; vertical-align: -2px; fill: var(--local); stroke: var(--local-line); stroke-width: 1.3px; }
-    #legend .mark { min-width: 14px; border: 1.2px solid var(--soft); border-radius: 50%; padding: 0; font-weight: 700; }
-    #legend svg.stroke { fill: none; stroke: var(--edge); stroke-width: 2px; }
+    .signs { display: flex; flex-wrap: wrap; gap: 3px 12px; margin: 0; padding: 0; list-style: none; }
+    .signs li { white-space: nowrap; }
+    .signs i { display: inline-block; min-width: 20px; margin-right: 4px; padding: 0 3px; border-radius: 4px; text-align: center; font-style: normal; line-height: 1.25; color: var(--text); }
+    .signs svg { width: 24px; height: 14px; margin-right: 4px; vertical-align: -2px; fill: var(--local); stroke: var(--local-line); stroke-width: 1.3px; }
+    .signs .mark { min-width: 14px; border: 1.2px solid var(--soft); border-radius: 50%; padding: 0; font-weight: 700; }
+    .signs svg.stroke { fill: none; stroke: var(--edge); stroke-width: 2px; }
     i.at-local { background: var(--local); border: 1.5px solid var(--local-line); } i.at-server { background: var(--server); border: 1.5px dashed var(--server-line); }
     i.at-third { background: var(--third); border: 2.5px solid var(--third-line); } i.at-click { background: var(--click); border: 1.5px dotted var(--click-line); }
 
     #panel { position: fixed; top: 66px; right: 10px; width: 400px; max-height: calc(100vh - 76px); overflow: auto; padding: 0 16px 12px; background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; box-shadow: 0 8px 30px rgb(0 0 0 / .25); user-select: text; z-index: 4; }
     #panel header { position: sticky; top: 0; z-index: 1; display: flex; gap: 10px; align-items: start; justify-content: space-between; margin: 0 -16px; padding: 10px 16px 4px; background: var(--panel); }
     #panel h2 { margin: 2px 0; font-size: 17px; line-height: 1.3; outline: none; }
+    #panel header button { flex: none; }
+    #panel .signs { margin: 2px 0 10px; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 8px; font-size: 12px; color: var(--soft); }
+    #openSigns { display: none; margin-left: auto; }
     .box :is(h3, h6) { margin: 14px 0 2px; font-size: 14px; }
     .box p { margin: 0 0 7px; }
     .box .where, .box .note { color: var(--soft); font-size: 13px; }
@@ -205,6 +209,7 @@
         #found { left: 10px; right: 10px; width: auto; top: calc(100% + 4px); }
         #tools button { padding: 4px 8px; }
         #begin span { display: none; }
+        #openSigns { display: block; }
         #legend, body:has(#panel:not([hidden])) #legend { max-width: calc(100vw - 20px); }
     }
 </style>
@@ -224,7 +229,7 @@
 <svg id="view" tabindex="-1" role="group" aria-label="The complete logic of Block Spam as one graph. At a question, arrow right follows the main answer, then up and down change to its other answers. Arrow left goes back. Enter opens the details, Escape closes them. The same as text stands at the end of the page.">
     <g id="world"><g id="areas" aria-hidden="true"></g><g id="halo" aria-hidden="true"></g><g id="between" aria-hidden="true"></g><g id="drawn"></g><g id="words" aria-hidden="true"></g></g>
 </svg>
-<details id="legend"><summary>What the signs mean</summary><ul id="signs"></ul></details>
+<details id="legend"><summary>What the signs mean</summary><ul id="signs" class="signs"></ul></details>
 <aside id="panel" role="dialog" aria-labelledby="panelTitle" hidden></aside>
 <main id="text"></main>
 <noscript>This page needs JavaScript to draw. It loads nothing from the network.</noscript>
@@ -3009,9 +3014,18 @@ function setHeight(part, lines) {
 }
 /** The first box of an area. */
 const entryOf = (part) => at.get(flow.boxes.find((box) => box.area === part.item.id).id);
+/** True at reading size in a narrow window. There a title breaks to the width of the window and moves along with the view, so that it can be read whole. */
+const slides = (atK) => innerWidth <= NARROW && atK >= 0.5;
+/** The lines of a title and where they begin, for this place of the view. */
+function titlePlace(part, letters, atK = k, atLeft = left) {
+    const start = part.x + PAD;
+    if (!slides(atK)) return { rows: titleLines(part, letters), x: start };
+    const measure = (text) => titleWidth(text, letters), rows = linesOf(part.item.title, Math.min(part.w - 1.5 * PAD, innerWidth / atK - 28), measure), w = Math.max(...rows.map(measure));
+    return { rows, x: Math.max(start, Math.min(part.x + part.w - PAD / 2 - w, 14 / atK - atLeft / atK)) };
+}
 /** Writes the title for letters of this size, its last line right above the boxes. */
 function writeTitle(part, letters) {
-    const rows = titleLines(part, letters), x = part.x + PAD;
+    const { rows, x } = titlePlace(part, letters);
     part.top = part.y + part.head - 14 - letters * (0.3 + 1.13 * (rows.length - 1) + 1);
     part.title.replaceChildren(...rows.map((text, index) => { const row = draw("tspan", { x, y: part.y + part.head - 14 - letters * (0.3 + 1.13 * (rows.length - 1 - index)) }); row.textContent = text; return row; }));
 }
@@ -3328,7 +3342,7 @@ function writeSigns() {
             for (let y = item.y + item.h - h - 7; y > item.y + 4; y -= 6) places.push([item.x + slant - w, y, busy(-1) ? 1.5 : 0.1], [item.x + item.w - slant, y, busy(1) ? 1.5 : 0.1]);
             for (const [x, y, more] of places) {
                 const spot = { x, y, w, h };
-                const cost = more + rows.length * 0.2 + (x < ground.x + 8 || x + w > ground.x + ground.w - 8 ? 3 : 0)
+                const cost = more + rows.length * 0.2 + (w > 190 ? 0.5 : 0) + (x < ground.x + 8 || x + w > ground.x + ground.w - 8 ? 3 : 0)
                     + edges.filter((edge) => edge.inner && edge.points.some(([ex, ey]) => ex > x - 12 && ex < x + w + 12 && ey > y - 6 && ey < y + h + 6)).length * 1.5
                     + solid.filter((one) => hits(one, spot, 1)).length * 2 + [...at].filter(([id, one]) => id !== from && hits(one, spot, 6)).length * 2;
                 if (best === null || cost < best.cost - 1e-6) best = { cost, spot, rows, low: y === low ? y + h : 0 };
@@ -3464,8 +3478,8 @@ function show() {
     world.setAttribute("transform", `translate(${left},${top0}) scale(${k})`);
     // The titles of the areas stay readable when the whole graph fits the window.
     const letters = Math.round(Math.min(TITLE, Math.max(SMALLEST, 16 / k)));
-    const how = `${letters} ${isSpread(letters)}`;
-    if (how !== written) for (const part of size.parts.values()) writeTitle(part, letters);
+    const how = `${letters} ${isSpread(letters)} ${slides(k)}`;
+    for (const part of size.parts.values()) if (how !== written || (slides(k) && part.x * k + left < innerWidth && (part.x + part.w) * k + left > 0)) writeTitle(part, letters);
     written = how;
     view.style.setProperty("--title", `${letters}px`);
     // So do the names of the four bars, the main path and the line on which mail leaves.
@@ -3513,12 +3527,16 @@ function begin(focus = true) {
 /** Shows one area at the size for reading, from its title and its first box on. */
 function showArea(part) {
     legend(false);
-    const free = freeSpace(), first = entryOf(part);
-    const head = part.y + part.head - 14 - SMALLEST * (0.3 + 1.13 * (titleLines(part, SMALLEST).length - 1) + 1);
-    const fits = free.w / (part.w + 20), toK = fits > 0.85 ? Math.min(READ, fits) : READ; // a little smaller when all of its width is in view then
-    const room = free.w / toK, beside = first.x + first.w + 20 - part.x <= room; // the title and the first box fit beside each other
+    const free = freeSpace(), first = entryOf(part), narrow = innerWidth <= NARROW, fits = free.w / (part.w + 20);
+    // In a narrow window: the first box together with the one the main answer leads to.
+    const begin = flow.boxes.find((box) => box.area === part.item.id).id, second = narrow ? at.get(favourite(nextOf(begin).filter(([, to]) => boxes.get(to).area === part.item.id))?.[1]) : undefined;
+    const from = Math.min(first.x, second?.x ?? first.x) - 14, to = Math.max(first.x + first.w, second === undefined ? 0 : second.x + second.w) + 14, both = free.w / (to - from);
+    const toK = Math.min(READ, fits > 0.85 ? fits : narrow && both > 0.8 ? both : READ), room = free.w / toK; // a little smaller when all of its width is in view then
     // It stands at the left, so that the next one is in view. At the right end of the surface nothing stays empty.
-    const x = beside ? Math.min(part.x - 12, size.x + size.w - room) : first.x + first.w / 2 - room / 2, high = part.y + part.h - head;
+    let x = Math.min(part.x - 12, size.x + size.w - room);
+    if (narrow) x = to - from <= room + 1 ? Math.max(x, to - room) : second.x < first.x ? first.x + first.w + 14 - room : first.x - 14;
+    else if (first.x + first.w + 20 - part.x > room) x = first.x + first.w / 2 - room / 2;
+    const lines = narrow ? titlePlace(part, SMALLEST, toK, free.x - x * toK).rows.length : titleLines(part, SMALLEST).length, head = part.y + part.head - 14 - SMALLEST * (0.3 + 1.13 * (lines - 1) + 1), high = part.y + part.h - head;
     glide(toK, free.x - x * toK, free.y + Math.max(12, (free.h - high * toK) / 2) - head * toK);
 }
 function zoom(factor, x = innerWidth / 2, y = innerHeight / 2) {
@@ -3592,6 +3610,15 @@ function fill(target, box, link, heading = "h3") {
 
 const sourceLink = (file, more = {}) => el("a", { href: flow.source + file, target: "_blank", rel: "noopener noreferrer", ...more }, file);
 
+let signsOpen = false;
+/** In a narrow window the details cover what the signs mean: there a button in their head shows it. */
+function signsHere() {
+    const list = byId("signs").cloneNode(true), button = el("button", { type: "button", id: "openSigns", "aria-expanded": String(signsOpen) }, "Signs");
+    list.removeAttribute("id");
+    list.hidden = !signsOpen || innerWidth > NARROW;
+    button.addEventListener("click", () => { signsOpen = !signsOpen; list.hidden = !signsOpen; button.setAttribute("aria-expanded", String(signsOpen)); if (signsOpen) panel.scrollTop = 0; });
+    return { list, button };
+}
 /** Opens a box, or closes the panel. The address holds the box, so that the way back works as in every page. */
 function open(id) {
     if (id === selected) { if (id !== null) readAgain(); return; }
@@ -3677,7 +3704,8 @@ function route({ back = true } = {}) {
         link.addEventListener("click", (event) => { event.preventDefault(); readNext = true; go(to, by); });
         return link;
     });
-    panel.replaceChildren(el("header", {}, el("h2", { id: "panelTitle", tabindex: "-1" }, box.label), close), body);
+    const { list, button } = signsHere();
+    panel.replaceChildren(el("header", {}, el("h2", { id: "panelTitle", tabindex: "-1" }, box.label), button, close), list, body);
     panel.scrollTop = 0;
     showFound(words, found);
     reach(selected, wanted === selected || (goal?.[0] ?? k) < 0.5, found === null ? null : wordsAt(found));
@@ -3728,7 +3756,7 @@ function tellWay([from, to, word]) {
     // The part of the window in units of the surface, and the part of the title that is in it.
     const inView = { x: free.x - toLeft, y: free.y - toTop, w: free.w, h: free.h };
     for (const side in inView) inView[side] /= toK;
-    const around = BELT.has(to) ? null : size.parts.get(boxes.get(to).area).title.getBBox(), title = around && { x: around.x, y: around.y, w: around.width, h: around.height };
+    const ground = BELT.has(to) ? null : size.parts.get(boxes.get(to).area), around = ground?.title.getBBox(), title = ground && { x: slides(toK) ? titlePlace(ground, SMALLEST, toK, toLeft).x : around.x, y: around.y, w: around.width, h: around.height };
     const bare = title !== null && hits(title, inView, 0), seen = bare && title.x >= inView.x && title.x + title.w <= inView.x + inView.w && title.y >= inView.y;
     const step = same || seen || title === null ? [] : linesOf(titleOf(to), wide, measure), rows = [...step, ...linesOf(`from ${same ? "" : `${placeOf(from)}: `}${boxes.get(from).label}${word ? ` \u2192 ${word}` : ""}`, wide, measure)];
     const w = Math.max(...rows.map(measure)) + 20, h = rows.length * 18 + 10, mid = BELT.has(to) ? inView.x + inView.w / 2 : item.x + item.w / 2;
@@ -3821,7 +3849,7 @@ function listenToSearch() {
         hits = search(field.value);
         if (field.value.trim() === "") { shut(); return; }
         list.replaceChildren(...hits.map(({ box, around, link }, index) => {
-            const [name, where] = link === undefined ? [box.label, `${AREAS.get(box.area).title || "In the middle"}${around === "" ? "" : `: ${around}`}`] : [`\u2192 ${wordOf(link)}`, `Arrow from "${boxes.get(link[0]).label}" to "${boxes.get(link[1]).label}"`];
+            const [name, where] = link === undefined ? [box.label, `${AREAS.get(box.area).title || "In the middle"}${around === "" ? "" : ` \u00b7 ${around}`}`] : [`\u2192 ${wordOf(link)}`, `Arrow from "${boxes.get(link[0]).label}" to "${boxes.get(link[1]).label}"`];
             const item = el("li", { role: "option", id: `hit${index}`, "aria-selected": "false" }, name, el("small", {}, where));
             item.addEventListener("pointerdown", (event) => event.preventDefault()); // The field keeps the focus until the click.
             item.addEventListener("click", () => take(index));
