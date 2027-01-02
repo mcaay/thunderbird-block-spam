@@ -2,7 +2,7 @@
 // puts it to the user's own Claude Code on this computer, without tools and without the user's settings, and hands back
 // the answer. Block Spam starts no program, needs no further permission for it and never sees the sign-in.
 //
-// What the bridge takes and gives is in bridge/README.md in the project of AI Translator.
+// What the bridge takes and gives is in CONTRACT.md of github.com/mcaay/thunderbird-AI-subscription-bridge.
 
 import { AccessPointError } from "../core/chain";
 import type { FailureKind } from "../core/chain";
@@ -11,7 +11,7 @@ import { llmInstructions, llmPayload, markerToken, parseProbability } from "../c
 import type { AccessPoint } from "../core/types";
 import { answerTime, confirmSend, tooSlow, withAnswerTime } from "./http";
 
-export const BRIDGE_ID = "ai-translator-claude@mcaay.github.io";
+export const BRIDGE_ID = "ai-subscription-bridge@mcaay.github.io";
 /** Where Claude Code sends what it is asked. Block Spam itself never connects to it for this service. */
 export const CLAUDE_CODE_ADDRESS = "https://api.anthropic.com";
 /** Right after Thunderbird starts, and while it is updated, the bridge is not there yet: it is looked for so often, so far apart. */
