@@ -21,7 +21,7 @@ import type { LogAction, LogChange } from "./logAction";
 import { MoveCancelled, moveMessages } from "./move";
 import { NOT_SPAM_SAMPLE_PAYLOAD, SAMPLE_PAYLOAD } from "./payload";
 import type { AiPort, MailPort } from "./ports";
-import { folderKey, FolderNotFound, sameFolder } from "./ports";
+import { folderKey, FolderNotFound, sameFolder, SendCancelled } from "./ports";
 import { legacyProcessedId, Listing, PROCESSED_KEEP_DAYS, processedId, processedIds, receivedId, sameHeaders } from "./processed";
 import { Slots } from "./queue";
 import { forwardResolution, joinedDispatches, reserveThenCheck, SENT_TRIES, SOON_MS, UNREADABLE_TRIES } from "./recent";
@@ -2832,6 +2832,9 @@ export class Engine {
       }
       if (changed) {
         await state.saveAccessPoints();
+      }
+      if (error instanceof SendCancelled && error.why === "permissions") {
+        return { ok: false, error: DIAGNOSTICS.permissionsUnread };
       }
       const message = error instanceof AccessPointError ? error.message : errorText(error);
       return { ok: false, error: message };

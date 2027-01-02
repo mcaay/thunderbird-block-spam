@@ -106,9 +106,12 @@ export class ReadTimedOut extends Error {
   }
 }
 
-/** Thrown by the AI layer when `beforeSend` answers false: nothing was sent. */
+/**
+ * Thrown by the AI layer when `beforeSend` answers false: nothing was sent. Also when Thunderbird could not say what is
+ * granted ("permissions"), which a test of a service names, since there is no message to try again later.
+ */
 export class SendCancelled extends Error {
-  constructor() {
+  constructor(readonly why?: "permissions") {
     super("The request was not sent: the message is no longer to be scored.");
     this.name = "SendCancelled";
   }

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { AccessPointError, onToolHold } from "../../src/core/chain";
 import { monitoredSince, NEWEST_COUNT, receivedTime, WINDOW_MS } from "../../src/core/engine";
 import { SENT_HEADERS_MS } from "../../src/core/learning";
-import { DIAGNOSTICS } from "../../src/core/diagnostics";
+import { DIAGNOSTICS, parseDiagnostic } from "../../src/core/diagnostics";
 import type { ScanProgress } from "../../src/core/engine";
 import { withAccountAi } from "../../src/core/folders";
 import { KEY_ENTRIES, KEY_META } from "../../src/core/keys";
@@ -12,7 +12,7 @@ import { logEntry } from "../../src/core/log";
 import { REASON_SENT_UNREADABLE } from "../../src/core/reasons";
 import { entryKey } from "../../src/core/lists";
 import type { SendGuard } from "../../src/core/ports";
-import { ReadTimedOut } from "../../src/core/ports";
+import { ReadTimedOut, SendCancelled } from "../../src/core/ports";
 import { legacyProcessedId, processedId } from "../../src/core/processed";
 import { Engine } from "../../src/core/engine";
 import { NOT_SPAM_SAMPLE_PAYLOAD, SAMPLE_PAYLOAD } from "../../src/core/payload";
@@ -2273,6 +2273,12 @@ describe("test tools", () => {
 
     h.ai.replies["*"] = unauthorized();
     expect(await h.engine.testAccessPoint(point)).toEqual({ ok: false, error: "HTTP 401" });
+    // Thunderbird could not name the permissions: the test says so, and the service is not blamed.
+    const before = { ...point };
+    h.ai.replies["*"] = new SendCancelled("permissions");
+    expect(await h.engine.testAccessPoint(point)).toEqual({ ok: false, error: "Thunderbird could not say what Block Spam may send" });
+    expect(parseDiagnostic("Thunderbird could not say what Block Spam may send")).toMatchObject({ code: "permissions-unread" });
+    expect(point).toEqual(before);
   });
 
   it("scores the sample that is not spam too, and holds a service that gives both samples the same score above the cutoff", async () => {

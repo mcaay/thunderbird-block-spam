@@ -1092,7 +1092,7 @@ describe("adapter registry", () => {
       hasHostPermission: async () => true,
       maySendMail: () => Promise.reject(new Error("not now")),
     });
-    await expect(ai.score(accessPoint({ type: "openai-chat" }), PROMPT, PAYLOAD)).rejects.toBeInstanceOf(SendCancelled);
+    await expect(ai.score(accessPoint({ type: "openai-chat" }), PROMPT, PAYLOAD)).rejects.toMatchObject({ name: "SendCancelled", why: "permissions" });
     expect(http.requests).toHaveLength(0);
   });
 
