@@ -3237,6 +3237,11 @@ const handlers: Handlers = {
       }
       const taken = new Set(sessions.map((session) => session.auth.refreshToken));
       revocations = revocations.filter((item) => !taken.has(item.refreshToken));
+      if (sessions.length > 0) {
+        // Something else may have stored the services meanwhile, without their sign-ins. When this write fails too, the
+        // sign-ins are kept in memory and stored with the next change of a service.
+        await state.saveAccessPoints().catch((failure: unknown) => console.warn("Block Spam: the sign-ins could not be stored again", failure));
+      }
       throw error;
     }
     // The import is stored: from here on a step that fails is in the console, and the page still gets the result and

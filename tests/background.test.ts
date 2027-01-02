@@ -445,7 +445,7 @@ describe("scoring selected messages", () => {
 
   it("tells the popup how many messages are selected and scores exactly those, once per confirmation", async () => {
     const { http, background } = await setup(3);
-    expect(await background.send("selection", { tabId: 1 })).toEqual({ ok: true, result: { count: 3, limit: 50, sender: null, token: null, ids: [1, 2, 3], withoutAi: 0, destinations: [] } });
+    expect(await background.send("selection", { tabId: 1 })).toEqual({ ok: true, result: { count: 3, limit: 50, sender: null, token: null, ids: [1, 2, 3], withoutAi: 0, destinations: [], ready: false } });
     const token = await confirmed(background);
     expect(await background.send("scoreSelected", { tabId: 1, token })).toEqual({ ok: true, result: { selected: 3, scored: 3, failed: 0 } });
     expect(http.requests).toHaveLength(3);
@@ -471,7 +471,7 @@ describe("scoring selected messages", () => {
     const { http, background } = await setup(5000);
     expect(await background.send("selection", { tabId: 1, confirm: true })).toEqual({
       ok: true,
-      result: { count: 51, limit: 50, sender: null, token: null, ids: [], withoutAi: 0, destinations: [{ name: "Primary", local: false, host: "api.example.com" }] },
+      result: { count: 51, limit: 50, sender: null, token: null, ids: [], withoutAi: 0, destinations: [{ name: "Primary", local: false, host: "api.example.com" }], ready: true },
     });
     expect(await background.send("scoreSelected", { tabId: 1, token: "none" })).toMatchObject({ ok: false, code: "selection-changed" });
     expect(http.requests).toHaveLength(0);
@@ -725,6 +725,7 @@ describe("block and trust without shortcuts", () => {
         ids: [1],
         withoutAi: 0,
         destinations: [],
+        ready: false,
       },
     });
   });
@@ -2396,6 +2397,22 @@ describe("import", () => {
     await background.send("testAccessPoint", { id: "plan" });
     expect(openai.http.requests.some((request) => request.url === TOKEN_URL)).toBe(true);
   });
+
+  it("stores the replaced sign-ins again after a failed import when something else stored the services meanwhile", async () => {
+    const { fake, background, file } = await replacing(() => 200);
+    const local = fake.api.storage.local as { set: (items: Record<string, unknown>) => Promise<void> };
+    const set = local.set;
+    local.set = async (items) => {
+      if (Array.isArray(items[KEY_ACCESS_POINTS]) && items[KEY_ACCESS_POINTS].length === 0) {
+        // Another service is stored while the file is: with it go the services as they are in memory, without their sign-ins.
+        await set({ [KEY_ACCESS_POINTS]: (fake.storage[KEY_ACCESS_POINTS] as AccessPoint[]).map((point) => ({ ...point, auth: null })) });
+        throw new Error("disk full");
+      }
+      await set(items);
+    };
+    expect(await background.send("importData", { file, mode: "replace" })).toMatchObject({ ok: false });
+    expect(chatgptPoints(fake)[0]?.auth).toMatchObject({ refreshToken: "refresh-1" });
+  });
 });
 
 describe("ChatGPT sign-in", () => {
@@ -2471,7 +2488,7 @@ describe("ChatGPT sign-in", () => {
     expect(await pasted).toEqual({ ok: true, result: null });
     expect(openai.http.requests.filter((request) => request.url === TOKEN_URL)).toHaveLength(1);
     expect(chatgptPoints(fake)).toHaveLength(1);
-    expect(chatgptPoints(fake)[0]).toMatchObject({ enabled: true, model: "gpt-6-luna", auth: { refreshToken: "refresh-new" } });
+    expect(chatgptPoints(fake)[0]).toMatchObject({ enabled: true, model: "newest:luna", effort: "medium", auth: { refreshToken: "refresh-new" } });
   });
 
   it("names a new service by what it is, numbers the next ones and never names the account it signs in with", async () => {
@@ -2494,9 +2511,9 @@ describe("ChatGPT sign-in", () => {
     const second = chatgptPoints(fake)[1] as AccessPoint;
     const renamed = await background.send("saveAccessPoint", {
       id: second.id,
-      definition: { type: "chatgpt", name: "Work plan", enabled: true, endpoint: second.endpoint, model: second.model },
+      definition: { type: "chatgpt", name: "Work plan", enabled: true, endpoint: second.endpoint, model: second.model, effort: second.effort },
       apiKey: null,
-      base: { type: "chatgpt", name: second.name, endpoint: second.endpoint, model: second.model },
+      base: { type: "chatgpt", name: second.name, endpoint: second.endpoint, model: second.model, effort: second.effort },
     });
     expect(renamed).toMatchObject({ ok: true });
     await signInOnce();
@@ -2873,6 +2890,7 @@ describe("the scan of the sent mail, remembered", () => {
       scanned: [{ accountId: "account1", folders: ["/Sent"] }],
       scanFrom: null, scanFromUnknown: true, sentUnread: [],
       mailConsentSeen: false,
+      modelsConverted: true,
       forwardingChangedAt: null,
       // Protected as before, not newly: nothing is announced.
       joinedAi: [],

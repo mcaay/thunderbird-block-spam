@@ -65,12 +65,13 @@ export function createAi(deps: AiDeps): Ai {
 
   /**
    * Looks up the newest model of the family a service is set to, in the service's own list. It runs after a request with
-   * mail, at a host the user agreed to for this service, and carries nothing of the mail. A failure changes nothing.
+   * mail, at a host the user agreed to for this service, and carries nothing of the mail. A failure changes nothing. A
+   * service without its sign-in has no list, and nothing is stored for it: it may be taken out only for a moment.
    */
   async function refreshNewest(point: AccessPoint): Promise<void> {
     const family = point.model.slice(point.model.indexOf(":") + 1);
     const known = point.newest?.family === family ? point.newest : undefined;
-    if (!wantsNewest(point) || reading.has(point.id) || (known !== undefined && deps.now() - known.at < NEWEST_EVERY_MS)) {
+    if (!wantsNewest(point) || (point.type === "chatgpt" && point.auth === null) || reading.has(point.id) || (known !== undefined && deps.now() - known.at < NEWEST_EVERY_MS)) {
       return;
     }
     reading.add(point.id);
