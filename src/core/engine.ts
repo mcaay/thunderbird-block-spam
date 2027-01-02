@@ -1669,7 +1669,7 @@ export class Engine {
         continue; // The account is switched off: it is swept when it is protected again (see the background).
       }
       const release: { message: MessageInfo; sender: Sender; coAuthors: readonly Sender[]; arrived: number; entry: LogEntry }[] = [];
-      /** Another author of the message is on a list: whom it is from is unclear, and new mail then stays where it is too. */
+      /** Another author of the message is on a list: whom it is from is unclear. The user's own addresses are no such author, as for new mail. */
       const otherAuthorListed = (item: { message: MessageInfo; coAuthors: readonly Sender[] }): boolean =>
         item.coAuthors.some((author) => matchSender(state.entries, author, item.message.accountId) !== null);
       /**
@@ -1700,7 +1700,7 @@ export class Engine {
             }
             // A sender recovered from a From without a plain address is never decided by the white list (see matchRead).
             const match = matchRead(state.entries, effective.sender, message.accountId, effective.recovered === true);
-            const candidate = { message, sender: effective.sender, coAuthors: coAuthorsOf(effective) };
+            const candidate = { message, sender: effective.sender, coAuthors: coAuthorsOf(effective).filter((author) => context.own?.has(author.address) !== true) };
             // A From of several authors is spam by its shape (see fromOfSeveral): the white list releases none.
             if (match === null || match.list !== "white" || otherAuthorListed(candidate) || fromOfSeveral(effective, context.own ?? null)) {
               continue;

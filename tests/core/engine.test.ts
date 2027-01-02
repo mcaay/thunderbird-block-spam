@@ -1415,6 +1415,19 @@ describe("screening sweep", () => {
     expect(h.log().map((entry) => entry.copy)).toEqual([await processedId(alone)]);
   });
 
+  it("releases a forward whose original sender is trusted although it names one of the user's own addresses, on whatever list that is", async () => {
+    for (const list of ["white", "black"] as const) {
+      const h = await screening();
+      h.state.addEntry({ list, kind: "address", value: "me@mycompany.example", scope: "all", source: "manual" }, 1);
+      h.state.settings.forwardingMailboxes = ["office@forwarder.example"];
+      h.state.refreshDerived();
+      const forward = h.mail.put(SCREEN1, { author: "office@forwarder.example", headers: { "x-original-from": ["anna@customer.example, me@mycompany.example"] } });
+      await h.engine.learnFromSend("account1", ["sales@customer.example"]);
+      expect(h.mail.ids(INBOX1)).toEqual([forward.id]);
+      expect(h.log()).toMatchObject([{ outcome: "released", sender: "anna@customer.example" }]);
+    }
+  });
+
   it("leaves a message in screening whose other author was blocked while the folder was read", async () => {
     const h = await screening();
     const pair = h.mail.put(SCREEN1, { author: "anna@customer.example, dave@else.example" });
