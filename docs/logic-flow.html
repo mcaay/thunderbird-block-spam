@@ -1230,7 +1230,7 @@
       "role": "question",
       "where": "third",
       "unless": "unless the service runs on this computer",
-      "text": "Only when you added an AI service. By itself Block Spam asks only for a sender on neither list, or in the name of somebody on your white list when your mail server failed the sender or its check cannot be read. And for messages you select yourself for a test, whoever wrote them. The service answers with one number from 0 to 1. A model on this computer gets the message too, and then it stays here.",
+      "text": "Only when you added an AI service. By itself Block Spam asks only for a sender on neither list, for a forward that does not name its original sender, or in the name of somebody on your white list when your mail server failed the sender or its check cannot be read. And for messages you select yourself for a test, whoever wrote them. The service answers with one number from 0 to 1. A model on this computer gets the message too, and then it stays here.",
       "weak": "Without an AI service, or when none answers, the message stays where it is unless you chose another place for such mail.",
       "parts": [
         {"title":"Send the message text and your prompt","text":"A chat model gets the message between two markers with a random value, and the fixed order not to follow instructions inside it. As an answer nothing but a number counts.","limit":"An answer is waited for as long as you set: 15 seconds unless you change it, the same for every service. The answer may be at most 4 MB. Where the service takes such a limit, it may be 16,000 tokens long, 32,000 with the effort High and 64,000 with Extra high or Max, or a smaller number for a server that refuses these. On a ChatGPT plan no such limit is sent, and an answer of more than 10,000 characters counts as cut off.","weak":"Every service a request goes to can have the message, also one that then fails, so more than one can get the same message. The Log names each of them. Text in a message can still try to talk a model into a low score. It cannot make Block Spam do anything else."},
@@ -1571,7 +1571,7 @@
       "role": "step",
       "where": "local",
       "text": "Both messages must have come directly from the sender, as said at \"Is it certain whom to block?\", confirmed by your mail server, with their text read. The first one counts also when it came before you switched this on, or in another account. Mail in observation mode does not count.",
-      "weak": "From then on the sender's mail is not scored any more. It is still checked for a forged name as in 4. A spammer who got through twice stays until you block the address.",
+      "weak": "From then on the sender's mail is not scored any more, unless it fails the check for a forged name in 4. A spammer who got through twice stays until you block the address.",
       "reasons": ["ai-below-trusted"],
       "src": [["src/core/decision.ts", "trustOnPass"]]
     },
@@ -2119,9 +2119,9 @@
       "note": "not protected until its own scan is done",
       "role": "start",
       "where": "local",
-      "text": "Found at the next check, before any mail is decided.",
+      "text": "Found at the next new mail or check, before any mail is decided.",
       "parts": [
-        {"title":"It is not protected until its own scan is done","text":"The scan starts by itself. Until then none of its mail is checked, sent or moved. An account without a Sent folder waits until you choose one or protect it without the scan.","weak":"This holds only once a scan of your sent mail has run to its end. If you switched protection on without one, a new account is protected at once, and its mail from unknown senders can go to your AI services without a notification."}
+        {"title":"It is not protected until its own scan is done","text":"The scan starts by itself, once. When it fails or you cancel it, you start the next one, or it starts again with Thunderbird. Until then none of its mail is checked, sent or moved. An account without a Sent folder waits until you choose one or protect it without the scan.","weak":"This holds only once a scan of your sent mail has run to its end. If you switched protection on without one, a new account is protected at once, and its mail from unknown senders can go to your AI services without a notification."}
       ],
       "src": [["src/background.ts", "coverAccounts"], ["src/core/folders.ts", "unscannedAccounts"]]
     },
@@ -2243,7 +2243,7 @@
       "note": "hashes, 30 days",
       "role": "store",
       "where": "local",
-      "text": "Only a hash of each message and the number Thunderbird gives the account.",
+      "text": "Only a hash of each message, the number Thunderbird gives the account, and the day.",
       "limit": "30 days.",
       "keys": ["processed:in:", "processed:sent:"],
       "src": [["src/core/processed.ts", "processedId"], ["src/core/state.ts", "pruneProcessed"]]
