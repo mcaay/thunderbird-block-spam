@@ -3,7 +3,7 @@
 import { DIAGNOSTICS, timeoutDiagnostic } from "./diagnostics";
 import { SendCancelled } from "./ports";
 import { isSpam } from "./score";
-import type { AccessPoint, HoldKind, OutputCap } from "./types";
+import type { AccessPoint, Effort, HoldKind, OutputCap } from "./types";
 
 /**
  * The fields a request of a service is made of: its type, address, key and model. A request reads them once, before
@@ -25,6 +25,13 @@ export const DEFAULT_COOLDOWN_MS = 10 * 60 * 1000;
 /** A cool-down never lasts longer, whatever a server asks for. */
 export const MAX_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 export const REQUEST_TIMEOUT_MS = 30 * 1000;
+/** A model that thinks longer gets more time. Chosen with care, not measured. */
+const HIGH_EFFORT_TIMEOUT_MS = 60 * 1000;
+
+/** So long an answer with this effort is waited for. */
+export function answerTimeout(effort: Effort | undefined): number {
+  return effort === "high" ? HIGH_EFFORT_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
+}
 /** New mail lies in the Inbox while it is scored: so long a service is waited for while another one can be asked. */
 export const HURRY_MS = 10 * 1000;
 /** So long a service that did not answer in HURRY_MS is skipped once another one gave the score. */

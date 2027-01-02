@@ -16,6 +16,7 @@ import type { Child } from "../dom";
 import { firstFew } from "../format";
 import type { AccessPoint, AccessPointType, FolderRef, Settings } from "../../core/types";
 import type { AccountView, Model } from "../model";
+import { modelChoices } from "../modelChoice";
 import type { Section } from "../section";
 
 /** The largest file the import reads: far above any backup of Block Spam, far below what would strain the computer. */
@@ -134,9 +135,11 @@ function replaceSummary(
     // user agreed to. A model that differs from it is named with the one it replaces.
     const replaced = route === null ? [] : here.filter((other) => other.type === definition.type && routeOf(other) === route);
     const before = replaced.length > 0 && !replaced.some((other) => other.model === model) ? (replaced[0]?.model ?? "") : null;
+    // "Luna (newest)" for a family, the id as it is for an exact model.
+    const modelSaid = (id: string): string => (definition.type === null ? undefined : modelChoices({ type: definition.type, endpoint: definition.endpoint })?.find((item) => item.value === id)?.label) ?? id;
     const said = [
       host,
-      model === "" ? "" : before === null || before === "" ? t("importReplaceModel", model) : t("importReplaceModelChanged", model, before),
+      model === "" ? "" : before === null || before === "" ? t("importReplaceModel", modelSaid(model)) : t("importReplaceModelChanged", modelSaid(model), modelSaid(before)),
     ].filter((part) => part !== "");
     return said.length === 0 ? name : `${name} (${said.join(", ")})`;
   });

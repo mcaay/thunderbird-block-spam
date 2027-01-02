@@ -5,12 +5,13 @@ import { SendCancelled } from "../core/ports";
 import type { AiPort } from "../core/ports";
 import { AccessPointError, requestOf, sameRequest } from "../core/chain";
 import type { AccessPoint, ChatGptAuth } from "../core/types";
-import { scoreAnthropic } from "./anthropic";
+import { listAnthropicModels, scoreAnthropic } from "./anthropic";
 import { listChatGptModels, scoreChatGpt } from "./chatgpt";
 import { reachedClaude, scoreClaudeCode } from "./claudeCode";
 import type { AskClaude } from "./claudeCode";
 import type { FetchLike } from "./http";
 import { validateEndpoint } from "./http";
+import { exactModel, newestIn, wantsNewest } from "./newest";
 import { listOpenAiChatModels, scoreOpenAiChat } from "./openaiChat";
 import type { ModelOption } from "./openaiChat";
 import { scoreOpenAiDecisions } from "./openaiDecisions";
@@ -45,9 +46,57 @@ interface AiDeps {
 export interface Ai extends AiPort {
   /** Models an access point offers. Empty for types without a model list. */
   listModels(point: AccessPoint): Promise<ModelOption[]>;
+  /** One request with the model as it is known now; `score` goes back to the last model that worked when a new one fails. */
+  scoreOnce: AiPort["score"];
 }
 
+/** The list of models is read at most once a day for a service set to the newest of a family, and an hour after it could not be read. */
+const NEWEST_EVERY_MS = 24 * 60 * 60 * 1000;
+const NEWEST_AGAIN_MS = 60 * 60 * 1000;
+
 export function createAi(deps: AiDeps): Ai {
+  /** The services whose list is being read. */
+  const reading = new Set<string>();
+
+  /**
+   * Looks up the newest model of the family a service is set to, in the service's own list. It runs after a request with
+   * mail, at a host the user agreed to for this service, and carries nothing of the mail. A failure changes nothing.
+   */
+  async function refreshNewest(point: AccessPoint): Promise<void> {
+    const family = point.model.slice(point.model.indexOf(":") + 1);
+    const known = point.newest?.family === family ? point.newest : undefined;
+    if (!wantsNewest(point) || reading.has(point.id) || (known !== undefined && deps.now() - known.at < NEWEST_EVERY_MS)) {
+      return;
+    }
+    reading.add(point.id);
+    const fields = requestOf(point);
+    const fixed: AccessPoint = { ...point, ...fields };
+    const current = exactModel(point);
+    let found: string | null = null;
+    let at = deps.now();
+    try {
+      await checkConsent();
+      await checkAccess(fixed, false);
+      const ids =
+        point.type === "chatgpt"
+          ? (await listChatGptModels(point, deps)).map((model) => model.id)
+          : point.type === "anthropic"
+            ? await listAnthropicModels(fixed, deps)
+            : (await listOpenAiChatModels(fixed, deps)).map((model) => model.id);
+      found = newestIn(point, point.model, ids);
+    } catch {
+      at -= NEWEST_EVERY_MS - NEWEST_AGAIN_MS;
+    } finally {
+      reading.delete(point.id);
+    }
+    if (!sameRequest(point, fields)) {
+      return;
+    }
+    const last = found === null || found === current ? known?.last : current;
+    point.newest = { family, id: found ?? current, at, ...(last === undefined ? {} : { last }) };
+    await deps.persist();
+  }
+
   /**
    * The host permission is the record of the user's consent on this computer: it is
    * granted only by saving the access point after the consent dialog. Nothing is sent
@@ -89,10 +138,33 @@ export function createAi(deps: AiDeps): Ai {
 
   return {
     async score(point, prompt, payload, guard, cap) {
+      const used = exactModel(point);
+      try {
+        const score = await this.scoreOnce(point, prompt, payload, guard, cap);
+        if (point.newest?.id === used) {
+          // The newest model answered: nothing needs the one before it any more.
+          delete point.newest.last;
+        }
+        return score;
+      } catch (error) {
+        const last = point.newest?.last;
+        if (last === undefined || point.newest?.id !== used || !(error instanceof AccessPointError) || (error.kind !== "setup" && error.kind !== "auth")) {
+          throw error;
+        }
+        // A model that was just found does not answer (it is unknown here, not in the plan, or takes the request in
+        // another form): the last one that worked goes on, and the list is read again after a day.
+        point.newest = { family: point.newest.family, id: last, at: deps.now() };
+        await deps.persist();
+        return await this.scoreOnce(point, prompt, payload, guard, cap);
+      } finally {
+        void refreshNewest(point).catch(() => undefined);
+      }
+    },
+    async scoreOnce(point, prompt, payload, guard, cap) {
       // The request is read before anything is awaited: the checks below are about it, and it is what is sent. The
       // ChatGPT plan renews its sign-in in the service itself, so it gets the service, with the same check.
       const fields = requestOf(point);
-      const fixed: AccessPoint = { ...point, ...fields };
+      const fixed: AccessPoint = { ...point, ...fields, model: exactModel(point) };
       const changed = (): boolean => !sameRequest(point, fields);
       // Asked first, so that nothing is prepared for a request that may not go, a renewed sign-in for example.
       await checkConsent();

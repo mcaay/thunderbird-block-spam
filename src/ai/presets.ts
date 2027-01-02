@@ -1,7 +1,7 @@
 // Presets, each with the endpoint and a default model of an access point, and where a request of each type goes: the
 // fixed address of a provider-bound type, the route and destination of a request, and the hosts it needs.
 
-import type { AccessPoint, AccessPointType } from "../core/types";
+import type { AccessPoint, AccessPointType, Effort } from "../core/types";
 import { ANTHROPIC_MESSAGES_URL } from "./anthropic";
 import { CHATGPT_RESPONSES_URL } from "./chatgpt";
 import { CHATGPT_ORIGINS } from "./chatgptAuth";
@@ -89,7 +89,7 @@ export const PRESETS: readonly Preset[] = [
     id: "openai",
     type: "openai-chat",
     endpoint: "https://api.openai.com/v1",
-    model: "gpt-6-luna",
+    model: "newest:luna",
     keyRequired: true,
     group: "api",
     keyUrl: "https://platform.openai.com/api-keys",
@@ -98,7 +98,7 @@ export const PRESETS: readonly Preset[] = [
     id: "anthropic",
     type: "anthropic",
     endpoint: ANTHROPIC_MESSAGES_URL,
-    model: "claude-sonnet-5-5",
+    model: "newest:sonnet",
     keyRequired: true,
     group: "api",
     keyUrl: "https://console.anthropic.com/settings/keys",
@@ -110,7 +110,7 @@ export const PRESETS: readonly Preset[] = [
     id: "gemini",
     type: "openai-chat",
     endpoint: "https://generativelanguage.googleapis.com/v1beta/openai",
-    model: "gemini-4-hydrogen",
+    model: "newest:hydrogen",
     keyRequired: true,
     group: "api",
     keyUrl: "https://aistudio.google.com/apikey",
@@ -161,7 +161,7 @@ export const PRESETS: readonly Preset[] = [
     id: "claude-code",
     type: "claude-code",
     endpoint: CLAUDE_CODE_ADDRESS,
-    model: "claude-sonnet-5-6",
+    model: "sonnet",
     keyRequired: false,
     group: "subscription",
     docsUrl: "https://claude.com/claude-code",
@@ -319,6 +319,7 @@ export interface AccessPointDefinition {
   enabled: boolean;
   endpoint: string;
   model: string;
+  effort?: Effort;
 }
 
 /** Applies fixed endpoints and trims fields. */
@@ -329,6 +330,7 @@ export function normalizeDefinition(definition: AccessPointDefinition): AccessPo
     enabled: definition.enabled,
     endpoint: FIXED_ENDPOINTS[definition.type] ?? definition.endpoint.trim(),
     model: definition.model.trim(),
+    ...(definition.effort === undefined ? {} : { effort: definition.effort }),
   };
 }
 

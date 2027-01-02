@@ -2513,6 +2513,36 @@
   "fieldEndpoint": {
     "message": "Adres"
   },
+  "modelNewest": {
+    "message": "$1 (najnowszy)"
+  },
+  "modelCustom": {
+    "message": "Własny identyfikator modelu…"
+  },
+  "modelCustomHint": {
+    "message": "Dokładny identyfikator jednego modelu, tak jak podaje go producent."
+  },
+  "modelCustomLink": {
+    "message": "Lista modeli"
+  },
+  "effort": {
+    "message": "Effort"
+  },
+  "effortDefault": {
+    "message": "Domyślny"
+  },
+  "effortLow": {
+    "message": "Niski"
+  },
+  "effortMedium": {
+    "message": "Średni"
+  },
+  "effortHigh": {
+    "message": "Wysoki"
+  },
+  "effortHint": {
+    "message": "Wyższy effort działa wolniej i zużywa więcej limitu albo więcej kosztuje."
+  },
   "fieldModel": {
     "message": "Model"
   },

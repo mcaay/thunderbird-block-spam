@@ -4,19 +4,20 @@
 // SDK. The request is the documented Messages API shape.
 
 import { DIAGNOSTICS } from "../core/diagnostics";
-import { AccessPointError } from "../core/chain";
+import { AccessPointError, answerTimeout } from "../core/chain";
 import { llmInstructions, llmPayload, markerToken, parseLlmScore } from "../core/score";
 import type { AccessPoint } from "../core/types";
-import { postMail, textOfParts } from "./http";
+import { postMail, request as httpRequest, statusError, textOfParts } from "./http";
 import type { FetchLike } from "./http";
 
 export const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
+const ANTHROPIC_MODELS_URL = "https://api.anthropic.com/v1/models?limit=1000";
 const ANTHROPIC_VERSION = "2026-10-21";
 /** Room for the model's thinking plus the short answer. A hard limit on total output. */
 const MAX_TOKENS = 16000;
 /**
  * Thinking cannot be switched off on current models, so its depth is set by the effort.
- * Medium is the owner's choice for the default model, Claude Sonnet 5.5.
+ * Medium is the owner's choice, until the user makes another.
  */
 const EFFORT = "medium";
 /**
@@ -26,7 +27,9 @@ const EFFORT = "medium";
  * classifiers look for. Other models are sent the plain request.
  */
 const FALLBACK_MODELS: ReadonlySet<string> = new Set([
+  "claude-sonnet-5-6",
   "claude-sonnet-5-5",
+  "claude-opus-5-6",
   "claude-opus-5-5",
   "claude-opus-5",
   "claude-fable-5-2",
@@ -56,11 +59,11 @@ export async function scoreAnthropic(
     max_tokens: MAX_TOKENS,
     system: llmInstructions(prompt, token),
     messages: [{ role: "user", content: llmPayload(payload, token) }],
-    output_config: { effort: EFFORT },
+    output_config: { effort: point.effort ?? EFFORT },
     // "default" lets the API choose the fallback model by the kind of refusal.
     ...(withFallback ? { fallbacks: "default" } : {}),
   };
-  const body = (await postMail(deps, ANTHROPIC_MESSAGES_URL, headers, request)) as { stop_reason?: unknown; content?: unknown; role?: unknown } | null;
+  const body = (await postMail(deps, ANTHROPIC_MESSAGES_URL, headers, request, answerTimeout(point.effort))) as { stop_reason?: unknown; content?: unknown; role?: unknown } | null;
   const blocks = Array.isArray(body?.content) ? body.content : [];
   // No request offers tools. An answer that uses one (a client tool, a server tool or an MCP connector, or the result of
   // one) never counts, whatever else it says. Every block is looked at first, before a refusal or a cut-off.
@@ -91,4 +94,17 @@ export async function scoreAnthropic(
     throw new AccessPointError("setup", DIAGNOSTICS.notNumber);
   }
   return score;
+}
+
+/** The ids of the models the key can use. Sends nothing but the key. */
+export async function listAnthropicModels(point: AccessPoint, deps: { fetch: FetchLike; now: () => number }): Promise<string[]> {
+  const response = await httpRequest(deps.fetch, ANTHROPIC_MODELS_URL, {
+    method: "GET",
+    headers: { accept: "application/json", "x-api-key": point.apiKey, "anthropic-version": ANTHROPIC_VERSION, "anthropic-dangerous-direct-browser-access": "true" },
+  });
+  if (!response.ok) {
+    throw statusError(response.status, response.body, response.retryAfter, deps.now());
+  }
+  const data = (response.body as { data?: unknown } | null)?.data;
+  return Array.isArray(data) ? data.map((item) => (item as { id?: unknown } | null)?.id).filter((id): id is string => typeof id === "string") : [];
 }

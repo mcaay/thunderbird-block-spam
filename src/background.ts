@@ -25,6 +25,7 @@ import {
 import type { PendingSignIn } from "./ai/chatgptAuth";
 import { BRIDGE_ID } from "./ai/claudeCode";
 import { isLoopbackHost, isServicePattern, privateInit, validateEndpoint } from "./ai/http";
+import { familyChoice } from "./ai/newest";
 import {
   checkImportedDefinition,
   destinationOf,
@@ -74,6 +75,7 @@ import {
   withDefaults,
 } from "./core/settings";
 import { AppState } from "./core/state";
+import { EFFORTS } from "./core/types";
 import type { AccessPoint, AccountSwitch, ChatGptAuth, Entry, FolderRef, MessageInfo } from "./core/types";
 import { BUNDLED_PUBLIC_DOMAINS } from "./data/publicDomains";
 import { DATA_COLLECTION } from "./tb/dataCollection";
@@ -1713,7 +1715,7 @@ async function completeAttempt(pending: StoredSignIn, callbackUrl: string): Prom
       try {
         const first = (await ai.listModels(point))[0];
         if (first !== undefined) {
-          point.model = first.id;
+          point.model = familyChoice(point, first.id);
           await state.saveAccessPoints();
         }
       } catch (error) {
@@ -2227,6 +2229,7 @@ function asDefinition(value: unknown): AccessPointDefinition {
     enabled: asBoolean(record.enabled, "definition.enabled"),
     endpoint: asString(record.endpoint, "definition.endpoint"),
     model: asString(record.model, "definition.model"),
+    ...(record.effort === undefined ? {} : { effort: asOneOf(record.effort, EFFORTS, "definition.effort") }),
   };
 }
 
@@ -2766,7 +2769,11 @@ const handlers: Handlers = {
           // The answers counted for the check of a service that calls every email spam were of the service before: the
           // test right after this Save scores both samples anyway.
           delete point.spamStreak;
+          if (definition.effort === undefined) {
+            delete point.effort;
+          }
           if (!capKept) {
+            delete point.newest;
             delete point.outputCap;
           }
         };

@@ -29,8 +29,8 @@ import {
 import { onToolHold } from "./chain";
 import { applySettingsPatch, shownHidden, unmatchableAddress } from "./edit";
 import type { SettingsPatch } from "./edit";
-import { SCOPE_ALL } from "./types";
-import type { AccessPoint, AccessPointType, AccountInfo, Entry, FolderRef, ForwardUnresolved, NoVerdictAction, Settings } from "./types";
+import { EFFORTS, SCOPE_ALL } from "./types";
+import type { AccessPoint, AccessPointType, AccountInfo, Effort, Entry, FolderRef, ForwardUnresolved, NoVerdictAction, Settings } from "./types";
 
 export const EXPORT_FORMAT = "block-spam-export";
 const EXPORT_VERSION = 1;
@@ -51,6 +51,8 @@ interface ExportedAccessPoint {
   enabled: boolean;
   endpoint: string;
   model: string;
+  /** Missing in files of earlier versions, and while the user chose none. */
+  effort?: Effort;
 }
 
 interface ExportedSettings {
@@ -204,7 +206,7 @@ export function buildExport(
     } else if (written.change === "invalid") {
       invalid.push(point.name);
     }
-    return { type: point.type, name: point.name, enabled: written.change === "none" && point.enabled, endpoint: written.endpoint, model: point.model };
+    return { type: point.type, name: point.name, enabled: written.change === "none" && point.enabled, endpoint: written.endpoint, model: point.model, ...(point.effort === undefined ? {} : { effort: point.effort }) };
   });
 
   const { settings } = source;
@@ -889,6 +891,7 @@ function parseFile(value: unknown): ExportFile {
         enabled: asBoolean(point.enabled, `${path}.enabled`),
         endpoint: fileString(point.endpoint, `${path}.endpoint`),
         model: fileString(point.model, `${path}.model`),
+        ...(point.effort === undefined ? {} : { effort: asOneOf(point.effort, EFFORTS, `${path}.effort`) }),
       };
     }),
   };
@@ -1196,6 +1199,7 @@ export function applyImport(
       enabled: definition.enabled,
       endpoint: definition.endpoint,
       model: definition.model,
+      ...(definition.effort === undefined ? {} : { effort: definition.effort }),
       apiKey: "",
       auth: null,
       cooldownUntil: 0,

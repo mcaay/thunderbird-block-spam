@@ -4,7 +4,7 @@
 //
 // What the bridge takes and gives is in bridge/README.md in the project of AI Translator.
 
-import { AccessPointError, REQUEST_TIMEOUT_MS } from "../core/chain";
+import { AccessPointError, answerTimeout } from "../core/chain";
 import type { FailureKind } from "../core/chain";
 import { DIAGNOSTICS, httpDiagnostic, networkDiagnostic } from "../core/diagnostics";
 import { llmInstructions, llmPayload, markerToken, parseProbability } from "../core/score";
@@ -14,7 +14,7 @@ import { confirmSend, withTimeout } from "./http";
 export const BRIDGE_ID = "ai-translator-claude@mcaay.github.io";
 /** Where Claude Code sends what it is asked. Block Spam itself never connects to it for this service. */
 export const CLAUDE_CODE_ADDRESS = "https://api.anthropic.com";
-/** The owner's choice, as in AI Translator. */
+/** The owner's choice, as in AI Translator, until the user makes another. */
 const EFFORT = "medium";
 /** Right after Thunderbird starts, and while it is updated, the bridge is not there yet: it is looked for so often, so far apart. */
 const LOOKS = 4;
@@ -102,11 +102,11 @@ export async function scoreClaudeCode(
   deps: { askClaude: AskClaude; beforeSend?: () => Promise<boolean> },
 ): Promise<number> {
   const token = markerToken();
-  const question = { system: `${llmInstructions(prompt, token)}\n${ANSWER_LINE}`, input: llmPayload(payload, token), schema: ANSWER_SCHEMA, model: point.model, effort: EFFORT };
+  const question = { system: `${llmInstructions(prompt, token)}\n${ANSWER_LINE}`, input: llmPayload(payload, token), schema: ANSWER_SCHEMA, model: point.model, effort: point.effort ?? EFFORT };
   // Nothing of the mail leaves before this: a missing program or sign-in is known by then.
   await getReady(deps.askClaude);
   await confirmSend(deps.beforeSend);
-  const answer = await withTimeout(REQUEST_TIMEOUT_MS, (signal) =>
+  const answer = await withTimeout(answerTimeout(point.effort), (signal) =>
     Promise.race([deps.askClaude(question), new Promise<never>((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("timeout"))))]),
   );
   const score = parseProbability(asObject(outputOf(answer))?.probability);

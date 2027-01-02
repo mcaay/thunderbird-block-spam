@@ -188,6 +188,9 @@ export interface ChatGptAuth {
   hostId?: string;
 }
 
+export const EFFORTS = ["low", "medium", "high"] as const;
+export type Effort = (typeof EFFORTS)[number];
+
 export interface AccessPoint {
   id: string;
   type: AccessPointType;
@@ -221,6 +224,13 @@ export interface AccessPoint {
    * Missing until then: a request to OpenAI's own API carries `max_completion_tokens` 16,000, any other none.
    */
   outputCap?: OutputCap;
+  /** How much the model thinks, as the user chose it. Missing until then, see defaultEffort in ai/newest.ts. */
+  effort?: Effort;
+  /**
+   * For a service set to the newest model of a family: the exact model that stands for it, when the list was last read,
+   * and, until this model gave its first answer, the one that worked before it. Never exported.
+   */
+  newest?: { family: string; id: string; at: number; last?: string };
   /**
    * How many answers of the service in a row, to mail, were above the cutoff, while fewer than SPAM_STREAK (see
    * core/chain.ts): at that many the service is checked with the built-in sample that is not spam, and the count starts

@@ -2,7 +2,7 @@
 // and any custom URL, including local bridges.
 
 import { DIAGNOSTICS } from "../core/diagnostics";
-import { AccessPointError } from "../core/chain";
+import { AccessPointError, answerTimeout } from "../core/chain";
 import { llmInstructions, llmPayload, markerToken, parseLlmScore } from "../core/score";
 import type { AccessPoint, OutputCap } from "../core/types";
 import { postMail, request, requestAddress, statusError, textOfParts } from "./http";
@@ -199,8 +199,10 @@ export async function scoreOpenAiChat(
       { role: "user", content: llmPayload(payload, token) },
     ],
     ...capFields(cap ?? point.outputCap, url),
+    // Only as the user chose it: a service whose models take no effort is asked as before.
+    ...(point.effort === undefined ? {} : { reasoning_effort: point.effort }),
   };
-  const choices = ((await postMail(deps, url, headers, body)) as { choices?: unknown } | null)?.choices;
+  const choices = ((await postMail(deps, url, headers, body, answerTimeout(point.effort))) as { choices?: unknown } | null)?.choices;
   // No request offers tools. A model that asks for one anyway was steered by the email or runs as an agent with tools
   // of its own: its answer never counts, whatever else it says. Every choice is looked at first, before a refusal, a
   // cut-off or the score of the first one, so that nothing else can hide a tool.

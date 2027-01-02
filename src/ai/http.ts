@@ -276,9 +276,10 @@ export async function postMail(
   url: string,
   headers: Record<string, string>,
   body: unknown,
+  timeoutMs: number = REQUEST_TIMEOUT_MS,
 ): Promise<unknown> {
   await confirmSend(deps.beforeSend);
-  const response = await request(deps.fetch, url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  const response = await request(deps.fetch, url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) }, timeoutMs);
   if (!response.ok) {
     throw statusError(response.status, response.body, response.retryAfter, deps.now());
   }

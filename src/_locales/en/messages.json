@@ -2513,6 +2513,36 @@
   "fieldEndpoint": {
     "message": "Address"
   },
+  "modelNewest": {
+    "message": "$1 (newest)"
+  },
+  "modelCustom": {
+    "message": "Custom model ID…"
+  },
+  "modelCustomHint": {
+    "message": "The exact ID of one model, as its maker writes it."
+  },
+  "modelCustomLink": {
+    "message": "List of models"
+  },
+  "effort": {
+    "message": "Effort"
+  },
+  "effortDefault": {
+    "message": "Default"
+  },
+  "effortLow": {
+    "message": "Low"
+  },
+  "effortMedium": {
+    "message": "Medium"
+  },
+  "effortHigh": {
+    "message": "High"
+  },
+  "effortHint": {
+    "message": "Higher effort is slower and uses more of your limit or costs more."
+  },
   "fieldModel": {
     "message": "Model"
   },

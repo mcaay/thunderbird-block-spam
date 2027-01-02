@@ -3,7 +3,7 @@
 // until response.completed.
 
 import { DIAGNOSTICS, httpDiagnostic, serviceDiagnostic, usageLimitDiagnostic } from "../core/diagnostics";
-import { AccessPointError, REQUEST_TIMEOUT_MS } from "../core/chain";
+import { AccessPointError, answerTimeout } from "../core/chain";
 import { SendCancelled } from "../core/ports";
 import { llmInstructions, llmPayload, markerToken, parseLlmScore } from "../core/score";
 import type { AccessPoint, ChatGptAuth } from "../core/types";
@@ -22,6 +22,7 @@ import {
   withTimeout,
 } from "./http";
 import type { FetchLike } from "./http";
+import { exactModel } from "./newest";
 import { boundedModels } from "./openaiChat";
 import type { ModelOption } from "./openaiChat";
 
@@ -272,7 +273,7 @@ export async function readEventStream(
 
 export async function scoreChatGpt(point: AccessPoint, prompt: string, payload: string, deps: ChatGptDeps): Promise<number> {
   // The model is read once, before anything is awaited; the sign-in is the service's own and is renewed in place.
-  const model = point.model;
+  const model = exactModel(point);
   if (model === "") {
     throw new AccessPointError("transient", DIAGNOSTICS.noModelSelected);
   }
@@ -307,7 +308,7 @@ async function requestAnswer(
   if (point.auth === null || point.auth.accessToken !== token) {
     throw new SendCancelled();
   }
-  return withTimeout(REQUEST_TIMEOUT_MS, async (signal) => {
+  return withTimeout(answerTimeout(point.effort), async (signal) => {
     const response = await deps.fetch(
       CHATGPT_RESPONSES_URL,
       privateInit({
@@ -319,6 +320,7 @@ async function requestAnswer(
           input: [{ role: "user", content: llmPayload(payload, marker) }],
           store: false,
           stream: true,
+          ...(point.effort === undefined ? {} : { reasoning: { effort: point.effort } }),
         }),
         signal,
       }),

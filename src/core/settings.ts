@@ -4,6 +4,7 @@ import { normalizeAddress, normalizeDomain } from "./address";
 import { HOLD_KINDS, OUTPUT_CAPS, SPAM_STREAK } from "./chain";
 import { DEFAULT_FORWARD_LABELS } from "./forward";
 import { DEFAULT_CUTOFF } from "./score";
+import { EFFORTS } from "./types";
 import type { AccessPoint, AccessPointType, AccountSwitch, ChatGptAuth, Entry, EntryKind, FolderRef, ForwardUnresolved, LanguageChoice, ListName, NewEntryScope, NoVerdictAction, Settings } from "./types";
 
 const SCHEMA_VERSION = 1;
@@ -409,6 +410,14 @@ function validateAuth(value: unknown, path: string): ChatGptAuth {
   };
 }
 
+/** What is known of the newest model. Anything else counts as nothing: the list is read again. */
+function newestOf(value: unknown): Pick<AccessPoint, "newest"> {
+  if (!isRecord(value) || typeof value.family !== "string" || typeof value.id !== "string" || value.id === "" || typeof value.at !== "number") {
+    return {};
+  }
+  return { newest: { family: value.family, id: value.id, at: value.at, ...(typeof value.last === "string" ? { last: value.last } : {}) } };
+}
+
 function validateAccessPoint(value: unknown, path: string): AccessPoint {
   const record = asRecord(value, path);
   const id = asString(record.id, `${path}.id`);
@@ -421,7 +430,8 @@ function validateAccessPoint(value: unknown, path: string): AccessPoint {
     name: asString(record.name, `${path}.name`),
     enabled: asBoolean(record.enabled, `${path}.enabled`),
     endpoint: asString(record.endpoint, `${path}.endpoint`),
-    model: asString(record.model, `${path}.model`),
+    // The Claude subscription was saved with an exact model before it took the newest of a family.
+    model: record.type === "claude-code" && record.model === "claude-sonnet-5-6" ? "sonnet" : asString(record.model, `${path}.model`),
     apiKey: asString(record.apiKey, `${path}.apiKey`),
     auth: record.auth === null ? null : validateAuth(record.auth, `${path}.auth`),
     cooldownUntil: asNumber(record.cooldownUntil, `${path}.cooldownUntil`),
@@ -429,6 +439,8 @@ function validateAccessPoint(value: unknown, path: string): AccessPoint {
     ...(record.hold === undefined ? {} : { hold: asOneOf(record.hold, HOLD_KINDS, `${path}.hold`) }),
     lastError: asString(record.lastError, `${path}.lastError`),
     ...(record.outputCap === undefined ? {} : { outputCap: asOneOf(record.outputCap, OUTPUT_CAPS, `${path}.outputCap`) }),
+    ...(record.effort === undefined ? {} : { effort: asOneOf(record.effort, EFFORTS, `${path}.effort`) }),
+    ...newestOf(record.newest),
     // Only a count: one that is not a whole number below the streak counts as none, and the service is counted again.
     ...(Number.isInteger(record.spamStreak) && (record.spamStreak as number) > 0 && (record.spamStreak as number) < SPAM_STREAK ? { spamStreak: record.spamStreak as number } : {}),
   };

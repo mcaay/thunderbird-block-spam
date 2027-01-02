@@ -194,6 +194,144 @@ main {
   margin: 12px 0 20px;
 }
 
+/* The menu for the model of a service, see modelMenu.ts. */
+.model-menu {
+  position: relative;
+  width: max-content;
+  max-width: 100%;
+}
+
+.model-menu-button {
+  position: relative;
+  min-width: 220px;
+  max-width: 100%;
+  padding-inline: 8px 26px;
+  text-align: start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-menu-button::after,
+.model-menu-opens::after {
+  content: "";
+  flex: none;
+  box-sizing: border-box;
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+}
+
+.model-menu-button::after {
+  position: absolute;
+  top: calc(50% - 5px);
+  inset-inline-end: 10px;
+  transform: rotate(45deg);
+}
+
+.model-menu-list,
+.model-menu-levels:not(.inside) {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  inset-inline-start: 0;
+  box-sizing: border-box;
+  min-width: 250px;
+  padding: 5px;
+  color: var(--text);
+  background-color: light-dark(#ffffff, #2b2a33);
+  border: 1px solid var(--separator);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 30%);
+}
+
+.model-menu-list.up {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+
+.model-menu-levels:not(.inside) {
+  top: -6px;
+  inset-inline-start: calc(100% + 8px);
+  min-width: 140px;
+}
+
+.model-menu-levels.inside {
+  padding-inline-start: 14px;
+}
+
+.model-menu-list[hidden],
+.model-menu-levels[hidden] {
+  display: none;
+}
+
+.model-menu-effort {
+  position: relative;
+}
+
+.model-menu button.model-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 30px;
+  margin: 0;
+  padding: 3px 10px;
+  font: inherit;
+  font-weight: normal;
+  text-align: start;
+  color: var(--text);
+  background: none;
+  border: 0;
+  border-radius: 5px;
+}
+
+.model-menu button.model-menu-row:hover,
+.model-menu button.model-menu-row:focus {
+  color: var(--text);
+  background-color: var(--hover);
+}
+
+.model-menu button.model-menu-row:focus-visible {
+  outline-offset: -2px;
+}
+
+.model-menu-name {
+  flex: 1;
+}
+
+.model-menu-value {
+  color: var(--description);
+}
+
+.model-menu-opens::after {
+  transform: rotate(-45deg);
+}
+
+.model-menu-opens[aria-expanded="true"]:has(+ .inside)::after {
+  transform: rotate(45deg);
+}
+
+/* The check mark of the chosen row, drawn like the arrows. */
+.model-menu-row[aria-checked="true"]::after {
+  content: "";
+  flex: none;
+  box-sizing: border-box;
+  width: 6px;
+  height: 11px;
+  margin: -3px 3px 0 0;
+  border: solid var(--link);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.model-menu-line {
+  height: 1px;
+  margin: 5px 10px;
+  background-color: var(--separator);
+}
+
 /* Running text of several lines has the line height of Thunderbird's Settings: 1.8, for full-size text and for descriptions alike. */
 .pane p,
 .pane .description,

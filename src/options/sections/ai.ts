@@ -3,6 +3,7 @@
 
 import { AUTHORIZE_URL, CHATGPT_ORIGINS, USAGE_URL } from "../../ai/chatgptAuth";
 import { isLoopbackHost, originPattern, validateEndpoint } from "../../ai/http";
+import { defaultEffort, modelsPage } from "../../ai/newest";
 import { checkDefinition, destinationLabel, destinationOf, endpointOrigin, FIXED_ENDPOINTS, keyFor, normalizeDefinition, PRESET_GROUPS, PRESETS, requiredOrigins, saveProblems } from "../../ai/presets";
 import { onToolHold } from "../../core/chain";
 import type { AccessPointDefinition, DefinitionProblem, Preset } from "../../ai/presets";
@@ -11,12 +12,14 @@ import { approvedDestinations, KEY_APPROVED_DESTINATIONS } from "../../core/keys
 import { remedyFor, signedIn } from "../../core/problems";
 import { FIXED_INSTRUCTIONS, isSpam } from "../../core/score";
 import { DEFAULT_PROMPT } from "../../core/settings";
-import type { AccessPoint } from "../../core/types";
+import type { AccessPoint, Effort } from "../../core/types";
 import { stringsLocale, t, tCode } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
 import { beforeScanText } from "../../tb/stateText";
 import { hostGranted } from "../aiState";
 import { diagnosticSentence } from "../diagnostic";
+import { choiceText, effortChoices, modelChoices, modelText } from "../modelChoice";
+import { modelMenu as modelMenuOf } from "../modelMenu";
 import {
   address,
   addressed,
@@ -796,12 +799,44 @@ export function aiSection(shell: Shell): Section {
         drawEndpointHint();
         drawKeyHint();
         drawKeyPlaceholder();
+        drawModelChoice();
         lookUp();
       },
       attrs: { spellcheck: "false" },
     });
     const modelInput = h("input", { type: "text", id: `${prefix}-model`, value: existing?.model ?? preset?.model ?? "", attrs: { spellcheck: "false", autocomplete: "off" } });
-    const modelLabel = h("label", { for: modelInput.id, text: t("fieldModel") });
+    const serviceType: AccessPoint["type"] = type;
+    let choices = modelChoices({ type, endpoint: endpoint.value });
+    const choice = modelMenuOf({
+      id: `${prefix}-model-choice`,
+      labelId: `${prefix}-model-label`,
+      models: choices ?? [],
+      efforts: effortChoices(type),
+      model: choices?.some((item) => item.value === modelInput.value) === true ? modelInput.value : null,
+      effort: existing?.effort ?? defaultEffort(type),
+      texts: { effort: t("effort"), custom: t("modelCustom") },
+      closedText: (model, effort) => choiceText(choices?.find((item) => item.value === model)?.label ?? (modelInput.value.trim() || t("modelCustom")), effort),
+      onChange: (model, _effort, custom) => {
+        if (model !== null) {
+          modelInput.value = model;
+        } else if (choices?.some((item) => item.value === modelInput.value) === true) {
+          modelInput.value = "";
+        }
+        errors.model.set(null);
+        choice.draw();
+        drawModelChoice();
+        drawDirty();
+        if (custom) {
+          modelInput.focus();
+        }
+      },
+    });
+    modelInput.addEventListener("input", () => choice.draw());
+    const modelsLink = modelsPage({ type, endpoint: endpoint.value });
+    const customHint = h("div", { class: "description" }, t("modelCustomHint"), " ", modelsLink === null ? null : externalLink(t("modelCustomLink"), modelsLink));
+    const effortHint = h("div", { class: "description", text: t("effortHint") });
+    const modelHint = h("div", { class: "description", text: isChatModel(type) ? `${tCode("modelHint", type)} ${t("plainModelHint")}` : tCode("modelHint", type) });
+    const modelLabel = h("label", { for: modelInput.id, id: `${prefix}-model-label`, text: t("fieldModel") });
     /** The loaded models as a menu. It takes the place of the text field until "Other…" is chosen. */
     const modelMenu = h("select", {
       id: `${prefix}-model-menu`,
@@ -816,7 +851,7 @@ export function aiSection(shell: Shell): Section {
         modelMenu.removeAttribute("aria-invalid");
       },
     });
-    const modelControl = (): HTMLElement => (modelMenu.hidden ? modelInput : modelMenu);
+    const modelControl = (): HTMLElement => (choices !== null && choice.model() !== null ? choice.button : modelMenu.hidden ? modelInput : modelMenu);
     /** The models the service listed. The menu shows those that match the search, at most MODEL_MENU_LIMIT. */
     let listedModels: readonly { id: string; label: string }[] = [];
     const modelSearch = h("input", {
@@ -876,8 +911,8 @@ export function aiSection(shell: Shell): Section {
     const saveStatus = inlineStatus();
     /** "Unsaved changes", right after the button that saves them, while a field differs from what the editor opened with. */
     const unsavedNote = inlineStatus();
-    const opened = { name: name.value, endpoint: endpoint.value, model: modelInput.value };
-    const dirty = (): boolean => name.value !== opened.name || endpoint.value !== opened.endpoint || modelInput.value !== opened.model || key.value !== "";
+    const opened = { name: name.value, endpoint: endpoint.value, model: modelInput.value, effort: choice.effort() };
+    const dirty = (): boolean => name.value !== opened.name || endpoint.value !== opened.endpoint || modelInput.value !== opened.model || choice.effort() !== opened.effort || key.value !== "";
     const drawDirty = (): void => {
       if (dirty()) {
         if (unsavedNote.element.textContent !== t("unsavedChanges")) {
@@ -887,6 +922,33 @@ export function aiSection(shell: Shell): Section {
         unsavedNote.clear();
       }
     };
+    /** The families of the service, the effort and the exact id take the place of the plain field where the maker is known. */
+    function drawModelChoice(): void {
+      const now = choices === null ? null : modelChoices({ type: serviceType, endpoint: endpoint.value });
+      const next = now?.[0]?.value === choices?.[0]?.value ? now : null;
+      if (next === null && choices !== null) {
+        // The address leads to another maker now: the field holds the exact model the family stood for.
+        modelInput.value = choices.find((item) => item.value === modelInput.value)?.builtIn ?? modelInput.value;
+      }
+      choices = next;
+      const menu = choices !== null;
+      const exact = !menu || choice.model() === null;
+      choice.element.hidden = !menu;
+      customHint.hidden = !menu || !exact;
+      effortHint.hidden = !menu;
+      modelHint.hidden = menu;
+      loadButton.hidden = menu;
+      modelInput.hidden = !exact || (!menu && !modelMenu.hidden);
+      if (menu) {
+        modelMenu.hidden = true;
+        modelSearch.hidden = true;
+        modelLabel.htmlFor = choice.button.id;
+        modelInput.setAttribute("aria-label", t("modelCustom"));
+      } else {
+        modelLabel.htmlFor = modelControl().id;
+        modelInput.removeAttribute("aria-label");
+      }
+    }
     const localNote = h("div", { class: "local-note" });
     /** What the address field expects. The sentence about the placeholder is shown only while the address holds one. */
     const endpointHint = h("div", { class: "description" });
@@ -976,6 +1038,7 @@ export function aiSection(shell: Shell): Section {
           enabled: existing?.enabled ?? true,
           endpoint: endpoint.value,
           model: modelInput.value,
+          ...(choices === null || !["low", "medium", "high"].includes(choice.effort()) ? {} : { effort: choice.effort() as Effort }),
         }),
         newKey: key.value.trim() === "" ? null : key.value.trim(),
       };
@@ -1292,11 +1355,14 @@ export function aiSection(shell: Shell): Section {
         "div",
         { class: "field" },
         modelLabel,
+        choice.element,
         canLoadModels ? h("div", { class: "row tight" }, modelInput, modelMenu, loadButton) : modelInput,
         canLoadModels ? modelSearch : null,
         canLoadModels ? modelStatus.element : null,
         errors.model.element,
-        h("div", { class: "description", text: isChatModel(type) ? `${tCode("modelHint", type)} ${t("plainModelHint")}` : tCode("modelHint", type) }),
+        customHint,
+        effortHint,
+        modelHint,
       ),
       bySignIn ? null : field(t("fieldKey"), key, errors.key, [t("keyHint"), keyLocalHint, keyLink === null ? null : "\u00a0", keyLink]),
       localNote,
@@ -1315,6 +1381,7 @@ export function aiSection(shell: Shell): Section {
     drawEndpointHint();
     drawKeyHint();
     drawKeyPlaceholder();
+    drawModelChoice();
     lookUp();
     const release = (): void => {
       if (agreedHosts.size === 0) {
@@ -1569,7 +1636,7 @@ export function aiSection(shell: Shell): Section {
       chatgpt.push(h("div", { class: "row service-extra" }, withFocus(named(button(t("chatgptContinue"), () => startChatGpt(point.id)), point.name), "sign-in")));
     }
 
-    const modelName = point.model === "" ? t("apNoModel") : point.model;
+    const modelName = point.model === "" ? t("apNoModel") : modelText(point);
     const facts: Child[] = [];
     if (point.type !== "chatgpt") {
       // The host is a domain and breaks like one.
