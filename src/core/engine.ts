@@ -714,12 +714,19 @@ export class Engine {
       // Inbox is too much to do at every check.
       const newest = options.sweep === true || state.lastTick === null || Math.floor(started / DAY_MS) !== Math.floor(state.lastTick / DAY_MS);
       await this.handleMonitoredFolders(context, started, newest);
+    } else {
+      await this.noteUnread("monitored", [], () => null);
     }
     // After the mail, which is not to wait for it.
     await this.restoreReplies(context);
     await this.sweepIfNeeded(context);
     await state.setLastTick(started);
     await state.pruneProcessed(started);
+  }
+
+  /** Keeps which folders of a list this check could not read, so that the Overview can say so. Not stored, the next check says it again. */
+  private async noteUnread(list: "monitored" | "sent", failed: readonly FolderRef[], lastRead: (folder: FolderRef) => number | null): Promise<void> {
+    await this.deps.state.setUnreadFolders(list, failed, lastRead).catch((error: unknown) => this.warn("The folders that could not be read could not be stored", error));
   }
 
   /**
@@ -749,6 +756,7 @@ export class Engine {
     const installedAt = state.settings.installedAt;
     const folders = resolveSentFolders(context.sentDefaults, state.settings);
     const unread = new Set<string>();
+    const unreadFolders: FolderRef[] = [];
     /** Accounts with a sent message whose recipients could not be read: their mail from unknown senders waits. */
     const held = new Set<string>();
     /** The moment each account was read from, plus the window: what the account keeps when it was not read in full. */
@@ -811,6 +819,7 @@ export class Engine {
       } catch (error) {
         if (!(error instanceof FolderNotFound)) {
           unread.add(folder.accountId);
+          unreadFolders.push(folder);
         }
         this.warn(`Sent folder ${folder.path} could not be read`, error);
       }
@@ -823,6 +832,8 @@ export class Engine {
         }
       }),
     );
+    // Before the moments below move: when the Sent folders of the account were last all read.
+    await this.noteUnread("sent", unreadFolders, (folder) => state.sentWatched.get(folder.accountId) ?? state.lastTick);
     // Not stored, it still holds until the page is closed, and every check watches again before it needs it.
     await state.setSentUnread([...unread, ...held]).catch((error: unknown) => this.warn("The accounts whose sent mail could not be read could not be stored", error));
     const accounts = [...new Set(folders.map((folder) => folder.accountId))];
@@ -1031,6 +1042,8 @@ export class Engine {
     const sinceAll = Math.max(wholeSecond(state.settings.protectionOnAt ?? started), (state.lastTick ?? started) - WINDOW_MS);
     /** The messages this check decided, by identity: each is decided once in a check at most. */
     const tried = new Set<string>();
+    /** The folders this check could not read. One that is gone is not among them: it is named as missing (see findProblems). */
+    const failed: FolderRef[] = [];
     const each = async (read: (folder: FolderRef, since: number, protectedSince: number) => Promise<void>, together: boolean): Promise<void> => {
       const one = async (folder: FolderRef): Promise<void> => {
         // A folder that stopped being monitored while the folders before it were handled is not read.
@@ -1043,6 +1056,9 @@ export class Engine {
         try {
           await read(folder, Math.max(sinceAll, protectedSince), protectedSince);
         } catch (error) {
+          if (!(error instanceof FolderNotFound)) {
+            failed.push(folder);
+          }
           this.warn(`Folder ${folder.path} could not be read`, error);
         }
       };
@@ -1068,7 +1084,10 @@ export class Engine {
       }
     }, true);
     await Promise.all([dated, this.handleWaiting(context, started, sinceAll, tried)]);
+    // The check before this one read it, unless it was not a folder to check then.
+    const lastRead = (folder: FolderRef): number | null => (state.lastTick !== null && state.lastTick >= handledSince(state, folder, started) ? state.lastTick : null);
     if (!newest) {
+      await this.noteUnread("monitored", failed, lastRead);
       return;
     }
     // Once the dated mail of every account is handled: each of these reads a whole Inbox.
@@ -1083,6 +1102,7 @@ export class Engine {
       }
       await this.handlePage(context, folder, last, protectedSince, started, true, since, tried);
     }, false);
+    await this.noteUnread("monitored", failed, lastRead);
   }
 
   /**

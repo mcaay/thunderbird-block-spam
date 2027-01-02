@@ -1,6 +1,7 @@
 // A list of folders of one account with a remove button per row and a menu to add
 // another folder. Used for Sent folders and for monitored folders.
 
+import { folderMissing } from "../../core/problems";
 import { t } from "../../tb/i18n";
 import { addressed, checkRow, description, h, named, option, removeButton } from "../dom";
 import type { Keyed, RemovedRows } from "../dom";
@@ -56,7 +57,9 @@ export function folderEditors(accounts: readonly AccountView[], options: FolderE
       key: account.id,
       signature: JSON.stringify([
         account.name,
+        account.foldersUnread,
         chosen,
+        chosen.map((folder) => folderMissing(account, folder)),
         candidates,
         chosen.map((folder) => options.removable(account, folder)),
         keys,
@@ -139,6 +142,8 @@ export function folderEditors(accounts: readonly AccountView[], options: FolderE
             {},
             h("span", { class: "name", text: folder.name, title: folder.path }),
             removable ? null : h("span", { class: "note", text: options.fixedNote }),
+            // Renamed, moved or deleted in Thunderbird: nothing is read from it until it is chosen again.
+            folderMissing(account, folder) ? h("span", { class: "note", text: t("folderMissing") }) : null,
           );
           row.dataset.key = key;
           if (removable) {
@@ -155,7 +160,7 @@ export function folderEditors(accounts: readonly AccountView[], options: FolderE
           switchRow,
           secondRow,
           // Nothing listed and nothing to add is one line, not two that say the same of an account without a usable folder.
-          rows.length === 0 && candidates.length === 0 ? description(t("noFolderUsable")) : null,
+          account.foldersUnread ? description(t("foldersUnreadable")) : rows.length === 0 && candidates.length === 0 ? description(t("noFolderUsable")) : null,
           // An empty list is one line of text, not an empty box.
           rows.length === 0
             ? candidates.length === 0
@@ -164,7 +169,7 @@ export function folderEditors(accounts: readonly AccountView[], options: FolderE
             : h("ul", { class: "plain-list", attrs: { "aria-label": account.name } }, ...rows),
           // Nothing left to offer is said in one line, not shown as an empty menu.
           candidates.length === 0
-            ? rows.length === 0
+            ? rows.length === 0 || account.foldersUnread
               ? null
               : // As high as the row with the menu that stands here otherwise, so that the lists below keep their place when a folder is removed.
                 description(t("noFolderToAdd"), null, "add-line")

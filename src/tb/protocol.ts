@@ -16,6 +16,7 @@ import type {
   TestScoreSummary,
 } from "../core/engine";
 import type { ExportResult, ImportMode, ImportReport } from "../core/exportImport";
+import type { UnreadFolder } from "../core/folders";
 import type { LogAction } from "../core/logAction";
 import type { UnresolvedForwards } from "../core/problems";
 import type { MovingAction, NoVerdictOutcome, ServicesOutcome, WishOutcome } from "../core/protectionWish";
@@ -306,6 +307,8 @@ export interface Status {
   scoringLimit: ScoringLimit | null;
   /** Forwarded mail of the last days whose original sender was not found and that went to AI services, per forwarding mailbox. */
   unresolvedForwards: UnresolvedForwards[];
+  /** The monitored and the Sent folders the last check could not read, with when they were last read. */
+  unreadFolders: readonly UnreadFolder[];
   /** Mail goes to AI services on consent given before Thunderbird asked for it, and Thunderbird can record it now (the problem `consent-carried`). */
   consentCarried: boolean;
   /**

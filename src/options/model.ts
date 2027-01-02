@@ -26,6 +26,8 @@ export interface AccountView {
   emails: string[];
   /** Real folders of the account, without the root. */
   folders: FolderView[];
+  /** True when Thunderbird did not give the folders of this account: `folders` is empty then, and no folder counts as missing. */
+  foldersUnread: boolean;
   inboxes: FolderRef[];
   sentDefaults: FolderRef[];
   hasJunk: boolean;
@@ -48,10 +50,15 @@ let accountsCache: { time: number; views: Promise<AccountView[]> } | null = null
 /** Accounts and folders change rarely, and reading them takes one query per account. */
 function loadAccounts(): Promise<AccountView[]> {
   if (accountsCache === null || Date.now() - accountsCache.time > ACCOUNTS_MAX_AGE_MS) {
-    accountsCache = { time: Date.now(), views: readAccounts() };
-    accountsCache.views.catch(() => {
-      accountsCache = null;
-    });
+    const read = { time: Date.now(), views: readAccounts() };
+    accountsCache = read;
+    const forget = (): void => {
+      if (accountsCache === read) {
+        accountsCache = null;
+      }
+    };
+    // What could not be read is read again at the next look, not kept.
+    read.views.then((views) => (views.some((view) => view.foldersUnread) ? forget() : undefined), forget);
   }
   return accountsCache.views;
 }
@@ -80,7 +87,12 @@ async function readAccounts(): Promise<AccountView[]> {
   const accounts = await browser.accounts.list(false);
   const views: AccountView[] = [];
   for (const account of accounts) {
-    const folders = (await browser.folders.query({ accountId: account.id })).filter(physicalFolder);
+    // An account whose folders cannot be read keeps none of the others, and no pane, from being shown.
+    const found = await browser.folders.query({ accountId: account.id }).catch((error: unknown) => {
+      console.warn("Block Spam: the folders of an account could not be read", error);
+      return null;
+    });
+    const folders = (found ?? []).filter(physicalFolder);
     const names = new Map(folders.map((folder) => [folder.path, folder.name]));
     const withUse = (use: string): FolderRef[] =>
       folders.filter((folder) => folder.specialUse.includes(use)).map((folder) => ({ accountId: account.id, path: folder.path }));
@@ -91,6 +103,7 @@ async function readAccounts(): Promise<AccountView[]> {
         .map((identity) => normalizeAddress(identity.email ?? ""))
         .filter((email): email is string => email !== null),
       folders: folders.map((folder) => ({ accountId: account.id, path: folder.path, name: folderDisplayName(folder, names), specialUse: folder.specialUse })),
+      foldersUnread: found === null,
       inboxes: withUse("inbox"),
       sentDefaults: withUse("sent"),
       hasJunk: withUse("junk").length > 0,
@@ -161,6 +174,14 @@ export function waitingWithoutSent(model: Model, accountIds: readonly string[]):
 
 export function monitoredFolders(account: AccountView, settings: Settings): FolderRef[] {
   return resolveMonitoredFolders(account.inboxes, settings).filter((folder) => folder.accountId === account.id);
+}
+
+/**
+ * True for an account Block Spam has mail to handle in: one with an Inbox or another monitored folder (see findProblems).
+ * Local folders and feeds have none. One whose folders cannot be read is taken as such an account.
+ */
+export function holdsMail(account: AccountView, settings: Settings): boolean {
+  return account.foldersUnread || monitoredFolders(account, settings).length > 0;
 }
 
 export function hasFolder(list: readonly FolderRef[], folder: FolderRef): boolean {

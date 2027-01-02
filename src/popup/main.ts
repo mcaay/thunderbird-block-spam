@@ -80,15 +80,22 @@ async function openSettings(target: SettingsTarget | null = null): Promise<void>
   window.close();
 }
 
-/** What the check for problems needs to know about the accounts: their Inbox folders, and whether they have a Junk folder. */
+/** What the check for problems needs to know about the accounts: their folders, which are Inboxes, and whether they have a Junk folder. */
 async function accountFacts(): Promise<AccountFacts[]> {
   const [accounts, inboxes, junk] = await Promise.all([
     browser.accounts.list(false),
     browser.folders.query({ specialUse: ["inbox"] }),
     browser.folders.query({ specialUse: ["junk"] }),
   ]);
+  // Every folder of each account, to tell a folder of the settings that is gone. Not known for an account whose folders cannot be read.
+  const folders = new Map(
+    await Promise.all(
+      accounts.map(async (account) => [account.id, await browser.folders.query({ accountId: account.id }).then((found) => found.filter(physicalFolder).map(({ path }) => ({ path })), () => null)] as const),
+    ),
+  );
   return accounts.map((account) => ({
     id: account.id,
+    folders: folders.get(account.id) ?? null,
     inboxes: inboxes.filter((folder) => folder.accountId === account.id && physicalFolder(folder)).map((folder) => ({ accountId: account.id, path: folder.path })),
     hasJunk: junk.some((folder) => folder.accountId === account.id && physicalFolder(folder)),
   }));

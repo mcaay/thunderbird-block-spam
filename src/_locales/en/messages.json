@@ -437,6 +437,36 @@
   "warnNoScreeningMany": {
     "message": "Mail without an AI verdict goes to a screening folder, but these accounts have none: $1. Their mail stays where it is."
   },
+  "warnMissingMonitored": {
+    "message": "Monitored folders that Thunderbird does not have any more: $1. Their mail is not checked."
+  },
+  "warnMissingScreening": {
+    "message": "Screening folders that Thunderbird does not have any more: $1. Mail that was to go there stays where it is."
+  },
+  "warnMissingSent": {
+    "message": "Sent folders that Thunderbird does not have any more: $1. Nobody is learned from them."
+  },
+  "warnMissingFix": {
+    "message": "A folder that was renamed or moved has to be chosen again."
+  },
+  "warnFolderUnread": {
+    "message": "The last check could not read: $1."
+  },
+  "folderLastRead": {
+    "message": "$1, last read $2"
+  },
+  "folderNeverRead": {
+    "message": "$1, not read before"
+  },
+  "warnUnreadPeriodic": {
+    "message": "It is tried again every 5 minutes."
+  },
+  "warnUnreadStart": {
+    "message": "It is tried again when Thunderbird starts, because the check every 5 minutes is switched off."
+  },
+  "openPane": {
+    "message": "Open $1"
+  },
   "warnAiDown_leave": {
     "message": "No AI service is available at the moment, so mail from unknown senders, those on neither list, gets no AI verdict and stays where it is."
   },
@@ -499,6 +529,12 @@
   },
   "cause_no_screening": {
     "message": "no screening folder"
+  },
+  "cause_folder_missing": {
+    "message": "a chosen folder is gone"
+  },
+  "cause_folder_unread": {
+    "message": "a folder could not be read"
   },
   "chooseScreening": {
     "message": "Set up the folder"
@@ -2114,6 +2150,15 @@
   "noFolderUsable": {
     "message": "No folder of this account can be used here."
   },
+  "foldersUnreadable": {
+    "message": "Thunderbird did not give the folders of this account. They are read again in a moment."
+  },
+  "folderMissing": {
+    "message": "not found in Thunderbird"
+  },
+  "folderMissingNamed": {
+    "message": "$1 (not found)"
+  },
   "noAccounts": {
     "message": "Thunderbird has no mail account yet. Add one first: in Thunderbird’s menu (≡) choose “Add Account”, then “Email”."
   },
@@ -2215,6 +2260,12 @@
   },
   "screeningHint": {
     "message": "A screening folder holds such mail until you decide. When a sender is added to the white list, their messages move from there to the Inbox."
+  },
+  "screeningKept": {
+    "message": "No mail is moved here now. When a sender is added to the white list, their messages that were moved here still go to the Inbox. To end that, choose “None”."
+  },
+  "screeningMissing": {
+    "message": "Thunderbird does not have this folder any more. Choose another one."
   },
   "screeningNone": {
     "message": "None"

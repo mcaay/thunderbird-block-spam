@@ -51,6 +51,7 @@ export function problemsOf(
     scoringLimit: model.status.scoringLimit,
     unresolvedForwards: model.status.unresolvedForwards,
     consentCarried: model.status.consentCarried,
+    unreadFolders: model.status.unreadFolders,
   });
 }
 

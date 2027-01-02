@@ -11,6 +11,7 @@ import { DEFAULT_CUTOFF } from "../../core/score";
 import type { SettingName } from "../../core/settings";
 import { aiHealth, summarizeDay } from "../../core/stats";
 import type { DaySummary } from "../../core/stats";
+import type { FolderRef } from "../../core/types";
 import { isolated, stringsLocale, t, tCode, thunderbirdStringsLocale, tn } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
 import { beforeScanText, noVerdictOutcomeText, scanFirstReason, scanWaitReason, servicesOutcomeText, wishOutcomeText } from "../../tb/stateText";
@@ -19,7 +20,7 @@ import type { Child, Keyed } from "../dom";
 import { formatDate, formatLogTime, formatScore, formatShortTime } from "../format";
 import { icon } from "../icons";
 import { logReader } from "../logData";
-import { accountName, forgetAccounts, waitingWithoutSent } from "../model";
+import { accountName, folderView, forgetAccounts, holdsMail, waitingWithoutSent } from "../model";
 import type { Model } from "../model";
 import { requestMailConsent } from "../permissions";
 import { actsOnUnknownSenders } from "../../core/problems";
@@ -312,6 +313,11 @@ export function overviewSection(shell: Shell): Section {
     );
   }
 
+  /** A folder with the account it is in: "Newsletters (work@example.com)". */
+  function folderInAccount(current: Model, folder: FolderRef): string {
+    return `${folderView(current, folder).name} (${accountName(current, folder.accountId)})`;
+  }
+
   /** One warning per cause, each with the way to its fix. Accounts and services that share a cause are named in one sentence. */
   function warningBars(current: Model): Keyed[] {
     if (current.settings === null) {
@@ -398,6 +404,35 @@ export function overviewSection(shell: Shell): Section {
             return bar("warning", [t(problem.accountIds.length === 1 ? "warnNoJunk" : "warnNoJunkMany", names), checked], [again]);
           },
         });
+      } else if (problem.kind === "folder-missing") {
+        // One sentence per list, since what follows differs, and the way to each pane where the folders are chosen.
+        const names = (list: string): string => problem.folders.filter((folder) => folder.list === list).map((folder) => isolated(folderInAccount(current, folder))).join(", ");
+        const [monitored, screening, sent] = [names("monitored"), names("screening"), names("sent")];
+        const text = [
+          ...(monitored === "" ? [] : [t("warnMissingMonitored", monitored)]),
+          ...(screening === "" ? [] : [t("warnMissingScreening", screening)]),
+          ...(sent === "" ? [] : [t("warnMissingSent", sent)]),
+          t("warnMissingFix"),
+        ].join(" ");
+        bars.push({
+          key: "folder-missing",
+          signature: text,
+          build: () =>
+            bar("warning", [text], [
+              monitored === "" && screening === "" ? null : fix(t("openPane", t("catIncoming")), "incoming", () => shell.go("incoming")),
+              sent === "" ? null : fix(t("openPane", t("catLearning")), "learning", () => shell.go("learning")),
+            ]),
+        });
+      } else if (problem.kind === "folder-unread") {
+        // When each was last read, so that it is clear from when on its mail was not handled. Nothing to press: the next check tries again.
+        const names = problem.folders
+          .map((folder) => {
+            const name = isolated(folderInAccount(current, folder));
+            return folder.last === null ? t("folderNeverRead", name) : t("folderLastRead", name, formatLogTime(folder.last, Date.now()));
+          })
+          .join("; ");
+        const text = `${t("warnFolderUnread", names)} ${t(current.settings.periodicCheck ? "warnUnreadPeriodic" : "warnUnreadStart")}`;
+        bars.push(warning("folder-unread", text, [text], null));
       } else if (problem.kind === "attention") {
         const points = current.accessPoints.filter((item) => problem.accessPointIds.includes(item.id));
         const [first] = points;
@@ -613,9 +648,11 @@ export function overviewSection(shell: Shell): Section {
       }
     }
     // Said only when an account is left out, so that "on" is not read as "everywhere".
-    const protectedAccounts = current.accounts.filter((account) => accountProtected(settings, account.id)).length;
-    if (on && protectedAccounts < current.accounts.length) {
-      parts.push(t("statusAccounts", protectedAccounts, current.accounts.length));
+    // Local folders and feeds have no mail to check: they count neither as protected nor as left out.
+    const withMail = current.accounts.filter((account) => holdsMail(account, settings));
+    const protectedAccounts = withMail.filter((account) => accountProtected(settings, account.id)).length;
+    if (on && protectedAccounts < withMail.length) {
+      parts.push(t("statusAccounts", protectedAccounts, withMail.length));
     }
     const health = aiHealth(current.accessPoints, Date.now());
     const waitingServices = current.status.wish.services.length;

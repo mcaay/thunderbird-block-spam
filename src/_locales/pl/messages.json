@@ -437,6 +437,36 @@
   "warnNoScreeningMany": {
     "message": "Poczta bez oceny AI ma trafiać do folderu do sprawdzenia, ale te konta go nie mają: $1. Ich poczta zostaje na miejscu."
   },
+  "warnMissingMonitored": {
+    "message": "Monitorowane foldery, których nie ma już w Thunderbirdzie: $1. Ich poczta nie jest sprawdzana."
+  },
+  "warnMissingScreening": {
+    "message": "Foldery do sprawdzenia, których nie ma już w Thunderbirdzie: $1. Poczta, która miała tam trafić, zostaje na miejscu."
+  },
+  "warnMissingSent": {
+    "message": "Foldery wysłanej poczty, których nie ma już w Thunderbirdzie: $1. Block Spam nikogo się z nich nie uczy."
+  },
+  "warnMissingFix": {
+    "message": "Folder, który zmienił nazwę lub miejsce, trzeba wybrać ponownie."
+  },
+  "warnFolderUnread": {
+    "message": "Ostatnie sprawdzenie nie odczytało: $1."
+  },
+  "folderLastRead": {
+    "message": "$1, ostatnio odczytany: $2"
+  },
+  "folderNeverRead": {
+    "message": "$1, jeszcze nieodczytany"
+  },
+  "warnUnreadPeriodic": {
+    "message": "Block Spam próbuje ponownie co 5 minut."
+  },
+  "warnUnreadStart": {
+    "message": "Block Spam spróbuje ponownie przy starcie Thunderbirda, bo sprawdzanie co 5 minut jest wyłączone."
+  },
+  "openPane": {
+    "message": "Otwórz: $1"
+  },
   "warnAiDown_leave": {
     "message": "Żadna usługa AI nie jest w tej chwili dostępna, więc poczta od nieznanych nadawców, czyli tych spoza obu list, nie otrzymuje oceny AI i zostaje na miejscu."
   },
@@ -499,6 +529,12 @@
   },
   "cause_no_screening": {
     "message": "brak folderu do sprawdzenia"
+  },
+  "cause_folder_missing": {
+    "message": "brak wybranego folderu"
+  },
+  "cause_folder_unread": {
+    "message": "nie udało się odczytać folderu"
   },
   "chooseScreening": {
     "message": "Ustaw folder"
@@ -2114,6 +2150,15 @@
   "noFolderUsable": {
     "message": "Żadnego folderu tego konta nie można tu użyć."
   },
+  "foldersUnreadable": {
+    "message": "Thunderbird nie podał folderów tego konta. Za chwilę zostaną odczytane ponownie."
+  },
+  "folderMissing": {
+    "message": "nie ma go w Thunderbirdzie"
+  },
+  "folderMissingNamed": {
+    "message": "$1 (nie znaleziono)"
+  },
   "noAccounts": {
     "message": "W programie Thunderbird nie ma jeszcze konta pocztowego. Najpierw je dodaj: w menu programu Thunderbird (≡) wybierz „Dodaj konto”, a potem „E\u2011mail”."
   },
@@ -2215,6 +2260,12 @@
   },
   "screeningHint": {
     "message": "Folder do sprawdzenia przechowuje taką pocztę do Twojej decyzji. Gdy nadawca trafi na białą listę, jego wiadomości przechodzą stamtąd do Odebranych."
+  },
+  "screeningKept": {
+    "message": "Teraz żadna poczta tu nie trafia. Gdy nadawca trafi na białą listę, jego wiadomości, które tu przeniesiono, nadal przechodzą do Odebranych. Aby to zakończyć, wybierz „Brak”."
+  },
+  "screeningMissing": {
+    "message": "Tego folderu nie ma już w Thunderbirdzie. Wybierz inny."
   },
   "screeningNone": {
     "message": "Brak"

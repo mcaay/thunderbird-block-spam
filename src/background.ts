@@ -43,7 +43,7 @@ import { COMMAND_LABELS, COMMANDS, isCommandName } from "./core/commandNames";
 import type { CommandName } from "./core/commandNames";
 import { errorText } from "./core/decision";
 import { applySettingsPatch, manualEntry } from "./core/edit";
-import { accountAsksAi, accountProtected, accountWaitsForScan, chosenFolders, coverageOf, folderFactsOf, mayJoin, newScreeningFolders, recordFolder, refusedFolders, resolveSentFolders, scanResult, screeningFolderPaths, unscannedAccounts, withAccountAi, withAccountSwitch, withoutSentFolder } from "./core/folders";
+import { accountAsksAi, accountProtected, accountWaitsForScan, chosenFolders, coverageOf, folderFactsOf, mayJoin, newScreeningFolders, physicalFolder, recordFolder, refusedFolders, resolveSentFolders, scanResult, screeningFolderPaths, unscannedAccounts, withAccountAi, withAccountSwitch, withoutSentFolder } from "./core/folders";
 import type { FolderFacts } from "./core/folders";
 import { Engine, stopsBeforeNow } from "./core/engine";
 import type { CommandUndo, LogActionUndo, ScanProgress } from "./core/engine";
@@ -705,6 +705,19 @@ async function hostGranted(point: AccessPoint): Promise<boolean> {
   }
 }
 
+/** The real folders of the accounts of which a setting names a folder, to tell one that is gone. An account whose folders cannot be read is left out. */
+async function foldersNamed(settings: AppState["settings"]): Promise<Map<string, { path: string }[]>> {
+  const named = new Set([...settings.monitoredFoldersAdded, ...settings.screeningFolders, ...settings.sentFoldersAdded].map((folder) => folder.accountId));
+  const found = new Map<string, { path: string }[]>();
+  for (const accountId of named) {
+    const folders = await browser.folders.query({ accountId }).catch(() => null);
+    if (folders !== null) {
+      found.set(accountId, folders.filter(physicalFolder).map(({ path }) => ({ path })));
+    }
+  }
+  return found;
+}
+
 async function updateAttention(mode: AttentionMode): Promise<void> {
   if (app === null) {
     await showButton(fatal !== null, tCode("tooltip", fatal === null ? "off" : "invalid"));
@@ -721,6 +734,7 @@ async function updateAttention(mode: AttentionMode): Promise<void> {
       refused.add(point.id);
     }
   }
+  const folders = settings.protection ? await foldersNamed(settings) : new Map<string, { path: string }[]>();
   // Problems change what happens to mail only while protection is on. Until then the settings page shows them, and the button stays quiet.
   const problems = settings.protection
     ? findProblems({
@@ -730,6 +744,7 @@ async function updateAttention(mode: AttentionMode): Promise<void> {
           id: account.id,
           inboxes: inboxes.filter((folder) => folder.accountId === account.id),
           hasJunk: junk.some((folder) => folder.accountId === account.id),
+          folders: folders.get(account.id) ?? null,
         })),
         scanNeeded: !scanCovers(state),
         hostGranted: (point) => !refused.has(point.id),
@@ -738,6 +753,7 @@ async function updateAttention(mode: AttentionMode): Promise<void> {
         scoringLimit: state.ceiling.pause(Date.now())?.limit ?? null,
         unresolvedForwards: state.unresolvedForwards(Date.now()),
         consentCarried: await consentCarried(state),
+        unreadFolders: state.unreadFolders,
       })
     : [];
   const shown = protectionState({
@@ -2438,6 +2454,7 @@ const handlers: Handlers = {
       scoringLimit: app?.state.ceiling.pause(Date.now())?.limit ?? null,
       others: others.names(),
       unresolvedForwards: app === null ? [] : app.state.unresolvedForwards(Date.now()),
+      unreadFolders: app?.state.unreadFolders ?? [],
       consentCarried: app === null ? false : await consentCarried(app.state),
       joinedAi: app?.state.joinedNotice ?? [],
       wish: {
