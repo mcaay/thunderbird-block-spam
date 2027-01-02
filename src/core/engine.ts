@@ -7,7 +7,7 @@ import { COMMANDS } from "./commandNames";
 import type { CommandName } from "./commandNames";
 import { applyCommand, commandEffect, commandTarget, isOwnCopy, undoneEntries } from "./commands";
 import type { CommandMessage, CommandPlan, UndoneEntry } from "./commands";
-import { attemptsDetail, awaitsOriginal, barredDetail, barredReason, blockingEntry, decideMessage, entryDetail, errorText, isDeferred, listedByVerdict, MessageReader, replyOf, scorePayload, textLeftOut, unreadableDetail } from "./decision";
+import { attemptsDetail, awaitsOriginal, barredDetail, barredReason, blockingEntry, decideMessage, entryDetail, errorText, isDeferred, leftFolder, listedByVerdict, MessageReader, replyOf, scorePayload, textLeftOut, unreadableDetail } from "./decision";
 import { DIAGNOSTICS } from "./diagnostics";
 import type { DecisionDeps } from "./decision";
 import { accountAsksAi, accountProtected, accountProtectedSince, resolveMonitoredFolders, resolveProtectedFolders, resolveSentFolders, uniqueFolders } from "./folders";
@@ -1566,7 +1566,7 @@ export class Engine {
     const sent: Dispatch[] = [];
     let entry: LogEntry;
     try {
-      entry = await decideMessage(this.decisionDeps(context, sent), message, headers);
+      entry = await decideMessage(this.decisionDeps(context, sent), message, headers, ids.slice(1));
     } catch (error) {
       // Every failure leaves mail where it is. The message is not retried.
       entry = logEntry(message, now(), context.accountName(message.accountId), {
@@ -1577,12 +1577,24 @@ export class Engine {
     }
     // The others wait on for a decision that the next check is to make. A later one can be a day away.
     const open = isDeferred(entry) && !listedByVerdict(entry, state.entries);
-    if (open && message.folder !== null && this.monitors(context, message.folder) && state.tries.nextDecides(id, now())) {
+    const left = leftFolder(entry);
+    if (open && left === undefined && message.folder !== null && this.monitors(context, message.folder) && state.tries.nextDecides(id, now())) {
       this.deps.postponed?.(message.id);
     } else {
       this.deps.decided?.(message.id, !isDeferred(entry) && entry.action !== "none" && entry.observed !== true);
     }
     if (isDeferred(entry)) {
+      if (open && left === "elsewhere") {
+        // Somebody filed it while it was decided: it counts as handled, so that no later check takes it for new mail.
+        this.putOff.delete(id);
+        if (sent.length > 0) {
+          await state.log({ ...undecided(message, entry, sent), ...copyOf(message, id) }, { kind: "in", ids, now: now() });
+        } else {
+          await state.markProcessedMany("in", ids, now());
+          await state.settleDispatches(id, false).catch((error: unknown) => this.warn("The note of a request could not be removed", error));
+        }
+        return;
+      }
       if (open) {
         await this.keepWaiting(message, ids, false);
         // The decision was not made (something changed meanwhile): the message is not recorded as processed, so that

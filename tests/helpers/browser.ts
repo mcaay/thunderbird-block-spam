@@ -141,9 +141,10 @@ export class FakeBrowser {
             : query.headerMessageId === undefined
             ? empty
             : page(
-                [...this.folderMessages.values()]
-                  .flat()
-                  .filter((message) => message.headerMessageId === query.headerMessageId && message.folder?.accountId === query.accountId),
+                [...this.folderMessages]
+                  .filter(([folderId]) => query.folderId === undefined || folderId === query.folderId)
+                  .flatMap(([, messages]) => messages)
+                  .filter((message) => message.headerMessageId === query.headerMessageId && (query.accountId === undefined || message.folder?.accountId === query.accountId)),
               ),
         get: async (id: number) => {
           const found = [...this.folderMessages.values()].flat().find((message) => message.id === id);
