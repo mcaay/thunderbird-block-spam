@@ -1258,6 +1258,93 @@ describe("adapter registry", () => {
     expect(http.requests.map((request) => [request.url, request.headers.authorization])).toEqual([["https://a.example/v1/models", "Bearer key-a"]]);
   });
 
+  it("sends nothing while a host permission cannot be looked up, and does not blame the service", async () => {
+    const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.2" } }], data: [{ id: "m" }] }));
+    let asked = 0;
+    let failsAt = 1;
+    const ai = createAi({
+      maySendMail: async () => true,
+      destinationApproved: () => true,
+      fetch: http.fetch,
+      now: () => NOW,
+      persist: async () => undefined,
+      hasHostPermission: async () => {
+        asked += 1;
+        if (asked === failsAt) {
+          throw new Error("permissions.contains failed");
+        }
+        return true;
+      },
+    });
+    const point = accessPoint({ type: "openai-chat" });
+    // Before the request is prepared, and right before it goes.
+    for (failsAt of [1, 2]) {
+      asked = 0;
+      await expect(ai.score(point, PROMPT, PAYLOAD), String(failsAt)).rejects.toBeInstanceOf(SendCancelled);
+    }
+    expect(http.requests).toHaveLength(0);
+
+    // In the chain: the message waits, no other service gets it instead, and the service is as it was.
+    asked = 0;
+    failsAt = 1;
+    const list = [accessPoint({ id: "a", type: "openai-chat" }), accessPoint({ id: "b", type: "openai-chat" })];
+    const result = await runChain(list, (item) => ai.score(item, PROMPT, PAYLOAD), () => NOW);
+    expect(result).toMatchObject({ verdict: null, cancelled: true, attempts: [], stateChanged: false });
+    expect(list.map((item) => [item.needsAttention, item.lastError])).toEqual([[false, ""], [false, ""]]);
+    expect(http.requests).toHaveLength(0);
+
+    // Loading the models carries no mail: the page says what went wrong.
+    asked = 0;
+    await expect(ai.listModels(point)).rejects.toThrow("permissions.contains failed");
+  });
+
+  it("waits for every service as long as the user set, whatever its effort, and ends the request then", async () => {
+    vi.useFakeTimers();
+    try {
+      let seconds = 15;
+      let aborted = 0;
+      const ai = createAi({
+        maySendMail: async () => true,
+        destinationApproved: () => true,
+        fetch: (_url, init) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              aborted += 1;
+              reject(new DOMException("aborted", "AbortError"));
+            });
+          }),
+        now: () => NOW,
+        answerSeconds: () => seconds,
+        persist: async () => undefined,
+        hasHostPermission: async () => true,
+      });
+      const auth = { clientId: "c", subject: "s", email: "e@example.com", idToken: "i", accessToken: "access-1", refreshToken: "refresh-1", expiresAt: NOW + 3_600_000, earliestRefreshAt: 0, scopes: [] };
+      const services = [
+        accessPoint({ type: "systemone", endpoint: "https://a.example/v1/systemone" }),
+        accessPoint({ type: "openai-decisions" }),
+        accessPoint({ type: "openai-chat", endpoint: "https://generativelanguage.googleapis.com/v1beta/openai", model: "newest:hydrogen" }),
+        accessPoint({ type: "openai-chat", endpoint: "https://api.openai.com/v1", effort: "low" }),
+        accessPoint({ type: "anthropic", model: "claude-fable-5-2", effort: "max" }),
+        accessPoint({ type: "chatgpt", model: "gpt-6-luna", effort: "xhigh", auth }),
+      ];
+      // Read anew for each question: a change counts from the next one on.
+      for (seconds of [15, 5, 180]) {
+        for (const point of services) {
+          aborted = 0;
+          let ended = false;
+          const late = failure(ai.scoreOnce(point, PROMPT, PAYLOAD)).finally(() => (ended = true));
+          await vi.advanceTimersByTimeAsync(seconds * 1000 - 1);
+          expect([ended, aborted], `${point.type} ${seconds}`).toEqual([false, 0]);
+          await vi.advanceTimersByTimeAsync(1);
+          expect(await late, point.type).toMatchObject({ kind: "transient", message: `no answer within the ${seconds} seconds set` });
+          expect(aborted).toBe(1);
+        }
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("sends nothing to a host without a granted host permission", async () => {
     const http = fakeFetch(() => jsonResponse({ choices: [{ message: { content: "0.2" } }], data: [{ id: "m" }] }));
     const asked: string[] = [];

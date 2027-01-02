@@ -27,7 +27,10 @@ interface AiDeps {
   answerSeconds: () => number;
   /** Stores the access points, including renewed sign-in tokens. */
   persist: () => Promise<void>;
-  /** True when this computer granted the host permission for a match pattern such as https://api.openai.com/*. */
+  /**
+   * True when this computer granted the host permission for a match pattern such as https://api.openai.com/*. A lookup
+   * that fails rejects, and is for mail what it is for maySendMail: nothing is sent now.
+   */
   hasHostPermission: (pattern: string) => Promise<boolean>;
   /**
    * False where Thunderbird has data collection permissions and the two permissions to send mail (personal
@@ -115,7 +118,15 @@ export function createAi(deps: AiDeps): Ai {
       throw new AccessPointError("transient", DIAGNOSTICS.endpointInvalid);
     }
     for (const origin of origins) {
-      if (!(await deps.hasHostPermission(origin))) {
+      let granted: boolean;
+      try {
+        granted = await deps.hasHostPermission(origin);
+      } catch (error) {
+        // Thunderbird could not say what is granted, which is no failure of the service: the message waits (see
+        // checkConsent), and no other service gets it instead.
+        throw mail ? new SendCancelled() : error;
+      }
+      if (!granted) {
         throw new AccessPointError("auth", permissionDiagnostic(origin));
       }
     }
