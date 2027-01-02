@@ -269,11 +269,7 @@ export async function confirmSend(beforeSend: (() => Promise<boolean>) | undefin
  * Sends a request and reads the whole response within the timeout. Network errors, timeouts and redirects (see
  * privateInit) become transient failures.
  */
-export async function request(
-  fetchFn: FetchLike,
-  url: string,
-  init: RequestInit,
-): Promise<HttpResult> {
+export function request(fetchFn: FetchLike, url: string, init: RequestInit): Promise<HttpResult> {
   return withTimeout(REQUEST_TIMEOUT_MS, read(fetchFn, url, init));
 }
 
@@ -361,18 +357,12 @@ export function postForm(
   fetchFn: FetchLike,
   url: string,
   fields: Record<string, string>,
-  timeoutMs?: number,
 ): Promise<HttpResult> {
-  return request(
-    fetchFn,
-    url,
-    {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
-      body: new URLSearchParams(fields).toString(),
-    },
-    timeoutMs,
-  );
+  return request(fetchFn, url, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+    body: new URLSearchParams(fields).toString(),
+  });
 }
 
 /**
