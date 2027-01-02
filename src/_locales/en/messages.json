@@ -134,6 +134,9 @@
   "invalid_cutoff_range": {
     "message": "Enter a number from 0.00 to 1.00."
   },
+  "invalid_answer_seconds_range": {
+    "message": "Enter a whole number from 5 to 180."
+  },
   "invalid_prompt_empty": {
     "message": "An empty prompt cannot be saved."
   },
@@ -2403,7 +2406,7 @@
     "message": "AI services"
   },
   "servicesHint": {
-    "message": "Services are tried from top to bottom and the first valid score is final. When one fails, runs out of quota or does not answer within 10 seconds (longer if you chose the effort High or more), the next one takes over."
+    "message": "Services are tried from top to bottom and the first valid score is final. When one fails, runs out of quota or answers too slowly, the next one takes over."
   },
   "servicesNone": {
     "message": "No AI service yet. Without one, mail from unknown senders follows the setting under $1."
@@ -2579,6 +2582,9 @@
   "diag_timeout": {
     "message": "The service did not answer within $1 seconds."
   },
+  "diag_slow": {
+    "message": "The service did not answer within $1 seconds. You can raise this time with “Wait for an answer” in Settings, AI."
+  },
   "diag_network": {
     "message": "The service could not be reached."
   },
@@ -2712,7 +2718,7 @@
     "message": "Max"
   },
   "effortHint": {
-    "message": "Higher effort is slower and uses more of your limit or costs more. When you choose High, Block Spam waits up to 1 minute for each answer, and up to 2 minutes with Extra high or Max, even if another service could take over."
+    "message": "Higher effort is slower and uses more of your limit or costs more."
   },
   "fieldModel": {
     "message": "Model"
@@ -3058,6 +3064,15 @@
   },
   "cutoffLabel": {
     "message": "A message is spam when its score is greater than:"
+  },
+  "answerTimeTitle": {
+    "message": "Wait for an answer"
+  },
+  "answerTimeUnit": {
+    "message": "seconds"
+  },
+  "answerTimeHint": {
+    "message": "A service that does not answer in this time is skipped and the next one is asked. A higher effort needs more time."
   },
   "cutoffHint": {
     "message": "From 0.00 to 1.00. The default is 0.85. A higher cutoff lets more spam through, a lower one risks blocking wanted mail."

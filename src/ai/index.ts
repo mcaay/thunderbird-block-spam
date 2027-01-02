@@ -3,7 +3,7 @@
 import { DIAGNOSTICS, isModelRefusal, permissionDiagnostic } from "../core/diagnostics";
 import { SendCancelled } from "../core/ports";
 import type { AiPort } from "../core/ports";
-import { AccessPointError, answerTimeout, requestOf, sameRequest } from "../core/chain";
+import { AccessPointError, requestOf, sameRequest } from "../core/chain";
 import type { AccessPoint, ChatGptAuth } from "../core/types";
 import { listAnthropicModels, scoreAnthropic } from "./anthropic";
 import { listChatGptModels, scoreChatGpt } from "./chatgpt";
@@ -23,6 +23,8 @@ interface AiDeps {
   /** Sends a question to the add-on that asks the Claude subscription, see claudeCode.ts. */
   askClaude: AskClaude;
   now: () => number;
+  /** So many seconds every service is waited for, as the user set it: for mail and for a test alike. */
+  answerSeconds: () => number;
   /** Stores the access points, including renewed sign-in tokens. */
   persist: () => Promise<void>;
   /** True when this computer granted the host permission for a match pattern such as https://api.openai.com/*. */
@@ -200,6 +202,7 @@ export function createAi(deps: AiDeps): Ai {
       // the key of one address is never sent with another one. The request then goes with what was read and checked.
       const send = {
         ...deps,
+        answerMs: deps.answerSeconds() * 1000,
         beforeSend: async (): Promise<boolean> => {
           letGo = false;
           if (changed()) {
@@ -254,8 +257,7 @@ export function createAi(deps: AiDeps): Ai {
         case "openai-decisions":
           return scoreOpenAiDecisions(fixed, prompt, payload, send);
         case "openai-chat":
-          // An effort nobody chose (High for Gemini) takes as long as before it was sent: only a chosen one is waited for longer.
-          return scoreOpenAiChat(fixed, prompt, payload, send, cap, answerTimeout(point.effort));
+          return scoreOpenAiChat(fixed, prompt, payload, send, cap);
         case "anthropic":
           return scoreAnthropic(fixed, prompt, payload, send);
         case "chatgpt":

@@ -218,22 +218,26 @@ export function logSection(): Section {
     // The count at the start of its line, and at its end the button that clears the log: not among the filters.
     countRow,
     h(
-      "table",
-      { class: "log", attrs: { role: "table" } },
+      "div",
+      { class: "log-table" },
       h(
-        "thead",
-        { attrs: { role: "rowgroup" } },
+        "table",
+        { class: "log", attrs: { role: "table" } },
         h(
-          "tr",
-          { attrs: { role: "row" } },
-          header(t("colTime"), "col-time"),
-          header(t("colMessage"), "col-message"),
-          // One column says the decision and, at the end of its first line, the score: its header names both.
-          h("th", { class: "col-outcome", attrs: { role: "columnheader", scope: "col" } }, h("span", { text: t("colOutcome") }), " ", h("span", { class: "score-head", text: t("colScore") })),
-          h("th", { class: "col-action", attrs: { role: "columnheader", scope: "col" } }, h("span", { class: "visually-hidden", text: t("colActions") })),
+          "thead",
+          { attrs: { role: "rowgroup" } },
+          h(
+            "tr",
+            { attrs: { role: "row" } },
+            header(t("colTime"), "col-time"),
+            header(t("colMessage"), "col-message"),
+            // One column says the decision and, at the end of its first line, the score: its header names both.
+            h("th", { class: "col-outcome", attrs: { role: "columnheader", scope: "col" } }, h("span", { text: t("colOutcome") }), " ", h("span", { class: "score-head", text: t("colScore") })),
+            h("th", { class: "col-action", attrs: { role: "columnheader", scope: "col" } }, h("span", { class: "visually-hidden", text: t("colActions") })),
+          ),
         ),
+        rows,
       ),
-      rows,
     ),
     more,
   );

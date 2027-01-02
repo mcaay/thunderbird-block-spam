@@ -1,6 +1,6 @@
 // The AI chain: access points are tried in order and the first valid score is final.
 
-import { DIAGNOSTICS, isPlainRefusal, timeoutDiagnostic } from "./diagnostics";
+import { DIAGNOSTICS, isPlainRefusal, isTimeout } from "./diagnostics";
 import { SendCancelled } from "./ports";
 import { isSpam } from "./score";
 import type { AccessPoint, Effort, HoldKind, OutputCap } from "./types";
@@ -24,31 +24,14 @@ export function sameRequest(a: RequestFields, b: RequestFields): boolean {
 export const DEFAULT_COOLDOWN_MS = 10 * 60 * 1000;
 /** A cool-down never lasts longer, whatever a server asks for. */
 export const MAX_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+/** For every request but the question about a message, which takes as long as the user set (Settings.answerSeconds). */
 export const REQUEST_TIMEOUT_MS = 30 * 1000;
-/** A model that thinks longer gets more time. Chosen with care, not measured. */
-const HIGH_EFFORT_TIMEOUT_MS = 60 * 1000;
-const HIGHEST_EFFORT_TIMEOUT_MS = 2 * 60 * 1000;
-
-/** So long an answer with this effort is waited for. */
-export function answerTimeout(effort: Effort | undefined): number {
-  if (effort === "xhigh" || effort === "max") {
-    return HIGHEST_EFFORT_TIMEOUT_MS;
-  }
-  return effort === "high" ? HIGH_EFFORT_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
-}
 
 /** The most tokens an answer may take, the thinking included: more where the model thinks longer. */
 export function outputRoom(effort: Effort | undefined): number {
   return effort === "xhigh" || effort === "max" ? 64_000 : effort === "high" ? 32_000 : 16_000;
 }
 
-/** So long a service is waited for while another one can be asked: longer only for an effort the user chose, High or more. */
-function patience(point: AccessPoint, hurry: number): number {
-  return point.effort === "high" || point.effort === "xhigh" || point.effort === "max" ? Math.max(hurry, answerTimeout(point.effort)) : hurry;
-}
-
-/** New mail lies in the Inbox while it is scored: so long a service is waited for while another one can be asked, see patience. */
-export const HURRY_MS = 10 * 1000;
 /** So long a service that did not answer in time is skipped once another one gave the score. */
 export const SLOW_REST_MS = 2 * 60 * 1000;
 
@@ -260,12 +243,6 @@ export interface ChainOptions {
    */
   notSpam?: { cutoff: number; probe: (point: AccessPoint) => Promise<number> };
   /**
-   * The next service is asked when one does not answer in so many milliseconds, see HURRY_MS. The last one that can be
-   * asked gets its full time, and so does one with an effort of High or more that the user chose. What the slow one
-   * answers later is dropped.
-   */
-  hurry?: number;
-  /**
    * Asked before each access point. True ends the chain without a verdict, for example once the sender is on a list
    * or protection was paused: the result is then cancelled.
    */
@@ -277,24 +254,6 @@ function cooldownMs(retryAfterMs: number | null): number {
   return retryAfterMs !== null && Number.isFinite(retryAfterMs) && retryAfterMs >= 0
     ? Math.min(retryAfterMs, MAX_COOLDOWN_MS)
     : DEFAULT_COOLDOWN_MS;
-}
-
-/** Rejects when `answer` does not come in time, after `late` was called. */
-async function inTime<T>(answer: Promise<T>, within: number, late: () => void): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      answer,
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => {
-          late();
-          reject(new AccessPointError("transient", timeoutDiagnostic(Math.round(within / 1000))));
-        }, within);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 function asFailure(error: unknown): AccessPointError {
@@ -342,12 +301,11 @@ async function countSpam(
 
 /**
  * Runs the chain. Mutates cooldownUntil, needsAttention and lastError of the given
- * access points; the caller stores them when stateChanged is true. `score` is told whether its answer is still waited
- * for (see ChainOptions.hurry): nothing more is sent once it is not.
+ * access points; the caller stores them when stateChanged is true.
  */
 export async function runChain(
   points: AccessPoint[],
-  score: (point: AccessPoint, wanted: () => boolean) => Promise<number>,
+  score: (point: AccessPoint) => Promise<number>,
   now: () => number,
   options: ChainOptions = {},
 ): Promise<ChainResult> {
@@ -359,9 +317,9 @@ export async function runChain(
     cancelled: false,
     cutOff: false,
   };
-  /** The services that were not waited for any longer. */
+  /** The services that did not answer in time. */
   const slow: AccessPoint[] = [];
-  for (const [index, point] of points.entries()) {
+  for (const point of points) {
     if (!isAvailable(point, now())) {
       continue;
     }
@@ -387,9 +345,7 @@ export async function runChain(
       return !onHold(point) || (kind !== null && ATTENTION.has(kind));
     };
     try {
-      const { hurry } = options;
-      const another = hurry !== undefined && points.slice(index + 1).some((next) => isAvailable(next, now()));
-      const value = await (another ? inTime(score(point, () => !slow.includes(point)), patience(point, hurry), () => slow.push(point)) : score(point, () => true));
+      const value = await score(point);
       if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
         throw new AccessPointError("transient", DIAGNOSTICS.invalidScore);
       }
@@ -419,6 +375,9 @@ export async function runChain(
         break;
       }
       let failure = asFailure(error);
+      if (isTimeout(failure.message)) {
+        slow.push(point);
+      }
       result.attempts.push({ accessPoint: point.name, error: failure.message });
       let diagnostic = failure.message;
       // An answer that was cut off ends the chain for this message, whatever its sample shows about the service.

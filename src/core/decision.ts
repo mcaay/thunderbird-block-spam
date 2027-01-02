@@ -4,7 +4,7 @@ import { RELAY_BRANDS, RELAY_SERVICES } from "../data/relayServices";
 import { addressLike, isPublic, normalizeAddress, parseSender, smartTarget } from "./address";
 import { checkSender, explicitFailure, serverWord, trustFailure } from "./authResults";
 import type { ServerWord } from "./authResults";
-import { HURRY_MS, isAvailable, runChain, verdictHolds } from "./chain";
+import { isAvailable, runChain, verdictHolds } from "./chain";
 import type { ChainResult, Verdict } from "./chain";
 import { accountAsksAi, accountProtected, resolveProtectedFolders, resolveSentFolders } from "./folders";
 import { coAuthorsOf, forwardKeptAway, fromOfSeveral, resolveEffectiveSender } from "./forward";
@@ -1287,25 +1287,19 @@ export async function scorePayload(
   let barred = null as Barred;
   /** The exact model each service was asked with last. */
   const models = new Map<string, string>();
-  const asked = (point: AccessPoint, awaited: () => boolean): SendGuard => ({
+  const asked = (point: AccessPoint): SendGuard => ({
     names: (model) => models.set(point.id, model),
     beforeSend: async (checks) => {
-      const answer = await deps.exclusion(payload.mentioned, accountId);
-      if (!awaited()) {
-        return false; // Another service was asked meanwhile.
-      }
-      barred = answer;
-      return barred === null && (await beforeSend(point, checks)) && awaited();
+      barred = await deps.exclusion(payload.mentioned, accountId);
+      return barred === null && (await beforeSend(point, checks));
     },
   });
   const points = only === undefined ? state.accessPoints : only(state.accessPoints);
   const prompt = payload.wanted === true ? `${state.settings.prompt}\n\n${WANTED_SENDER}` : state.settings.prompt;
-  const result = await runChain(points, (point, awaited) => ai.score(point, prompt, payload.text, asked(point, awaited)), now, {
+  const result = await runChain(points, (point) => ai.score(point, prompt, payload.text, asked(point)), now, {
     probe: (point) => ai.score(point, state.settings.prompt, SAMPLE_PAYLOAD),
     // A service whose answers were all above the cutoff for a while is checked with the sample that is not spam.
     notSpam: { cutoff: state.settings.cutoff, probe: (point) => ai.score(point, state.settings.prompt, NOT_SPAM_SAMPLE_PAYLOAD) },
-    // A test of selected messages waits for the services the user named.
-    ...(only === undefined ? { hurry: HURRY_MS } : {}),
     stop,
   });
   if (result.stateChanged) {

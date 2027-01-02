@@ -21,6 +21,7 @@ import {
   NO_VERDICT_ACTIONS,
   normalizeAddressList,
   normalizeDomainList,
+  validateAnswerSeconds,
   validateCutoff,
   validatePrompt,
   ValidationError,
@@ -57,6 +58,7 @@ export interface SettingsPatch {
   markJunkRead?: boolean;
   lockNewMail?: boolean;
   language?: LanguageChoice;
+  answerSeconds?: number;
   cutoff?: number;
   prompt?: string;
   publicDomainsAdded?: string[];
@@ -183,6 +185,9 @@ export function applySettingsPatch(current: Settings, patch: unknown): { setting
         break;
       case "forwardUnresolved":
         settings.forwardUnresolved = asOneOf<ForwardUnresolved>(value, FORWARD_UNRESOLVED, key);
+        break;
+      case "answerSeconds":
+        settings.answerSeconds = validateAnswerSeconds(value, key);
         break;
       case "cutoff":
         settings.cutoff = roundScore(validateCutoff(value, key));

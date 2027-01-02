@@ -22,6 +22,7 @@ import {
   NEW_ENTRY_SCOPES,
   NO_VERDICT_ACTIONS,
   normalizeDomainList,
+  validateAnswerSeconds,
   validateCutoff,
   validateEntry,
   validatePrompt,
@@ -85,12 +86,13 @@ interface ExportedSettings {
   /** Accounts added later ask AI services once their scan protects them. Missing in files of earlier versions. */
   newAccountsAi?: boolean;
   /**
-   * Missing in files of earlier versions, like the three below. The domains of the mail server are never part of a file:
+   * Missing in files of earlier versions, like those below. The domains of the mail server are never part of a file:
    * they decide whom Block Spam trusts (decided by the owner on 2026-12-03).
    */
   markJunkRead?: boolean;
   periodicCheck?: boolean;
   lockNewMail?: boolean;
+  answerSeconds?: number;
   language?: LanguageChoice;
 }
 
@@ -264,6 +266,7 @@ export function buildExport(
         markJunkRead: settings.markJunkRead,
         periodicCheck: settings.periodicCheck,
         lockNewMail: settings.lockNewMail,
+        answerSeconds: settings.answerSeconds,
         language: settings.language,
       },
       accessPoints,
@@ -897,6 +900,7 @@ function parseFile(value: unknown): ExportFile {
       ...(settings.markJunkRead === undefined ? {} : { markJunkRead: asBoolean(settings.markJunkRead, "file.settings.markJunkRead") }),
       ...(settings.periodicCheck === undefined ? {} : { periodicCheck: asBoolean(settings.periodicCheck, "file.settings.periodicCheck") }),
       ...(settings.lockNewMail === undefined ? {} : { lockNewMail: asBoolean(settings.lockNewMail, "file.settings.lockNewMail") }),
+      ...(settings.answerSeconds === undefined ? {} : { answerSeconds: validateAnswerSeconds(settings.answerSeconds, "file.settings.answerSeconds") }),
       ...(settings.language === undefined ? {} : { language: asOneOf<LanguageChoice>(settings.language, LANGUAGE_CHOICES, "file.settings.language") }),
     },
     scanned:
@@ -974,6 +978,7 @@ export function applyImport(
     ...(file.settings.markJunkRead === undefined ? {} : { markJunkRead: file.settings.markJunkRead }),
     ...(file.settings.periodicCheck === undefined ? {} : { periodicCheck: file.settings.periodicCheck }),
     ...(file.settings.lockNewMail === undefined ? {} : { lockNewMail: file.settings.lockNewMail }),
+    ...(file.settings.answerSeconds === undefined ? {} : { answerSeconds: file.settings.answerSeconds }),
     ...(file.settings.language === undefined ? {} : { language: file.settings.language }),
   } satisfies SettingsPatch);
   if (checked.invalid.length > 0) {

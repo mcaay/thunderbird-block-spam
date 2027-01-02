@@ -14,7 +14,7 @@ export async function scoreOpenAiDecisions(
   point: AccessPoint,
   prompt: string,
   payload: string,
-  deps: { fetch: FetchLike; now: () => number; beforeSend?: () => Promise<boolean> },
+  deps: { fetch: FetchLike; now: () => number; answerMs?: number; beforeSend?: () => Promise<boolean> },
 ): Promise<number> {
   // The key and the model are read together, before anything is awaited.
   const headers = { authorization: `Bearer ${point.apiKey}` };

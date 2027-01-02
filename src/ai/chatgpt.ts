@@ -3,7 +3,7 @@
 // until response.completed.
 
 import { DIAGNOSTICS, httpDiagnostic, serviceDiagnostic, usageLimitDiagnostic } from "../core/diagnostics";
-import { AccessPointError, answerTimeout } from "../core/chain";
+import { AccessPointError } from "../core/chain";
 import { SendCancelled } from "../core/ports";
 import { llmInstructions, llmPayload, markerToken, parseLlmScore } from "../core/score";
 import type { AccessPoint, ChatGptAuth } from "../core/types";
@@ -19,7 +19,7 @@ import {
   request,
   RESPONSE_LIMIT_BYTES,
   statusError,
-  withTimeout,
+  withAnswerTime,
 } from "./http";
 import type { FetchLike } from "./http";
 import { effortOf, exactModel } from "./newest";
@@ -34,6 +34,8 @@ interface ChatGptDeps {
   now: () => number;
   /** Stores the access points. Called after a token refresh, before the new token is used. */
   persist: () => Promise<void>;
+  /** So long the answer is waited for, see withAnswerTime. */
+  answerMs?: number;
   /** Asked right before each request that carries the mail, see AiPort.score. */
   beforeSend?: () => Promise<boolean>;
   /**
@@ -310,7 +312,7 @@ async function requestAnswer(
     throw new SendCancelled();
   }
   const effort = effortOf(point);
-  return withTimeout(answerTimeout(effort), async (signal) => {
+  return withAnswerTime(deps, async (signal) => {
     const response = await deps.fetch(
       CHATGPT_RESPONSES_URL,
       privateInit({

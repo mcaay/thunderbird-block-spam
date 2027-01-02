@@ -8,6 +8,7 @@ import { scanStep } from "../../core/problems";
 import { rawDataWithoutSecrets } from "../../core/rawData";
 import type { Remedy } from "../../core/problems";
 import { DEFAULT_CUTOFF } from "../../core/score";
+import { DEFAULT_ANSWER_SECONDS } from "../../core/settings";
 import type { SettingName } from "../../core/settings";
 import { aiHealth, summarizeDay } from "../../core/stats";
 import type { DaySummary } from "../../core/stats";
@@ -45,6 +46,7 @@ const SETTING_LABELS: Partial<Record<SettingName, () => string>> = {
   markJunkRead: () => t("junkReadLabel"),
   lockNewMail: () => t("lockLabel"),
   language: () => t("languageTitle"),
+  answerSeconds: () => t("answerTimeTitle"),
   cutoff: () => t("cutoffTitle"),
   prompt: () => t("promptTitle"),
   publicDomainsAdded: () => t("publicAddedTitle"),
@@ -72,6 +74,8 @@ function settingDefault(name: string): string {
   switch (name as SettingName) {
     case "cutoff":
       return formatScore(DEFAULT_CUTOFF, stringsLocale());
+    case "answerSeconds":
+      return String(DEFAULT_ANSWER_SECONDS);
     case "prompt":
       return t("settingDefaultPrompt");
     case "protection":

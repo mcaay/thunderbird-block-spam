@@ -118,6 +118,7 @@ export function defaultSettings(now: number): Settings {
     markJunkRead: true,
     lockNewMail: false,
     language: "auto",
+    answerSeconds: DEFAULT_ANSWER_SECONDS,
     cutoff: DEFAULT_CUTOFF,
     prompt: DEFAULT_PROMPT,
     publicDomainsAdded: [],
@@ -199,6 +200,17 @@ function asFolderRef(value: unknown, path: string): FolderRef {
   };
 }
 
+/** How long an AI service is waited for: the default and the limits, all set by the owner. The bridge to the Claude subscription ends at 3 minutes. */
+export const DEFAULT_ANSWER_SECONDS = 15;
+export const ANSWER_SECONDS = { min: 5, max: 180 } as const;
+
+export function validateAnswerSeconds(value: unknown, path = "answerSeconds"): number {
+  const seconds = asNumber(value, path);
+  return Number.isInteger(seconds) && seconds >= ANSWER_SECONDS.min && seconds <= ANSWER_SECONDS.max
+    ? seconds
+    : fail(path, `a whole number from ${ANSWER_SECONDS.min} to ${ANSWER_SECONDS.max}`, "answer-seconds-range");
+}
+
 export function validateCutoff(value: unknown, path = "cutoff"): number {
   const cutoff = asNumber(value, path);
   return cutoff >= 0 && cutoff <= 1 ? cutoff : fail(path, "a number from 0.00 to 1.00", "cutoff-range");
@@ -275,6 +287,8 @@ const SETTINGS_FIELDS: { [Name in keyof Settings]: (value: unknown, path: string
   lockNewMail: (value, path) => (value === undefined ? false : asBoolean(value, path)),
   // Settings stored before the language could be chosen follow Thunderbird's language, as they always did.
   language: (value, path) => (value === undefined ? "auto" : asOneOf<LanguageChoice>(value, LANGUAGE_CHOICES, path)),
+  // Settings stored before the time could be chosen get the default.
+  answerSeconds: (value, path) => (value === undefined ? DEFAULT_ANSWER_SECONDS : validateAnswerSeconds(value, path)),
   cutoff: validateCutoff,
   // A prompt stored as the default of an earlier version is the current default.
   prompt: (value, path) => currentPrompt(validatePrompt(value, path)),

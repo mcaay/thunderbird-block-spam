@@ -4,12 +4,12 @@
 //
 // What the bridge takes and gives is in bridge/README.md in the project of AI Translator.
 
-import { AccessPointError, answerTimeout } from "../core/chain";
+import { AccessPointError } from "../core/chain";
 import type { FailureKind } from "../core/chain";
 import { DIAGNOSTICS, modelDiagnostic, networkDiagnostic } from "../core/diagnostics";
 import { llmInstructions, llmPayload, markerToken, parseProbability } from "../core/score";
 import type { AccessPoint } from "../core/types";
-import { confirmSend, withTimeout } from "./http";
+import { confirmSend, withAnswerTime } from "./http";
 
 export const BRIDGE_ID = "ai-translator-claude@mcaay.github.io";
 /** Where Claude Code sends what it is asked. Block Spam itself never connects to it for this service. */
@@ -97,14 +97,14 @@ export async function scoreClaudeCode(
   point: AccessPoint,
   prompt: string,
   payload: string,
-  deps: { askClaude: AskClaude; beforeSend?: () => Promise<boolean> },
+  deps: { askClaude: AskClaude; answerMs?: number; beforeSend?: () => Promise<boolean> },
 ): Promise<number> {
   const token = markerToken();
   const question = { system: `${llmInstructions(prompt, token)}\n${ANSWER_LINE}`, input: llmPayload(payload, token), schema: ANSWER_SCHEMA, model: point.model, ...(point.effort === undefined ? {} : { effort: point.effort }) };
   // Nothing of the mail leaves before this: a missing program or sign-in is known by then.
   await getReady(deps.askClaude);
   await confirmSend(deps.beforeSend);
-  const answer = await withTimeout(answerTimeout(point.effort), (signal) =>
+  const answer = await withAnswerTime(deps, (signal) =>
     Promise.race([deps.askClaude(question), new Promise<never>((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("timeout"))))]),
   );
   const score = parseProbability(asObject(outputOf(answer))?.probability);

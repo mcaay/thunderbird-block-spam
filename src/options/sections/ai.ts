@@ -8,11 +8,11 @@ import { checkDefinition, destinationLabel, destinationOf, endpointOrigin, FIXED
 import { onToolHold } from "../../core/chain";
 import type { AccessPointDefinition, DefinitionProblem, Preset } from "../../ai/presets";
 import type { ModelOption } from "../../ai/openaiChat";
-import { DIAGNOSTICS, parseDiagnostic } from "../../core/diagnostics";
+import { DIAGNOSTICS, isTimeout, parseDiagnostic } from "../../core/diagnostics";
 import { approvedDestinations, KEY_APPROVED_DESTINATIONS } from "../../core/keys";
 import { remedyFor, signedIn } from "../../core/problems";
 import { FIXED_INSTRUCTIONS, isSpam } from "../../core/score";
-import { DEFAULT_PROMPT } from "../../core/settings";
+import { ANSWER_SECONDS, DEFAULT_PROMPT } from "../../core/settings";
 import type { AccessPoint, Effort } from "../../core/types";
 import { stringsLocale, t, tCode } from "../../tb/i18n";
 import { send } from "../../tb/protocol";
@@ -139,8 +139,8 @@ interface TestState {
 }
 
 /** What a later request or a change can make of a service and of its question: a test result from before no longer describes it. */
-function stateStamp(point: AccessPoint, prompt: string): string {
-  return JSON.stringify([point.needsAttention, point.cooldownUntil, point.lastError, point.endpoint, exactModel(point), point.effort ?? "", point.type, prompt]);
+function stateStamp(point: AccessPoint, asked: string): string {
+  return JSON.stringify([point.needsAttention, point.cooldownUntil, point.lastError, point.endpoint, exactModel(point), point.effort ?? "", point.type, asked]);
 }
 
 export function aiSection(shell: Shell): Section {
@@ -240,6 +240,47 @@ export function aiSection(shell: Shell): Section {
   /** The sign-in in progress. It is shown as part of the services list: in the row it signs in again, or as a new row. */
   const signInPanel = h("div", { class: "sign-in" });
   const signInFailed = h("div", { class: "sign-in-failed" });
+
+  /** What every question carries besides the service: the prompt, and how long its answer is waited for. */
+  const askedWith = (): string => JSON.stringify([model?.settings?.prompt, model?.settings?.answerSeconds]);
+
+  /** How many seconds every service is waited for. Saved when the field is left, with Enter and with each step. */
+  const answerTime = h("input", {
+    type: "number",
+    id: "answer-seconds",
+    class: "number",
+    oninput: () => {
+      answerTimeError.set(null);
+      answerTimeStatus.clear();
+    },
+    onchange: () => saveAnswerTime(),
+    attrs: { min: String(ANSWER_SECONDS.min), max: String(ANSWER_SECONDS.max), step: "1", autocomplete: "off", "aria-describedby": "answer-seconds-hint" },
+  });
+  const answerTimeError = fieldError(answerTime, "answer-seconds-error");
+  const answerTimeStatus = inlineStatus();
+  /** What the page put into the field last. Anything else in it is an edit. */
+  let answerTimeShown: string | null = null;
+
+  function saveAnswerTime(): void {
+    const text = answerTime.value;
+    const value = Number(text);
+    if (text.trim() === "" || !Number.isInteger(value) || value < ANSWER_SECONDS.min || value > ANSWER_SECONDS.max) {
+      answerTimeError.set(tCode("invalid", "answer-seconds-range"));
+      answerTimeStatus.clear();
+      return;
+    }
+    void guard(
+      async () => {
+        await send("updateSettings", { patch: { answerSeconds: value } });
+        if (answerTime.value === text) {
+          answerTimeShown = text;
+        }
+        answerTimeError.set(null);
+        answerTimeStatus.flash(t("saved"));
+      },
+      (message) => answerTimeError.set(message),
+    );
+  }
 
   // A plain field without spin buttons: the arrow keys step the value by 0.01, as the buttons of a number field would.
   const cutoff = h("input", {
@@ -398,6 +439,9 @@ export function aiSection(shell: Shell): Section {
     ),
     presetHint,
     signInFailed,
+    h("div", { class: "row answer-time" }, h("label", { for: "answer-seconds", text: `${t("answerTimeTitle")}:` }), answerTime, h("span", { text: t("answerTimeUnit") }), answerTimeStatus.element),
+    answerTimeError.element,
+    h("div", { class: "description", id: "answer-seconds-hint", text: t("answerTimeHint") }),
     h("h2", { text: t("cutoffTitle") }),
     cutoffUnused,
     h("div", { class: "row" }, h("label", { for: "cutoff", text: t("cutoffLabel") }), cutoff, cutoffStatus.element),
@@ -1508,9 +1552,9 @@ export function aiSection(shell: Shell): Section {
         tests.delete(id);
       } else if (result.kind === "ok" && result.score !== undefined && onToolHold(point)) {
         // An answer of the service asked to use a tool: a sample that passes changes nothing, and the line says so.
-        tests.set(id, { text: t("apTestHeld", formatScore(result.score, stringsLocale())), kind: "caution", stamp: stateStamp(point, model?.settings?.prompt ?? "") });
+        tests.set(id, { text: t("apTestHeld", formatScore(result.score, stringsLocale())), kind: "caution", stamp: stateStamp(point, askedWith()) });
       } else {
-        tests.set(id, { ...result, stamp: stateStamp(point, model?.settings?.prompt ?? "") });
+        tests.set(id, { ...result, stamp: stateStamp(point, askedWith()) });
       }
       drawList();
     })();
@@ -1535,7 +1579,7 @@ export function aiSection(shell: Shell): Section {
   function dropStaleTests(points: readonly AccessPoint[]): void {
     for (const [id, test] of tests) {
       const point = points.find((item) => item.id === id);
-      if (point === undefined || (test.stamp !== null && test.stamp !== stateStamp(point, model?.settings?.prompt ?? ""))) {
+      if (point === undefined || (test.stamp !== null && test.stamp !== stateStamp(point, askedWith()))) {
         tests.delete(id);
       }
     }
@@ -1591,7 +1635,7 @@ export function aiSection(shell: Shell): Section {
       const others = model?.accessPoints.some((item) => item.id !== point.id && item.enabled && !item.needsAttention && item.cooldownUntil <= now) === true;
       const until = formatLogTime(point.cooldownUntil, now);
       // Two things pause a service: its limit, and an answer that took too long while another one could be asked.
-      const why = t(parseDiagnostic(point.lastError)?.code === "timeout" ? "apCoolingSlow" : "apCoolingDown", until);
+      const why = t(isTimeout(point.lastError) ? "apCoolingSlow" : "apCoolingDown", until);
       lines.push(h("div", { class: "service-state paused", text: others ? `${why} ${t("apCoolingOthers")}` : why }));
     }
     // A tool call, a withdrawn permission and a missing permission to connect are named by the line above, with what to
@@ -1977,6 +2021,11 @@ export function aiSection(shell: Shell): Section {
         cutoffShown = storedCutoff;
       }
       sayCutoff();
+      const storedTime = String(settings.answerSeconds);
+      if (mayRedraw({ value: answerTime.value, focused: document.activeElement === answerTime }, answerTimeShown, storedTime, sameNumber)) {
+        answerTime.value = storedTime;
+        answerTimeShown = storedTime;
+      }
       neverReplies.checked = settings.neverSendReplies;
       trustPassed.checked = settings.trustPassedSenders;
       newAccountsAi.checked = settings.newAccountsAi;
@@ -2007,11 +2056,12 @@ export function aiSection(shell: Shell): Section {
       }
     },
     unsaved() {
-      // The prompt, an open editor with changes, a cutoff that was typed and not saved yet, and a pasted sign-in address
+      // The prompt, an open editor with changes, a cutoff or a time that was typed and not saved yet, and a pasted sign-in address
       // that was not sent yet: all of it is lost with the page. An editor that was closed with Cancel holds nothing
       // unsaved: its changes were discarded on purpose.
       const cutoffTyped = cutoffShown !== null && cutoff.value !== cutoffShown && !sameNumber(cutoff.value, cutoffShown);
-      return promptDirty() || editor?.dirty() === true || cutoffTyped || (pasted.isConnected && pasted.value.trim() !== "");
+      const timeTyped = answerTimeShown !== null && answerTime.value !== answerTimeShown;
+      return promptDirty() || editor?.dirty() === true || cutoffTyped || timeTyped || (pasted.isConnected && pasted.value.trim() !== "");
     },
     leave() {
       // The confirmation of a discarded editor is history once the pane is left, like every confirmation in place. An open editor stays as it is.

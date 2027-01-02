@@ -1,9 +1,10 @@
 // HTTP helpers shared by the access point adapters: timeout, error classification,
 // diagnostics that never hold the words of a provider, and the text of an answer.
 
-import { DIAGNOSTICS, effortDiagnostic, httpDiagnostic, modelDiagnostic, networkDiagnostic, timeoutDiagnostic } from "../core/diagnostics";
+import { DIAGNOSTICS, effortDiagnostic, httpDiagnostic, modelDiagnostic, networkDiagnostic, slowDiagnostic, timeoutDiagnostic } from "../core/diagnostics";
 import { AccessPointError, MAX_COOLDOWN_MS, REQUEST_TIMEOUT_MS, SETUP_STATUSES } from "../core/chain";
 import { SendCancelled } from "../core/ports";
+import { DEFAULT_ANSWER_SECONDS } from "../core/settings";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -272,9 +273,13 @@ export async function request(
   fetchFn: FetchLike,
   url: string,
   init: RequestInit,
-  timeoutMs: number = REQUEST_TIMEOUT_MS,
 ): Promise<HttpResult> {
-  return withTimeout(timeoutMs, async (signal) => {
+  return withTimeout(REQUEST_TIMEOUT_MS, read(fetchFn, url, init));
+}
+
+/** The request of `request`, without its timeout. */
+function read(fetchFn: FetchLike, url: string, init: RequestInit): (signal: AbortSignal) => Promise<HttpResult> {
+  return async (signal) => {
     const response = await fetchFn(url, privateInit({ ...init, signal }));
     return {
       status: response.status,
@@ -282,11 +287,11 @@ export async function request(
       body: await readBody(response),
       retryAfter: response.headers.get("retry-after"),
     };
-  });
+  };
 }
 
-/** Runs an operation with an abort signal that fires after the timeout. */
-export async function withTimeout<T>(timeoutMs: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+/** Runs an operation with an abort signal that fires after the timeout. `said` is what is reported then. */
+export async function withTimeout<T>(timeoutMs: number, run: (signal: AbortSignal) => Promise<T>, said: (seconds: number) => string = timeoutDiagnostic): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -296,7 +301,7 @@ export async function withTimeout<T>(timeoutMs: number, run: (signal: AbortSigna
       throw error;
     }
     if (controller.signal.aborted) {
-      throw new AccessPointError("transient", timeoutDiagnostic(Math.round(timeoutMs / 1000)));
+      throw new AccessPointError("transient", said(Math.round(timeoutMs / 1000)));
     }
     throw new AccessPointError("transient", networkDiagnostic(error instanceof Error ? error.message : String(error)));
   } finally {
@@ -305,20 +310,27 @@ export async function withTimeout<T>(timeoutMs: number, run: (signal: AbortSigna
 }
 
 /**
+ * Runs the question about a message, which every service gets the same time for: the one the user set (`answerMs`, given
+ * by createAi). Running out of it is reported as such, because the user can raise it.
+ */
+export function withAnswerTime<T>(deps: { answerMs?: number }, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  return withTimeout(deps.answerMs ?? DEFAULT_ANSWER_SECONDS * 1000, run, slowDiagnostic);
+}
+
+/**
  * Posts the mail to an AI service as JSON and returns the answer. `beforeSend` is asked right before, with nothing
- * awaited between its answer and the request; an HTTP error status fails as statusError says,
- * which is told the `effort` the request asks for.
+ * awaited between its answer and the request; the answer is waited for as long as the user set (withAnswerTime). An HTTP
+ * error status fails as statusError says, which is told the `effort` the request asks for.
  */
 export async function postMail(
-  deps: { fetch: FetchLike; now: () => number; beforeSend?: () => Promise<boolean> },
+  deps: { fetch: FetchLike; now: () => number; answerMs?: number; beforeSend?: () => Promise<boolean> },
   url: string,
   headers: Record<string, string>,
   body: unknown,
-  timeoutMs: number = REQUEST_TIMEOUT_MS,
   effort?: string,
 ): Promise<unknown> {
   await confirmSend(deps.beforeSend);
-  const response = await request(deps.fetch, url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) }, timeoutMs);
+  const response = await withAnswerTime(deps, read(deps.fetch, url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) }));
   if (!response.ok) {
     throw statusError(response.status, response.body, response.retryAfter, deps.now(), effort);
   }

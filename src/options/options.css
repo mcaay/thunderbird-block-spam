@@ -844,6 +844,11 @@ input.number,
   font-variant-numeric: tabular-nums;
 }
 
+/* How long a service is waited for is about the whole list above, so it stands apart from the menu that adds one. */
+.answer-time {
+  margin-top: 16px;
+}
+
 textarea {
   display: block;
   width: 100%;
@@ -1124,7 +1129,10 @@ table.keys tbody tr:hover {
   background-color: transparent;
 }
 
-/* The log. */
+/* The log. Its layout follows the room of the table in letters, not in pixels, so a larger font stacks the rows earlier (see below). */
+.log-table {
+  container-type: inline-size;
+}
 
 /*
  * The date of another day stands above the time, "2025-11-21" over "00:38", so the
@@ -1152,9 +1160,10 @@ table.log tr {
   display: grid;
   /*
    * The time: the ten characters of "2027-01-01" in the font of the page with a little room, and the padding of the cell.
-   * The decision and the action grow with the font too: "Odblokuj domenę" and the padding of its button stay on one line.
+   * The action grows with the font too: "Odblokuj domenę" and the padding of its button stay on one line. Sender and
+   * subject never get less than an address needs: the decision gives way first, and then the rows are stacked.
    */
-  grid-template-columns: calc(11ch + 16px) minmax(0, 1fr) 20.5em calc(15ch + 28px);
+  grid-template-columns: calc(11ch + 16px) minmax(15em, 1fr) minmax(13em, 20.5em) calc(15ch + 28px);
   border-bottom: 1px solid var(--separator);
 }
 
@@ -1786,9 +1795,13 @@ dialog.modal p {
   }
 }
 
-/* Below 900 pixels a log row is stacked: the time, then the message, then the decision with its reasons. */
+/*
+ * A table with less room than the four columns need (their minimums add up to about 48em) has stacked rows: the time,
+ * then the message, then the decision with its reasons. That is a window under about 960 pixels with a system font of
+ * 13 pixels, and every window with one of 16 pixels or more, since a pane is at most 800 pixels wide.
+ */
 
-@media (max-width: 899px) {
+@container (max-width: 48em) {
   table.log,
   table.log tbody,
   table.log td {
