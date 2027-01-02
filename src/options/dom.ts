@@ -187,14 +187,14 @@ export function iconButton(name: IconName, label: string, onclick: (event: Mouse
  * character after it, so that a line never ends with a hyphen that belongs to the address.
  * Nothing is added to the text: copied, it is the plain address.
  */
-export function address(value: string, tail = ""): HTMLElement {
+export function address(value: string, tail = "", head = ""): HTMLElement {
   const span = h("span", { class: "address" });
   let last: HTMLElement | null = null;
   breakableParts(value).forEach((part, index) => {
     if (index > 0) {
       span.appendChild(document.createElement("wbr"));
     }
-    const box = h("span", { class: "part" });
+    const box = h("span", { class: "part" }, index === 0 && head !== "" ? head : null);
     part.split(/(-+[^-]?)/).forEach((piece, position) => {
       if (piece !== "") {
         box.appendChild(position % 2 === 1 ? h("span", { class: "glue", text: piece }) : document.createTextNode(piece));
@@ -231,9 +231,25 @@ export function addressed(text: string): Child[] {
   return children;
 }
 
+/** Brackets and quotation marks that open at the end of a text. */
+const OPENING = /[(\[\u201c\u201e\u2018"]+$/;
+
 function addressedPlain(text: string): Child[] {
-  // What closes the sentence or the bracket right after an address goes with it, so that it never starts a line.
-  return text === "" ? [] : addressPieces(text).map((piece) => (piece.address ? address(piece.text, piece.tail) : piece.text));
+  if (text === "") {
+    return [];
+  }
+  // What closes the sentence or the bracket right after an address goes with it, so that it never starts a line, and
+  // so does the bracket or the quotation mark that opens right before it, so that it never ends one.
+  let head = "";
+  return addressPieces(text).map((piece, index, pieces) => {
+    if (piece.address) {
+      const element = address(piece.text, piece.tail, head);
+      head = "";
+      return element;
+    }
+    head = pieces[index + 1]?.address === true ? (OPENING.exec(piece.text)?.[0] ?? "") : "";
+    return piece.text.slice(0, piece.text.length - head.length);
+  });
 }
 
 /** Opens a page outside Thunderbird in the default browser. */
