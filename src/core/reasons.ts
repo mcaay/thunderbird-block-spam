@@ -93,6 +93,8 @@ export const REASONS = {
   encrypted: "encrypted",
   /** Whether the message is encrypted, or who sent it, could not be told three times: it is left where it is and never sent. */
   unreadable: "unreadable",
+  /** The headers of a message whose Date lies before protection could not be read until the last try: when it arrived is not known, and it is left where it is. */
+  arrivalUnread: "arrival-unread",
   /**
    * The source that names the original sender of a wrapped forward gives several authors, one of them on a list: the
    * message is not sent, stays where it is, and nobody is listed. Also the rows of a From of several authors that

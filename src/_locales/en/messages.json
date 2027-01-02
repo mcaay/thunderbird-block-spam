@@ -1865,6 +1865,9 @@
   "reason_unreadable": {
     "message": "Thunderbird could not read the message, so it was left where it is and not sent to an AI service"
   },
+  "reason_arrival_unread": {
+    "message": "Thunderbird could not read the headers of this message, which say when it arrived, so it is not known whether it came after protection was switched on. It was left where it is and not sent to an AI service"
+  },
   "reason_several_authors": {
     "message": "The message names several senders, one of them on a list, so it was left where it is and not sent to an AI service"
   },

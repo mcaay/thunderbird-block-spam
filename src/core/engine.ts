@@ -1222,17 +1222,35 @@ export class Engine {
 
   /**
    * Puts a message off whose headers cannot be read now, when only they can tell whether it arrived recently enough to
-   * be handled: it is tried again as one whose text cannot be read. False at its last try.
+   * be handled: it is tried again as one whose text cannot be read. At its last try it is left where it is, and the Log
+   * says so.
    */
-  private async waitsForHeaders(message: MessageInfo, { id, ids }: Seen): Promise<boolean> {
+  private async waitForHeaders(context: Context, message: MessageInfo, { id, ids }: Seen, headers: Promise<unknown>): Promise<void> {
     const { state, now } = this.deps;
-    if (state.tries.last(id, "unreadable", UNREADABLE_TRIES, now())) {
-      this.putOff.delete(id);
-      return false;
+    if (!state.tries.last(id, "unreadable", UNREADABLE_TRIES, now())) {
+      await this.keepWaiting(message, ids, true);
+      this.trySoon(id);
+      return;
     }
-    await this.keepWaiting(message, ids, true);
-    this.trySoon(id);
-    return true;
+    this.putOff.delete(id);
+    const failure = await headers.then(() => null, (error: unknown) => ({ error }));
+    const author = parseSender(message.author)?.address ?? "";
+    const forwarded = state.forwardingMailboxes.has(author);
+    await state
+      .log(
+        logEntry(message, now(), context.accountName(message.accountId), {
+          sender: forwarded ? "" : author,
+          via: forwarded ? author : "",
+          outcome: "no-verdict",
+          action: "none",
+          reason: REASONS.arrivalUnread,
+          detail: unreadableDetail(failure),
+          observed: state.settings.observation,
+          ...copyOf(message, id),
+        }),
+        { kind: "in", ids, now: now() },
+      )
+      .catch((error: unknown) => this.warn("A message that could not be read could not be logged", error));
   }
 
   /**
@@ -1241,7 +1259,7 @@ export class Engine {
    * a monitored folder (`protectedSince`, see handledSince), or that it was dated far ahead of its arrival and arrived
    * so long ago that its record may have expired, it is left alone and recorded, so that it is not read again. Found
    * among the newest messages, a message counts only when the server says when it arrived, and only when that was in
-   * the last 28 days; the others are recorded too, unless their headers cannot be read yet (see waitsForHeaders). A
+   * the last 28 days; the others are recorded too, unless their headers cannot be read yet (see waitForHeaders). A
    * message the check decided already (`tried`) is not decided again. `waiting`: they are messages whose decision was
    * put off. False when the folder is not to be read on.
    */
@@ -1290,7 +1308,9 @@ export class Engine {
             // check (a decision that was not made) and must stay open.
             if (message.date < windowSince || message.date > started + FUTURE_MS) {
               tried.add(seen.id);
-              if (!unread || !(await this.waitsForHeaders(message, seen))) {
+              if (unread) {
+                await this.waitForHeaders(context, message, seen, headers);
+              } else {
                 old.push(...seen.ids);
               }
             }
@@ -1367,7 +1387,7 @@ export class Engine {
               if (message.date !== 0 && message.date < protectionOnAt) {
                 this.deps.decided?.(message.id, false);
                 if (unread) {
-                  await this.waitsForHeaders(message, seen);
+                  await this.waitForHeaders(context, message, seen, headers);
                 }
                 return;
               }
@@ -2445,7 +2465,7 @@ export class Engine {
         // As in a decision: whether the sender is one the user keeps away from AI services (a reply, a forward whose
         // original sender is not found, an exclusion) cannot be told, so nothing of the message is sent.
         summary.failed += 1;
-        await state.log(tested({ outcome: "no-verdict", reason: REASONS.unreadable, detail: unreadableDetail(reader.failure) }));
+        await state.log(tested({ outcome: "no-verdict", reason: REASONS.unreadable, detail: "" }));
         continue;
       }
       /** A forward whose original sender cannot be found, which the user keeps away from AI services: a test keeps it too. */

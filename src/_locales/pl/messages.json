@@ -1865,6 +1865,9 @@
   "reason_unreadable": {
     "message": "Thunderbird nie mógł odczytać wiadomości, więc została na miejscu i nie trafiła do usługi AI"
   },
+  "reason_arrival_unread": {
+    "message": "Thunderbird nie mógł odczytać nagłówków tej wiadomości, które mówią, kiedy przyszła, więc nie wiadomo, czy przyszła po włączeniu ochrony. Została na miejscu i nie trafiła do usługi AI"
+  },
   "reason_several_authors": {
     "message": "Wiadomość wymienia kilku nadawców, a jeden z nich jest na którejś z list, więc została na miejscu i nie trafiła do usługi AI"
   },
