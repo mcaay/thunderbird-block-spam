@@ -152,10 +152,10 @@ describe("exclusions made on another computer", () => {
     folders = [{ path: "/AI Responder", id: "f" }];
     // It is empty until Thunderbird loads it by itself, one message after the other.
     server = [record(["old.example"]), ...server];
-    setTimeout(() => (shown = server.slice(0, 1)), 78_000);
-    setTimeout(() => (shown = server), 80_000);
+    setTimeout(() => (shown = server.slice(0, 1)), 10_000);
+    setTimeout(() => (shown = server), 12_000);
     expect((await ask()).value).toBeNull();
-    await later(65_000);
+    await later(8000);
     expect((await ask()).value).toBeNull();
     await later(25_000);
     expect(ready).toBe(1);
